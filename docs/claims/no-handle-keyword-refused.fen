@@ -1,0 +1,7 @@
+# There's no handle keyword.
+handle Connection:
+    name: str
+# error: expected the end of the line, found `Connection`
+
+def main(stdout: Stdout):
+    stdout.print("done")

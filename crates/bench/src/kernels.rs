@@ -87,7 +87,7 @@ fn front_end(sources: &[PathBuf], out_dir: &Path, selfhost: &Path) -> Result<Ker
 }
 
 impl Kernel {
-    /// The kernel built by `fennec build --llvm --release` into `out_dir`, run as it is. `tag`
+    /// The kernel built by `fennec build --release` into `out_dir`, run as it is. `tag`
     /// keeps one `fennec`'s build apart from another's.
     pub(crate) fn built(&self, fennec: &Path, out_dir: &Path, tag: &str) -> Result<Program, String> {
         let name = format!("{}.{tag}", self.name);
@@ -95,12 +95,10 @@ impl Kernel {
         Ok(Program { command, args: Vec::new(), stdin: self.stdin.clone() })
     }
 
-    /// How many functions in it LLVM doesn't take yet, as `fennec dev fallbacks --llvm` reports.
+    /// How many functions in it LLVM doesn't take yet, as `fennec dev fallbacks` reports.
     pub(crate) fn not_native(&self, fennec: &Path) -> Option<usize> {
-        let output = std::process::Command::new(fennec)
-            .args(["dev", "fallbacks", "--llvm", &self.path])
-            .output()
-            .ok()?;
+        let output =
+            std::process::Command::new(fennec).args(["dev", "fallbacks", &self.path]).output().ok()?;
         output.status.success().then(|| places(&String::from_utf8_lossy(&output.stdout)))
     }
 

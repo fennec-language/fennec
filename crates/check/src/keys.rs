@@ -9,6 +9,7 @@ use fennec_syntax::{Diagnostic, Span};
 use crate::function::FnCx;
 use crate::program::TypeKind;
 use crate::types::Type;
+use crate::values::Handle;
 
 /// Reports each dict or set in a function whose keys can't be keys.
 pub(crate) fn check_dict_keys(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Type>) {
@@ -17,16 +18,47 @@ pub(crate) fn check_dict_keys(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Ty
         let mut keys = Vec::new();
         keys_in(ty, &mut keys);
         for key in keys {
-            if let Some(problem) = key_problem(cx, &key, &mut Vec::new())
+            // A handle isn't a value to find again, and nor is what holds one (`values.rs`).
+            let problem = match (cx.checker.handle_of(&key), cx.checker.handle_where(&key, &|_| true)) {
+                (Some(Handle::Capability), _) => Some((
+                    "a capability is how a program reaches outside itself, not a value".to_owned(),
+                    CAPABILITY_KEY,
+                )),
+                (Some(kind), _) => Some((
+                    format!(
+                        "{} is a handle, used through its methods, not a value to find again",
+                        kind.said()
+                    ),
+                    HANDLE_KEY,
+                )),
+                (None, Some(Handle::Capability)) => Some((
+                    "it holds a capability, which is how a program reaches outside itself, not a value"
+                        .to_owned(),
+                    "key it by one of its fields instead",
+                )),
+                (None, Some(kind)) => Some((
+                    format!("it holds {}, a handle used through its methods, not a value", kind.said()),
+                    "key it by one of its fields instead",
+                )),
+                (None, None) => key_problem(cx, &key, &mut Vec::new())
+                    .map(|problem| (problem, "key it by one of its fields instead")),
+            };
+            if let Some((problem, help)) = problem
                 && seen.insert(key.to_string())
             {
                 let message = format!("`{key}` can't be a dict key or set item, because {problem}");
                 let span = Span { start: *start, end: *end };
-                cx.error(Diagnostic::new(message, span).with_help("key it by one of its fields instead"));
+                cx.error(Diagnostic::new(message, span).with_help(help));
             }
         }
     }
 }
+
+/// What to key by in place of a capability.
+const CAPABILITY_KEY: &str = "key it by a value, as a name or a number, and keep the capability beside it";
+
+/// What to key by in place of another handle.
+const HANDLE_KEY: &str = "key it by a value, as a name or a number, and keep the handle beside it";
 
 /// The key types of the dicts and sets in a type.
 fn keys_in(ty: &Type, keys: &mut Vec<Type>) {

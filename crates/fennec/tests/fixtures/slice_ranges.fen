@@ -7,8 +7,7 @@
 ## The slice made, as it would be with nothing reading it where it is.
 def made(text: str, start: int, end: int) -> str:
     part = text[start:end]
-    if len(part) < 0:
-        return ""
+    if len(part) < 0: return ""
     return part
 
 ## Each call on a slice read where it is.

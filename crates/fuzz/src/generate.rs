@@ -231,7 +231,7 @@ impl Writer<'_> {
     }
 
     /// Prints each name that can change, declared since `scope`, so no change it had is lost:
-    /// the checker rejects that, and what's printed is what the engines are compared on.
+    /// the checker rejects that, and what's printed is what the builds are compared on.
     fn print_changeable(&mut self, indent: usize, scope: usize) {
         let names: Vec<(String, Kind)> = self
             .names

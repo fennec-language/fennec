@@ -24,6 +24,7 @@ also writes how the run ended to FILE, which mustn't be there yet, as one line:
   past its budget: WHICH   it went past one of the oracle's budgets
   doesn't check: WHY       the checker refuses it
   the oracle stopped       the oracle itself crashed, which is a bug in the oracle
+  the oracle stopped: WHAT the oracle lost track of WHAT, its own, which is a bug in it too
 A program can't write FILE, as the oracle never writes the disk for one. No FILE means the oracle
 never finished. `compare --verdict FILE` writes `agrees` or `differs` in place of `ran`";
 
@@ -173,6 +174,7 @@ fn verdict_of(ended: &Ended) -> String {
         Ended::PastBudget(which) => format!("past its budget: {}", first_line(which)),
         Ended::Invalid(why) => format!("doesn't check: {}", first_line(why)),
         Ended::OracleStopped => "the oracle stopped".to_owned(),
+        Ended::OracleLost(what) => format!("the oracle stopped: {what}"),
     }
 }
 
@@ -183,6 +185,7 @@ fn unanswered_said(ended: &Ended) -> String {
         Ended::PastBudget(which) => format!("past its budget: {which}"),
         Ended::Invalid(why) => format!("it doesn't check: {why}"),
         Ended::OracleStopped => "the oracle itself stopped, which is a bug in the oracle".to_owned(),
+        Ended::OracleLost(what) => format!("the oracle itself stopped, which is a bug in the oracle: {what}"),
         Ended::Exited(_) | Ended::Stopped(_) => String::new(),
     }
 }

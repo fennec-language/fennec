@@ -126,12 +126,29 @@ impl FnCx<'_> {
         }
     }
 
-    /// A source called anywhere but as what a `with` takes.
+    /// A source called anywhere but as what a `with` takes. Its help writes the `with` out, with
+    /// the source's call as it's named and the name a plain `=` was giving it.
     pub(crate) fn source_outside_with(&mut self, call: &Expr, ty: &Type) {
         let lent = lent(ty).map_or_else(|| "something".to_owned(), a);
+        let name = match &self.naming {
+            Some((name, at)) if *at == (call.span.start, call.span.end) => name.clone(),
+            _ => "name".to_owned(),
+        };
+        let (callee, tried) = match &call.kind {
+            ExprKind::Try { value, .. } => (value.as_ref(), "?"),
+            _ => (call, ""),
+        };
+        let written = match &callee.kind {
+            ExprKind::Call { callee, .. } => crate::loops::place_text(callee),
+            _ => "...".to_owned(),
+        };
+        let with = match written.as_str() {
+            "..." => "with ...".to_owned(),
+            written => format!("with {written}(...){tried}"),
+        };
         self.error(
             Diagnostic::new(format!("this lends {lent} for a block, so it's used in a `with`"), call.span)
-                .with_help("write `with ... as name:`, and use `name` inside the block"),
+                .with_help(format!("write `{with} as {name}:`, and use `{name}` inside the block")),
         );
     }
 

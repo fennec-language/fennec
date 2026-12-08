@@ -1,7 +1,0 @@
-source bf7dea037856f3408d219ed12be34fbda4c41c90096138a881251e3cfcc32c41
-code 0
-stdout 43
-["bo", "vex", "ash", "kit"]
-0 ["one"]
-True
-stderr 0

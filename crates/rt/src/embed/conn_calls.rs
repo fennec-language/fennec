@@ -1,8 +1,7 @@
 //! A served connection's per-request calls as exports of their own, which take their arguments as
 //! words and give back words or blocks: `fennec_conn_*`, where `fennec_socket_call` hands over a
 //! method's name and its arguments as values, and gives back a value. Each call `std.net` makes for
-//! a request crossed by name at about 2,000 instructions (the runtime lane's
-//! `typed-socket-exports-plan-2026-11-23.md`). The rest of a connection's methods stay on
+//! a request crossed by name at about 2,000 instructions (measured 2026-11-23). The rest of a connection's methods stay on
 //! `fennec_socket_call`.
 //!
 //! - **One body.** Each export runs on a served connection what `served_call` runs, the same
@@ -116,13 +115,13 @@ fn answered<T>(
 
 /// What a test's fake network gives for the call, or `None` outside a test.
 fn faked(handle: i64, call: &Call, given: impl Fn() -> Vec<Value>) -> Option<Result<Value, Diagnostic>> {
-    if !with(|state| state.world().is_some_and(|world| !world.real())) {
+    if !with(|state| state.faked()) {
         return None;
     }
     let mut args = given();
     args.extend(call.timeout.map(duration_value));
     let name = call.name();
-    with(|state| state.world_mut().map(|world| world.net.socket_method(handle, &name, &args, call.at)))
+    with(|state| state.in_world(|world| world.net.socket_method(handle, &name, &args, call.at)))
 }
 
 /// A call's value as its answer: an `Err` as its failure, and anything else as `of_value` reads
@@ -226,8 +225,8 @@ pub extern "C" fn conn_write_parts(
     word_for(answer, |()| 0)
 }
 
-/// `fennec_conn_reads_within(conn, after_ns)`: `conn._reads_within(after)`, after which the rest of
-/// a request has to come within `after` of now. Gives back 0.
+/// `fennec_conn_reads_within(conn, after_ns)`: `conn._reads_within(after)`, after which the next
+/// request has to come within `after` of its first byte. Gives back 0.
 pub extern "C" fn conn_reads_within(handle: i64, after_ns: i64) -> i64 {
     let call = Call::new("_reads_within", NO_TIMEOUT, (0, 0));
     let after = nanos(after_ns);

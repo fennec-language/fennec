@@ -1,0 +1,10 @@
+# `dict[str, int?]` is an error: leave the key out, since not being in a dict already means
+# missing. The same goes for optional keys and set items.
+def main(stdout: Stdout):
+    scores: dict[str, int?] = {}
+    # error: a dict can't hold optional values
+    names: dict[int?, str] = {}
+    # error: a dict's keys can't be optional
+    seen: set[int?] = {}
+    # error: a set can't hold optional items
+    stdout.print(len(scores), len(names), len(seen))

@@ -34,7 +34,7 @@ def main(stdout: Stdout):
         (true, "error: proof broken: index inside its list"),
     ] {
         let mut command = crate::executables::fennec_command();
-        command.args(["build", "--llvm"]).arg(&program).arg("-o").arg(&output);
+        command.args(["build"]).arg(&program).arg("-o").arg(&output);
         command.env("FENNEC_HOME", &dir).env("FENNEC_CHECK_PROOFS", "1");
         if canary {
             command.env("FENNEC_PROOF_CANARY", "bounds");
@@ -118,7 +118,7 @@ def main(stdout: Stdout):
     stdout.print(pick(xs, Cursor(at=1)), pick(xs, read))
     stdout.print(stepped_down(xs))
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("index_signs")?;
         let (program, executable) = (dir.join("signs.fen"), dir.join("signs"));
         std::fs::write(&program, source)?;
@@ -159,7 +159,7 @@ fn a_read_between_two_bucket_items_checked_once_fails_where_it_always_did() -> s
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         for proofs in ["0", "1"] {
             let dir = folder("bucket_reads")?;
             let (program, executable) = (dir.join("bucket_reads.fen"), dir.join("bucket_reads"));
@@ -228,14 +228,9 @@ fn the_bucket_review_programs_print_what_they_always_did() -> std::io::Result<()
         let name = program.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default();
         let wanted = std::fs::read_to_string(program.with_extension("out"))?;
         let ways: &[(&[&str], &str)] = if EVERY_WAY.contains(&name) {
-            &[
-                (&["--llvm"], "0"),
-                (&["--llvm"], "1"),
-                (&["--llvm", "--release"], "0"),
-                (&["--llvm", "--release"], "1"),
-            ]
+            &[(&[], "0"), (&[], "1"), (&["--release"], "0"), (&["--release"], "1")]
         } else {
-            &[(&["--llvm"], "1")]
+            &[(&[], "1")]
         };
         for (how, proofs) in ways {
             let built = crate::executables::fennec_command()
@@ -315,7 +310,7 @@ def main(stdout: Stdout):
     stdout.print(shifted(big, b=8))
     return
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("given_ranges")?;
         let (program, executable) = (dir.join("given.fen"), dir.join("given"));
         std::fs::write(&program, source)?;
@@ -351,7 +346,7 @@ fn facts_stripped_or_checked_run_the_same() -> std::io::Result<()> {
         return Ok(());
     }
     let source = "struct Unit:\n    hp: int\n\ndef bump(ref unit: Unit, by: int, seen: list[int]) -> int:\n    unit.hp += by % 7 + len(seen)\n    return unit.hp\n\ndef fill(xs: list[int]) -> list[int]:\n    mut ys = xs\n    ys.append(len(xs))\n    return ys\n\ndef pick(xs: list[int], at: int) -> int:\n    return xs[at]\n\ndef main(stdout: Stdout):\n    mut unit = Unit(hp=1)\n    stdout.print(bump(ref unit, by=10, seen=[1]), fill([1, 2]), pick([4, 5], at=1))\n    return\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         for (setting, on) in
             [("FENNEC_STRIP_FACTS", "0"), ("FENNEC_STRIP_FACTS", "1"), ("FENNEC_CHECK_PROOFS", "1")]
         {
@@ -449,7 +444,7 @@ fn a_write_through_ref_undoes_what_was_proved() -> std::io::Result<()> {
         ),
     ] {
         let source = format!("{REF_WRITES}def main(stdout: Stdout):\n    stdout.print({call})\n");
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder(name)?;
             let program = dir.join(format!("{name}.fen"));
             std::fs::write(&program, &source)?;
@@ -486,7 +481,7 @@ fn the_proof_program_built_with_llvm_prints_its_out_file() -> std::io::Result<()
     let proof = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/proof");
     let expected = std::fs::read_to_string(proof.join("skirmish.out"))?;
     let dir = folder("skirmish")?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"]] {
+    for how in [&[][..], &["--release"]] {
         let executable = dir.join("skirmish");
         let output = executable.to_string_lossy().into_owned();
         let args: Vec<&str> =

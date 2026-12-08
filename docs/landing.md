@@ -27,7 +27,7 @@ It does the three steps below in order, and stops at the first that fails, with 
    prints that step's output. A test program that uses more than a minute of CPU, runs for ten minutes or holds
    more than 4 GB is stopped, and the gate says which. A busy machine can't stop one that isn't stuck. It takes four to five minutes when the build is warm.
 3. It pushes your branch, checks that origin has this very commit, and opens the pull request to
-   `main`. The coordinator merges it.
+   `main`. A maintainer merges it.
 
 The pull request's text starts with how it was gated: the commit, when, and every step that passed.
 To gate a pull request again that's already open, run the same command with `REGATE=1` in front
@@ -44,17 +44,17 @@ steps by hand in one command: a failed merge or gate goes unnoticed that way, an
 - **A branch pushed only for a CI run**, such as one to dispatch a workflow from before it's on
   `main`, is deleted as soon as the run finishes: `git push origin --delete <branch>`.
 - **Every Monday**, `sweep-branches.yml` deletes the branches on GitHub with no open pull request
-  and no commit in seven days. It never touches `main`, `staging`, `bench-history`, Dependabot's
+  and no commit in seven days. It never touches `main`, `bench-history`, Dependabot's
   branches or the merge queue's. Its summary lists each branch it deleted with its last commit, so
   one taken by mistake can be pushed again. The morning's `nightly-report.sh` warns when there are
   more than 25 branches.
-- **On this Mac**, `.github/scripts/sweep-worktrees.sh` removes the worktrees under
+- **On your machine**, `.github/scripts/sweep-worktrees.sh` removes the worktrees under
   `.claude/worktrees` whose branch has landed, that nothing has used for six hours, that nothing is
   running in, and that have nothing uncommitted. It keeps their branches. It never touches a
   `-keep`, `-base` or `-gate` worktree, or a session's own. Run it weekly, or with `--dry-run` to see
   what it would do.
-- **Every two hours on this Mac**, the tooling lane runs `.github/scripts/sweep-builds.sh --hours 2`,
-  which deletes the `target/` of each worktree that nothing has built in for two hours and nothing
+- **On a machine with many worktrees**, run `.github/scripts/sweep-builds.sh --hours 2` every two
+  hours. It deletes the `target/` of each worktree that nothing has built in for two hours and nothing
   is running in. It leaves the same worktrees alone as `sweep-worktrees.sh`. A gate that finds
   under 40 GB free runs the same sweep before it builds.
 
@@ -88,7 +88,7 @@ A check that fails and then passes on the same code is a flake, and nothing is e
 - the machine's load when it failed;
 - everything it printed then.
 
-The coverage lane reads the ledger nightly.
+A maintainer reads the ledger each day.
 
 - **On your machine:** a failed gate step is kept under the change it tested: the tree, and the branch with its own commits, the ones not on main. When a later gate of the same change passes, what failed before goes in `flakes.log` in Fennec's folder, `~/.fennec`, beside `work` rather than in it, since what's in `work` is swept after an hour. The same change is the same tree, or the same branch with the same commits of its own, since the gate merges `main` first and main may have moved. A failure on a branch whose own commits changed before it passed was fixed, not shown to be a flake, so it's dropped. A failure that passed after only main moved is a flake only when main's new commits changed nothing it tests. If they changed the failing test's own file, or the compiler and runtime crates every test runs through (`check`, `ir`, `llvm`, `rt`, `runtime` and `syntax`), main may have fixed it, as when a red test on main is fixed there. Then it goes in `fixed-on-main.log` beside the ledger, naming what main changed, and not in the ledger.
 - **In CI:** a run that passes only after jobs ran again finds the jobs that failed in its earlier attempts. It keeps their failures as the run's `flakes` artifact.
@@ -100,7 +100,7 @@ The coverage lane reads the ledger nightly.
 1. Find the failed job in the Actions tab, under the workflow "CI", "CI macOS" or "CodeQL".
 2. If your change caused it, open a fix straight away, or a revert of your change if the fix will
    take a while.
-3. If a check fails only now and then, say so to the coordinator, and fix the check that day.
+3. If a check fails only now and then, open an issue for it, and fix the check that day.
 
 A run that's going is never cancelled by a newer push. The newest push takes the place of one that's
 still waiting, and since each commit holds the ones before it, nothing goes unchecked.

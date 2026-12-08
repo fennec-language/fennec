@@ -1,5 +1,0 @@
-source e9882d275f1d59c728beeeb0a2db3472a1eca1cc69a46f61e952e34af2a0b892
-code 0
-stdout 25
--3 [[2, 3], [5, 7], [9]]
-stderr 0

@@ -28,7 +28,7 @@ export struct Uuid:
     def parse(text: str) -> Uuid fails InvalidValue:
         if len(text) != 36:
             fail InvalidValue(
-                message=f"{quoted_input(text)} isn't a UUID: it has {len(text)} characters, not 36",
+                reason=f"{quoted_input(text)} isn't a UUID: it has {len(text)} characters, not 36",
             )
         mut high = 0
         mut low = 0
@@ -38,13 +38,13 @@ export struct Uuid:
             if at == 8 or at == 13 or at == 18 or at == 23:
                 if c != "-":
                     fail InvalidValue(
-                        message=f"{quoted_input(text)} isn't a UUID: character {at + 1} should be `-`",
+                        reason=f"{quoted_input(text)} isn't a UUID: character {at + 1} should be `-`",
                     )
             else:
                 n = Uuid._hex_value(c)
                 if n < 0:
                     fail InvalidValue(
-                        message=f"{quoted_input(text)} isn't a UUID: character {at + 1} isn't a hex digit",
+                        reason=f"{quoted_input(text)} isn't a UUID: character {at + 1} isn't a hex digit",
                     )
                 if digits < 16:
                     high = (high << 4) | n

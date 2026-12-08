@@ -28,7 +28,7 @@ pub(crate) enum Ty {
     Float,
     /// `dict[str, int]`.
     Counts,
-    /// `Buffer[int]`.
+    /// `list[int]` with room reserved, changed by its own operations.
     Buf,
     /// `shared Outer`: a number and a `shared Bag`.
     Outer,
@@ -211,7 +211,7 @@ pub(crate) enum Expr {
     CountOf(Box<Expr>, &'static str),
     /// `key in counts`.
     Has(Box<Expr>, &'static str),
-    /// `Buffer[int]()`, or with `capacity=`, then each item pushed.
+    /// `with_room(room, [items])`: a list that reserved `room`, or none, then had each item appended.
     Buffer(Option<i64>, Vec<Expr>),
     /// `[item for item in buffer]`.
     BufItems(Box<Expr>),
@@ -282,7 +282,7 @@ pub(crate) enum Op {
     SetItem(i64, Amount, bool),
     /// `held.counts[key] = amount`, or `+=` with `add`: a key that isn't there crashes then.
     SetCount(&'static str, Amount, bool),
-    /// `_ = held.counts.remove(key)`.
+    /// `_ = held.counts.pop(key)`.
     Remove(&'static str),
     /// `held.add_twice(amount)`, a `ref self` method appending it twice.
     AddTwice(Amount),
@@ -296,7 +296,7 @@ pub(crate) enum Op {
     CountsCopied(&'static str, Amount),
     /// `held.items = held.items` and `held.counts = held.counts`, which change nothing.
     SelfAssigned,
-    /// `_ = held.counts.pop(key)`, which crashes on a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which gives `None` for a key that isn't there.
     PopCount(&'static str),
 }
 
@@ -644,7 +644,7 @@ pub(crate) enum Writing {
     Summed,
     /// `to += piece`, a piece past 23 bytes with letters past ASCII.
     Long,
-    /// `_ = to.remove(key)`, a walk of what's left, then the key put back with a new value.
+    /// `_ = to.pop(key)`, a walk of what's left, then the key put back with a new value.
     Removed,
 }
 
@@ -1346,7 +1346,7 @@ pub(crate) const GENERIC_STEPS: [GenericStep; 11] = [
 ];
 
 /// A `Stuck` statement: `stuck{id}(stdout)`, a channel of room for one, then a wait on it that
-/// nothing will end. A wait given a time limit fails with `Timeout` once it's up, and the program
+/// nothing will end. A wait given a time limit fails with `TimedOut` once it's up, and the program
 /// goes on. One without, `main` receiving or sending, at a `with launch` block's end for a task
 /// receiving, or in a `parallel` call's rounds each receiving, is a deadlock: the program stops,
 /// with exit code 1, after what it printed, as `docs/language.md` says. One that hung instead
@@ -2416,21 +2416,21 @@ pub(crate) enum RefPlace {
     NodeItem(String, Expr),
 }
 
-/// A change to a `Buffer[int]`. Each fails where a list's would, and `pop` on an empty one.
+/// A change to a list with room reserved. Each fails where a list's would.
 #[derive(Clone, Debug)]
 pub(crate) enum BufOp {
     Push(Expr),
-    /// `_ = buffer.pop()`.
+    /// `_ = buffer.pop()`, which gives `None` when it's empty.
     Pop,
     /// `buffer[at] = value`.
     Set(Expr, Expr),
     /// `buffer.insert(at, value)`, which fails past the end.
     Insert(Expr, Expr),
-    /// `_ = buffer.remove(at)`.
+    /// `_ = buffer.pop(at)`, which fails outside it.
     Remove(Expr),
-    /// `buffer.truncate(count)`.
-    Truncate(Expr),
-    /// `buffer.extend(other)`, another buffer.
+    /// `buffer.reserve(more)`, which changes no item.
+    Reserve(Expr),
+    /// `buffer.extend(other)`, another of these lists.
     Extend(String),
 }
 
@@ -2670,9 +2670,9 @@ pub(crate) enum Stmt {
     Indexed(String, String, Vec<Stmt>),
     /// `counts[key] = value`, or `+=` with `add`, which fails for a key that isn't there.
     SetKey(String, &'static str, Expr, bool),
-    /// `_ = counts.remove(key)`.
+    /// `_ = counts.pop(key)`.
     RemoveKey(String, &'static str),
-    /// A change to a `Buffer[int]`.
+    /// A change to a list with room reserved.
     Buffered(String, BufOp),
     /// A change to a `list[Node]`: an append, a pop, or an item set where it's kept in the list.
     NodesAppend(String, Expr),

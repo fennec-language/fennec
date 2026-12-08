@@ -271,7 +271,7 @@ fn len_calls_the_values_own_len() {
     );
     assert_eq!(
         helps("def main(stdout: Stdout):\n    stdout.print(sorted(['a'], key=len))"),
-        ["`len` is called on a value: write `len(x)`, or `x => len(x)` to pass it"]
+        ["`len` is called on a value: write `len(x)`, or `(x) => len(x)` to pass it"]
     );
 }
 
@@ -304,8 +304,8 @@ fn reserved_renamed(text: &str) -> String {
         let Ok(parsed) = fennec_syntax::parse_at(&source, base) else { return source };
         let mut module = parsed;
         module.files = sources.spans();
-        let mut diagnostics = fennec_check::check(&module).err().unwrap_or_default();
-        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &module, &sources);
+        let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+        let diagnostics = fennec_check::with_fixes(diagnostics, &module, &sources);
         match fennec_syntax::apply_fixes(&source, base, &diagnostics) {
             Some(changed) if changed != source => source = changed,
             _ => return source,
@@ -458,7 +458,7 @@ fn abs_calls_the_values_own_abs() {
     );
     assert_eq!(
         helps("def main(stdout: Stdout):\n    stdout.print(sorted([1], key=abs))"),
-        ["`abs` is called on a value: write `abs(x)`, or `x => abs(x)` to pass it"]
+        ["`abs` is called on a value: write `abs(x)`, or `(x) => abs(x)` to pass it"]
     );
 }
 

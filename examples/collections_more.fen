@@ -27,9 +27,9 @@ def main(stdout: Stdout, fs: Fs):
     counted.extend(counted)
     doubled(ref counted)
     stdout.print(len(counted), counted[150], counted[399])
-    items.sort(key=n => -n)
+    items.sort(key=(n) => -n)
     stdout.print(items)
-    items.remove_where(n => n > 4)
+    items.remove_where((n) => n > 4)
     stdout.print(items)
     items.clear()
     stdout.print(items)
@@ -60,7 +60,7 @@ def main(stdout: Stdout, fs: Fs):
     for id, name in enemies.items():
         stdout.print(name, id == first)
     stdout.print(len(enemies.ids()), enemies[first])
-    enemies.remove_where(name => name.startswith("k"))
+    enemies.remove_where((name) => name.startswith("k"))
     stdout.print(enemies.values())
     enemies.clear()
     stdout.print(enemies.values(), enemies.get(first))
@@ -82,6 +82,5 @@ def main(stdout: Stdout, fs: Fs):
     # Files. Paths in a folder that doesn't exist fail without touching the disk.
     stdout.print(fs.exists("no/such/folder/save.txt")?)
     stdout.print(describe(() => fs.read_text("no/such/folder/save.txt")?))
-    fs.write_text("no/such/folder/save.txt", "saved") except .NotFound() | .PermissionDenied(
-    ) | .AlreadyExists() | .Other():
+    fs.write_text("no/such/folder/save.txt", "saved") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         stdout.print("couldn't write it")

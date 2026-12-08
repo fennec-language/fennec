@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use fennec_syntax::{Expr, ExprKind, Span, Stmt, WithName};
 
-use super::{Binding, Flow, Interp, Run, crash, unsupported};
+use super::{Binding, Flow, Interp, Run, crash, lost, unsupported};
 use crate::value::{Cell, Value};
 
 impl Interp {
@@ -114,7 +114,7 @@ impl Interp {
         }
         self.restore(mark);
         for (cell, held) in kept {
-            let Ok(mut inside) = cell.held.lock() else { return unsupported("a `shared` value was lost") };
+            let Ok(mut inside) = cell.held.lock() else { return lost("a `shared` value was lost") };
             *inside = held;
         }
         ran
@@ -126,7 +126,7 @@ impl Interp {
         for (cell, name) in cells.iter().zip(names) {
             let held = match cell.held.lock() {
                 Ok(held) => held.clone(),
-                Err(_) => return unsupported("a `shared` value was lost"),
+                Err(_) => return lost("a `shared` value was lost"),
             };
             self.charge(&held)?;
             let slot = self.frames.get(self.cur).map(|frame| frame.vars.len());

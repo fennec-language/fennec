@@ -25,7 +25,7 @@ fn habits_from_other_languages_get_a_hint() {
         ("x = nil", "write `None`"),
         ("x = none", "write `None`"),
         ("x = undefined", "write `None`"),
-        ("lambda", "write an arrow function: `x => x * 2`"),
+        ("lambda", "write an arrow function: `(x) => x * 2`"),
         ("raise(1)", "Fennec has no exceptions: write `fail SomeError(...)`"),
         ("nothing_here", "give it a value first, as `nothing_here = ...`, or check the spelling"),
     ];
@@ -170,7 +170,7 @@ fn names_belong_to_the_block_they_are_made_in() {
             seen = n
         while False:
             looped = 1
-        with 1 as held:
+        with channel[int](size=1) as held:
             pass
         stdout.print(n, seen, looped, held)
     ";
@@ -178,7 +178,7 @@ fn names_belong_to_the_block_they_are_made_in() {
         .iter()
         .map(|name| format!("`{name}` doesn't exist @ {name}"))
         .collect();
-    assert_eq!(in_main(program), missing);
+    assert_eq!(crate::in_main_after("from std.concurrent import channel\n", program), missing);
 }
 
 #[test]
@@ -337,6 +337,8 @@ fn a_name_defined_twice_is_refused_at_the_second() {
             "there's already a function called `twice` @ def twice(n: int) -> int",
             "there's already a type called `Point` @ enum Point",
             "there's already a constant called `LIMIT` @ LIMIT = 4",
+            // `twice(4)` calls the first `twice`, the one kept, which gives back nothing.
+            "printing this would show nothing: what it calls gives back nothing @ twice(4)",
             "there's already a function called `main` @ def main(stdout: Stdout)",
         ]
     );

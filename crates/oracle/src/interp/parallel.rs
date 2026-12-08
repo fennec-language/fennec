@@ -7,10 +7,9 @@
 //! call passes up is the first round's that fails, by position, since the runtime keeps the lowest
 //! range's. Rounds after one that fails or breaks out may run or not, so they run here too, as
 //! rounds that may not run, and anything they'd change, or a channel they'd use, is refused, as
-//! is one failing after a `break`. A `for` over `parallel` whose body has a `return` in it runs
-//! as a plain loop over the source instead, as compiled code runs it and the docs say: one round
-//! after another, the `return` leaving the function. What a round does that another round, or a stream's reader,
-//! could see in another order is refused: printing, which follows real call order, the file
+//! is one failing after a `break`. A round can't `return`, and a `for ref` round can't read
+//! what it goes over: the checker refuses both. What a round does that another round, or a stream's
+//! reader, could see in another order is refused: printing, which follows real call order, the file
 //! system, a `shared` value one round changes and another reaches, and a generator made outside
 //! the round. Each round is one of its own to the channels it uses (`actors.rs`), so which
 //! round's message comes first is tried every way, as two tasks' is; of a channel made outside
@@ -18,15 +17,16 @@
 //! tree where compiled code lifts it into ranges, and in order, as a plain `sum` does, where it
 //! doesn't, so a float `sum` gives the same bits and an int `sum` overflows where compiled code's
 //! does.
+//! Rests on: unpromised parallel-results-in-order-first-failure-first.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use fennec_check::Type;
-use fennec_syntax::{Expr, ExprKind, Pattern, Span, Stmt, StmtKind, read, visit};
+use fennec_syntax::{Expr, ExprKind, Span, Stmt, visit};
 
 use super::calls::ArgVal;
-use super::{Flow, Interp, Place, Run, Step, as_int, crash, unsupported};
+use super::{Flow, Interp, Place, Run, Step, as_int, crash, lost, unsupported};
 use crate::value::{Held, Value};
 
 /// What runs beside something else now: a `parallel` call's rounds, or a `with launch`'s block
@@ -80,6 +80,7 @@ pub(crate) struct Call {
     round: usize,
     /// Whether the round running now may not run at all in the compiled program: one after a
     /// round that failed or broke out, which another thread may have started anyway.
+    /// Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
     maybe: bool,
     /// Whether its rounds run alongside whoever reads what they make, as a stream's do.
     streamed: bool,
@@ -134,6 +135,8 @@ pub(crate) struct Handing {
     /// Where the call is in what runs side by side, and how many rounds it's inside.
     pub(crate) scope: usize,
     pub(crate) level: usize,
+    /// How far `sleep`s had moved the clock on when the call started, where each round starts.
+    pub(crate) slept: u64,
     pub(crate) handed: Option<Handed>,
 }
 
@@ -166,196 +169,6 @@ pub(crate) fn reads_since(scopes: &[Scope]) -> Option<u64> {
 pub(crate) struct Written {
     source: &'static Expr,
     limit: Option<&'static Expr>,
-}
-
-impl Written {
-    /// What the call goes over, for a loop that runs as a plain one over it.
-    pub(crate) fn source(self) -> &'static Expr {
-        self.source
-    }
-}
-
-/// Whether a `parallel` loop's `body` has a `return` in it, outside the functions written inside
-/// it: in its blocks, a `match`'s cases and an `except` block included. Compiled code never lifts
-/// such a body into ranges (`liftable` in the IR's lowering, which this walks as it does), and
-/// runs it as a plain loop.
-pub(crate) fn returns_in(body: &[Stmt]) -> bool {
-    let mut written = body.to_vec();
-    without_functions(&mut written);
-    returns_in_blocks(&written)
-}
-
-fn returns_in_blocks(body: &[Stmt]) -> bool {
-    let in_blocks = body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Return(_) => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, block)| returns_in_blocks(block))
-                || otherwise.as_deref().is_some_and(returns_in_blocks)
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => returns_in_blocks(body),
-        _ => false,
-    });
-    in_blocks || {
-        let mut cases = Vec::new();
-        visit::in_stmts(&mut body.to_vec(), &mut |seen| {
-            if let ExprKind::Match { arms, .. } = &seen.kind {
-                cases.extend(arms.iter().map(|arm| arm.body.clone()));
-            }
-        });
-        cases.iter().any(|case| returns_in_blocks(case))
-    }
-}
-
-/// A place as the checker names one (`loops::place`): a name, then a field, or `None` for any
-/// index, at each step.
-type Named = (String, Vec<Option<String>>);
-
-fn place_named(expr: &Expr) -> Option<Named> {
-    match &expr.kind {
-        ExprKind::Name(name) => Some((name.clone(), Vec::new())),
-        ExprKind::Attr { object, name, optional: false } => {
-            let mut found = place_named(object)?;
-            found.1.push(Some(name.clone()));
-            Some(found)
-        }
-        ExprKind::Index { object, .. } => {
-            let mut found = place_named(object)?;
-            found.1.push(None);
-            Some(found)
-        }
-        _ => None,
-    }
-}
-
-/// Whether changing one place can change the other: one is inside the other, where an index
-/// matches any item and different fields are different places.
-fn overlap(one: &Named, other: &Named) -> bool {
-    one.0 == other.0 && one.1.iter().zip(&other.1).all(|(a, b)| a.is_none() || b.is_none() || a == b)
-}
-
-/// Whether a `for ref item in parallel(source)` loop's `body` reads what it goes over, as the
-/// checker's `live_loops` asks (#2356): a place anywhere in it, nested functions' included, that
-/// overlaps `source`, with the body giving `item` no meaning of its own. The checker writes such a
-/// loop in to go by position, so its rounds run one after another, as a plain loop's do, and each
-/// sees the items as they are now.
-pub(crate) fn reads_its_list(body: &[Stmt], item: &str, source: &Expr) -> bool {
-    let Some(looped) = place_named(source) else { return false };
-    let mut reads = false;
-    read::in_stmts(body, &mut |seen| {
-        reads |= place_named(seen).is_some_and(|place| overlap(&place, &looped));
-    });
-    reads && !binds(body, item)
-}
-
-/// Whether a body gives `held` a meaning of its own anywhere, as the checker's `binds` asks:
-/// declares it again, loops with it, or binds it in a function, arrow function, comprehension or
-/// case.
-fn binds(body: &[Stmt], held: &str) -> bool {
-    let mut bound = false;
-    every_stmt(body, &mut |stmt| match &stmt.kind {
-        StmtKind::Assign { target, declare_mut, ty, .. } => {
-            bound |= (*declare_mut || ty.is_some()) && names_in(target).iter().any(|name| name == held);
-        }
-        StmtKind::For { names, .. } => bound |= names.iter().any(|name| name == held),
-        StmtKind::With { names, .. } => bound |= names.iter().any(|name| name.name == held),
-        StmtKind::OnFailure { name, .. } => bound |= name == held,
-        StmtKind::Def(def) => bound |= def.name == held || def.params.iter().any(|param| param.name == held),
-        _ => {}
-    });
-    read::in_stmts(body, &mut |expr| match &expr.kind {
-        ExprKind::Lambda { params, .. } => bound |= params.iter().any(|param| param == held),
-        ExprKind::Comprehension { names, .. } => bound |= names.iter().any(|name| name == held),
-        ExprKind::Match { arms, .. } => bound |= arms.iter().any(|arm| pattern_binds(&arm.pattern, held)),
-        _ => {}
-    });
-    bound
-}
-
-/// Calls `each` on every statement in a body: those in nested blocks, functions and `match`
-/// cases too.
-fn every_stmt(body: &[Stmt], each: &mut dyn FnMut(&Stmt)) {
-    for stmt in body {
-        each(stmt);
-        match &stmt.kind {
-            StmtKind::If { branches, otherwise } => {
-                for (_, block) in branches {
-                    every_stmt(block, each);
-                }
-                every_stmt(otherwise.as_deref().unwrap_or_default(), each);
-            }
-            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-                every_stmt(body, each);
-            }
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                every_stmt(cleanup, each);
-                every_stmt(body, each);
-            }
-            StmtKind::Lend { otherwise, .. } => every_stmt(otherwise, each),
-            StmtKind::Def(def) => every_stmt(&def.body, each),
-            _ => {}
-        }
-    }
-    read::in_stmts(body, &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &expr.kind {
-            for arm in arms {
-                every_stmt(&arm.body, each);
-            }
-        }
-    });
-}
-
-fn names_in(target: &Expr) -> Vec<String> {
-    match &target.kind {
-        ExprKind::Name(name) => vec![name.clone()],
-        ExprKind::Tuple(items) => items.iter().flat_map(names_in).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn pattern_binds(pattern: &Pattern, held: &str) -> bool {
-    match pattern {
-        Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => name == held,
-        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            patterns.iter().any(|pattern| pattern_binds(pattern, held))
-        }
-        Pattern::Wildcard | Pattern::Literal(_) => false,
-    }
-}
-
-/// Takes the functions written inside `body` out of it, at any depth, those in a `match`'s cases
-/// included, as the IR does before it looks for a `return`.
-fn without_functions(body: &mut Vec<Stmt>) {
-    body.retain(|stmt| !matches!(stmt.kind, StmtKind::Def(_)));
-    for stmt in body.iter_mut() {
-        match &mut stmt.kind {
-            StmtKind::If { branches, otherwise } => {
-                for (_, block) in branches.iter_mut() {
-                    without_functions(block);
-                }
-                if let Some(block) = otherwise {
-                    without_functions(block);
-                }
-            }
-            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-                without_functions(body);
-            }
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                without_functions(cleanup);
-                without_functions(body);
-            }
-            _ => {}
-        }
-    }
-    visit::in_stmts(body, &mut |seen| {
-        if let ExprKind::Match { arms, .. } = &mut seen.kind {
-            for arm in arms.iter_mut() {
-                without_functions(&mut arm.body);
-            }
-        }
-    });
 }
 
 /// What a call's rounds made, in order, those that made something, and what stopped it, if
@@ -402,6 +215,7 @@ fn tree_sum(parts: &[Value], (from, to): (usize, usize), span: Span) -> Result<V
 }
 
 /// Two parts of a sum added, as compiled code adds them: ints checked, floats as they are.
+/// Rests on: every-check-stays-unless-compiler.
 fn added(left: Value, right: &Value, span: Span) -> Run<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => match a.checked_add(*b) {
@@ -467,17 +281,6 @@ impl Interp {
         }
     }
 
-    /// Whether `for ref name in parallel(...)` runs as a plain loop, as compiled code runs it: one
-    /// with a `return`, which isn't lifted into ranges, and one that reads what it goes over, which
-    /// the checker writes in to go by position.
-    pub(crate) fn ref_loop_is_plain(&self, name: &str, call: Written, body: &[Stmt]) -> bool {
-        let by_position = matches!(
-            self.program.type_at(call.source.span),
-            Some(Type::List(_) | Type::Array(..) | Type::Buffer(_) | Type::Table(_))
-        ) && reads_its_list(body, name, call.source);
-        by_position || returns_in(body)
-    }
-
     /// The items a call's rounds take, in order, with its limit worked out after them.
     fn parallel_items(&mut self, call: Written) -> Run<Vec<Value>> {
         let items = match self.eval(call.source)? {
@@ -503,7 +306,7 @@ impl Interp {
     /// isn't promised. A launched task's is held in order beside its block by `actors.rs`.
     pub(crate) fn reach_out(&self, outside: Outside) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         if scopes.iter().any(|scope| matches!(scope, Scope::Rounds(_))) {
             return unsupported(format!(
@@ -519,7 +322,7 @@ impl Interp {
     /// round can be sent. What a wait of no time finds there hangs on time.
     pub(crate) fn beside_other_rounds(&self) -> Run<bool> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         Ok(scopes.iter().any(|scope| matches!(scope, Scope::Rounds(call) if call.count > 1)))
     }
@@ -529,9 +332,10 @@ impl Interp {
     /// all in a round that may not run, or in a stream's item, which runs alongside its reader; a
     /// receive while rounds after it haven't run here, whose messages could be the next; and a
     /// close, which other rounds' sends could come before or after.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn channel_in_rounds(&self, channel: i64, used: ChannelUse) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter() {
             let Scope::Rounds(call) = scope else { continue };
@@ -566,7 +370,7 @@ impl Interp {
         // One sent on a channel isn't the round's own that made it: another may have taken it.
         let sent = self.shared.sent_cells.lock().is_ok_and(|sent| sent.contains(&cell));
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter_mut() {
             let rounds = match scope {
@@ -596,7 +400,7 @@ impl Interp {
             }
             let round = rounds.round;
             let Ok(mut locked) = rounds.locked.lock() else {
-                return unsupported("a `parallel` call was lost");
+                return lost("a `parallel` call was lost");
             };
             let clashes =
                 locked.iter().any(|&(held, by, wrote)| held == cell && by != round && (wrote || writes));
@@ -627,7 +431,7 @@ impl Interp {
 
     pub(crate) fn push_scope(&self, scope: Scope) -> Run<()> {
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         scopes.push(scope);
         Ok(())
@@ -643,10 +447,10 @@ impl Interp {
         let started = self.shared.rounds_started.fetch_add(1, Ordering::SeqCst) + 1;
         let first_channel = self.channels_made()?;
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         let Some(Scope::Rounds(call)) = scopes.last_mut() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         call.round = round;
         call.maybe = maybe;
@@ -663,6 +467,7 @@ impl Interp {
     /// rest run as rounds that may not run: their failures are passed over, since the first
     /// round's is the one passed up, and refused after a `break`, which would pass up a failure
     /// or not.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     fn rounds(&mut self, count: usize, work: Option<Arc<Work>>, each: &mut Each<'_>) -> Run<Ran> {
         let scope = self.shared.scopes.lock().map_or(0, |scopes| scopes.len());
         self.push_call(false, count)?;
@@ -673,6 +478,7 @@ impl Interp {
             && self.loadings.is_empty();
         let work = work.filter(|_| own);
         let (frames, mark, level) = (self.frames.len(), self.mark(), self.rounds_as.len());
+        let slept = self.slept()?;
         self.handing.push(Handing {
             work,
             count,
@@ -682,6 +488,7 @@ impl Interp {
             mark,
             scope,
             level,
+            slept,
             handed: None,
         });
         let ran = self.each_round(0, count, each);
@@ -701,6 +508,10 @@ impl Interp {
         let mut before = None;
         // The numbers of the rounds that used a channel, each one of its own to them.
         let mut numbered = Vec::new();
+        // The rounds run at once, so each sleeps from where the call started, and the call goes
+        // on from where the one that slept longest got to.
+        let started = self.slept()?;
+        let mut latest = started;
         for at in from..count {
             if self.handing.last().is_some_and(|handing| handing.handed.is_some()) {
                 break;
@@ -711,9 +522,11 @@ impl Interp {
                 handing.round = at;
                 handing.maybe = maybe;
             }
+            self.set_slept(started)?;
             self.rounds_as.push(None);
             let ran = each(self, at, maybe);
             numbered.extend(self.rounds_as.pop().flatten());
+            latest = latest.max(self.slept()?);
             if let Err(flow) = settle(ran, &mut made, &mut stop) {
                 self.give_up_handed();
                 return Err(flow);
@@ -725,6 +538,7 @@ impl Interp {
         if let Some(handed) = self.handing.last_mut().and_then(|handing| handing.handed.take()) {
             // The round that handed the rest on stopped the call, but the rounds after it ran
             // beside it, where in the compiled program they may not have run at all.
+            // Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
             if stop.is_some() {
                 self.give_up();
                 return unsupported(
@@ -732,6 +546,7 @@ impl Interp {
                 );
             }
             let (rest, rest_numbered) = self.rest_ended(&handed)?;
+            latest = latest.max(self.slept_by(handed.slot)?);
             if rest.stop.is_some() {
                 before = Some(made.len() + rest.before);
             }
@@ -739,6 +554,7 @@ impl Interp {
             stop = rest.stop;
             numbered.extend(rest_numbered);
         }
+        self.set_slept(latest)?;
         let before = before.unwrap_or(made.len());
         Ok((Ran { made, stop, before }, numbered))
     }
@@ -935,6 +751,7 @@ impl Interp {
     /// runtime's fixed tree (`tree_sum`), and the start is added to what that comes to. Any other
     /// runs in order, as a plain `sum` adds, up to the round that stopped the call, whose failure
     /// is passed up unless an add before it overflowed first.
+    /// Rests on: unpromised parallel-sum-tree-or-order.
     pub(crate) fn parallel_sum(
         &mut self,
         generator: &'static Expr,

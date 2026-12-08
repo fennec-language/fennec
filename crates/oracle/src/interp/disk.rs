@@ -15,6 +15,7 @@
 //! a folder's listing while a file is being made in it, which shows under a hidden name holding
 //! the process's number, and on Windows the paths and names it reads its own way and the failures
 //! it gives in its own words.
+//! Rests on: harness.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -57,6 +58,7 @@ impl Workdir {
 
     /// The same, with the program given `args`, without its own name, and `stdin` on standard
     /// input, as a compiled run would be.
+    /// Rests on: harness.
     #[must_use]
     pub fn given(mut self, args: Vec<String>, stdin: Vec<u8>) -> Workdir {
         self.args = std::sync::Arc::from(args);
@@ -661,11 +663,11 @@ impl Disk {
     }
 
     /// A new file to write, lent by `fs.create`, which takes its path's place when its block
-    /// ends. `shown` is the path as the runtime names it, should a folder be there.
-    pub(crate) fn create(&mut self, reached: Reached, shown: &str) -> Done<i64> {
+    /// ends.
+    pub(crate) fn create(&mut self, reached: Reached) -> Done<i64> {
         let target = match reached {
             Reached::At(_, None) => {
-                return fails("Other", &format!("`{shown}` isn't a file that can be replaced"));
+                return fails("Other", "it isn't a file that can be replaced");
             }
             other => Self::named(other, "making a file at")?,
         };
@@ -674,7 +676,7 @@ impl Disk {
             return refused("making a file in a database's place");
         }
         if let Entry::Folder { .. } = found {
-            return fails("Other", &format!("`{shown}` isn't a file that can be replaced"));
+            return fails("Other", "it isn't a file that can be replaced");
         }
         self.changing(&target)?;
         Ok(self.lend(Open::Writing { target, text: String::new() }))

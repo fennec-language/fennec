@@ -10,7 +10,7 @@
 # so is the build, which every checkout shares. So each file copied in is dated when it's copied,
 # not when it was last changed: cargo goes by dates, and a build another checkout made after this
 # one's last change would otherwise look newer than it, and be run in its place. That cost a
-# false failure once, with the threads runtime built from another lane's code; it could as easily
+# false failure once, with the threads runtime built from another worktree's code; it could as easily
 # have been a false pass. Fennec's own crates are built again on every run, about three minutes;
 # fetched crates aren't. Each runtime's build stamp, a hash of the source it's from, is printed
 # with the commit it was copied from, so a run says what it tested. It never uses Docker's default

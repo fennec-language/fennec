@@ -77,9 +77,7 @@ def main(stdout: Stdout):
         if n == 2: break
         stdout.print(n)
 
-    # Printing one doesn't use it.
     made = countdown(stdout, 1)
-    stdout.print(made)
     stdout.print(sum(made))
 
     # What it sees is fixed when it's made.
@@ -88,7 +86,6 @@ def main(stdout: Stdout):
     scaled = (n * factor for n in numbers if n != 2)
     factor = 100
     numbers = []
-    stdout.print(scaled)
     stdout.print(list(scaled))
     stdout.print(factor, numbers)
 

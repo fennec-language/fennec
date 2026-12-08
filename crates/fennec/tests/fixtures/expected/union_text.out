@@ -1,0 +1,4 @@
+ash ash ash 1 ["ash", 1]
+ash ash ash 3
+3 1.5 True no [1, 2] [True, "no"]
+3|1.5|no|[1, 2] [1, 2]

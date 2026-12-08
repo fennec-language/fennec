@@ -3,7 +3,7 @@
 from std.math import Vec3, ceil, cos, floor, sin, sqrt
 
 struct Body:
-    position = Vec3.zero
+    position = Vec3.zero()
     velocity = Vec3(x=1.0)
     mass: f32 = 1.0
     asleep = False

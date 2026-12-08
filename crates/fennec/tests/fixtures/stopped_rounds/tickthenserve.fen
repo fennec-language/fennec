@@ -46,7 +46,10 @@ def main(net: Net, clock: Clock, stdout: Stdout) fails NetError | Crashed:
         port = server.port
         with net.connect("127.0.0.1", port)? as slow:
             slow.write("/slow\n")?
-            with launch(() => serving(server, net=net, clock=clock, stdout=stdout), stop_after=200ms)?:
+            with launch(
+                () => serving(server, net=net, clock=clock, stdout=stdout),
+                stop_after=200ms,
+            )?:
                 with net.connect("127.0.0.1", port)? as asking:
                     asking.write("/one\n")?
                     stdout.print(asking.read_line()? else "nothing")

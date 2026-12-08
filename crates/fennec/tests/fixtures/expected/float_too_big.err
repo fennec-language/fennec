@@ -1,0 +1,5 @@
+error: can't turn a float into an int
+ --> <dir>/float_too_big.fen:3:18
+  |
+3 |     stdout.print(int(huge * huge / huge))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^

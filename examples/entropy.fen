@@ -28,12 +28,12 @@ test "the fake's seeds are the same every run"(entropy: Entropy):
 
 test "a seed starts a Random"(entropy: Entropy):
     mut rng = die(entropy)
-    roll = rng.randint(1, high=6)
+    roll = rng.randint(1, 6)
     assert 1 <= roll <= 6
 
 def main(stdout: Stdout, entropy: Entropy):
     first = token(entropy)
     stdout.print(len(first), first != token(entropy))
     mut rng = die(entropy)
-    roll = rng.randint(1, high=6)
+    roll = rng.randint(1, 6)
     stdout.print(1 <= roll <= 6)

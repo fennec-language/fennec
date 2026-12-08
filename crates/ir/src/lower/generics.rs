@@ -61,7 +61,6 @@ pub(super) fn mentions_param(ty: &Type) -> bool {
     match ty {
         Type::Param(_) | Type::Generic(..) => true,
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Array(item, _)
         | Type::Iterator(item, _)
         | Type::Set(item)
@@ -94,7 +93,6 @@ impl Context<'_> {
         match ty {
             Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Type::List(item) => Type::List(inner(item)),
-            Type::Buffer(item) => Type::Buffer(inner(item)),
             Type::Array(item, size) => Type::Array(inner(item), *size),
             Type::Iterator(item, failure) => {
                 Type::Iterator(inner(item), failure.as_ref().map(|failure| inner(failure)))
@@ -252,7 +250,6 @@ impl Context<'_> {
             (Type::List(first), Type::List(second))
             | (Type::Set(first), Type::Set(second))
             | (Type::Iterator(first, _), Type::Iterator(second, _))
-            | (Type::Buffer(first), Type::Buffer(second))
             | (Type::Array(first, _), Type::Array(second, _))
             | (Type::Table(first), Type::Table(second))
             | (Type::Id(first), Type::Id(second)) => self.unify_as(first, second, subst, nothing),
@@ -410,8 +407,15 @@ impl Lowering<'_> {
             None => Type::Named(of.to_owned()),
         };
         let fields = match &ty {
+            // A copy of a generic struct, like `Pair[int]`, has the generic's fields, with its
+            // arguments filled in: the checker's signatures know only `Pair`.
             Type::Named(owner) => {
-                self.context.signatures.structure(owner).map(|found| found.fields.clone()).unwrap_or_default()
+                let copy = self.context.type_instance(owner);
+                let base = copy.as_ref().map_or(owner.as_str(), |copy| copy.base.as_str());
+                let subst = copy.as_ref().map(|copy| copy.subst.clone()).unwrap_or_default();
+                let found = self.context.signatures.structure(base);
+                let fields = found.map(|found| found.fields.iter()).into_iter().flatten();
+                fields.map(|(field, ty)| (field.clone(), self.context.concrete(ty, &subst))).collect()
             }
             Type::Generic(..) => return Err("it loops over the fields of a generic struct".to_owned()),
             _ => Vec::new(),

@@ -1234,25 +1234,12 @@ fn close_up(state: &mut State, address: u64, at: usize) -> Option<()> {
     Some(())
 }
 
-/// Takes out the item at an address native code worked out in a list only one owner holds.
-pub extern "C" fn remove_at(list: i64, item: i64) {
-    with(|state| {
-        let at = item.saturating_sub(list) / 8;
-        close_up(state, u64::try_from(list).unwrap_or(0), usize::try_from(at).unwrap_or(0));
-    });
-}
-
 /// Takes over a list's owner and gives back a list only that owner holds with a zeroed item at
 /// `at`, for native code to fill. A negative place counts from the end, as `[]`, `get`, `pop(at)`
 /// and `swap` do: `-1` goes before the last item. Fails for a place that isn't in the list or just
 /// past its end.
 pub extern "C" fn insert(list: i64, at: i64, start: i64, end: i64) -> i64 {
-    insert_into("list", list, at, (start, end))
-}
-
-/// `insert`, for a `Buffer`.
-pub extern "C" fn insert_buffer(list: i64, at: i64, start: i64, end: i64) -> i64 {
-    insert_into("Buffer", list, at, (start, end))
+    insert_into(list, at, (start, end))
 }
 
 /// Where `insert` puts an item asked for at `at` in a list `length` long: from the front, or from
@@ -1262,14 +1249,14 @@ fn inserting_at(at: i64, length: u64) -> Option<u64> {
     u64::try_from(place).ok().filter(|place| *place <= length)
 }
 
-/// `insert`, failing with a message that names what's inserted into.
-fn insert_into(kind: &str, list: i64, at: i64, (start, end): (i64, i64)) -> i64 {
+/// `insert`, failing when `at` is outside the list.
+fn insert_into(list: i64, at: i64, (start, end): (i64, i64)) -> i64 {
     attempt(|state: &mut State| {
         let block = u64::try_from(list).ok().and_then(|list| state.heap.block(list));
         let length = block.and_then(|block| block.get(2)).copied().unwrap_or(0);
         let place = inserting_at(at, length);
         let Some(place) = place.and_then(|place| usize::try_from(place).ok()) else {
-            let message = format!("can't insert at {at} in a {kind} of length {length}");
+            let message = format!("can't insert at {at} in a list of length {length}");
             return Err(Diagnostic::new(message, span(start, end)));
         };
         // A marked list is changed where it is, a crash taking the item out again, rather than copied.
@@ -1429,13 +1416,6 @@ pub extern "C" fn extend(list: i64, other: i64) -> i64 {
         retain_items(state, &element, &added);
         grown
     })
-}
-
-/// Fails with the language's message for `pop` on an empty `Buffer`.
-pub extern "C" fn pop_empty_buffer(start: i64, end: i64) {
-    attempt(|_: &mut State| -> Result<(), Diagnostic> {
-        Err(Diagnostic::new("can't pop from an empty Buffer", span(start, end)))
-    });
 }
 
 /// Fails with the language's message for `pop` on an empty list.
@@ -1647,23 +1627,17 @@ pub(super) fn list_of_items(
     state.heap.insert(block)
 }
 
-/// A new list owned once of the strings `items` holds: three words of each one's header when
-/// native code holds strings as headers, and each one's block's address otherwise (see
+/// A new list owned once of the strings `items` holds, three words of each one's header (see
 /// `text::string_element`). The kind of item is found by its variant, with nothing made to compare.
 pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
-    let headers = state.tables.text_headers;
     let at = if let Some(at) = state.tables.texts_element {
         at
     } else {
-        let found = state.tables.elements.iter().position(|known| match **known {
-            Element::Text => headers,
-            Element::Str => !headers,
-            _ => false,
-        });
+        let found = state.tables.elements.iter().position(|known| matches!(**known, Element::Text));
         let at = if let Some(at) = found {
             at
         } else {
-            let element = super::text::string_element(state);
+            let element = super::text::string_element();
             number_of_element(state, &element)
         };
         // A kind's number never changes once given, and a list of strings is made often, as
@@ -1671,10 +1645,9 @@ pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
         state.tables.texts_element = Some(at);
         at
     };
-    // A header's three words, or a block's address: what `Element::Text` and `Element::Str` take,
-    // written out, as asking either cost a call each time.
-    let stride = if headers { 3 } else { 1 };
-    let block = build(state, at, stride, (items, items.len() / stride), 0);
+    // A header's three words, what `Element::Text` takes, written out, as asking cost a call each
+    // time.
+    let block = build(state, at, 3, (items, items.len() / 3), 0);
     state.heap.insert(block)
 }
 

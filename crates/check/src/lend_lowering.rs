@@ -1,5 +1,5 @@
 //! Writes each `with` over a source in as the source's own body, once a program checks, so
-//! every engine runs it with nothing new. `with transaction()? as tx:` and its block become the
+//! the compiler builds it with nothing new. `with transaction()? as tx:` and its block become the
 //! source's statements, its parameters bound to the arguments and its names hidden, with the
 //! `lend` replaced by `tx = ...` and the caller's block:
 //!
@@ -11,14 +11,18 @@
 //!   statement. Written once, the `else:` of a `with` inside another is one failure for the outer
 //!   one to clean up after, so what's written grows with how deep they nest, not doubling.
 //!
-//! It's the only place that knows how a source runs, so a native one can replace it alone.
+//! It's the only place that knows how a source runs. It also holds what every lowering in the
+//! checker writes with, which twenty other files use: the spans for what's written in and for
+//! copies of text (`Room`), what was found at a copy's text (`found_in_copies`), and the builders
+//! for names and statements. A native `with` would replace its writing in, not those.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fennec_syntax::sight::Binder;
 use fennec_syntax::{
-    Copied, Expr, ExprKind, FnDef, Item, MatchArm, Module, Pattern, Span, Stmt, StmtKind, TypeExpr, WithName,
+    Copied, Expr, ExprKind, FnDef, Item, MatchArm, Module, Pattern, SourceCopy, Span, Stmt, StmtKind,
+    TypeExpr, WithName,
 };
 
 /// A source a `with` uses: its definition, and whether it's a method, called on a value.
@@ -53,7 +57,7 @@ pub(crate) fn lower(
     // written in then, gets ones after them, never the same.
     let (mut lowest, mut written_low, mut made) = (u32::MAX, Span::PRELUDE, 0);
     fennec_syntax::visit::exprs_mut(module, &mut |expr| {
-        if expr.span.start >= COPIES_FROM {
+        if expr.span.start >= Span::STD_COPIES {
             lowest = lowest.min(expr.span.start);
         }
         if (WRITTEN_FROM..Span::PRELUDE).contains(&expr.span.start) {
@@ -63,13 +67,15 @@ pub(crate) fn lower(
             made = made.max(made_in(name));
         }
     });
-    NEXT.with(|next| next.set(below_copies(written_low) - 1));
+    ROOM.with(|room| room.next.set(below_copies(written_low) - 1));
     let generators = module.items.iter().filter_map(|item| match item {
         Item::Function(def) if fennec_syntax::fuse::has_yield(&def.body) => Some(def.name.clone()),
         _ => None,
     });
-    GENERATORS.with(|names| *names.borrow_mut() = generators.collect());
-    COPIES.with(|copies| copies.set(lowest));
+    ROOM.with(|room| {
+        *room.generators.borrow_mut() = generators.collect();
+        room.copies.set(lowest);
+    });
     let mut lowering = Lowering {
         sources,
         launches,
@@ -132,9 +138,10 @@ pub(crate) fn lower(
     wrote
 }
 
-/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, as one inside
-/// another, saying whether there were any. Then they finish innermost first, and when one fails
-/// to open, the ones opened before it run their `else:`, as their blocks failed.
+/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, or `with a()?,
+/// b()?:` naming none, as one inside another, saying whether there were any. Then they finish
+/// innermost first, and when one fails to open, the ones opened before it run their `else:`, as
+/// their blocks failed.
 pub(crate) fn nest(module: &mut Module, opened_apart: &BTreeSet<(u32, u32)>) -> bool {
     if opened_apart.is_empty() {
         return false;
@@ -173,12 +180,13 @@ fn nest_in(body: &mut [Stmt], opened_apart: &BTreeSet<(u32, u32)>, nested: &mut 
             StmtKind::With { value, names, body, lock: false } => {
                 if opened_apart.contains(&(value.span.start, value.span.end))
                     && let ExprKind::Tuple(items) = &value.kind
-                    && items.len() == names.len()
+                    && (items.len() == names.len() || names.is_empty())
                     && let Some(first) = items.first().cloned()
                 {
                     let mut inner = std::mem::take(body);
-                    for (item, held) in items.iter().zip(names.iter()).skip(1).rev() {
-                        let names = vec![held.clone()];
+                    for (at, item) in items.iter().enumerate().skip(1).rev() {
+                        // Each its own name, or none, as `with launch(a)?, launch(b)?:` names none.
+                        let names = names.get(at).cloned().into_iter().collect();
                         let kind = StmtKind::With { value: item.clone(), names, body: inner, lock: false };
                         inner = vec![Stmt { kind, span: each.span }];
                     }
@@ -239,31 +247,61 @@ struct Lowering<'s> {
     tails: BTreeSet<(u32, u32)>,
 }
 
-thread_local! {
+/// What writing in holds between its calls in a round: where the next span of each kind goes,
+/// and the copies made so far. One per thread, as each thread checks a program of its own.
+struct Room {
     /// The next span for something a lowering writes, counting down from just below the
     /// standard library's, where no program's text reaches.
-    static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(Span::PRELUDE - 1) };
+    next: std::cell::Cell<u32>,
     /// Where the next copy of a generic source's text goes, counting down from the top: still
     /// the standard library's, so it keeps its own privacy, but past where its text reaches.
-    static COPIES: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
+    copies: std::cell::Cell<u32>,
     /// Where each copy of the program's text written in so far went, as `Module::copied` holds it,
     /// so a copy of text inside an earlier copy is noted with the text too.
-    static COPIED: std::cell::RefCell<Vec<Copied>> = const { std::cell::RefCell::new(Vec::new()) };
+    copied: std::cell::RefCell<Vec<Copied>>,
     /// Each span a copy written in this round moved, and where to, in the order they moved: what
     /// the check found at the text is found at the copy too, for what's lowered later in the round.
-    static MOVED: std::cell::RefCell<Vec<Move>> = const { std::cell::RefCell::new(Vec::new()) };
+    moved: std::cell::RefCell<Vec<Move>>,
     /// The program's own top-level functions that yield: a call to one makes its generator and runs
     /// none of its body, so where the call is doesn't change what runs first (`hoist_owning`).
-    static GENERATORS: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+    generators: std::cell::RefCell<BTreeSet<String>>,
+    /// Where each copy of the standard library's text a `with` wrote in went, with the call it's
+    /// written in for, as `Module::std_calls` holds it, so a copy of a copy is noted with its call.
+    std_calls: std::cell::RefCell<Vec<SourceCopy>>,
+    /// Where each copy of the text of a source the program writes went, with the call it's written
+    /// in for, as `Module::own_calls` holds it.
+    own_calls: std::cell::RefCell<Vec<SourceCopy>>,
     /// Copies just made, noted in `COPIED` once it's no longer being read.
-    static PENDING: std::cell::RefCell<Vec<Copied>> = const { std::cell::RefCell::new(Vec::new()) };
+    pending: std::cell::RefCell<Vec<Copied>>,
     /// The next span for a copy of the program's text that stays the program's, counting down
     /// from just below the spans lowering writes, and the lowest it can be, past the program's text.
-    static PROGRAM_COPIES: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((WRITTEN_FROM - 1, 0)) };
+    program_copies: std::cell::Cell<(u32, u32)>,
     /// Whether a copy among the program's text found no room this round.
-    static PROGRAM_COPIES_RAN_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    program_copies_ran_out: std::cell::Cell<bool>,
     /// Whether a copy of the standard library's text found no room this round.
-    static STD_COPIES_RAN_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    std_copies_ran_out: std::cell::Cell<bool>,
+}
+
+impl Room {
+    const fn new() -> Room {
+        Room {
+            next: std::cell::Cell::new(Span::PRELUDE - 1),
+            copies: std::cell::Cell::new(u32::MAX),
+            copied: std::cell::RefCell::new(Vec::new()),
+            moved: std::cell::RefCell::new(Vec::new()),
+            std_calls: std::cell::RefCell::new(Vec::new()),
+            own_calls: std::cell::RefCell::new(Vec::new()),
+            generators: std::cell::RefCell::new(BTreeSet::new()),
+            pending: std::cell::RefCell::new(Vec::new()),
+            program_copies: std::cell::Cell::new((WRITTEN_FROM - 1, 0)),
+            program_copies_ran_out: std::cell::Cell::new(false),
+            std_copies_ran_out: std::cell::Cell::new(false),
+        }
+    }
+}
+
+thread_local! {
+    static ROOM: Room = const { Room::new() };
 }
 
 /// A span a copy moved, as its start and end, and where to.
@@ -282,11 +320,15 @@ pub(crate) fn copies_from(module: &mut Module) {
     });
     // Statements end past their last expression, as a `pass` does, but never this far.
     let floor = text_end.saturating_add(1 << 20);
-    PROGRAM_COPIES.with(|next| next.set((top.saturating_sub(1), floor)));
-    PROGRAM_COPIES_RAN_OUT.with(|ran_out| ran_out.set(false));
-    STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(false));
-    COPIED.with(|held| *held.borrow_mut() = copied);
-    MOVED.with(|moved| moved.borrow_mut().clear());
+    ROOM.with(|room| {
+        room.program_copies.set((top.saturating_sub(1), floor));
+        room.program_copies_ran_out.set(false);
+        room.std_copies_ran_out.set(false);
+        *room.copied.borrow_mut() = copied;
+        room.std_calls.borrow_mut().clone_from(&module.std_calls);
+        room.own_calls.borrow_mut().clone_from(&module.own_calls);
+        room.moved.borrow_mut().clear();
+    });
 }
 
 /// What a check found by span, found too at each span a copy written in this round moved its
@@ -295,8 +337,8 @@ pub(crate) fn copies_from(module: &mut Module) {
 pub(crate) fn found_in_copies<V: Clone>(
     found: &BTreeMap<(u32, u32), V>,
 ) -> std::borrow::Cow<'_, BTreeMap<(u32, u32), V>> {
-    MOVED.with(|moved| {
-        let moved = moved.borrow();
+    ROOM.with(|room| {
+        let moved = room.moved.borrow();
         if found.is_empty() || moved.is_empty() {
             return std::borrow::Cow::Borrowed(found);
         }
@@ -325,13 +367,13 @@ pub(crate) enum Region {
 fn reserved_in(region: Region, length: u32) -> Option<u32> {
     match region {
         Region::Written => Some(reserved(length)),
-        Region::Program => PROGRAM_COPIES.with(|next| {
-            let (top, floor) = next.get();
+        Region::Program => ROOM.with(|room| {
+            let (top, floor) = room.program_copies.get();
             let Some(low) = top.checked_sub(length).filter(|low| *low > floor) else {
-                PROGRAM_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+                room.program_copies_ran_out.set(true);
                 return None;
             };
-            next.set((low - 1, floor));
+            room.program_copies.set((low - 1, floor));
             Some(low)
         }),
     }
@@ -341,33 +383,40 @@ fn reserved_in(region: Region, length: u32) -> Option<u32> {
 /// each file in a slot of its own, left too little below what the compiler writes in. What was
 /// written in then can't be told apart where it must be, so the round refuses the program.
 pub(crate) fn program_copies_ran_out() -> bool {
-    PROGRAM_COPIES_RAN_OUT.with(std::cell::Cell::get)
+    ROOM.with(|room| room.program_copies_ran_out.get())
 }
 
 /// Whether a copy of the standard library's text found no room this round, below the copies made
 /// so far and above where the library's own text ends. The round refuses the program then too.
 pub(crate) fn std_copies_ran_out() -> bool {
-    STD_COPIES_RAN_OUT.with(std::cell::Cell::get)
+    ROOM.with(|room| room.std_copies_ran_out.get())
 }
 
 /// Reserves `length` spans in a row for a copy of the standard library's text, below every copy
 /// made so far, giving the lowest. Nothing, when they've run out.
 fn std_copies_reserved(length: u32) -> Option<u32> {
-    COPIES.with(|copies| {
-        let Some(base) = copies.get().checked_sub(length).filter(|base| *base >= COPIES_FROM) else {
-            STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+    ROOM.with(|room| {
+        let Some(base) = room.copies.get().checked_sub(length).filter(|base| *base >= Span::STD_COPIES)
+        else {
+            room.std_copies_ran_out.set(true);
             return None;
         };
-        copies.set(base);
+        room.copies.set(base);
         Some(base)
     })
 }
 
 /// Gives `module` the copies written in so far, in order of where each went.
 pub(crate) fn copies_into(module: &mut Module) {
-    let mut copied = COPIED.with(|copied| std::mem::take(&mut *copied.borrow_mut()));
+    let mut copied = ROOM.with(|room| std::mem::take(&mut *room.copied.borrow_mut()));
     copied.sort_by_key(|copy| copy.at);
     module.copied = copied;
+    let mut std_calls = ROOM.with(|room| std::mem::take(&mut *room.std_calls.borrow_mut()));
+    std_calls.sort_by_key(|copy| copy.at);
+    module.std_calls = std_calls;
+    let mut own_calls = ROOM.with(|room| std::mem::take(&mut *room.own_calls.borrow_mut()));
+    own_calls.sort_by_key(|copy| copy.at);
+    module.own_calls = own_calls;
 }
 
 /// The program's own text a copy keeps together: spans no further apart than this are one
@@ -424,11 +473,11 @@ type Spans<'s> = dyn FnMut(&mut dyn FnMut(Span) -> Span) + 's;
 /// `copied_apart` for whatever `spans` changes every span of, through what it's handed: it's
 /// handed something that leaves each as it is first, then what moves each.
 fn copied_apart_by(region: Region, spans: &mut Spans<'_>) -> Option<()> {
-    let made = COPIED.with(|copied| copied_apart_from(region, spans, &copied.borrow()));
+    let made = ROOM.with(|room| copied_apart_from(region, spans, &room.copied.borrow()));
     // Each kept where it goes among the others, in order of where it went.
-    let pending = PENDING.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
-    COPIED.with(|copied| {
-        let mut copied = copied.borrow_mut();
+    let pending = ROOM.with(|room| std::mem::take(&mut *room.pending.borrow_mut()));
+    ROOM.with(|room| {
+        let mut copied = room.copied.borrow_mut();
         for copy in pending {
             let at = copied.partition_point(|known| known.at < copy.at);
             copied.insert(at, copy);
@@ -494,8 +543,10 @@ fn copied_apart_from(region: Region, spans: &mut Spans<'_>, copied: &[Copied]) -
         }
         to
     });
-    MOVED.with(|moved| moved.borrow_mut().extend(moves));
-    PENDING.with(|pending| pending.borrow_mut().extend(made));
+    ROOM.with(|room| {
+        room.moved.borrow_mut().extend(moves);
+        room.pending.borrow_mut().extend(made);
+    });
     Some(())
 }
 
@@ -541,7 +592,7 @@ fn moved(
     moving.sort_unstable();
     let needed: u64 = moving.iter().map(|(start, end, ..)| u64::from(end - start) + 1).sum();
     if region == Region::Written {
-        let left = NEXT.with(std::cell::Cell::get).saturating_sub(WRITTEN_FROM);
+        let left = ROOM.with(|room| room.next.get()).saturating_sub(WRITTEN_FROM);
         if needed >= u64::from(left) {
             return None;
         }
@@ -578,32 +629,31 @@ fn type_spans(ty: &mut TypeExpr, moved: &mut dyn FnMut(Span) -> Span) {
     }
 }
 
-/// Where copies of std text go: far past the end of the standard library's own text.
-const COPIES_FROM: u32 = Span::PRELUDE + (1 << 30);
-
 /// Moves the standard library's text in a written-in copy of a generic source to spans of its own,
-/// each where it was against the rest, below every copy made so far.
-fn moved_apart(written: &mut [Stmt], body: &mut [Stmt]) {
+/// each where it was against the rest, below every copy made so far. The spans it took, as their
+/// first and how many, when there was any such text and room for it.
+fn moved_apart(written: &mut [Stmt], body: &mut [Stmt]) -> Option<(u32, u32)> {
     let (mut low, mut high) = (u32::MAX, 0);
     for part in [&mut *written, &mut *body] {
         fennec_syntax::visit::in_stmts(part, &mut |expr| {
-            if expr.span.in_prelude() && expr.span.start < COPIES_FROM {
+            if expr.span.in_prelude() && expr.span.start < Span::STD_COPIES {
                 low = low.min(expr.span.start);
                 high = high.max(expr.span.end);
             }
         });
     }
     if low > high {
-        return;
+        return None;
     }
-    let Some(base) = std_copies_reserved(high - low + 1) else { return };
+    let base = std_copies_reserved(high - low + 1)?;
     for part in [written, body] {
         fennec_syntax::visit::in_stmts(part, &mut |expr| {
-            if expr.span.in_prelude() && expr.span.start < COPIES_FROM {
+            if expr.span.in_prelude() && expr.span.start < Span::STD_COPIES {
                 expr.span = Span { start: expr.span.start - low + base, end: expr.span.end - low + base };
             }
         });
     }
+    Some((base, high - low + 1))
 }
 
 /// Starts the spans lowering writes below every one written in so far in `module`, so none is
@@ -615,14 +665,14 @@ pub(crate) fn below_written(module: &mut Module) {
             written_low = written_low.min(expr.span.start);
         }
     });
-    NEXT.with(|next| next.set(next.get().min(below_copies(written_low) - 1)));
+    ROOM.with(|room| room.next.set(room.next.get().min(below_copies(written_low) - 1)));
 }
 
 /// `low`, or the first span of a copy among what lowering writes that's lower, which takes spans
 /// no expression in it may: a statement's, or those between the stretches it keeps together.
 fn below_copies(low: u32) -> u32 {
-    COPIED.with(|copied| {
-        copied.borrow().iter().map(|copy| copy.at).filter(|at| *at >= WRITTEN_FROM).fold(low, u32::min)
+    ROOM.with(|room| {
+        room.copied.borrow().iter().map(|copy| copy.at).filter(|at| *at >= WRITTEN_FROM).fold(low, u32::min)
     })
 }
 
@@ -630,15 +680,17 @@ fn below_copies(low: u32) -> u32 {
 /// new thread starts them, as a new process does: what a program's build writes in is the same
 /// however many programs were built on its thread before it.
 pub(crate) fn start_program() {
-    NEXT.with(|next| next.set(Span::PRELUDE - 1));
-    COPIES.with(|copies| copies.set(u32::MAX));
+    ROOM.with(|room| {
+        room.next.set(Span::PRELUDE - 1);
+        room.copies.set(u32::MAX);
+    });
 }
 
 /// Reserves `length` spans in a row for text written in, giving the lowest.
 pub(crate) fn reserved(length: u32) -> u32 {
-    NEXT.with(|next| {
-        let low = next.get() - length;
-        next.set(low - 1);
+    ROOM.with(|room| {
+        let low = room.next.get() - length;
+        room.next.set(low - 1);
         low
     })
 }
@@ -671,9 +723,9 @@ fn made_in(name: &str) -> usize {
 /// Where a lowering writes something of its own: a span covering nothing, its own, so the
 /// types the program is checked again with, found by span, are never another's.
 pub(crate) fn here(_near: Span) -> Span {
-    let at = NEXT.with(|next| {
-        let at = next.get();
-        next.set(at - 1);
+    let at = ROOM.with(|room| {
+        let at = room.next.get();
+        room.next.set(at - 1);
         at
     });
     Span { start: at, end: at }
@@ -681,6 +733,27 @@ pub(crate) fn here(_near: Span) -> Span {
 
 pub(crate) fn name(name: &str, span: Span) -> Expr {
     Expr { kind: ExprKind::Name(name.to_owned()), span: here(span) }
+}
+
+/// What a `fail` at `at`, in a block whose failure is held, holds instead: the failure, raised
+/// there, so it's reported there once it's failed again after the cleanup (#2720). One already
+/// held, or that a `?` passed up, keeps where it was raised.
+fn raised_at(failure: &Expr, at: Span) -> Expr {
+    if matches!(&failure.kind, ExprKind::Name(held) if held.contains("__")) {
+        return failure.clone();
+    }
+    let given = |name: Option<&str>, value: Expr| fennec_syntax::Arg {
+        name: name.map(str::to_owned),
+        is_mut: false,
+        value,
+    };
+    let args = vec![
+        given(None, failure.clone()),
+        given(Some("start"), int(i64::from(at.start), at)),
+        given(Some("end"), int(i64::from(at.end), at)),
+    ];
+    let callee = Box::new(name("intrinsics.raised", at));
+    Expr { kind: ExprKind::Call { callee, args }, span: here(at) }
 }
 
 pub(crate) fn assign(target: &str, value: Expr, declare_mut: bool, ty: Option<TypeExpr>) -> Stmt {
@@ -846,6 +919,9 @@ impl Lowering<'_> {
         while at < body.len() {
             let Some(stmt) = body.get_mut(at) else { return };
             self.inner(stmt);
+            // A name made for what then can't be written in isn't a change: counted, it would
+            // have every round write in again, never done.
+            let made = self.made;
             let written = match &stmt.kind {
                 StmtKind::With { value, names, body: block, lock: false } => {
                     // `with src else fail E as x:`: every way the source fails does that instead.
@@ -883,13 +959,13 @@ impl Lowering<'_> {
                 }
                 _ => None,
             };
-            match written {
-                Some(written) => {
-                    let count = written.len();
-                    body.splice(at..=at, written);
-                    at += count;
-                }
-                None => at += 1,
+            if let Some(written) = written {
+                let count = written.len();
+                body.splice(at..=at, written);
+                at += count;
+            } else {
+                self.made = made;
+                at += 1;
             }
         }
     }
@@ -1081,8 +1157,14 @@ impl Lowering<'_> {
         // parameter one call leaves out and another gives, or a member of a union a parameter is
         // narrowed to, so each written-in copy of a source's text gets spans of its own: the
         // standard library's and the program's (#2056).
-        moved_apart(&mut written, &mut body);
+        let region = moved_apart(&mut written, &mut body);
+        // A source from the standard library fails, in its copy, where the program calls it.
+        if let Some((at, len)) = region.filter(|_| def.span.in_prelude()) {
+            ROOM.with(|room| room.std_calls.borrow_mut().push(SourceCopy { at, len, call: call.span }));
+        }
+        let before = copies_made();
         copied_apart(Region::Program, &mut [&mut written, &mut body])?;
+        own_copies_noted(def, call.span, &before);
         // The caller's name for what's lent: the source's own name for it, when it lends one,
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
         // apart from the source's hidden ones.
@@ -1103,7 +1185,10 @@ impl Lowering<'_> {
             leave_when_abandoned(&mut block, at);
             // A crash runs the `else:` too: it's a function of its own, marked where the block
             // starts and unmarked wherever the block ends or fails, before any cleanup runs.
-            let crash = on_crash(otherwise, at);
+            // With a failure type, a crash's cleanup takes the failure passing, when there is one,
+            // and fails with what passes on.
+            let failure = self.held_failure().map(|held| TypeExpr { optional: false, ..held });
+            let crash = on_crash(otherwise, failure, at);
             let unmarked = unmarked_first(crash.as_ref(), otherwise);
             if self.held_failure().is_none() {
                 cleanup_reads_kept(&mut block, &unmarked, at);
@@ -1115,7 +1200,7 @@ impl Lowering<'_> {
             let mut block = self.on_failure(&unmarked, block, at);
             let mut lent: Vec<Stmt> = binding.into_iter().collect();
             if let Some((made, marked, _)) = &crash {
-                lent.push(made.clone());
+                lent.extend(made.iter().cloned());
                 lent.push(marked.clone());
             }
             if caller.ways.any() {
@@ -1222,7 +1307,8 @@ pub(crate) fn written_type(ty: &crate::types::Type) -> Option<(TypeExpr, Expr)> 
     let low = here(Span::default()).start;
     let span = Span { start: low, end: low + 1 };
     let written = ty.written(span)?;
-    let bracketed = written.as_expr(span)?;
+    // A function type is spelled as brackets read one, as `->[int, int]` for `(int) -> int`.
+    let bracketed = written.as_bracketed(span)?;
     Some((written, bracketed))
 }
 
@@ -1639,6 +1725,7 @@ fn exits(body: &mut Vec<Stmt>, caller: &mut Caller<'_>, in_loop: bool) {
         // is the loop's, not the block's.
         let own_loop = in_loop || matches!(stmt.kind, StmtKind::While { .. } | StmtKind::For { .. });
         let unheld = fails_unheld(stmt);
+        let failing = stmt.span;
         for value in stmt_exprs(stmt) {
             outer_cases(value, &mut |cases| exits(cases, caller, own_loop));
         }
@@ -1657,7 +1744,7 @@ fn exits(body: &mut Vec<Stmt>, caller: &mut Caller<'_>, in_loop: bool) {
             StmtKind::Fail(failure) if let Some(failed) = caller.failed => {
                 caller.ways.failed = true;
                 caller.fails_made += 1;
-                Some(vec![assign(failed, failure.clone(), false, None), stmt_break(span)])
+                Some(vec![assign(failed, raised_at(failure, failing), false, None), stmt_break(span)])
             }
             StmtKind::Break if !in_loop => {
                 caller.ways.broke = true;
@@ -1995,7 +2082,7 @@ fn hoist_owning(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, mad
     let made_lazily = |part: &Expr| match &part.kind {
         ExprKind::Try { value, context: None } => match &value.kind {
             ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Name(called) => GENERATORS.with(|names| names.borrow().contains(called)),
+                ExprKind::Name(called) => ROOM.with(|room| room.generators.borrow().contains(called)),
                 _ => false,
             },
             _ => false,
@@ -2178,11 +2265,14 @@ fn failed_arm(otherwise: &[Stmt], span: Span) -> MatchArm {
 fn failing_with(error: Expr, otherwise: &[Stmt], span: Span) -> Vec<Stmt> {
     if !otherwise.iter().any(cleanup_fails) {
         let mut failed = cleanup_copy(otherwise);
+        passing_noted(&mut failed, &error, (false, &mut 0), span);
         failed.push(stmt(StmtKind::Fail(error), span));
         return failed;
     }
     let held = format!("failed__noted{}", here(span).start);
-    let mut cleanup = noted(&cleanup_copy(otherwise), &held, span);
+    let mut copy = cleanup_copy(otherwise);
+    passing_noted(&mut copy, &name(&held, span), (false, &mut 0), span);
+    let mut cleanup = noted(&copy, &held, span);
     cleanup.push(stmt(StmtKind::Break, span));
     let always = Expr { kind: ExprKind::Bool(true), span: here(span) };
     vec![
@@ -2190,6 +2280,53 @@ fn failing_with(error: Expr, otherwise: &[Stmt], span: Span) -> Vec<Stmt> {
         stmt(StmtKind::While { cond: always, body: cleanup }, span),
         stmt(StmtKind::Fail(name(&held, span)), span),
     ]
+}
+
+/// A cleanup whose `fail`s inside a `match`, which take the place of the failure `passing` rather
+/// than being notes on it, as a `with launch`'s does with its task's failure, each carry `passing`
+/// as a note: nothing passing is dropped. `in_arm` says `body` is a case's. Not in a function or
+/// an arrow function written in it, whose `fail`s are theirs.
+fn passing_noted(body: &mut Vec<Stmt>, passing: &Expr, (in_arm, made): (bool, &mut usize), span: Span) {
+    let mut at = 0;
+    while at < body.len() {
+        let Some(each) = body.get_mut(at) else { return };
+        if let (true, StmtKind::Fail(failure)) = (in_arm, &each.kind) {
+            *made += 1;
+            let replaced = format!("failed__instead{}_{made}", here(span).start);
+            let instead = vec![
+                assign(&replaced, failure.clone(), true, None),
+                note_on(&replaced, passing.clone(), span),
+                stmt(StmtKind::Fail(name(&replaced, span)), each.span),
+            ];
+            let count = instead.len();
+            body.splice(at..=at, instead);
+            at += count;
+            continue;
+        }
+        if !matches!(each.kind, StmtKind::Def(_)) {
+            for block in blocks_in(each) {
+                passing_noted(block, passing, (in_arm, made), span);
+            }
+            if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind {
+                arms_noted(value, passing, made, span);
+            }
+        }
+        at += 1;
+    }
+}
+
+/// The cases of a `match` that is `value`, or the leaving default of an `else` it is, with their
+/// `fail`s carrying `passing` as a note (see `passing_noted`).
+fn arms_noted(value: &mut Expr, passing: &Expr, made: &mut usize, span: Span) {
+    match &mut value.kind {
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                passing_noted(&mut arm.body, passing, (true, made), span);
+            }
+        }
+        ExprKind::Else { default, .. } => arms_noted(default, passing, made, span),
+        _ => {}
+    }
 }
 
 /// A `lend`'s `else:` written in once more, as before each way the block fails, on spans of its
@@ -2220,7 +2357,7 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
     let stretches = stretched(spans);
     let needed: u64 = stretches.iter().map(|(start, end)| u64::from(end - start) + 1).sum();
     let Ok(needed) = u32::try_from(needed) else {
-        STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+        ROOM.with(|room| room.std_copies_ran_out.set(true));
         return None;
     };
     if needed == 0 {
@@ -2232,6 +2369,20 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
         laid.push((start, end, next));
         next += end - start + 1;
     }
+    // What a stretch holds of a copy written in for a call is that call's too, where it went.
+    ROOM.with(|room| {
+        let mut calls = room.std_calls.borrow_mut();
+        let mut found = Vec::new();
+        for &(start, end, to) in &laid {
+            for copy in calls.iter() {
+                let (low, high) = (start.max(copy.at), end.min(copy.at + (copy.len - 1)));
+                if low <= high {
+                    found.push(SourceCopy { at: low - start + to, len: high - low + 1, call: copy.call });
+                }
+            }
+        }
+        calls.extend(found);
+    });
     fennec_syntax::visit::in_stmts(copy, &mut |expr| {
         if !expr.span.in_prelude() {
             return;
@@ -2244,6 +2395,36 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
         }
     });
     Some(())
+}
+
+/// Where each copy of the program's text made so far went, by its first span.
+fn copies_made() -> BTreeSet<u32> {
+    ROOM.with(|room| room.copied.borrow().iter().map(|copy| copy.at).collect())
+}
+
+/// Notes each copy of the text of `def`, a source the program writes, made since `before`, with
+/// the `with`'s `call` (`Module::own_calls`): what fails in it passes up through the call, as it
+/// would out of the source's own function. What's copied of the caller's text, its arguments,
+/// isn't noted.
+fn own_copies_noted(def: &FnDef, call: Span, before: &BTreeSet<u32>) {
+    if def.span.in_prelude() {
+        return;
+    }
+    // Its text: from its signature to the last of its body.
+    let mut end = def.span.end;
+    let mut body = def.body.clone();
+    fennec_syntax::visit::in_stmts(&mut body, &mut |expr| end = end.max(expr.span.end));
+    let source = def.span.start..=end;
+    ROOM.with(|room| {
+        let own: Vec<SourceCopy> = room
+            .copied
+            .borrow()
+            .iter()
+            .filter(|copy| !before.contains(&copy.at) && source.contains(&copy.from))
+            .map(|copy| SourceCopy { at: copy.at, len: copy.len, call })
+            .collect();
+        room.own_calls.borrow_mut().extend(own);
+    });
 }
 
 /// `if failed is not None:` the `lend`'s `else:`, then failing with what's held, which a block's
@@ -2307,10 +2488,11 @@ fn funnel_fails(body: &mut Vec<Stmt>, failed: &str, span: Span) -> usize {
         for value in stmt_exprs(each) {
             outer_cases(value, &mut |cases| made += funnel_fails(cases, failed, span));
         }
+        let failing = each.span;
         let replaced = match &mut each.kind {
             StmtKind::Fail(failure) => {
                 made += 1;
-                Some(vec![assign(failed, failure.clone(), false, None), stmt_break(span)])
+                Some(vec![assign(failed, raised_at(failure, failing), false, None), stmt_break(span)])
             }
             StmtKind::If { branches, otherwise } => {
                 for (_, branch) in branches {
@@ -2512,7 +2694,7 @@ fn cleanup_reads_kept(block: &mut [Stmt], cleanup: &[Stmt], at: Span) {
 }
 
 /// A cleanup that unmarks what a crash runs before it runs, when there's one.
-fn unmarked_first(crash: Option<&(Stmt, Stmt, Stmt)>, otherwise: &[Stmt]) -> Vec<Stmt> {
+fn unmarked_first(crash: Option<&(Vec<Stmt>, Stmt, Stmt)>, otherwise: &[Stmt]) -> Vec<Stmt> {
     match crash {
         Some((_, _, done)) => std::iter::once(done.clone()).chain(otherwise.iter().cloned()).collect(),
         None => otherwise.to_vec(),
@@ -2598,32 +2780,114 @@ fn instead_of_fails(body: &mut [Stmt], instead: &Expr) {
 /// What starts the name of the function a crash in a `with` block runs.
 pub(crate) const ON_CRASH: &str = "crash__cleanup";
 
-/// What a crash in a `with` block runs: the source's `except:` cleanup as a function taking
-/// nothing and giving back how it failed, as text, or nothing, the call that marks it to run, and
-/// the call that unmarks it. `None` with no cleanup.
-fn on_crash(otherwise: &[Stmt], at: Span) -> Option<(Stmt, Stmt, Stmt)> {
+/// What starts the name of the function that says how a crash's cleanup failed.
+pub(crate) const CRASH_SAID: &str = "crash__said";
+
+/// What a crash in a `with` block runs, the call that marks it to run, and the call that unmarks
+/// it. `None` with no cleanup.
+///
+/// In a function with no failure type, it's the source's `except:` cleanup as a function taking
+/// nothing and giving back how it failed, as text, or nothing.
+///
+/// In one that fails with `failure`, F, it's `crash__cleanupN(passing: F?) -> str fails F`, with
+/// `crash__saidN(failure: F) -> str` beside it, which the marking call names too:
+/// - given `None`, it runs the cleanup as a crash runs it: what it fails with is what the crash
+///   might be caught with, and `crash__saidN` says it for a note when it isn't; it gives back `""`;
+/// - given the failure passing, it runs the cleanup as a failure's cleanup, as the block's own
+///   failure path does: a failure of the cleanup's own is a note on the one passing, a task's that
+///   takes its place carries it as a note, and it fails with what passes on.
+fn on_crash(otherwise: &[Stmt], failure: Option<TypeExpr>, at: Span) -> Option<(Vec<Stmt>, Stmt, Stmt)> {
     if otherwise.is_empty() {
         return None;
     }
-    let held = format!("{ON_CRASH}{}", here(at).start);
-    let body = as_written(otherwise, &held, at);
+    let start = here(at).start;
+    let held = format!("{ON_CRASH}{start}");
+    let text =
+        || Some(TypeExpr { name: "str".to_owned(), args: Vec::new(), optional: false, span: here(at) });
+    let call = |intrinsic: &str, given: &[&str]| {
+        let callee = Box::new(name(&format!("intrinsics.{intrinsic}"), at));
+        let args = given
+            .iter()
+            .map(|each| fennec_syntax::Arg { name: None, is_mut: false, value: name(each, at) })
+            .collect();
+        stmt_value(Expr { kind: ExprKind::Call { callee, args }, span: here(at) })
+    };
+    let param = |named: &str, ty: TypeExpr| fennec_syntax::Param {
+        name: named.to_owned(),
+        ty: Some(ty),
+        is_mut: false,
+        is_self: false,
+        default: None,
+        span: here(at),
+    };
+    let def =
+        |named: &str, params: Vec<fennec_syntax::Param>, fails: Option<TypeExpr>, body: Vec<Stmt>| FnDef {
+            name: named.to_owned(),
+            generics: Vec::new(),
+            params,
+            ret: text(),
+            arrow: None,
+            fails,
+            body,
+            annotations: Vec::new(),
+            span: here(at),
+        };
+    let Some(failure) = failure else {
+        let made = def(&held, Vec::new(), None, as_written(otherwise, &held, at));
+        let made = vec![stmt(StmtKind::Def(Box::new(made)), at)];
+        return Some((made, call("crash_cleanup", &[&held]), call("crash_cleanup_done", &[&held])));
+    };
+    let said_as = format!("{CRASH_SAID}{start}");
+    let said_of = format!("failure__said{start}");
+    let says = vec![stmt(StmtKind::Return(Some(said(name(&said_of, at), at))), at)];
+    let says = def(&said_as, vec![param(&said_of, failure.clone())], None, says);
+    let passing = format!("passing__crash{start}");
+    let mut body = vec![stmt(
+        StmtKind::If {
+            branches: vec![(is_held(&passing, at), failing_with(name(&passing, at), otherwise, at))],
+            otherwise: None,
+        },
+        at,
+    )];
+    body.extend(as_failing(otherwise, &held, at));
+    let held_as = TypeExpr { optional: true, ..failure.clone() };
+    let made = def(&held, vec![param(&passing, held_as)], Some(failure), body);
+    let made = vec![stmt(StmtKind::Def(Box::new(says)), at), stmt(StmtKind::Def(Box::new(made)), at)];
+    Some((
+        made,
+        call("crash_cleanup_failing", &[&held, &said_as]),
+        call("crash_cleanup_failing_done", &[&held]),
+    ))
+}
+
+/// A cleanup as a crash runs it where the function fails: a function of its own, written as it is,
+/// and called, a failure passing up out of it passing on as the crash's cleanup's own, then `""`.
+fn as_failing(cleanup: &[Stmt], held: &str, at: Span) -> Vec<Stmt> {
+    let inner = format!("{held}_body");
     let def = FnDef {
-        name: held.clone(),
+        name: inner.clone(),
         generics: Vec::new(),
         params: Vec::new(),
-        ret: Some(TypeExpr { name: "str".to_owned(), args: Vec::new(), optional: false, span: here(at) }),
+        ret: None,
         arrow: None,
         fails: None,
-        body,
+        body: cleanup_copy(cleanup),
         annotations: Vec::new(),
         span: here(at),
     };
-    let call = |intrinsic: &str| {
-        let callee = Box::new(name(&format!("intrinsics.{intrinsic}"), at));
-        let given = fennec_syntax::Arg { name: None, is_mut: false, value: name(&held, at) };
-        stmt_value(Expr { kind: ExprKind::Call { callee, args: vec![given] }, span: here(at) })
+    let call = Expr {
+        kind: ExprKind::Call { callee: Box::new(name(&inner, at)), args: Vec::new() },
+        span: here(at),
     };
-    Some((stmt(StmtKind::Def(Box::new(def)), at), call("crash_cleanup"), call("crash_cleanup_done")))
+    // A cleanup with no `?` or `fail` of its own can't fail, and a `?` on its call would be refused
+    // as passing up nothing.
+    let ran = if can_fail(cleanup) {
+        Expr { kind: ExprKind::Try { value: Box::new(call), context: None }, span: here(at) }
+    } else {
+        call
+    };
+    let nothing = Expr { kind: ExprKind::Str(String::new()), span: here(at) };
+    vec![stmt(StmtKind::Def(Box::new(def)), at), stmt_value(ran), stmt(StmtKind::Return(Some(nothing)), at)]
 }
 
 /// A cleanup as a crash runs it, giving back how it failed, as text, for the runtime to note on
@@ -2992,15 +3256,15 @@ mod tests {
             fennec_syntax::visit::in_stmts(stmts, &mut |expr| found.push(expr.span));
             found
         };
-        super::COPIES.with(|copies| copies.set(u32::MAX));
+        super::ROOM.with(|room| room.copies.set(u32::MAX));
         let (mut one, mut two) = ([call()], [call()]);
         assert_eq!(super::std_copied_apart(&mut one), Some(()));
         assert_eq!(super::std_copied_apart(&mut two), Some(()));
         let (one, two) = (spans(&mut one), spans(&mut two));
-        assert!(one.iter().all(|span| span.start >= super::COPIES_FROM), "{one:?}");
+        assert!(one.iter().all(|span| span.start >= Span::STD_COPIES), "{one:?}");
         assert!(one.iter().all(|span| !two.contains(span)), "{one:?} {two:?}");
         assert_eq!(one[0].end - one[0].start, 7, "the call keeps its length");
-        super::COPIES.with(|copies| copies.set(super::COPIES_FROM + 3));
+        super::ROOM.with(|room| room.copies.set(Span::STD_COPIES + 3));
         assert_eq!(super::std_copied_apart(&mut [call()]), None);
         assert!(super::std_copies_ran_out());
     }

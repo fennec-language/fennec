@@ -1,0 +1,15 @@
+# `update` puts a new value at a live `Id` and gives `True`, or gives `False` once it's gone, and
+# adds nothing. An `Id` is an index and the tag its `add` took: one whose slot is used again
+# finds nothing, though it shows the same index as the `Id` that took the slot.
+from std.collections import Table
+
+def main(stdout: Stdout):
+    mut names = Table[str]()
+    ash = names.add("ash")
+    _ = names.add("vex")
+    stdout.print(names.update(ash, "ash 2"), names[ash], len(names))
+    _ = names.remove(ash)
+    stdout.print(names.update(ash, "lost"), len(names), names.get(ash) is None)
+    kit = names.add("kit")
+    stdout.print(kit, ash, kit == ash, names.get(ash) is None, names[kit])
+    stdout.print(names.update(ash, "lost"), names[kit], len(names))

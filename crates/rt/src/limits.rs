@@ -737,6 +737,24 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// A folder beneath a narrowed `Fs`'s folder written as a file is said as one on every system,
+    /// as the whole `Fs` says it, though Windows says it isn't allowed.
+    #[test]
+    fn a_folder_written_as_a_file_beneath_a_narrowed_fs_is_said_as_one() {
+        let folder = scratch("folder-written");
+        std::fs::create_dir_all(format!("{folder}/inner")).unwrap();
+        let fs = fs_in(&folder);
+        let inner = format!("{folder}/inner");
+        for (method, data) in
+            [("write_text", Value::str("x")), ("write_bytes", Value::Bytes(Rc::from(&b"x"[..])))]
+        {
+            let said = format!("{:?}", call(&fs, method, &[Value::str(&inner), data]));
+            let reason = format!("\"{inner}\": it's a folder, not a file");
+            assert!(said.contains(&format!("(\"reason\", Str({reason:?}))")), "{method}: {said}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// A path out of a narrowed `Fs`'s folder, by `..` or by a link inside it, is refused.
     #[test]
     fn a_narrowed_fs_refuses_what_lies_outside_its_folder() {

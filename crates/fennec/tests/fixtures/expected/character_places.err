@@ -1,0 +1,5 @@
+error: index 100000 is out of range for length 482
+  --> <dir>/character_places.fen:88:18
+   |
+88 |     stdout.print(text[100000])
+   |                  ^^^^^^^^^^^^

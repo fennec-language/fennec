@@ -201,35 +201,6 @@ fn stray(address: u64) {
     }
 }
 
-/// `free`, for a block native code knows is a string's. A string's block holds no
-/// addresses, so freeing it needs none of the looking `free` does, and runs no program code. A
-/// block that isn't a string's is freed as [`free_plain`] would.
-pub extern "C" fn free_text(address: i64) {
-    // Another thread counted it: `free_plain` waits for that.
-    if crate::embed::threads::held_elsewhere(address.cast_unsigned()) {
-        free_plain(address);
-        return;
-    }
-    let freed = with(|state| {
-        let at = usize::try_from(address).ok()?;
-        state.heap.forget_place(u64::try_from(at).unwrap_or(0));
-        let block = state.heap.blocks.remove(at)?;
-        if !is_text(state, &block) {
-            state.heap.blocks.insert(block);
-            return None;
-        }
-        let texts = state.heap.texts.get_mut();
-        if !texts.is_empty() {
-            texts.remove(&at);
-        }
-        state.heap.recycle(block);
-        Some(())
-    });
-    if freed.is_none() {
-        free_plain(address);
-    }
-}
-
 /// `fennec_close_waiting()`: closes the generators let go of partway that wait to be, as a change
 /// to a list or a dict in the runtime leaves those it lets go of, at the line that let go of them.
 /// It can fail, as `free` can.
@@ -854,6 +825,7 @@ mod tests {
                 (Rc::from("name"), Element::Str),
                 (Rc::from("tags"), Element::List(Rc::new(Element::Str))),
             ],
+            tuple: false,
         });
         let tables = Tables { elements: vec![held, Rc::new(Element::Str)], ..Tables::default() };
         start(tables, crate::Inputs::default());
@@ -1135,6 +1107,10 @@ mod tests {
     /// One size freed over and over, which nothing asks for again, takes only its share, leaving room
     /// for the others: a string of each length is mostly made fresh, not reused.
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn no_one_size_takes_all_a_heap_keeps_for_reuse() {
         start(Tables::default(), crate::Inputs::default());
         free_many(400_000, 7);
@@ -1158,6 +1134,10 @@ mod tests {
     /// finds nothing has taken them since the last, while a size freed and made in turns keeps
     /// what it reuses, and its list gives back the room it no longer needs.
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn what_a_heap_keeps_and_never_reuses_goes_back_to_the_allocator() {
         start(Tables::default(), crate::Inputs::default());
         let kept =
@@ -1206,6 +1186,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn what_a_heap_keeps_for_reuse_stays_under_its_limit_however_much_is_freed() {
         start(Tables::default(), crate::Inputs::default());
         // Blocks of four words fill their size's share exactly, and all of it gets used.
@@ -1253,6 +1237,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn a_reused_block_is_zeroed_past_what_is_written_and_all_of_it_when_that_is_past_its_end() {
         let mut heap = Heap::default();
         for _ in 0..3 {

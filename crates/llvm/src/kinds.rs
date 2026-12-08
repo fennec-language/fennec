@@ -49,10 +49,7 @@ pub(crate) fn canon_in(layouts: Option<&Layouts>, ty: &Type) -> Type {
 
 /// Whether a value of this type is held by a block whatever the layouts say.
 fn always_a_block(ty: &Type) -> bool {
-    matches!(
-        canon(ty),
-        Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes | Type::Buffer(_)
-    )
+    matches!(canon(ty), Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes)
 }
 
 /// Whether an optional of `inner` is one word, the address of the block `inner` is held by or null
@@ -71,7 +68,7 @@ pub(crate) fn define_named(ty: &Type, layouts: Option<&Layouts>, out: &mut BTree
                 define_named(item, layouts, out);
             }
             let fields = items.iter().enumerate().map(|(at, item)| field(&format!("_{at}"), item)).collect();
-            out.insert(ty.to_string(), Written::Struct(fields));
+            out.insert(ty.to_string(), Written::Tuple(fields));
         }
         Type::Optional(inner) => {
             define_named(inner, layouts, out);
@@ -135,7 +132,7 @@ pub(crate) fn define_named(ty: &Type, layouts: Option<&Layouts>, out: &mut BTree
     }
 }
 
-/// What this backend can hold so far.
+/// How native code holds a value, for each sort of value the compiler builds so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Int,
@@ -178,6 +175,33 @@ pub(crate) enum Kind {
     Maybe(Box<Kind>),
 }
 
+/// What a message names a kind as: the sort of Fennec value it holds, as a program would say it,
+/// not how native code holds it.
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Kind::Int => f.write_str("int"),
+            Kind::Float => f.write_str("float"),
+            Kind::U64 => f.write_str("u64"),
+            Kind::F32 => f.write_str("f32"),
+            Kind::Bool => f.write_str("bool"),
+            Kind::Unit => f.write_str("nothing"),
+            Kind::Cap => f.write_str("capability"),
+            Kind::Struct(_) => f.write_str("struct"),
+            Kind::Enum(_) => f.write_str("enum"),
+            Kind::Boxed(_) => f.write_str("struct or enum"),
+            Kind::List(_) => f.write_str("list"),
+            Kind::Str | Kind::TextBlock => f.write_str("str"),
+            Kind::Bytes => f.write_str("bytes"),
+            Kind::MaybeText => f.write_str("str?"),
+            Kind::Dict(..) => f.write_str("dict or set"),
+            Kind::Closure(..) => f.write_str("function"),
+            Kind::Gen => f.write_str("generator"),
+            Kind::Maybe(held) => write!(f, "{held}?"),
+        }
+    }
+}
+
 impl Kind {
     pub(crate) fn of(layouts: &Layouts, ty: &Type) -> Result<Kind, String> {
         if let Type::Arrow(params, returns) = ty {
@@ -190,7 +214,7 @@ impl Kind {
         }
         let held = layouts.ty(&canon_in(Some(layouts), ty));
         Kind::from_ty(layouts, held)
-            .ok_or_else(|| format!("it uses a {ty:?}, which this backend doesn't take yet"))
+            .ok_or_else(|| format!("it uses a `{ty}`, which the compiler can't build yet"))
     }
 
     pub(crate) fn from_ty(layouts: &Layouts, ty: Ty) -> Option<Kind> {
@@ -212,7 +236,7 @@ impl Kind {
             Ty::Bytes => Kind::Bytes,
             Ty::Gen => Kind::Gen,
             Ty::Dict(key, value) => Kind::Dict(key, value),
-            Ty::Maybe(Block::Str) if layouts.text_headers() => Kind::MaybeText,
+            Ty::Maybe(Block::Str) => Kind::MaybeText,
             Ty::Maybe(block) => Kind::Maybe(Box::new(Kind::from_ty(layouts, block.ty())?)),
             // A list's item that's a block of its own: what that block is.
             Ty::Block(id) => Kind::from_ty(layouts, layouts.block(id)?)?,
@@ -257,11 +281,9 @@ impl Kind {
             Kind::Int | Kind::Bool | Kind::U64 => "i64".to_owned(),
             Kind::Float | Kind::F32 => "double".to_owned(),
             Kind::Unit => "void".to_owned(),
-            Kind::Str if layouts.text_headers() => crate::headers::HEADER.to_owned(),
-            Kind::MaybeText => crate::headers::HEADER.to_owned(),
+            Kind::Str | Kind::MaybeText => crate::headers::HEADER.to_owned(),
             Kind::Cap
             | Kind::List(_)
-            | Kind::Str
             | Kind::Bytes
             | Kind::TextBlock
             | Kind::Boxed(_)
@@ -283,8 +305,7 @@ impl Kind {
             // A struct with no words is none in place, whatever its layout's size, which is a word at
             // least (#2854).
             Kind::Struct(id) | Kind::Enum(id) => layouts.words_held(*id) * WORD,
-            Kind::Str if layouts.text_headers() => 3 * WORD,
-            Kind::MaybeText => 3 * WORD,
+            Kind::Str | Kind::MaybeText => 3 * WORD,
             _ => WORD,
         }
     }

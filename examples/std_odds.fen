@@ -9,7 +9,7 @@ from std.math import Mat3, Mat4, Quat, Vec3, Vec4
 from std.path import Path
 from std.time import Time
 
-test "a time's hour, minute and second are of its UTC day, before 1970 too"():
+test "a time's hour, minute and second are of its UTC day, before 1970 too":
     noon = Time.utc(year=2026, month=11, day=6, hour=21, minute=55, second=56)?
     assert (noon.hour(), noon.minute(), noon.second()) == (21, 55, 56)
     midnight = Time.parse("2026-11-07T00:00:00Z")?
@@ -21,7 +21,7 @@ test "a time's hour, minute and second are of its UTC day, before 1970 too"():
     before = Time.parse("1969-12-31T23:59:59Z")?
     assert (before.hour(), before.minute(), before.second()) == (23, 59, 59)
 
-test "the identities leave what they're applied to as it was"():
+test "the identities leave what they're applied to as it was":
     point = Vec3(x=1.0, y=-2.0, z=3.5)
     assert Mat3.identity().mul_vec3(point) == point
     assert Mat3.identity().determinant() == 1.0
@@ -33,11 +33,11 @@ test "the identities leave what they're applied to as it was"():
     turn = Quat.from_rotation_z(0.5)
     assert Quat.identity() * turn == turn
 
-test "xyz is a Vec4's first three parts, whatever its w"():
+test "xyz is a Vec4's first three parts, whatever its w":
     assert Vec4(x=1.0, y=2.0, z=3.0, w=4.0).xyz() == Vec3(x=1.0, y=2.0, z=3.0)
     assert Vec4(w=0.0).xyz() == Vec3()
 
-test "a graph's nodes are its IDs in the order they were added, none for an empty one"():
+test "a graph's nodes are its IDs in the order they were added, none for an empty one":
     mut roads = Graph[str, int]()
     assert roads.nodes() == []
     oslo = roads.add_node("Oslo")
@@ -46,18 +46,18 @@ test "a graph's nodes are its IDs in the order they were added, none for an empt
     assert roads.nodes() == [oslo, bergen]
     assert [roads[id] for id in roads.nodes()] == ["Oslo", "Bergen"]
 
-test "log levels rank least first, each with its label"():
+test "log levels rank least first, each with its label":
     levels = [LogLevel.Debug, LogLevel.Info, LogLevel.Warn, LogLevel.Error]
     assert [level.rank() for level in levels] == [0, 1, 2, 3]
     assert [level.label() for level in levels] == ["DEBUG", "INFO", "WARN", "ERROR"]
 
-test "a UUID prints lowercase with its hyphens, however it was written"():
+test "a UUID prints lowercase with its hyphens, however it was written":
     upper = uuid.Uuid.parse("123E4567-E89B-12D3-A456-426614174000")?
     assert f"{upper}" == "123e4567-e89b-12d3-a456-426614174000"
     zero = uuid.Uuid.parse("00000000-0000-0000-0000-000000000000")?
     assert f"{zero}" == "00000000-0000-0000-0000-000000000000"
 
-test "a URL prints as it was written, and as it is once changed"():
+test "a URL prints as it was written, and as it is once changed":
     written = "https://ash@example.com:8443/a%2Fb?q=1#top"
     assert f"{url.parse(written)?}" == written
     mail = url.parse("mailto:a@b.example")?
@@ -66,7 +66,7 @@ test "a URL prints as it was written, and as it is once changed"():
     changed.path = "/new place"
     assert f"{changed}" == "http://[::1]:80/new%20place"
 
-test "a page prints as its text, already escaped"():
+test "a page prints as its text, already escaped":
     name = "<Ash & Kit>"
     page = html.render(t"<p>{name}</p>")?
     assert f"{page}" == "<p>&lt;Ash &amp; Kit&gt;</p>"
@@ -76,13 +76,13 @@ test "a page prints as its text, already escaped"():
 def shown[T](value: T) -> str:
     return f"{value}"
 
-test "a secret printed through a generic never shows what it holds"():
+test "a secret printed through a generic never shows what it holds":
     key = Secret.of("hunter2")
     assert "hunter2" not in shown(key)
     assert "hunter2" not in shown([key])
     assert key.expose_secret() == "hunter2"
 
-test "a path rebuilt from parts keeps its root, and no parts is the current folder"():
+test "a path rebuilt from parts keeps its root, and no parts is the current folder":
     assert Path("/a/b").rebuild(["x", "y"]) == Path("/x/y")
     assert Path("a/b").rebuild(["x", "y"]) == Path("x/y")
     assert Path("a/b").rebuild([]) == Path(".")
@@ -93,7 +93,7 @@ def matched(found: re.Match?) -> str:
     if found is None: return "no match"
     return found.text
 
-test "fullmatch matches only all of the text, where match takes a start"():
+test "fullmatch matches only all of the text, where match takes a start":
     digits = re.Regex(r"\d+")
     assert matched(digits.fullmatch("2026")) == "2026"
     assert matched(digits.fullmatch("2026a")) == "no match"

@@ -4,4 +4,4 @@ error: Fennec doesn't have `del`
 3 |     del names[0]
   |     ^^^
   |
-  = help: take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = table.remove(key)`
+  = help: take an item out of a list with `_ = names.pop(0)`, or a key out of a dict with `_ = names.remove(0)`

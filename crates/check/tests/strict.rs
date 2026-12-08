@@ -509,3 +509,23 @@ fn an_f_string_format_must_exist_and_fit_its_value() {
         ["show it with no decimal places with `.0f`, or round it to an int with `round(x)`"]
     );
 }
+
+/// A format that pads to a width, as Python's, which Fennec has none of, is told the method that
+/// pads the text that way, with the rest of the format kept (the first-hour newcomer pass).
+#[test]
+fn a_format_with_a_width_is_told_how_to_pad_the_text() {
+    let program = "def main(stdout: Stdout):\n    n = 7\n    x = 2.5\n    stdout.print(f'{n:>6}', f'{n:<6}', f'{n:^6}', f'{n:02}', f'{n:6}', f'{x:08.2f}', f'{x:*^10}', f'{n:x}')\n";
+    assert_eq!(
+        helps(program),
+        [
+            "a format has no width: pad the text instead, as `str(value).rjust(6)`",
+            "a format has no width: pad the text instead, as `str(value).ljust(6)`",
+            "a format has no width: pad the text instead, as `str(value).center(6)`",
+            "a format has no width: pad the text instead, as `str(value).zfill(2)`",
+            "a format has no width: pad the text instead, as `str(value).rjust(6)`",
+            "a format has no width: pad the text instead, as `f\"{value:.2f}\".zfill(8)`",
+            "a format has no width: pad the text instead, as `str(value).center(10, fill=\"*\")`",
+            "a format is an optional `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{x:,}`, `{x:.2f}` or `{n:,d}`",
+        ]
+    );
+}

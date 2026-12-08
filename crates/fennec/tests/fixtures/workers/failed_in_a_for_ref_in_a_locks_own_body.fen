@@ -17,8 +17,7 @@ def first_bag() -> Bag:
     return Bag(items=["first, a text long enough for a block of its own"], seen=0)
 
 def checked(turn: int, limit: int) -> int fails Tooth:
-    if turn == limit:
-        fail .Bad(at=turn)
+    if turn == limit: fail .Bad(at=turn)
     return turn
 
 def looped(shelf: shared Shelf, count: int, limit: int, limits: list[int]) fails Tooth:
@@ -33,7 +32,7 @@ def looped(shelf: shared Shelf, count: int, limit: int, limits: list[int]) fails
 
 def ran(shelf: shared Shelf, count: int, limit: int) fails Crashed | Tooth:
     limits = [0, 1, 2, 3, 4]
-    with launch(() => looped(shelf, count=count, limit=limit, limits=limits)?) as task:
+    with launch(() => looped(shelf, count=count, limit=limit, limits=limits)) as task:
         pass
     return
 

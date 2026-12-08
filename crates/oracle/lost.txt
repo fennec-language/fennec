@@ -1,0 +1,28 @@
+# The places the oracle could lose track of something it keeps for itself, by what each says: a
+# bug in the oracle if one is ever reached, which stops the run as `the oracle stopped: WHAT`, a
+# failure everywhere the oracle is used, never a refusal passed over. None is known to be reached.
+# Each says why it's believed it can't be, so the list shrinks by proving that in the code, as
+# `wrapped` did by taking only the wrapper it's called with. `tests/lost.rs` holds the code to this
+# list, and `.github/shrink-only.txt` holds the list to only shrinking. #3221 tracks it.
+#
+# What it says | why it's believed it can't happen | how many places say it
+#
+# A `Mutex` is poisoned only by a panic while it's held. The oracle's lints forbid `unwrap`,
+# `expect`, `panic` and indexing, so nothing in it is written to panic.
+standard output was lost | its lock is poisoned only by a panic while it's held | 1
+standard input was lost | its lock is poisoned only by a panic while it's held | 1
+the file system was lost | its lock is poisoned only by a panic while it's held | 2
+the databases were lost | their lock is poisoned only by a panic while it's held | 1
+a generator was lost | its source's lock is poisoned only by a panic while it's held | 2
+a `shared` value was lost | its lock is poisoned only by a panic while it's held | 2
+the tasks were lost | the scheduler's lock, and the wait on it, fail only once a panic has poisoned it | 4
+the orders of messages were lost | their lock is poisoned only by a panic while it's held | 4
+a launch was lost | the scopes' lock is poisoned only by a panic while it's held | 2
+# Seven are the scopes' lock, as above. Two find the call's own scope: a round starts only after
+# its call pushed it, and it's popped only once every round has ended.
+a `parallel` call was lost | its lock is poisoned only by a panic, and its scope is there from before its first round to after its last | 9
+# A task's number is where it was pushed onto the scheduler's tasks, which are never taken out.
+a task was lost | a task's number is its place among the tasks, which only grow | 5
+# A `with` pushes its source before its body runs and pops it after, however the body ended, so the
+# `with`s inside leave the sources as they found them.
+a `with` lost its source | a `with` pushes its source before its body and pops it after, however the body ends | 2

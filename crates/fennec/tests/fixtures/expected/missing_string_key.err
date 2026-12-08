@@ -1,0 +1,7 @@
+error: the dict has no key "a key long enough to live in a block"
+ --> <dir>/missing_string_key.fen:3:18
+  |
+3 |     stdout.print(counts["a key long enough to live in a block"])
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`

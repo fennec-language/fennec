@@ -1,0 +1,8 @@
+# There's no 128-bit type and no platform-sized one, since `int` already indexes.
+def main(stdout: Stdout):
+    # error: `i128` isn't a type
+    huge: i128 = 1
+    # error: `usize` isn't a type
+    # help: write `int`
+    index: usize = 0
+    stdout.print(huge, index)

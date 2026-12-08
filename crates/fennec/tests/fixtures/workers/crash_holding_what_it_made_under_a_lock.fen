@@ -19,7 +19,9 @@ def crashes(shelf: shared Shelf, turn: int, limits: list[int]):
 def adds(shelf: shared Shelf, turn: int):
     for step in range(200):
         lock shelf as ref held:
-            held.items.append(f"added in turn {turn} at step {step}, a text long enough for a block")
+            held.items.append(
+                f"added in turn {turn} at step {step}, a text long enough for a block",
+            )
             if len(held.items) > 50:
                 held.items.clear()
     return

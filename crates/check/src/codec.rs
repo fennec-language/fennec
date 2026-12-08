@@ -8,26 +8,15 @@ use fennec_syntax::codec::{Decode, Encode, Reader, Writer};
 use fennec_syntax::{codec_fields, codec_units};
 
 use crate::shapes::Writer as Saver;
-use crate::{Body, Crossing, Enum, Num, ParamType, Signature, Signatures, Struct, Type, Types};
+use crate::{Body, Enum, Num, ParamType, Signature, Signatures, Struct, Type, Types};
 
-codec_fields!(Signatures {
-    functions,
-    structs,
-    enums,
-    errors,
-    locals,
-    types,
-    lock_verdicts,
-    crossing,
-    own_saving
-});
+codec_fields!(Signatures { functions, structs, enums, errors, locals, types, lock_verdicts, own_saving });
 codec_fields!(Signature { params, returns, can_fail, generator, generics });
 codec_fields!(ParamType { name, ty, is_mut, default });
 codec_fields!(Struct { generics, fields, rules, annotations });
 codec_fields!(Enum { generics, cases, rules });
 codec_fields!(Types { functions });
 codec_fields!(Body { exprs, names, names_outer });
-codec_fields!(Crossing { types, worked_out });
 codec_units!(Num[I8, I16, I32, U8, U16, U32, U64, F32]);
 codec_units!(Saver[Library, Program]);
 
@@ -46,7 +35,6 @@ impl Encode for Type {
             | Type::Bytes => {}
             Type::Sized(num) => num.encode(to),
             Type::List(held)
-            | Type::Buffer(held)
             | Type::Set(held)
             | Type::Optional(held)
             | Type::Id(held)
@@ -78,7 +66,7 @@ fn tag_of(ty: &Type) -> u8 {
         Type::LiteralStr => 8,
         Type::Bytes => 9,
         Type::List(_) => 10,
-        Type::Buffer(_) => 11,
+        // 11 was `Buffer[T]`, cut 2026-12-08.
         Type::Array(..) => 12,
         Type::Set(_) => 13,
         Type::Dict(..) => 14,
@@ -113,7 +101,6 @@ impl Decode for Type {
             8 => Type::LiteralStr,
             9 => Type::Bytes,
             10 => Type::List(Decode::decode(from)?),
-            11 => Type::Buffer(Decode::decode(from)?),
             12 => Type::Array(Decode::decode(from)?, Decode::decode(from)?),
             13 => Type::Set(Decode::decode(from)?),
             14 => Type::Dict(Decode::decode(from)?, Decode::decode(from)?),
@@ -157,10 +144,10 @@ impl Signatures {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Signatures, check_to_emit, with_crossing};
+    use crate::{Signatures, check_to_emit};
 
-    /// What checking each example finds, what crosses between tasks worked out, reads back from
-    /// its bytes as it was and writes the same bytes again.
+    /// What checking each example finds reads back from its bytes as it was and writes the same
+    /// bytes again.
     #[test]
     fn what_every_example_checks_to_comes_back_as_it_was() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -171,7 +158,7 @@ mod tests {
                 continue;
             }
             let Ok(module) = fennec_syntax::parse(&std::fs::read_to_string(&path).unwrap()) else { continue };
-            let Ok(signatures) = with_crossing(|| check_to_emit(&module)) else { continue };
+            let Ok(signatures) = check_to_emit(&module) else { continue };
             let bytes = signatures.to_bytes();
             let back = Signatures::from_bytes(&bytes);
             assert!(back.as_ref() == Some(&signatures), "{} read back differently", path.display());

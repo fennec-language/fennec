@@ -222,6 +222,12 @@ impl Lowering<'_> {
                 Type::Optional(_) | Type::Union(_) => self.type_at(callee.span)?,
                 held => held,
             },
+            // A function taken from a list or a dict, as `steps[0](5)`, is typed as the function
+            // it may be, which is called as a closure of its arrow's type.
+            ExprKind::Index { .. } => match self.type_at(callee.span)? {
+                Type::Function(key) => self.context.arrow_of(&key)?,
+                held => held,
+            },
             _ => self.type_at(callee.span)?,
         };
         matches!(ty, Type::Arrow(..)).then_some(ty)

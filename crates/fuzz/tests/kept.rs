@@ -99,8 +99,6 @@ fn a_short_run_of_every_target_finds_nothing() {
         "parser",
         "formatter",
         "checker",
-        "lengths",
-        "ranges",
         "csv",
         "json",
         "json-rules",
@@ -123,6 +121,7 @@ fn a_short_run_of_every_target_finds_nothing() {
         "numbers",
         "time",
         "base64",
+        "replay-reader",
     ];
     // Those that run natively are left out, saying so, where nothing can be built.
     let native = [
@@ -140,6 +139,7 @@ fn a_short_run_of_every_target_finds_nothing() {
         "numbers",
         "pack",
         "postgres",
+        "replay-reader",
         "router",
         "time",
         "toml",
@@ -149,7 +149,7 @@ fn a_short_run_of_every_target_finds_nothing() {
     ];
     let left_out = printed.contains(
         "base64, csv, html, http-client, http-client-scripts, http-client-splits, http-server, http-sessions, http-splits, \
-         json, json-rules, numbers, pack, postgres, router, time, toml, toml-rules, url, utf8: left out",
+         json, json-rules, numbers, pack, postgres, replay-reader, router, time, toml, toml-rules, url, utf8: left out",
     );
     for target in targets {
         if left_out && native.contains(&target) {

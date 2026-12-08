@@ -1,0 +1,9 @@
+error: this calculation overflows an int
+ --> <dir>/overflow.fen:2:12
+  |
+2 |     return n * 9223372036854775807
+  |            ^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: ints are 64-bit; check the values involved, or use floats for very large numbers
+  = in `f`
+  = called from `main` at <dir>/overflow.fen:6:18

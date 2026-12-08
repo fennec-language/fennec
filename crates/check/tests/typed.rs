@@ -340,7 +340,12 @@ fn the_standard_library_writes_every_return_type() {
                 }
                 _ => continue,
             };
-            for def in defs.iter().filter(|def| def.ret.is_none()) {
+            // A method std declares `@intrinsic` is answered from the checker's own table, and
+            // `each_engine_method_std_declares_is_the_checkers` holds its return to it.
+            let engine_method = |def: &&FnDef| {
+                owner.is_some() && def.annotations.iter().any(|annotation| annotation.name == "intrinsic")
+            };
+            for def in defs.iter().filter(|def| def.ret.is_none() && !engine_method(def)) {
                 let key = owner.map_or_else(|| def.name.clone(), |owner| format!("{owner}.{}", def.name));
                 // A function of a module other than the core is known by its module's name too.
                 let found = checked.signatures.get(&key).or_else(|| {

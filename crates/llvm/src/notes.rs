@@ -26,7 +26,7 @@ impl Emit<'_, '_, '_> {
                 let at = self.notes_in(&slot, &kind, true)?.ok_or("a note on something without notes")?;
                 let (value, text_kind) = self.operand(text)?;
                 // The runtime takes over the text's block.
-                let block = if text_kind == Kind::Str && self.headers() {
+                let block = if text_kind == Kind::Str {
                     self.owned_text_block(&value)
                 } else {
                     self.retain(&value);
@@ -48,7 +48,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{list} = inttoptr i64 {got} to ptr"));
                 self.assign(dest.ok_or("notes no one keeps")?, &list)
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -111,7 +111,12 @@ impl Emit<'_, '_, '_> {
     /// Where the notes word is of the error held at `place`: the value itself when it's in place,
     /// and the address of its block when boxed, which is made its own first when it's to change.
     /// `None` when it has no notes.
-    fn notes_in(&mut self, place: &str, kind: &Kind, change: bool) -> Result<Option<String>, String> {
+    pub(crate) fn notes_in(
+        &mut self,
+        place: &str,
+        kind: &Kind,
+        change: bool,
+    ) -> Result<Option<String>, String> {
         let (Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id)) = *kind else { return Ok(None) };
         let layout = self.layout_of(id)?;
         let notes = notes_offset(layout);
@@ -162,7 +167,7 @@ impl Emit<'_, '_, '_> {
             .filter_map(|case| case.fields.first())
             .map(|field| Kind::from_ty(layouts, field.ty).map(|kind| (field.offset, kind)))
             .collect::<Option<_>>()
-            .ok_or("a union of errors holding something this backend doesn't take yet")?;
+            .ok_or("a union of errors holding something the compiler can't build yet")?;
         let found = self.place_for(&Kind::Int);
         let (tag, done) = (self.temp(), self.label("notes_found"));
         self.line(&format!("{tag} = load i64, ptr {base}"));

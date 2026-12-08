@@ -1,7 +1,0 @@
-source 805c5788409781084af0de297e9730fa258494ba4fc817131e957b7ace5ba630
-code 0
-stdout 32
-True False
-6 4
-["ana -> bo: 4"]
-stderr 0

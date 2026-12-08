@@ -347,9 +347,185 @@ impl PartialEq for Value {
     }
 }
 
+/// A copy of a value that no thread owns, as a test's fakes keep what the test scripted, for the
+/// test's tasks to be answered with on their own threads too. It's made back into a `Value` on the
+/// thread that's answered.
+#[derive(Debug)]
+pub(crate) enum Kept {
+    Unit,
+    None,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(Box<str>),
+    Bytes(Box<[u8]>),
+    List(Vec<Kept>),
+    Tuple(Vec<Kept>),
+    Dict(Vec<(Kept, Kept)>),
+    Set(Vec<Kept>),
+    Instance(Box<KeptInstance>),
+    Ok(Box<Kept>),
+    Err(Box<Kept>),
+    /// Each slot's tag and item.
+    Table(Vec<(u64, Option<Kept>)>),
+    Id(Id),
+    Capability(Capability),
+    Limited(Capability, Vec<Box<str>>),
+}
+
+/// An `Instance`, kept.
+#[derive(Debug)]
+pub(crate) struct KeptInstance {
+    type_name: Box<str>,
+    case: Option<Box<str>>,
+    fields: Vec<(Box<str>, Kept)>,
+    is_error: bool,
+    cause: Option<Kept>,
+    notes: Option<Vec<Box<str>>>,
+}
+
+impl Kept {
+    /// A copy of `value` no thread owns. `None` for a native value not looked inside, which only
+    /// a temporary holds, at its top: the runtime expands it before anything is given it.
+    pub(crate) fn of(value: &Value) -> Option<Kept> {
+        let all = |items: &[Value]| items.iter().map(Kept::of).collect::<Option<Vec<Kept>>>();
+        Some(match value {
+            Value::Unit => Kept::Unit,
+            Value::None => Kept::None,
+            Value::Bool(bool) => Kept::Bool(*bool),
+            Value::Int(int) => Kept::Int(*int),
+            Value::Float(float) => Kept::Float(*float),
+            Value::Str(text) => Kept::Str(Box::from(text.as_ref())),
+            Value::Bytes(bytes) => Kept::Bytes(Box::from(bytes.as_ref())),
+            Value::List(items) => Kept::List(all(items)?),
+            Value::Packed(packed) => return Kept::of(&packed.unpack()),
+            Value::Lent(_) => return None,
+            Value::Tuple(items) => Kept::Tuple(all(items)?),
+            Value::Dict(pairs) => Kept::Dict(
+                pairs
+                    .iter()
+                    .map(|(key, item)| Some((Kept::of(key)?, Kept::of(item)?)))
+                    .collect::<Option<_>>()?,
+            ),
+            Value::Set(items) => Kept::Set(all(items)?),
+            Value::Instance(instance) => Kept::Instance(Box::new(KeptInstance {
+                type_name: Box::from(instance.type_name.as_ref()),
+                case: instance.case.as_deref().map(Box::from),
+                fields: instance
+                    .fields
+                    .iter()
+                    .map(|(name, field)| Some((Box::from(name.as_ref()), Kept::of(field)?)))
+                    .collect::<Option<_>>()?,
+                is_error: instance.is_error,
+                cause: match &instance.cause {
+                    Some(cause) => Some(Kept::of(cause)?),
+                    None => None,
+                },
+                notes: instance
+                    .notes
+                    .as_ref()
+                    .map(|notes| notes.iter().map(|note| Box::from(note.as_ref())).collect()),
+            })),
+            Value::Ok(inner) => Kept::Ok(Box::new(Kept::of(inner)?)),
+            Value::Err(inner) => Kept::Err(Box::new(Kept::of(inner)?)),
+            Value::Table(table) => Kept::Table(
+                table
+                    .slots
+                    .iter()
+                    .map(|slot| {
+                        let item = match &slot.value {
+                            Some(item) => Some(Kept::of(item)?),
+                            None => None,
+                        };
+                        Some((slot.tag, item))
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            Value::Id(id) => Kept::Id(*id),
+            Value::Capability(capability) => Kept::Capability(*capability),
+            Value::Limited(limited) => Kept::Limited(
+                limited.capability,
+                limited.allowed.iter().map(|allowed| Box::from(allowed.as_ref())).collect(),
+            ),
+        })
+    }
+
+    /// The value it's a copy of, owned by this thread.
+    pub(crate) fn value(&self) -> Value {
+        let all = |items: &[Kept]| items.iter().map(Kept::value).collect::<Vec<Value>>();
+        match self {
+            Kept::Unit => Value::Unit,
+            Kept::None => Value::None,
+            Kept::Bool(bool) => Value::Bool(*bool),
+            Kept::Int(int) => Value::Int(*int),
+            Kept::Float(float) => Value::Float(*float),
+            Kept::Str(text) => Value::str(text),
+            Kept::Bytes(bytes) => Value::Bytes(Rc::from(bytes.as_ref())),
+            Kept::List(items) => Value::list(all(items)),
+            Kept::Tuple(items) => Value::tuple(all(items)),
+            Kept::Dict(pairs) => Value::Dict(Rc::new(crate::pairs::Pairs::from(
+                pairs.iter().map(|(key, item)| (key.value(), item.value())).collect::<Vec<_>>(),
+            ))),
+            Kept::Set(items) => Value::Set(Rc::new(all(items))),
+            Kept::Instance(instance) => Value::Instance(Rc::new(Instance {
+                type_name: Rc::from(instance.type_name.as_ref()),
+                case: instance.case.as_deref().map(Rc::from),
+                fields: instance
+                    .fields
+                    .iter()
+                    .map(|(name, field)| (Rc::from(name.as_ref()), field.value()))
+                    .collect(),
+                is_error: instance.is_error,
+                cause: instance.cause.as_ref().map(Kept::value),
+                notes: instance
+                    .notes
+                    .as_ref()
+                    .map(|notes| Rc::new(notes.iter().map(|note| Rc::from(note.as_ref())).collect())),
+            })),
+            Kept::Ok(inner) => Value::Ok(Rc::new(inner.value())),
+            Kept::Err(inner) => Value::Err(Rc::new(inner.value())),
+            Kept::Table(slots) => Value::Table(Rc::new(Table::new(
+                slots
+                    .iter()
+                    .map(|(tag, item)| Slot { tag: *tag, value: item.as_ref().map(Kept::value) })
+                    .collect(),
+            ))),
+            Kept::Id(id) => Value::Id(*id),
+            Kept::Capability(capability) => Value::Capability(*capability),
+            Kept::Limited(capability, allowed) => Value::Limited(Rc::new(crate::limits::Limited {
+                capability: *capability,
+                allowed: allowed.iter().map(|allowed| Rc::from(allowed.as_ref())).collect(),
+            })),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Id;
+    use super::{Id, Kept, Value};
+
+    /// A value kept apart from its thread comes back the same, through every kind that holds others.
+    #[test]
+    fn a_kept_value_comes_back_the_same() {
+        let error = Value::made_case("ProcessError", "Failed", vec![("code", Value::Int(2))]);
+        let pairs = crate::pairs::Pairs::from(vec![(Value::str("a"), Value::Float(1.5))]);
+        let value = Value::tuple(vec![
+            Value::list(vec![
+                Value::Unit,
+                Value::None,
+                Value::Bool(true),
+                Value::Bytes(std::rc::Rc::from(&b"\x00\xff"[..])),
+            ]),
+            Value::Dict(std::rc::Rc::new(pairs)),
+            Value::Set(std::rc::Rc::new(vec![Value::Int(-3)])),
+            Value::Ok(std::rc::Rc::new(error.clone())),
+            Value::Err(std::rc::Rc::new(error)),
+            Value::Id(Id { slot: 1, generation: 2, tag: 3 }),
+        ]);
+        let kept = Kept::of(&value).expect("nothing native in it");
+        let back = std::thread::spawn(move || kept).join().expect("the thread gave it back").value();
+        assert_eq!(back, value);
+    }
 
     /// An `Id`'s key packs its slot above its generation, and comes back the same.
     #[test]

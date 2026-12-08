@@ -21,7 +21,7 @@ pub(crate) const NOT_GIVEN: &str = "a function reaches outside itself only throu
 /// Gives the errors about a capability a function wasn't given the fix that threads it through.
 /// The errors about one capability get one fix between them, on the first, so a caller two of
 /// them share is given it once.
-pub fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
+pub(crate) fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     let kit = Kit::of(module);
     let mut asked: Asked<'_> = Vec::new();
     for (at, diagnostic) in diagnostics.iter().enumerate() {
@@ -97,10 +97,10 @@ enum Stopped {
 /// The capability an error says a function wasn't given, by its name and its type, when it's one
 /// with no fix of its own.
 fn not_given(diagnostic: &Diagnostic) -> Option<(String, String)> {
-    if !diagnostic.fixes.is_empty() || !diagnostic.help.as_deref()?.starts_with(NOT_GIVEN) {
+    let fennec_syntax::Kind::NotGiven { name } = diagnostic.kind()? else { return None };
+    if !diagnostic.fixes.is_empty() {
         return None;
     }
-    let name = diagnostic.message.strip_prefix('`')?.strip_suffix("` doesn't exist")?;
     let mut letters = name.chars();
     let ty: String = letters.next()?.to_uppercase().chain(letters).collect();
     Some((name.to_owned(), ty))

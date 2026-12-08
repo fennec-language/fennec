@@ -229,7 +229,7 @@ fn pool_cases(out: &mut String, indent: &str, alone: bool) {
     let named = if alone { "" } else { "PoolError" };
     let _ = write!(
         out,
-        "{indent}case {named}.Timeout():\n{indent}    stdout.print(\"timed out\")\n{indent}case \
+        "{indent}case {named}.TimedOut():\n{indent}    stdout.print(\"timed out\")\n{indent}case \
          {named}.Open(reason=reason):\n{indent}    stdout.print(\"open failed\", reason)\n{indent}case \
          {named}.Closed:\n{indent}    stdout.print(\"closed\")\n"
     );
@@ -269,7 +269,7 @@ fn steps_written(
                 let _ = write!(
                     helpers,
                     "def waited{id}_{at}(links: Pool[Link{id}], stdout: Stdout) fails PoolError:\n    with \
-                     links.take(wait=5ms)? as held:\n        stdout.print(\"took\", held.number)\n\n"
+                     links.take(timeout=5ms)? as held:\n        stdout.print(\"took\", held.number)\n\n"
                 );
                 let _ = writeln!(body, "{indent}waited{id}_{at}(links, stdout) except why:");
                 pool_cases(body, &format!("{indent}    "), true);
@@ -281,7 +281,7 @@ fn steps_written(
                      links.take()? as held:\n        stdout.print(\"task took\", held.number)\n        numbers = \
                      [held.number]\n        stdout.print(numbers[held.number])\n\ndef crashing{id}_{at}(links: \
                      Pool[Link{id}], stdout: Stdout) fails PoolError | Crashed:\n    with launch(() => \
-                     crasher{id}_{at}(links, stdout)?)?:\n        pass\n\n"
+                     crasher{id}_{at}(links, stdout))?:\n        pass\n\n"
                 );
                 let _ = writeln!(
                     body,

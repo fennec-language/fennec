@@ -6,8 +6,6 @@ name: CodeQL
 on:
   push:
     branches: [main]
-  # `staging.yml` runs this on the commit it may move main to.
-  workflow_call:
   schedule:
     - cron: "23 4 * * 1"
 
@@ -17,9 +15,8 @@ permissions:
 # A newer push to the same pull request cancels its older run. Pushes to main share a group, which
 # keeps one running and only the newest waiting: each run covers every commit before it, and the
 # one running finishes, as it's what saves the caches pull requests start from. Anything else,
-# like a merge group or a run for `staging.yml`, gets a group of its own, since sharing one would
-# drop some that are needed.
-# The name is written out, since `staging.yml` runs this and CI together, under its own name.
+# like a merge group or a scheduled run, gets a group of its own, since sharing one would drop some
+# that are needed.
 concurrency:
   group: CodeQL-${{ github.event_name == 'pull_request' && github.ref || github.ref == 'refs/heads/main' && github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -61,12 +58,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: needs.changes.outputs.docs_only != 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: needs.changes.outputs.docs_only != 'true'
         with:
           category: /language:${{ matrix.language }}
@@ -78,7 +75,7 @@ jobs:
         run: |
           echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "CodeQL", "rules": []}}, "results": []}]}' \
             > "$RUNNER_TEMP/empty.sarif"
-      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: needs.changes.outputs.docs_only == 'true'
         with:
           sarif_file: ${{ runner.temp }}/empty.sarif

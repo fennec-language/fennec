@@ -1,12 +1,14 @@
-//! `positional-arguments`: an argument whose meaning can't be read from the call has to be named,
-//! or the program doesn't compile.
-//! That's a bare `True` or `False`, an argument beside a parameter of the same type, which is easy
-//! to swap unnoticed, and any argument past the first when there are three or more, unless every
-//! two neighbors have types that can't hold each other's values, so a swap wouldn't compile. The
-//! first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which
-//! say only which comes first, as in `dot(a, b)`: naming them at the call would say nothing more. A call this can't be sure of the target of isn't flagged:
-//! a name a function binds itself might be anything, and so might a method or case with the same
-//! name but different parameters on two types, since which type isn't known here.
+//! `positional-arguments`: when a call passes two or more arguments by position, a bare `True` or
+//! `False` among them is passed by name, or the program doesn't compile. Its fix writes the name
+//! when every function, method or case the call could be takes the same one there; a method two
+//! types have with different parameters can be either, as which type isn't known here. A call
+//! through a function value, a name a function binds itself, has no parameter names to write, and
+//! isn't looked at.
+//!
+//! `same-typed-arguments`, a hint that never fails a build: neighboring arguments a call passes by
+//! position to parameters of one type, which a swap would leave compiling. Neighbors each written as
+//! their own parameter's name, as in `spawn(count, seed)` for `spawn(count: int, seed: int)`,
+//! already say which is which.
 
 use std::collections::{HashMap, HashSet};
 
@@ -59,8 +61,6 @@ struct Callees<'m> {
     enums: HashSet<&'m str>,
     /// The names some function binds for itself, which might not mean what's defined here.
     locals: HashSet<&'m str>,
-    /// Interfaces and aliases, whose values can be of other types.
-    open_types: HashSet<&'m str>,
 }
 
 /// The names a block binds, and those of the blocks inside it.
@@ -109,12 +109,6 @@ impl<'m> Callees<'m> {
                 }
                 Item::Enum(def) => self.add_enum(def),
                 Item::Extend(extension) => self.add_methods(&extension.methods, &extension.generics),
-                Item::Interface(interface) => {
-                    self.open_types.insert(&interface.name);
-                }
-                Item::TypeAlias { name, .. } => {
-                    self.open_types.insert(name);
-                }
                 _ => {}
             }
         }
@@ -135,33 +129,30 @@ impl<'m> Callees<'m> {
         }
     }
 
-    /// Whether no value of one parameter's type is a value of the other's, so passing them
-    /// swapped wouldn't compile. `int` and `int?` aren't: an `int` passes as either.
-    fn distinct(&self, a: &Taken<'_>, b: &Taken<'_>) -> bool {
-        let fixed = |taken: &Taken<'_>| {
-            let ty = taken.ty?;
-            (!taken.generic && !self.open_types.contains(ty.name.as_str())).then(|| ty.name.clone())
-        };
-        fixed(a).zip(fixed(b)).is_some_and(|(a, b)| a != b)
-    }
-
-    /// What a call's target takes, if there's only one thing it can be.
-    fn of_call(&self, callee: &Expr) -> Option<&Takes<'m>> {
-        let the_one = |found: &'_ Vec<Takes<'m>>| -> bool {
-            found.first().is_some_and(|first| found.iter().all(|other| other == first))
-        };
+    /// Everything a call's target can be: the function, constructor or case of its name, or every
+    /// method of its name on any type. None for a name a function binds itself.
+    fn candidates(&self, callee: &Expr) -> Vec<&Takes<'m>> {
         match &callee.kind {
-            ExprKind::Name(name) if self.locals.contains(name.as_str()) => None,
-            ExprKind::Name(name) => self.named.get(name.as_str()),
-            ExprKind::Variant(name) => self.cases.get(name.as_str()).filter(|found| the_one(found))?.first(),
+            ExprKind::Name(name) if self.locals.contains(name.as_str()) => Vec::new(),
+            ExprKind::Name(name) => self.named.get(name.as_str()).into_iter().collect(),
+            ExprKind::Variant(name) => {
+                self.cases.get(name.as_str()).map(|found| found.iter().collect()).unwrap_or_default()
+            }
             ExprKind::Attr { object, name, .. } => {
                 let on_an_enum =
                     matches!(&object.kind, ExprKind::Name(owner) if self.enums.contains(owner.as_str()));
                 let found = if on_an_enum { &self.cases } else { &self.methods };
-                found.get(name.as_str()).filter(|found| the_one(found))?.first()
+                found.get(name.as_str()).map(|found| found.iter().collect()).unwrap_or_default()
             }
-            _ => None,
+            _ => Vec::new(),
         }
+    }
+
+    /// What a call's target takes, if there's only one thing it can be.
+    fn of_call(&self, callee: &Expr) -> Option<&Takes<'m>> {
+        let found = self.candidates(callee);
+        let first = *found.first()?;
+        found.iter().all(|other| *other == first).then_some(first)
     }
 }
 
@@ -175,26 +166,26 @@ fn same_type(a: Option<&TypeExpr>, b: Option<&TypeExpr>) -> bool {
     a.zip(b).is_some_and(|(a, b)| same(a, b))
 }
 
-/// Parameter names that say only where a parameter comes, which the position says already, as in
-/// `dot(a, b)` or `max(a, b)`: an argument isn't asked to be named for one of these, and
-/// `short-name` takes one as a parameter's name.
-pub(crate) const PLACEHOLDERS: [&str; 4] = ["a", "b", "c", "d"];
-
-fn placeholder(taken: Option<&Taken<'_>>) -> bool {
-    taken.is_some_and(|taken| PLACEHOLDERS.contains(&taken.name))
+/// Whether the argument at `at` is a plain name, the same as its parameter's, as `count` is in
+/// `spawn(count, seed)` for `spawn(count: int, seed: int)`: its name already says which it's for.
+fn named_as_its_parameter(args: &[&Arg], takes: &Takes<'_>, at: usize) -> bool {
+    let name = args.get(at).and_then(|arg| match &arg.value.kind {
+        ExprKind::Name(name) => Some(name.as_str()),
+        _ => None,
+    });
+    name.is_some_and(|name| takes.get(at).is_some_and(|taken| taken.name == name))
 }
 
-/// Why the positional argument at `at`, not the first, has to be named, if it does, where `many`
-/// says there are three or more that a swap could go unnoticed among.
-fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize, many: bool) -> Option<String> {
+/// Why the positional argument at `at`, not the first, is worth naming, if it is: a neighbor takes
+/// the same type, and the two aren't each written as their own parameter's name.
+fn swappable(args: &[&Arg], takes: &Takes<'_>, at: usize) -> Option<String> {
     let param = |at: usize| takes.get(at);
     let ty = |at: usize| param(at).and_then(|taken| taken.ty);
-    if let Some(ExprKind::Bool(value)) = args.get(at).map(|arg| &arg.value.kind) {
-        let written = if *value { "True" } else { "False" };
-        return Some(format!("a bare `{written}` doesn't say what it's for"));
-    }
     for other in [at - 1, at + 1] {
-        if same_type(ty(at), ty(other)) && !(placeholder(param(at)) && placeholder(param(other))) {
+        // Two neighbors each written as its own parameter's name can't be swapped unnoticed.
+        let both_say_what_they_are = named_as_its_parameter(args, takes, at)
+            && (other >= args.len() || named_as_its_parameter(args, takes, other));
+        if same_type(ty(at), ty(other)) && !both_say_what_they_are {
             let (one, two) = (param(at.min(other))?.name, param(at.max(other))?.name);
             let shown = ty(at).map_or_else(String::new, type_text);
             return Some(format!(
@@ -202,7 +193,7 @@ fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize, many: bool) -> Option
             ));
         }
     }
-    many.then(|| "three or more arguments in a row are easy to get backwards".to_owned())
+    None
 }
 
 /// A type as it's written: `list[int]`, `shared Account`, `(int, str)?`.
@@ -235,8 +226,16 @@ fn written_start(sources: &Sources, value: Span) -> u32 {
     let Some((_, text, base)) = sources.file_at(value) else { return value.start };
     let Ok(mut at) = usize::try_from(value.start - base) else { return value.start };
     let mut start = at;
-    while let Some(before) = at.checked_sub(1).and_then(|before| text.as_bytes().get(before)) {
+    let bytes = text.as_bytes();
+    while let Some(before) = at.checked_sub(1).and_then(|before| bytes.get(before)) {
+        // A bracket right after a name, `]` or `)` is the call's own, not one around the argument.
+        let opens_the_call = |at: usize| {
+            at.checked_sub(2)
+                .and_then(|named| bytes.get(named))
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b']' | b')'))
+        };
         match before {
+            b'(' if opens_the_call(at) => break,
             b'(' => start = at - 1,
             b' ' | b'\t' | b'\n' => {}
             _ => break,
@@ -246,35 +245,96 @@ fn written_start(sources: &Sources, value: Span) -> u32 {
     u32::try_from(start).map_or(value.start, |start| base + start)
 }
 
-fn call(callees: &Callees<'_>, args: &[Arg], takes: &Takes<'_>, sources: &Sources) -> Option<Lint> {
+/// The arguments a call passes by position, before its first named one, when there are two or
+/// more and none is `mut`.
+fn positional(args: &[Arg]) -> Option<Vec<&Arg>> {
     let positional: Vec<&Arg> = args.iter().take_while(|arg| arg.name.is_none()).collect();
-    if positional.len() < 2 || positional.len() > takes.len() || positional.iter().any(|arg| arg.is_mut) {
-        return None;
-    }
-    let passed = takes.get(..positional.len())?;
-    let many = positional.len() >= 3
-        && !passed.iter().all(|taken| placeholder(Some(taken)))
-        && !passed.windows(2).all(|pair| matches!(pair, [a, b] if callees.distinct(a, b)));
-    let (first, why) =
-        (1..positional.len()).find_map(|at| needs_name(&positional, takes, at, many).map(|why| (at, why)))?;
-    let name = takes.get(first)?.name;
-    let at = positional.get(first)?.value.span;
-    let mut diagnostic = Diagnostic::new(format!("{why}: name it, as `{name}=`"), at)
-        .with_help("an argument named at the call shows which parameter it's for, so a swap can't hide");
-    // What follows a named argument has to be named too.
-    for (arg, taken) in positional.iter().zip(takes).skip(first) {
+    (positional.len() >= 2 && !positional.iter().any(|arg| arg.is_mut)).then_some(positional)
+}
+
+/// Fixes naming each positional argument from `from` on, as the parameters `takes` gives them:
+/// what follows a named argument has to be named too.
+fn naming(
+    diagnostic: Diagnostic,
+    positional: &[&Arg],
+    names: &[&str],
+    from: usize,
+    sources: &Sources,
+) -> Diagnostic {
+    let mut diagnostic = diagnostic;
+    for (arg, name) in positional.iter().zip(names).skip(from) {
         let start = written_start(sources, arg.value.span);
-        diagnostic = diagnostic.with_fix(Span { start, end: start }, format!("{}=", taken.name));
+        diagnostic = diagnostic.with_fix(Span { start, end: start }, format!("{name}="));
     }
+    diagnostic
+}
+
+/// The first bare `True` or `False` a call passes by position among two or more, refused.
+fn bare_bool<'m>(args: &[Arg], found: &[&Takes<'m>], sources: &Sources) -> Option<Lint> {
+    let positional = positional(args)?;
+    let found: Vec<&Takes<'_>> =
+        found.iter().copied().filter(|takes| positional.len() <= takes.len()).collect();
+    let first = *found.first()?;
+    let at = positional.iter().position(|arg| matches!(arg.value.kind, ExprKind::Bool(_)))?;
+    let written =
+        if matches!(positional.get(at)?.value.kind, ExprKind::Bool(true)) { "True" } else { "False" };
+    let names_of = |takes: &Takes<'m>| -> Vec<&'m str> {
+        takes.iter().take(positional.len()).map(|taken| taken.name).collect()
+    };
+    let names = names_of(first);
+    let agreed = found.iter().all(|takes| names_of(takes) == names);
+    let span = positional.get(at)?.value.span;
+    let help = "an argument named at the call says what it's for, which a bare `True` or `False` doesn't";
+    let diagnostic = if agreed {
+        let name = names.get(at)?;
+        let said = Diagnostic::new(
+            format!("a bare `{written}` doesn't say what it's for: name it, as `{name}=`"),
+            span,
+        )
+        .with_help(help);
+        naming(said, &positional, &names, at, sources)
+    } else {
+        Diagnostic::new(format!("a bare `{written}` doesn't say what it's for: name it"), span)
+            .with_help(help)
+    };
     Some(Lint::new("positional-arguments", diagnostic))
 }
 
+/// The first neighbors of one type a call passes by position, as a hint.
+fn neighbors(args: &[Arg], takes: &Takes<'_>) -> Option<Lint> {
+    let positional = positional(args)?;
+    if positional.len() > takes.len() {
+        return None;
+    }
+    let (first, why) =
+        (1..positional.len()).find_map(|at| swappable(&positional, takes, at).map(|why| (at, why)))?;
+    let name = takes.get(first)?.name;
+    let at = positional.get(first)?.value.span;
+    // No fix: `fennec fix` makes every fix it's given, and a hint isn't a change anyone asked for.
+    let said = Diagnostic::new(format!("{why}: naming it, as `{name}=`, says which is which"), at)
+        .with_help("an argument named at the call shows which parameter it's for, so a swap can't hide");
+    Some(Lint::hint("same-typed-arguments", said))
+}
+
+/// Each call with a bare `True` or `False` among two or more arguments passed by position.
 pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
     let callees = Callees::of(module);
     let mut found = Vec::new();
     fennec_syntax::read::exprs(module, &mut |expr| {
         if let ExprKind::Call { callee, args } = &expr.kind {
-            found.extend(callees.of_call(callee).and_then(|takes| call(&callees, args, takes, sources)));
+            found.extend(bare_bool(args, &callees.candidates(callee), sources));
+        }
+    });
+    found
+}
+
+/// Each call that passes neighbors of one type by position, to a target it can only be, as hints.
+pub(crate) fn hints(module: &Module) -> Vec<Lint> {
+    let callees = Callees::of(module);
+    let mut found = Vec::new();
+    fennec_syntax::read::exprs(module, &mut |expr| {
+        if let ExprKind::Call { callee, args } = &expr.kind {
+            found.extend(callees.of_call(callee).and_then(|takes| neighbors(args, takes)));
         }
     });
     found

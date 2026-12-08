@@ -1,0 +1,62 @@
+# The `.fen` files fmt-check-all.sh leaves out of the format check, each with why after a tab and
+# `# `: a test input that doesn't parse, or isn't formatted, on purpose. Every other `.fen` file git
+# tracks is held to `fennec fmt --check`. Each listed file must be one git tracks that still
+# doesn't parse or isn't formatted, or the check fails, so no file stays listed past its reason.
+crates/fennec/tests/fixtures/old_failure_forms.fen	# the failure forms Fennec dropped, each refused with its fix by syntax_errors.rs and cli.rs: "a `with` source's cleanup is written `lend x except:`"
+docs/claims/no-classes-refused.fen	# the language page's claim that there are no classes, shown by the syntax error "Fennec doesn't have `class`" its `# error:` line names
+docs/claims/no-handle-keyword-refused.fen	# the language page's claim that there's no `handle` keyword, shown by the syntax error "expected the end of the line, found `Connection`" its `# error:` line names
+examples/errors/assert_message.fen	# an example of the syntax error "an `assert` takes no message after a `,`", pinned in its .err
+examples/errors/assign_to_tuple_with_op.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
+examples/errors/async_def.fen	# an example of the syntax error "Fennec doesn't have `async`", pinned in its .err
+examples/errors/backslash_continuation.fen	# an example of the syntax error "Fennec doesn't go on to the next line with `\`", pinned in its .err
+examples/errors/chain_on_next_line.fen	# an example of the syntax error "a chain of calls goes on to the next line only inside brackets", pinned in its .err
+examples/errors/chained_assignment.fen	# an example of the syntax error "Fennec gives one name its value at a time", pinned in its .err
+examples/errors/class.fen	# an example of the syntax error "Fennec doesn't have `class`", pinned in its .err
+examples/errors/dataclass.fen	# an example of the syntax error "Fennec doesn't have `@dataclass`", pinned in its .err
+examples/errors/default_field_first.fen	# an example of the syntax error "`name` has no default, so it has to come before the ones that do", pinned in its .err
+examples/errors/default_not_plain.fen	# an example of the syntax error "a parameter's default has to be a plain value", pinned in its .err
+examples/errors/del_item.fen	# an example of the syntax error "Fennec doesn't have `del`", pinned in its .err
+examples/errors/dunder_init.fen	# an example of the syntax error "Fennec doesn't have `__init__`", pinned in its .err
+examples/errors/dunder_name_main.fen	# an example of the syntax error "Fennec doesn't have `__name__`", pinned in its .err
+examples/errors/dunder_str.fen	# an example of the syntax error "Fennec doesn't have `__str__`", pinned in its .err
+examples/errors/duration_minutes.fen	# an example of the syntax error "`5m` uses `m`, which isn't a unit of time", pinned in its .err
+examples/errors/else_if.fen	# an example of the syntax error "Fennec writes `else if` as `elif`", pinned in its .err
+examples/errors/empty_fstring_braces.fen	# an example of the syntax error "this f-string has an empty `{}`", pinned in its .err
+examples/errors/except_as.fen	# an example of the syntax error "Fennec doesn't name a failure with `as`", pinned in its .err
+examples/errors/except_bare.fen	# an example of the syntax error "`except` names the failure it handles", pinned in its .err
+examples/errors/except_inside_an_expression.fen	# an example of the syntax error "`except` goes after a whole right side, a bare call or `return`", pinned in its .err
+examples/errors/except_type_without_brackets.fen	# an example of the syntax error "`InvalidValue` after `except` would name any failure", pinned in its .err
+examples/errors/export_field.fen	# an example of the syntax error "a field or method has no `export` of its own", pinned in its .err
+examples/errors/extend_field.fen	# an example of the syntax error "an extension adds methods only", pinned in its .err
+examples/errors/finally.fen	# an example of the syntax error "Fennec doesn't have `finally`", pinned in its .err
+examples/errors/fstring_lone_brace.fen	# an example of the syntax error "`}` without a matching `{`", pinned in its .err
+examples/errors/fstring_repr.fen	# an example of the syntax error "an f-string has no `!r`", pinned in its .err
+examples/errors/global.fen	# an example of the syntax error "Fennec doesn't have `global`", pinned in its .err
+examples/errors/keyword_local.fen	# an example of the syntax error "expected a value, found `=`", pinned in its .err
+examples/errors/keyword_where_value_expected.fen	# an example of the syntax error "`if` doesn't give a value over several lines", pinned in its .err
+examples/errors/kwargs.fen	# an example of the syntax error "Fennec doesn't have `**options`", pinned in its .err
+examples/errors/lambda.fen	# an example of the syntax error "Fennec doesn't have `lambda`", pinned in its .err
+examples/errors/missing_paren.fen	# an example of the syntax error "expected `)`, found `stdout`", pinned in its .err
+examples/errors/mut_at_top_level.fen	# an example of the syntax error "there's no `mut` at the top level of a file, so there's no state shared between functions", pinned in its .err
+examples/errors/mut_named_argument.fen	# an example of the syntax error "expected `)`, found `=`", pinned in its .err
+examples/errors/mut_on_a_parameter.fen	# an example of the syntax error "a parameter is written `ref`, not `mut`", pinned in its .err
+examples/errors/nonlocal.fen	# an example of the syntax error "Fennec doesn't have `nonlocal`", pinned in its .err
+examples/errors/not_yet.fen	# an example of the syntax error "`unsafe` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
+examples/errors/pattern_expected.fen	# an example of the syntax error "expected a pattern, found `+`", pinned in its .err
+examples/errors/raise.fen	# an example of the syntax error "Fennec doesn't have `raise`", pinned in its .err
+examples/errors/reserved_name.fen	# an example of the syntax error "`unsafe` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
+examples/errors/reserved_statement.fen	# an example of the syntax error "`extern` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
+examples/errors/reserved_value.fen	# an example of the syntax error "`extern` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
+examples/errors/semicolon.fen	# an example of the syntax error "Fennec doesn't use `;`", pinned in its .err
+examples/errors/single_quotes.fen	# an example of the syntax error "a string is written in double quotes", pinned in its .err
+examples/errors/star_args.fen	# an example of the syntax error "Fennec doesn't have `*numbers`", pinned in its .err
+examples/errors/star_unpacking.fen	# an example of the syntax error "Fennec doesn't unpack with `*`", pinned in its .err
+examples/errors/tab_inside_line.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
+examples/errors/tabs.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
+examples/errors/tabs_mixed_with_spaces.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
+examples/errors/try_except.fen	# an example of the syntax error "Fennec doesn't have `try`", pinned in its .err
+examples/errors/tuple_item_by_dot.fen	# an example of the syntax error "a tuple's items are read with brackets, not `.1`", pinned in its .err
+examples/errors/unclosed_string.fen	# an example of the syntax error "this string never ends", pinned in its .err
+examples/errors/value_expected.fen	# an example of the syntax error "expected a value, found `)`", pinned in its .err
+examples/errors/walrus.fen	# an example of the syntax error "Fennec doesn't have `:=`", pinned in its .err
+examples/errors/with_names_count.fen	# an example of the syntax error "this `with` holds 2 values but names 1", pinned in its .err

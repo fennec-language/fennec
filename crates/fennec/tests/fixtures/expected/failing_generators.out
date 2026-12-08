@@ -1,0 +1,8 @@
+10 TooBig(at=2)
+too big 2
+Named(who="a long name for number 3 in a block") 01234
+a long name for number 1 in a block
+0 Named(who="none")
+1 1
+2 3
+3 TooBig(at=2)

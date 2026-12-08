@@ -75,9 +75,9 @@ pub(crate) enum Change {
     Bump(i64, Arg),
     /// `held.counts[key] = arg`, its key by place in `KEYS`.
     SetCount(usize, Arg),
-    /// `_ = held.counts.remove(key)`, which takes nothing for a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which takes nothing for a key that isn't there.
     Remove(usize),
-    /// `_ = held.counts.pop(key)`, which crashes for a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which gives `None` for a key that isn't there.
     PopCount(usize),
     /// `held.rows[at].append(arg)`, which crashes for a row outside the list.
     AppendRow(i64, Arg),
@@ -341,10 +341,7 @@ impl Bag {
                     }
                 }
                 Change::Remove(at) => bag.counts.retain(|(held, _)| *held != key(*at)),
-                Change::PopCount(at) => {
-                    let place = bag.counts.iter().position(|(held, _)| *held == key(*at)).ok_or(crashed)?;
-                    bag.counts.remove(place);
-                }
+                Change::PopCount(at) => bag.counts.retain(|(held, _)| *held != key(*at)),
                 Change::AppendRow(at, arg) => {
                     let value = bag.arg(*arg, number)?;
                     let at = place_in(*at, bag.rows.len()).ok_or(crashed)?;
@@ -474,8 +471,8 @@ fn change_written(id: usize, change: &Change, indent: &str) -> String {
         Change::AddTwice(arg) => format!("held.add_twice({})", arg_written(*arg)),
         Change::Bump(at, arg) => format!("held.items[{at}] += {}", arg_written(*arg)),
         Change::SetCount(at, arg) => format!("held.counts[\"{}\"] = {}", key(*at), arg_written(*arg)),
-        Change::Remove(at) => format!("_ = held.counts.remove(\"{}\")", key(*at)),
-        Change::PopCount(at) => format!("_ = held.counts.pop(\"{}\")", key(*at)),
+        // A dict takes a key out with `pop` alone, whichever change asked.
+        Change::Remove(at) | Change::PopCount(at) => format!("_ = held.counts.pop(\"{}\")", key(*at)),
     };
     format!("{indent}{line}\n")
 }
@@ -518,8 +515,6 @@ pub(crate) fn written(crew: &Crew) -> String {
     }
     let turned = if fails { format!(" | Turned{id}") } else { String::new() };
     let worker_fails = if fails { format!(" fails Turned{id}") } else { String::new() };
-    // A worker that can fail passes it up through its arrow function.
-    let passed = if fails { "?" } else { "" };
     let _ = writeln!(out, "def crew_worker{id}(inbox: Inbox[int], box: shared Racked{id}){worker_fails}:");
     out.push_str("    for number in inbox:\n");
     for (at, changes) in crew.locks.iter().enumerate() {
@@ -531,8 +526,8 @@ pub(crate) fn written(crew: &Crew) -> String {
     }
     let _ = write!(
         out,
-        "\ndef crew_sent{id}(box: shared Racked{id}, items: list[int]) fails Crashed | Closed | Timeout{turned}:\n    \
-         with launch((inbox) => crew_worker{id}(inbox, box){passed})? as sends:\n        for item in items:\n            \
+        "\ndef crew_sent{id}(box: shared Racked{id}, items: list[int]) fails Crashed | Closed | TimedOut{turned}:\n    \
+         with launch((inbox) => crew_worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
          sends.send(item)?\n\n"
     );
     let counts: Vec<String> = crew.counts.iter().map(|(at, n)| format!("\"{}\": {n}", key(*at))).collect();
@@ -553,7 +548,7 @@ pub(crate) fn written(crew: &Crew) -> String {
         let _ = write!(
             out,
             "    crew_sent{id}(box, items={}) except why:\n        case Crashed():\n            stdout.print(\"crashed\")\n        \
-             case Closed():\n            stdout.print(\"closed\")\n        case Timeout():\n            \
+             case Closed():\n            stdout.print(\"closed\")\n        case TimedOut():\n            \
              stdout.print(\"timeout\")\n{turned_case}    lock box as ref held:\n        held.add_twice((len(held.items) * {}))\n        \
              stdout.print(len(held.items), held.counts)\n    lock box as held:\n        stdout.print(held)\n",
             ints_written(numbers),

@@ -2,9 +2,8 @@
 # union and a struct holding one, a struct holding an optional number, and an enum with a case
 # that holds a list, which isn't flat; an enum of only names, and one whose cases hold a float, a
 # bool, a sized number, bytes, an optional string and a struct kept in place. Each case is sent,
-# its strings short, long and missing, and each arrives as it was sent while the sender changes its own after. It prints the
-# same with flat messages sent as their words and with FENNEC_BLOCK_MESSAGES=1, and ends with
-# nothing held.
+# its strings short, long and missing, and each arrives as it was sent while the sender changes
+# its own after. It ends with nothing held.
 from std.concurrent import Closed, Crashed, Inbox
 
 enum Event:
@@ -138,7 +137,10 @@ def sent(stdout: Stdout) fails Closed | Crashed:
         text += " (changed by the sender)"
     with launch((inbox) => numbered(inbox, stdout))? as sends:
         for seq in range(3):
-            event = Event.Say(user=seq, text=text) if seq % 2 == 0 else Event.Join(user=seq, room=seq * 10)
+            event = Event.Say(user=seq, text=text) if seq % 2 == 0 else Event.Join(
+                user=seq,
+                room=seq * 10,
+            )
             sends.send(Said(seq=seq, event=event))?
             text += f" {seq}"
         sends.send(Said(seq=9, event=.Quiet()))?

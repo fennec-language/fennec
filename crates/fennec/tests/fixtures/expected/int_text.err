@@ -1,0 +1,7 @@
+error: this calculation overflows an int
+ --> <dir>/int_text.fen:7:9
+  |
+7 |         power *= 10
+  |         ^^^^^^^^^^^
+  |
+  = help: ints are 64-bit; check the values involved, or use floats for very large numbers

@@ -83,6 +83,77 @@ fn arrow_functions_receive_the_items() {
     );
 }
 
+/// `sorted` and a list's `sort` compare the items with `<`, as `min` and `max` do, so the items
+/// need an order unless `key=` says what to compare, `reverse=` or not. Items that might be None
+/// have none, and the help leaves the Nones out, as the last line does.
+#[test]
+fn sorted_and_sort_need_items_with_an_order_as_min_and_max_do() {
+    let colors = "enum Color:\n    Red\n    Blue\n";
+    let program = "
+        mut colors = [Color.Blue, Color.Red]
+        _ = sorted(colors)
+        _ = sorted([Color.Blue], reverse=True)
+        colors.sort()
+        colors.sort(reverse=True)
+        mut found: list[int?] = [1, None]
+        _ = sorted(found)
+        found.sort(reverse=True)
+        _ = max(found)
+        _ = sorted(colors, key=color => str(color))
+        colors.sort(key=color => str(color), reverse=True)
+        _ = sorted([item for item in found if item is not None])
+    ";
+    assert_eq!(
+        in_main_after(colors, program),
+        [
+            "`sorted` compares its items with `<`, but `Color` can't be ordered @ sorted(colors)",
+            "`sorted` compares its items with `<`, but `Color` can't be ordered @ sorted([Color.Blue], reverse=True)",
+            "`sort` compares its items with `<`, but `Color` can't be ordered @ colors.sort()",
+            "`sort` compares its items with `<`, but `Color` can't be ordered @ colors.sort(reverse=True)",
+            "`sorted` compares its items with `<`, but an item might be None @ sorted(found)",
+            "`sort` compares its items with `<`, but an item might be None @ found.sort(reverse=True)",
+            "`max` compares its items with `<`, but an item might be None @ max(found)",
+        ]
+    );
+    let helps =
+        helps(&format!("{colors}\ndef main():\n    found: list[int?] = [1, None]\n    _ = sorted(found)\n"));
+    assert_eq!(helps, ["leave the Nones out first, as `[item for item in found if item is not None]`"]);
+}
+
+/// A struct with no `def <` has no order for `sorted` either, and what `key=` gives is compared as
+/// the items would be, so it needs an order too: not an enum, never None, and not nothing.
+#[test]
+fn a_struct_with_no_order_and_a_key_giving_none_are_refused_by_sorted_and_sort() {
+    let paints = "enum Color:\n    Red\n    Blue\n\nstruct Point:\n    across: int\n\n\
+                  struct Paint:\n    color: Color\n    age: int?\n";
+    let program = "
+        mut paints = [Paint(color=.Blue, age=None)]
+        _ = sorted([Point(across=1)])
+        _ = sorted(paints, key=paint => paint.color)
+        paints.sort(key=paint => paint.age, reverse=True)
+        _ = max(paints, key=paint => paint.color)
+        _ = min(paints, key=paint => paint.age)
+        _ = sorted(paints, key=paint => paint.age else 0)
+        paints.sort(key=paint => str(paint.color))
+        _ = sorted(paints, key=paint => stdout.print(paint.color))
+    ";
+    assert_eq!(
+        in_main_after(paints, program),
+        [
+            "`sorted` compares its items with `<`, but `Point` can't be ordered @ sorted([Point(across=1)])",
+            "`sorted` compares what `key=` gives with `<`, but `Color` can't be ordered @ paint => paint.color",
+            "`sort` compares what `key=` gives with `<`, but it might be None @ paint => paint.age",
+            "`max` compares what `key=` gives with `<`, but `Color` can't be ordered @ paint => paint.color",
+            "`min` compares what `key=` gives with `<`, but it might be None @ paint => paint.age",
+            "`sorted` compares what `key=` gives with `<`, but it gives nothing @ paint => stdout.print(paint.color)",
+        ]
+    );
+    let helps = helps(&format!(
+        "{paints}\ndef main():\n    paints = [Paint(color=.Blue, age=None)]\n    _ = sorted(paints, key=paint => paint.age)\n"
+    ));
+    assert_eq!(helps, ["give the key a default with `else`, so it's never None"]);
+}
+
 #[test]
 fn an_else_chain_calls_methods_only_when_there_is_a_value() {
     let program = "
@@ -396,4 +467,19 @@ fn a_std_function_written_in_fennec_has_to_be_imported() {
 fn a_std_function_written_in_fennec_is_checked_like_any_other() {
     let text = "from std.math import lerp\n\ndef main(stdout: Stdout):\n    stdout.print(lerp(0.0, 1.0))\n";
     assert!(problems(text).iter().any(|problem| problem.contains("amount")), "{:?}", problems(text));
+}
+
+/// Every builtin an editor offers says how it's called and what it does, since no file declares
+/// one, and the table holds every name the checker takes as a builtin, `len` and `abs` among them.
+#[test]
+fn every_builtin_an_editor_offers_says_how_its_called_and_what_it_does() {
+    for builtin in fennec_check::builtins().iter().filter(|builtin| builtin.offered) {
+        assert!(!builtin.doc.is_empty() && !builtin.forms.is_empty(), "{}", builtin.name);
+        assert!(builtin.signatures().all(|shown| shown.starts_with(builtin.name)), "{}", builtin.name);
+    }
+    let names: Vec<&str> = fennec_check::builtin_function_names().collect();
+    for name in ["len", "abs", "sorted", "range", "u8", "Ok"] {
+        assert!(names.contains(&name), "{name}");
+        assert!(fennec_check::builtin(name).is_some(), "{name}");
+    }
 }

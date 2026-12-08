@@ -413,6 +413,11 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
     if let Some(pushed) = M::fakes(&receiver, &name, &given, at) {
         return pushed;
     }
+    // A test's task has no fakes on its thread, and mustn't reach the real ones.
+    if let Some(refused) = capability.and_then(|capability| super::refused_in_a_tests_task(capability, at)) {
+        super::fail_with(refused);
+        return 0;
+    }
     // The method runs with nothing borrowed, so a task waiting in it, on the network, can park.
     let live = || match &receiver {
         Value::Capability(capability) => M::whole(*capability, &name, &given, at),
@@ -453,21 +458,22 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
 /// there are no fakes or they leave the method to the real capability.
 fn asked_of_fakes(receiver: &Value, name: &str, given: &[Value], at: Span) -> Option<i64> {
     attempt(|state: &mut State| {
-        let Some(fakes) = state.world_mut() else { return Ok(None) };
-        let done = match receiver {
-            // Narrowing a whole capability touches nothing, so a test's is narrowed as the real one is.
-            Value::Capability(_) if narrows(name) => None,
-            Value::Capability(capability) => fakes.method(*capability, name, given, at),
-            Value::Limited(limited) => {
-                let real = fakes.real();
-                Some(narrowed(limited, name, given, (real, at), &mut |capability, method, args| {
-                    fakes
-                        .method(capability, method, args, at)
-                        .unwrap_or_else(|| native_method(capability, method, args, at))
-                }))
-            }
-            _ => None,
-        };
+        let done = state
+            .in_world(|fakes| match receiver {
+                // Narrowing a whole capability touches nothing, so a test's is narrowed as the real one is.
+                Value::Capability(_) if narrows(name) => None,
+                Value::Capability(capability) => fakes.method(*capability, name, given, at),
+                Value::Limited(limited) => {
+                    let real = fakes.real();
+                    Some(narrowed(limited, name, given, (real, at), &mut |capability, method, args| {
+                        fakes
+                            .method(capability, method, args, at)
+                            .unwrap_or_else(|| native_method(capability, method, args, at))
+                    }))
+                }
+                _ => None,
+            })
+            .flatten();
         match done {
             Some(done) => done.map(|value| Some(state.push(value))),
             None => Ok(None),
@@ -674,10 +680,10 @@ pub(in crate::embed) fn socket_method(handle: i64, name: &str, given: &[Value], 
     // A test's network is a fake the runtime holds, which never waits, so it runs here with the
     // state borrowed. The real one runs below with nothing borrowed, so a socket's wait can park
     // its task.
-    if with(|state| state.world().is_some_and(|world| !world.real())) {
+    if with(|state| state.faked()) {
         return attempt(|state: &mut State| {
-            let done = match state.world_mut() {
-                Some(world) => world.net.socket_method(handle, name, given, at)?,
+            let done = match state.in_world(|world| world.net.socket_method(handle, name, given, at)) {
+                Some(done) => done?,
                 None => crate::stdlib::net::failed(&crate::stdlib::net::Failure::Closed),
             };
             Ok(state.push(done))
@@ -843,9 +849,13 @@ fn small_method(capability: Capability, method: &str, args: &[Value], at: Span) 
         (Capability::Env, "get", [Value::Str(name)]) => Ok(crate::env::variable(name)),
         (Capability::Env, "all", []) => Ok(crate::env::variables()),
         (Capability::Stderr, _, _) => {
-            // A task or range a test started writes into the test's capture.
-            if let Some(capture) = super::capture_given() {
-                return crate::stderr::faked(&capture, method, args, at);
+            // A task or range a test started writes into the test's capture, and so does a test
+            // run with `fennec test --real`, whose writes go out too.
+            if let Some(capture) = super::capture_here() {
+                let kept = crate::stderr::faked(&capture, method, args, at)?;
+                if !capture.is_real() {
+                    return Ok(kept);
+                }
             }
             // What's been printed to standard output comes out first, so the two read in order.
             super::write_kept_output();
@@ -873,12 +883,27 @@ pub extern "C" fn clock_now() -> i64 {
     if let Some(nanos) = fake_clock() {
         return nanos;
     }
+    if clock_refused() {
+        return 0;
+    }
     recorded_word("Clock.now", crate::collections::monotonic_nanos)
 }
 
 /// A test's fake clock's reading, which stands still but for sleeping, if a test's running.
 fn fake_clock() -> Option<i64> {
-    with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::now))
+    with(|state| state.in_world(|world| (!world.real()).then(|| world.now())).flatten())
+}
+
+/// Whether the clock is refused here, as a test's task is refused the real one, having failed if
+/// so. The clock's calls carry no place, so the failure's is the task's call chain.
+fn clock_refused() -> bool {
+    match super::refused_in_a_tests_task(Capability::Clock, Span::default()) {
+        Some(refused) => {
+            super::fail_with(refused);
+            true
+        }
+        None => false,
+    }
 }
 
 /// A word an outside call gives, recorded and replayed (see `crate::replay`). A replay that's
@@ -895,6 +920,9 @@ pub extern "C" fn clock_time() -> i64 {
     if let Some(elapsed) = fake_clock() {
         return crate::collections::FAKE_TIME.saturating_add(elapsed);
     }
+    if clock_refused() {
+        return 0;
+    }
     recorded_word("Clock.time", crate::collections::wall_nanos)
 }
 
@@ -902,15 +930,22 @@ pub extern "C" fn clock_time() -> i64 {
 /// first, as it does before anything else that waits. It's recorded like the clock's readings,
 /// so a replay doesn't wait it out, and a replay that sleeps where its recording didn't stops.
 pub extern "C" fn clock_sleep(nanos: i64) {
+    if let Some(refused) = super::sleep_refused_in_a_tests_task(Span::default()) {
+        super::fail_with(refused);
+        return;
+    }
     // A test's sleep passes no time at all.
-    let faked = with(|state| match state.world_mut().filter(|world| !world.real()) {
-        Some(world) => {
-            world.sleep(u64::try_from(nanos).unwrap_or(0));
-            true
-        }
-        None => false,
+    let faked = with(|state| {
+        state.in_world(|world| {
+            let faked = !world.real();
+            if faked {
+                world.sleep(u64::try_from(nanos).unwrap_or(0));
+            }
+            faked
+        })
     });
-    if faked {
+    let faked = faked.unwrap_or(false);
+    if faked || clock_refused() {
         return;
     }
     super::write_kept_output();
@@ -923,6 +958,9 @@ pub extern "C" fn clock_sleep(nanos: i64) {
 /// Waits a sleep out: by parking, for a task, so its thread runs others meanwhile.
 fn wait(nanos: i64) {
     let length = std::time::Duration::from_nanos(u64::try_from(nanos).unwrap_or(0));
+    // Asleep, a task counts as waiting for the code that launched it, should another have crashed.
+    #[cfg(any(test, feature = "threads"))]
+    let _resting = super::threads::Launcher::rests_here(None);
     #[cfg(any(test, feature = "threads"))]
     if super::serve::can_park() {
         // A task parks for it, so its thread runs others meanwhile, and a stop cuts it short.

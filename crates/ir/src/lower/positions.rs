@@ -84,6 +84,7 @@ impl Lowering<'_> {
             }
             Step::Index(index) => InstKind::GetIndex { dest, object, index: index.clone() },
             Step::Inside => InstKind::GetSome { dest, value: object },
+            Step::Member(member) => InstKind::GetMember { dest, value: object, member: *member },
         };
         self.emit(kind, span);
         Ok(dest)

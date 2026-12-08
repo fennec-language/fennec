@@ -33,12 +33,19 @@ impl FnCx<'_> {
         };
         let ty = self.checker.settled(&ty);
         let ty = if literal { ty } else { ty.without_literal() };
-        if crate::lend::lent(&ty).is_some()
-            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
-            && !self.with_values.contains(&(expr.span.start, expr.span.end))
-        {
-            self.source_outside_with(expr, &ty);
-        }
+        // A source called outside a `with` is said to be once, and what it lends is taken to be
+        // what's there, so `conn.write(...)` after `conn = net.connect(...)?` says nothing more.
+        let ty = match crate::lend::lent(&ty) {
+            Some(lent)
+                if matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
+                    && !self.with_values.contains(&(expr.span.start, expr.span.end)) =>
+            {
+                let lent = lent.clone();
+                self.source_outside_with(expr, &ty);
+                lent
+            }
+            _ => ty,
+        };
         self.record(expr.span, &ty);
         ty
     }
@@ -210,13 +217,27 @@ impl FnCx<'_> {
         }
         let mut kinds: Vec<String> = Vec::new();
         for ty in types {
-            let kind = a(&self.checker.settled(ty));
+            // A function is said as its type, `(int) -> int`, so two that don't mix read apart.
+            let ty = match self.checker.settled(ty) {
+                Type::Function(key) => {
+                    self.checker.signature(&key).map_or(Type::Function(key), |signature| {
+                        let params = signature.params.iter().map(|param| param.ty.clone()).collect();
+                        Type::Arrow(params, Box::new(signature.returns))
+                    })
+                }
+                other => other,
+            };
+            let kind = a(&ty);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
         }
+        let functions =
+            types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
             "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+        } else if functions {
+            "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
             "a value has one type: convert one side, as `str(count)` or `int.parse(text)?`, or make an enum with a case for each"
         };
@@ -314,7 +335,7 @@ impl FnCx<'_> {
         let mut letters = name.chars();
         let first = letters.next()?;
         let ty: String = first.to_uppercase().chain(letters).collect();
-        if !first.is_lowercase() || !crate::shared::is_capability(&ty) && ty != "Net" {
+        if !first.is_lowercase() || !crate::shared::is_capability(&ty) {
             return None;
         }
         let diagnostic = Diagnostic::new(format!("`{name}` doesn't exist"), span);
@@ -323,7 +344,8 @@ impl FnCx<'_> {
             return Some(diagnostic.with_help(help).with_fix(span, held));
         }
         let to_add = self.give_it(&format!("{name}: {ty}"));
-        Some(diagnostic.with_help(format!("{}, {to_add}", crate::threading::NOT_GIVEN)))
+        let kind = fennec_syntax::Kind::NotGiven { name: name.to_owned() };
+        Some(diagnostic.with_help(format!("{}, {to_add}", crate::threading::NOT_GIVEN)).with_kind(kind))
     }
 
     /// How to give the function being checked a parameter, written as `param`: in `main`'s
@@ -359,9 +381,22 @@ impl FnCx<'_> {
             // the function that made it, and counts its failure, may loop over it: not one around
             // it, from a name that is one or that holds one in a list, a tuple or a struct.
             let settled = self.checker.settled(&ty);
+            // What a launch with no inbox names holds nothing; a problem here says why.
+            if settled == Type::Unit && self.lending_nothing.iter().any(|held| held == name) {
+                self.reads_of_nothing.push((name.to_owned(), span));
+            }
             let maybe = !settled.is_known() || !settled.held_generator_failures().is_empty();
             if maybe && self.came_from_around(name) {
                 self.no_failing_generator_here(name, &ty, span, false);
+            }
+            // A name declared optional that a check has shown holds nothing is still the optional:
+            // given where a `T??` goes, or to a type parameter worked out from it, it's the `T?` it
+            // was declared, with the `None` inside, not the word `None` (#2830).
+            if settled == Type::None
+                && let Some(declared) = self.declared_type(name)
+                && matches!(self.checker.settled(&declared), Type::Optional(_))
+            {
+                return declared;
             }
             return ty;
         }
@@ -622,6 +657,19 @@ impl FnCx<'_> {
         Type::Bool
     }
 
+    /// `==` or `!=`, which never compares a `shared` value.
+    fn equal_sides(
+        &mut self,
+        op: BinOp,
+        (left, right): (&Type, &Type),
+        (span, spans): (Span, (Span, Span)),
+    ) -> Type {
+        if self.compares_handle(&format!("`{}`", op.symbol()), (left, right), spans) {
+            return Type::Bool;
+        }
+        self.equality(left, right, op, (span, spans.1))
+    }
+
     pub(crate) fn binary(
         &mut self,
         op: BinOp,
@@ -637,10 +685,7 @@ impl FnCx<'_> {
         }
         let (left, right) = (left.without_literal(), right.without_literal());
         match op {
-            BinOp::Eq | BinOp::NotEq => {
-                self.compared_in_lock((&left, &right), spans);
-                return self.equality(&left, &right, op, (span, spans.1));
-            }
+            BinOp::Eq | BinOp::NotEq => return self.equal_sides(op, (&left, &right), (span, spans)),
             BinOp::In | BinOp::NotIn => {
                 self.contains(&left, &right, span);
                 return Type::Bool;
@@ -818,11 +863,9 @@ impl FnCx<'_> {
             return;
         }
         let held = match collection {
-            Type::List(held)
-            | Type::Array(held, _)
-            | Type::Buffer(held)
-            | Type::Set(held)
-            | Type::Dict(held, _) => held.as_ref().clone(),
+            Type::List(held) | Type::Array(held, _) | Type::Set(held) | Type::Dict(held, _) => {
+                held.as_ref().clone()
+            }
             Type::Table(held) => Type::Id(held.clone()),
             Type::Str => Type::Str,
             Type::Bytes => Type::Int,
@@ -835,6 +878,10 @@ impl FnCx<'_> {
                 return;
             }
         };
+        let settled = self.checker.settled(&held);
+        if self.compares_handle("`in`", (&settled, &settled), (span, span)) {
+            return;
+        }
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let fix = format!("look for {} instead, converting it first, as `str(x)`", a(&held));
@@ -896,7 +943,7 @@ impl FnCx<'_> {
         false
     }
 
-    fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
+    pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
         match (op, &ty) {
             (_, Type::Unknown)
@@ -1188,19 +1235,24 @@ impl FnCx<'_> {
         Type::Unknown
     }
 
-    /// `Shape.Empty`, or a named constructor that takes nothing, like `Vec3.zero`.
+    /// `Shape.Empty`: a case. A function on the type is called with its brackets, even one that
+    /// takes nothing, so `Vec3.zero` is refused, and its fix writes `Vec3.zero()`.
     fn type_attr(&mut self, type_name: &str, name: &str, span: Span) -> Type {
         let info = self.checker.program.type_info(type_name);
         if info.is_some_and(|info| info.def.cases.iter().any(|case| case.name == name)) {
             return self.construct_variant(Some(type_name), name, &[], span);
         }
-        let constructor = self
+        let takes_nothing = self
             .checker
             .program
             .method(type_name, name)
             .filter(|(_, entry)| entry.def.params.is_empty())
             .map(|(key, _)| key);
-        if let Some(key) = constructor {
+        if let Some(key) = takes_nothing {
+            let message = format!("`{type_name}.{name}` is a function: call it, as `{type_name}.{name}()`");
+            self.error(
+                Diagnostic::new(message, span).with_fix(Span { start: span.end, end: span.end }, "()"),
+            );
             return self.checker.signature(&key).map_or(Type::Unknown, |signature| signature.returns);
         }
         let diagnostic = Diagnostic::new(format!("`{type_name}` has nothing called `{name}`"), span);
@@ -1218,7 +1270,6 @@ impl FnCx<'_> {
         match self.checker.settled(ty) {
             Type::List(item)
             | Type::Array(item, _)
-            | Type::Buffer(item)
             | Type::Set(item)
             | Type::Iterator(item, _)
             | Type::Table(item)
@@ -1529,7 +1580,7 @@ impl FnCx<'_> {
             if given.is_none() {
                 self.error(
                     Diagnostic::new(format!("can't tell the type of `{param}`"), span).with_help(
-                        "pass the arrow function straight to a call that gives it values, like `sorted(items, key=x => ...)`, or write a nested `def` with its parameters' types",
+                        "pass the arrow function straight to a call that gives it values, like `sorted(items, key=(x) => ...)`, or write a nested `def` with its parameters' types",
                     ),
                 );
             }
@@ -1550,8 +1601,10 @@ impl FnCx<'_> {
         self.arrows -= 1;
         self.value_functions -= 1;
         self.pop();
-        if matches!(self.checker.settled(&returns), Type::Result(..)) {
-            // A failure passes up only with `?`, from an arrow as from a `def`.
+        // A task's arrow gives its call's failure as the task's own, with no `?`, and `launch`
+        // takes it apart; any other's failure passes up only with `?`, as from a `def`.
+        let task = self.task_arrow == Some((span.start, span.end));
+        if !task && matches!(self.checker.settled(&returns), Type::Result(..)) {
             let end = Span { start: body.span.end, end: body.span.end };
             self.error(
                 Diagnostic::new("this can fail, and a failure passes up only with `?`", body.span)

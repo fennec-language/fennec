@@ -48,10 +48,8 @@ mod costs;
 pub mod eval;
 pub mod facts;
 mod guard;
-pub mod lengths;
 mod lower;
 mod print;
-pub mod ranges;
 mod validate;
 
 use fennec_check::Type;
@@ -59,7 +57,7 @@ use fennec_syntax::{BinOp, Span, UnaryOp};
 
 pub use costs::{Cost, Finding, HotReach, Shared, costs, reached_from_hot};
 pub use guard::guard_shared;
-pub use lower::{MAIN_SHOWN, Options, lower, lower_some, lower_with};
+pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
 pub use validate::validate;
 
 /// A program's functions: those lowered so far, and those that couldn't be yet.
@@ -71,8 +69,8 @@ pub struct Program {
     pub errors: Vec<StructDef>,
     /// Every generator that's passed around as a value.
     pub generators: Vec<GeneratorDef>,
-    /// The value of each constant that isn't a literal, as a function of no arguments. An
-    /// engine works each out once, before anything needs it.
+    /// The value of each constant that isn't a literal, as a function of no arguments. The
+    /// program works each out once, before anything needs it.
     pub constants: Vec<Function>,
     pub functions: Vec<Function>,
     pub not_lowered: Vec<NotLowered>,
@@ -86,6 +84,10 @@ pub struct Program {
     /// What the program calls that isn't here or in `not_lowered`. Lowering a whole program
     /// leaves this empty.
     pub external: Vec<String>,
+    /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
+    /// for, at the program's text: what fails in the copy is said to fail there
+    /// (`fennec_syntax::Span::called_at`).
+    pub std_calls: Vec<fennec_syntax::SourceCopy>,
 }
 
 /// A struct of the program, with its fields' types in the order they're written.
@@ -247,6 +249,17 @@ pub struct Block {
 pub struct Inst {
     pub kind: InstKind,
     pub span: Span,
+    /// The `with` calls of the program's own sources the step was written in a copy of, innermost
+    /// first: what crashes here leaves each on its way out, as it would leave a call of the source.
+    pub through: Box<[Span]>,
+}
+
+impl Inst {
+    /// A step at `span`, in no copy of a source.
+    #[must_use]
+    pub fn at(kind: InstKind, span: Span) -> Self {
+        Self { kind, span, through: Box::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -317,10 +330,14 @@ pub enum InstKind {
         dest: LocalId,
         items: Vec<Operand>,
     },
-    /// From here, a crash runs `cleanup`, a closure taking nothing, on its way out of this
-    /// function, innermost first among what's to undo: a `with` source's `else:`, for its block.
+    /// From here, a crash runs `cleanup` on its way out of this function, innermost first among
+    /// what's to undo: a `with` source's `else:`, for its block. In a function with no failure type
+    /// it's a closure taking nothing and giving back text. In one that fails with F, it takes `F?`,
+    /// the failure passing or `None` for a crash, gives back text and fails with F, and `said` is
+    /// the function that says an F as text, for a crash's note.
     CrashCleanup {
         cleanup: Operand,
+        said: Option<String>,
     },
     /// From here, a crash no longer runs `cleanup`: its block ended, or failed another way.
     CrashCleanupDone {
@@ -373,7 +390,7 @@ pub enum InstKind {
         dest: LocalId,
         parts: Vec<FormatPart>,
     },
-    /// Something the engines provide, by name: a function like `sum`, or a method like
+    /// Something built in, by name: a function like `sum`, or a method like
     /// `list.append` or `Stdout.print` with its object first. `changes` says it changes the
     /// local its first argument names. A call with named arguments has their names on the
     /// end, in name order, like `sorted.key`, and they come last in that order.
@@ -576,15 +593,31 @@ pub enum Terminator {
     NoMatch {
         value: Operand,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// Ends the program: an `assert` that failed, or a `where` rule that a value written
     /// out breaks.
     Stop {
         message: String,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// The checker has shown control never gets here.
     Unreachable,
+}
+
+impl Terminator {
+    /// The `with` calls of the program's own sources an end that crashes is in a copy of, as
+    /// [`Inst::through`].
+    #[must_use]
+    pub fn through(&self) -> &[Span] {
+        match self {
+            Self::NoMatch { through, .. } | Self::Stop { through, .. } => through,
+            _ => &[],
+        }
+    }
 }
 
 impl InstKind {

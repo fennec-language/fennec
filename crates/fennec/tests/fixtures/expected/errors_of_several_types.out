@@ -1,0 +1,27 @@
+0
+-1 -1
+Held(items=[2, 2], table={"k": 2})
+0 0
+Coded(code=2)
+1 Coded(code=2)
+Short(why="too big")
+-1 Short(why="too big")
+1
+coded 2
+short too big
+-5
+-4
+Coded(code=2)
+Coded(code=2)
+[Coded(code=2)]
+Coded(code=2)
+Coded(code=2)
+Coded(code=2)
+[Coded(code=2)]
+Coded(code=2)
+Short(why="too big")
+Short(why="too big")
+[Short(why="too big")]
+Short(why="too big")
+Coded(code=2)
+Short(why="too big")

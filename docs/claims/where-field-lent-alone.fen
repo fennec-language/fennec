@@ -1,0 +1,23 @@
+# A field lent alone by `ref`, to a call or to a `for ref` loop's turn, is a plain value to
+# whoever has it, so the rule runs when it comes back: broken in between and put right before
+# then is fine, and one left broken stops the program there, at the end of the call.
+struct Stats:
+    level: int where level >= 1
+
+struct Team:
+    levels: list[int] where all(level >= 1 for level in levels)
+
+def lowered(ref level: int, by: int):
+    level -= by
+    level += 1
+
+def main(stdout: Stdout):
+    mut stats = Stats(level=3)
+    lowered(ref stats.level, by=3)
+    mut team = Team(levels=[2, 4])
+    for ref level in team.levels:
+        level -= 5
+        level += 5
+    stdout.print(stats, team)
+    lowered(ref stats.level, by=5)
+    stdout.print(stats)

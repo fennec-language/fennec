@@ -1,0 +1,11 @@
+# A call through a function value is left as it is, as a function value has no parameter names to
+# write.
+def shout(text: str, loud: bool) -> str:
+    if loud: return text.upper()
+    return text
+
+def twice(say: (str, bool) -> str) -> str:
+    return say("hi", True) + say("there", False)
+
+def main(stdout: Stdout):
+    stdout.print(twice(shout))

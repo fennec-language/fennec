@@ -61,6 +61,39 @@ enum Quoted {
     Template,
 }
 
+/// Where each line of `source` starts with tabs, how many, and how many spaces they become: four
+/// each, or none on a line with nothing else on it. Only when every line indents with tabs alone:
+/// one indented with spaces, or both, says the file has its own alignment, which four spaces a
+/// tab could break. None too in a file with a `"""` string, whose lines are text, and when no
+/// line starts with a tab.
+fn leading_tabs(source: &str) -> Option<Vec<(usize, usize, usize)>> {
+    if source.contains("\"\"\"") {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        let written = line.trim_end_matches(['\n', '\r']);
+        let leading = written.len() - written.trim_start_matches([' ', '\t']).len();
+        let spaces = written.get(..leading).unwrap_or("");
+        if !spaces.contains('\t') {
+            if leading > 0 && leading < written.len() {
+                // Indented with spaces: a tab beside it could be any width.
+                return None;
+            }
+        } else if leading == written.len() {
+            // A line of nothing but space has none to keep.
+            found.push((at, leading, 0));
+        } else if spaces.contains(' ') {
+            return None;
+        } else {
+            found.push((at, leading, leading * 4));
+        }
+        at += line.len();
+    }
+    found.iter().any(|&(_, _, spaces)| spaces > 0).then_some(found)
+}
+
 struct Lexer<'a> {
     source: &'a str,
     /// The byte where the lexer is, always at a character's start or the end. It's read by
@@ -139,9 +172,18 @@ impl Lexer<'_> {
         }
     }
 
+    /// A tab, refused. Where the file indents with tabs alone, its fix makes each leading tab four
+    /// spaces, which `fennec fix` makes: a tab is the first thing someone from Go types, and the
+    /// formatter can't set indentation in a file that doesn't parse.
     fn tab_error(&self, start: usize) -> Diagnostic {
-        Diagnostic::new("tabs aren't allowed", Span::new(start, start + 1).shifted(self.base))
-            .with_help("indent with 4 spaces")
+        let error = Diagnostic::new("tabs aren't allowed", Span::new(start, start + 1).shifted(self.base));
+        let Some(tabs) = leading_tabs(self.source) else { return error.with_help("indent with 4 spaces") };
+        tabs.into_iter().fold(
+            error.with_help("indent with 4 spaces: `fennec fix` makes each leading tab four"),
+            |error, (at, tabs, spaces)| {
+                error.with_fix(Span::new(at, at + tabs).shifted(self.base), " ".repeat(spaces))
+            },
+        )
     }
 
     fn skip_comment(&mut self) {
@@ -636,24 +678,60 @@ impl Lexer<'_> {
         let mut at = self.pos + 1;
         loop {
             match self.char_at(at) {
-                None | Some('\n') => {
-                    return Err(Diagnostic::new(
-                        "this `{` isn't closed on its line",
-                        self.span(self.offset()),
-                    )
-                    .with_help("close it with `}` on the same line, or write `{{` for a brace"));
-                }
-                Some('"') => {
-                    let quote = Span::new(self.offset_at(at), self.offset_at(at) + 1).shifted(self.base);
-                    return Err(Diagnostic::new("a `\"` can't go inside `{}` in a string", quote).with_help(
-                        "give the value a name before the string, and write the name in the `{}`",
-                    ));
-                }
+                None | Some('\n') => return Err(self.brace_not_closed(self.pos)),
+                Some('"') => return Err(self.quote_in_braces(self.pos, at)),
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
                 Some('}') if nesting == 0 => return Ok(()),
                 Some('}') => nesting -= 1,
                 Some(_) => {}
+            }
+            at = self.after(at);
+        }
+    }
+
+    /// A `{` at byte `brace` that isn't closed on its line.
+    fn brace_not_closed(&self, brace: usize) -> Diagnostic {
+        let at = Span::new(self.offset_at(brace), self.offset_at(brace)).shifted(self.base);
+        Diagnostic::new("this `{` isn't closed on its line", at)
+            .with_help("close it with `}` on the same line, or write `{{` for a brace")
+    }
+
+    /// A `"` at byte `quote` inside the `{}` that opens at byte `brace`. Where the `{}` closes on
+    /// its line, reading the `"`s in it as strings, the help names its value before the string:
+    /// `{found["squares"]}` gives `squares = found["squares"]`. Where it doesn't, the `"` ended
+    /// the string before any `}`, so the `{` is what's said.
+    fn quote_in_braces(&self, brace: usize, quote: usize) -> Diagnostic {
+        let Some(written) = self.braced_with_quotes(brace + 1) else {
+            return self.brace_not_closed(brace);
+        };
+        let name = quoted_name(&written).unwrap_or("value");
+        let at = Span::new(self.offset_at(quote), self.offset_at(quote) + 1).shifted(self.base);
+        Diagnostic::new("a `\"` can't go inside `{}` in a string", at).with_help(format!(
+            "give the value a name before the string, as `{name} = {written}`, and write `{{{name}}}` in it"
+        ))
+    }
+
+    /// What's written in the `{}` whose text starts at byte `inside`, up to its `}` or its
+    /// format's `:`, reading `"`s as strings. None where the `}` isn't on the same line.
+    fn braced_with_quotes(&self, inside: usize) -> Option<String> {
+        let (mut nesting, mut quoted, mut spec) = (0_usize, false, None);
+        let mut at = inside;
+        loop {
+            match self.char_at(at)? {
+                '\n' => return None,
+                '"' => quoted = !quoted,
+                _ if quoted => {}
+                '(' | '[' | '{' => nesting += 1,
+                ')' | ']' => nesting = nesting.saturating_sub(1),
+                ':' if nesting == 0 && spec.is_none() => spec = Some(at),
+                '}' if nesting == 0 => {
+                    // A `"` written `\"`, as a string escapes one, is a `"` here too.
+                    let written = self.source.get(inside..spec.unwrap_or(at))?.trim();
+                    return Some(written.replace("\\\"", "\""));
+                }
+                '}' => nesting -= 1,
+                _ => {}
             }
             at = self.after(at);
         }
@@ -692,7 +770,9 @@ impl Lexer<'_> {
         let mut spec_start = None;
         loop {
             match self.peek(0) {
-                None | Some('\n' | '"') => return Err(self.unterminated(start)),
+                None | Some('\n') => return Err(self.unterminated(start)),
+                // The `{` is the byte before the expression.
+                Some('"') => return Err(self.quote_in_braces(expr_start - 1, self.pos)),
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
                 Some('}') if nesting == 0 => break,
@@ -710,6 +790,16 @@ impl Lexer<'_> {
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
         Ok(FPart::Expr { source, offset, spec })
     }
+}
+
+/// The text of the first string in `written`, where it would do as a local's name: `squares` in
+/// `found["squares"]`.
+fn quoted_name(written: &str) -> Option<&str> {
+    let text = written.split('"').nth(1)?;
+    let mut chars = text.chars();
+    let starts = chars.next().is_some_and(|first| first.is_ascii_lowercase() || first == '_');
+    let fits = starts && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    (fits && Kw::from_word(text).is_none()).then_some(text)
 }
 
 /// What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
@@ -907,5 +997,37 @@ mod tests {
         assert_eq!(said, "this `{` isn't closed on its line");
         let (said, _) = wrong("x = f\"\"\"\n    {d[\"k\"]}\n    \"\"\"\n", "\"k");
         assert_eq!(said, "a `\"` can't go inside `{}` in a string");
+    }
+
+    /// A `"` in an f-string's `{}` on one line is said where it is, as in a `"""` string, not as a
+    /// string that never ends. The help names the value before the string, by the key where
+    /// that's a name. A `"` before any `}` says the `{` isn't closed.
+    #[test]
+    fn a_quote_in_an_f_string_s_braces_says_to_name_the_value_first() {
+        let wrong = |source: &str, at: &str| {
+            let problem = lex(source, 0).unwrap_err();
+            let place = u32::try_from(source.find(at).unwrap()).unwrap();
+            assert_eq!(problem.span.start, place, "{source}: {}", problem.message);
+            (problem.message, problem.help.unwrap_or_default())
+        };
+        let (said, help) = wrong("x = f\"{found[\"squares\"]} squares\"\n", "\"squares");
+        assert_eq!(said, "a `\"` can't go inside `{}` in a string");
+        assert_eq!(
+            help,
+            "give the value a name before the string, as `squares = found[\"squares\"]`, and write `{squares}` in it"
+        );
+        let (_, help) = wrong("x = f\"{found[\"Top score\"]:>5}\"\n", "\"Top");
+        assert!(help.contains("as `value = found[\"Top score\"]`, and write `{value}`"), "{help}");
+        let (_, help) = wrong("x = f\"{found[\"for\"]}\"\n", "\"for");
+        assert!(help.contains("as `value = found[\"for\"]`"), "{help}");
+        let (said, help) = wrong("x = f\"{total\"\n", "{");
+        assert_eq!(said, "this `{` isn't closed on its line");
+        assert_eq!(help, "close it with `}` on the same line, or write `{{` for a brace");
+        let (_, help) = wrong("x = f\"\"\"\n    {d[\"k\"]}\n    \"\"\"\n", "\"k");
+        assert!(help.contains("as `k = d[\"k\"]`, and write `{k}`"), "{help}");
+        // A `"` written `\"`, as a string escapes one, is a `"` there too, and is shown as one.
+        let (said, help) = wrong("x = f\"{f(\\\"x\\\")}\"\n", "\"x");
+        assert_eq!(said, "a `\"` can't go inside `{}` in a string");
+        assert!(help.contains("as `x = f(\"x\")`, and write `{x}`"), "{help}");
     }
 }

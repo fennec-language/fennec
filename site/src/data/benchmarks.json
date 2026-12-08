@@ -495,7 +495,8 @@
       4636.2,
       6855.8
     ],
-    "fib_dev_build_ms": 279.3
+    "fib_dev_build_ms": 279.3,
+    "basis": "against Rust twins on the system's allocator, from before the twins moved to mimalloc on 2026-12-02"
   },
   "tests": {
     "machine": "Apple M3",

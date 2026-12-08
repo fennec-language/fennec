@@ -92,7 +92,7 @@ pub(crate) fn begin(path: &str) {
     // The files are looked at by what was held, so a file that's settled isn't read, or by what the
     // last run noted, the first time.
     let hint = before.as_ref().map(|before| before.state.clone()).or_else(|| crate::image::noted(path));
-    let Some(files) = files_now(path, hint.as_ref()) else { return };
+    let Some(files) = crate::verdict::files_now(path, hint.as_ref()) else { return };
     let state = state_of(&files);
     let used = BEGUN.fetch_add(1, Ordering::Relaxed);
     let same = before.as_ref().is_some_and(|before| {
@@ -242,16 +242,6 @@ pub(crate) fn note_root(path: &str, name: &str, root: &str) {
             held.root = Some((name.to_owned(), root.to_owned()));
         }
     });
-}
-
-/// A kit's files now, or a single file's, by what was noted of them, as `image::kept` looks at
-/// them.
-fn files_now(path: &str, hint: Option<&KitState>) -> Option<Vec<KitFile>> {
-    if std::path::Path::new(path).is_dir() {
-        crate::verdict::kit_files(path, hint)
-    } else {
-        crate::verdict::noted_files(hint?)
-    }
 }
 
 /// Files as a state, noted now, so one changed too close to now to be told from a later edit is

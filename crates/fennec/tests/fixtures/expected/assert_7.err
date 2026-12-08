@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_7.fen:31:12
+   |
+31 |     assert Plain(x=1, y=2.0) == Plain(x=2, y=2.0)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is Plain(x=1, y=2.0) and the right side is Plain(x=2, y=2.0)

@@ -8,10 +8,11 @@
 
 use std::sync::Arc;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, Stmt, WithName};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
+use crate::stmt::Flow;
 use crate::types::{Type, a};
 
 /// What to do instead of handing a generator to a task or a `shared` value.
@@ -88,7 +89,22 @@ impl FnCx<'_> {
             .map(|name| self.checker.fresh(task.span, Hole::TypeParam(name.clone())))
             .into_iter()
             .collect();
+        // A task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on
+        // the `with` line passes it up.
+        if let ExprKind::Try { value, context: None } = &body.kind {
+            let at = Span { start: value.span.end, end: body.span.end };
+            self.error(
+                Diagnostic::new(
+                    "a task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the `with` line passes it up",
+                    at,
+                )
+                .with_help("take the `?` off: `fennec fix` makes this change")
+                .with_fix(at, ""),
+            );
+        }
+        let outer = self.task_arrow.replace((task.span.start, task.span.end));
         let arrow = self.lambda(params, body, &inbox, task.span);
+        self.task_arrow = outer;
         self.no_generator_taken(params, body);
         let returns = match arrow {
             Type::Arrow(_, returns) => self.checker.settled(&returns),
@@ -152,7 +168,6 @@ impl FnCx<'_> {
         match ty {
             Type::Iterator(..) => true,
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Array(item, _)
             | Type::Set(item)
             | Type::Optional(item)
@@ -195,12 +210,22 @@ impl FnCx<'_> {
         for arg in args {
             match arg.name.as_deref() {
                 None if task.is_none() => task = Some(&arg.value),
-                Some("stop_after") => {
-                    self.expr_as(&arg.value, &Type::named("Duration"));
-                }
-                Some("inbox_size") => {
-                    self.expr_as(&arg.value, &Type::Int);
-                    sized = Some(arg.value.span);
+                // Each is said where it's given, as `clock.sleep(0.1)` says its argument: once the
+                // source is written in, a float there was the compiler's mistake to report.
+                Some(option @ ("stop_after" | "inbox_size")) => {
+                    let wanted = if option == "stop_after" { Type::named("Duration") } else { Type::Int };
+                    let given = self.expr_as(&arg.value, &wanted);
+                    if !self.checker.fits(&wanted, &given) {
+                        self.error(crate::messages::mismatch(
+                            &format!("`{option}`"),
+                            &wanted,
+                            &given,
+                            arg.value.span,
+                        ));
+                    }
+                    if option == "inbox_size" {
+                        sized = Some(arg.value.span);
+                    }
                 }
                 _ => {
                     self.expr(&arg.value);
@@ -236,6 +261,67 @@ impl FnCx<'_> {
             _ => None,
         }
     }
+
+    /// A `with` block's body, checked. Where its value is a launch whose task takes no inbox and
+    /// it names one, a problem where that name is read says why it holds nothing.
+    pub(crate) fn with_body(
+        &mut self,
+        (value, names): (&Expr, &[WithName]),
+        body: &[Stmt],
+        used: bool,
+    ) -> Flow {
+        let nothing = self.lent_nothing(value, names);
+        let flow = self.stmts(body, used);
+        self.say_why_nothing(nothing);
+        flow
+    }
+
+    /// `with launch(...) as name:` where the task takes no inbox, so `name` holds nothing. It's
+    /// noted for the block, with how many problems were said before it and why it holds nothing,
+    /// for `say_why_nothing` when the block's checked.
+    fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
+        let call = match &value.kind {
+            ExprKind::Try { value, .. } => value,
+            _ => value,
+        };
+        let [held] = names else { return None };
+        let launch = self.checker.launches.get(&(call.span.start, call.span.end))?;
+        if launch.message.is_some() {
+            return None;
+        }
+        let gives = self.checker.settled(&launch.value);
+        let example =
+            if gives.is_known() && gives != Type::Unit { gives.to_string() } else { "int".to_owned() };
+        let name = held.name.clone();
+        let why = format!(
+            "`{name}` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[{example}](size=1) as results:`"
+        );
+        self.lending_nothing.push(name.clone());
+        Some(LentNothing { name, said_before: self.checker.diagnostics.len(), why })
+    }
+
+    /// Each problem a block said at a read of the name `lent_nothing` noted for it says why that
+    /// name holds nothing, where it said only that it's nothing.
+    fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
+        let Some(LentNothing { name, said_before, why }) = noted else { return };
+        self.lending_nothing.pop();
+        let (reads, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.reads_of_nothing).into_iter().partition(|(read, _)| *read == name);
+        self.reads_of_nothing = others;
+        for diagnostic in self.checker.diagnostics.iter_mut().skip(said_before) {
+            if reads.iter().any(|(_, at)| *at == diagnostic.span) {
+                diagnostic.help = Some(why.clone());
+            }
+        }
+    }
+}
+
+/// The name a `with launch(...) as name:` gives where the task takes no inbox, how many problems
+/// were said before its block, and why it holds nothing.
+struct LentNothing {
+    name: String,
+    said_before: usize,
+    why: String,
 }
 
 /// A task's errors and `Crashed`, which every task can end with.
@@ -301,7 +387,20 @@ pub(crate) fn source(launch: &Launch) -> Option<crate::lend_lowering::Source> {
         _ => None,
     };
     let ExprKind::Lambda { .. } = &launch.task.kind else { return None };
-    let task = Task { arrow: launch.task.clone(), inbox };
+    // The task's call is written with no `?`, its failure being the task's own: what runs passes
+    // it up from the closure started.
+    let mut arrow = launch.task.clone();
+    if launch.error.is_some()
+        && let ExprKind::Lambda { body, .. } = &mut arrow.kind
+        && !matches!(body.kind, ExprKind::Try { .. })
+    {
+        let span = body.span;
+        let call = std::mem::replace(body.as_mut(), Expr { kind: ExprKind::None, span });
+        // One past the call, where a `?` would be, so the two have places of their own.
+        let at = Span { start: span.start, end: span.end + 1 };
+        **body = Expr { kind: ExprKind::Try { value: Box::new(call), context: None }, span: at };
+    }
+    let task = Task { arrow, inbox };
     let lent =
         launch.message.clone().map_or(Type::Int, |message| Type::Generic("Sender".to_owned(), vec![message]));
     Some(crate::lend_lowering::Source {
@@ -349,7 +448,16 @@ fn source_text(inbox: bool) -> String {
     let lines = [
         Some(format!("def launched__({params}) -> with {lends} fails {FAILS}:")),
         channel("    channel__made = intrinsics.channel_new(inbox_size)"),
-        Some("    started__made = intrinsics.launch(task__placeholder)".to_owned()),
+        Some("    mut nanos__made = -1".to_owned()),
+        // A negative one has already run out: -1 would be no limit at all.
+        Some("    if stop_after is not None: nanos__made = max(stop_after.nanos, 0)".to_owned()),
+        // With its inbox, which closes when the task crashes or fails, as nothing reads it then,
+        // and its `stop_after`, which also bounds how long it keeps the block's waits open after
+        // another of its tasks crashes.
+        Some(format!(
+            "    started__made = intrinsics.launch(task__placeholder, {}, nanos__made)",
+            if inbox { "channel__made" } else { "0" }
+        )),
         // Above the `lend`, since its `except:` is written in at each place the block can fail.
         Some("    mut cut__made = 0".to_owned()),
         Some(format!("    lend {lent} except:")),
@@ -363,24 +471,21 @@ fn source_text(inbox: bool) -> String {
         // own doesn't look into (see `lend_lowering::cleanup_fails`), so it fails the block instead.
         Some("        match cut__made:".to_owned()),
         Some("            case 1:".to_owned()),
-        Some("                fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("                fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("            case 2:".to_owned()),
-        Some("                cut_failure__made = cut_failed__made else fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("                cut_failure__made = cut_failed__made else fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("                fail cut_failure__made".to_owned()),
         Some("            case _:".to_owned()),
         Some("                pass".to_owned()),
         channel("    intrinsics.channel_close(channel__made)"),
-        Some("    mut nanos__made = -1".to_owned()),
-        // A negative one has already run out: -1 would be no limit at all.
-        Some("    if stop_after is not None: nanos__made = max(stop_after.nanos, 0)".to_owned()),
         Some("    mut why__made = 0".to_owned()),
         Some(format!(
             "    failed__made = intrinsics.launch_end[{ENDED}](started__made, nanos__made, False, ref why__made)"
         )),
         channel("    intrinsics.channel_free(channel__made)"),
-        Some("    if why__made == 1: fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("    if why__made == 1: fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("    if why__made == 2:".to_owned()),
-        Some("        failure__made = failed__made else fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("        failure__made = failed__made else fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("        fail failure__made".to_owned()),
         channel(""),
         channel(&format!("def inbox__made(channel__made: int) -> Inbox[{MESSAGE}]:")),
@@ -409,11 +514,7 @@ impl Task {
     /// its inbox, when it has one, as the receiving end of the channel the source made. It's
     /// written in once the source's own names are hidden, each as `hidden` gives it, so a name of
     /// the caller's the arrow reads is the caller's: none of the source's can take it.
-    pub(crate) fn written_in(
-        &self,
-        body: &mut [fennec_syntax::Stmt],
-        hidden: &dyn Fn(&str) -> String,
-    ) -> Option<()> {
+    pub(crate) fn written_in(&self, body: &mut [Stmt], hidden: &dyn Fn(&str) -> String) -> Option<()> {
         let ExprKind::Lambda { params, body: arrow } = &self.arrow.kind else { return None };
         let mut called = arrow.as_ref().clone();
         if let (Some(name), Some(inbox)) = (params.first(), &self.inbox) {

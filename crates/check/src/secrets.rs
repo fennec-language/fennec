@@ -9,6 +9,7 @@ use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, FStrPart, Span};
 
 use crate::function::FnCx;
 use crate::types::Type;
+use crate::values::Handle;
 
 /// The type that holds secrets.
 const SECRET: &str = "Secret";
@@ -18,8 +19,71 @@ impl FnCx<'_> {
     /// A value shown as text: printed, in an f-string or by `str`. It can't be a secret, and
     /// inside a lock body it can't hold a `shared` value.
     pub(crate) fn shown(&mut self, ty: &Type, how: &str, at: Span) {
+        if self.checker.settled(ty) == Type::Unit {
+            // A launch's `as` name with no inbox calls nothing; its block's end says why it's nothing.
+            let message = if self.reads_of_nothing.iter().any(|(_, read)| *read == at) {
+                format!("{how} would show nothing")
+            } else {
+                format!("{how} would show nothing: what it calls gives back nothing")
+            };
+            let help = "call it on a line of its own, and show something that has a value";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
         self.not_a_secret(ty, how, at);
+        self.no_handle_shown(ty, how, at);
         let _ = self.shown_in_lock(ty, how, at);
+    }
+
+    /// A handle has no text (`values.rs`), and nor has what holds one, so neither is shown, but a
+    /// `shared` value: shown outside its lock, it shows what it holds as it is now, the one
+    /// exception. A type with its own `def str` decides, as one with its own `def ==` does.
+    pub(crate) fn no_handle_shown(&mut self, ty: &Type, how: &str, at: Span) {
+        // A function is said in its own words, with what to show of it.
+        if self.no_function_shown(ty, how, at) {
+            return;
+        }
+        let ty = self.checker.settled(ty);
+        // A type with its own `def str` writes its own text, so its code decides what's shown.
+        if ty.method_owner().is_some_and(|name| self.checker.program.method(name, "str").is_some()) {
+            return;
+        }
+        let Some(kind) = self.checker.handle_where(&ty, &|kind| kind != Handle::Shared) else { return };
+        let (message, help) = if self.checker.handle_of(&ty.without_none()).is_some() {
+            (
+                format!("{how} would show {}, which has no text", kind.said()),
+                "show what it gives or holds instead",
+            )
+        } else {
+            (
+                format!("{how} would show `{ty}`, which holds {}, which has no text", kind.said()),
+                "show its plain fields instead, one at a time",
+            )
+        };
+        self.error(Diagnostic::new(message, at).with_help(help));
+    }
+
+    /// A function has no text, as the `Format` bound says, so one isn't shown: alone, as an
+    /// optional, or as what a union might hold. Whether it said so.
+    pub(crate) fn no_function_shown(&mut self, ty: &Type, how: &str, at: Span) -> bool {
+        let ty = self.checker.settled(ty);
+        let function = |ty: &Type| matches!(ty, Type::Function(_) | Type::Arrow(..));
+        let (message, help) = match &ty {
+            Type::Optional(inner) if function(&self.checker.settled(inner)) => (
+                format!("{how} would show a function, which has no text"),
+                "check it isn't None, call it, and show what it gives",
+            ),
+            Type::Union(members) if members.iter().any(function) => (
+                format!("{how} would show a function when `{ty}` holds one, and a function has no text"),
+                "check what it holds with `is` first, and show it only when it isn't the function",
+            ),
+            ty if function(ty) => {
+                (format!("{how} would show a function, which has no text"), "call it, and show what it gives")
+            }
+            _ => return false,
+        };
+        self.error(Diagnostic::new(message, at).with_help(help));
+        true
     }
 
     pub(crate) fn not_a_secret(&mut self, ty: &Type, how: &str, at: Span) {

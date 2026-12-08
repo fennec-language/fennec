@@ -333,7 +333,7 @@ mod tests {
 # the bench kernels make. A function not listed here mustn't go unchecked anywhere, and the
 # kernels' counts must match: a fix lowers them, written with FENNEC_UPDATE_UNCHECKED=1.
 #
-# The runtime lane read the 46 that give back a block's address (2026-11-12): none sets the failure
+# Of the 46 that give back a block's address, read on 2026-11-12, none sets the failure
 # flag, as they run under `with`, not `attempt`. 42 now stop the program as a bug rather than give
 # back 0, and 4 give back 0 only as an answer emitted code already tests. All 46, and text_of, are
 # in NEVER_FAIL, so none is listed here.

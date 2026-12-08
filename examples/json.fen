@@ -1,4 +1,4 @@
-# decision: JSON and TOML read into plain values.
+# decision: JSON and TOML read into a type the call names.
 # decision: Bad text fails with `ParseError`.
 
 from std import json
@@ -18,7 +18,7 @@ struct Player:
 
 def describe(text: str) -> str:
     numbers = json.loads[list[float]](text) except why:
-        case ParseError(message=message):
+        case ParseError(reason=message):
             return f"couldn't read it: {message}"
     return f"read {json.dumps(numbers)}"
 
@@ -29,10 +29,10 @@ struct Point:
 ## Why `run` fails, or "" if it doesn't.
 def why_not[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return ""
 
-test "arrays and objects may nest 500 deep, and no deeper"():
+test "arrays and objects may nest 500 deep, and no deeper":
     too_deep = "arrays and objects nest more than 500 deep here, at line 1, column 501"
     # 500 deep is read, and only then found not to be a list of floats.
     assert (
@@ -48,7 +48,7 @@ test "arrays and objects may nest 500 deep, and no deeper"():
         "arrays and objects nest more than 500 deep here",
     )
 
-test "a value passed over counts toward how deep JSON may nest"():
+test "a value passed over counts toward how deep JSON may nest":
     # The object around it is one deep, so 499 arrays inside it make 500.
     fits = "{\"x\": 1, \"y\": 2, \"z\": " + "[" * 499 + "]" * 499 + "}"
     assert json.loads[Point](fits, extra=.Ignore)? == Point(x=1, y=2)
@@ -66,7 +66,7 @@ struct Line:
     start: Point
     end: Point
 
-test "a struct's braces close round its fields, wherever it's written"():
+test "a struct's braces close round its fields, wherever it's written":
     assert json.dumps(Blank()) == "{}"
     assert json.dumps(Point(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
     assert (
@@ -89,7 +89,7 @@ test "a struct's braces close round its fields, wherever it's written"():
         json.loads[Line](json.dumps(Line(start=Point(x=1, y=2), end=Point(x=3, y=4))))?.end.y == 4
     )
 
-test "a text is written whole, escaped only where it has to be"():
+test "a text is written whole, escaped only where it has to be":
     assert json.dumps("plain") == "\"plain\""
     assert json.dumps("") == "\"\""
     assert json.dumps("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""

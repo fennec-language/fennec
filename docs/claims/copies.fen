@@ -1,0 +1,12 @@
+# `copy(x, field=...)` makes a changed copy, and a plain `=` covers everything else: the copy is
+# changed, and what it was made from isn't.
+struct Person:
+    name: str
+    age: int
+
+def main(stdout: Stdout):
+    people = [Person(name="ana", age=30)]
+    uppercased = [copy(person, name=person.name.upper()) for person in people]
+    mut kept = people
+    kept[0].age += 1
+    stdout.print(uppercased, kept, people)

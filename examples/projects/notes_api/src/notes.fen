@@ -46,7 +46,7 @@ export struct Notes:
                 words,
             ) is not None or note.body.find(words) is not None
         ]
-        return sorted(found, key=note => note.created.nanos)
+        return sorted(found, key=(note) => note.created.nanos)
 
     ## How many notes there are.
     def count(self) -> int:

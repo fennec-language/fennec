@@ -21,6 +21,7 @@ struct Given {
     spans: Vec<Span>,
     /// Where the argument [`Interp::first`] took last is written: a generator's second use stops
     /// there, as compiled code's does.
+    /// Rests on: unpromised generator-second-use-stops-at-argument.
     taken: Span,
 }
 
@@ -117,6 +118,7 @@ impl Interp {
                 Value::Sized(_, n) => match i64::try_from(n) {
                     Ok(n) => Ok(Value::Int(n)),
                     // In compiled code's words, which say what an int holds.
+                    // Rests on: unpromised runtime-stop-words.
                     Err(_) => crash(
                         format!("it doesn't fit in int, which holds {} to {}: {n}", i64::MIN, i64::MAX),
                         span,
@@ -135,7 +137,14 @@ impl Interp {
             // `f32(x)`: the nearest `f32`.
             "f32" => match self.one(&mut given, name)? {
                 Value::Int(n) => Ok(Value::F32(super::expr::as_f32(text::int_as_float(n)))),
-                Value::Float(x) => Ok(Value::F32(super::expr::as_f32(x))),
+                // A finite float past an `f32`'s largest doesn't fit, as `u8(300)` doesn't. Rounding
+                // is silent, and NaN and infinity convert as themselves.
+                Value::Float(x) => match super::expr::as_f32(x) {
+                    nearest if nearest.is_infinite() && x.is_finite() => {
+                        crash(format!("{}{}", fennec_check::F32_DOESNT_FIT, text::float(x)), span)
+                    }
+                    nearest => Ok(Value::F32(nearest)),
+                },
                 Value::F32(x) => Ok(Value::F32(x)),
                 Value::Sized(num, n) if !num.is_float() => Ok(Value::F32(int128_as_f32(n))),
                 // std's `f32.parse`: text read straight to the nearest `f32`, rounded once.
@@ -193,6 +202,7 @@ impl Interp {
                 let left_at = given.taken;
                 let right = Self::first(&mut given, name)?;
                 // Compiled code starts `zip`'s second at the call, and its first where it's written.
+                // Rests on: unpromised zip-and-enumerate-start-at-call.
                 if left.is_lazy() || right.is_lazy() {
                     let left = self.source_of_arg(left, left_at)?;
                     let right = self.source_of_arg(right, span)?;
@@ -282,14 +292,14 @@ impl Interp {
                     _ => unsupported("`round` of something that isn't a float"),
                 }
             }
-            // A core error, its one field its message.
+            // A core error, its one field its reason.
             "InvalidValue" | "ParseError" => {
-                let message = match given.take_named("message") {
+                let message = match given.take_named("reason") {
                     Some(arg) => arg,
                     None => Self::first(&mut given, name)?,
                 };
                 let mut fields = match self.arg_as_value(message)? {
-                    Value::Str(message) => vec![("message".to_owned(), Value::Str(message))],
+                    Value::Str(message) => vec![("reason".to_owned(), Value::Str(message))],
                     other => {
                         return unsupported(format!("`{name}` with a message that's a {}", other.kind()));
                     }
@@ -521,8 +531,8 @@ impl Interp {
     }
 
     /// `sum`: ints added one at a time and checked, sized numbers in their size, and floats into
-    /// eight running totals, item `at` into total `at % 8`, added pairwise at the end, as every
-    /// engine adds them.
+    /// eight running totals, item `at` into total `at % 8`, added pairwise at the end, as native
+    /// code adds them.
     fn sum(&mut self, mut given: Given, expr: &'static Expr) -> Run<Value> {
         let over = Self::first(&mut given, "sum")?;
         let start = match given.positional.pop() {
@@ -638,6 +648,7 @@ fn fitting(num: Num, n: i128, span: Span) -> Run<Value> {
         Ok(Value::Sized(num, n))
     } else {
         // In compiled code's words, which say what the size holds.
+        // Rests on: unpromised runtime-stop-words.
         crash(format!("it doesn't fit in {}, which holds {least} to {most}: {n}", num.name()), span)
     }
 }
@@ -695,7 +706,7 @@ pub(crate) fn not_a_number(input: &str, what: &str, span: Span) -> Flow {
 /// A failure with an `InvalidValue` saying `message`.
 pub(crate) fn invalid(message: String, span: Span) -> Flow {
     let error =
-        Value::instance("InvalidValue", None, vec![("message".to_owned(), Value::Str(Text::from(message)))]);
+        Value::instance("InvalidValue", None, vec![("reason".to_owned(), Value::Str(Text::from(message)))]);
     Flow::Fail(error, span)
 }
 

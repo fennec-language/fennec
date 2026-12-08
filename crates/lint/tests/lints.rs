@@ -654,9 +654,11 @@ fn sizes_have_limits() {
 }
 
 const CALLEES: &str = "def spawn(name: str, hostile: bool):\n    pass\n\n\
+    def show(visible: bool, label: str):\n    pass\n\n\
     def between(low: int, high: int):\n    pass\n\n\
     def place(name: str, x: int, y: int):\n    pass\n\n\
     def one(a: int):\n    pass\n\n\
+    def toggle(on: bool):\n    pass\n\n\
     def mixed(a: int, b: str):\n    pass\n\n\
     struct Point:\n    x: int\n    y: int\n\n    def moved(self, by: int, up: int):\n        pass\n\n";
 
@@ -664,17 +666,34 @@ fn calling(call: &str) -> String {
     format!("{CALLEES}def main():\n    {call}\n")
 }
 
+/// When a call passes two or more arguments by position, a bare `True` or `False` among them is
+/// passed by name, the first argument too, and so is what follows it (2026-12-07).
 #[test]
-fn an_argument_that_cant_be_read_from_the_call_needs_a_name() {
+fn a_bare_bool_among_positional_arguments_needs_a_name() {
     for (call, named) in [
         ("spawn(\"fox\", True)", "spawn(\"fox\", hostile=True)"),
-        ("between(1, 2)", "between(1, high=2)"),
-        ("place(\"fox\", 1, 2)", "place(\"fox\", x=1, y=2)"),
-        ("Point(1, 2)", "Point(1, y=2)"),
-        ("p.moved(1, 2)", "p.moved(1, up=2)"),
+        ("show(False, \"x\")", "show(visible=False, label=\"x\")"),
     ] {
         assert_eq!(rules(&calling(call)), ["positional-arguments"], "{call}");
         assert_eq!(fixed(&calling(call)), calling(named), "{call}");
+    }
+}
+
+/// Neighbors of one type passed by position are a hint, which a build never fails on, saying the
+/// name to write. It has no fix: `fennec fix` makes every fix, and a hint isn't a change asked for.
+#[test]
+fn neighbors_of_one_type_are_a_hint() {
+    for (call, name) in [
+        ("between(1, 2)", "high"),
+        ("place(\"fox\", 1, 2)", "x"),
+        ("Point(1, 2)", "y"),
+        ("p.moved(1, 2)", "up"),
+    ] {
+        let found = found(&calling(call)).unwrap();
+        let hint = found.iter().find(|lint| lint.rule == "same-typed-arguments").expect(call);
+        assert_eq!(hint.severity, fennec_lint::Severity::Hint, "{call}");
+        assert!(hint.diagnostic.message.contains(&format!("as `{name}=`")), "{call}: {hint:?}");
+        assert!(hint.diagnostic.fixes.is_empty(), "{call}: {hint:?}");
     }
 }
 
@@ -702,58 +721,85 @@ fn an_argument_that_can_be_read_stays_as_it_is() {
     for call in [
         "one(1)",
         "one(a=1)",
+        "toggle(True)",
         "mixed(1, \"a\")",
         "between(low=1, high=2)",
         "between(1, high=2)",
+        "spawn(\"fox\", hostile=True)",
         "len(1, 2, 3)",
     ] {
         assert_eq!(rules(&calling(call)), NONE, "{call}");
     }
 }
 
-/// `dot(a, b)`, `max(a, b)` and the like name their parameters for where they come and nothing
-/// else, so naming one at the call would say no more than its place does. Coordinates mean
-/// something, so they're still asked for.
+/// The hint has no exemption by a parameter's name: `dot(a, b)` gets it as `at(x, y)` does.
 #[test]
-fn parameters_named_only_for_their_place_stay_positional() {
-    let defs = "def dot(a: Vec3, b: Vec3) -> float:\n    return 0.0\n\ndef larger(a: int, b: int) -> int:\n    return a\n\n\
-        def mid(a: int, b: int, c: int) -> int:\n    return a\n\ndef at(x: int, y: int):\n    pass\n\n";
-    for call in ["dot(u, v)", "larger(1, 2)", "mid(1, 2, 3)"] {
-        assert_eq!(rules(&format!("{defs}def main():\n    {call}\n")), NONE, "{call}");
+fn parameters_named_only_for_their_place_get_the_hint_too() {
+    let defs = "def dot(a: Vec3, b: Vec3) -> float:\n    return 0.0\n\ndef at(x: int, y: int):\n    pass\n\n";
+    for call in ["dot(u, v)", "at(1, 2)"] {
+        assert_eq!(rules(&format!("{defs}def main():\n    {call}\n")), ["same-typed-arguments"], "{call}");
     }
-    assert_eq!(rules(&format!("{defs}def main():\n    at(1, 2)\n")), ["positional-arguments"]);
 }
 
+/// Three or more arguments get the hint only where two neighbors take the same type: how many
+/// there are doesn't count (2026-11-29, fennec#2796).
 #[test]
-fn three_arguments_of_types_that_cant_be_swapped_stay_positional() {
+fn three_arguments_get_the_hint_only_beside_one_of_their_type() {
     let types = "struct World:\n    size: int\n\nstruct Board:\n    wide: int\n\n\
         interface Named:\n    def name(self) -> str\n\ntype Meters = int\n\n";
     let program = |def: &str, call: &str| format!("{types}{def}\n    pass\n\ndef main():\n    {call}\n");
-    let report = "def report(out: Stdout, world: World, board: Board):";
-    assert_eq!(rules(&program(report, "report(stdout, world, board)")), NONE);
+    let twice = "def report(out: Stdout, world: World, again: World):";
+    assert_eq!(rules(&program(twice, "report(stdout, world, other)")), ["same-typed-arguments"]);
     for (def, call) in [
-        ("def report(out: Stdout, world: World, again: World):", "report(stdout, world, other)"),
+        ("def report(out: Stdout, world: World, board: Board):", "report(stdout, world, board)"),
         ("def place[T](at: T, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: Named, x: World, label: str):", "place(world, world, \"a\")"),
         ("def place(at: Meters, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: int?, x: int, label: str):", "place(1, 2, \"a\")"),
     ] {
-        assert_eq!(rules(&program(def, call)), ["positional-arguments"], "{def}");
+        assert_eq!(rules(&program(def, call)), NONE, "{def}");
     }
 }
 
+/// Neighbors each written as its own parameter's name say which is which already, as in
+/// `spawn(count, seed)`, and get no hint. Anything else beside one of the same type does.
 #[test]
-fn a_method_with_two_shapes_cant_be_told_apart_so_it_isnt_flagged() {
-    let source = "struct A:\n    def go(self, x: int, y: int):\n        pass\n\n\
-        struct B:\n    def go(self, x: str, y: str):\n        pass\n\n\
-        def main():\n    a.go(1, 2)\n";
-    assert_eq!(rules(source), NONE);
+fn arguments_named_as_their_parameters_get_no_hint() {
+    let program = |call: &str| {
+        format!("def spawn(count: int, seed: int, label: str):\n    pass\n\ndef main():\n    {call}\n")
+    };
+    assert_eq!(rules(&program("spawn(count, seed, \"a\")")), NONE);
+    for call in ["spawn(seed, count, \"a\")", "spawn(count, other, \"a\")", "spawn(total, seed, \"a\")"] {
+        assert_eq!(rules(&program(call)), ["same-typed-arguments"], "{call}");
+    }
+}
+
+/// A method two types have with different parameters: which type isn't known here, so a bare
+/// `True` or `False` is refused whichever it is, and the fix writes the name only when both take
+/// the same one there. The hint, which needs to know the parameters' types, says nothing.
+#[test]
+fn a_method_with_two_shapes_refuses_a_bare_bool_either_way() {
+    let types = "struct A:\n    def go(self, x: int, y: int):\n        pass\n\n    \
+        def mark(self, label: str, loud: bool):\n        pass\n\n\
+        struct B:\n    def go(self, x: str, y: str):\n        pass\n\n    \
+        def mark(self, label: str, loud: bool, fast: bool):\n        pass\n\n\
+        struct C:\n    def put(self, at: int, now: bool):\n        pass\n\n\
+        struct D:\n    def put(self, at: int, later: bool):\n        pass\n\n";
+    let program = |call: &str| format!("{types}def main():\n    {call}\n");
+    assert_eq!(rules(&program("a.go(1, 2)")), NONE);
+    assert_eq!(rules(&program("a.mark(\"x\", True)")), ["positional-arguments"]);
+    assert_eq!(fixed(&program("a.mark(\"x\", True)")), program("a.mark(\"x\", loud=True)"));
+    let said = found(&program("c.put(1, False)")).unwrap();
+    let refused = said.iter().find(|lint| lint.rule == "positional-arguments").unwrap();
+    assert!(refused.diagnostic.message.ends_with("doesn't say what it's for: name it"), "{refused:?}");
+    assert!(refused.diagnostic.fixes.is_empty(), "the names differ, so no fix: {refused:?}");
 }
 
 #[test]
-fn an_enum_case_names_its_arguments_too() {
-    let enumerated = "enum Shape:\n    Rect(wide: int, high: int)\n    Dot\n\n";
-    for (call, named) in [("Shape.Rect(1, 2)", "Shape.Rect(1, high=2)"), (".Rect(1, 2)", ".Rect(1, high=2)")]
+fn an_enum_case_refuses_a_bare_bool_too() {
+    let enumerated = "enum Shape:\n    Rect(wide: int, filled: bool)\n    Dot\n\n";
+    for (call, named) in
+        [("Shape.Rect(1, True)", "Shape.Rect(1, filled=True)"), (".Rect(1, True)", ".Rect(1, filled=True)")]
     {
         let source = format!("{enumerated}def main():\n    x = {call}\n");
         assert_eq!(rules(&source), ["positional-arguments"], "{call}");
@@ -764,19 +810,18 @@ fn an_enum_case_names_its_arguments_too() {
 #[test]
 fn the_standard_librarys_types_count_unless_the_program_replaces_them() {
     let library = "def main():\n    x = Vec3(1.0, 2.0, 3.0)\n";
-    assert_eq!(rules(library), ["positional-arguments"], "std.math's Vec3");
-    assert_eq!(fixed(library), "def main():\n    x = Vec3(1.0, y=2.0, z=3.0)\n");
+    assert_eq!(rules(library), ["same-typed-arguments"], "std.math's Vec3");
     let replaced = "def Vec3(a: int, b: str):\n    pass\n\ndef main():\n    x = Vec3(1, \"a\")\n";
     assert_eq!(rules(replaced), NONE, "the program's own parameters are what matter");
 }
 
 #[test]
 fn a_name_a_function_binds_itself_isnt_flagged() {
-    let source = "def between(low: int, high: int):\n    pass\n\n\
-                  def main(between: (int, int) -> int):\n    between(1, 2)\n";
+    let source = "def between(low: int, high: bool):\n    pass\n\n\
+                  def main(between: (int, bool) -> int):\n    between(1, True)\n";
     assert_eq!(rules(source), NONE, "a parameter");
-    let source = "def between(low: int, high: int):\n    pass\n\n\
-                  def main():\n    between = other\n    between(1, 2)\n";
+    let source = "def between(low: int, high: bool):\n    pass\n\n\
+                  def main():\n    between = other\n    between(1, True)\n";
     assert_eq!(rules(source), NONE, "a local");
 }
 
@@ -877,57 +922,6 @@ fn printing_inside_a_parallel_loop_is_a_hint_about_order() {
     ] {
         let source = format!("{head}{clean}");
         assert!(!all_rules(&source).contains(&"parallel-print"), "{clean}");
-    }
-}
-
-/// A `T??` written by hand, in a parameter's, a return's or a field's type, an enum case's, an
-/// interface's, a method's or a type alias, or inside another type there, holds two kinds of
-/// nothing told apart only by counting `?`: each is flagged once, with an enum to write instead. An
-/// alias of an optional written with a `?` after it is one too.
-#[test]
-fn an_optional_of_an_optional_written_by_hand_is_flagged() {
-    for (source, written) in [
-        ("def f(held: int??) -> int:\n    return 0\n", "int??"),
-        ("def f() -> str??:\n    return None\n", "str??"),
-        ("struct Cache:\n    held: int??\n", "int??"),
-        ("enum Reading:\n    Read(value: int??)\n    Unread\n", "int??"),
-        ("def f(found: list[int??]) -> int:\n    return 0\n", "int??"),
-        ("def f(found: int???) -> int:\n    return 0\n", "int???"),
-        ("struct Cache:\n    held: int\n\n    def get(self) -> int??:\n        return None\n", "int??"),
-        ("interface Store:\n    def get(self, key: str) -> int??\n", "int??"),
-        ("type Twice = int??\n", "int??"),
-        ("type Seen = int?\n\ndef f(held: Seen?) -> int:\n    return 0\n", "Seen?"),
-        ("type Seen = int?\ntype Again = Seen\n\ndef f(held: Again?) -> int:\n    return 0\n", "Again?"),
-    ] {
-        let found = found(source).unwrap();
-        let flagged: Vec<_> = found.iter().filter(|lint| lint.rule == "optional-of-optional").collect();
-        assert_eq!(flagged.len(), 1, "{source}");
-        let message = flagged[0].message();
-        assert!(message.starts_with(&format!("`{written}` is an optional of an optional")), "{message}");
-        let help = flagged[0].diagnostic.help.as_deref().unwrap_or_default();
-        assert!(
-            help.contains("`enum Reading:` with the cases `Unread`, `Blank` and `Read(value: int)`"),
-            "{help}"
-        );
-    }
-    // One in a parameter and one in the return: two.
-    let both = "def f(held: int??) -> int??:\n    return held\n";
-    assert_eq!(all_rules(both).iter().filter(|rule| **rule == "optional-of-optional").count(), 2);
-}
-
-/// A `T??` that isn't written is never flagged: from generics, like `pop()` on a `list[int?]` or a
-/// field `T?` of a `Box[int?]`, an inferred local, or an alias of an optional written without a
-/// `?` after it.
-#[test]
-fn an_optional_of_an_optional_from_generics_or_inference_is_not_flagged() {
-    for source in [
-        "def f(found: list[int?]) -> int?:\n    held = found.pop()\n    return held else None\n",
-        "struct Box[T]:\n    held: T?\n\ndef f(boxed: Box[int?]) -> int?:\n    return boxed.held else None\n",
-        "def first[T](items: list[T]) -> T?:\n    return items[0] if len(items) > 0 else None\n",
-        "type Seen = int?\n\ndef f(held: Seen) -> list[Seen]:\n    return [held]\n",
-        "def f(held: int?) -> dict[str, int?]:\n    return {\"a\": held}\n",
-    ] {
-        assert!(!all_rules(source).contains(&"optional-of-optional"), "{source}");
     }
 }
 
@@ -1203,23 +1197,23 @@ fn each_kind_of_name_is_written_its_own_way() {
     );
 }
 
-/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `ch` doesn't. In
+/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `nm` doesn't. In
 /// the first hour's trial (2026-11-30), two agents met `short-name` with no rule to go by.
 #[test]
 fn a_short_name_refused_says_the_rule() {
-    let lints = found("def area(ch: int) -> int:\n    return ch\n").unwrap();
+    let lints = found("def area(nm: int) -> int:\n    return nm\n").unwrap();
     let said: Vec<_> = lints
         .iter()
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
-    // Each name it allows is listed, so a name like `ch` doesn't look as fine as `x` (first-hour
+    // Each name it allows is listed, so a name like `nm` doesn't look as fine as `x` (first-hour
     // trial 2, #8).
     assert_eq!(
         said,
-        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
-             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` \
-             and `tx`, or a two-letter word like `to`, so write a word"]
+        ["short-name: `nm` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, \
+             `tx` and `ch`, or a two-letter word like `to`, so write a word"]
     );
 }
 
@@ -1247,6 +1241,15 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         NONE,
         "kept apart, see below"
     );
+}
+
+/// `ch` for a character, as a loop over text names it, is short enough: newcomers wrote it in their
+/// first hour (a first-hour pass, 2026-12-03). Another `c` name isn't.
+#[test]
+fn ch_for_a_character_is_short_enough() {
+    let counting = "def letters(text: str) -> int:\n    mut count = 0\n    for ch in text:\n        if ch != \" \":\n            count += 1\n    return count\n";
+    assert_eq!(name_rules(counting), NONE);
+    assert_eq!(name_rules("def first(cr: str) -> str:\n    return cr\n"), ["short-name"], "`cr` still isn't");
 }
 
 /// A change in each coordinate and a speed along it, `dx` to `vz`, are short enough, as `dt` is:
@@ -1277,7 +1280,7 @@ fn a_fourth_coordinate_is_short_enough_as_x_y_and_z_are() {
 
 #[test]
 fn a_parameter_saying_only_which_comes_first_is_short_enough() {
-    // `positional-arguments` lets `dot(first, second)` go unnamed for these, so they have to pass.
+    // A parameter that says only which comes first, as in `dot(a, b)`, needs no more of a name.
     assert_eq!(name_rules("def dot(a: int, b: int) -> int:\n    return a * b\n"), NONE);
     assert_eq!(
         name_rules("def mixed(c: int, d: int) -> int:\n    return c - d\n"),
@@ -1400,7 +1403,11 @@ fn the_standard_library_is_linted_as_a_kit_is() {
         module.items.extend(parsed.items);
     }
     module.files = sources.spans();
-    let mut lints = lint(&module, &sources);
+    // Hints, as same-typed arguments are, never fail a kit's lint, so the list leaves them out.
+    let mut lints: Vec<Lint> = lint(&module, &sources)
+        .into_iter()
+        .filter(|found| found.severity == fennec_lint::Severity::Error)
+        .collect();
     lints.extend(fennec_lint::typed_lints(&module, &sources, true));
     let exceptions = std_exceptions();
     let mut excepted = vec![0; exceptions.len()];

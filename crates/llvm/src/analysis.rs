@@ -334,6 +334,9 @@ pub(crate) struct Whole<'p> {
     /// inside a `with` source's block: only then does letting go of a value ever run program code,
     /// which can fail. Without one, every free is plain.
     pub(crate) abandons: bool,
+    /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
+    /// for, where what fails in it is said to fail (`Reads::failed_at`).
+    pub(crate) std_calls: &'p [fennec_syntax::SourceCopy],
 }
 
 /// What a function calls by name, a constant being a call of a function of no arguments, and a
@@ -381,7 +384,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
         // A lock's word is in the cell, so a handle has to last until it's given back.
         InstKind::Lock { handle, .. } | InstKind::Unlock { handle } => read(handle),
         // A crash's cleanup has to last until a crash could run it.
-        InstKind::CrashCleanup { cleanup } | InstKind::CrashCleanupDone { cleanup } => read(cleanup),
+        InstKind::CrashCleanup { cleanup, .. } | InstKind::CrashCleanupDone { cleanup } => read(cleanup),
         InstKind::LockAll { handles } => handles.iter().for_each(|(handle, _)| read(handle)),
         InstKind::UnlockAll { handles } => handles.iter().for_each(&mut read),
         InstKind::SetField { object, value, .. } => {
@@ -492,16 +495,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
 
 /// Whether a builtin keeps what it's given after its receiver, so the given value has another owner.
 fn keeps_an_argument(name: &str) -> bool {
-    matches!(
-        name,
-        "list.append"
-            | "list.insert"
-            | "set.add"
-            | "Buffer.push"
-            | "Buffer.insert"
-            | "Table.add"
-            | "dict.setdefault"
-    )
+    matches!(name, "list.append" | "list.insert" | "set.add" | "Table.add" | "dict.setdefault")
 }
 
 /// Each local an instruction may change: what it writes, as [`visit`] sees, and a local it gives
@@ -3790,8 +3784,10 @@ fn copy_read_in(
 /// The builtins on a list or a `Table` that give it no other owner, called on it: what each gives
 /// back, if anything, is an item, a count, a flag, an `Id` or a list of those, never what it's
 /// called on. A builtin added to either has to be added here to keep a loop's values alone.
-const GIVE_NO_OWNER: [&str; 28] = [
+const GIVE_NO_OWNER: [&str; 30] = [
     "list.append",
+    "list.reserve",
+    "list.capacity",
     "list.insert",
     "list.extend",
     "list.pop",
@@ -5083,8 +5079,15 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
         .is_some_and(|ty| matches!(&ty, Type::Named(name) if fennec_layout::Cap::named(name).is_some()));
     // A connection's or server's method runs in the runtime too.
     capability
-        // `u8(x)` stops the program when `x` doesn't fit.
-        || fennec_check::Num::named(name).is_some_and(|num| !num.is_float())
+        // `u8(x)` stops the program when `x` doesn't fit, and `f32(x)` when a float is past an
+        // `f32`'s largest: never one written out that fits, as `f32(9.8)`.
+        || fennec_check::Num::named(name).is_some_and(|num| {
+            !num.is_float()
+                || match args.first() {
+                    Some(Operand::Float(x)) => fennec_check::past_f32(*x),
+                    first => first.and_then(|first| function.type_of(first)) == Some(Type::Float),
+                }
+        })
         // A stop can cut a channel's wait short.
         || matches!(
             name,
@@ -5113,9 +5116,6 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
         || matches!(
             name,
             "math.sqrt"
-                    | "Buffer.pop"
-                    | "Buffer.insert"
-                    | "Buffer.remove"
                     | "json.dumps"
                     | "intrinsics.text_part"
                     | "json.loads"
@@ -5206,8 +5206,9 @@ pub(crate) fn makes_no_bytes(function: &Function, args: &[Operand]) -> bool {
 }
 
 /// Whether `function` can fail of itself, rather than by what it calls failing, in a program that
-/// uses the runtime's threads when `threads` says so.
-fn fails_itself(function: &Function, known: &Analysis, threads: bool) -> bool {
+/// uses the runtime's threads when `threads` says so. `cells` names the structs laid out as `shared`
+/// values: a program's `shared` types, and std's `HeldListener`.
+fn fails_itself(function: &Function, known: &Analysis, (threads, cells): (bool, &HashSet<&str>)) -> bool {
     // What's worked out for a local of a sized type is checked to fit it.
     let sized =
         |dest: &LocalId| matches!(function.locals.get(dest.0).map(|local| &local.ty), Some(Type::Sized(_)));
@@ -5216,7 +5217,7 @@ fn fails_itself(function: &Function, known: &Analysis, threads: bool) -> bool {
     let shared = |dest: &LocalId| {
         matches!(
             function.locals.get(dest.0).map(|local| &local.ty),
-            Some(Type::Named(name)) if name.starts_with(crate::rollback::LOCKED)
+            Some(Type::Named(name)) if name.starts_with(crate::rollback::LOCKED) || cells.contains(name.as_str())
         )
     };
     let inst_fails = |inst: &InstKind| match inst {
@@ -5563,12 +5564,8 @@ impl CheckPack {
         let keeps = |callee: &str, at: usize| {
             self.kept.get(callee).is_none_or(|params| params.get(at).copied().unwrap_or(true))
         };
-        let in_entries = |dict: &Type| {
-            self.held
-                .iter()
-                .find(|(ty, _)| ty == dict)
-                .map_or_else(fennec_layout::dict_values_in_place, |(_, held)| *held)
-        };
+        let in_entries =
+            |dict: &Type| self.held.iter().find(|(ty, _)| ty == dict).is_none_or(|(_, held)| *held);
         let mut differ: Vec<String> = self
             .checked
             .iter()
@@ -5636,11 +5633,7 @@ pub(crate) fn whole_keeping<'p>(
         let loud = if abandons { lets_go_loudly(program, layouts.as_ref()) } else { HashSet::new() };
         // Without layouts, which a program that builds always has, any dict that isn't of plain
         // words may hold its values in its entries.
-        let in_entries = |dict: &Type| {
-            held.iter()
-                .find(|(ty, _)| *ty == dict)
-                .map_or_else(fennec_layout::dict_values_in_place, |(_, held)| *held)
-        };
+        let in_entries = |dict: &Type| held.iter().find(|(ty, _)| *ty == dict).is_none_or(|(_, held)| *held);
         let (analyses, (ir_keys, analysis_keys), differ) =
             analyzed(program, (&changes, &keeps), &params, &in_entries, keeping);
         // What's checked after the build of what it used again goes with what analyzing it is told,
@@ -5659,12 +5652,14 @@ pub(crate) fn whole_keeping<'p>(
         }
         // A generator's functions are called through its block, so all the same way: with the flag.
         let threads = crate::parallel::uses_parallel(program);
+        let cells: HashSet<&str> =
+            program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect();
         let mut can_fail: HashSet<&str> = every()
             .filter(|function| {
                 loud.contains(function.name.as_str())
                     || analyses
                         .get(function.name.as_str())
-                        .is_none_or(|known| fails_itself(function, known, threads))
+                        .is_none_or(|known| fails_itself(function, known, (threads, &cells)))
             })
             .map(|function| function.name.as_str())
             .collect();
@@ -5709,6 +5704,7 @@ pub(crate) fn whole_keeping<'p>(
             runtime_closures: crate::closures::runtime_holds_closures(program),
             tested: program.functions.iter().any(|function| crate::emit::is_test(&function.name)),
             abandons,
+            std_calls: &program.std_calls,
         };
         (made, differ)
     });

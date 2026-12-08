@@ -1,0 +1,13 @@
+# With its brackets, the same call checks, and a case is written without them.
+enum Light:
+    Red
+    Green
+
+struct Vec3:
+    x = 0.0
+
+    def zero() -> Vec3:
+        return Vec3()
+
+def main(stdout: Stdout):
+    stdout.print(Vec3.zero().x, Light.Green)

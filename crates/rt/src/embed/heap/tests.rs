@@ -23,7 +23,7 @@ fn an_id_map_of_optional_ids_crosses_and_comes_back_the_same() {
     use crate::value::{Id, Instance, Slot, Table};
     let named = |name: &str, fields: Vec<(&str, Element)>| {
         let fields = fields.into_iter().map(|(field, element)| (Rc::from(field), element)).collect();
-        Element::Struct { name: Rc::from(name), fields }
+        Element::Struct { name: Rc::from(name), fields, tuple: false }
     };
     let id = named("Id", vec![("key", Element::Int), ("tag", Element::Int)]);
     let none: Vec<(Rc<str>, Element)> = Vec::new();
@@ -75,7 +75,7 @@ fn an_id_map_of_optional_ids_crosses_and_comes_back_the_same() {
 fn a_generic_struct_s_block_holds_an_instance_named_after_its_type() {
     use crate::value::Instance;
     let fields = vec![(Rc::from("value"), Element::Int)];
-    let layout = Element::Struct { name: Rc::from("Holder[int]"), fields };
+    let layout = Element::Struct { name: Rc::from("Holder[int]"), fields, tuple: false };
     let tables =
         Tables { shapes: vec![Rc::new(layout), Rc::new(Element::Str)], str_shape: 1, ..Tables::default() };
     start(tables, crate::Inputs::default());
@@ -101,6 +101,7 @@ fn a_list_of_tuples_reads_back_as_tuples() {
     let pair = Element::Struct {
         name: Rc::from("(int, int)"),
         fields: vec![(Rc::from("_0"), Element::Int), (Rc::from("_1"), Element::Int)],
+        tuple: true,
     };
     let tables =
         Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![Rc::new(pair)], ..Tables::default() };
@@ -119,6 +120,41 @@ fn a_list_of_tuples_reads_back_as_tuples() {
     }
     assert_eq!(temp(heap::to_value(list)), path);
     finish();
+}
+
+/// A tuple laid out as a struct is told by its kind, not its name: one marked a tuple's reads back
+/// as tuples whatever it's called, and one that isn't reads back as a struct's instances even when
+/// its name starts with `(`.
+#[test]
+fn a_tuple_is_told_by_its_kind_not_its_name() {
+    for (name, tuple) in [("Pair", true), ("(int, int)", false)] {
+        let pair = Element::Struct {
+            name: Rc::from(name),
+            fields: vec![(Rc::from("_0"), Element::Int), (Rc::from("_1"), Element::Int)],
+            tuple,
+        };
+        let tables = Tables {
+            shapes: vec![Rc::new(Element::Str)],
+            elements: vec![Rc::new(pair)],
+            ..Tables::default()
+        };
+        start(tables, crate::Inputs::default());
+        let list = super::super::lists::new(0, 1);
+        with(|state| {
+            let block = state.heap.block_mut(u64::try_from(list).ok()?)?;
+            block.get_mut(super::super::lists::LIST_HEADER_WORDS..)?.get_mut(..2)?.copy_from_slice(&[13, 5]);
+            Some(())
+        });
+        let read = temp(heap::to_value(list));
+        let Value::List(items) = read.clone().unpacked() else { panic!("{name}: {read:?}") };
+        let first = items.first().cloned();
+        if tuple {
+            assert_eq!(first, Some(Value::tuple(vec![Value::Int(13), Value::Int(5)])), "{name}");
+        } else {
+            assert!(matches!(first, Some(Value::Instance(_))), "{name}: {first:?}");
+        }
+        finish();
+    }
 }
 
 /// A copy of a block that holds many others lets go of the room it listed them in once it's
@@ -293,7 +329,7 @@ fn a_table_s_slots_keep_their_own_tags_crossing_to_a_block_and_back() {
         (Rc::from("live"), Element::Int),
         (Rc::from("free_from"), Element::Int),
     ];
-    let layout = Element::Struct { name: Rc::from("Table[int]"), fields };
+    let layout = Element::Struct { name: Rc::from("Table[int]"), fields, tuple: false };
     let tables = Tables {
         shapes: vec![Rc::new(layout), Rc::new(Element::Str)],
         elements: vec![Rc::new(Element::Int)],

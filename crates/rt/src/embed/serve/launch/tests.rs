@@ -168,6 +168,64 @@ fn a_task_that_makes_blocks_for_a_long_time_keeps_a_short_list_and_hands_over_wh
     finish();
 }
 
+/// A pool of one worker that gets no stack for any task, as when the system refuses the memory, so
+/// what it starts runs on the worker's own stack. A pool of its own, so no other test's tasks go
+/// without one.
+fn pool_with_no_stacks() -> &'static Pool {
+    static POOL: std::sync::OnceLock<&'static Pool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let setup: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+            start(tables(), crate::Inputs::default());
+            crate::embed::serve::refuse_stacks_here(true);
+        });
+        crate::embed::parallel::with_setup(1, &setup)
+    })
+}
+
+/// What the task that got no stack kept from its start, and how long its list of what it made got.
+static KEPT_WITH_NO_STACK: AtomicI64 = AtomicI64::new(0);
+static LISTED_WITH_NO_STACK: AtomicI64 = AtomicI64::new(0);
+
+/// Keeps a list, then makes lists and lets them go until its list of what it made is past where a
+/// task with a stack of its own lets its list go, and fails with one more.
+extern "C" fn runs_long_with_no_stack(_env: i64, _thread: i64) -> i64 {
+    KEPT_WITH_NO_STACK.store(list(&["kept from the start"]), Ordering::SeqCst);
+    for _ in 0..3 * heap::MADE_LISTED {
+        heap::free(list(&["made and let go of"]));
+    }
+    let listed = with(|state| state.heap.made_so_far());
+    LISTED_WITH_NO_STACK.store(i64::try_from(listed).unwrap_or(i64::MAX), Ordering::SeqCst);
+    task_failed(list(&["failed after it all"]));
+    FAILED
+}
+
+/// A task that gets no stack runs on its worker's own, with no task's mark, so the list of what it
+/// made is the only way to find what it holds at its end. It let the list go once the list grew
+/// long, as a task with a stack of its own does, and then found the rest by the mark it didn't
+/// have: what it kept from its start was never handed to its launcher. Now its list is kept whole
+/// while it runs, and what it kept and its failure are the launcher's own at its end.
+#[test]
+fn a_task_that_gets_no_stack_keeps_its_whole_list_and_hands_over_what_it_holds() {
+    begin();
+    let task = launch_on(pool_with_no_stacks(), runs_long_with_no_stack, 0);
+    let mut failure = 0;
+    assert_eq!(launch_end(task, -1, 0, &mut failure), FAILED);
+    let kept = KEPT_WITH_NO_STACK.load(Ordering::SeqCst);
+    assert_eq!(lines(kept), ["kept from the start"], "what it kept from its start wasn't handed over");
+    assert_eq!(owner_of(kept), 0, "what it kept is the launcher's own now");
+    heap::free(kept);
+    assert_eq!(lines(failure), ["failed after it all"]);
+    assert_eq!(owner_of(failure), 0);
+    heap::free(failure);
+    let listed = LISTED_WITH_NO_STACK.load(Ordering::SeqCst);
+    let long = i64::try_from(heap::MADE_LISTED).unwrap();
+    assert!(
+        listed > long,
+        "its list held {listed} at its end: too few for a task with a stack to have let it go"
+    );
+    finish();
+}
+
 /// What the task that makes its blocks in ranges kept from inside one, after its list was let go.
 static KEPT_IN_A_RANGE: AtomicI64 = AtomicI64::new(0);
 /// The longest its list was between two ranges once it had been let go.

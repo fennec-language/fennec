@@ -4,4 +4,4 @@ error: `match why:` goes away under `except`
 11 |         match why:
    |         ^^^^^^^^^^
    |
-   = help: write the `case` arms right under `except why:`, with no `match`; `fennec fix` makes this change
+   = help: write the `case` arms right under `except why:`, with no `match`

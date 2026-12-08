@@ -30,7 +30,7 @@ use super::ast::{Sticking, StuckWay};
 
 /// What every program starts with, for its body to use.
 const HEADER: &str = "from std.collections import Table
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 struct Point:
     x: int
@@ -79,11 +79,12 @@ def appended_all(ref items: list[int], more: list[int]):
     for item in more:
         items.append(item)
 
-def buffer_of(made: Buffer[int], items: list[int]) -> Buffer[int]:
-    mut buffer = made
+def with_room(room: int, items: list[int]) -> list[int]:
+    mut made: list[int] = []
+    made.reserve(room)
     for item in items:
-        buffer.push(item)
-    return buffer
+        made.append(item)
+    return made
 
 def counted(limit: int) -> Iterator[int]:
     for at in range(limit):
@@ -623,7 +624,7 @@ const TASKS: &str = "def tallying(inbox: Inbox[int], totals: shared Point):
             held.y += 1
             held.x += number
 
-def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | Timeout:
+def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | TimedOut:
     with launch((inbox) => tallying(inbox, totals))? as sends:
         for item in items:
             sends.send(item)?
@@ -637,8 +638,8 @@ def guarding(inbox: Inbox[int], stdout: Stdout) fails Refused:
             if number == 7:
                 fail Refused(code=number)
 
-def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | Timeout | Refused:
-    with launch((inbox) => guarding(inbox, stdout)?)? as sends:
+def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
+    with launch((inbox) => guarding(inbox, stdout))? as sends:
         for item in items:
             sends.send(item)?
 
@@ -733,14 +734,14 @@ fn yielded_written(yielding: &Yielding) -> String {
          yield .Many{id}(items=[at, at])\n\n\
          def echoed{id}(inbox: Inbox[Note{id}], back: Sender[Note{id}]) fails Closed:\n    for note in inbox:\n        \
          back.send(note)?\n    return\n\n\
-         def yielded{id}(stdout: Stdout) fails Crashed | Closed | Timeout:\n    mut got = list[Note{id}]()\n    \
+         def yielded{id}(stdout: Stdout) fails Crashed | Closed | TimedOut:\n    mut got = list[Note{id}]()\n    \
          for note in notes{id}({count}, width={notes}):\n        got.append(note)\n    for note in got:\n        \
          stdout.print(\"note\", note)\n    mut firsts = list[(str, list[int])]()\n    \
          for pair in pairs{id}({count}, width={pairs}):\n        firsts.append(pair)\n    stdout.print(\"pairs\", firsts)\n    \
          for word in words{id}({count}, width={words}):\n        match word:\n            case .Plain{id}(text):\n                \
          stdout.print(\"plain\", text)\n            case .Many{id}(items):\n                stdout.print(\"many\", items)\n    \
          with channel[Note{id}](size=64) as replies:\n        back = replies.sender()\n        \
-         with launch((inbox) => echoed{id}(inbox, back)?)? as sends:\n            for note in got:\n                \
+         with launch((inbox) => echoed{id}(inbox, back))? as sends:\n            for note in got:\n                \
          sends.send(note)?\n        for _ in range(len(got)):\n            note = replies.receive() else break\n            \
          stdout.print(\"back\", note)\n    return\n\n"
     )
@@ -754,9 +755,9 @@ fn woken_written(waking: &Waking) -> String {
         "def answering{id}(inbox: Inbox[int], back: Sender[int], at: int) fails Closed | Refused:\n    \
          for number in inbox:\n        if number == at:\n            {leaving}\n        back.send(number * 2)?\n    \
          return\n\n\
-         def woken{id}(stdout: Stdout) fails Crashed | Closed | Timeout | Refused:\n    \
+         def woken{id}(stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:\n    \
          with channel[int](size=1) as replies:\n        back = replies.sender()\n        \
-         with launch((inbox) => answering{id}(inbox, back, at={at})?)? as sends:\n            \
+         with launch((inbox) => answering{id}(inbox, back, at={at}))? as sends:\n            \
          for number in range({count}):\n                sends.send(number)?\n                \
          got = replies.receive() else break\n                stdout.print(\"got\", got)\n    return\n\n"
     )
@@ -1260,8 +1261,8 @@ fn listened_written(listening: &Listening) -> String {
              replies.send(-1)?\n                waited = True\n                _ = gate.receive() else fail Closed()\n            \
              continue\n        got.append(hit)\n        if hit == last:\n            break\n    \
              stdout.print(f\"listened {{got}}\")\n    replies.send(0)?\n\n\
-             def until_heard{id}(hits: Channel[int], replies: Channel[int]) fails Closed | Timeout:\n    while True:\n        \
-             hits.send(-1)?\n        heard = replies.receive_within(2ms) except Timeout(): continue\n        \
+             def until_heard{id}(hits: Channel[int], replies: Channel[int]) fails Closed | TimedOut:\n    while True:\n        \
+             hits.send(-1)?\n        heard = replies.receive_within(2ms) except TimedOut(): continue\n        \
              if heard is not None:\n            return\n\n"
         );
     }
@@ -1291,7 +1292,7 @@ fn listened_written(listening: &Listening) -> String {
     }
     let _ = write!(
         out,
-        "    return\n\ndef listened{id}(stdout: Stdout) fails Closed | Crashed | Timeout:\n    \
+        "    return\n\ndef listened{id}(stdout: Stdout) fails Closed | Crashed | TimedOut:\n    \
          with channel[int](size={size}, to=.Every) as hits:\n"
     );
     let mut indent = "        ".to_owned();
@@ -1310,7 +1311,7 @@ fn listened_written(listening: &Listening) -> String {
             out,
             "{indent}with launch(\n{indent}    () => dropping{id}(\n{indent}        hits,\n{indent}        \
              replies=replies.sender(),\n{indent}        gate=gate,\n{indent}        last={sent},\n{indent}        \
-             stdout=stdout,\n{indent}    )?,\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
+             stdout=stdout,\n{indent}    ),\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
         );
     } else {
         out.push_str(&indent);
@@ -1671,12 +1672,12 @@ fn fresh_written(held: Held, n: i64) -> String {
     }
 }
 
-/// `_ = to.remove(key)`, a walk of what's left of `to`, which holds `held`, then the key put
+/// `_ = to.pop(key)`, a walk of what's left of `to`, which holds `held`, then the key put
 /// back with a value made from `n`.
 fn removed_written(to: &str, held: Held, at: usize, n: i64) -> String {
     let key = key_written(at);
     let fresh = fresh_written(held, n);
-    format!("    _ = {to}.remove(\"{key}\")\n{}    {to}[\"{key}\"] = {fresh}\n", walk_written(to, held))
+    format!("    _ = {to}.pop(\"{key}\")\n{}    {to}[\"{key}\"] = {fresh}\n", walk_written(to, held))
 }
 
 /// What a `Looped` step writes, taking an item out of `to`, which holds `held`, as step `s` of
@@ -1751,9 +1752,9 @@ fn looped_written(id: usize, to: &str, held: Held, looping: Looping, s: usize) -
                     Held::Lists => format!("[{n}]"),
                     _ => format!("Point(x={n}, y={n})"),
                 };
-                format!("{pad}_ = {holder}.remove(\"{key}\")\n{pad}{holder}[\"{key}\"] = {fresh}\n")
+                format!("{pad}_ = {holder}.pop(\"{key}\")\n{pad}{holder}[\"{key}\"] = {fresh}\n")
             }
-            _ => format!("{pad}_ = {holder}.remove(\"{key}\")\n"),
+            _ => format!("{pad}_ = {holder}.pop(\"{key}\")\n"),
         },
     };
     out.push_str(&lines);
@@ -2135,7 +2136,7 @@ const FILED_TASKS: &str = "def written{N}(fs: Fs, path: str, pieces: list[str], 
             at += 1
 
 def tasked{N}(fs: Fs, path: str, pieces: list[str], stop_at: int) fails Crashed | IoError:
-    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at)?) as task:
+    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at)) as task:
         pass
 
 ";
@@ -2438,10 +2439,10 @@ fn stuck_written(sticking: Sticking) -> String {
     let Sticking { id, way, n } = sticking;
     let waiting = match way {
         StuckWay::TimedReceive => format!(
-            "got = jobs.receive_within({n}ms) except Timeout(): -1\n        stdout.print(\"received\", got else -2)"
+            "got = jobs.receive_within({n}ms) except TimedOut(): -1\n        stdout.print(\"received\", got else -2)"
         ),
         StuckWay::TimedSend => format!(
-            "jobs.send(1)?\n        jobs.send_within(2, {n}ms) except why:\n            case Timeout():\n                \
+            "jobs.send(1)?\n        jobs.send_within(2, {n}ms) except why:\n            case TimedOut():\n                \
              stdout.print(\"send timed out\")\n            case _:\n                stdout.print(\"failed\", why)"
         ),
         StuckWay::Received => {
@@ -2461,7 +2462,7 @@ fn stuck_written(sticking: Sticking) -> String {
         "def drained{id}(jobs: Channel[int], stdout: Stdout):\n    stdout.print(\"drained{id} waits\")\n    number = \
          jobs.receive() else return\n    stdout.print(\"never\", number)\n\ndef taken{id}(number: int, jobs: \
          Channel[int]) -> int:\n    return (jobs.receive() else -1) + number\n\ndef stuck{id}(stdout: Stdout) fails \
-         Crashed | Closed | Timeout:\n    with channel[int](size=1) as jobs:\n        stdout.print(\"stuck{id}\", \
+         Crashed | Closed | TimedOut:\n    with channel[int](size=1) as jobs:\n        stdout.print(\"stuck{id}\", \
          {n})\n        {waiting}\n\n"
     )
 }
@@ -2846,7 +2847,7 @@ fn popped_written(popping: &Popping) -> String {
     let missing = value(3);
     let _ = write!(
         out,
-        "struct Holder{id}:\n    items = list[{t}?]()\n\ndef taken{id}(ref items: list[{t}?]) -> {t}??:\n    return \
+        "struct Holder{id}:\n    items = list[{t}?]()\n\ndef taken{id}[T](ref items: list[T]) -> T?:\n    return \
          items.pop()\n\ndef popped{id}(stdout: Stdout):\n    mut holder = Holder{id}()\n    mut items = list[{t}?]()\n"
     );
     let place = if *in_field { "holder.items" } else { "items" };
@@ -3312,7 +3313,8 @@ fn ops_written(ops: &[Op], indent: usize) -> String {
             Op::SetCount(key, value, add) => {
                 format!("held.counts[\"{key}\"] {} {}", if *add { "+=" } else { "=" }, amount(*value))
             }
-            Op::Remove(key) => format!("_ = held.counts.remove(\"{key}\")"),
+            // A dict takes a key out with `pop` alone, whichever op asked.
+            Op::Remove(key) | Op::PopCount(key) => format!("_ = held.counts.pop(\"{key}\")"),
             Op::AddTwice(value) => format!("held.add_twice({})", amount(*value)),
             Op::GrowItems(value) => format!("grow_all(ref held.items, {})", amount(*value)),
             Op::RefItem(at, value) => {
@@ -3326,7 +3328,6 @@ fn ops_written(ops: &[Op], indent: usize) -> String {
                 amount(*value)
             ),
             Op::SelfAssigned => format!("held.items = held.items\n{pad}held.counts = held.counts"),
-            Op::PopCount(key) => format!("_ = held.counts.pop(\"{key}\")"),
         };
         let _ = writeln!(out, "{pad}{line}");
     }
@@ -3465,7 +3466,7 @@ impl Writer {
                 let operator = if *add { "+=" } else { "=" };
                 self.line(indent, &format!("{name}[\"{key}\"] {operator} {value}"));
             }
-            Stmt::RemoveKey(name, key) => self.line(indent, &format!("_ = {name}.remove(\"{key}\")")),
+            Stmt::RemoveKey(name, key) => self.line(indent, &format!("_ = {name}.pop(\"{key}\")")),
             Stmt::Rename(name, text, left) => {
                 let (text, left) = (self.expr(text, false), self.expr(left, true));
                 self.line(indent, &format!("match {name}:"));
@@ -3626,7 +3627,7 @@ impl Writer {
             }
             Stmt::Buffered(name, op) => {
                 let line = match op {
-                    BufOp::Push(value) => format!("{name}.push({})", self.expr(value, false)),
+                    BufOp::Push(value) => format!("{name}.append({})", self.expr(value, false)),
                     BufOp::Pop => format!("_ = {name}.pop()"),
                     BufOp::Set(at, value) => {
                         let (at, value) = (self.expr(at, false), self.expr(value, false));
@@ -3636,8 +3637,8 @@ impl Writer {
                         let (at, value) = (self.expr(at, false), self.expr(value, false));
                         format!("{name}.insert({at}, {value})")
                     }
-                    BufOp::Remove(at) => format!("_ = {name}.remove({})", self.expr(at, false)),
-                    BufOp::Truncate(count) => format!("{name}.truncate({})", self.expr(count, false)),
+                    BufOp::Remove(at) => format!("_ = {name}.pop({})", self.expr(at, false)),
+                    BufOp::Reserve(more) => format!("{name}.reserve({})", self.expr(more, false)),
                     BufOp::Extend(other) => format!("{name}.extend({other})"),
                 };
                 self.line(indent, &line);
@@ -3690,7 +3691,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("tally({name}, items={items})"),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -3821,7 +3822,7 @@ impl Writer {
             Stmt::GuardAll(items) => {
                 let items: Vec<String> = items.iter().map(ToString::to_string).collect();
                 let call = format!("guard_all([{}], stdout)", items.join(", "));
-                self.stopped(indent, &call, &["Crashed", "Closed", "Timeout", "Refused"], "stopped");
+                self.stopped(indent, &call, &["Crashed", "Closed", "TimedOut", "Refused"], "stopped");
             }
             Stmt::Streamed(streaming) => {
                 let _ = write!(self.helpers, "{}", streamed_written(streaming));
@@ -3835,7 +3836,7 @@ impl Writer {
                 for (case, then) in [
                     ("Crashed()", "stdout.print(\"crashed\")"),
                     ("Closed()", "stdout.print(\"closed\")"),
-                    ("Timeout()", "stdout.print(\"timeout\")"),
+                    ("TimedOut()", "stdout.print(\"timeout\")"),
                     ("Refused(code=code)", "stdout.print(\"refused\", code)"),
                 ] {
                     self.line(indent + 1, &format!("case {case}:"));
@@ -3867,7 +3868,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("listened{}(stdout)", listening.id),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -3876,7 +3877,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("yielded{}(stdout)", yielding.id),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -4048,7 +4049,7 @@ impl Writer {
                     self.helpers,
                     "def worker{id}(inbox: Inbox[int], box: shared Bag):\n    for number in inbox:\n        \
                      lock box as ref held:\n{}\ndef sent{id}(box: shared Bag, items: list[int]) fails Crashed | Closed | \
-                     Timeout:\n    with launch((inbox) => worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
+                     TimedOut:\n    with launch((inbox) => worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
                      sends.send(item)?\n\n",
                     ops_written(ops, 3)
                 );
@@ -4056,7 +4057,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("sent{id}({name}, items={items})"),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -4193,15 +4194,10 @@ impl Writer {
             }
             Expr::CountOf(counts, key) => format!("({}.get(\"{key}\") else 0)", self.expr(counts, false)),
             Expr::Has(counts, key) => format!("(\"{key}\" in {})", self.expr(counts, false)),
-            Expr::Buffer(capacity, items) => {
-                let made = capacity
-                    .map_or_else(|| "Buffer[int]()".to_owned(), |n| format!("Buffer[int](capacity={n})"));
-                if items.is_empty() {
-                    return made;
-                }
-                // Filled through a function, since a buffer has no literal.
+            Expr::Buffer(room, items) => {
+                // Filled through a function, so its room is reserved before its items go in.
                 let items: Vec<String> = items.iter().map(|item| self.expr(item, false)).collect();
-                format!("buffer_of({made}, [{}])", items.join(", "))
+                format!("with_room({}, [{}])", room.unwrap_or(0), items.join(", "))
             }
             Expr::BufItems(buffer) => {
                 self.made += 1;

@@ -18,10 +18,10 @@ use crate::headers::HEADER;
 use crate::kinds::Kind;
 use crate::lists::FIELDS_OFFSET;
 
-/// What a `with` that takes one `shared` value under two names says, in every engine.
+/// What a `with` that takes one `shared` value under two names says.
 const TAKEN_TWICE: &str = "this `lock` takes the same `shared` value twice";
 
-/// What taking the lock of a `shared` value this thread holds already says, in every engine.
+/// What taking the lock of a `shared` value this thread holds already says.
 const TAKEN_AGAIN: &str = "this takes the lock of a `shared` value that's already held";
 
 /// The word's top bit: a writer holds the lock.
@@ -460,14 +460,13 @@ impl Emit<'_, '_, '_> {
             Kind::Int | Kind::Float | Kind::Bool | Kind::U64 | Kind::F32 | Kind::Unit | Kind::Cap => {
                 Ok(value.to_owned())
             }
-            Kind::Str | Kind::MaybeText if self.headers() => Ok(self.crossed_text(value, way)),
+            Kind::Str | Kind::MaybeText => Ok(self.crossed_text(value, way)),
             Kind::Boxed(_) if self.is_cell(kind) => {
                 self.retain(value);
                 Ok(value.to_owned())
             }
             // Any other block is copied by the runtime, by its shape, as a boxed value's is.
-            Kind::Str
-            | Kind::TextBlock
+            Kind::TextBlock
             | Kind::List(_)
             | Kind::Dict(..)
             | Kind::Boxed(_)
@@ -563,7 +562,7 @@ impl Emit<'_, '_, '_> {
             Kind::Struct(id) => {
                 for field in &layouts.get(*id).ok_or("no such layout")?.fields {
                     let held =
-                        Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
+                        Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
                     self.cross_field((value, at), field.offset, &held, way)?;
                 }
             }
@@ -581,8 +580,8 @@ impl Emit<'_, '_, '_> {
                     self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
                     self.start_block(&this);
                     for field in &case.fields {
-                        let held = Kind::from_ty(layouts, field.ty)
-                            .ok_or("a field this backend doesn't take yet")?;
+                        let held =
+                            Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
                         self.cross_field((value, at), field.offset, &held, way)?;
                     }
                     self.line(&format!("br label %{done}"));

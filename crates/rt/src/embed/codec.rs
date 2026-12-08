@@ -19,8 +19,8 @@ impl Encode for Element {
             Element::Bool => to.tag(2),
             Element::U64 => to.tag(12),
             Element::F32 => to.tag(13),
-            Element::Struct { name, fields } => {
-                to.tag(3);
+            Element::Struct { name, fields, tuple } => {
+                to.tag(if *tuple { 14 } else { 3 });
                 name.encode(to);
                 fields.encode(to);
             }
@@ -61,7 +61,8 @@ impl Decode for Element {
             2 => Element::Bool,
             12 => Element::U64,
             13 => Element::F32,
-            3 => Element::Struct { name: Decode::decode(from)?, fields: Decode::decode(from)? },
+            3 => Element::Struct { name: Decode::decode(from)?, fields: Decode::decode(from)?, tuple: false },
+            14 => Element::Struct { name: Decode::decode(from)?, fields: Decode::decode(from)?, tuple: true },
             4 => Element::Boxed(Decode::decode(from)?),
             5 => Element::Str,
             10 => Element::Text,
@@ -102,7 +103,6 @@ impl Image {
         tables.cells.encode(&mut to);
         tables.blocks.encode(&mut to);
         tables.str_shape.encode(&mut to);
-        tables.text_headers.encode(&mut to);
         self.literals.encode(&mut to);
         to.into_bytes()
     }
@@ -121,7 +121,6 @@ impl Image {
             cells: Decode::decode(from)?,
             blocks: Decode::decode(from)?,
             str_shape: Decode::decode(from)?,
-            text_headers: Decode::decode(from)?,
             ..Tables::default()
         };
         let literals = Decode::decode(from)?;
@@ -162,7 +161,11 @@ mod tests {
 
     #[test]
     fn packed_items_come_back_unchanged() {
-        let point = Element::Struct { name: "Point".into(), fields: vec![("x".into(), Element::Float)] };
+        let point = Element::Struct {
+            name: "Point".into(),
+            fields: vec![("x".into(), Element::Float)],
+            tuple: false,
+        };
         round_trip(&Element::Enum {
             name: "Shape".into(),
             cases: vec![
@@ -170,6 +173,11 @@ mod tests {
                 ("Text".into(), vec![("s".into(), Element::Str)]),
             ],
             words: 3,
+        });
+        round_trip(&Element::Struct {
+            name: "(int, float)".into(),
+            fields: vec![("_0".into(), Element::Int), ("_1".into(), Element::Float)],
+            tuple: true,
         });
         round_trip(&Element::Boxed(4));
         round_trip(&Element::Maybe(std::rc::Rc::new(Element::Str)));

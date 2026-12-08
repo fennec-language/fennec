@@ -33,6 +33,6 @@ def main(stdout: Stdout):
                 stdout.print(f"{value} is over {limit}")
                 continue
         stdout.print(f"level {value}")
-    apply_value = apply(text => level(text)?, "3") except .NotANumber() | .TooBig(): -1
-    apply_value2 = apply(text => level(text)?, "") except .NotANumber() | .TooBig(): -1
+    apply_value = apply((text) => level(text)?, "3") except .NotANumber() | .TooBig(): -1
+    apply_value2 = apply((text) => level(text)?, "") except .NotANumber() | .TooBig(): -1
     stdout.print(apply_value, apply_value2)

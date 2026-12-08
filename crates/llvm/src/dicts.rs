@@ -85,7 +85,7 @@ fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> St
 impl Emit<'_, '_, '_> {
     fn word_kind(&self, word: Word) -> Option<Kind> {
         // A dict holds a string as its block, where strings are otherwise headers.
-        if word == Word::Str && self.headers() {
+        if word == Word::Str {
             return Some(Kind::TextBlock);
         }
         // A value held in the entry is the plain type its number names, or a string's header.
@@ -236,7 +236,7 @@ impl Emit<'_, '_, '_> {
             // An inline key's header is copied whole where `header_bytes` puts it.
             return self.find_text_key(dict, (&bytes, KeyBytes::Header), &length, width);
         }
-        if word == Word::Str && self.headers() {
+        if word == Word::Str {
             debug_assert_eq!(width, usual, "a dict of block keys holds one-word values");
             self.string_slice_helpers();
             let (bytes, length) = (self.header_bytes(key), self.header_byte_length(key));
@@ -420,14 +420,14 @@ impl Emit<'_, '_, '_> {
             Kind::Float | Kind::F32 => self.line(&format!("{word} = bitcast double {value} to i64")),
             Kind::Bool => self.line(&format!("{word} = zext i1 {value} to i64")),
             // A header becomes a block of its own, the dict's.
-            Kind::Str | Kind::TextBlock if self.headers() => {
+            Kind::Str | Kind::TextBlock => {
                 let block = self.owned_text_block(value);
                 if !retain {
                     self.release_text(value);
                 }
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
             }
-            Kind::Str | Kind::Boxed(_) | Kind::List(_) | Kind::Dict(..) | Kind::Bytes => {
+            Kind::Boxed(_) | Kind::List(_) | Kind::Dict(..) | Kind::Bytes => {
                 if retain {
                     self.retain(value);
                 }
@@ -448,9 +448,8 @@ impl Emit<'_, '_, '_> {
                 self.retain_inline(kind, &fields);
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
             }
-            // A text's block where texts aren't headers isn't made, and an optional text is a
-            // header no word holds: a dict holds no optional values.
-            Kind::TextBlock | Kind::MaybeText => {
+            // An optional text is a header no word holds: a dict holds no optional values.
+            Kind::MaybeText => {
                 return Err(format!("a dict's value is a {kind:?}, which isn't held as a word"));
             }
         }
@@ -491,7 +490,7 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn make_dict(&mut self, dest: LocalId, pairs: &[(Operand, Operand)]) -> Result<(), String> {
         let Kind::Dict(key, value) = self.kind_of(dest)?.clone() else {
-            return Err("it makes a dict this backend doesn't take yet".to_owned());
+            return Err("it makes a dict the compiler can't build yet".to_owned());
         };
         let dict = self.new_dict(key, value, &pairs.len().to_string());
         let held = self.temp_slot(&dict);
@@ -505,7 +504,7 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn make_set(&mut self, dest: LocalId, items: &[Operand]) -> Result<(), String> {
         let Kind::Dict(key, value) = self.kind_of(dest)?.clone() else {
-            return Err("it makes a set this backend doesn't take yet".to_owned());
+            return Err("it makes a set the compiler can't build yet".to_owned());
         };
         let dict = self.new_dict(key, value, &items.len().to_string());
         let held = self.temp_slot(&dict);
@@ -520,7 +519,7 @@ impl Emit<'_, '_, '_> {
     /// `set()`: a new set with nothing in it.
     pub(crate) fn empty_set(&mut self, dest: LocalId) -> Result<(), String> {
         let Kind::Dict(key, value) = self.kind_of(dest)?.clone() else {
-            return Err("it makes a set this backend doesn't take yet".to_owned());
+            return Err("it makes a set the compiler can't build yet".to_owned());
         };
         let dict = self.new_dict(key, value, "0");
         self.assign(dest, &dict)
@@ -529,7 +528,7 @@ impl Emit<'_, '_, '_> {
     /// `set(list)`: a new set of a list's items, the first of equal ones staying.
     pub(crate) fn set_of_list(&mut self, dest: LocalId, list: &str, held: &Kind) -> Result<(), String> {
         let Kind::Dict(key, value) = self.kind_of(dest)?.clone() else {
-            return Err("it makes a set this backend doesn't take yet".to_owned());
+            return Err("it makes a set the compiler can't build yet".to_owned());
         };
         let length = self.list_length(list);
         let dict = self.new_dict(key, value, &length);
@@ -735,7 +734,7 @@ impl Emit<'_, '_, '_> {
         (found, checked): (Option<Found>, Option<String>),
     ) -> Result<(), String> {
         let (key, held) = (key.to_owned(), held.to_owned());
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         if matches!(value_word, Word::InPlace(_)) {
             return self.dict_store_in_entry(place, (key_word, value_word), (&key, &held), found);
         }
@@ -902,7 +901,7 @@ impl Emit<'_, '_, '_> {
         (key, held): (&str, &str),
         found: Option<Found>,
     ) -> Result<(), String> {
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let dict = self.temp();
         let (quick, change, slow, done) =
             (self.label("quick"), self.label("change"), self.label("slow"), self.label("done"));
@@ -1020,7 +1019,7 @@ impl Emit<'_, '_, '_> {
         key: &Operand,
         span: Span,
     ) -> Result<(), String> {
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         // A value taken out to change and put back comes from a dict that's alone, so the change
         // can't show through another copy of it.
         let taken = self.known.is_taken(dest).then(|| self.known.item_home(dest).cloned()).flatten();
@@ -1211,7 +1210,7 @@ impl Emit<'_, '_, '_> {
         value: &Operand,
         span: Span,
     ) -> Result<(), String> {
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let key = self.key_value(key, key_word)?;
         let (held, _) = self.operand(value)?;
         let dict = self.temp();
@@ -1262,10 +1261,10 @@ impl Emit<'_, '_, '_> {
         let Kind::Dict(key_word, value_word) = self.place_kind(root, path)? else {
             return Err("a field of something else's value".to_owned());
         };
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         if !matches!(value_kind, Kind::Boxed(_) | Kind::Struct(_)) {
             return Err(format!(
-                "it takes a field of a {value_kind:?} value, which this backend doesn't take yet"
+                "it takes a field of a {value_kind} value, which the compiler can't build yet"
             ));
         }
         // Where a lock's log is asked first, a dict the log marked stays where it is.
@@ -1382,7 +1381,7 @@ impl Emit<'_, '_, '_> {
         let Kind::Dict(key_word, value_word) = kind else {
             return Err("`dict.get` on something else".to_owned());
         };
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let optional = self.kind_of(dest)?.clone();
         if matches!(optional, Kind::Maybe(_) | Kind::MaybeText) {
             let key = self.key_value(key, key_word)?;
@@ -1408,7 +1407,7 @@ impl Emit<'_, '_, '_> {
             return Ok(());
         }
         if !matches!(optional, Kind::Enum(_)) {
-            return Err(format!("`dict.get` gives a {optional:?}, which this backend doesn't take yet"));
+            return Err(format!("`dict.get` gives a {optional}, which the compiler can't build yet"));
         }
         let (number, fields) = self.case_of(&optional, "Some")?;
         let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
@@ -1665,20 +1664,13 @@ found:
     fn ascii_slice_bytes(&mut self, [text, from, to]: &[String; 3]) -> (String, String, String) {
         self.string_slice_helpers();
         let (block_path, joined) = (self.label("slice_bytes"), self.label("slice_bytes_done"));
-        let mut inline = self.headers().then(|| self.inline_slice_bytes([text, from, to], &joined));
-        let text = if let Some(inline) = inline.as_mut() {
-            let in_block = self.header_in_block(text);
-            self.line(&format!("br i1 {in_block}, label %{block_path}, label %{}", inline.label));
-            self.emit_inline_slice(inline);
-            self.start_block(&block_path);
-            let (first, block) = (self.header_word(text, 0), self.temp());
-            self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
-            block
-        } else {
-            self.line(&format!("br label %{block_path}"));
-            self.start_block(&block_path);
-            text.clone()
-        };
+        let mut inline = self.inline_slice_bytes([text, from, to], &joined);
+        let in_block = self.header_in_block(text);
+        self.line(&format!("br i1 {in_block}, label %{block_path}, label %{}", inline.label));
+        self.emit_inline_slice(&mut inline);
+        self.start_block(&block_path);
+        let (first_word, text) = (self.header_word(text, 0), self.temp());
+        self.line(&format!("{text} = inttoptr i64 {first_word} to ptr"));
         let (bytes_at, chars_at) =
             (self.offset(&text, TEXT_BYTES.unsigned_abs()), self.offset(&text, TEXT_CHARS.unsigned_abs()));
         let (length, chars, ascii) = (self.temp(), self.temp(), self.temp());
@@ -1695,7 +1687,6 @@ found:
         let block_end = self.current.clone();
         self.line(&format!("br label %{joined}"));
         self.start_block(&joined);
-        let Some(inline) = inline else { return (ascii, first, size) };
         let (ok, bytes, count) = (self.temp(), self.temp(), self.temp());
         let from_inline = &inline.end;
         self.line(&format!("{ok} = phi i1 [ {}, %{from_inline} ], [ {ascii}, %{block_end} ]", inline.ascii));
@@ -1893,7 +1884,7 @@ found:
         let Kind::Dict(key_word, value_word) = kind else {
             return Err("`dict.get` on something else".to_owned());
         };
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let place = self.slice_place(key)?;
         let value_at = self.slice_value_at(&dict, (key_word, value_word), &place);
         // A store with the same slice next finds the value here, as nothing's changed between.
@@ -1943,7 +1934,7 @@ found:
         (key, found): (&crate::analysis::SliceKey, Option<Found>),
         value: &Operand,
     ) -> Result<(), String> {
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let (held, fresh) = self.value_for(value, &value_kind)?;
         if matches!(value_word, Word::InPlace(_)) {
             return self.slice_set_in_entry(place, (key_word, value_word), (key, found), (&held, fresh));
@@ -2046,7 +2037,7 @@ found:
         (key, found): (&crate::analysis::SliceKey, Option<Found>),
         (held, fresh): (&str, bool),
     ) -> Result<(), String> {
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         if value_kind.in_memory() || key_word != Word::Text {
             return Err("a slice as the key of a dict holding structs in its entries".to_owned());
         }
@@ -2166,7 +2157,7 @@ found:
             && self.kind_of(dest)? != value_kind
         {
             return Err("it pops a dict's value held in its entry into something else, \
-                        which this backend doesn't take yet"
+                        which the compiler can't build yet"
                 .to_owned());
         }
         let place = self.slot(dict);
@@ -2215,7 +2206,7 @@ found:
         let Kind::Dict(key_word, value_word) = kind else {
             return Err("`dict.pop` on something else".to_owned());
         };
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let key = self.key_value(key, key_word)?;
         if matches!(value_word, Word::InPlace(_)) {
             return self.dict_pop_from_entry(dest, *dict, (key_word, &value_kind), &key, span);
@@ -2317,7 +2308,7 @@ found:
         let Kind::Dict(key_word, value_word) = kind else {
             return Err("`dict.get` on something else".to_owned());
         };
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let key = self.key_value(key, key_word)?;
         let entry = self.find(&dict, (key_word, value_word), &key);
         self.remember_entry(&looked_up, &dict, &entry);
@@ -2377,9 +2368,9 @@ found:
             return Err("a dict's items, not as a list".to_owned());
         };
         let item_kind = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
-        let key_kind = self.word_kind(key_word).ok_or("a dict key this backend doesn't take yet")?;
-        let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
+        let key_kind = self.word_kind(key_word).ok_or("a dict key the compiler can't build yet")?;
+        let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let length = self.dict_length(&dict);
         let list = self.new_list(item, &length);
         let memory = item_kind.memory(self.module.layouts);
@@ -2479,7 +2470,7 @@ found:
         key: bool,
     ) -> Result<(), String> {
         let (word, offset) = if key { (key_word, ENTRY_KEY) } else { (value_word, entry_value(key_word)) };
-        let kind = self.word_kind(word).ok_or("a dict part this backend doesn't take yet")?;
+        let kind = self.word_kind(word).ok_or("a dict part the compiler can't build yet")?;
         let at = self.temp();
         self.line(&format!("{at} = getelementptr inbounds i8, ptr {entry_at}, i64 {offset}"));
         let at = self.value_place(word, &kind, &at);

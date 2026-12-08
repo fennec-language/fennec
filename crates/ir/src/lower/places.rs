@@ -26,6 +26,9 @@ pub(super) enum Step {
     /// Into an optional the checker narrowed, as `slot` is in `slot.health += 1` under
     /// `if slot is not None:`.
     Inside,
+    /// Into the member at that place of a union the checker narrowed to it, as `shape` is in
+    /// `shape.radius += 1.0` under `if shape is Circle:`.
+    Member(usize),
 }
 
 #[derive(Clone)]
@@ -91,14 +94,27 @@ impl Lowering<'_> {
         }
     }
 
-    /// Steps into the optional `place` holds when the checker narrowed `object`, the expression
-    /// naming it, to what's inside: a field or an item is changed there.
+    /// Steps into the optional or the union `place` holds when the checker narrowed `object`, the
+    /// expression naming it, to what's inside or to one member: a field or an item is changed
+    /// there. An optional union narrowed to a member is stepped into twice.
     fn step_inside_if_narrowed(&self, place: &mut Place, object: &Expr) -> Lowered<()> {
-        let held = self.steps_type(place)?;
-        if let Type::Optional(inside) = &held
-            && self.type_at(object.span).as_ref() == Some(&**inside)
-        {
+        let Some(narrowed) = self.type_at(object.span) else { return Ok(()) };
+        let mut held = self.steps_type(place)?;
+        if let Type::Optional(inside) = held {
+            if *inside == narrowed {
+                place.steps.push(Step::Inside);
+                return Ok(());
+            }
+            if !matches!(&*inside, Type::Union(members) if members.contains(&narrowed)) {
+                return Ok(());
+            }
             place.steps.push(Step::Inside);
+            held = *inside;
+        }
+        if let Type::Union(members) = &held
+            && let Some(member) = members.iter().position(|each| *each == narrowed)
+        {
+            place.steps.push(Step::Member(member));
         }
         Ok(())
     }
@@ -121,7 +137,7 @@ impl Lowering<'_> {
     /// What indexes a value of this type.
     fn key_type(&self, ty: &Type) -> Option<Type> {
         match ty {
-            Type::List(_) | Type::Array(..) | Type::Buffer(_) => Some(Type::Int),
+            Type::List(_) | Type::Array(..) => Some(Type::Int),
             Type::Dict(key, _) => Some(*key.clone()),
             Type::Table(item) => Some(Type::Id(item.clone())),
             Type::Named(owner) => {
@@ -138,11 +154,9 @@ impl Lowering<'_> {
     /// What indexing a value of this type gives.
     fn item_type(&self, ty: &Type) -> Option<Type> {
         match ty {
-            Type::List(item)
-            | Type::Array(item, _)
-            | Type::Buffer(item)
-            | Type::Dict(_, item)
-            | Type::Table(item) => Some(*item.clone()),
+            Type::List(item) | Type::Array(item, _) | Type::Dict(_, item) | Type::Table(item) => {
+                Some(*item.clone())
+            }
             Type::Named(owner) => {
                 let given = [Some(ty.clone())];
                 if let Some((_, read)) = self.resolve(&format!("{owner}.[]"), &given, None) {
@@ -179,6 +193,12 @@ impl Lowering<'_> {
                 Type::Optional(inside) => Ok((**inside).clone()),
                 _ => Err(format!("it changes inside {ty} as if it were optional")),
             },
+            Step::Member(member) => match ty {
+                Type::Union(members) => {
+                    members.get(*member).cloned().ok_or_else(|| format!("{ty} has no member {member}"))
+                }
+                _ => Err(format!("it changes a member of {ty} as if it were a union")),
+            },
         }
     }
 
@@ -212,13 +232,18 @@ impl Lowering<'_> {
                     self.emit(InstKind::GetSome { dest, value: read }, span);
                     Operand::Local(dest)
                 }
+                Step::Member(member) => {
+                    let dest = self.temporary(held.clone());
+                    self.emit(InstKind::GetMember { dest, value: read, member: *member }, span);
+                    Operand::Local(dest)
+                }
             };
             ty = held;
         }
         Ok(read)
     }
 
-    /// An item of a value of type `ty`: by what the engines provide, or the type's own `[]`.
+    /// An item of a value of type `ty`: built in, or the type's own `[]`.
     pub(super) fn read_item(
         &mut self,
         ty: &Type,
@@ -296,7 +321,11 @@ impl Lowering<'_> {
         let (then, broken) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: cond?, then, otherwise: broken });
         self.current = broken;
-        self.finish(Terminator::Stop { message: broken_rule(owner, field, WRITTEN), span });
+        self.finish(Terminator::Stop {
+            message: broken_rule(owner, field, WRITTEN),
+            span,
+            through: Box::default(),
+        });
         self.current = then;
         Ok(())
     }
@@ -309,7 +338,8 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
-        let first_index = steps.iter().position(|step| matches!(step, Step::Index(_) | Step::Inside));
+        let first_index =
+            steps.iter().position(|step| matches!(step, Step::Index(_) | Step::Inside | Step::Member(_)));
         let Some(at) = first_index else {
             if steps.is_empty() {
                 self.emit(InstKind::Copy { dest: local, value }, span);
@@ -340,6 +370,23 @@ impl Lowering<'_> {
                 };
                 let wrapped = self.temporary(ty);
                 self.emit(InstKind::MakeSome { dest: wrapped, value }, span);
+                return self.write_place(local, prefix, Operand::Local(wrapped), span);
+            }
+            // So is the member a union was narrowed to, put back tagged as that member.
+            Some((Step::Member(member), rest)) => {
+                let member = *member;
+                let inside = self.step_type(&ty, &Step::Member(member))?;
+                let value = if rest.is_empty() {
+                    value
+                } else {
+                    let union = self.read_steps(local, prefix, span)?;
+                    let held = self.temporary(inside);
+                    self.emit(InstKind::GetMember { dest: held, value: union, member }, span);
+                    self.write_place(held, rest, value, span)?;
+                    Operand::Local(held)
+                };
+                let wrapped = self.temporary(ty);
+                self.emit(InstKind::MakeMember { dest: wrapped, value, member }, span);
                 return self.write_place(local, prefix, Operand::Local(wrapped), span);
             }
             _ => return Err("a place lost its index".to_owned()),
@@ -575,7 +622,11 @@ impl Lowering<'_> {
             let name = "assert.sides".to_owned();
             self.emit(InstKind::Builtin { dest: None, name, args: vec![left, right], changes: false }, span);
         }
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = then;
         Ok(())
     }
@@ -609,7 +660,11 @@ impl Lowering<'_> {
             },
             span,
         );
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = failing;
         let why = self.temporary(*error.clone());
         self.emit(InstKind::GetErr { dest: why, value: held }, span);
@@ -629,7 +684,11 @@ impl Lowering<'_> {
             },
             span,
         );
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = done;
         Ok(())
     }
@@ -646,13 +705,12 @@ impl Lowering<'_> {
     /// What an `assert` tests, and the two sides of a comparison.
     fn asserted(&mut self, cond: &Expr) -> Lowered<(Operand, Option<(Operand, Operand)>)> {
         let span = cond.span;
-        // A failed assert says what each side was, so a `Secret` in one has to stay hidden, and a
-        // `shared` value in one shows what it holds, as printing it does, not the cell it's in.
+        // A failed assert says what each side was, as printing shows it: a type with its own
+        // `def str` writes its text wherever it is in a side, as a `Duration` shows `300ms`, a
+        // `Secret` stays hidden, and a `shared` value shows what it holds, not the cell it's in.
         if let ExprKind::Binary { lhs, rhs, .. } = &cond.kind {
             for side in [lhs, rhs] {
-                if let Some(held) = self.type_at(side.span)
-                    && (self.holds_secret(&held, &mut Vec::new()) || self.holds_shared(&held))
-                {
+                if let Some(held) = self.type_at(side.span) {
                     self.own_texts_within(&held, &mut Vec::new(), side.span)?;
                 }
             }
@@ -714,7 +772,7 @@ fn field_path(steps: &[Step]) -> Vec<String> {
         .iter()
         .filter_map(|step| match step {
             Step::Field(field) => Some(field.clone()),
-            Step::Index(_) | Step::Inside => None,
+            Step::Index(_) | Step::Inside | Step::Member(_) => None,
         })
         .collect()
 }

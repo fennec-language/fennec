@@ -96,12 +96,15 @@ pub fn costs(program: &Program) -> Vec<Finding> {
     let by_name: HashMap<&str, &Function> = program.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let handles: HashSet<&str> =
         program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect();
+    let structs: HashMap<String, &[(String, Type)]> =
+        program.structs.iter().map(|def| (def.name.clone(), def.fields.as_slice())).collect();
     let callers = loops::callers_in_loops(program);
     let mut findings = Vec::new();
     for function in program.functions.iter().filter(|function| is_own(function)) {
         let depths = loops::depths(function);
-        let mut found: Vec<(Span, Cost, usize)> = flow::copies(function, (&by_name, &handles), &depths);
-        let every_time = flow::every_time(function, (&by_name, &handles));
+        let mut found: Vec<(Span, Cost, usize)> =
+            flow::copies(function, (&by_name, &handles, &structs), &depths);
+        let every_time = flow::every_time(function, (&by_name, &handles, &structs));
         for (block, depth) in function.blocks.iter().zip(&depths) {
             for inst in &block.insts {
                 let what = allocation(function, &inst.kind, (&library_allocates, &handles));

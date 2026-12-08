@@ -74,7 +74,7 @@ jobs:
           KERNEL: ${{ inputs.kernel }}
         run: |
           mkdir -p profile
-          ./target/release/fennec build --llvm --release "bench/kernels/$KERNEL.fen" -o profile/fennec
+          ./target/release/fennec build --release "bench/kernels/$KERNEL.fen" -o profile/fennec
           cpu=()
           if [ "$(uname -m)" = x86_64 ]; then cpu=(-C target-cpu=x86-64-v3); fi
           rustc --edition 2024 -C lto=fat -C opt-level=3 -C codegen-units=1 -C panic=abort -C debug-assertions=no \

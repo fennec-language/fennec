@@ -1,8 +1,0 @@
-source 8d2ac45f0b6ec858a69b3688cc5fd24accfb053a2dc87e08d06e34f5cd82ba45
-code 0
-stdout 67
-False True False False
-True 1 fox
-den fox True
-kit True False True
-stderr 0

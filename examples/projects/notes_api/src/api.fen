@@ -51,7 +51,7 @@ export def respond(
             case "POST":
                 body = request.body.decode() except InvalidValue(): ""
                 draft = json.loads[Draft](body) except why:
-                    return problem(request, status=400, message=why.message)
+                    return problem(request, status=400, message=why.message())
                 now = clock.time()
                 note = Note(
                     id=str(uuid.v7(entropy, clock)),
@@ -81,7 +81,7 @@ export def respond(
         case "PUT":
             body = request.body.decode() except InvalidValue(): ""
             draft = json.loads[Draft](body) except why:
-                return problem(request, status=400, message=why.message)
+                return problem(request, status=400, message=why.message())
             changed = copy(found, title=draft.title, body=draft.body, changed=clock.time())
             lock notes as ref current:
                 current.add(changed)

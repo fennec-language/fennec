@@ -2,7 +2,7 @@
 # takes one, to look something up by, and is let go of after: for a key that's there and one that
 # isn't, on the main thread, in a launched task and in `parallel`. `pop`, `remove` and `discard`
 # each used to leave the key they were given.
-from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
 struct Cell:
     x: int
@@ -31,9 +31,9 @@ def pairs(count: int) -> int:
         total += by_pair.setdefault(pair(at), default=7)
         total += by_pair.setdefault(pair(at + count), default=7)
     for at in range(0, count, 2):
-        total += by_pair.pop(pair(at))
-        total += by_pair.remove(pair(at + 1)) else -1
-        total += by_pair.remove(pair(at)) else -1
+        total += by_pair.pop(pair(at)) else -1
+        total += by_pair.pop(pair(at + 1)) else -1
+        total += by_pair.pop(pair(at)) else -1
     mut more: dict[(int, str), int] = {}
     more[pair(0)] = 100
     more.update(by_pair)
@@ -48,8 +48,8 @@ def pairs(count: int) -> int:
     # A dict something else holds too is copied to take a key out of it only when the key is
     # there: without it, the dict stays the one both hold.
     also = by_pair
-    total += by_pair.remove(pair(-2)) else -1
-    total += by_pair.pop(pair(-1))
+    total += by_pair.pop(pair(-2)) else -1
+    total += by_pair.pop(pair(-1)) else -1
     total += len(also) - len(by_pair)
     by_pair.clear()
     return total + len(by_pair)
@@ -69,9 +69,9 @@ def cells(count: int) -> int:
         total += 1 if cell(at + count) not in by_cell else 0
         total += len(by_cell.setdefault(cell(at), default=[9]))
     for at in range(0, count, 2):
-        total += len(by_cell.pop(cell(at)))
-        total += len(by_cell.remove(cell(at + 1)) else list[int]())
-        total += len(by_cell.remove(cell(at)) else list[int]())
+        total += len(by_cell.pop(cell(at)) else list[int]())
+        total += len(by_cell.pop(cell(at + 1)) else list[int]())
+        total += len(by_cell.pop(cell(at)) else list[int]())
     kept = by_cell
     by_cell[cell(-1)] = [5]
     total += len(kept) + len(by_cell)
@@ -121,8 +121,9 @@ def sets(count: int) -> int:
 def all_of(count: int) -> int:
     return pairs(count) + cells(count) + sets(count)
 
-# Each of these asks for a key that isn't there. A dict's stops the task it's in, and a set's
-# `discard` finds nothing and goes on: either way the key it was handed is let go of.
+# Each of these asks for a key that isn't there. A dict's `[]` stops the task it's in, and a
+# dict's `pop` and a set's `discard` find nothing and go on: either way the key it was handed is
+# let go of.
 def fails(which: int) -> int:
     mut by_pair: dict[(int, str), int] = {}
     by_pair[pair(1)] = 1
@@ -133,15 +134,15 @@ def fails(which: int) -> int:
     if which == 0: return by_pair[pair(2)]
     if which == 1:
         by_pair[pair(2)] += 1
-    if which == 2: return by_pair.pop(pair(2))
+    if which == 2: return by_pair.pop(pair(2)) else -1
     if which == 3:
         seen.discard(pair(2))
     if which == 4: return len(by_cell[cell(2)])
-    if which == 5: return len(by_cell.pop(cell(2)))
+    if which == 5: return len(by_cell.pop(cell(2)) else list[int]())
     # The same of a dict and a set something else holds too, which each leaves as it was.
     if which == 6:
         also = by_pair
-        return by_pair.pop(pair(2)) + len(also)
+        return (by_pair.pop(pair(2)) else -1) + len(also)
     if which == 7:
         also = seen
         seen.discard(pair(2))
@@ -173,7 +174,7 @@ def in_task(count: int, out: Channel[int]):
         return
     return
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     stdout.print(all_of(20))
     with channel[int](size=1) as out:
         with launch(() => in_task(20, out=out))?:

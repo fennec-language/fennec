@@ -1,0 +1,6 @@
+error: this was expected to succeed (x is there), but it failed: Missing(path="x")
+note: looked everywhere
+  --> <dir>/expected.fen:10:18
+   |
+10 |     stdout.print(load("x").expect("x is there"))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

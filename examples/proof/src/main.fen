@@ -106,6 +106,6 @@ def main(stdout: Stdout):
         stdout.print(f"  {event.tick}: {event.text}")
     if len(board.events) > 12:
         stdout.print(f"  ... and {len(board.events) - 12} more")
-    survivors = sorted(loaded.units.values(), key=unit => -unit.kills)
+    survivors = sorted(loaded.units.values(), key=(unit) => -unit.kills)
     for unit in survivors[:3]:
         stdout.print(f"{unit.describe()}: {unit.kills} kills")

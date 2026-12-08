@@ -12,7 +12,7 @@
 //! anything here: nothing's left to clear it. A full disk or an I/O error partway needs a hook in
 //! the runtime to make one, and isn't covered.
 //!
-//! The program is built once, with `fennec build --llvm`, and needs what `llvm` needs.
+//! The program is built once, with `fennec build`, and needs what `llvm` needs.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

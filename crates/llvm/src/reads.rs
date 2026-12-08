@@ -9,8 +9,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use fennec_ir::{Function, GeneratorDef};
 
+use fennec_syntax::Span;
+
 use crate::analysis::{Analysis, Whole};
 use crate::keys::{Key, Stable, hash_set, ir_key, key_of};
+use crate::share::{anchor, place};
 use crate::uniqueness::{Callees, FieldPath, Summaries, Unsettled};
 
 /// What a read was of.
@@ -45,6 +48,11 @@ pub(crate) enum What {
     Layout,
     /// Whether a task can call itself again (see `ticks::recurring`).
     Recurs,
+    /// The types that write their own text with a `def str`.
+    OwnTexts,
+    /// Where what fails in a copy of the standard library's text a `with` wrote in is said to
+    /// fail, by the function and the span looked up (see `Reads::failed_at`).
+    SourceCopy,
 }
 
 /// One read: of what, and by which name. A name that isn't there is a read too, of nothing.
@@ -55,6 +63,7 @@ pub(crate) type Read<'p> = (What, Cow<'p, str>);
 pub(crate) struct Reads<'w, 'p> {
     whole: &'w Whole<'p>,
     native: &'w BTreeSet<u32>,
+    own_texts: &'w BTreeSet<u32>,
     waiting: &'w BTreeSet<String>,
     waiting_closures: bool,
     /// Whether reads are noted: only when the build keeps what each unit read.
@@ -65,11 +74,12 @@ pub(crate) struct Reads<'w, 'p> {
 impl<'w, 'p> Reads<'w, 'p> {
     pub(crate) fn new(
         whole: &'w Whole<'p>,
-        native: &'w BTreeSet<u32>,
+        (native, own_texts): (&'w BTreeSet<u32>, &'w BTreeSet<u32>),
         (waiting, waiting_closures): (&'w BTreeSet<String>, bool),
         noting: bool,
     ) -> Self {
-        Reads { whole, native, waiting, waiting_closures, noting, noted: RefCell::new(BTreeSet::new()) }
+        let noted = RefCell::new(BTreeSet::new());
+        Reads { whole, native, own_texts, waiting, waiting_closures, noting, noted }
     }
 
     /// Whether reads are noted, and units keep what they share.
@@ -195,6 +205,27 @@ impl<'w, 'p> Reads<'w, 'p> {
         self.native
     }
 
+    /// The layouts of the types that write their own text with a `def str`, which the runtime
+    /// writes a value through as it goes through a block holding one.
+    pub(crate) fn own_texts(&self) -> &'w BTreeSet<u32> {
+        self.note(What::OwnTexts, Cow::Borrowed(""));
+        self.own_texts
+    }
+
+    /// Where what fails at `span` in `function` is said to fail: at the call a `with` wrote a copy
+    /// of the standard library's text in for, when `span` is in one, as a failure inside the
+    /// library's own function would be said to fail where the program called it, and at `span`
+    /// otherwise. Only a span in such a copy can be anywhere else, so only that one is noted.
+    pub(crate) fn failed_at(&self, function: &str, span: Span) -> Span {
+        if !span.in_std_copy() {
+            return span;
+        }
+        if self.noting {
+            self.note(What::SourceCopy, Cow::Owned(format!("{function} {} {}", span.start, span.end)));
+        }
+        span.called_at(self.whole.std_calls)
+    }
+
     /// What each function may give another owner, or replace, under each parameter, read
     /// through these notes.
     pub(crate) fn settles(&'w self) -> Noted<'w, 'p> {
@@ -276,9 +307,29 @@ impl Reads<'_, '_> {
                     .collect();
                 Some(key_of("native", &names))
             }
+            What::OwnTexts => {
+                let names: Vec<Option<&str>> = self
+                    .own_texts
+                    .iter()
+                    .map(|id| layouts.get(*id).map(|layout| layout.name.as_str()))
+                    .collect();
+                Some(key_of("own texts", &names))
+            }
             What::WaitingClosures => Some(key_of("waiting closures", &self.waiting_closures)),
             What::Abandons => Some(key_of("abandons", &whole.abandons)),
             What::Layout => layouts.layout_fingerprint(name).map(|text| key_of("layout", &text)),
+            What::SourceCopy => {
+                // The call's place as the function keeps its own, so text moving above both
+                // leaves it as it was.
+                let mut words = name.rsplitn(3, ' ');
+                let (end, start, function) = (words.next()?, words.next()?, words.next()?);
+                let span = Span { start: start.parse().ok()?, end: end.parse().ok()? };
+                let called = span.called_at(whole.std_calls);
+                (called != span).then(|| {
+                    let anchor = whole.functions.get(function).and_then(|function| anchor(function));
+                    key_of("std call", &(place(called.start, anchor), called.end.wrapping_sub(called.start)))
+                })
+            }
         }
     }
 }

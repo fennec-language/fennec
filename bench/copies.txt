@@ -1,4 +1,4 @@
-# How many copies each benchmark kernel's run makes, built with `fennec build --llvm --release`
+# How many copies each benchmark kernel's run makes, built with `fennec build --release`
 # and run on one thread under `FENNEC_COUNTS`. A copy is a value changed while something else
 # still held it, so the change was made to a copy of it. A test keeps this exact: a count that
 # goes up fails, since it's a copy the code generator started making, and one that goes down is

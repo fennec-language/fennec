@@ -1,0 +1,10 @@
+# One silent mistake remains: changing a `mut` copy and then reading it, believing the list
+# changed. The compiler says nothing, and the list is as it was.
+struct Unit:
+    health: int
+
+def main(stdout: Stdout):
+    units = [Unit(health=5)]
+    mut target = units[0]
+    target.health -= 1
+    stdout.print(target.health, units[0].health)

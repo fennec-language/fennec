@@ -8,7 +8,7 @@ def main(stdout: Stdout):
     first, scale = (tools.first([4, 5]), 2)
     stdout.print(total, first * scale)
     stdout.print([count * 2 for count in [1, 2]])
-    stdout.print(sorted([3, 1, 2], key=size => -size))
+    stdout.print(sorted([3, 1, 2], key=(size) => -size))
     for step in [10]:
         stdout.print(step)
     stdout.print(located([7, 8], 8))

@@ -24,6 +24,30 @@ pub struct Diagnostic {
     /// `mut`. `fennec fix` never makes it: it's shown as `change: ...`, to be made by hand.
     /// Boxed, since few have one and every `Result` that fails carries a diagnostic.
     pub hint: Option<Box<Hint>>,
+    /// What kind of problem this is, for a tool that acts on one kind, so none reads its message.
+    /// Boxed with `hint`'s reason: few have one.
+    pub kind: Option<Box<Kind>>,
+}
+
+/// The kinds of problem a tool acts on, each with what it needs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A failure nothing handles.
+    UnhandledFailure,
+    /// A pattern that matches another kit's type by position: the variant, as written, and the
+    /// fields it names, in its parts' order.
+    Positional { variant: String, fields: Vec<String> },
+    /// A method a type doesn't have: who it's missing from, as the message says it, and the
+    /// method.
+    NoMethod { who: String, method: String },
+    /// A capability read by its usual name, as `stdout`, in a function that wasn't given it.
+    NotGiven { name: String },
+    /// A top-level name that starts with `_`, as the message says it.
+    TopLevelUnderscore { name: String },
+    /// A local named after a builtin, and the name the message says to try instead.
+    ReservedLocal { name: String, instead: String },
+    /// A case written without its dot where the type is known, as the message says it.
+    Undotted { case: String },
 }
 
 /// A fix to make by hand: what it says, and the change it is, for an editor to offer.
@@ -87,7 +111,20 @@ impl Diagnostic {
             elsewhere: None,
             fixes: Vec::new(),
             hint: None,
+            kind: None,
         }
+    }
+
+    /// Says what kind of problem this is.
+    #[must_use]
+    pub fn with_kind(mut self, kind: Kind) -> Self {
+        self.kind = Some(Box::new(kind));
+        self
+    }
+
+    /// What kind of problem this is, when a tool acts on its kind.
+    pub fn kind(&self) -> Option<&Kind> {
+        self.kind.as_deref()
     }
 
     /// This diagnostic where its text is, when it points into a copy of the program's text the

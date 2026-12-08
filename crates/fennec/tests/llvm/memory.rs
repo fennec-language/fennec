@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     SHARED_LEAVES_TREE, count, counts_of, fennec, folder, measured, outcome, peak_memory_of,
-    peak_memory_with, printed_and_counts, printed_by, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_pinned, same_in_place_and_boxed, same_with_and_without,
+    peak_memory_with, printed_and_counts, printed_by, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_pinned,
 };
 
 /// A dict's string value read only to be looked at is let go of (#1986). A value held as a block
@@ -17,14 +17,13 @@ use super::common::{
 /// "x"`, `!=`, `<`, `len`, `startswith`, a local holding it, and `d[k] += "!"` each left one block
 /// for every value. Values long enough for blocks of their own and short ones held inline, and a
 /// dict changed after a read and before what was read is used again. It prints what the
-/// reference evaluator prints, with nothing left, in entries and boxed.
+/// reference evaluator prints, with nothing left.
 #[test]
 fn a_dicts_string_read_only_to_look_at_is_let_go_of() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
+    prints_holding_nothing(
         "dict_text_reads_let_go",
         include_str!("../fixtures/dict_text_reads_let_go.fen"),
         include_str!("../fixtures/dict_text_reads_let_go.out"),
@@ -63,7 +62,7 @@ fn a_task_that_stops_with_a_message_made_as_it_ran_leaves_nothing() -> std::io::
     let (program, executable) =
         (program.to_string_lossy().into_owned(), dir.join("stops_in_tasks_let_go_of_their_messages"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -129,6 +128,27 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// An array past about 64 KiB is kept in a block of its own, so it can't overflow the stack: 8192
+/// ints are kept in place and allocate nothing, and 8193 allocate the one block that holds them.
+#[test]
+fn an_array_past_64_kib_is_one_block() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (size, blocks) in [(8192, 0), (8193, 1)] {
+        let source = format!(
+            "def main(stdout: Stdout):
+    mut cells = array[int, {size}]()
+    cells[-1] = 7
+    stdout.print(cells[-1], len(cells))
+"
+        );
+        let counts = counts_of(&format!("array_of_{size}"), &source)?;
+        assert_eq!(count(&counts, "allocations"), Some(blocks), "{size}: {counts}");
+    }
+    Ok(())
+}
+
 /// A program built for a heap audit, under `FENNEC_AUDIT=1`, links a runtime with the audit in it
 /// and is checked as it ends. One whose heap is right says nothing and exits with 0. With the
 /// runtime told to leave a block that nothing holds, `FENNEC_AUDIT_SELFTEST`, the audit names it
@@ -149,7 +169,7 @@ fn a_program_built_for_a_heap_audit_is_checked_as_it_ends() -> std::io::Result<(
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -216,7 +236,7 @@ fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -236,7 +256,7 @@ fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
 
 /// A call that fails lets go of what was made for it. A block made for one call, which no local
 /// holds, was let go of only once the call's result was read, so a call that failed and left the
-/// function left the block for good. The runtime lane's sweep found these two with an audited
+/// function left the block for good. A sweep of the runtime found these two with an audited
 /// build: `text[i]` past the end of a short string, which left the block made for the text, and
 /// `max` with `key=` of an empty list, which left the list of keys. Each stops a task whose
 /// launcher carries on, and the program ends with nothing left.
@@ -324,21 +344,22 @@ def main(stdout: Stdout):
 /// then each works on a key that's there. The counts are pinned: nothing left, and no copy for a
 /// take that fails or a `remove` or `discard` that finds nothing.
 #[test]
-fn a_pop_that_fails_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io::Result<()> {
+fn a_pop_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
     prints_in_both_builds("failed_takes", FAILED_TAKES, FAILED_TAKES_PRINTS)?;
     assert_eq!(
         counts_of("failed_takes_counts", FAILED_TAKES)?,
-        "copies 20 copied_bytes 1136 largest_copy 80 allocations 76 allocated_bytes 10664 live 0"
+        // Eight blocks are the results the crashes' cleanups give back, one each.
+        "copies 20 copied_bytes 1136 largest_copy 80 allocations 78 allocated_bytes 10400 live 0"
     );
     Ok(())
 }
 
-const FAILED_TAKES: &str = r#"# A `pop` of a key that isn't there fails and changes nothing: the dict is as it was, alone or
-# with another owner, and a task that crashes on one leaves nothing behind. A `remove` of an item
-# that isn't there gives `None` and changes nothing. Each then works on a key that is there.
+const FAILED_TAKES: &str = r#"# A `pop` of a key that isn't there gives `None` and changes nothing: the dict is as it was, alone
+# or with another owner, and a task that does it leaves nothing behind. A `remove` of an item that
+# isn't there does the same. Each then works on a key that is there.
 
 from std.concurrent import Crashed
 
@@ -394,11 +415,9 @@ def main(stdout: Stdout):
     return
 "#;
 
-const FAILED_TAKES_PRINTS: &str = r"pop(5) crashed, two owners: False
-21 11
-pop(5) crashed, two owners: True
+const FAILED_TAKES_PRINTS: &str = r"21 11
 22 12
-[11, 21, 11, 12, 22, 12]
+[21, 11, 21, 11, 22, 12, 22, 12]
 ";
 
 /// A closure that captures a struct holding blocks lets go of them when it's let go of: an arrow
@@ -464,7 +483,7 @@ fn a_result_held_in_place_through_a_function_value_is_let_go_of() -> std::io::Re
     }
     let dir = folder("in_place_through_values")?;
     std::fs::write(dir.join("in_place_through_values.fen"), IN_PLACE_THROUGH_VALUES)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "in_place_through_values", how)?;
         assert_eq!(printed, "185 185 185 55\n", "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -537,7 +556,8 @@ fn a_generator_that_fails_lets_go_of_its_failure_wherever_its_stopped() -> std::
     prints_in_both_builds("failed_generators", FAILED_GENERATORS, FAILED_GENERATORS_PRINTS)?;
     assert_eq!(
         counts_of("failed_generators_counts", FAILED_GENERATORS)?,
-        "copies 2 copied_bytes 80 largest_copy 40 allocations 12044 allocated_bytes 1147456 live 0"
+        // One block, the result its crash's cleanup gives back, is for the crash in a task.
+        "copies 2 copied_bytes 80 largest_copy 40 allocations 12045 allocated_bytes 1147488 live 0"
     );
     Ok(())
 }
@@ -657,7 +677,7 @@ fn a_generator_let_go_in_a_task_closes_what_it_has_open() -> std::io::Result<()>
     std::fs::write(&program, include_str!("../fixtures/workers/generator_closed_in_a_task.fen"))?;
     let executable = dir.join("closed");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -930,8 +950,7 @@ fn a_cleanup_failing_as_a_named_generator_is_let_go_stops_the_task() -> std::io:
     let program = dir.join("named.fen");
     std::fs::write(&program, NAMED_GENERATOR_FAILING)?;
     let executable = dir.join("named");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (out, err, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -993,8 +1012,7 @@ fn a_generator_let_go_by_clearing_its_list_is_closed_at_that_line() -> std::io::
     let program = dir.join("cleared.fen");
     std::fs::write(&program, CLEARED_GENERATORS)?;
     let executable = dir.join("cleared");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (out, err, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1075,8 +1093,7 @@ def main(stdout: Stdout, fs: Fs) fails IoError:
 "#,
     )?;
     let executable = dir.join("files");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new("/bin/sh")
         .args(["-c", "ulimit -n 64 && exec \"$0\"", &executable.to_string_lossy()])
@@ -1126,7 +1143,7 @@ fn a_failure_partway_through_a_line_leaves_nothing_behind() -> std::io::Result<(
     let (few, many) = (live(3)?, live(30)?);
     assert!(few.is_some(), "the run says how many blocks it still held");
     assert_eq!(few, many, "blocks still held after 3 failed rounds and after 30");
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("failing_partway_checked")?;
         let (program, executable) = (dir.join("checked.fen"), dir.join("checked"));
         std::fs::write(&program, failing_partway())?;
@@ -1243,7 +1260,7 @@ fn a_run_asked_to_audit_by_a_runtime_without_the_audit_says_so_and_fails() -> st
     let program = dir.join("audit_not_built.fen");
     std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"ran\")\n    return\n")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("audit_not_built"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let asked = Command::new(&executable).env("FENNEC_AUDIT", "1").output_within()?;
     let plain = Command::new(&executable).output_within()?;
@@ -1282,7 +1299,7 @@ fn a_key_given_to_a_dict_or_a_set_is_let_go_of_whatever_comes_of_it() -> std::io
     let dir = folder("keys_let_go")?;
     let program = dir.join("keys_let_go.fen");
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/keys_let_go.fen"), &program)?;
-    prints_with_nothing_left(&dir, &program, "3065\n3065\n4400\n6\n", &["1", "4"])
+    prints_with_nothing_left(&dir, &program, "3065\n3065\n4400\n3\n", &["1", "4"])
 }
 
 /// A task stopped while it waits in a call to the runtime leaves nothing behind. The call here is a
@@ -1363,7 +1380,7 @@ fn writes_in_little_memory(name: &str, megabytes: usize, most: u64) -> std::io::
     std::fs::write(&program, big_write(megabytes))?;
     let executable = dir.join("big");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (ran, peak) = with_peak_memory(&executable, &dir)?;
     let partial = std::fs::read_dir(&dir)?
@@ -1445,14 +1462,14 @@ fn a_big_file_hashed_a_chunk_at_a_time_holds_little_memory() -> std::io::Result<
     std::fs::write(&program, HASH_BIG_FILE)?;
     let executable = dir.join("hash");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (ran, peak) = with_peak_memory(&executable, &dir)?;
     // The same program hashing a file of one chunk, a megabyte, for what any run holds anyway.
     let small = dir.join("hash_small.fen");
     std::fs::write(&small, HASH_BIG_FILE.replace("range(64)", "range(1)"))?;
     let small_executable = dir.join("hash_small");
-    let built = fennec(&["build", "--llvm", &path(&small), "-o", &path(&small_executable)], &dir)?;
+    let built = fennec(&["build", &path(&small), "-o", &path(&small_executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (_, small_peak) = with_peak_memory(&small_executable, &dir)?;
     std::fs::remove_dir_all(&dir)?;
@@ -1517,7 +1534,7 @@ fn a_value_held_in_place_is_let_go_of_at_its_last_read() -> std::io::Result<()> 
         dir.join("let_go_at_the_last_read.fen"),
         include_str!("../fixtures/let_go_at_the_last_read.fen"),
     )?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "let_go_at_the_last_read", how)?;
         assert_eq!(printed, "21250\n", "{how:?}");
         assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1553,7 +1570,7 @@ def main(stdout: Stdout):
             seed = next(seed)
             if seed % 3 == 0:
                 got = heap.pop() else -1
-                expected = model.pop(0) if len(model) > 0 else -1
+                expected = model.pop(0) else -1
                 if got != expected:
                     wrong += 1
                 popped += 1
@@ -1566,7 +1583,7 @@ def main(stdout: Stdout):
                 wrong += 1
         # What's left comes out in order.
         while len(model) > 0:
-            if (heap.pop() else -1) != model.pop(0):
+            if (heap.pop() else -1) != (model.pop(0) else -2):
                 wrong += 1
         if heap.pop() is not None:
             wrong += 1
@@ -1669,7 +1686,7 @@ def main(stdout: Stdout, args: Args) fails Crashed:
     )?;
     let executable = dir.join("out_of_memory");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for how in ["huge", "grow", "task"] {
         // Three gigabytes of address space: room for the runtime, not for what the program asks.
@@ -1719,7 +1736,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("at_once");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for run in 0..20 {
         // Three gigabytes of address space, as above.
@@ -1823,7 +1840,7 @@ fn native_blocks_come_from_the_allocator_each_sanitizer_links() -> std::io::Resu
         let home = dir.join(format!("home-{}", sanitize.unwrap_or("plain")));
         let mut command = crate::executables::fennec_command();
         command
-            .args(["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join("tree").to_string_lossy()])
+            .args(["build", &program.to_string_lossy(), "-o", &dir.join("tree").to_string_lossy()])
             .env("FENNEC_HOME", &home)
             .env("FENNEC_LLVM_KEEP", "1")
             .env("FENNEC_NO_CACHE", "1")
@@ -1945,9 +1962,9 @@ fn native_blocks_made_in_tasks_and_workers_are_freed_there() -> std::io::Result<
         return Ok(());
     }
     for (name, source, wanted, how) in [
-        ("native_in_tasks", NATIVE_IN_TASKS, "done 1999980 999\n", &["--llvm", "--release"][..]),
-        ("native_shared", NATIVE_SHARED, "done 3600000 3000\n", &["--llvm"][..]),
-        ("native_shared", NATIVE_SHARED, "done 3600000 3000\n", &["--llvm", "--release"][..]),
+        ("native_in_tasks", NATIVE_IN_TASKS, "done 1999980 999\n", &["--release"][..]),
+        ("native_shared", NATIVE_SHARED, "done 3600000 3000\n", &[][..]),
+        ("native_shared", NATIVE_SHARED, "done 3600000 3000\n", &["--release"][..]),
     ] {
         let dir = folder(name)?;
         let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
@@ -2088,7 +2105,7 @@ fn deep_chains_are_let_go_of_anywhere_with_no_stack() -> std::io::Result<()> {
         let dir = folder(name)?;
         let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
         std::fs::write(&program, source)?;
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let args: Vec<&str> = ["build"]
                 .into_iter()
                 .chain(how.iter().copied())
@@ -2231,13 +2248,13 @@ def main(stdout: Stdout):
 /// and `pop(at)`, kept or let go of with `_ =`, present or `None`, and taken out by `remove` and
 /// `discard`. A list holds such an optional as an enum, its case first, where a local holds it as
 /// a header or one word: popped whole, the case was taken for a string's first word, and letting
-/// it go crashed (#2282). Each is what it was, in place and boxed, with nothing left held.
+/// it go crashed (#2282). Each is what it was, with nothing left held.
 #[test]
 fn an_optional_of_a_heap_type_pops_out_of_a_list_as_it_was() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_in_place_and_boxed(
+    prints_holding_nothing(
         "pop_optional_heap",
         r#"struct Point:
     x: int
@@ -2265,7 +2282,7 @@ def main(stdout: Stdout):
     rows.append([1, 2])
     rows.append(None)
     rows.append([3])
-    stdout.print(len((rows.pop() else None) else [9, 9, 9]), len((rows.pop() else None) else [9, 9, 9]), len(rows.pop(0) else [9]), len(rows))
+    stdout.print(len((rows.pop() else None) else [9, 9, 9]), len((rows.pop() else None) else [9, 9, 9]), len((rows.pop(0) else None) else [9]), len(rows))
     rows.append([4, 5])
     _ = rows.pop(0)
     stdout.print(len(rows))
@@ -2273,7 +2290,7 @@ def main(stdout: Stdout):
     points.append(Point(x=5))
     points.append(None)
     points.append(Point(x=7))
-    stdout.print(((points.pop() else None) else Point(x=0)).x, ((points.pop() else None) else Point(x=-1)).x, (points.pop(0) else Point(x=0)).x, len(points))
+    stdout.print(((points.pop() else None) else Point(x=0)).x, ((points.pop() else None) else Point(x=-1)).x, ((points.pop(0) else None) else Point(x=0)).x, len(points))
     points.append(Point(x=8))
     _ = points.pop()
     stdout.print(len(points))

@@ -1,0 +1,11 @@
+# An array's size never changes, and it doesn't go where a list goes: `list(arr)` makes one,
+# as docs/claims/array-reads-loops-and-copies.fen does.
+def total(values: list[int]) -> int:
+    return sum(values)
+
+def main(stdout: Stdout):
+    mut counts: array[int, 3] = [1, 2, 3]
+    # error: an array has no method `append`
+    counts.append(4)
+    # error: `values` should be a list[int], but this is an array[int, 3]
+    stdout.print(total(counts))

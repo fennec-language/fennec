@@ -1,0 +1,6 @@
+# A name without `mut` can't change.
+def main(stdout: Stdout):
+    count = 1
+    count += 1
+    # error: `count` isn't mut
+    stdout.print(count)

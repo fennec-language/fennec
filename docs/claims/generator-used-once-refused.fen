@@ -1,0 +1,9 @@
+# A generator is used once. Passing it to a function that loops over it is its one use, and any
+# use after that, on every way the code can go, is a compile error.
+def main(stdout: Stdout):
+    numbers = [1, 2, 3, 4]
+    found = (n for n in numbers if n % 2 == 0)
+    stdout.print(sum(found))
+    if len(numbers) > 2:
+        stdout.print(list(found))
+    # error: this generator has already been used

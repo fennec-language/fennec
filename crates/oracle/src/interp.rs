@@ -110,6 +110,7 @@ pub(crate) const MOST_ITEMS: usize = 20_000_000;
 /// The most bytes of text the oracle may hold at once, alive in its values: a gigabyte, a quarter
 /// of what `compare` lets a compiled program hold. A program that holds more, as one made to run
 /// out of memory does, is past the oracle's budget, rather than taking the machine's memory.
+/// Rests on: harness.
 const MOST_TEXT: usize = 1 << 30;
 
 /// How a statement or expression ended, other than with a value.
@@ -138,6 +139,9 @@ pub(crate) enum Refusal {
     NotModeled(String),
     /// One of the oracle's budgets, of steps, depth, size or what it prints, gone past.
     PastBudget(String),
+    /// Something the oracle keeps for itself gone missing, which it never lets happen: a bug in
+    /// the oracle, never a gap in what it models. Each is in `lost.txt`, with why it can't happen.
+    Lost(&'static str),
 }
 
 impl From<String> for Refusal {
@@ -154,6 +158,12 @@ impl From<&str> for Refusal {
 
 pub(crate) fn unsupported<T>(what: impl Into<Refusal>) -> Run<T> {
     Err(Flow::Unsupported(what.into()))
+}
+
+/// Stops a run on something the oracle keeps for itself gone missing, a bug in the oracle, saying
+/// what. Every message is in `lost.txt`, which says why it's believed it can't happen.
+pub(crate) fn lost<T>(what: &'static str) -> Run<T> {
+    Err(Flow::Unsupported(Refusal::Lost(what)))
 }
 
 /// Gives up a run past one of the oracle's budgets, saying which.
@@ -195,10 +205,9 @@ pub(crate) struct Shared {
     /// How many rounds and tasks have started, so a generator made before the one running now is
     /// told apart from one made in it.
     pub(crate) rounds_started: AtomicU64,
-    /// When the run started, which a `Clock`'s `now` counts from, and how far its `sleep`s have
-    /// moved the clock on, in nanoseconds, without waiting.
+    /// When the run started, which a `Clock`'s `now` counts from, moved on by the `sleep`s each
+    /// actor's clock holds (`actors.rs`).
     pub(crate) started: std::time::Instant,
-    pub(crate) slept: AtomicU64,
     /// Who of `main` and the tasks it launched runs, and the channels they share.
     pub(crate) sched: actors::Sched,
     /// Whether standard error is left unwritten, as it is on every run but the first of a
@@ -232,7 +241,6 @@ impl Shared {
             scopes: Mutex::new(Vec::new()),
             rounds_started: AtomicU64::new(0),
             started: std::time::Instant::now(),
-            slept: AtomicU64::new(0),
             sched: actors::Sched::default(),
             quiet: std::sync::atomic::AtomicBool::new(false),
             args: Arc::clone(&workdir.args),
@@ -370,6 +378,7 @@ pub(crate) struct Interp {
     /// The `parallel` rounds this thread runs inside, the innermost last. Each round is one of
     /// its own to the channels it uses, as it runs on a thread of its own in the compiled
     /// program, and gets the number they know it by the first time it uses one.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) rounds_as: Vec<Option<usize>>,
     /// The `parallel` calls whose rounds this thread runs, the innermost last, each with whether
     /// the rounds after the one running now were handed to a thread of their own.
@@ -380,10 +389,11 @@ pub(crate) struct Interp {
     /// Where the last `return` ran was written: its value, or the statement when it gives none.
     /// An item lent to a `for ref` turn that a `return` leaves comes back there, so a `where` rule
     /// it breaks is said there, as compiled code says it.
+    /// Rests on: unpromised rule-stop-said-at-return.
     returned_at: Span,
-    /// The local `Buffer` a `reserve(n)` was just called on, by its frame and name, and the room
-    /// it promised: `n` more than it held. Any write anywhere forgets it, so it holds only until
-    /// the buffer, or anything else, changes.
+    /// The local list a `reserve(n)` was just called on, by its frame and name, and the room it
+    /// promised: `n` more than it held. Any write anywhere forgets it, so it holds only until the
+    /// list, or anything else, changes.
     pub(crate) reserved: Option<(usize, String, i64)>,
 }
 
@@ -499,7 +509,7 @@ impl Interp {
     pub(crate) fn print(&self, text: &str) -> Run<()> {
         self.reach_out(parallel::Outside::Printing)?;
         self.outside_in_order(parallel::Outside::Printing)?;
-        let Ok(mut out) = self.shared.out.lock() else { return unsupported("standard output was lost") };
+        let Ok(mut out) = self.shared.out.lock() else { return lost("standard output was lost") };
         if out.len() + text.len() > MOST_OUTPUT {
             return past_budget("ran too long: it printed too much");
         }
@@ -529,6 +539,7 @@ impl Interp {
     /// What letting go of a generator partway came to: a stop with compiled code's words where its
     /// cleanup failed, naming where the generator function is written, as compiled code's free
     /// does.
+    /// Rests on: unpromised generator-cleanup-failure-stops-naming-its-function.
     pub(crate) fn came_of_letting_go(&mut self, came: Option<stream::LetGo>) -> Run<()> {
         match came {
             None | Some(stream::LetGo::Ended) => Ok(()),
@@ -892,6 +903,7 @@ impl Interp {
     }
 
     /// `fail raised`, each side of a condition raised on its own, as the compiled program does.
+    /// Rests on: fail-wrapped-fail-wrapped-with.
     fn fail(&mut self, mut raised: &'static Expr, span: Span) -> Run<()> {
         while let ExprKind::Cond { then, cond, otherwise } = &raised.kind {
             raised = if self.truth(cond)? { then } else { otherwise };
@@ -955,6 +967,7 @@ impl Interp {
                     return self.assert_fails(value, pattern, cond.span);
                 }
                 // It stops at what's asserted, not at `assert`, as the compiled program does.
+                // Rests on: unpromised assertion-stops-at-condition.
                 if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", cond.span) }
             }
             StmtKind::With { value, names, body, lock: true } => {
@@ -975,6 +988,7 @@ impl Interp {
 
     /// A function written inside this one, holding the names around it that it reads as they are
     /// here, as an arrow function does and as the compiled program does.
+    /// Rests on: nested-def-like-arrow-function.
     fn nested_func(&self, def: &'static fennec_syntax::FnDef, span: Span) -> Run<crate::value::Func> {
         let mut reads = std::collections::BTreeSet::new();
         fennec_syntax::read::in_function(def, &mut |seen| {
@@ -1155,9 +1169,6 @@ impl Interp {
         span: Span,
     ) -> Run<()> {
         if let Some(call) = self.parallel_call(iter)? {
-            if parallel::returns_in(body) {
-                return self.for_each(names, call.source(), body, span);
-            }
             return self.for_parallel(names, call, body);
         }
         let over = self.eval(iter)?;
@@ -1180,7 +1191,7 @@ impl Interp {
                     let side = stream::failed_side().unwrap_or(0);
                     let wrap = wraps.get(side).copied().flatten();
                     left = match wrap {
-                        Some(_) => self.wrapped(wrap, iter.span),
+                        Some(wrap) => self.wrapped(wrap, iter.span),
                         None => Err(Flow::Fail(error, failed_at)),
                     };
                     break;
@@ -1205,16 +1216,11 @@ impl Interp {
         }
     }
 
-    /// A failure passed up as the wrapper `wrap` makes, when there is one: `value? from Wrap(...)`
+    /// A failure passed up as the wrapper `wrap` makes: `value? from Wrap(...)`
     /// passes the failure up as `Wrap(...)`, made only then.
-    fn wrapped(&mut self, wrap: Option<&'static Expr>, at: Span) -> Run<()> {
-        match wrap {
-            Some(wrap) => {
-                let wrapper = self.eval(wrap)?;
-                Err(Flow::Fail(wrapper, at))
-            }
-            None => unsupported("a failure lost as it was wrapped"),
-        }
+    fn wrapped(&mut self, wrap: &'static Expr, at: Span) -> Run<()> {
+        let wrapper = self.eval(wrap)?;
+        Err(Flow::Fail(wrapper, at))
     }
 
     /// Leaving a loop, as `left` says, over generators made for it: each is let go there, the
@@ -1222,6 +1228,7 @@ impl Interp {
     /// cleanup's failure is noted on a failure leaving the loop, and otherwise is the loop's own,
     /// in place of the `break` or `return`, wrapped as the loop's `? from Wrap(...)` says. A
     /// generator held anywhere else too is let go when its last owner is, which isn't modelled here.
+    /// Rests on: unpromised loop-lets-go-of-generators-last-first.
     fn let_go_of(
         &mut self,
         items: &stream::Items,
@@ -1250,7 +1257,7 @@ impl Interp {
                     Err(Flow::Fail(error, failed_at))
                 }
                 (Flow::Fail(cleanup, failed_at), _) => match wrap {
-                    Some(_) => self.wrapped(wrap, at),
+                    Some(wrap) => self.wrapped(wrap, at),
                     None => Err(Flow::Fail(cleanup, failed_at)),
                 },
                 (other, _) => return Err(other),
@@ -1269,9 +1276,6 @@ impl Interp {
         span: Span,
     ) -> Run<()> {
         if let ([name], Some(call)) = (names, self.parallel_call(iter)?) {
-            if self.ref_loop_is_plain(name, call, body) {
-                return self.for_ref(names, call.source(), body, span);
-            }
             return self.for_ref_parallel(name, call, body, span);
         }
         let (place, numbered, keyed) = match (&iter.kind, names.len()) {
@@ -1297,8 +1301,9 @@ impl Interp {
             (Value::Instance(_), Some(ty)) if !keyed => self.own_positions(&place, ty, iter.span)?,
             (Value::List(items), _) if !keyed => (0..items.len()).map(|at| Value::Int(as_int(at))).collect(),
             (Value::Dict(pairs), _) if keyed => pairs.into_iter().map(|(key, _)| key).collect(),
-            // A `Table`'s items are reached by their `Id`s, in slot order.
-            (Value::Table(table), _) if !keyed => table.live().map(|(id, _)| Value::Id(id)).collect(),
+            // A `Table`'s items are reached by their `Id`s, in slot order, and `items()` gives
+            // each `Id` too.
+            (Value::Table(table), _) => table.live().map(|(id, _)| Value::Id(id)).collect(),
             (other, _) => return unsupported(format!("`for ref` over a {}", other.kind())),
         };
         let item_name = names.last().map_or("_", String::as_str);

@@ -8,8 +8,7 @@
 def scaled(values: list[float], factors: list[float], every: int) -> float:
     mut total = 0.0
     for at in range(len(values)):
-        if at % every == 0:
-            continue
+        if at % every == 0: continue
         total += values[at] * factors[at % len(factors)]
     return total
 

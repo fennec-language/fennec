@@ -47,8 +47,7 @@ const ROUNDS: u32 = 32;
 /// How long those looks may go on, after the first: about what a wake costs, so a worker doesn't
 /// spend longer looking than sleeping and being woken would. A yield gives the core away for as
 /// long as the system likes, so on a busy machine 32 of them lasted over a millisecond, and a
-/// server with a little work coming kept its idle workers busy looking.
-/// (`runtime-lane-perf/idle-pool-2026-11-22.md` in the coordinator's notes.)
+/// server with a little work coming kept its idle workers busy looking (measured 2026-11-22).
 const LOOKING: Duration = Duration::from_micros(50);
 
 /// What a worker does before its first job: start a runtime of its own, holding the program. An
@@ -263,8 +262,7 @@ impl Pool {
         poll: mio::Poll,
         setup: Option<&(dyn Fn() + Send + Sync)>,
     ) {
-        let here = 0_u8;
-        LIMIT.set(std::ptr::from_ref(&here).addr().saturating_sub(WORKER_NATIVE_BYTES));
+        LIMIT.set(crate::embed::stack_here().saturating_sub(WORKER_NATIVE_BYTES));
         // The runtime has the rest of the worker's stack: a read into a tree may use most of it.
         crate::embed::heap::reads_may_reach(LIMIT.get().saturating_sub(WORKER_RUNTIME_BYTES / 4 * 3));
         super::super::threads::take_index();

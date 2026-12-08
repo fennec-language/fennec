@@ -1,8 +1,0 @@
-source a21ae4742685d149bec12452b509909e28242fd125dceedf9ee9d75d57916efb
-code 0
-stdout 117
-{"items": [{"name": "a", "heals": 1}], "at": {"x": 1, "y": 2}, "count": 0} {"x": 1, "y": 2} [1, 2] "q" 3
-a 2 0
-1 3
-9
-stderr 0

@@ -1,6 +1,0 @@
-source 83a7e111459186551da30e3b3ac2e799e8c438d36f95c734427cc076a6d59079
-code 0
-stdout 42
-read
-`x` should be an int, but it's a str
-stderr 0

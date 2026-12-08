@@ -40,7 +40,10 @@ def served(net: Net, db: Database, clock: Clock, stdout: Stdout) fails NetError 
             slow.write("GET /slow HTTP/1.1\r\nhost: here\r\n\r\n")?
             with net.connect("127.0.0.1", port)? as late:
                 late.write("GET /late HTTP/1.1\r\nhost: here\r\n\r\n")?
-                with launch(() => serving(server, db=db, clock=clock, stdout=stdout), stop_after=300ms)?:
+                with launch(
+                    () => serving(server, db=db, clock=clock, stdout=stdout),
+                    stop_after=300ms,
+                )?:
                     got = net.get(f"http://127.0.0.1:{port}/one")?
                     stdout.print(got.text())
 

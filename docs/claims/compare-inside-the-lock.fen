@@ -1,0 +1,12 @@
+struct Account:
+    total = 0
+
+def main(stdout: Stdout):
+    shared ana = Account(total=1)
+    shared ben = Account(total=1)
+    lock ana, ben as left, right:
+        stdout.print(left == right)
+    lock ben as ref account:
+        account.total = 2
+    lock ana, ben as left, right:
+        stdout.print(left == right, left != right)

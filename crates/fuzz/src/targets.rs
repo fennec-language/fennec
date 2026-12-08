@@ -235,25 +235,11 @@ const TIMES: [&str; 20] = [
 /// What base64 is written with, in both alphabets, and its padding.
 const BASE64: [&str; 14] = ["=", "==", "+", "/", "-", "_", "A", "Q", "AA", "aGk", "\n", " ", "%", "é🦊"];
 
-pub(crate) const TARGETS: [Target; 28] = [
+pub(crate) const TARGETS: [Target; 27] = [
     Target { name: "lexer", corpus: &PROGRAMS, tokens: &SYNTAX, run: lexer, stuck: STUCK },
     Target { name: "parser", corpus: &PROGRAMS, tokens: &SYNTAX, run: parser, stuck: STUCK },
     Target { name: "formatter", corpus: &PROGRAMS, tokens: &SYNTAX, run: formatter, stuck: STUCK },
     Target { name: "checker", corpus: &PROGRAMS, tokens: &SYNTAX, run: checker, stuck: STUCK },
-    Target {
-        name: "lengths",
-        corpus: &["crates/fuzz/seeds/programs", "crates/fuzz/seeds/llvm"],
-        tokens: &ANYTHING,
-        run: lengths,
-        stuck: STUCK,
-    },
-    Target {
-        name: "ranges",
-        corpus: &["crates/fuzz/seeds/programs", "crates/fuzz/seeds/llvm"],
-        tokens: &ANYTHING,
-        run: ranges,
-        stuck: STUCK,
-    },
     Target { name: "json", corpus: &["crates/fuzz/seeds/json"], tokens: &JSON, run: json, stuck: STUCK },
     Target {
         name: "json-rules",
@@ -396,6 +382,13 @@ pub(crate) const TARGETS: [Target; 28] = [
         run: crate::parked::parked,
         stuck: STUCK,
     },
+    Target {
+        name: "replay-reader",
+        corpus: &["crates/fuzz/seeds/replay-reader"],
+        tokens: &ANYTHING,
+        run: crate::replay_reader::replay_reader,
+        stuck: STUCK,
+    },
 ];
 
 /// Programs built through LLVM, a dev build against a `--release` build and what's pinned, which
@@ -410,7 +403,7 @@ pub(crate) const LLVM: Target = Target {
 };
 
 /// The targets, besides `llvm`, that run their input through a program built natively.
-pub(crate) const NATIVE: [&str; 20] = [
+pub(crate) const NATIVE: [&str; 21] = [
     "base64",
     "csv",
     "html",
@@ -425,6 +418,7 @@ pub(crate) const NATIVE: [&str; 20] = [
     "numbers",
     "pack",
     "postgres",
+    "replay-reader",
     "router",
     "time",
     "toml",
@@ -501,20 +495,12 @@ pub(crate) const EDITS: Target = Target {
     stuck: Duration::from_secs(120),
 };
 
+/// The targets that run only when named, which a run naming none leaves out.
+pub(crate) const NAMED: [&Target; 7] =
+    [&LLVM, &RANDOM_PROGRAMS, &REPLAY, &KILLED_WRITES, &FAULT_WRITES, &EDITS, &HTTP_AUDITED];
+
 pub(crate) fn find(name: &str) -> Option<&'static Target> {
-    TARGETS
-        .iter()
-        .chain([
-            &UTF8,
-            &LLVM,
-            &RANDOM_PROGRAMS,
-            &REPLAY,
-            &KILLED_WRITES,
-            &FAULT_WRITES,
-            &EDITS,
-            &HTTP_AUDITED,
-        ])
-        .find(|target| target.name == name)
+    TARGETS.iter().chain([&UTF8]).chain(NAMED).find(|target| target.name == name)
 }
 
 impl Target {
@@ -633,54 +619,6 @@ fn checker(input: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// What's known of list lengths across calls holds while a program runs in the IR's evaluator:
-/// each fact is checked on the way into each function and out of it. The program is one of the
-/// two kinds the bytes can write, by their length: a random well-typed one, or one the `llvm`
-/// target builds.
-fn lengths(input: &[u8]) -> Result<(), String> {
-    let source = if input.len().is_multiple_of(2) {
-        crate::programs::written(input)
-    } else {
-        crate::generate::program(input)
-    };
-    let Ok(module) = fennec_syntax::parse(&source) else { return Ok(()) };
-    let Ok(signatures) = fennec_check::check(&module) else { return Ok(()) };
-    let program = fennec_ir::lower(&module, &signatures);
-    let lengths = fennec_ir::lengths::Lengths::of(&program);
-    if lengths.params().next().is_none() {
-        return Ok(());
-    }
-    let ran = fennec_ir::eval::check_lengths(&program, &lengths, LENGTH_STEPS);
-    match ran.broken {
-        Some(broken) => Err(format!("{broken}\n--- program\n{source}")),
-        None => Ok(()),
-    }
-}
-
-/// How far the `lengths` target runs each program.
-const LENGTH_STEPS: u64 = 100_000;
-
-/// What's known of ints' and floats' values holds while a program runs in the IR's evaluator:
-/// each value written and each parameter given holds what's known of it, and each `//`, `%`, `*`
-/// and list index said not negative, `int(x)` said to fit and comparison said not NaN has
-/// operands that are. The program is one of the two kinds the bytes can write, as for `lengths`.
-fn ranges(input: &[u8]) -> Result<(), String> {
-    let source = if input.len().is_multiple_of(2) {
-        crate::programs::written(input)
-    } else {
-        crate::generate::program(input)
-    };
-    let Ok(module) = fennec_syntax::parse(&source) else { return Ok(()) };
-    let Ok(signatures) = fennec_check::check(&module) else { return Ok(()) };
-    let program = fennec_ir::lower(&module, &signatures);
-    let ranges = fennec_ir::ranges::Ranges::of(&program);
-    let ran = fennec_ir::eval::check_ranges(&program, &ranges, LENGTH_STEPS);
-    match ran.broken {
-        Some(broken) => Err(format!("{broken}\n--- program\n{source}")),
-        None => Ok(()),
-    }
-}
-
 /// The standard library's JSON reader, built natively, on any text.
 fn json(input: &[u8]) -> Result<(), String> {
     crate::llvm::read_natively("json", text(input).as_bytes()).map(|_| ())
@@ -691,19 +629,30 @@ fn toml(input: &[u8]) -> Result<(), String> {
     crate::llvm::read_natively("toml", text(input).as_bytes()).map(|_| ())
 }
 
-/// How many inputs this process's targets have cut to a bound their docs give, as `regex` cuts a
-/// text to `find_all`'s.
-static CUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many of its inputs this process's target has tallied: `regex` the texts it cut to
+/// `find_all`'s bound, and `llvm` the programs it built.
+static TALLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How many inputs this process has cut, each to its target's bound.
-pub(crate) fn cut() -> u64 {
-    CUT.load(std::sync::atomic::Ordering::Relaxed)
+/// How many inputs this process has tallied.
+pub(crate) fn tally() -> u64 {
+    TALLY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The bound a target cuts inputs to, for the line saying how many it cut: only a target that
-/// can cut one has it, so a cut is never left unsaid.
-pub(crate) fn cut_for(name: &str) -> Option<&'static str> {
-    (name == "regex").then_some("the find_all bound")
+/// Counts an input in this process's tally.
+pub(crate) fn tallied() {
+    TALLY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What a target's tally counts, for the line saying how a run went: only a target that keeps
+/// one has it, so a tally is never left unsaid. `floor.sh` holds the `llvm` target's to a floor,
+/// since a run that built nothing would otherwise pass, every input taken for one the backend
+/// doesn't build yet.
+pub(crate) fn tally_of(name: &str) -> Option<&'static str> {
+    match name {
+        "regex" => Some("cut to the find_all bound"),
+        "llvm" => Some("built natively"),
+        _ => None,
+    }
 }
 
 /// The most a `find_all` the `regex` target runs may cost, as its pattern's size times its text's
@@ -738,7 +687,7 @@ fn regex(input: &[u8]) -> Result<(), String> {
     let Ok(regex) = fennec_re::Regex::new(pattern) else { return Ok(()) };
     let within = within_find_all_bound(&regex, subject);
     if within.len() < subject.len() {
-        CUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tallied();
     }
     let _ = regex.find_all(within);
     Ok(())
@@ -759,14 +708,45 @@ fn utf8(input: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HTTP_AUDITED, LLVM, TARGETS, UTF8, find};
+    use super::{NAMED, NATIVE, TARGETS, UTF8, find};
 
     #[test]
     fn every_target_can_be_found_by_name() {
-        for target in TARGETS.iter().chain([&UTF8, &LLVM, &HTTP_AUDITED]) {
+        for target in TARGETS.iter().chain([&UTF8]).chain(NAMED) {
             assert_eq!(find(target.name).map(|found| found.name), Some(target.name));
         }
         assert!(find("no such target").is_none());
+    }
+
+    /// A night's jobs that name no target leave out the ones built natively and the ones that run
+    /// only when named, so each of those is named by a job in the nightly workflow, or it never
+    /// gets a fresh seed. Four went unnamed from the day they were added. Each name a job gives
+    /// is a target, with a floor for that job.
+    #[test]
+    fn every_target_a_plain_night_leaves_out_is_named_by_a_job() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workflow = std::fs::read_to_string(repo.join(".github/workflows/fuzz.yml")).unwrap();
+        let floors = std::fs::read_to_string(repo.join(".github/floors.txt")).unwrap();
+        let mut job = "";
+        let mut named = Vec::new();
+        for line in workflow.lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix("- name: ") {
+                job = name;
+            }
+            let Some(only) = line.strip_prefix("only: ") else { continue };
+            for name in only.trim_matches('"').split_whitespace() {
+                assert!(find(name).is_some(), "the {job} job names `{name}`, which isn't a target");
+                let key = format!("fuzz-{job}/{name}");
+                assert!(
+                    floors.lines().any(|floor| floor.split_whitespace().next() == Some(key.as_str())),
+                    "the {job} job names `{name}`, and .github/floors.txt has no `{key}`"
+                );
+                named.push(name);
+            }
+        }
+        for name in NATIVE.into_iter().chain(NAMED.map(|target| target.name)) {
+            assert!(named.contains(&name), "no job in fuzz.yml names `{name}`, so no night runs it");
+        }
     }
 
     /// What a `find_all` of `regex` on `subject` may cost, as `std.re`'s bound puts it.
@@ -792,16 +772,17 @@ mod tests {
         assert!(subject.starts_with(within) && !within.is_empty());
         assert!(find_all_cost(&regex, within) <= super::MOST_FIND_ALL);
         assert!(find_all_cost(&regex, subject.get(..=within.len()).unwrap()) > super::MOST_FIND_ALL);
-        let before = super::cut();
+        let before = super::tally();
         assert_eq!((find("regex").unwrap().run)(&input), Ok(()));
-        assert!(super::cut() > before, "its text was run whole, not cut");
+        assert!(super::tally() > before, "its text was run whole, not cut");
         // A text within the bound is run whole, and isn't counted.
         assert_eq!(super::within_find_all_bound(&regex, "aaaa"), "aaaa");
         // A cut never splits a character.
         let foxes = "🦊".repeat(10_000);
         assert!(super::within_find_all_bound(&regex, &foxes).chars().all(|fox| fox == '🦊'));
-        assert_eq!(super::cut_for("regex"), Some("the find_all bound"));
-        assert_eq!(super::cut_for("json"), None);
+        assert_eq!(super::tally_of("regex"), Some("cut to the find_all bound"));
+        assert_eq!(super::tally_of("llvm"), Some("built natively"));
+        assert_eq!(super::tally_of("json"), None);
     }
 
     #[test]

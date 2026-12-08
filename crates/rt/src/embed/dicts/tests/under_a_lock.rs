@@ -31,7 +31,7 @@ fn result_of() -> Element {
 /// and the string's: for a lock's cell. Kinds 0 to 3 are a `Point`, a tuple, an optional `Point`
 /// and a result.
 fn started_holding(element: u32) {
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let none: Vec<(Rc<str>, Element)> = Vec::new();
     let maybe = Element::Enum {
         name: Rc::from("Option[Point]"),
@@ -44,7 +44,6 @@ fn started_holding(element: u32) {
         shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
         elements: vec![Rc::new(point()), Rc::new(pair), Rc::new(maybe), Rc::new(result_of())],
         str_shape: 1,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -427,7 +426,6 @@ fn started_holding_a_tally() {
         shapes: vec![Rc::new(holder), Rc::new(tally), Rc::new(Element::Str)],
         elements: vec![Rc::new(kept_one)],
         str_shape: 2,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());

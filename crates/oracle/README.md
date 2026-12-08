@@ -85,8 +85,7 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   the runtime gives, which are Rust's for bytes that aren't UTF-8, and `hex` and `fromhex` read and
   write two hex digits a byte.
 - A function the program declares is equal only to itself.
-- A `Buffer` is the list it prints as. Its room is known only as far as `docs/language.md` promises
-  it: `capacity()` is at least what it holds, and right after `reserve(n)`, with nothing written
+- A list's room is known only as far as `docs/language.md` promises it: `capacity()` is at least what it holds, and right after `reserve(n)`, with nothing written
   since, at least `n` more. A comparison that settles, as `capacity() >= len(b)`, answers. The
   number itself, or a comparison past what's promised, is refused, as its answer would hang on how
   the runtime grows a buffer.
@@ -173,7 +172,7 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   listening, and a plain `receive()` on one stops the program, as `docs/language.md` says. It keeps
   the last `size`: a listener that hadn't read the one let go falls behind, and its next receive
   fails as a crash does, or with `when_behind=.DropOldest` goes on from the oldest kept. The
-  `with` ends as the task does, with its failure, or `Crashed(why="the task crashed")` for a crash.
+  `with` ends as the task does, with its failure, or `Crashed(reason="the task crashed")` for a crash.
   A listener started beside sends, neither before nor after them, is tried at each place it could
   start among them, as racing senders are. A timed wait that times out is taken to come after
   every other task got as far as it could, its listeners started included: one that exists then
@@ -278,7 +277,9 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   and once for a call that takes it as `ref`, even one that changes it twice. A key that isn't an
   int goes to the plain form, so a type can have both, as `Grid` does. A failure partway through
   such a change writes the part back too, with what changed before it, since only
-  `lock ... as ref` rolls back. A `with` source given a `ref` through `[]=` is refused.
+  `lock ... as ref` rolls back. The `where` rules on a part, changed or lent by `ref` to a call,
+  are checked before it's written back, while it's still held. A broken one stops the program
+  with the part not written back. A `with` source given a `ref` through `[]=` is refused.
 - `value? from Context(...)` passes a failure up as the context, made only then. Native code
   keeps what caused it with it, but nothing reads that yet.
 - An `array[T, N]` is held as the list it prints as, and `array[T, N]()` is `N` of `T`'s zero, as
@@ -299,6 +300,15 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
 - Anything it doesn't model it refuses, as `unsupported: <feature>`, rather than guess. A run has a
   budget of steps, items and nesting, and one that goes past it is unsupported too, as `ran too
   long`.
+
+## The language page's claims
+
+Every sentence of `docs/language.md` is a claim, with an id, and `docs/claims.txt` says what
+shows each (#2885). A claim shown by `runs` names programs held to an output written from the
+sentence, never pinned from a run: as compiled in `crates/fennec/tests/cli.rs`, and here in
+`tests/claims.rs`. So a bug the compiler and the oracle share shows too, and a claim program the
+oracle doesn't model fails here rather than going unseen. Green says nothing is uncovered, not
+that everything is shown: whether a program shows its sentence is a person's reading.
 
 ## Using it
 
@@ -329,11 +339,12 @@ standard error, which the program writes to as well. So a harness gives `run` a 
 | `past its budget: WHICH` | It went past one of the oracle's budgets: steps, calls nested, sizes, what it prints, orders of its tasks' messages |
 | `doesn't check: WHY` | The checker refuses it, and the oracle runs only programs that check |
 | `the oracle stopped` | The oracle itself crashed: a bug in the oracle, never the program's |
+| `the oracle stopped: WHAT` | The oracle lost track of something it keeps for itself, WHAT: a bug in it too, which `lost.txt` lists, with why it's believed it can't happen |
 
 Each is typed where it's found, never read back from a message. A program can't write the file, as
 what a program writes is held in memory. No file means the oracle never finished. The gate, CI and
 the fuzzer read the outcome, so a program ending with 3 is compared like any other, and the last
-two always fail them.
+three always fail them.
 
 `coverage` says, for each example, whether it runs and prints its `.out` file, or why it's skipped.
 Two lists beside the crate set some apart. `never.txt` holds those the oracle can never model, as

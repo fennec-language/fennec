@@ -20,5 +20,5 @@ def hit(ref enemy: enemies.Enemy, amount: int) -> int fails Dodged:
     return enemy.health
 
 test "hitting takes health away":
-    mut enemy = enemies.spawn("dummy", Vec3.zero, 100)
+    mut enemy = enemies.spawn("dummy", Vec3.zero(), 100)
     assert hit(ref enemy, 10)? == 90

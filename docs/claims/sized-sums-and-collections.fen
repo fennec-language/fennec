@@ -1,0 +1,17 @@
+# `sum` of sized numbers gives one of their size, starting at its zero, and sets, dicts and tuples of
+# them, literals included, hold each as its type: each wraps as its size does.
+def main(stdout: Stdout):
+    levels: list[u8] = [100, 100]
+    total = sum(levels)
+    stdout.print(total, total.wrapping_add(100))
+    nothing: list[i16] = []
+    stdout.print(sum(nothing))
+    seen: set[u16] = {65535}
+    names: dict[u8, str] = {255: "top"}
+    pair: (i8, u32) = (-128, 4294967295)
+    for level in seen:
+        stdout.print(level.wrapping_add(1))
+    for key in names:
+        stdout.print(key.wrapping_add(1), names[key])
+    low, high = pair
+    stdout.print(low.wrapping_sub(1), high.wrapping_add(1))

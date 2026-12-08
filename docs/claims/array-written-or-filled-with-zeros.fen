@@ -1,0 +1,21 @@
+# An array is written as a list of exactly its count of items, or made with `array[T, N]()`,
+# which fills it with the item's zero: 0, 0.0, False, "", None, or a struct made from its
+# defaults.
+struct Item:
+    name = "rope"
+    weight = 1
+
+def main(stdout: Stdout):
+    identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
+    stdout.print(identity, len(identity))
+    stdout.print(
+        array[int, 2](),
+        array[float, 2](),
+        array[bool, 2](),
+        array[u8, 3](),
+        array[f32, 2](),
+    )
+    words = array[str, 2]()
+    stdout.print(words, words[0] == "", len(words[1]))
+    stdout.print(array[Item?, 2]())
+    stdout.print(array[Item, 2]())

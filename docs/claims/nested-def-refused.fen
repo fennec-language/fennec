@@ -1,0 +1,9 @@
+# A change to a name a nested `def` reads, after it in the block it's written in, is a compile
+# error, which says to pass the name to it as a parameter or write the function after the change.
+def main(stdout: Stdout):
+    mut base = 10
+    def shown(number: int) -> int:
+        return number + base
+    base = 20
+    # error: this changes `base` after `shown` is written, and `shown` reads it
+    stdout.print(shown(1))

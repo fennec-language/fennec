@@ -24,17 +24,15 @@ mod checker;
 mod codec;
 mod constants;
 pub mod copies;
-mod crossing;
 mod defaults;
 mod effects;
 mod enumerate_lowering;
 mod every;
 mod except;
-mod except_fix;
 mod expect;
 mod expr;
 mod extend;
-pub use crossing::{Crossing, with_crossing};
+mod old_forms;
 pub use extend::method_key;
 pub use shapes::SavedAs;
 mod fields;
@@ -60,6 +58,7 @@ mod lost;
 mod messages;
 mod moved;
 mod named;
+mod nested_optional;
 mod once;
 mod parallel;
 mod pattern;
@@ -70,7 +69,6 @@ mod program;
 mod protocols;
 mod reach;
 mod ref_lowering;
-mod results_fix;
 mod routes;
 mod rules;
 mod saving;
@@ -82,24 +80,20 @@ mod stdlib;
 mod stmt;
 mod sum;
 mod threading;
-pub use threading::add_capability_fixes;
 mod tuple_lowering;
 mod types;
 mod union_sources;
+mod values;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use builtins::{engine_methods, reserved_name};
-pub use except_fix::{
-    add_reserved_rename_fixes, migration_fixes, std_migration_fixes, syntax_migration_fixes,
-};
+pub use builtins::{Builtin, builtin, builtins, engine_methods};
 pub use messages::missing_method;
-pub use named::add_pattern_fixes;
-pub use privacy::add_rename_fixes;
-pub use results_fix::result_fixes;
+pub use old_forms::reserved_name;
+pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
 pub use reach::std_code;
@@ -154,7 +148,31 @@ pub fn compiler_written(span: Span) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{Num, Type};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
+
+/// What the checker refused in `module`, each with the fix it knows for it, if any. Every command
+/// that shows or makes fixes gets them here, so `fennec check --json`, a run, a build, `fennec fix`
+/// and the editor offer the same ones:
+/// - a top-level `_name` renamed without its `_`, wherever it's written;
+/// - a local named after a builtin renamed, through its function;
+/// - another kit's type matched by position, with its fields named;
+/// - a capability a function wasn't given, threaded through from the first caller that has it.
+///
+/// A refusal that has a fix already, as one the checker made with its own, keeps it. `module` is
+/// the module that was checked, as written or as a failed check left it: with the program's own
+/// types that share a library type's name renamed apart, and its constants perhaps worked out.
+#[must_use]
+pub fn with_fixes(
+    mut diagnostics: Vec<Diagnostic>,
+    module: &Module,
+    sources: &fennec_syntax::Sources,
+) -> Vec<Diagnostic> {
+    privacy::add_rename_fixes(&mut diagnostics, module, sources);
+    old_forms::add_reserved_rename_fixes(&mut diagnostics, module, sources);
+    named::add_pattern_fixes(&mut diagnostics, sources);
+    threading::add_capability_fixes(&mut diagnostics, module, sources);
+    diagnostics
+}
 
 /// Checks a parsed module. Returns the signature of every function and method, or every
 /// problem found, in source order.
@@ -181,12 +199,13 @@ pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>>
 /// A top-level definition named after a builtin, refused before anything's checked: one like
 /// `interface str` would turn every other message into one about it.
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::reserved_definitions(module);
+    let mut refused = old_forms::reserved_definitions(module);
+    refused.extend(nested_optional::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
 fn refuse_old_forms(module: &Module, checked: &Checked) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::old_forms(module, checked);
+    let refused = old_forms::old_forms(module, checked);
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
@@ -254,7 +273,7 @@ pub fn library_problems() -> Vec<Diagnostic> {
     }
     let mut found =
         checker::Checker::new(&Module::default()).run(checker::Scope::Library).err().unwrap_or_default();
-    found.extend(std_migration_fixes(&Module::default()));
+    found.extend(old_forms::in_library());
     found
 }
 
@@ -385,7 +404,7 @@ fn library_parses() -> Result<(), Vec<Diagnostic>> {
 /// An import can't take one of these names with `as`.
 pub fn provided_everywhere(name: &str) -> bool {
     (builtins::is_builtin(name) && !name.contains('.'))
-        || program::BUILT_IN_TYPES.contains(&name)
+        || program::is_built_in_type(name)
         || program::BUILT_IN_INTERFACES.contains(&name)
 }
 
@@ -396,15 +415,22 @@ pub fn builtin_function_names() -> impl Iterator<Item = &'static str> {
     builtins::names()
 }
 
-/// Whether the engines provide a function of this name, like `sum` or `math.sqrt`.
+/// Whether a function of this name is built in, like `sum` or `math.sqrt`.
 pub fn is_builtin(name: &str) -> bool {
     builtins::is_builtin(name)
 }
 
-/// Whether a method the engines provide on a type changes its value, like `list.append`.
+/// Whether a built-in method of a type changes its value, like `list.append`.
 /// `None` when the type has no such method.
 pub fn builtin_method_changes(ty: &Type, name: &str) -> Option<bool> {
     builtins::method(ty, name).map(|method| method.changes)
+}
+
+/// What a built-in method of a type gives: `dict.get` on a `dict[str, int]` gives an
+/// `int?`. `None` when the type has no such method.
+#[must_use]
+pub fn builtin_method_returns(ty: &Type, name: &str) -> Option<Type> {
+    builtins::method(ty, name).map(|method| method.returns)
 }
 
 /// The signature of a method written in Rust, of a built-in type or one of the standard
@@ -419,7 +445,7 @@ pub fn builtin_method_shown(ty: &Type, name: &str) -> Option<String> {
     Some(method.shown(name))
 }
 
-/// The types a method the engines provide on a type takes, after the value it's called on:
+/// The types a built-in method of a type takes, after the value it's called on:
 /// `dict.get` on a `dict[int | str, int]` takes an `int | str`. `None` when the type has no
 /// such method.
 pub fn builtin_method_params(ty: &Type, name: &str) -> Option<Vec<Type>> {
@@ -580,6 +606,15 @@ fn calls_sorted(module: &Module) -> bool {
     sorts
 }
 
+/// Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
+fn own_ordered(ty: &Type, checked: &Checked) -> bool {
+    match ty {
+        Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
+        Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
+        _ => false,
+    }
+}
+
 /// Makes each `sorted(items)` whose items have their own `<` call a merge sort written in Fennec,
 /// which calls that `<` as any code does, so native code sorts them. `checked` is what checking the
 /// module found. Gives back what checking the changed module found, when anything changed. If the
@@ -591,11 +626,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         .iter()
         .flat_map(|(_, body)| body.exprs().map(|(span, ty)| ((span.start, span.end), ty.clone())))
         .collect();
-    // The type of the items, when they have their own `<`.
+    // The items, when they order by a type's own `<`: with the name of their type, which is
+    // written in for an empty list, or none for a tuple, whose type comes from the list.
     let own_order = |ty: Option<&Type>| match ty {
-        Some(Type::List(item)) => match item.as_ref() {
-            Type::Named(name) if checked.signatures.get(&format!("{name}.<")).is_some() => Some(name.clone()),
-            _ => None,
+        Some(Type::List(item)) if own_ordered(item, checked) => match item.as_ref() {
+            Type::Named(name) => Some(Some(name.clone())),
+            _ => Some(None),
         },
         _ => None,
     };
@@ -613,8 +649,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         // The type written in, as `fennec_sorted_in_order[Score](scores)`, for an empty list.
         let span = callee.span;
         let named = |name: String| Box::new(Expr { kind: ExprKind::Name(name), span });
-        callee.kind =
-            ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) };
+        callee.kind = match item {
+            Some(item) => {
+                ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) }
+            }
+            None => ExprKind::Name("fennec_sorted_in_order".to_owned()),
+        };
         changed = true;
     });
     if !changed {
@@ -1357,15 +1397,6 @@ fn differing_part(again: &Checked, carried: &Checked) -> String {
             )
         } else if let Some(key) = missing {
             format!("`{key}`, which checking it all again doesn't have")
-        } else if again.signatures.crossing != carried.signatures.crossing {
-            let shown = |crossing: &Crossing| {
-                crossing.types().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-            };
-            format!(
-                "what crosses between threads: {} against {}",
-                shown(&again.signatures.crossing),
-                shown(&carried.signatures.crossing)
-            )
         } else if again.signatures != carried.signatures {
             let (one, other) = (&again.signatures, &carried.signatures);
             let part =
@@ -2022,7 +2053,6 @@ pub struct Signatures {
     locals: BTreeMap<String, Type>,
     types: Types,
     lock_verdicts: BTreeMap<String, String>,
-    crossing: Crossing,
     /// The types that write their own `serialize`, by name, with whose it is: the shape and the
     /// layout `pack` saves go by what those save rather than by their fields.
     own_saving: BTreeMap<String, shapes::Writer>,
@@ -2087,7 +2117,6 @@ impl Signatures {
             && within(&self.types.functions, &wider.types.functions)
             && within(&self.lock_verdicts, &wider.lock_verdicts)
             && within(&self.own_saving, &wider.own_saving)
-            && self.crossing.within(&wider.crossing)
     }
 
     /// What each function waits on or locks, itself or however many calls down, by its key, as
@@ -2098,14 +2127,7 @@ impl Signatures {
         &self.lock_verdicts
     }
 
-    /// Which types can ever cross to another task, so whose count needs keeping so two threads
-    /// can change it. Signatures made without a check that worked it out say every type does.
-    #[must_use]
-    pub fn crossing(&self) -> &Crossing {
-        &self.crossing
-    }
-
-    /// The signatures with each `LiteralStr` written as the `str` it is to the engines: it's a
+    /// The signatures with each `LiteralStr` written as the `str` it is once compiled: it's a
     /// rule about where a value came from, checked already, not a type of its own when it runs.
     fn without_literal(mut self) -> Signatures {
         let plain = |ty: &mut Type| *ty = ty.without_literal();
@@ -2120,7 +2142,6 @@ impl Signatures {
             each.cases.iter_mut().flat_map(|(_, fields)| fields).for_each(|(_, ty)| plain(ty));
         }
         self.locals.values_mut().for_each(plain);
-        self.crossing = std::mem::take(&mut self.crossing).without_literal();
         for body in self.types.functions.values_mut() {
             body.exprs.values_mut().chain(body.names.values_mut()).for_each(plain);
         }

@@ -122,8 +122,8 @@ while IFS= read -r line; do
     differs)
       [ -n "$(listed_why "$name")" ] || failed "$name: the compiled program and the oracle differ, and oracle-differs.txt doesn't say why"
       ;;
-    "the oracle stopped")
-      failed "$name: the oracle itself stopped, which is a bug in the oracle"
+    "the oracle stopped"*)
+      failed "$name: the oracle itself stopped, which is a bug in the oracle (${verdict})"
       ;;
     "no verdict")
       failed "$name: compare gave no verdict, so it was stopped by its guard or crashed"

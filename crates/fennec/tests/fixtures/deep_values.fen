@@ -1,7 +1,7 @@
 # Values a million and three million deep, a chain of structs each in the last one's field, are
 # compared, written as text and sent to a task, on the main thread and in a launched task. The
 # runtime does each from a list of what's left, so none of them needs stack for the depth.
-from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
 struct Link:
     n: int
@@ -34,7 +34,7 @@ def taken(inbox: Channel[Link], out: Channel[int]):
     return
 
 # The chain is copied for the task that takes it, which says what its first link holds.
-def sent(depth: int) -> int fails Closed | Crashed | Timeout:
+def sent(depth: int) -> int fails Closed | Crashed | TimedOut:
     mut got = -1
     with channel[Link](size=1) as inbox:
         with channel[int](size=1) as out:
@@ -50,7 +50,7 @@ def in_task(depth: int, out: Channel[str]):
         return
     return
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     for depth in [1_000_000, 3_000_000]:
         stdout.print(depth, compared(depth), written(depth), sent(depth)?)
         with channel[str](size=2) as out:

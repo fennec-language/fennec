@@ -5,6 +5,7 @@
 //!
 //! What's saved is worked out from the type the checker gave the value, since a value alone
 //! doesn't say which `Table` an `Id` is for, or whether it's held as an optional.
+//! Rests on: unpromised json-where-the-page-is-silent.
 
 mod parse;
 pub(crate) mod read;
@@ -254,7 +255,6 @@ pub(crate) fn filled(ty: &Type, params: &[(String, Type)]) -> Type {
         Type::Optional(inner) => Type::Optional(each(inner)),
         Type::Id(inner) => Type::Id(each(inner)),
         Type::Table(inner) => Type::Table(each(inner)),
-        Type::Buffer(inner) => Type::Buffer(each(inner)),
         Type::Iterator(inner, failure) => {
             Type::Iterator(each(inner), failure.as_ref().map(|failure| each(failure)))
         }
@@ -355,7 +355,7 @@ pub(crate) fn parse_error(message: String, line: i64, column: i64) -> Value {
         "ParseError",
         None,
         vec![
-            ("message".to_owned(), Value::Str(Text::from(message))),
+            ("reason".to_owned(), Value::Str(Text::from(message))),
             ("line".to_owned(), Value::Int(line)),
             ("column".to_owned(), Value::Int(column)),
         ],

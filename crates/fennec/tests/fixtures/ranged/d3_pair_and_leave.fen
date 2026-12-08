@@ -6,8 +6,7 @@ def scan(names: list[str], starts: list[int], order: list[int]) -> str:
         value = order[at]
         for index, name in enumerate(names):
             total += 1
-            if total > value:
-                return f"{index}: {name}"
+            if total > value: return f"{index}: {name}"
     return f"none in {total}"
 
 def main(stdout: Stdout):

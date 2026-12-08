@@ -8,6 +8,7 @@
 //! them is still stopped, as copying part by part was. Letting go of a value goes through its
 //! parts one at a time, never one call inside another, so a value nested 200,000 deep, as
 //! `fennec-fuzz` writes, is let go of in a little stack.
+//! Rests on: harness.
 
 use std::cell::Cell;
 use std::sync::Arc;

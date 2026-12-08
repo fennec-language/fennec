@@ -1,0 +1,7 @@
+# `shared` is a type, not something you declare.
+shared Scores:
+    best: int
+# error: `shared Scores:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared
+
+def main(stdout: Stdout):
+    stdout.print("done")

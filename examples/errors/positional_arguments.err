@@ -1,0 +1,7 @@
+error: a bare `True` doesn't say what it's for: name it, as `loud=`
+ --> examples/errors/positional_arguments.fen:6:30
+  |
+6 |     stdout.print(shout("hi", True))
+  |                              ^^^^
+  |
+  = help: an argument named at the call says what it's for, which a bare `True` or `False` doesn't

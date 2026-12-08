@@ -51,9 +51,8 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_bytes_new",
     // A block freed whose type can't hold a generator that closes something when it's let go
     // partway, as the compiler works out: it runs no program code. Any generator it finds others
-    // let go of waits for `fennec_free`, which can fail. A string's block holds nothing at all.
+    // let go of waits for `fennec_free`, which can fail.
     "fennec_free_plain",
-    "fennec_free_text",
     // `intrinsics.report(text)`: a line on standard error, written or let go, under `with`, which
     // sets no flag.
     "fennec_report",
@@ -61,17 +60,12 @@ pub const NEVER_FAIL: &[&str] = &[
     // queues the generators among them to be closed: `fennec_free` runs those, so it can fail.
     "fennec_mark",
     "fennec_truncate",
-    "fennec_keep",
     "fennec_int",
     "fennec_float",
     "fennec_bool",
-    "fennec_none",
     "fennec_unit",
-    "fennec_str",
-    "fennec_copy",
     "fennec_is_err",
     "fennec_is_none",
-    "fennec_passes",
     // The locks this thread notes it holds, a list of words.
     "fennec_lock_note",
     "fennec_lock_forget",
@@ -124,6 +118,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_str_replace",
     "fennec_str_reversed",
     "fennec_str_strip",
+    "fennec_str_strip_chars",
     "fennec_str_join",
     "fennec_str_codes",
     "fennec_str_char_at",
@@ -319,26 +314,17 @@ export! {
     fennec_notes_traced(a0: i64) => notes::traced(a0);
     fennec_mark() -> i64 => temps::mark();
     fennec_truncate(a0: i64) => temps::truncate(a0);
-    fennec_keep(a0: i64, a1: i64) -> i64 => temps::keep(a0, a1);
     fennec_int(a0: i64) -> i64 => temps::int(a0);
     fennec_float(a0: f64) -> i64 => temps::float(a0);
     fennec_bool(a0: i8) -> i64 => temps::bool(a0);
-    fennec_none() -> i64 => temps::none();
     fennec_unit() -> i64 => temps::unit();
-    fennec_str(a0: i64) -> i64 => temps::str(a0);
     fennec_to_int(a0: i64, a1: i64, a2: i64) -> i64 => temps::to_int(a0, a1, a2);
     fennec_to_float(a0: i64, a1: i64, a2: i64) -> f64 => temps::to_float(a0, a1, a2);
     fennec_to_bool(a0: i64, a1: i64, a2: i64) -> i8 => temps::to_bool(a0, a1, a2);
     fennec_is_err(a0: i64) -> i8 => temps::is_err(a0);
     fennec_is_none(a0: i64) -> i8 => temps::is_none(a0);
-    fennec_copy(a0: i64) -> i64 => temps::copy(a0);
-    fennec_unpack(a0: i64, a1: i64, a2: i64, a3: i8, a4: i64, a5: i64) -> i64 => temps::unpack(a0, a1, a2, a3, a4, a5);
     fennec_unwrap(a0: i64) -> i64 => temps::unwrap(a0);
     fennec_error_of(a0: i64) -> i64 => temps::error_of(a0);
-    fennec_ok(a0: i64) -> i64 => temps::ok(a0);
-    fennec_err(a0: i64, a1: i64, a2: i64) -> i64 => temps::err(a0, a1, a2);
-    fennec_passes(a0: i64) -> i8 => temps::passes(a0);
-    fennec_with_cause(a0: i64, a1: i64) -> i64 => temps::with_cause(a0, a1);
     fennec_input(a0: i64) => eval::input(a0);
     fennec_main_result(a0: i64, a1: i64, a2: i64) => temps::main_result(a0, a1, a2);
     fennec_main_result_shown(a0: i64, a1: i64, a2: i64, a3: i64) => temps::main_result_shown(a0, a1, a2, a3);
@@ -346,7 +332,7 @@ export! {
     fennec_no_match(a0: i64, a1: i64, a2: i64) => eval::no_match(a0, a1, a2);
     fennec_lock_note(a0: u64) -> i64 => threads::lock_note(a0);
     fennec_lock_forget(a0: u64) => threads::lock_forget(a0);
-    fennec_launch(a0: serve::TaskBody, a1: i64) -> i64 => serve::launch(a0, a1);
+    fennec_launch(a0: serve::TaskBody, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 => serve::launch(a0, a1, a2, a3, a4, a5);
     fennec_channel_new(a0: i64) -> i64 => channels::channel_new(a0);
     fennec_channel_new_every(a0: i64) -> i64 => channels::channel_new_every(a0);
     fennec_channel_listen(a0: i64, a1: i64) -> i64 => channels::channel_listen(a0, a1);
@@ -354,6 +340,7 @@ export! {
     fennec_listener_flag(a0: i64, a1: i64) => channels::listener_flag(a0, a1);
     fennec_crash_hold() -> i64 => cleanup::crash_hold();
     fennec_crash_resume(a0: i64) => cleanup::crash_resume(a0);
+    fennec_crash_caught(a0: i64, a1: i64, a2: &mut i64) -> i64 => cleanup::crash_caught(a0, a1, a2);
     fennec_crash_note(a0: i64, a1: i64) => cleanup::crash_note(a0, a1);
     fennec_channel_send(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => channels::channel_send(a0, a1, a2, a3);
     fennec_channel_receive(a0: i64, a1: i64, a2: &mut i64) -> i64 => channels::channel_receive(a0, a1, a2);
@@ -380,7 +367,6 @@ export! {
     fennec_print_str(a0: i64) => io::print_str(a0);
     fennec_print_block(a0: i64) => io::print_block(a0);
     fennec_count(a0: i64) -> i64 => io::count(a0);
-    fennec_item(a0: i64, a1: i64) -> i64 => io::item(a0, a1);
     fennec_sin(a0: f64) -> f64 => checks::sin(a0);
     fennec_cos(a0: f64) -> f64 => checks::cos(a0);
     fennec_tan(a0: f64) -> f64 => checks::tan(a0);
@@ -401,15 +387,11 @@ export! {
     fennec_list_truncate(a0: i64, a1: i64) -> i64 => lists::truncate(a0, a1);
     fennec_list_unshare(a0: i64) -> i64 => lists::unshare(a0);
     fennec_list_clear(a0: i64) => lists::clear(a0);
-    fennec_list_remove_at(a0: i64, a1: i64) => lists::remove_at(a0, a1);
     fennec_list_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert(a0, a1, a2, a3);
-    fennec_buffer_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert_buffer(a0, a1, a2, a3);
     fennec_list_extend(a0: i64, a1: i64) -> i64 => lists::extend(a0, a1);
     fennec_list_contains(a0: i64, a1: i64) -> i8 => lists::contains(a0, a1);
     fennec_pop_empty(a0: i64, a1: i64) => lists::pop_empty(a0, a1);
-    fennec_buffer_pop_empty(a0: i64, a1: i64) => lists::pop_empty_buffer(a0, a1);
     fennec_parse_int(a0: i64, a1: &mut i64) -> i64 => numbers::parse_int(a0, a1);
-    fennec_parse_u64(a0: i64, a1: &mut i64) -> i64 => numbers::parse_u64(a0, a1);
     fennec_parse_float(a0: i64, a1: &mut i64) -> i64 => numbers::parse_float(a0, a1);
     fennec_parse_float_header(a0: u64, a1: u64, a2: u64, a3: &mut i64) -> i64 => numbers::parse_float_header(a0, a1, a2, a3);
     fennec_parse_f32(a0: i64, a1: &mut i64) -> i64 => numbers::parse_f32(a0, a1);
@@ -433,11 +415,9 @@ export! {
     fennec_own_text_written(a0: u64, a1: u64, a2: u64) => heap::own_text_written(a0, a1, a2);
     fennec_str_code(a0: i64, a1: i64, a2: i64) -> i64 => strings::code(a0, a1, a2);
     fennec_dict_find_slice(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => dicts::find_slice(a0, a1, a2, a3);
-    fennec_dict_add_slice(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => dicts::add_slice(a0, a1, a2, a3, a4);
     fennec_dict_add_new_slice(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => dicts::add_new_slice(a0, a1, a2, a3, a4);
     fennec_dict_pop(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => dicts::pop(a0, a1, a2, a3);
     fennec_dict_popped() -> i64 => dicts::popped();
-    fennec_dict_find_header(a0: i64, a1: u64, a2: u64, a3: u64) -> i64 => dicts::find_header(a0, a1, a2, a3);
     fennec_dict_set_header(a0: i64, a1: u64, a2: u64, a3: u64, a4: i64) -> i64 => dicts::set_header(a0, a1, a2, a3, a4);
     fennec_dict_pop_header(a0: i64, a1: u64, a2: u64, a3: u64, a4: i64, a5: i64) -> i64 => dicts::pop_header(a0, a1, a2, a3, a4, a5);
     fennec_dict_value_words() -> i64 => dicts::value_buffer();
@@ -482,6 +462,7 @@ export! {
     fennec_float_spec_text(a0: f64, a1: i64, a2: i64, a3: i64) -> i64 => strings::float_spec_text(a0, a1, a2, a3);
     fennec_int_spec_text(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::int_spec_text(a0, a1, a2, a3);
     fennec_str_strip(a0: i64, a1: i64) -> i64 => strings::strip(a0, a1);
+    fennec_str_strip_chars(a0: i64, a1: i64, a2: i64) -> i64 => strings::strip_chars(a0, a1, a2);
     fennec_str_join(a0: i64, a1: i64) -> i64 => strings::join(a0, a1);
     fennec_notes_add(a0: i64, a1: i64) -> i64 => notes::add(a0, a1);
     fennec_notes_list(a0: i64) -> i64 => notes::list(a0);
@@ -500,8 +481,6 @@ export! {
     fennec_shared_out(a0: i64, a1: i64) -> i64 => guarded::shared_out(a0, a1);
     fennec_shared_settle(a0: i64) => guarded::shared_settle(a0);
     fennec_shared_wait() => guarded::shared_wait();
-    fennec_cell_new(a0: i64) -> i64 => heap::cell_new(a0);
-    fennec_cell_read(a0: i64) -> i64 => heap::cell_read(a0);
     fennec_list_sorted(a0: i64, a1: i64) -> i64 => lists::sorted(a0, a1);
     fennec_list_sorted_by(a0: i64, a1: i64, a2: i64) -> i64 => lists::sorted_by(a0, a1, a2);
     fennec_list_sort(a0: i64, a1: i64) => lists::sort(a0, a1);
@@ -538,7 +517,6 @@ export! {
     fennec_net_serve(a0: i64, a1: serve::ConnBody, a2: i64) -> i64 => serve::net_serve(a0, a1, a2);
     fennec_net_serve_failure() -> i64 => serve::net_serve_failure();
     fennec_task_tick() -> i64 => serve::task_tick();
-    fennec_free_text(a0: i64) => heap::free_text(a0);
     fennec_set_abandon(a0: i64, a1: extern "C" fn(i64)) => heap::set_abandon(a0, a1);
     fennec_unshare(a0: i64) -> i64 => heap::unshare(a0);
     fennec_box_to_value(a0: i64) -> i64 => heap::to_value(a0);
@@ -587,7 +565,6 @@ export! {
     fennec_str_compare(a0: i64, a1: i64) -> i64 => strings::compare(a0, a1);
     fennec_str_contains(a0: i64, a1: i64) -> i8 => strings::contains(a0, a1);
     fennec_str_print(a0: i64) => strings::print(a0);
-    fennec_capability(a0: i64) -> i64 => temps::capability(a0);
     fennec_capability_block(a0: i64) -> i64 => capabilities::block(a0);
     fennec_signals_listen() => capabilities::signals_listen();
     fennec_net_call(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => capabilities::net_call(a0, a1, a2, a3, a4);

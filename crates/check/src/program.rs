@@ -284,7 +284,7 @@ impl Program {
         if reaches_intrinsics(import) && !import.span.in_prelude() {
             self.problems.push(
                 Diagnostic::new("`std.intrinsics` is for the standard library", import.span)
-                    .with_help("use the std types built on it, like `int`, `float` and `Buffer`"),
+                    .with_help("use the std types built on it, like `int`, `float` and `list`"),
             );
             return;
         }
@@ -495,14 +495,18 @@ impl Program {
 
     /// Whether a name, used as a value, means a type: `Enemy` in `Enemy.at(...)`.
     pub(crate) fn is_type_name(&self, name: &str) -> bool {
-        self.types.contains_key(name) || matches!(name, "Id" | "Table" | "SoaList" | "Buffer")
+        self.types.contains_key(name) || matches!(name, "Id" | "Table" | "SoaList")
     }
 
-    /// The enums that have a case with this name, in name order.
-    pub(crate) fn enums_with_case(&self, case: &str) -> Vec<String> {
+    /// The enums that have a case with this name, in name order, that code at `span` can name: a
+    /// std module's own enum, as `std.postgres`'s `PgMessage`, only in std's own code. A program's
+    /// `.Failed` was said to be `Outcome.Failed` or `PgMessage.Failed`, of an enum it can't import.
+    pub(crate) fn enums_with_case(&self, case: &str, span: Span) -> Vec<String> {
+        let in_std = crate::place(&self.files, span.copied_from(&self.copied)) == crate::Place::Std;
         self.types
             .values()
             .filter(|info| info.kind == TypeKind::Enum && info.def.cases.iter().any(|c| c.name == case))
+            .filter(|info| in_std || !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
             .map(|info| info.def.name.clone())
             .collect()
     }
@@ -605,7 +609,7 @@ impl Program {
     fn wanted_args(&self, name: &str, given: usize) -> usize {
         match name {
             "->" => given.max(1),
-            "list" | "set" | "SoaList" | "Buffer" | "Id" | "Table" | "Iterator" => 1,
+            "list" | "set" | "SoaList" | "Id" | "Table" | "Iterator" => 1,
             "dict" | "Result" | "array" => 2,
             "tuple" => given,
             name => self.type_params(name).len(),
@@ -649,7 +653,7 @@ impl Program {
             let ty = self.shared_or_lent(name, written, held, generics, depth)?;
             return Ok(if written.optional { Type::optional(ty) } else { ty });
         }
-        let builtin = BUILT_IN_TYPES.contains(&name);
+        let builtin = is_built_in_type(name);
         let declared = generics.iter().any(|generic| generic == name)
             || self.types.contains_key(name)
             || self.aliases.contains_key(name);
@@ -674,7 +678,6 @@ impl Program {
             // type of one that calls itself.
             "nothing" => Type::Unit,
             "list" | "SoaList" => Type::List(arg()),
-            "Buffer" => Type::Buffer(arg()),
             "array" => Type::Array(arg(), array_size(written)?),
             "Iterator" => Type::Iterator(arg(), None),
             "set" => Type::Set(arg()),
@@ -688,8 +691,7 @@ impl Program {
             }
             "Id" => Type::Id(arg()),
             "Table" => Type::Table(arg()),
-            "Stdout" | "Fs" | "Clock" | "Args" | "Stdin" | "Process" | "Entropy" | "Net" | "Env"
-            | "Signals" | "Stderr" => Type::named(name),
+            name if crate::values::is_capability(name) => Type::named(name),
             name if generics.iter().any(|generic| generic == name) => Type::Param(name.to_owned()),
             name if self.types.contains_key(name) && !args.is_empty() => Type::Generic(name.to_owned(), args),
             name if self.types.contains_key(name) => Type::named(name),
@@ -793,7 +795,7 @@ impl Program {
 
 pub(crate) use fennec_syntax::visit::BUILT_IN_INTERFACES;
 
-pub(crate) const BUILT_IN_TYPES: [&str; 41] = [
+pub(crate) const BUILT_IN_TYPES: [&str; 29] = [
     "int",
     "float",
     "i8",
@@ -815,27 +817,20 @@ pub(crate) const BUILT_IN_TYPES: [&str; 41] = [
     "list",
     "array",
     "SoaList",
-    "Buffer",
     "set",
     "dict",
     "tuple",
     "Id",
     "Table",
-    "Stdout",
-    "Fs",
-    "Clock",
-    "Args",
-    "Stdin",
-    "Process",
-    "Entropy",
-    "Net",
-    "Env",
-    "Signals",
-    "Stderr",
     "Result",
     "Iterator",
     "->",
 ];
+
+/// Whether `name` is a type the language provides: one of `BUILT_IN_TYPES`, or a capability.
+pub(crate) fn is_built_in_type(name: &str) -> bool {
+    BUILT_IN_TYPES.contains(&name) || crate::values::is_capability(name)
+}
 
 /// An interface written where a type goes, as in `list[Shape]`.
 fn interface_as_type(name: &str, span: Span) -> Diagnostic {
@@ -858,7 +853,7 @@ fn wrong_type_args(written: &TypeExpr, wanted: usize) -> Diagnostic {
     let example = match name.as_str() {
         "dict" => "dict[str, int]".to_owned(),
         "Result" => "Result[int, IoError]".to_owned(),
-        "list" | "set" | "SoaList" | "Buffer" => format!("{name}[int]"),
+        "list" | "set" | "SoaList" => format!("{name}[int]"),
         "Id" | "Table" => format!("{name}[Enemy]"),
         _ => name.clone(),
     };
@@ -881,6 +876,8 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     match name {
         "double" | "f16" => diagnostic.with_help("write `float`, or `f32` for 32 bits"),
         "usize" | "isize" | "long" => diagnostic.with_help("write `int`"),
+        // `int` is 64 bits, the widest integer there is, so a wider one is written as `int` too.
+        "i128" | "u128" => diagnostic.with_help("write `int`, which is 64 bits, the widest integer there is"),
         "string" | "String" => diagnostic.with_help("write `str`"),
         "boolean" | "Bool" => diagnostic.with_help("write `bool`"),
         "List" | "Dict" | "Set" => diagnostic.with_help(format!("write `{}`", name.to_lowercase())),

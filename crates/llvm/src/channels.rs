@@ -10,18 +10,11 @@ use fennec_layout::ListItem;
 
 use crate::emit::Emit;
 
-/// Whether a flat message crosses a channel as its words, as it does unless
-/// `FENNEC_BLOCK_MESSAGES=1` has it go as one word, a block made for it, as before. It changes
-/// what a build makes, so a build's cache key says it.
-#[must_use]
-pub(crate) fn messages_as_words() -> bool {
-    std::env::var("FENNEC_BLOCK_MESSAGES").as_deref() != Ok("1")
-}
 use crate::kinds::Kind;
 
 impl Emit<'_, '_, '_> {
     /// `intrinsics.channel_*`: `channel_new`, `channel_send`, `channel_take` (what the IR makes
-    /// of `channel_receive`), `channel_close` and `channel_free`.
+    /// of `channel_receive`), `channel_close`, `channel_free` and `channel_keep_listener`.
     pub(crate) fn channel_builtin(
         &mut self,
         dest: Option<LocalId>,
@@ -57,6 +50,16 @@ impl Emit<'_, '_, '_> {
                     "{listener} = call i64 @fennec_channel_listen(i64 {channel}, i64 {flag})"
                 ));
                 self.assign(dest.ok_or("a listener no one keeps")?, &listener)
+            }
+            // The `shared` value is passed as native code holds it, its block, which the runtime tells
+            // from a handle itself.
+            ("intrinsics.channel_keep_listener", [kept, listener]) => {
+                let ((kept, _), (listener, _)) = (self.operand(kept)?, self.operand(listener)?);
+                let word = self.temp();
+                self.line(&format!("{word} = ptrtoint ptr {kept} to i64"));
+                self.declare("declare void @fennec_listener_flag(i64, i64) nounwind");
+                self.line(&format!("call void @fennec_listener_flag(i64 {word}, i64 {listener})"));
+                Ok(())
             }
             ("intrinsics.channel_close" | "intrinsics.channel_free", [channel]) => {
                 let (channel, _) = self.operand(channel)?;
@@ -135,7 +138,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -144,12 +147,9 @@ impl Emit<'_, '_, '_> {
     /// (`Element::is_flat_message`, the one place that's decided), and held in place, a string's
     /// header, or a plain struct or enum. A number or a bool is one word anyway.
     fn flat_message(&mut self, kind: &Kind) -> Option<(String, usize)> {
-        if !messages_as_words() {
-            return None;
-        }
         let layouts = self.module.layouts;
         let item = match kind {
-            Kind::Str if self.headers() => ListItem::Str,
+            Kind::Str => ListItem::Str,
             Kind::Struct(id) | Kind::Enum(id) => ListItem::Struct(*id),
             _ => return None,
         };
@@ -253,7 +253,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{word} = bitcast double {value} to i64"));
                 (word, "0", nothing)
             }
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let (block, owned) = self.text_block(&value);
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
@@ -268,15 +268,15 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
                 (word, "1", Box::new(move |emit: &mut Self| emit.release_block(&block, &kind)))
             }
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) => {
+            // A function is the address of its closure's block, which the runtime copies with what it
+            // holds, as it does what a launched task captures.
+            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {value} to i64"));
                 (word, "1", nothing)
             }
             other => {
-                return Err(format!(
-                    "it sends a {other:?} on a channel, which this backend doesn't take yet"
-                ));
+                return Err(format!("it sends a {other} on a channel, which the compiler can't build yet"));
             }
         })
     }
@@ -296,7 +296,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{number} = bitcast i64 {word} to double"));
                 self.assign(dest, &number)
             }
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 let header = self.text_from_block(&block);
@@ -310,14 +310,12 @@ impl Emit<'_, '_, '_> {
                 self.release_block(&block, &kind);
                 Ok(())
             }
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) => {
+            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)
             }
-            other => {
-                Err(format!("it receives a {other:?} from a channel, which this backend doesn't take yet"))
-            }
+            other => Err(format!("it receives a {other} from a channel, which the compiler can't build yet")),
         }
     }
 }

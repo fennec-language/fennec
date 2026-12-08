@@ -98,7 +98,7 @@ while read -r job result; do
       broke+=("$name: $conclusion")
       failed=1
     done <<< "$jobs"
-    # Run through `staging.yml`, a job's name has that job's in front. If this ever found no jobs
+    # Run through `ci-macos.yml`, a job's name has that job's in front. If this ever found no jobs
     # at all, it can't say they passed.
     [ "$looked_at" = 1 ] || { echo "found no $job jobs to look at"; broke+=("$job: none found"); failed=1; }
     continue

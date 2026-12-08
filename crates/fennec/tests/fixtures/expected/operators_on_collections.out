@@ -1,0 +1,8 @@
+True False False [1, 2, 3] [1, 2] [1, 2] True True
+True ["a", "a string long enough to be held in a block", "c"] False
+True False [Spot(x=1, y="a"), Spot(x=1, y="a")]
+True [[1], [2]] True
+True False True True False True True
+True True True False False
+True False True
+[1, 2, 3, 4] [1, 2]

@@ -170,7 +170,8 @@ impl Word {
     }
 }
 
-const KEYS: [Word; 7] = [Word::Int, Word::Str, Word::Plain(0), Word::Text, Word::Float, Word::U64, Word::F32];
+const KEYS: [Word; 8] =
+    [Word::Int, Word::Str, Word::Plain(0), Word::Text, Word::Float, Word::U64, Word::F32, Word::Bool];
 
 /// Words an entry with a string header for its key takes: hash, the header's three, value.
 const HEADER_ENTRY_WORDS: usize = 5;
@@ -889,40 +890,6 @@ pub extern "C" fn find_slice(dict: i64, text: i64, from: i64, to: i64) -> i64 {
     .unwrap_or(0)
 }
 
-/// `dict[text[from:to]] = value` for a dict of string keys: takes over the owners `dict` and
-/// `value` had, and gives back the dict's, like `set`. A string for the key is only made when
-/// the key is new.
-pub extern "C" fn add_slice(dict: i64, text: i64, from: i64, to: i64, value: i64) -> i64 {
-    with(|state| add_by_slice(state, dict, (text, from, to), value)).unwrap_or(dict)
-}
-
-/// `add_slice`, `None` having changed nothing for anything but a dict of string keys.
-#[inline]
-fn add_by_slice(state: &mut State, dict: i64, (text, from, to): (i64, i64, i64), value: i64) -> Option<i64> {
-    let slice = slice_of(state, text, from, to)?;
-    let at = u64::try_from(dict).ok()?;
-    let block = state.heap.block(at)?;
-    let (key_word, value_word) = kind(state, block)?;
-    if !matches!(key_word, Word::Str | Word::Text) || matches!(value_word, Word::InPlace(_)) {
-        if matches!(value_word, Word::InPlace(_)) {
-            doesnt_fit(SET_AS_A_WORD);
-        }
-        return None;
-    }
-    let unique = state.heap.is_alone(at, block);
-    if let (true, (Probe::Found(entry), _)) = (unique, find_text(state, block, &slice)?) {
-        let word = value_place(block, layout(state, block)?, entry)?;
-        let value = u64::from_ne_bytes(value.to_ne_bytes());
-        let old = std::mem::replace(state.heap.block_mut(at)?.get_mut(word)?, value);
-        if value_word.owned() {
-            release(state, old);
-        }
-        return Some(dict);
-    }
-    let key = new_key(state, key_word, (&slice.bytes(), slice.chars));
-    set_words(state, dict, &key, value.cast_unsigned())
-}
-
 /// A new string key's words for a dict holding this kind of key, made from its bytes: its
 /// header, inline when it fits, or else the address of a new block, owned once.
 fn new_key(state: &mut State, key_word: Word, (bytes, chars): (&[u8], usize)) -> Vec<u64> {
@@ -936,9 +903,9 @@ fn new_key(state: &mut State, key_word: Word, (bytes, chars): (&[u8], usize)) ->
     vec![address]
 }
 
-/// `add_slice`, for a caller that has just looked for the key and not found it: the key's
-/// block is made straight from the text's, with no looking first. A key that's there after
-/// all is still found, by `set_in`.
+/// Adds the key `text[from:to]` with `value`, for a caller that has just looked for the key and
+/// not found it: the key's block is made straight from the text's, with no looking first. A key
+/// that's there after all is still found, by `set_in`, and its value changed.
 pub extern "C" fn add_new_slice(dict: i64, text: i64, from: i64, to: i64, value: i64) -> i64 {
     super::made(
         "fennec_dict_add_new_slice",
@@ -1026,33 +993,6 @@ fn header_text(state: &State, header: &[u64; 3]) -> Option<KeyText> {
     let chars = usize::try_from(*block.get(3)?).ok()?;
     let words = block.get(TEXT_HEADER_WORDS..TEXT_HEADER_WORDS + length.div_ceil(8))?;
     Some(KeyText::packed(words, 0, length, chars))
-}
-
-/// `dict.get(key)` for a dict of string keys, the key given as its header's words: the
-/// address of the key's value word, to read straight away, or 0 if the key isn't there. No
-/// block is made for a key held in its header.
-pub extern "C" fn find_header(dict: i64, a: u64, b: u64, c: u64) -> i64 {
-    with(|state| {
-        let block = state.heap.block(u64::try_from(dict).ok()?)?;
-        let layout = layout(state, block)?;
-        if layout.key == Word::Text {
-            let key = [a, b, c];
-            let hash = hash_key(state, Word::Text, &key, Hashing::of(block));
-            let Probe::Found(entry) = find(state, block, layout, &key, hash) else {
-                return Some(0);
-            };
-            let word = value_place(block, layout, entry)?;
-            return i64::try_from(block.as_ptr().addr() + word * 8).ok();
-        }
-        let key = header_text(state, &[a, b, c])?;
-        if layout.key != Word::Str {
-            return None;
-        }
-        let (Probe::Found(entry), _) = find_text(state, block, &key)? else { return Some(0) };
-        let word = value_place(block, layout, entry)?;
-        i64::try_from(block.as_ptr().addr() + word * 8).ok()
-    })
-    .unwrap_or(0)
 }
 
 /// `dict[key] = value` for a dict of string keys, the key given as its header's words: takes
@@ -2055,18 +1995,19 @@ pub extern "C" fn set_clear(set: i64) -> i64 {
     })
 }
 
-/// Fails with the language's message for a key a dict doesn't have: reading it, or, for
-/// `augmented`, changing it with `+=` and the like.
-pub extern "C" fn missing(dict: i64, key: i64, augmented: i8, start: i64, end: i64) {
-    missing_words(dict, &[key.cast_unsigned()], Key::HandedOver, augmented, (start, end));
+/// Fails with the language's message for a key a dict doesn't have, read or changed with `+=` and
+/// the like: compiled code reads the value for a change as it reads one to use, so `_augmented`,
+/// which says it's for a change, is passed as 0, and the help says both.
+pub extern "C" fn missing(dict: i64, key: i64, _augmented: i8, start: i64, end: i64) {
+    missing_words(dict, &[key.cast_unsigned()], Key::HandedOver, (start, end));
 }
 
 /// `missing` for a dict of string keys held as headers, the key given as its header's words.
-pub extern "C" fn missing_header(dict: i64, a: u64, b: u64, c: u64, augmented: i8, start: i64, end: i64) {
-    missing_words(dict, &[a, b, c], Key::Lent, augmented, (start, end));
+pub extern "C" fn missing_header(dict: i64, a: u64, b: u64, c: u64, _augmented: i8, start: i64, end: i64) {
+    missing_words(dict, &[a, b, c], Key::Lent, (start, end));
 }
 
-fn missing_words(dict: i64, key: &[u64], whose: Key, augmented: i8, (start, end): (i64, i64)) {
+fn missing_words(dict: i64, key: &[u64], whose: Key, (start, end): (i64, i64)) {
     attempt(|state: &mut State| -> Result<(), Diagnostic> {
         let at = u64::try_from(dict).unwrap_or(0);
         let key_word =
@@ -2078,11 +2019,8 @@ fn missing_words(dict: i64, key: &[u64], whose: Key, augmented: i8, (start, end)
         });
         let_go_of_key(state, at, key, whose);
         let failure = Diagnostic::new(message, span(start, end));
-        Err(if augmented == 0 {
-            failure.with_help("use `.get(key)`, which gives None instead")
-        } else {
-            failure
-        })
+        Err(failure
+            .with_help("use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`"))
     });
 }
 

@@ -22,7 +22,7 @@ def main(stdout: Stdout):
         elif second < first:
             graph.add_edge(from_id=ids[second], to_id=ids[first], edge=weight)
     order = graph.topological_order() else []
-    path = graph.shortest_path(from_id=ids[0], to_id=ids[count - 1], cost=length => length) else []
+    path = graph.shortest_path(from_id=ids[0], to_id=ids[count - 1], cost=(length) => length) else []
     mut cost = 0.0
     for step in range(len(path) - 1):
         mut cheapest = -1.0

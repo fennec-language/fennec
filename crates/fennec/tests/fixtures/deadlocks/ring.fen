@@ -9,10 +9,8 @@ def hears_then_passes(inbox: Channel[int], outbox: Channel[int]) -> int:
     return heard
 
 def part(at: int, first: Channel[int], second: Channel[int], third: Channel[int]) -> int:
-    if at == 0:
-        return hears_then_passes(first, outbox=second)
-    if at == 1:
-        return hears_then_passes(second, outbox=third)
+    if at == 0: return hears_then_passes(first, outbox=second)
+    if at == 1: return hears_then_passes(second, outbox=third)
     return hears_then_passes(third, outbox=first)
 
 def all_parts(first: Channel[int], second: Channel[int], third: Channel[int]) -> int:

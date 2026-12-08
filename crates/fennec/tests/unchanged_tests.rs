@@ -32,17 +32,19 @@ fn run_tests(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
         .output()
 }
 
-/// What one of these programs' tests printed and said, pinned before the engines were removed,
-/// with their folder written as `<dir>`.
-fn pinned(name: &str) -> (String, String) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pinned");
+/// What one of these programs' tests should print and say, written by hand in
+/// `tests/fixtures/expected` as `<name>.out` and `<name>.err`, with their folder written as `<dir>`.
+fn pinned(name: &str) -> std::io::Result<(String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expected");
     let read = |extension: &str| {
-        std::fs::read_to_string(folder.join(format!("{name}.{extension}"))).unwrap_or_default()
+        let file = folder.join(format!("{name}.{extension}"));
+        std::fs::read_to_string(&file)
+            .map_err(|why| std::io::Error::other(format!("{}: {why}", file.display())))
     };
-    (read("out"), read("err"))
+    Ok((read("out")?, read("err")?))
 }
 
-/// Text a run in `dir` wrote, with `dir` written as `<dir>`, as the pins have it. A diagnostic
+/// Text a run in `dir` wrote, with `dir` written as `<dir>`, as the expected files have it. A diagnostic
 /// gives a file's path as it was given, which on Windows goes on with `\`, so the separator after
 /// `<dir>` is written as `/` there too.
 fn apart_from(dir: &Path, text: &str) -> String {
@@ -76,6 +78,30 @@ fn only_the_tests_a_change_affects_run_again() {
 
     let all = run_tests(&dir, &["--all"]).unwrap();
     assert_eq!(stdout(&all), "2 passed, 0 failed\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `--verbose` lists every test that passes, the unchanged ones too, each where it's written, as
+/// its help says. A newcomer in the first hour found it listed only the ones that ran (2026-12-03).
+#[test]
+fn verbose_lists_unchanged_tests_too_where_they_are_written() {
+    let dir = scratch("verbose").unwrap();
+    let first = run_tests(&dir, &["--verbose"]).unwrap();
+    assert_eq!(stdout(&first), "  ✓ doubling\n  ✓ tripling\n2 passed, 0 failed\n");
+
+    let again = run_tests(&dir, &["--verbose"]).unwrap();
+    assert_eq!(
+        stdout(&again),
+        "  ✓ doubling (unchanged)\n  ✓ tripling (unchanged)\n2 passed, 0 failed (0 run, 2 unchanged)\n"
+    );
+
+    std::fs::write(dir.join("game.fen"), SOURCE.replace("x * 3", "x + x + x")).unwrap();
+    let edited = run_tests(&dir, &["-v"]).unwrap();
+    assert_eq!(
+        stdout(&edited),
+        "  ✓ doubling (unchanged)\n  ✓ tripling\n2 passed, 0 failed (1 run, 1 unchanged)\n"
+    );
+    assert_eq!(stdout(&run_tests(&dir, &[]).unwrap()), "2 passed, 0 failed (0 run, 2 unchanged)\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -500,7 +526,8 @@ fn a_doc_example_in_a_kit_sees_what_its_file_sees_and_a_run_does_not_need_it() {
 /// library, and a run under coverage has `fennec` somewhere without one. CI's Linux and Windows jobs
 /// set `FENNEC_EXPECT_LLVM`, so these tests can't quietly stop running there.
 fn llvm_here() -> bool {
-    let ready = fennec_llvm::Tools::find().is_ok()
+    let ready = crate::llvm::coverage_lets_build()
+        && fennec_llvm::Tools::find().is_ok()
         && crate::executables::runtime_built()
         && crate::executables::runtime_beside_fennec();
     let expected = std::env::var_os("FENNEC_EXPECT_LLVM").is_some_and(|expected| !expected.is_empty());
@@ -532,7 +559,7 @@ fn tests_through_llvm_pass_and_fail_as_pinned() {
 
     std::fs::write(&game, source("5")).unwrap();
     let llvm = run_tests(&dir, &["--all"]).unwrap();
-    let (out, err) = pinned("tests-pass-and-fail");
+    let (out, err) = pinned("tests-pass-and-fail").unwrap();
     assert_eq!(stdout(&llvm), out);
     assert_eq!(apart_from(&dir, &String::from_utf8_lossy(&llvm.stderr)), err);
     assert!(!llvm.status.success());
@@ -558,8 +585,8 @@ fn failing_tests_say_why_through_llvm_and_run_once() {
     std::fs::write(dir.join("game.fen"), text).unwrap();
     let llvm = run_tests(&dir, &["--all", "--verbose"]).unwrap();
     let said = String::from_utf8_lossy(&llvm.stderr);
-    assert!(said.contains("note: 5 of 5 tests ran through LLVM"), "{said}");
-    let (out, err) = pinned("tests-say-why");
+    assert!(!said.contains("LLVM can't build"), "{said}");
+    let (out, err) = pinned("tests-say-why").unwrap();
     let shown: String = said.split_inclusive('\n').filter(|line| !line.starts_with("note: ")).collect();
     assert_eq!(apart_from(&dir, &shown), err);
     // `--verbose` lists what passed too, and nothing did.
@@ -590,9 +617,9 @@ fn failing_property_tests_shrink_through_llvm() {
     std::fs::write(dir.join("game.fen"), text).unwrap();
     let llvm = run_tests(&dir, &["--all", "--verbose"]).unwrap();
     let said = String::from_utf8_lossy(&llvm.stderr);
-    assert!(said.contains("note: 8 of 8 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(said.contains("it failed for a = 0, b = 50"), "{said}");
-    let (out, err) = pinned("tests-shrink");
+    let (out, err) = pinned("tests-shrink").unwrap();
     let shown: String = said.split_inclusive('\n').filter(|line| !line.starts_with("note: ")).collect();
     assert_eq!(apart_from(&dir, &shown), err);
     let printed = stdout(&llvm);

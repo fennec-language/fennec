@@ -25,7 +25,7 @@ def lines_of[R: Reader](ref src: R) -> list[str] fails IoError:
 
 SCORES = [Score(name="ana", points=3), Score(name="bo", points=5)]
 
-test "a memory stream gives back what was written"():
+test "a memory stream gives back what was written":
     mut out = MemoryStream()
     report(ref out, SCORES)?
     assert out.text()? == "ana: 3\nbo: 5\n"
@@ -33,7 +33,7 @@ test "a memory stream gives back what was written"():
     assert lines_of(ref back)? == ["ana: 3", "bo: 5"]
     assert back.read_line()? is None
 
-test "a memory stream reads in chunks, and lines end with or without a carriage return"():
+test "a memory stream reads in chunks, and lines end with or without a carriage return":
     mut src = MemoryStream.of("one\r\ntwo\nthree".encode())
     assert src.read_chunk(2)? == "on".encode()
     assert src.read_line()? == "e"
@@ -42,7 +42,7 @@ test "a memory stream reads in chunks, and lines end with or without a carriage 
     assert src.read_chunk(100)? == "three".encode()
     assert src.read_chunk(100)? == bytes([])
 
-test "read_all gives exactly what's left, equal to the same bytes"():
+test "read_all gives exactly what's left, equal to the same bytes":
     mut empty = MemoryStream.of(bytes([]))
     assert io.read_all(ref empty)? == bytes([])
     mut two = MemoryStream.of(bytes([1, 2]))
@@ -86,7 +86,7 @@ test "standard error is a writer, and standard output is one through writer()"(
     report(ref out, SCORES)?
     assert stdout.captured() == "ana: 3\nbo: 5\n"
 
-test "json, csv and pack write to and read from any stream"():
+test "json, csv and pack write to and read from any stream":
     mut written = MemoryStream()
     json.dump(SCORES, ref written)?
     mut src = MemoryStream.of(written.bytes())

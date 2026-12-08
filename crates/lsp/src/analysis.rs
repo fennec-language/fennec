@@ -131,12 +131,9 @@ pub(crate) fn edited_bodies(clean: &Clean, program: &Path, overlay: &Overlay) ->
     );
     let written = loaded.module.clone();
     let diagnostics = match fennec_check::check_to_run(&mut loaded.module) {
-        Ok(_) => Vec::new(),
-        Err(mut diagnostics) => {
-            fennec_check::add_rename_fixes(&mut diagnostics, &written, &loaded.sources);
-            fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
-            diagnostics
-        }
+        // What `fennec check` refuses once the checker passes, as the full check does.
+        Ok(_) => fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources),
+        Err(diagnostics) => fennec_check::with_fixes(diagnostics, &written, &loaded.sources),
     };
     // A file that hasn't changed keeps what it had. One that has gets the linter's findings
     // afresh, and what may copy waits for the whole program to be checked again.
@@ -182,11 +179,14 @@ pub(crate) fn analyze(program: &Path, overlay: &Overlay) -> Analysis {
         },
         Ok(loaded) => {
             let (diagnostics, checked) = match fennec_check::check_typed_refusing(&loaded.module) {
-                Ok(checked) => (Vec::new(), Some(checked)),
-                Err(mut diagnostics) => {
-                    fennec_check::add_rename_fixes(&mut diagnostics, &loaded.module, &loaded.sources);
-                    fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
-                    (diagnostics, None)
+                // Once the checker passes, `fennec check` refuses a call whose positional arguments
+                // are easy to get backwards, so the editor does too, with the fix that names them.
+                // What's typed stays, for hover and the rest.
+                Ok(checked) => {
+                    (fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources), Some(checked))
+                }
+                Err(diagnostics) => {
+                    (fennec_check::with_fixes(diagnostics, &loaded.module, &loaded.sources), None)
                 }
             };
             let pending = checked.is_some() && diagnostics.is_empty();

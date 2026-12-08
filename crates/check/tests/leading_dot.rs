@@ -206,6 +206,32 @@ fn a_case_names_its_type_only_where_the_type_isnt_one() {
     assert_eq!(problems(union), empty);
 }
 
+/// Each alternative of an or-pattern is held to `.Case` on its own: `case Open(r) | Shut(r):` names
+/// both without their dot. An or-pattern let them all through, std's own among them.
+#[test]
+fn each_alternative_of_an_or_pattern_writes_its_dot() {
+    let program = |arm: &str| {
+        format!(
+            "enum Door:\n    Open(reason: str)\n    Shut(reason: str)\n    Gone\n\n\
+             def said(door: Door) -> str:\n    match door:\n        case {arm}:\n            return reason\n        \
+             case .Gone:\n            return \"gone\"\n\ndef main(stdout: Stdout):\n    stdout.print(said(.Open(reason=\"wind\")))\n"
+        )
+    };
+    let said: Vec<String> = problems(&program("Open(reason) | Shut(reason)"))
+        .iter()
+        .filter_map(|said| said.split(" @ ").next().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "the type here is known, so write this case as `.Open`",
+            "the type here is known, so write this case as `.Shut`"
+        ]
+    );
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&program(".Open(reason) | .Shut(reason)")), empty);
+}
+
 /// Under `except why:`, a `case _:` after cases that took all of every error but one reads
 /// `why` as that one, as `case error:` there did: a `Shut` once `Late` is taken.
 #[test]

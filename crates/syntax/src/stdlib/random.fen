@@ -24,7 +24,7 @@ def random_choice[T](seed: int, drawn: int, items: list[T]) -> (T, int)
 ##
 ## mut dice = Random(seed=7)
 ## mut again = Random(seed=7)
-## assert dice.randint(1, high=6) == again.randint(1, high=6)
+## assert dice.randint(1, 6) == again.randint(1, 6)
 ## assert dice.drawn == 1
 ## ```
 export struct Random:
@@ -39,7 +39,7 @@ export struct Random:
     ## from std.random import Random
     ##
     ## mut dice = Random(seed=7)
-    ## roll = dice.randint(1, high=6)
+    ## roll = dice.randint(1, 6)
     ## assert roll >= 1 and roll <= 6
     ## ```
     def randint(ref self, low: int, high: int) -> int:
@@ -67,7 +67,7 @@ export struct Random:
     ## from std.random import Random
     ##
     ## mut rng = Random(seed=7)
-    ## x = rng.uniform(-1.0, high=1.0)
+    ## x = rng.uniform(-1.0, 1.0)
     ## assert x >= -1.0 and x < 1.0
     ## ```
     def uniform(ref self, low: float, high: float) -> float:

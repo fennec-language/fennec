@@ -28,7 +28,9 @@
 //! when named too: random, well-typed programs built both ways and checked against a reference
 //! evaluator written here, which `fennec-fuzz show programs <file>` writes out. `replay` runs only
 //! when named as well: tasks and a server's rounds that print and make way, recorded and replayed
-//! on several thread counts, which `fennec-fuzz show replay <file>` writes out. `fault-writes` runs
+//! on several thread counts, which `fennec-fuzz show replay <file>` writes out. `replay-reader`
+//! replays one program's recording, changed where each input says, which has to end without a
+//! crash, a panic or getting stuck, whatever it's changed to. `fault-writes` runs
 //! only when named, with `FENNEC_FAULTED` naming a `fennec` beside a runtime built with the
 //! `faults` feature: files written while the runtime fails its work on the disk partway, which
 //! `fennec-fuzz show fault-writes <file>` writes out with each run's rules. `fennec-fuzz oracle`
@@ -60,6 +62,7 @@ mod pack_rules;
 mod parked;
 mod postgres_rules;
 mod programs;
+mod replay_reader;
 mod replay_rules;
 mod router_rules;
 mod supervise;
@@ -179,14 +182,14 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let planted = planted(target);
     Ok(on_big_stack(move || {
         for number in first..end {
-            progress.note(number, targets::cut());
+            progress.note(number, targets::tally());
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;
             if planted && number == 1 {
                 return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));
             }
         }
         // Past the last, so the supervisor counts every one as done.
-        progress.note(end, targets::cut());
+        progress.note(end, targets::tally());
         Ok(())
     }))
 }
@@ -291,17 +294,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         options.names.iter().map(|name| target_named(name)).collect::<Result<_, _>>()?
     };
     let native = |target: &&Target| {
-        [
-            targets::LLVM.name,
-            targets::RANDOM_PROGRAMS.name,
-            targets::REPLAY.name,
-            targets::KILLED_WRITES.name,
-            targets::FAULT_WRITES.name,
-            targets::EDITS.name,
-            targets::HTTP_AUDITED.name,
-        ]
-        .contains(&target.name)
-            || targets::NATIVE.contains(&target.name)
+        targets::NAMED.iter().any(|named| named.name == target.name) || targets::NATIVE.contains(&target.name)
     };
     if chosen.iter().any(native) {
         llvm::ready()?;
@@ -327,10 +320,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         let run = supervise::Run { fennec_fuzz: &fennec_fuzz, target, seed: options.seed, stuck };
         let outcome =
             run.until(options.seconds, options.inputs).map_err(|err| format!("{}: {err}", target.name))?;
-        let cut = targets::cut_for(target.name)
-            .map(|bound| format!(", {} cut to {bound}", outcome.cut))
+        let tally = targets::tally_of(target.name)
+            .map(|what| format!(", {} {what}", outcome.tally))
             .unwrap_or_default();
-        println!("{}: {} inputs, {} failures{cut}", target.name, outcome.inputs, outcome.failures.len());
+        println!("{}: {} inputs, {} failures{tally}", target.name, outcome.inputs, outcome.failures.len());
         for failed in outcome.failures {
             found_any = true;
             println!("{} {}: {}", target.name, failed.failure, how_many(&failed.inputs, outcome.inputs));

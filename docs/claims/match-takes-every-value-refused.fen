@@ -1,0 +1,32 @@
+# A `match` takes every value of what it's over, or it's a compile error that says what's left:
+# each case of an enum, both of a bool, and for a number a case that takes anything. A case with
+# `if` might not be taken, so it covers nothing.
+enum Light:
+    Red
+    Amber
+    Green
+
+def light(seen: Light) -> str:
+    match seen:
+        case .Red:
+            return "stop"
+        case .Amber:
+            return "wait"
+    # error: this `match` doesn't handle `Light.Green`
+
+def flag(on: bool) -> str:
+    match on:
+        case True:
+            return "on"
+    # error: this `match` doesn't handle `False`
+
+def size(count: int) -> str:
+    match count:
+        case 0:
+            return "none"
+        case other if other > 0:
+            return "some"
+    # error: this `match` doesn't handle every int
+
+def main(stdout: Stdout):
+    stdout.print(light(.Red), flag(True), size(1))

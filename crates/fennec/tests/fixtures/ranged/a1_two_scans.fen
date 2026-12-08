@@ -12,4 +12,7 @@ def both(starts: list[int], order: list[int], other_starts: list[int], other: li
 def main(stdout: Stdout):
     stdout.print("in range:", both([0, 2], order=[1, 2], other_starts=[0, 1], other=[5]))
     stdout.print("past the end:", both([0, 2], order=[1, 2], other_starts=[0, 3], other=[5]))
-    stdout.print("far past the end:", both([0, 2], order=[1, 2], other_starts=[0, 50000000], other=[5]))
+    stdout.print(
+        "far past the end:",
+        both([0, 2], order=[1, 2], other_starts=[0, 50000000], other=[5]),
+    )

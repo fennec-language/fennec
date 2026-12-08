@@ -1,0 +1,2 @@
+Broke.Twice(clicks=2)
+[Widget(kind=Kind.Button(clicks=2)), Widget(kind=Kind.Label(text="hi"))]

@@ -1,0 +1,6 @@
+def shout(text: str, loud: bool) -> str:
+    if loud: return text.upper()
+    return text
+
+def main(stdout: Stdout):
+    stdout.print(shout("hi", True))

@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, lost, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -89,6 +89,7 @@ impl Interp {
             Value::Cap(Cap::Fs(reach)) => self.fs_method(&reach, name, &args, &named, span),
             // A generator's text joined: each is asked for in turn, and a failure passes up from
             // there, as compiled code's loop does.
+            // Rests on: unpromised joining-generator-text-passes-failure-up.
             Value::Str(text)
                 if name == "join" && args.first().is_some_and(|over| !matches!(over, Value::List(_))) =>
             {
@@ -139,10 +140,9 @@ impl Interp {
         }
     }
 
-    /// A `Buffer`'s methods, on the list it's held as. Its room is known only as far as
-    /// `docs/language.md` promises it: at least what it holds, and right after `reserve(n)`, at
-    /// least `n` more.
-    pub(crate) fn buffer_method(
+    /// A list's `capacity()` and `reserve(n)`. Its room is known only as far as `docs/language.md`
+    /// promises it: at least what it holds, and right after `reserve(n)`, at least `n` more.
+    pub(crate) fn list_room(
         &mut self,
         receiver: Receiver,
         name: &str,
@@ -152,73 +152,41 @@ impl Interp {
         let mut args = Vec::with_capacity(given.len());
         for arg in given {
             if arg.name().is_some() {
-                return unsupported(format!("the Buffer method `{name}` with a named argument"));
+                return unsupported(format!("a list's `{name}` with a named argument"));
             }
             args.push(self.arg_as_value(arg)?);
         }
         let Receiver::Place(place) = receiver else {
-            return unsupported(format!("the Buffer method `{name}` on a value that isn't a place"));
+            return unsupported(format!("a list's `{name}` on a value that isn't a place"));
         };
-        if name == "capacity" && args.is_empty() {
-            let held = match self.read_place(&place, span)? {
-                Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
-                _ => return unsupported("a Buffer that isn't a list"),
-            };
-            let promised = match &self.reserved {
-                Some((frame, local, room))
-                    if place.path.is_empty() && *frame == place.frame && *local == place.name =>
-                {
-                    *room
-                }
-                _ => 0,
-            };
-            return Ok(Value::Room(held.max(promised)));
-        }
-        if let ("reserve", [Value::Int(more)]) = (name, args.as_slice()) {
-            let more = *more;
-            let held = match self.read_place(&place, span)? {
-                Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
-                _ => return unsupported("a Buffer that isn't a list"),
-            };
-            if more < 0 {
-                return unsupported("`reserve` of fewer than none");
-            }
-            self.reserved =
-                place.path.is_empty().then(|| (place.frame, place.name.clone(), held.saturating_add(more)));
-            return Ok(Value::Unit);
-        }
-        self.change_place(&place, span, false, |value| {
-            let Value::List(items) = value else { return unsupported("a Buffer that isn't a list") };
-            match (name, args.as_mut_slice()) {
-                ("push", [item]) => {
-                    items.push(std::mem::replace(item, Value::Unit));
-                    Ok(Value::Unit)
-                }
-                ("pop", []) => match items.pop() {
-                    Some(item) => Ok(item),
-                    None => crash("can't pop from an empty Buffer", span),
-                },
-                ("remove", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-                ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
-                    Some(at) => {
-                        items.insert(at, std::mem::replace(item, Value::Unit));
-                        Ok(Value::Unit)
+        let held = match self.read_place(&place, span)? {
+            Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
+            _ => return unsupported("a list's room on a value that isn't a list"),
+        };
+        match (name, args.as_slice()) {
+            ("capacity", []) => {
+                let promised = match &self.reserved {
+                    Some((frame, local, room))
+                        if place.path.is_empty() && *frame == place.frame && *local == place.name =>
+                    {
+                        *room
                     }
-                    None => {
-                        crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
-                    }
-                },
-                ("extend", [Value::List(more)]) => {
-                    items.append(more);
-                    Ok(Value::Unit)
-                }
-                ("truncate", [Value::Int(keep)]) => {
-                    items.truncate(usize::try_from(*keep).unwrap_or(0));
-                    Ok(Value::Unit)
-                }
-                _ => unsupported(format!("the Buffer method `{name}`")),
+                    _ => 0,
+                };
+                Ok(Value::Room(held.max(promised)))
             }
-        })
+            ("reserve", [Value::Int(more)]) => {
+                if *more < 0 {
+                    return unsupported("`reserve` of fewer than none");
+                }
+                self.reserved = place
+                    .path
+                    .is_empty()
+                    .then(|| (place.frame, place.name.clone(), held.saturating_add(*more)));
+                Ok(Value::Unit)
+            }
+            _ => unsupported(format!("a list's `{name}` given these")),
+        }
     }
 
     /// `int.parse(text)`, `float.parse(text)`, `f32.parse(text)` and `str.from_code(n)`.
@@ -271,6 +239,7 @@ impl Interp {
         let ty = instance.ty.as_str();
         // `std.env`'s `Env`, run from its own source: its `get` is written in Rust. It reads the
         // variables the oracle was started with, as the compiled program reads its own.
+        // Rests on: harness.
         if ty == "Env" && self.program.from_std.get("std.env.Env").is_some_and(|found| found == "Env") {
             return Some(match (name, args) {
                 ("get", [Value::Str(variable)]) if named.is_empty() => {
@@ -348,10 +317,12 @@ impl Interp {
             },
             (Cap::Stderr, "flush") => Ok(Value::Unit),
             // The system's clocks, as `std.time`'s `Instant` and `Time`, each moved on by every
-            // `sleep` so far, which takes no time here. What they read can't be known, so a
+            // `sleep` that happened before, which takes no time here: what runs side by side
+            // sleeps at once, so a `parallel` call's rounds and a task's block move it on by the
+            // longest, as `actors.rs`'s clocks keep it. What they read can't be known, so a
             // program's output can't depend on more than their order.
             (Cap::Clock, "now" | "time") if args.is_empty() => {
-                let slept = self.shared.slept.load(std::sync::atomic::Ordering::Relaxed);
+                let slept = self.slept()?;
                 let (ty, read) = if name == "now" {
                     ("Instant", self.shared.started.elapsed().as_nanos())
                 } else {
@@ -367,13 +338,14 @@ impl Interp {
                         return unsupported("a Duration without its nanoseconds");
                     };
                     let nanos = u64::try_from(*nanos).unwrap_or(0);
-                    self.shared.slept.fetch_add(nanos, std::sync::atomic::Ordering::Relaxed);
+                    self.set_slept(self.slept()?.saturating_add(nanos))?;
                     Ok(Value::Unit)
                 }
                 _ => unsupported("`clock.sleep` of something other than a Duration"),
             },
             // Bytes and seeds that differ every run, as the compiled program's do, so its output
             // can't depend on them. A count below 0 stops the program, as the runtime's does.
+            // Rests on: unpromised entropy-differs-every-run.
             (Cap::Entropy, "bytes") => match args {
                 [Value::Int(count)] => match usize::try_from(*count) {
                     Ok(count) => {
@@ -550,6 +522,33 @@ fn titled(text: &str) -> String {
     out
 }
 
+/// `isalpha` or `isalnum`: whether `text` is one or more characters in Unicode's letter
+/// categories, or its letter and number categories. Here there are no category tables, only
+/// Rust's wider properties: Unicode's `Alphabetic` holds for every letter and for some characters
+/// that aren't, as a vowel sign, and `Numeric` the same for numbers. So a character outside ASCII
+/// those don't hold for makes the answer no, and one they hold for can't be judged here.
+fn every_in_category(
+    text: &str,
+    name: &str,
+    ascii: fn(&char) -> bool,
+    wider: fn(char) -> bool,
+) -> Run<Value> {
+    let mut unsure = false;
+    for c in text.chars() {
+        let held = if c.is_ascii() { ascii(&c) } else { wider(c) };
+        if !held {
+            return Ok(Value::Bool(false));
+        }
+        unsure |= !c.is_ascii();
+    }
+    if unsure {
+        return unsupported(format!(
+            "`{name}` of a character outside ASCII, which takes Unicode's categories"
+        ));
+    }
+    Ok(Value::Bool(!text.is_empty()))
+}
+
 #[expect(clippy::too_many_lines, reason = "one arm for each of str's methods")]
 fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)], span: Span) -> Run<Value> {
     let fill = match named {
@@ -579,6 +578,16 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("strip", 0) => Value::Str(Text::from(text.trim().to_owned())),
         ("lstrip", 0) => Value::Str(Text::from(text.trim_start().to_owned())),
         ("rstrip", 0) => Value::Str(Text::from(text.trim_end().to_owned())),
+        ("strip" | "lstrip" | "rstrip", 1) => {
+            let chars = string(args.first())?;
+            let taken = |c: char| chars.contains(c);
+            let kept = match name {
+                "lstrip" => text.trim_start_matches(taken),
+                "rstrip" => text.trim_end_matches(taken),
+                _ => text.trim_matches(taken),
+            };
+            Value::Str(Text::from(kept.to_owned()))
+        }
         ("split", 0) => {
             Value::List(text.split_whitespace().map(|part| Value::Str(Text::from(part.to_owned()))).collect())
         }
@@ -637,6 +646,16 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("startswith", 1) => Value::Bool(text.starts_with(string(args.first())?.as_str())),
         ("endswith", 1) => Value::Bool(text.ends_with(string(args.first())?.as_str())),
         ("isdigit", 0) => Value::Bool(!text.is_empty() && text.chars().all(|c| c.is_ascii_digit())),
+        ("isalpha", 0) => every_in_category(text, "isalpha", char::is_ascii_alphabetic, char::is_alphabetic)?,
+        ("isalnum", 0) => {
+            every_in_category(text, "isalnum", char::is_ascii_alphanumeric, char::is_alphanumeric)?
+        }
+        // Python's white space is Unicode's, and the control characters 28 to 31 besides.
+        ("isspace", 0) => Value::Bool(
+            !text.is_empty() && text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)),
+        ),
+        ("isupper", 0) => Value::Bool(text == text.to_uppercase() && text != text.to_lowercase()),
+        ("islower", 0) => Value::Bool(text == text.to_lowercase() && text != text.to_uppercase()),
         ("lines", 0) => {
             let parts: Vec<&str> = text.split('\n').collect();
             let last = parts.len().saturating_sub(1);
@@ -860,7 +879,7 @@ fn changed_in_place(
     }
     match value {
         Value::List(items) => list_change(items, name, args, span),
-        Value::Dict(pairs) => dict_change(pairs, name, args, span),
+        Value::Dict(pairs) => dict_change(pairs, name, args),
         Value::Set(items) => set_change(items, name, args),
         _ => None,
     }
@@ -883,10 +902,15 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
             items.push(std::mem::replace(item, Value::Unit));
             grown(items)
         }
-        // `pop()` gives a `T?`, which for a `list[int?]` is an `int??`: a `None` popped is kept
-        // apart from the list being empty.
+        // `pop()` and `pop(at)` give a `T?`, which for a `list[int?]` is an `int??`: a `None` popped
+        // is kept apart from nothing being there. `at` counts from the end when it's negative.
         ("pop", []) => Ok(Value::found_or_none(items.pop())),
-        ("pop", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
+        ("pop", [Value::Int(at)]) => {
+            let length = i64::try_from(items.len()).unwrap_or(i64::MAX);
+            let place = if *at < 0 { at.saturating_add(length) } else { *at };
+            let there = usize::try_from(place).ok().filter(|place| *place < items.len());
+            Ok(Value::found_or_none(there.map(|place| items.remove(place))))
+        }
         ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
             Some(at) => {
                 items.insert(at, std::mem::replace(item, Value::Unit));
@@ -918,20 +942,10 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
     })
 }
 
-fn dict_change(
-    pairs: &mut Vec<(Value, Value)>,
-    name: &str,
-    args: &mut [Value],
-    span: Span,
-) -> Option<Run<Value>> {
+fn dict_change(pairs: &mut Vec<(Value, Value)>, name: &str, args: &mut [Value]) -> Option<Run<Value>> {
     let found = |pairs: &Vec<(Value, Value)>, key: &Value| super::find_key(pairs, key);
     Some(match (name, &mut *args) {
         ("pop", [key]) => match found(pairs, key) {
-            Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => super::show::missing_key(key, span),
-            Err(flow) => Err(flow),
-        },
-        ("remove", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(Value::found(pairs.remove(at).1)),
             Ok(None) => Ok(Value::None),
             Err(flow) => Err(flow),
@@ -1204,10 +1218,11 @@ impl Interp {
 
 /// Standard input, as the compiled program reads it (`crates/rt/src/inputs.rs`): what the run
 /// was given, read from where the last read stopped.
+/// Rests on: harness.
 impl Interp {
     /// What's left of standard input, taken off it.
     fn stdin_taken(&self, most: usize) -> Run<Vec<u8>> {
-        let Ok(mut held) = self.shared.stdin.lock() else { return unsupported("standard input was lost") };
+        let Ok(mut held) = self.shared.stdin.lock() else { return lost("standard input was lost") };
         let (bytes, at) = &mut *held;
         let rest = bytes.get(*at..).unwrap_or_default();
         let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();

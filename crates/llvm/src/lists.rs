@@ -40,7 +40,7 @@ impl InlinePart {
     }
 }
 
-/// A case's field: its name, where it goes, and how it's held if this backend takes it.
+/// A case's field: its name, where it goes, and how it's held if the compiler builds it.
 type CaseField = (String, u32, Option<Kind>);
 
 /// Where a block's fields start.
@@ -62,12 +62,12 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn field(&self, kind: &Kind, name: &str) -> Result<(u32, Kind), String> {
         let (Kind::Struct(id) | Kind::Boxed(id)) = kind else {
-            return Err(format!("it reads a field of a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it reads a field of a {kind}, which the compiler can't build yet"));
         };
         let layout = self.layout_of(*id)?;
         let field = layout.fields.iter().find(|field| field.name == name).ok_or("no such field")?;
         let held = Kind::from_ty(self.module.layouts, field.ty)
-            .ok_or_else(|| format!("its `{name}` field is one this backend doesn't take yet"))?;
+            .ok_or_else(|| format!("its `{name}` field is one the compiler can't build yet"))?;
         Ok((field.offset, held))
     }
 
@@ -316,17 +316,12 @@ impl Emit<'_, '_, '_> {
                 let place = self.offset(at, offset);
                 let block = match &held {
                     // A string's block, when its header holds one: null when it's inline or `None`.
-                    Kind::Str | Kind::MaybeText if self.headers() => {
+                    Kind::Str | Kind::MaybeText => {
                         let header = self.temp();
                         self.line(&format!("{header} = load {}, ptr {place}", crate::headers::HEADER));
                         self.header_block(&header)
                     }
-                    Kind::Str
-                    | Kind::List(_)
-                    | Kind::Dict(..)
-                    | Kind::Boxed(_)
-                    | Kind::Bytes
-                    | Kind::Maybe(_) => {
+                    Kind::List(_) | Kind::Dict(..) | Kind::Boxed(_) | Kind::Bytes | Kind::Maybe(_) => {
                         let block = self.temp();
                         self.line(&format!("{block} = load ptr, ptr {place}"));
                         block
@@ -406,7 +401,7 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn make(&mut self, dest: LocalId, fields: &[Operand]) -> Result<(), String> {
         let kind = self.kind_of(dest)?.clone();
         let (Kind::Struct(id) | Kind::Boxed(id)) = kind else {
-            return Err("it makes something this backend doesn't take yet".to_owned());
+            return Err("it makes something the compiler can't build yet".to_owned());
         };
         let written: Vec<(u32, Option<Kind>)> = self
             .layout_of(id)?
@@ -425,7 +420,7 @@ impl Emit<'_, '_, '_> {
         let access = if block.is_some() { FIELD_ACCESS } else { "" };
         let given = fields.len();
         for ((offset, held), value) in written.iter().cloned().zip(fields) {
-            let held = held.ok_or("a field this backend doesn't take yet")?;
+            let held = held.ok_or("a field the compiler can't build yet")?;
             let at = self.offset(&base, offset);
             self.fill(&held, value, &at, access)?;
         }
@@ -501,7 +496,7 @@ impl Emit<'_, '_, '_> {
         let Kind::List(item) = item_kind else { return Err("an item of something else".to_owned()) };
         let held = self.item_kind(item)?;
         if !matches!(held, Kind::Boxed(_) | Kind::Struct(_)) {
-            return Err(format!("it takes a field of a {held:?} item, which this backend doesn't take yet"));
+            return Err(format!("it takes a field of a {held} item, which the compiler can't build yet"));
         }
         // The item was read at this index just before, so it's inside the list, counting from
         // the end if it's negative.
@@ -907,7 +902,7 @@ impl Emit<'_, '_, '_> {
     /// An enum's case, by name: its number, and its fields with where they go.
     pub(crate) fn case_of(&self, kind: &Kind, name: &str) -> Result<(i64, Vec<CaseField>), String> {
         let (Kind::Enum(id) | Kind::Boxed(id)) = kind else {
-            return Err(format!("it reads a case of a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it reads a case of a {kind}, which the compiler can't build yet"));
         };
         let cases = self.layout_of(*id)?.cases.as_ref().ok_or("a case of a struct")?;
         let number = cases.iter().position(|case| case.name == name).ok_or("no such case")?;
@@ -958,7 +953,7 @@ impl Emit<'_, '_, '_> {
         };
         self.line(&format!("store i64 {number}, ptr {base}"));
         for ((_, offset, held), value) in written.into_iter().zip(fields) {
-            let held = held.ok_or("a field this backend doesn't take yet")?;
+            let held = held.ok_or("a field the compiler can't build yet")?;
             let at = self.offset(&base, offset);
             self.fill(&held, value, &at, "")?;
         }
@@ -1140,8 +1135,8 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("store i64 {mine}, ptr {base}"));
             for (field, (_, offset, to)) in case.fields.iter().zip(written) {
                 let from_kind =
-                    Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
-                let to = to.ok_or("a field this backend doesn't take yet")?;
+                    Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
+                let to = to.ok_or("a field the compiler can't build yet")?;
                 let place = self.offset(&from, field.offset);
                 let inside = self.field_at(place, &from_kind);
                 let target = self.offset(base, offset);
@@ -1206,7 +1201,7 @@ impl Emit<'_, '_, '_> {
         let (_, written) = self.case_of(&kind, case)?;
         let (_, offset, held) =
             written.into_iter().find(|(name, _, _)| name == field).ok_or("no such field")?;
-        let held = held.ok_or("a field this backend doesn't take yet")?;
+        let held = held.ok_or("a field the compiler can't build yet")?;
         let fields = self.fields_at(&base, &kind);
         let at = self.offset(&fields, offset);
         self.read_into(dest, &held, &at, "")
@@ -1239,9 +1234,10 @@ impl Emit<'_, '_, '_> {
         op: BinOp,
         id: u32,
         (a, b): (&str, &str),
+        span: Span,
     ) -> Result<String, String> {
         if self.layout_of(id)?.cases.is_some() {
-            return Err("it orders an enum, which this backend doesn't take yet".to_owned());
+            return Err("it orders an enum, which the compiler can't build yet".to_owned());
         }
         if matches!(op, BinOp::Eq | BinOp::NotEq) {
             let same = self.same_structs(id, (a, b))?;
@@ -1252,14 +1248,17 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{differ} = xor i1 {same}, true"));
             return Ok(differ);
         }
-        let ordering = self.struct_order(id, (a, b))?;
+        let ordering = self.struct_order(id, (a, b), span)?;
         let cc = match op {
             BinOp::Lt => "slt",
             BinOp::LtEq => "sle",
             BinOp::Gt => "sgt",
             BinOp::GtEq => "sge",
             other => {
-                return Err(format!("it uses {other:?} on a struct, which this backend doesn't take yet"));
+                return Err(format!(
+                    "it uses `{}` on a struct, which the compiler can't build yet",
+                    other.symbol()
+                ));
             }
         };
         let result = self.temp();
@@ -1269,7 +1268,7 @@ impl Emit<'_, '_, '_> {
 
     /// The fields of a plain struct, with where they are and how they're held: not an error's
     /// notes, which `==` and ordering pass over.
-    fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
+    pub(crate) fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
         let layout = self.layout_of(id)?;
         layout
             .fields
@@ -1278,7 +1277,7 @@ impl Emit<'_, '_, '_> {
             .map(|field| {
                 Kind::from_ty(self.module.layouts, field.ty)
                     .map(|kind| (field.offset, kind))
-                    .ok_or_else(|| "a field this backend doesn't take yet".to_owned())
+                    .ok_or_else(|| "a field the compiler can't build yet".to_owned())
             })
             .collect()
     }
@@ -1314,9 +1313,8 @@ impl Emit<'_, '_, '_> {
                         }
                         // An `f32` is held as the `double` that's exactly its value.
                         Kind::Float | Kind::F32 => self.float_compare(BinOp::Eq, (&x, &y)),
-                        Kind::Str if self.headers() => self.same_headers(&x, &y),
+                        Kind::Str => self.same_headers(&x, &y),
                         Kind::MaybeText => self.same_maybe_headers(&x, &y),
-                        Kind::Str => self.string_binary(BinOp::Eq, (&x, &y))?,
                         // A block of any kind goes to the runtime, which compares it by its shape,
                         // as it does a boxed value's.
                         Kind::Boxed(_)
@@ -1330,7 +1328,7 @@ impl Emit<'_, '_, '_> {
                         Kind::Maybe(_) => self.same_maybe_blocks(&x, &y),
                         other => {
                             return Err(format!(
-                                "it compares a struct holding a {other:?}, which this backend doesn't take yet"
+                                "it compares a struct holding a {other}, which the compiler can't build yet"
                             ));
                         }
                     }
@@ -1368,19 +1366,26 @@ impl Emit<'_, '_, '_> {
         result
     }
 
-    /// -1, 0 or 1, by the first field that differs.
-    fn struct_order(&mut self, id: u32, (a, b): (&str, &str)) -> Result<String, String> {
-        let mut ordering = "0".to_owned();
+    /// -1, 0 or 1, by the first field that differs, and no field after it is read. A list field
+    /// orders as `<` orders lists.
+    pub(crate) fn struct_order(
+        &mut self,
+        id: u32,
+        (a, b): (&str, &str),
+        span: Span,
+    ) -> Result<String, String> {
+        let done = self.label("fields_ordered");
+        let mut settled = Vec::new();
         for (offset, kind) in self.struct_fields(id)? {
             let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));
             let this = if let Kind::Struct(inner) = &kind {
-                self.struct_order(*inner, (&x_at, &y_at))?
+                self.struct_order(*inner, (&x_at, &y_at), span)?
             } else if let Kind::Boxed(inner) = &kind {
                 let (x, y) = (self.temp(), self.temp());
                 self.line(&format!("{x} = load ptr, ptr {x_at}"));
                 self.line(&format!("{y} = load ptr, ptr {y_at}"));
                 let (x_fields, y_fields) = (self.offset(&x, FIELDS_OFFSET), self.offset(&y, FIELDS_OFFSET));
-                self.struct_order(*inner, (&x_fields, &y_fields))?
+                self.struct_order(*inner, (&x_fields, &y_fields), span)?
             } else {
                 {
                     let (x, y) = (self.load_field(&kind, &x_at, ""), self.load_field(&kind, &y_at, ""));
@@ -1411,9 +1416,15 @@ impl Emit<'_, '_, '_> {
                             self.line(&format!("{less} = icmp slt i64 {order}, 0"));
                             self.line(&format!("{more} = icmp sgt i64 {order}, 0"));
                         }
+                        Kind::List(item) => {
+                            let before = self.lists_in_order(BinOp::Lt, *item, (&x, &y), span)?;
+                            let after = self.lists_in_order(BinOp::Gt, *item, (&x, &y), span)?;
+                            self.line(&format!("{less} = or i1 {before}, false"));
+                            self.line(&format!("{more} = or i1 {after}, false"));
+                        }
                         other => {
                             return Err(format!(
-                                "it orders a struct holding a {other:?}, which this backend doesn't take yet"
+                                "it orders a struct holding a {other}, which the compiler can't build yet"
                             ));
                         }
                     }
@@ -1424,11 +1435,19 @@ impl Emit<'_, '_, '_> {
                 }
             };
             // The first field that differs decides.
-            let (decided, next) = (self.temp(), self.temp());
-            self.line(&format!("{decided} = icmp ne i64 {ordering}, 0"));
-            self.line(&format!("{next} = select i1 {decided}, i64 {ordering}, i64 {this}"));
-            ordering = next;
+            let (differs, next) = (self.temp(), self.label("field_next"));
+            self.line(&format!("{differs} = icmp ne i64 {this}, 0"));
+            settled.push((this, self.current.clone()));
+            self.line(&format!("br i1 {differs}, label %{done}, label %{next}"));
+            self.start_block(&next);
         }
+        settled.push(("0".to_owned(), self.current.clone()));
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        let arms: Vec<String> =
+            settled.iter().map(|(order, block)| format!("[ {order}, %{block} ]")).collect();
+        let ordering = self.temp();
+        self.line(&format!("{ordering} = phi i64 {}", arms.join(", ")));
         Ok(ordering)
     }
 
@@ -1438,9 +1457,10 @@ impl Emit<'_, '_, '_> {
         op: BinOp,
         id: u32,
         (a, b): (&str, &str),
+        span: Span,
     ) -> Result<String, String> {
         let (a_fields, b_fields) = (self.offset(a, FIELDS_OFFSET), self.offset(b, FIELDS_OFFSET));
-        self.compare_structs(op, id, (&a_fields, &b_fields))
+        self.compare_structs(op, id, (&a_fields, &b_fields), span)
     }
 
     /// `==` on two enums in place: their words, one by one, or their cases' fields if they hold
@@ -1546,7 +1566,7 @@ impl Emit<'_, '_, '_> {
                 .map(|field| {
                     Kind::from_ty(self.module.layouts, field.ty)
                         .map(|kind| (field.offset, kind))
-                        .ok_or_else(|| "a field this backend doesn't take yet".to_owned())
+                        .ok_or_else(|| "a field the compiler can't build yet".to_owned())
                 })
                 .collect::<Result<_, _>>()?;
             let (this, next, here, both) =
@@ -1577,7 +1597,7 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn item_kind(&self, item: ListItem) -> Result<Kind, String> {
         Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or_else(|| "a list item this backend doesn't take yet".to_owned())
+            .ok_or_else(|| "a list item the compiler can't build yet".to_owned())
     }
 
     /// A new list of `count` zeroed items.
@@ -1981,10 +2001,7 @@ impl Emit<'_, '_, '_> {
             return self.dict_read(dest, &list, (key, value), index, span);
         }
         if kind == Kind::Str {
-            if self.headers() {
-                return self.header_index(dest, &list, index, span);
-            }
-            return self.on_blocks([&list], |emit, [block]| emit.string_index(dest, &block, index, span));
+            return self.header_index(dest, &list, index, span);
         }
         if kind == Kind::Bytes {
             return self.bytes_index(dest, &list, index, span);
@@ -2539,7 +2556,9 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&held, &at);
             }
             self.store_field(&held, &value, &at, ITEM_ACCESS);
-            if !put_back {
+            // A value made for this, as an optional text made an optional held in place, already
+            // has its owner here: owning it again left it one too many (#2833).
+            if !put_back && !fresh {
                 self.retain_inline(&held, &at);
             }
         }
@@ -2575,18 +2594,8 @@ impl Emit<'_, '_, '_> {
                 ));
                 return self.assign(dest, &part);
             }
-            Kind::Str if self.headers() => {
-                let part = self.header_slice(&object, (&start, &end), span);
-                return self.assign(dest, &part);
-            }
             Kind::Str => {
-                self.declare("declare ptr @fennec_str_slice(ptr, i64, i64, i64, i64) nounwind");
-                let (from, to) = self.place_in_source(span);
-                self.on_blocks([&object], |emit, [block]| {
-                    emit.line(&format!("{part} = call ptr @fennec_str_slice(ptr {block}, i64 {start}, i64 {end}, i64 {from}, i64 {to})"));
-                });
-                self.leave_if_failed();
-                let part = self.text_value(&part);
+                let part = self.header_slice(&object, (&start, &end), span);
                 return self.assign(dest, &part);
             }
             Kind::List(_) => {
@@ -2595,7 +2604,7 @@ impl Emit<'_, '_, '_> {
                     "{part} = call ptr @fennec_list_slice(ptr {object}, i64 {start}, i64 {end})"
                 ));
             }
-            other => return Err(format!("it slices a {other:?}, which this backend doesn't take yet")),
+            other => return Err(format!("it slices a {other}, which the compiler can't build yet")),
         }
         self.assign(dest, &part)
     }
@@ -2929,7 +2938,7 @@ impl Emit<'_, '_, '_> {
 pub(crate) fn list_item(list: &Kind) -> Result<ListItem, String> {
     match list {
         Kind::List(item) => Ok(*item),
-        other => Err(format!("it indexes a {other:?}, which this backend doesn't take yet")),
+        other => Err(format!("it indexes a {other}, which the compiler can't build yet")),
     }
 }
 
@@ -2962,91 +2971,32 @@ impl Emit<'_, '_, '_> {
         self.fill(&held, value, &opened, ITEM_ACCESS)
     }
 
-    /// `Buffer[T]`'s methods: a buffer is a list's block, with its room for all to see.
-    pub(crate) fn buffer_builtin(
+    /// A list's room: `capacity()` reads it from the list's header, and `reserve(n)` makes room for
+    /// `n` more, the runtime taking the owner over and giving back the list to keep.
+    pub(crate) fn list_room(
         &mut self,
         dest: Option<LocalId>,
         name: &str,
         args: &[Operand],
-        span: Span,
     ) -> Result<(), String> {
-        let (from, to) = self.place_in_source(span);
         match (name, args) {
-            ("Buffer.new" | "Buffer.new.capacity", _) => {
-                let dest = dest.ok_or("no result")?;
-                let item = list_item(&self.kind_of(dest)?.clone())?;
-                let room = match args.first() {
-                    Some(asked) => {
-                        let (asked, _) = self.operand(asked)?;
-                        let (more, room) = (self.temp(), self.temp());
-                        self.line(&format!("{more} = icmp sgt i64 {asked}, 4"));
-                        self.line(&format!("{room} = select i1 {more}, i64 {asked}, i64 4"));
-                        room
-                    }
-                    None => "4".to_owned(),
-                };
-                let list = self.new_list_with(item, &room, "fennec_list_with_room");
-                self.assign(dest, &list)
-            }
-            ("Buffer.push", _) => self.append(args),
-            ("Buffer.pop", [Operand::Local(buffer)]) => {
-                // Empty, it fails with a buffer's own message, rather than as a list's pop does.
-                let slot = self.slot(*buffer);
-                let list = self.temp();
-                self.line(&format!("{list} = load ptr, ptr {slot}"));
-                let length = self.list_length(&list);
-                let (empty, bad, ok) = (self.temp(), self.label("empty"), self.label("popped"));
-                self.line(&format!("{empty} = icmp eq i64 {length}, 0"));
-                self.line(&format!("br i1 {empty}, label %{bad}, label %{ok}, !prof !0"));
-                self.start_block(&bad);
-                self.declare("declare void @fennec_buffer_pop_empty(i64, i64) nounwind");
-                self.line(&format!("call void @fennec_buffer_pop_empty(i64 {from}, i64 {to})"));
-                let failed = self.failed_exit();
-                self.line(&failed);
-                self.start_block(&ok);
-                self.pop(dest, args, span)
-            }
-            ("Buffer.len", [buffer]) => {
-                let (list, _) = self.operand(buffer)?;
-                let length = self.list_length(&list);
-                self.assign(dest.ok_or("no result")?, &length)
-            }
-            ("Buffer.capacity", [buffer]) => {
-                let (list, _) = self.operand(buffer)?;
+            ("list.capacity", [list]) => {
+                let (list, _) = self.operand(list)?;
                 let (at, room) = (self.temp(), self.temp());
                 self.line(&format!("{at} = getelementptr inbounds i8, ptr {list}, i64 {LIST_ROOM}"));
                 self.line(&format!("{room} = load i64, ptr {at}{HEADER_ACCESS}"));
                 self.assign(dest.ok_or("no result")?, &room)
             }
-            ("Buffer.is_unique", [buffer]) => {
-                let (list, _) = self.operand(buffer)?;
-                let alone = self.alone(&list);
-                self.assign(dest.ok_or("no result")?, &alone)
-            }
-            // The runtime takes the owner over and gives back the list to keep.
-            ("Buffer.reserve" | "Buffer.truncate", [Operand::Local(buffer), count]) => {
-                let call =
-                    if name == "Buffer.reserve" { "fennec_list_reserve" } else { "fennec_list_truncate" };
+            ("list.reserve", [Operand::Local(list), count]) => {
                 let (count, _) = self.operand(count)?;
-                self.declare(&format!("declare ptr @{call}(ptr, i64) nounwind"));
-                let (slot, list, changed) = (self.slot(*buffer), self.temp(), self.temp());
-                self.line(&format!("{list} = load ptr, ptr {slot}"));
-                self.line(&format!("{changed} = call ptr @{call}(ptr {list}, i64 {count})"));
+                self.declare("declare ptr @fennec_list_reserve(ptr, i64) nounwind");
+                let (slot, held, changed) = (self.slot(*list), self.temp(), self.temp());
+                self.line(&format!("{held} = load ptr, ptr {slot}"));
+                self.line(&format!("{changed} = call ptr @fennec_list_reserve(ptr {held}, i64 {count})"));
                 self.line(&format!("store ptr {changed}, ptr {slot}"));
                 Ok(())
             }
-            ("Buffer.extend", [Operand::Local(buffer), other]) => {
-                let (other, _) = self.operand(other)?;
-                self.declare("declare ptr @fennec_list_extend(ptr, ptr) nounwind");
-                let (slot, list, grown) = (self.slot(*buffer), self.temp(), self.temp());
-                self.line(&format!("{list} = load ptr, ptr {slot}"));
-                self.line(&format!("{grown} = call ptr @fennec_list_extend(ptr {list}, ptr {other})"));
-                self.line(&format!("store ptr {grown}, ptr {slot}"));
-                Ok(())
-            }
-            ("Buffer.insert", _) => self.insert(args, "fennec_buffer_insert", span),
-            ("Buffer.remove", [_, _]) => self.pop(dest, args, span),
-            _ => Err(format!("it calls `{name}`, which this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}`, which the compiler can't build yet")),
         }
     }
 }

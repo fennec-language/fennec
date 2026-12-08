@@ -71,7 +71,11 @@ def main(stdout: Stdout):
     other.name = "y"
     stdout.print("struct", bag, other)
 
-    mut outer = Outer(inner=Bag(items=[1], name="in"), bags=[Bag(items=[2], name="b")], counts={"k": [1]})
+    mut outer = Outer(
+        inner=Bag(items=[1], name="in"),
+        bags=[Bag(items=[2], name="b")],
+        counts={"k": [1]},
+    )
     mut twin = outer
     twin.inner.items.append(8)
     twin.bags[0].name = "z"

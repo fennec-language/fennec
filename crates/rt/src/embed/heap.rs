@@ -30,7 +30,7 @@ pub(super) mod shown;
 mod tests;
 #[cfg(test)]
 pub(super) use freeing::free_waiting;
-pub use freeing::{close_waiting, free, free_plain, free_text, set_abandon};
+pub use freeing::{close_waiting, free, free_plain, set_abandon};
 pub(super) use freeing::{release, run_abandons, share_abandons, strays};
 pub(super) use named::packable;
 pub use shown::{own_text, own_text_written};
@@ -674,9 +674,11 @@ thread_local! {
 const TASK_STACK_KEPT: usize = 64 << 10;
 
 /// How big a stack a parked task reads a value into a tree on, when it hashes one by what it holds:
-/// as big as a worker's, since a task's own is small.
+/// as big as a worker's, since a task's own is small. Under `AddressSanitizer`, which only the
+/// sanitizer jobs build with `sanitize`, four times that: each frame carries the sanitizer's
+/// redzones, and 20,000 levels that fit in 64 MB didn't.
 #[cfg(any(test, feature = "threads"))]
-const DEEP_READ_STACK: usize = 64 << 20;
+const DEEP_READ_STACK: usize = if cfg!(feature = "sanitize") { 256 << 20 } else { 64 << 20 };
 
 /// Runs `work`, which reads a value into a tree and is done with it, with as much stack as a
 /// worker has: in a launched task, whose own stack is smaller, on its thread's deep stack, and
@@ -698,8 +700,7 @@ pub(in crate::embed) fn reads_may_reach(lowest: usize) {
 /// Whether there's stack left here to read one more block into a tree, which calls itself for
 /// each block the value holds.
 fn room_to_read() -> bool {
-    let here = 0_u8;
-    let at = std::ptr::from_ref(&here).addr();
+    let at = super::stack_here();
     #[cfg(any(test, feature = "threads"))]
     if let Some(low) = fennec_parked::stack_low() {
         return at > low + TASK_STACK_KEPT;
@@ -1898,23 +1899,6 @@ fn cell_value(state: &State, block: &[u64]) -> Option<Value> {
     state.heap.cells.get(number).cloned()
 }
 
-/// A new cell owned once holding a temporary's value.
-pub extern "C" fn cell_new(value: i64) -> i64 {
-    with(|state| {
-        let value = state.raw(value);
-        new_cell(state, value)
-    })
-}
-
-/// A temporary with the value a cell holds. The cell keeps its owners.
-pub extern "C" fn cell_read(address: i64) -> i64 {
-    with(|state| {
-        let block = u64::try_from(address).ok().and_then(|at| state.heap.block(at));
-        let value = block.and_then(|block| cell_value(state, block)).unwrap_or(Value::None);
-        state.push(value)
-    })
-}
-
 /// The addresses a value holds among its words, from `at`, added to `found`.
 fn boxed_addresses(element: &Element, words: &[u64], at: &mut usize, found: &mut Vec<u64>) {
     match element {
@@ -2341,15 +2325,15 @@ fn read<'w>(state: &State, element: &Element, words: &mut dyn Iterator<Item = &'
             0 => Value::None,
             address => read(state, inner, &mut std::iter::once(&address)),
         },
-        // A tuple a backend lays out as a struct, named after its type, like `(int, str)`.
-        Element::Struct { name, fields } if name.starts_with('(') => {
+        // A tuple a backend lays out as a struct.
+        Element::Struct { fields, tuple: true, .. } => {
             Value::tuple(fields.iter().map(|(_, element)| read(state, element, words)).collect())
         }
         // An array kept in place, which a `Value` holds as a list.
-        Element::Struct { name, fields } if named::is_array(name) => {
+        Element::Struct { name, fields, .. } if named::is_array(name) => {
             Value::list(fields.iter().map(|(_, element)| read(state, element, words)).collect())
         }
-        Element::Struct { name, fields } => {
+        Element::Struct { name, fields, .. } => {
             let value = instance(name, None, read_fields(state, fields, words));
             // An error's block is laid out like a struct's, so its type says which it is.
             // Nothing looks at this on a value read back.
@@ -2493,7 +2477,7 @@ pub(super) fn write(state: &mut State, element: &Element, value: &Value, words: 
             let item = Rc::clone(state.tables.element(*number)?);
             words.push(u64::try_from(super::lists::write_list(state, &item, value)?).ok()?);
         }
-        (Element::Struct { name, fields }, value) if named::is_array(name) => {
+        (Element::Struct { name, fields, .. }, value) if named::is_array(name) => {
             let Value::List(items) = value.clone().unpacked() else { return None };
             if items.len() != fields.len() {
                 return None;
@@ -2502,14 +2486,12 @@ pub(super) fn write(state: &mut State, element: &Element, value: &Value, words: 
                 write(state, element, item, words)?;
             }
         }
-        (Element::Struct { name, fields }, Value::Tuple(items))
-            if name.starts_with('(') && items.len() == fields.len() =>
-        {
+        (Element::Struct { fields, tuple: true, .. }, Value::Tuple(items)) if items.len() == fields.len() => {
             for ((_, element), item) in fields.iter().zip(items.iter()) {
                 write(state, element, item, words)?;
             }
         }
-        (Element::Struct { name, fields }, Value::Instance(instance))
+        (Element::Struct { name, fields, .. }, Value::Instance(instance))
             if *instance.type_name == *type_name(name) && instance.case.is_none() =>
         {
             // An error is written like a struct: native code holds it as a block of its layout.
@@ -2670,7 +2652,7 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
     let Some(shape) = shape_of(state, left) else { return false };
     let (left, right) =
         (left.get(HEADER_WORDS..).unwrap_or_default(), right.get(HEADER_WORDS..).unwrap_or_default());
-    if let Element::Struct { name, fields } = shape.as_ref()
+    if let Element::Struct { name, fields, .. } = shape.as_ref()
         && named::is_id_map(name)
     {
         return same_tables(state, fields, (left, right), later);

@@ -22,7 +22,7 @@ MAIL = "mailto:fox@den.example"
 NEXT = "https://den.example/next"
 PATH = "/next"
 
-test "between tags and in a quoted attribute, a value stays text"():
+test "between tags and in a quoted attribute, a value stays text":
     assert (
         made(() => html.render(t"<p>{SHOUTED}</p>")?)
         == "<p>&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</p>"
@@ -39,7 +39,7 @@ test "between tags and in a quoted attribute, a value stays text"():
         == ("<a href=\"&amp;#106;avascript:alert(1)\">x</a>")
     )
 
-test "a link is http, https, mailto or relative, however its scheme is written"():
+test "a link is http, https, mailto or relative, however its scheme is written":
     said = "refused: `{link}` can't go there: a link has to be `http`, `https`, `mailto` or relative"
     for link in [
         BAD,
@@ -66,7 +66,7 @@ test "a link is http, https, mailto or relative, however its scheme is written"(
     rest = "script:alert(1)"
     assert made(() => html.render(t"<a href=\"{first}{rest}\">x</a>")?).startswith("refused")
 
-test "an SVG animation that sets a link is held to what a link is"():
+test "an SVG animation that sets a link is held to what a link is":
     for page in [
         made(() => html.render(t"<svg><a><set attributeName=\"href\" to=\"{BAD}\"/></a></svg>")?),
         made(
@@ -91,7 +91,7 @@ test "an SVG animation that sets a link is held to what a link is"():
         == ("<svg><set attributeName=\"fill\" to=\"red\"/></svg>")
     )
 
-test "a script a browser keeps going past its </script> is still a script"():
+test "a script a browser keeps going past its </script> is still a script":
     # `<!--` then `<script` inside a script is its double-escaped state, which `</script>` only
     # leaves, without ending the script: what follows is still code to the browser.
     assert made(() => html.render(t"<script>/*<!--<script>*/</script><p>{BAD}</p>")?).startswith(
@@ -109,7 +109,7 @@ test "a script a browser keeps going past its </script> is still a script"():
     )
     assert made(() => html.render(t"<script>x</scripty><p>{BAD}</p>")?).startswith("refused")
 
-test "a comment ends where a browser ends it"():
+test "a comment ends where a browser ends it":
     for page in ["<!-->", "<!--->", "<!-- a -->", "<!-- a --!>"]:
         assert made(() => html.render(t"{page}<p>{BAD}</p>")?).endswith(
             "<p>javascript:alert(1)</p>",
@@ -117,7 +117,7 @@ test "a comment ends where a browser ends it"():
     assert made(() => html.render(t"<!-- {BAD} -->")?).startswith("refused")
     assert made(() => html.render(t"<!-- -> {BAD}")?).startswith("refused")
 
-test "where escaping isn't enough, the value is refused, naming why"():
+test "where escaping isn't enough, the value is refused, naming why":
     for page, why in [
         (
             made(() => html.render(t"<a onclick=\"{BAD}\">x</a>")?),
@@ -154,7 +154,7 @@ test "where escaping isn't enough, the value is refused, naming why"():
         == "refused: the template ends inside an attribute"
     )
 
-test "a meta refresh's url is held to http, https or relative, wherever http-equiv is"():
+test "a meta refresh's url is held to http, https or relative, wherever http-equiv is":
     said = "a refresh's `url=` has to be `http`, `https` or relative"
     for page in [
         made(() => html.render(t"<meta http-equiv=\"refresh\" content=\"0; url={BAD}\">")?),

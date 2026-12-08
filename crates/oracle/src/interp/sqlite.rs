@@ -16,6 +16,7 @@
 //! random and time functions; a database through an `Fs` narrowed with `only` or `read_only`;
 //! and a query that waits on another writer while something else runs beside it, which may
 //! finish in time, or not.
+//! Rests on: harness.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::{Value as Cell, ValueRef};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
-use super::{Flow, Interp, Run, unsupported};
+use super::{Flow, Interp, Run, lost, unsupported};
 use crate::value::{Instance, Text, Value};
 
 /// How long the runtime lets a query wait for another writer before it fails with `Busy`.
@@ -409,7 +410,7 @@ impl Interp {
         self.outside_in_order(super::parallel::Outside::Disk)?;
         let done = {
             let Ok(mut databases) = self.shared.databases.lock() else {
-                return unsupported("the databases were lost");
+                return lost("the databases were lost");
             };
             databases.denied.store(false, Ordering::SeqCst);
             let done = work(&mut databases);

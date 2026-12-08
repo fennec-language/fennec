@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_14.fen:31:12
+   |
+31 |     assert named(False) is not None
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is None and the right side is None

@@ -173,8 +173,10 @@ def main(stdout: Stdout):
 
 #[test]
 fn a_body_that_leaves_early_or_can_fail_stays_an_ordinary_loop() {
-    for body in ["if x > 1.0:\n            break\n        stdout.print(x)", "stdout.print(x)\n        return"]
-    {
+    for body in [
+        "if x > 1.0:\n            break\n        stdout.print(x)",
+        "if x > 1.0:\n            continue\n        stdout.print(x)",
+    ] {
         let source = format!(
             "def scale(stdout: Stdout, xs: list[float]):\n    for x in parallel(xs):\n        {body}\n\n\
              def main(stdout: Stdout):\n    scale(stdout, [1.0])\n"

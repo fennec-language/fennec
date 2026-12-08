@@ -1,7 +1,7 @@
 # A dict's key that holds blocks is hashed by what it holds, which the runtime reads into a tree,
 # a call for each level. DEPTH levels deep, on the main thread or in a launched task: 20,000 is
 # hashed, and a million stops the program, saying why, where it used to end with a signal.
-from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
 DEPTH = 20_000
 IN_TASK = False
@@ -26,7 +26,7 @@ def in_task(out: Channel[int]):
         return
     return
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     if IN_TASK:
         with channel[int](size=1) as out:
             with launch(() => in_task(out))?:

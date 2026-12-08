@@ -6,8 +6,7 @@ def scan(counts: dict[int, int], starts: list[int], order: list[int]) -> int:
         value = order[at]
         for key, count in counts.items():
             total += 1
-            if total > value:
-                return key * 1000 + count
+            if total > value: return key * 1000 + count
     return -total
 
 def main(stdout: Stdout):

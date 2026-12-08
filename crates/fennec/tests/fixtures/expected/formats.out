@@ -1,0 +1,3 @@
+at (3, 4) Spot(x=1, y=2.5, on=True, team=Team.Blue) True False Team.Red
+6 8 [5, 7]
+Spot(x=9, y=0.5, on=False, team=Team.Red) 1

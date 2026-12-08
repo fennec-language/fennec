@@ -138,8 +138,46 @@ pub(crate) fn with_embedded(files: &[KitFile], program: &Program) -> Vec<KitFile
 
 /// Whether a kit's files have the text they had when `state` was noted.
 pub(crate) fn same_files(state: &KitState, files: &[KitFile]) -> bool {
-    state.files.len() == files.len()
-        && files.iter().all(|file| state.files.get(&file.module).is_some_and(|known| known.text == file.text))
+    changed_modules(state, files).is_some_and(|changed| changed.is_empty())
+}
+
+/// The modules whose text has changed since `state` was noted, or None when the files aren't the
+/// ones it noted: one more, one fewer, or another.
+pub(crate) fn changed_modules(state: &KitState, files: &[KitFile]) -> Option<Vec<String>> {
+    if state.files.len() != files.len() {
+        return None;
+    }
+    let mut changed = Vec::new();
+    for file in files {
+        if state.files.get(&file.module)?.text != file.text {
+            changed.push(file.module.clone());
+        }
+    }
+    Some(changed)
+}
+
+/// A program's files as they are now, looked at by what `state` noted of them, so a settled file
+/// isn't read: a kit's files, or for a single file's program the files it read last time, which
+/// it reads again unless one changed. None for a single file's program with nothing noted.
+pub(crate) fn files_now(path: &str, state: Option<&KitState>) -> Option<Vec<KitFile>> {
+    if Path::new(path).is_dir() { kit_files(path, state) } else { noted_files(state?) }
+}
+
+/// A program's files as they are now, when none has changed since `state` was noted: what every
+/// "nothing changed" store asks before it gives back what it kept for them.
+pub(crate) fn unchanged(path: &str, state: &KitState) -> Option<Vec<KitFile>> {
+    let files = files_now(path, Some(state))?;
+    same_files(state, &files).then_some(files)
+}
+
+/// Hashes each file's module and text, in the modules' order, as a key over a program's files.
+pub(crate) fn hash_files(hasher: &mut fennec_blake3::Hasher, files: &[KitFile]) {
+    let mut each: Vec<(&str, String)> =
+        files.iter().map(|file| (file.module.as_str(), file.text.to_hex())).collect();
+    each.sort();
+    for (module, text) in each {
+        hasher.update(format!("{module}\0{text}\n").as_bytes());
+    }
 }
 
 /// A kit's modules, to tell which one a file holds from how it's shown.
@@ -209,15 +247,7 @@ pub(crate) fn plan(
     passed: &HashMap<String, TestRecord>,
 ) -> Option<Plan> {
     let facts = stored_facts(cache, name, state)?;
-    if state.files.len() != files.len() {
-        return None;
-    }
-    let mut changed: Vec<String> = Vec::new();
-    for file in files {
-        if state.files.get(&file.module)?.text != file.text {
-            changed.push(file.module.clone());
-        }
-    }
+    let changed = changed_modules(state, files)?;
     if changed.iter().any(|module| module == "kit.toml" || module.starts_with(fennec_kit::EMBEDDED)) {
         return None;
     }
@@ -592,15 +622,7 @@ pub(crate) fn checked_quickly(
 ) -> Option<Result<KitFacts, (Program, Vec<fennec_syntax::Diagnostic>)>> {
     let state = cache.kit_state(&checked_name(path), BUILD)?;
     let facts = stored_facts(cache, &checked_name(path), &state)?;
-    if state.files.len() != files.len() {
-        return None;
-    }
-    let mut changed: Vec<String> = Vec::new();
-    for file in files {
-        if state.files.get(&file.module)?.text != file.text {
-            changed.push(file.module.clone());
-        }
-    }
+    let changed = changed_modules(&state, files)?;
     if changed.is_empty() {
         return Some(Ok(facts));
     }

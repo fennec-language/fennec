@@ -9,7 +9,7 @@ use crate::value::{Instance, Value};
 /// A list of `Unit { name: str, hp: int }`, laid out in place, two words an item.
 fn units() -> Rc<Element> {
     let fields = vec![(Rc::from("name"), Element::Str), (Rc::from("hp"), Element::Int)];
-    Rc::new(Element::Struct { name: Rc::from("Unit"), fields })
+    Rc::new(Element::Struct { name: Rc::from("Unit"), fields, tuple: false })
 }
 
 fn unit(name: &str, hp: i64) -> Value {
@@ -67,36 +67,12 @@ fn a_list_of_structs_holding_strings_owns_them() {
     assert_eq!(heap::equal(tail, again), 1);
     let other = numbered(&["medic two", "soldier four"], 2);
     assert_eq!(heap::equal(tail, other), 0);
-    // Taking an item out lets go of its name, and clearing lets go of the rest.
-    super::remove_at(tail, tail + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
-    assert_eq!(read(tail), Value::list(vec![unit("soldier three", 3)]));
+    // Clearing lets go of the names.
     super::clear(tail);
     assert_eq!(read(tail), Value::list(Vec::new()));
     for done in [tail, again, other] {
         heap::free(done);
     }
-    assert_eq!(live(), before);
-    finish();
-}
-
-/// What the `runtime` fuzz target found, cut down: an item's address before the list's own, as a
-/// made-up one is, took the header for an item, moved its words down and took 1 from a length of
-/// 0. A place partway into an item, or past the last, is no item either: each changes nothing.
-#[test]
-fn an_item_taken_out_of_a_list_at_a_place_no_item_starts_changes_nothing() {
-    begin();
-    let before = live();
-    let all = list(&["archer one", "medic two"]);
-    let word = 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap();
-    for item in [all - 8, all, all + 8, all + word + 8, all + word + 32, all + word + 40] {
-        super::remove_at(all, item);
-        let both = Value::list(vec![unit("archer one", 1), unit("medic two", 2)]);
-        assert_eq!(read(all), both, "at {}", item - all);
-    }
-    // The second item starts two words past the first, and taking it out still works.
-    super::remove_at(all, all + word + 16);
-    assert_eq!(read(all), Value::list(vec![unit("archer one", 1)]));
-    heap::free(all);
     assert_eq!(live(), before);
     finish();
 }
@@ -123,7 +99,11 @@ fn items_holding_a_string_in_an_enum_case_own_it_only_in_that_case() {
     let cases =
         vec![(Rc::from("None"), Vec::new()), (Rc::from("Some"), vec![(Rc::from("value"), Element::Str)])];
     let option = Element::Enum { name: Rc::from("Option[str]"), cases, words: 2 };
-    let tag = Rc::new(Element::Struct { name: Rc::from("Tag"), fields: vec![(Rc::from("label"), option)] });
+    let tag = Rc::new(Element::Struct {
+        name: Rc::from("Tag"),
+        fields: vec![(Rc::from("label"), option)],
+        tuple: false,
+    });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![tag], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let tagged = |label: Value| {
@@ -154,7 +134,7 @@ fn items_holding_a_string_in_an_enum_case_own_it_only_in_that_case() {
 #[test]
 fn a_struct_item_handed_over_as_a_block_is_found_by_its_fields() {
     let fields = vec![(Rc::from("name"), Element::Str), (Rc::from("hp"), Element::Int)];
-    let shape = Rc::new(Element::Struct { name: Rc::from("Unit"), fields });
+    let shape = Rc::new(Element::Struct { name: Rc::from("Unit"), fields, tuple: false });
     let tables = Tables {
         shapes: vec![Rc::clone(&shape), Rc::new(Element::Str)],
         str_shape: 1,
@@ -203,7 +183,7 @@ fn a_buffer_reserves_room_and_truncates_letting_go_of_what_it_drops() {
 }
 
 #[test]
-fn extending_a_buffer_holds_what_the_other_one_holds_too() {
+fn extending_a_list_holds_what_the_other_one_holds_too() {
     begin();
     let before = live();
     let first = list(&["archer"]);
@@ -212,12 +192,12 @@ fn extending_a_buffer_holds_what_the_other_one_holds_too() {
     heap::free(second);
     assert_eq!(read(both), Value::list(vec![unit("archer", 1), unit("medic", 2), unit("soldier", 3)]));
     assert_eq!(with(|state| state.heap.block(u64::try_from(both).ok()?)?.get(3).copied()), Some(4));
-    let inserted = super::insert_buffer(both, 9, 0, 0);
+    let inserted = super::insert(both, 9, 0, 0);
     assert_eq!(inserted, 0);
     heap::free(both);
     assert_eq!(live(), before);
     let (_, failure, _) = finish();
-    assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a Buffer of length 3"));
+    assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a list of length 3"));
 }
 
 /// `insert` counts a negative place from the end, as `[]` does: `-1` goes before the last item,
@@ -232,7 +212,7 @@ fn insert_counts_a_negative_place_from_the_end() {
 
 #[test]
 fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let list = u64::try_from(super::new(0, 2)).unwrap();
@@ -250,7 +230,7 @@ fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
 /// (#2854).
 #[test]
 fn a_list_of_items_with_no_fields_holds_one_and_equals_only_one_as_long() {
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let two = super::new(0, 2);
@@ -281,7 +261,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     extern "C" fn alike(_: i64, _: i64) -> i64 {
         0
     }
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let before = live();
@@ -308,8 +288,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     assert_eq!(count(cut), Some(6));
     let sorted = super::sorted_with(cut, alike);
     assert_eq!(count(sorted), Some(6));
-    // As a crash puts a list back: shortened to before two appends, an insert taken out again,
-    // and an item taken out where native code says it starts, the header's end.
+    // As a crash puts a list back: shortened to before two appends, and an insert taken out again.
     with(|state| {
         super::shorten_to(state, address(cut), 4);
         Some(())
@@ -320,8 +299,6 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
         Some(())
     });
     assert_eq!(count(cut), Some(3));
-    super::remove_at(cut, cut + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
-    assert_eq!(count(cut), Some(2));
     for list in [made, five, last_two, none, cut, sorted] {
         heap::free(list);
     }
@@ -431,7 +408,7 @@ fn a_list_this_thread_cant_find_stops_rather_than_drops_what_was_added() {
 fn a_list_of_a_kind_the_runtime_numbered_reads_the_same_on_another_thread() {
     let kind = |name: &str| {
         let fields = vec![(Rc::from("only"), Element::Int)];
-        Rc::new(Element::Struct { name: Rc::from(name), fields })
+        Rc::new(Element::Struct { name: Rc::from(name), fields, tuple: false })
     };
     let item = |value: i64| {
         Value::Instance(Rc::new(Instance {
@@ -483,7 +460,13 @@ fn a_list_of_a_kind_the_runtime_numbered_reads_the_same_on_another_thread() {
 /// A thread's runtime whose program described `described` kinds, as each thread of one run has.
 fn begin_described(described: usize) {
     let elements = (0..described)
-        .map(|at| Rc::new(Element::Struct { name: Rc::from(format!("Described{at}")), fields: vec![] }))
+        .map(|at| {
+            Rc::new(Element::Struct {
+                name: Rc::from(format!("Described{at}")),
+                fields: vec![],
+                tuple: false,
+            })
+        })
         .collect();
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements, ..Tables::default() };
     start(tables, crate::Inputs::default());
@@ -492,7 +475,7 @@ fn begin_described(described: usize) {
 /// A kind no program describes, one for each `at`.
 fn undescribed(tag: &str, at: usize) -> Rc<Element> {
     let fields = vec![(Rc::from("count"), Element::Int), (Rc::from("name"), Element::Str)];
-    Rc::new(Element::Struct { name: Rc::from(format!("{tag}{at}")), fields })
+    Rc::new(Element::Struct { name: Rc::from(format!("{tag}{at}")), fields, tuple: false })
 }
 
 /// Sixteen threads of one run number the same kinds at once, each in its own order and each only

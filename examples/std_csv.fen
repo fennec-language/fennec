@@ -59,7 +59,7 @@ test "records use the first row's names":
 
 def problem[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "no problem"
 
 test "text that isn't CSV says where":
@@ -101,5 +101,5 @@ def main(stdout: Stdout):
 
 def problem_of[T](run: () -> T fails InvalidValue) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return ""

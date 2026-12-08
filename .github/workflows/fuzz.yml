@@ -53,12 +53,13 @@ jobs:
             only: llvm json toml utf8 edits
           # The standard library's readers of outside input, built natively, each held to its
           # format's own rules: JSON, TOML, std.pack, CSV, URLs, the HTTP server and client,
-          # Postgres's messages, the Router's paths and the values a page renders.
+          # Postgres's messages, the Router's paths, the values a page renders, numbers, times and
+          # base64.
           - name: Readers
             toolchain: ""
             flags: ""
             target: ""
-            only: json-rules toml-rules pack csv url http-server http-sessions http-splits http-audited http-client http-client-scripts http-client-splits postgres router html
+            only: json-rules toml-rules pack csv url http-server http-sessions http-splits http-audited http-client http-client-scripts http-client-splits postgres router html numbers time base64
           # Random, well-typed programs, each built as a dev build and with --release, which have to
           # print the same as each other and as a reference evaluator.
           - name: Programs
@@ -71,12 +72,13 @@ jobs:
           # and replayed on 1, 4 and 16, which have to print what the recording printed. And a
           # program putting a new file in place of an old one, killed partway, or failed partway by
           # the runtime's fault hook, which has to leave the old file or the new one, never a torn
-          # one.
+          # one. And a recording changed where the input says, which has to replay or be said to be
+          # damaged, never crash or get stuck.
           - name: Replay
             toolchain: ""
             flags: ""
             target: ""
-            only: replay killed-writes fault-writes
+            only: replay killed-writes fault-writes replay-reader
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

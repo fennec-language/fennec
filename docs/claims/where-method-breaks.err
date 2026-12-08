@@ -1,0 +1,2 @@
+this breaks the `where` rule on `Stats.level`
+where-method-breaks.fen:7:

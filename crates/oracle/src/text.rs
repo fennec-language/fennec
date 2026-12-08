@@ -1,5 +1,6 @@
 //! How numbers and strings are written as text, as the compiled program writes them: floats as
 //! Python writes them, strings in quotes inside a collection, and f-string format specs.
+//! Rests on: unpromised text-written-as-python.
 
 /// A float as Fennec prints it: the fewest digits that read back as the same float, always with a
 /// point or an exponent, and with an exponent below 1e-4 and from 1e16 up, written as Python does,
@@ -111,7 +112,15 @@ fn thousands(number: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Number, float, with_spec};
+    use super::{Number, float, float32, with_spec};
+
+    /// The range `f32(x)` says it holds when it stops is the least and largest `f32`, as they print.
+    #[test]
+    fn an_f32_that_doesnt_fit_says_the_range_an_f32_prints_as() {
+        let said =
+            format!("it doesn't fit in f32, which holds {} to {}: ", float32(f32::MIN), float32(f32::MAX));
+        assert_eq!(fennec_check::F32_DOESNT_FIT, said);
+    }
 
     /// What `stdout.print` writes for each of these floats, built natively.
     #[test]

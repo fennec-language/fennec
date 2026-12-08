@@ -3,6 +3,10 @@
 //! methods and fields of what it exports. So the pages say what the doc comments say, and
 //! `std_docs.rs` already holds each comment's examples to what they state.
 //!
+//! The builtins, the functions every program has with no import, as `len` and `parallel`, have
+//! no Fennec source. Their page is written from the checker's table of them, which an editor's
+//! hover, signature help and completion read too.
+//!
 //! A name a module gives that the compiler gives, as `json.loads`, has no Fennec declaration to
 //! read, so its page lists it by name and points at the language page.
 
@@ -62,7 +66,7 @@ fn doc_text(line: &str) -> String {
 fn declaration(line: &str) -> Option<(&str, &str)> {
     let mut words = line.split_whitespace();
     let first = words.next()?;
-    let keywords = ["def", "struct", "enum", "error", "interface", "type", "extend"];
+    let keywords = ["def", "struct", "enum", "error", "shared", "interface", "type", "extend"];
     let (keyword, rest) = if keywords.contains(&first) { (first, words.next()?) } else { ("", first) };
     let name_end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     let name = rest.get(..name_end)?;
@@ -111,7 +115,12 @@ fn members(lines: &[&str], at: usize) -> Vec<Shown> {
             continue;
         }
         if let Some(method) = inner.strip_prefix("def ") {
-            let name = method.split(['(', '[']).next().unwrap_or(method).trim();
+            // An index method is named by its brackets, `[]` or `[]=`, up to its parameters.
+            let name = if method.starts_with('[') {
+                method.split('(').next().unwrap_or(method).trim()
+            } else {
+                method.split(['(', '[']).next().unwrap_or(method).trim()
+            };
             if name.starts_with('_') {
                 continue;
             }
@@ -163,6 +172,29 @@ fn shown(source: &str, extends: bool) -> Vec<Shown> {
         });
     }
     found
+}
+
+/// What a module's `extend` blocks add to `shown`, what it exports. A type it exports gets their
+/// methods among its own. A type it extends without exporting, as `std.time` gives `Clock` its
+/// methods, is shown by itself, with the comment above its first block and the methods of all.
+fn add_extended(source: &str, shown: &mut Vec<Shown>) {
+    let lines: Vec<&str> = source.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(("extend", name)) = declaration(line).filter(|_| line.starts_with("extend ")) else {
+            continue;
+        };
+        let methods = members(&lines, index);
+        if let Some(item) = shown.iter_mut().find(|item| item.name == name) {
+            item.members.extend(methods);
+        } else {
+            shown.push(Shown {
+                name: name.to_owned(),
+                declared: format!("extend {name}"),
+                doc: doc_above(&lines, index),
+                members: methods,
+            });
+        }
+    }
 }
 
 /// Whether `name` is one of a module's own names: one starting with `_`, or one its Fennec
@@ -227,7 +259,8 @@ fn module_page(root: &Path, name: &str) -> Result<Page, String> {
     } else {
         Vec::new()
     };
-    let shown = shown(&source, false);
+    let mut shown = shown(&source, false);
+    add_extended(&source, &mut shown);
     let given = names
         .into_iter()
         .filter(|given| !kept_inside(&source, given) && !shown.iter().any(|item| item.name == *given))
@@ -273,11 +306,20 @@ fn write_shown(page: &mut String, item: &Shown, level: &str) {
 }
 
 fn header(title: &str, description: &str) -> String {
+    header_from(
+        title,
+        description,
+        "the standard library's own source, its `##` comments and what each module exports. Change the source",
+    )
+}
+
+/// A page's front matter, and a note saying what it's written from, `from`, which ends with
+/// what to change instead of the page.
+fn header_from(title: &str, description: &str, from: &str) -> String {
     let description = description.replace('`', "").replace('"', "'");
     format!(
         "---\nlayout: ../../layouts/Doc.astro\ntitle: {title}\ndescription: \"{description}\"\n---\n\n\
-         > Written by `fennec dev reference` from the standard library's own source, its `##` comments and \
-         what each module exports. Change the source, not this page.\n"
+         > Written by `fennec dev reference` from {from}, not this page.\n"
     )
 }
 
@@ -336,12 +378,39 @@ fn built_in_markdown(root: &Path) -> Result<String, String> {
     Ok(page)
 }
 
+/// The builtins' page: each builtin a program writes, with each way it's called and what it
+/// does, in the table's order. `Ok`, `Err` and `replace`, which no program writes, aren't on it.
+fn builtins_markdown() -> String {
+    let mut page = header_from(
+        "Builtins",
+        "The functions every Fennec program has with no import, as len, sorted and parallel.",
+        "the checker's table of builtins, in `crates/check/src/builtins.rs`, which an editor's hover \
+         and completion read too. Change the table",
+    );
+    page.push_str(
+        "\n# Builtins\n\nThe functions every program has, with no import. [The built-in types](/std/built-in/) \
+         have the methods of `str`, `list`, `dict` and the rest.\n",
+    );
+    for builtin in fennec_check::builtins().iter().filter(|builtin| builtin.offered) {
+        let forms: Vec<String> = builtin.signatures().collect();
+        let _ = writeln!(
+            page,
+            "\n## `{}`\n\n```fennec\n{}\n```\n\n{}",
+            builtin.name,
+            forms.join("\n"),
+            builtin.doc
+        );
+    }
+    page
+}
+
 fn index_markdown(modules: &[Page]) -> String {
     let mut page =
         header("Standard library API", "Every module of Fennec's standard library, and what it gives.");
     page.push_str(
         "\n# Standard library API\n\nEvery module, written from its source. [The library page](/library/) says what each is \
-         for, and [the built-in types](/std/built-in/) have the methods of `str`, `list`, `dict` and the rest.\n\n\
+         for, [the built-in types](/std/built-in/) have the methods of `str`, `list`, `dict` and the rest, and \
+         [the builtins](/std/builtins/) are the functions every program has, as `len` and `sorted`.\n\n\
          | Module | What it's for |\n| --- | --- |\n",
     );
     for module in modules {
@@ -366,6 +435,7 @@ pub(crate) fn pages(root: &Path) -> Result<Vec<(String, String)>, String> {
     let mut written: Vec<(String, String)> =
         modules.iter().map(|module| (format!("{}.md", module.name), module_markdown(module))).collect();
     written.push(("built-in.md".to_owned(), built_in_markdown(root)?));
+    written.push(("builtins.md".to_owned(), builtins_markdown()));
     written.push(("index.md".to_owned(), index_markdown(&modules)));
     Ok(written)
 }
@@ -385,7 +455,7 @@ pub(crate) fn write(root: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{kept_inside, shown};
+    use super::{add_extended, builtins_markdown, kept_inside, shown};
 
     const SOURCE: &str = "## A die.
 export struct Die:
@@ -436,6 +506,79 @@ export def roll_all(
             found.get(1).unwrap().members.iter().map(|case| case.declared.as_str()).collect();
         assert_eq!(cases, ["Lost", "Cracked(at: int)"]);
         assert_eq!(found.get(2).unwrap().declared, "def roll_all(dice: list[Die]) -> list[int]");
+    }
+
+    /// A `shared` type is shown by its name, not as `shared` (net's `Connection` was). A type the
+    /// module extends without exporting is shown with its methods, as `std.time`'s `Clock` is, and
+    /// an exported type's `extend` blocks add their methods to its own. An index method is named
+    /// `[]`, where it had no name.
+    #[test]
+    fn shared_types_and_extended_ones_are_shown_with_their_methods() {
+        let source = "## A connection.
+export shared Conn:
+    _handle: int
+
+    ## Closes it.
+    def close(self)
+
+    ## The byte at `at`.
+    def [](self, at: int) -> int
+
+## The clock, given to `main`.
+extend Clock:
+    ## The moment now.
+    @intrinsic
+    def now(self) -> Instant
+
+extend Conn:
+    ## Whether it's open.
+    def open(self) -> bool
+
+extend Clock:
+    def sleep(self, duration: Duration)
+";
+        let mut found = shown(source, false);
+        add_extended(source, &mut found);
+        let shown: Vec<(&str, &str, Vec<&str>)> = found
+            .iter()
+            .map(|item| {
+                let methods = item.members.iter().map(|member| member.name.as_str()).collect();
+                (item.name.as_str(), item.declared.as_str(), methods)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Conn", "shared Conn", vec!["close", "[]", "open"]),
+                ("Clock", "extend Clock", vec!["now", "sleep"]),
+            ]
+        );
+        assert_eq!(found.get(1).unwrap().doc, ["The clock, given to `main`."]);
+    }
+
+    #[test]
+    fn the_builtins_page_shows_each_builtin_a_program_writes_from_the_checkers_table() {
+        let page = builtins_markdown();
+        let offered: Vec<_> = fennec_check::builtins().iter().filter(|builtin| builtin.offered).collect();
+        assert!(offered.iter().any(|builtin| builtin.name == "parallel"));
+        for builtin in offered {
+            let forms: Vec<String> = builtin.signatures().collect();
+            let entry = format!(
+                "\n## `{}`\n\n```fennec\n{}\n```\n\n{}\n",
+                builtin.name,
+                forms.join("\n"),
+                builtin.doc
+            );
+            assert!(page.contains(&entry), "{} isn't shown as\n{entry}", builtin.name);
+        }
+        // A builtin with more than one form shows each, one to a line.
+        assert!(
+            page.contains("```fennec\nround(x: float) -> int\nround(x: float, places: int) -> float\n```")
+        );
+        // What no program writes isn't offered.
+        for hidden in ["Ok", "Err", "replace"] {
+            assert!(!page.contains(&format!("## `{hidden}`")), "{hidden}");
+        }
     }
 
     #[test]

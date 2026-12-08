@@ -1,0 +1,10 @@
+error: `main` failed: RangeError.TooBig(value=12, limit=9)
+  --> <dir>/fails_several_ways.fen:19:23
+   |
+19 |     if value > limit: fail .TooBig(value, limit)
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = in `in_range`
+   = called from `level` at <dir>/fails_several_ways.fen:23:12
+   = called from `lookup` at <dir>/fails_several_ways.fen:27:12
+   = called from `main` at <dir>/fails_several_ways.fen:64:18

@@ -716,7 +716,7 @@ fn nested_withs(depth: usize, launches: bool) -> String {
     for at in 0..depth {
         let pad = "    ".repeat(at + 1);
         if launches {
-            lines.push(format!("{pad}with launch((inbox) => worker(inbox)?, inbox_size=4)? as w{at}:"));
+            lines.push(format!("{pad}with launch((inbox) => worker(inbox), inbox_size=4)? as w{at}:"));
         } else {
             lines.push(format!("{pad}with channel[int](size=1) as w{at}:"));
         }
@@ -993,10 +993,10 @@ fn the_validator_finds_malformed_ir() {
         function(vec![Type::Named("Point".to_owned())], Terminator::Return(Some(Operand::Int(1))));
     let handle = Operand::Local(LocalId(0));
     locks.blocks[0].insts = vec![
-        Inst { kind: InstKind::Lock { handle: handle.clone(), write: true }, span: Span::default() },
-        Inst { kind: InstKind::Unlock { handle: handle.clone() }, span: Span::default() },
-        Inst { kind: InstKind::LockAll { handles: vec![(handle.clone(), false)] }, span: Span::default() },
-        Inst { kind: InstKind::UnlockAll { handles: vec![handle] }, span: Span::default() },
+        Inst::at(InstKind::Lock { handle: handle.clone(), write: true }, Span::default()),
+        Inst::at(InstKind::Unlock { handle: handle.clone() }, Span::default()),
+        Inst::at(InstKind::LockAll { handles: vec![(handle.clone(), false)] }, Span::default()),
+        Inst::at(InstKind::UnlockAll { handles: vec![handle] }, Span::default()),
     ];
     assert_eq!(
         problems(locks),
@@ -1652,7 +1652,7 @@ fn one_case_that_binds_nothing_takes_nothing_out() -> Result<(), String> {
     let one_case = printed(&program("except InvalidValue(): 8080"), "port_of")?;
     assert!(one_case.contains("8080"), "{one_case}");
     // One that binds what failed takes it out, as `except why:` does.
-    let named = printed(&program("except why: 8080 if why.message == \"\" else 1"), "port_of")?;
+    let named = printed(&program("except why: 8080 if why.reason == \"\" else 1"), "port_of")?;
     assert!(named.contains("err"), "{named}");
     assert_ne!(one_case, named);
     Ok(())
@@ -1915,8 +1915,12 @@ fn an_argument_is_copied_only_when_a_later_one_changes_it() {
 def kept(ref xs: list[int], ys: list[int]) -> int:
     return show(xs, len(ys)) + show(ys, len(xs))
 
+def grown(ref xs: list[int]) -> int:
+    xs.append(1)
+    return len(xs)
+
 def changed(ref xs: list[int]) -> int:
-    return show(xs, xs.pop(0))
+    return show(xs, grown(ref xs))
 ",
     )
     .unwrap();
@@ -2095,7 +2099,7 @@ fn what_std_writes_in_fennec_is_lowered_with_its_types() {
     let source = "from std.math import Vec3
 
 struct Body:
-    position = Vec3.zero
+    position = Vec3.zero()
 
 def f() -> f32:
     return (Body().position + Vec3(x=3.0)).length()
@@ -3062,13 +3066,10 @@ def main(stdout: Stdout):
 }
 
 #[test]
-fn a_buffer_is_made_filled_and_read_through_its_own_builtins() {
-    let source = "def main(stdout: Stdout):\n    mut b = Buffer[int](capacity=2)\n    b.extend(Buffer[int]())\n    b.insert(0, 1)\n    stdout.print(b.remove(0))\n    b.push(3)\n    b[0] = 4\n    b.reserve(8)\n    b.truncate(1)\n    stdout.print(b[0], len(b), b.capacity(), b.pop())\n";
+fn a_lists_room_is_reserved_and_read_through_its_own_builtins() {
+    let source = "def main(stdout: Stdout):\n    mut b = [1]\n    b.reserve(8)\n    stdout.print(len(b), b.capacity())\n";
     let text = printed(source, "main").unwrap();
-    assert!(text.contains("builtin Buffer.new.capacity(2)"), "{text}");
-    for name in
-        ["Buffer.push", "Buffer.reserve", "Buffer.truncate", "Buffer.len", "Buffer.capacity", "Buffer.pop"]
-    {
+    for name in ["list.reserve", "list.capacity"] {
         assert!(text.contains(name), "{name} in\n{text}");
     }
 }
@@ -3289,8 +3290,8 @@ fn a_type_with_its_own_str_prints_through_it() {
 /// copy of the source's text has types of its own, so neither takes the other's.
 #[test]
 fn two_channels_of_different_types_in_one_function_lower() {
-    let source = "from std.concurrent import Closed, Timeout, channel\n\n\
-        def main(stdout: Stdout) fails Closed | Timeout:\n    \
+    let source = "from std.concurrent import Closed, TimedOut, channel\n\n\
+        def main(stdout: Stdout) fails Closed | TimedOut:\n    \
         with channel[int](size=4) as numbers:\n        numbers.send(1)?\n        stdout.print(numbers.receive() else fail Closed())\n    \
         with channel[list[float]](size=1) as lists:\n        lists.send([1.5])?\n        stdout.print(lists.receive() else fail Closed())\n";
     let program = lowered(source).unwrap();
@@ -3301,7 +3302,7 @@ fn two_channels_of_different_types_in_one_function_lower() {
 /// `intrinsics.launch`, and its end through `intrinsics.launch_end`.
 #[test]
 fn with_launch_lowers() {
-    let source = "from std.concurrent import Closed, Crashed, Inbox, Timeout\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:\n    with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
+    let source = "from std.concurrent import Closed, Crashed, Inbox, TimedOut\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:\n    with launch((inbox) => audio(inbox, stdout), stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
     let program = lowered(source).unwrap();
     assert!(program.not_lowered.is_empty(), "{:?}", program.not_lowered);
 }
@@ -3310,10 +3311,10 @@ fn with_launch_lowers() {
 /// brackets, which reads as one type, and the program checks again and lowers.
 #[test]
 fn a_task_failing_several_ways_lowers() {
-    let source = "from std.concurrent import Channel, Closed, Crashed, Timeout, channel\n\n\
-        def tell(replies: Channel[int]) fails Closed | Timeout:\n    replies.send(1)?\n\n\
-        def main(stdout: Stdout) fails Closed | Crashed | Timeout:\n    \
-        with channel[int](size=4) as replies:\n        with launch(() => tell(replies)?)?:\n            pass\n        \
+    let source = "from std.concurrent import Channel, Closed, Crashed, TimedOut, channel\n\n\
+        def tell(replies: Channel[int]) fails Closed | TimedOut:\n    replies.send(1)?\n\n\
+        def main(stdout: Stdout) fails Closed | Crashed | TimedOut:\n    \
+        with channel[int](size=4) as replies:\n        with launch(() => tell(replies))?:\n            pass\n        \
         stdout.print(replies.receive() else fail Closed())\n";
     let program = lowered(source).unwrap();
     assert!(program.not_lowered.is_empty(), "{:?}", program.not_lowered);

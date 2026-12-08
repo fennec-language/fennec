@@ -17,7 +17,7 @@ def letters(text: str) -> int:
             count += 1
     return count
 
-test "the four forms"():
+test "the four forms":
     composed = "é"
     decomposed = "é"
     assert composed != decomposed
@@ -26,12 +26,12 @@ test "the four forms"():
     assert unicode.nfd("한").codes() == [4370, 4449, 4523]
     assert unicode.nfc("한") == "한"
 
-test "case folds the full way"():
+test "case folds the full way":
     assert unicode.casefold("Straße") == "strasse"
     assert unicode.casefold("ΣΑΣ") == "σασ"
     assert same_name("Ångström", second="ångström")
 
-test "categories"():
+test "categories":
     for character, category in [
         ("A", "Lu"),
         ("a", "Ll"),

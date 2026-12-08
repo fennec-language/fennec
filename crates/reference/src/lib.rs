@@ -25,8 +25,8 @@ const ONE_PAGE: &str = "site/src/pages/reference.md";
 /// What says a comment names a decision.
 const DECISION: &str = "# decision: ";
 
-/// The sections of the decisions that are about the language, rather than its tools or
-/// the project around it.
+/// The sections of the decisions the index lists as planned: those about the language, rather
+/// than its tools or the project around it, and the one that holds everything not built yet.
 const LANGUAGE: [&str; 14] = [
     "Values and memory",
     "Collections",
@@ -40,7 +40,7 @@ const LANGUAGE: [&str; 14] = [
     "Files and kits",
     "Concurrency",
     "Syntax",
-    "SIMD and GPU",
+    "Planned, not built",
     "Native code",
 ];
 

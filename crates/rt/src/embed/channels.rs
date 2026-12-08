@@ -229,6 +229,12 @@ impl Channel {
     /// or for a listener's on a channel to `.Every`, on the listener, whose number the check finds
     /// it by, as what it has yet to see is its own and not the queue's.
     fn stuck_note(&self, side: Side, listener: Option<i64>) -> Option<Note> {
+        let (on, kind) = self.stuck_on(side, listener)?;
+        Some(Note::on_channel(on, kind, self.replay.as_deref()))
+    }
+
+    /// What a stuck wait's note is on, and of what kind: the channel's number, or a listener's.
+    fn stuck_on(&self, side: Side, listener: Option<i64>) -> Option<(i64, Kind)> {
         let kind = match side {
             Side::Receiving => Kind::Receive,
             Side::Sending => Kind::Send,
@@ -239,7 +245,7 @@ impl Channel {
             // A send to `.Every` never waits.
             (true, None) => return None,
         };
-        Some(Note::on_channel(on, kind, self.replay.as_deref()))
+        Some((on, kind))
     }
 }
 
@@ -258,6 +264,28 @@ pub(in crate::embed) fn still_waits_on(channel: i64, kind: Kind) -> bool {
             && channel.still_waits(&channel.queue(), side, Some(listener));
     }
     find(channel).is_some_and(|channel| channel.still_waits(&channel.queue(), side, None))
+}
+
+/// `still_waits_on`, for a wait marked on a task or a range (see `threads::Launcher`): asked with
+/// the channel's queue held, and only while `still_marked` says the mark's still there, as the wait
+/// takes it off before it takes what it waited for.
+#[cfg(any(test, feature = "threads"))]
+pub(in crate::embed) fn still_waits_marked(on: i64, kind: Kind, still_marked: impl Fn() -> bool) -> bool {
+    let side = match kind {
+        Kind::Receive => Side::Receiving,
+        Kind::Send => Side::Sending,
+        Kind::BlockEnd | Kind::Join | Kind::Turn => return false,
+    };
+    if let Some((channel, listener)) = every::listening(on) {
+        let queue = channel.queue();
+        return matches!(side, Side::Receiving)
+            && still_marked()
+            && channel.still_waits(&queue, side, Some(listener));
+    }
+    find(on).is_some_and(|channel| {
+        let queue = channel.queue();
+        still_marked() && channel.still_waits(&queue, side, None)
+    })
 }
 
 /// Whether the number a stuck wait's note names is a listener's, on a channel to `.Every`, for the
@@ -706,8 +734,15 @@ enum Waited {
     CutShort,
 }
 
+/// What a wait is marked with on what's running here, for the code above it to find.
+#[cfg(any(test, feature = "threads"))]
+type Mark = super::threads::WaitMark;
+#[cfg(not(any(test, feature = "threads")))]
+type Mark = ();
+
 /// Waits for the channel to change, with `queue` held to see that it hasn't: parked, in a task that
 /// can, and otherwise blocking.
+#[cfg(not(any(test, feature = "threads")))]
 fn wait<'a>(
     channel: &'a Arc<Channel>,
     queue: MutexGuard<'a, Queue>,
@@ -715,37 +750,91 @@ fn wait<'a>(
     side: Side,
     listener: Option<i64>,
 ) -> Waited {
-    if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-        return Waited::TimedOut;
-    }
-    #[cfg(any(test, feature = "threads"))]
-    if super::threads::Launcher::cut_short_here() {
-        return Waited::CutShort;
-    }
-    #[cfg(any(test, feature = "threads"))]
-    if super::serve::can_park()
-        && let Some(here) = super::parallel::here()
-    {
-        return wait_parked(channel, queue, deadline, (side, listener), here);
-    }
-    let mut queue = queue;
-    // A crash of a task this code launched wakes it: told with the queue held, so the crash can't
-    // come between this last look and the wait.
-    #[cfg(any(test, feature = "threads"))]
-    let said = {
-        let changed = Arc::downgrade(channel);
-        let said = super::threads::Launcher::waiting_here(move || {
-            if let Some(channel) = changed.upgrade() {
-                let _queue = channel.queue();
-                channel.changed.notify_all();
-            }
-        });
-        if super::threads::Launcher::cut_short_here() {
-            super::threads::Launcher::waited_here(said);
-            return Waited::CutShort;
+    wait_once(channel, queue, deadline, (side, listener), None).0
+}
+
+/// Waits for the channel to change, with `queue` held to see that it hasn't: parked, in a task that
+/// can, and otherwise blocking.
+///
+/// A launched task, or a range of a call whose body may wait, marks the wait on itself, with a
+/// time limit or not, for the code above it to find (see `threads::Launcher`): marked with the
+/// queue held, before its last look, and taken off as the wait ends, before what it waited for is
+/// taken. It tells the launchers above it with a crash pending once, as it starts. Woken by a
+/// change under them, with its channel as it was, it waits again where it is, still marked, and
+/// tells no one, as nothing they'd look at has changed. Told again, the ranges of one call each
+/// woke the others, which each told in turn, for as long as anything under their caller was at
+/// work: half a core for 64 ranges.
+#[cfg(any(test, feature = "threads"))]
+fn wait<'a>(
+    channel: &'a Arc<Channel>,
+    queue: MutexGuard<'a, Queue>,
+    deadline: Option<Instant>,
+    side: Side,
+    listener: Option<i64>,
+) -> Waited {
+    let marked = channel
+        .stuck_on(side, listener)
+        .and_then(|(on, kind)| super::threads::Launcher::waits_here(on, kind));
+    let (mut queue, mut tells) = (queue, marked.as_ref());
+    loop {
+        let (waited, woken) = wait_once(channel, queue, deadline, (side, listener), tells);
+        if !matches!(waited, Waited::Again) || !woken {
+            return waited;
         }
-        said
+        queue = channel.queue();
+        if !channel.still_waits(&queue, side, listener) {
+            return Waited::Again;
+        }
+        tells = None;
+    }
+}
+
+/// One wait, marked with `marked` when it's to tell the launchers above it as it starts. Gives back
+/// how it ended, and whether a change under the code that launched tasks woke it.
+fn wait_once<'a>(
+    channel: &'a Arc<Channel>,
+    queue: MutexGuard<'a, Queue>,
+    deadline: Option<Instant>,
+    (side, listener): (Side, Option<i64>),
+    marked: Option<&Mark>,
+) -> (Waited, bool) {
+    if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+        return (Waited::TimedOut, false);
+    }
+    #[cfg(not(any(test, feature = "threads")))]
+    let _ = marked;
+    let mut queue = queue;
+    #[cfg(any(test, feature = "threads"))]
+    let parks = super::serve::can_park()
+        .then(super::parallel::here)
+        .flatten()
+        .map(|here| (here, super::serve::next_token()));
+    #[cfg(any(test, feature = "threads"))]
+    let (said, bound) = match said_and_looked(channel, queue, (side, listener), marked, parks) {
+        Ok((held, said, bound)) => {
+            queue = held;
+            (said, bound)
+        }
+        Err(waited) => return waited,
     };
+    // After a crash under the code waiting, it waits no longer than until the next `stop_after`
+    // there is up, as a timed wait, and then looks again, as what's past its bound no longer keeps
+    // the wait open. It's timed out only by its own limit.
+    #[cfg(any(test, feature = "threads"))]
+    let (deadline, by_bound) = match (deadline, bound) {
+        (Some(own), Some(bound)) if bound < own => (Some(bound), true),
+        (None, Some(bound)) => (Some(bound), true),
+        (own, _) => (own, false),
+    };
+    #[cfg(not(any(test, feature = "threads")))]
+    let by_bound = false;
+    #[cfg(any(test, feature = "threads"))]
+    if let Some((here, token)) = parks {
+        return match wait_parked(channel, queue, deadline, (side, listener), (here, token), said) {
+            (Waited::TimedOut, woken) if by_bound => (Waited::Again, woken),
+            waited => waited,
+        };
+    }
     // What this thread printed comes out first, as before anything else that waits. The queue stays
     // held, so no change is missed before the wait.
     super::write_kept_output();
@@ -757,16 +846,21 @@ fn wait<'a>(
         Side::Sending => queue.asleep.for_room += 1,
         Side::Receiving => queue.asleep.for_a_message += 1,
     }
+    #[cfg(any(test, feature = "threads"))]
+    let woken = || said.woken();
+    #[cfg(not(any(test, feature = "threads")))]
+    let woken = || false;
     let (mut queue, timed_out, stuck) = if let Some(deadline) = deadline {
         let left = deadline.saturating_duration_since(Instant::now());
         let (queue, waited) =
             channel.changed.wait_timeout(queue, left).unwrap_or_else(PoisonError::into_inner);
         (queue, waited.timed_out(), false)
     } else {
-        let Some((queue, stuck)) = wait_stuck(channel, queue, side, listener) else {
+        let Some((queue, stuck)) = wait_stuck(channel, queue, side, listener, &woken) else {
+            let woke = woken();
             #[cfg(any(test, feature = "threads"))]
             super::threads::Launcher::waited_here(said);
-            return Waited::Again;
+            return (Waited::Again, woke);
         };
         (queue, false, stuck)
     };
@@ -783,9 +877,71 @@ fn wait<'a>(
     if stuck {
         deadlock::thread_woke();
     }
+    let woke = woken();
     #[cfg(any(test, feature = "threads"))]
     super::threads::Launcher::waited_here(said);
-    if timed_out { Waited::TimedOut } else { Waited::Again }
+    if timed_out && !by_bound { (Waited::TimedOut, woke) } else { (Waited::Again, woke) }
+}
+
+/// Says how to wake a wait on `channel`, whose queue is held, when something changes under the code
+/// that launched tasks, once one of them has crashed: said before its last look, so nothing can
+/// come between that look and the wait. Parked, it's woken by mail to its worker; blocking, by its
+/// channel's condition, told with the queue held. With a crash pending, or a launcher above the
+/// wait's `marked` task that has one, it asks whether the wait's cut short and tells those
+/// launchers, with no queue held, as both look at the queues of what's under them, then looks at
+/// the queue again. Gives back the queue, held, what it said, and when a `stop_after` under those
+/// launchers is next up, when the wait looks again, or how the wait ends and whether a change under
+/// them woke it.
+/// What `said_and_looked` gives back: the queue, held, what the wait said, and when a `stop_after`
+/// is next up; or how the wait ended, and whether a change under the code that launched tasks woke
+/// it.
+#[cfg(any(test, feature = "threads"))]
+type Looked<'a> = Result<(MutexGuard<'a, Queue>, super::threads::Waiting, Option<Instant>), (Waited, bool)>;
+
+#[cfg(any(test, feature = "threads"))]
+fn said_and_looked<'a>(
+    channel: &'a Arc<Channel>,
+    queue: MutexGuard<'a, Queue>,
+    (side, listener): (Side, Option<i64>),
+    marked: Option<&super::threads::WaitMark>,
+    parks: Option<((&'static super::parallel::Pool, usize), mio::Token)>,
+) -> Looked<'a> {
+    let said = if let Some(((pool, at), token)) = parks {
+        super::threads::Launcher::waiting_here(move || {
+            pool.run_on(at, Box::new(move |io: &mut super::serve::Io| io.wake_token(token)));
+        })
+    } else {
+        let changed = Arc::downgrade(channel);
+        super::threads::Launcher::waiting_here(move || {
+            if let Some(channel) = changed.upgrade() {
+                let _queue = channel.queue();
+                channel.changed.notify_all();
+            }
+        })
+    };
+    let tell = marked.is_some_and(super::threads::WaitMark::above_has_crash);
+    if !said.crash_pending() && !tell {
+        return Ok((queue, said, None));
+    }
+    drop(queue);
+    if let Some(marked) = marked.filter(|_| tell) {
+        marked.tell(&said);
+    }
+    let (cut, bound) =
+        if said.crash_pending() { super::threads::Launcher::cut_short_here() } else { (false, None) };
+    // Looked at again, even once it's cut short: what's under the launcher may have sent it what
+    // it waits for just before it was last found waiting, and that's taken first.
+    let queue = channel.queue();
+    if said.woken() || !channel.still_waits(&queue, side, listener) {
+        let woken = said.woken();
+        super::threads::Launcher::waited_here(said);
+        return Err((Waited::Again, woken));
+    }
+    if cut {
+        super::threads::Launcher::waited_here(said);
+        return Err((Waited::CutShort, false));
+    }
+    Ok((queue, said, bound))
 }
 
 /// A wait with no time limit that blocks its thread, with `queue`, this channel's, held and counted
@@ -798,22 +954,19 @@ fn wait_stuck<'a>(
     queue: MutexGuard<'a, Queue>,
     side: Side,
     listener: Option<i64>,
+    woken: &dyn Fn() -> bool,
 ) -> Option<(MutexGuard<'a, Queue>, bool)> {
     let Some(note) = channel.stuck_note(side, listener) else {
         return Some((channel.changed.wait(queue).unwrap_or_else(PoisonError::into_inner), false));
     };
     let (queue, waited) =
         channel.changed.wait_timeout(queue, deadlock::PATIENCE).unwrap_or_else(PoisonError::into_inner);
-    #[cfg(any(test, feature = "threads"))]
-    let cut_short = super::threads::Launcher::cut_short_here();
-    #[cfg(not(any(test, feature = "threads")))]
-    let cut_short = false;
-    if !waited.timed_out() || cut_short || !channel.still_waits(&queue, side, listener) {
+    if !waited.timed_out() || woken() || !channel.still_waits(&queue, side, listener) {
         return Some((queue, false));
     }
     // Noted and counted with the queue held, as it's counted asleep.
     let look = deadlock::thread_waits(note.blocking(), true);
-    let queue = if look { looked(channel, queue, side, listener)? } else { queue };
+    let queue = if look { looked(channel, queue, side, listener, woken)? } else { queue };
     Some((channel.changed.wait(queue).unwrap_or_else(PoisonError::into_inner), true))
 }
 
@@ -827,15 +980,13 @@ fn looked<'a>(
     queue: MutexGuard<'a, Queue>,
     side: Side,
     listener: Option<i64>,
+    woken: &dyn Fn() -> bool,
 ) -> Option<MutexGuard<'a, Queue>> {
     drop(queue);
     deadlock::look();
     let mut queue = channel.queue();
-    #[cfg(any(test, feature = "threads"))]
-    let cut_short = super::threads::Launcher::cut_short_here();
-    #[cfg(not(any(test, feature = "threads")))]
-    let cut_short = false;
-    if !cut_short && channel.still_waits(&queue, side, listener) {
+    // Woken meanwhile, by a change under the code that launched tasks, it looks again.
+    if !woken() && channel.still_waits(&queue, side, listener) {
         return Some(queue);
     }
     match side {
@@ -849,25 +1000,18 @@ fn looked<'a>(
 
 /// `wait`, for a task that can park, on worker `at` of `pool`: it leaves a note on the channel to
 /// be woken through, and parks until it is, or its time runs out, or it's stopped. However it was
-/// woken, the note's taken back if it's still there.
+/// woken, the note's taken back if it's still there. Gives back how it ended, and whether a change
+/// under the code that launched tasks woke it.
 #[cfg(any(test, feature = "threads"))]
 fn wait_parked(
     channel: &Arc<Channel>,
     queue: MutexGuard<'_, Queue>,
     deadline: Option<Instant>,
     (side, listener): (Side, Option<i64>),
-    (pool, at): (&'static super::parallel::Pool, usize),
-) -> Waited {
+    ((pool, at), token): ((&'static super::parallel::Pool, usize), mio::Token),
+    said: super::threads::Waiting,
+) -> (Waited, bool) {
     let mut queue = queue;
-    let token = super::serve::next_token();
-    // A crash of a task this one launched wakes it, said before its last look.
-    let said = super::threads::Launcher::waiting_here(move || {
-        pool.run_on(at, Box::new(move |io: &mut super::serve::Io| io.wake_token(token)));
-    });
-    if super::threads::Launcher::cut_short_here() {
-        super::threads::Launcher::waited_here(said);
-        return Waited::CutShort;
-    }
     let waiter = Waiter { pool, at, token };
     match side {
         Side::Sending => queue.senders.push(waiter),
@@ -881,8 +1025,9 @@ fn wait_parked(
         None => super::serve::park_on(token, deadline),
     };
     channel.take_back(side, (pool, at, token), left_at);
+    let by_launcher = said.woken();
     super::threads::Launcher::waited_here(said);
-    match parked {
+    let ended = match parked {
         // Stopped, it's failing. Cancelled, as by a server that's stopping, it can't wait any more
         // and ends here: it'd never be parked again, and nothing would ever change what it saw.
         super::serve::Parked::Cancelled => {
@@ -893,7 +1038,8 @@ fn wait_parked(
         }
         super::serve::Parked::TimedOut => Waited::TimedOut,
         super::serve::Parked::Ready => Waited::Again,
-    }
+    };
+    (ended, by_launcher)
 }
 
 /// The notes taken off one side of a channel, of parked tasks to wake.

@@ -13,15 +13,36 @@ pub(super) fn fennec(args: &[&str], home: &Path) -> std::io::Result<Output> {
 /// isn't under way, which would go past its time limit, as in `executables.rs`. Where
 /// `FENNEC_EXPECT_LLVM` is set, as CI's Linux and Windows test jobs set it, LLVM is the backend
 /// that has to work, so what's missing fails the test rather than skipping it.
+///
+/// While coverage is measured (`FENNEC_COVERAGE`), it's false, and nothing's built for it, not
+/// even the runtime library: see `fennec_llvm::coverage_passes_over`.
 pub(crate) fn ready() -> bool {
-    let tools = fennec_llvm::Tools::find();
-    let runtime = runtime_built();
-    if llvm_expected() {
-        let missing = tools.as_ref().err().map_or("", String::as_str);
-        assert!(tools.is_ok(), "FENNEC_EXPECT_LLVM is set, but {missing}");
-        assert!(runtime, "FENNEC_EXPECT_LLVM is set, but the runtime library didn't build");
+    if !coverage_lets_build() {
+        return false;
     }
-    tools.is_ok() && runtime
+    let tools = fennec_llvm::Tools::find();
+    if let Err(missing) = &tools {
+        assert!(!llvm_expected(), "FENNEC_EXPECT_LLVM is set, but {missing}");
+        return false;
+    }
+    let runtime = runtime_built();
+    assert!(runtime || !llvm_expected(), "FENNEC_EXPECT_LLVM is set, but the runtime library didn't build");
+    runtime
+}
+
+/// As [`ready`], for a program run with the runtime library with threads: false where that isn't
+/// built, or while coverage is measured.
+pub(crate) fn ready_with_threads() -> bool {
+    coverage_lets_build() && crate::executables::threads_runtime_built()
+}
+
+/// Whether a test may build natively for coverage's sake: false while coverage is measured, when
+/// `fennec_llvm::coverage_passes_over` says why and counts it, and where `FENNEC_EXPECT_LLVM` is
+/// set too, the test fails, as a plain job must build it.
+pub(crate) fn coverage_lets_build() -> bool {
+    let Some(why) = fennec_llvm::coverage_passes_over() else { return true };
+    assert!(!llvm_expected(), "FENNEC_EXPECT_LLVM is set, but {why}");
+    false
 }
 
 /// Whether `FENNEC_EXPECT_LLVM` says LLVM is the backend that has to work here, as CI's Linux and
@@ -39,26 +60,27 @@ pub(super) fn folder(name: &str) -> std::io::Result<fennec_temp::Temp> {
     Ok(dir)
 }
 
+/// What the program built with LLVM does is what's expected for it.
 pub(super) fn same_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let (ours, wanted) = both(name, source)?;
     assert_eq!(ours, wanted);
     Ok(())
 }
 
-/// What the program printed, its errors and its exit code, as pinned in `tests/fixtures/outcomes`
-/// before the engines were removed.
-pub(super) fn pinned_outcome(name: &str, source: &str) -> std::io::Result<Outcome> {
-    pinned_in("outcomes", name, source)
+/// What the program the test names `name` should print, say on standard error and end with, as
+/// [`expected`] reads it. A test whose program has no expected file fails, saying where to write
+/// what the program should do: from reading it, never from a run of the build under test.
+pub(crate) fn pinned_outcome(name: &str) -> std::io::Result<Outcome> {
+    expected(name)?.ok_or_else(|| {
+        std::io::Error::other(format!(
+            "there's no tests/fixtures/expected/{name}.out: write there what the program should print, and in {name}.err what it says as it fails, if it does"
+        ))
+    })
 }
 
-/// The outcome pinned as `name` for the program at `program` (see `pinned_outcome`).
-pub(crate) fn pinned_outcome_of(program: &Path, name: &str) -> std::io::Result<Outcome> {
-    pinned_in("outcomes", name, &std::fs::read_to_string(program)?)
-}
-
-/// What the program printed, its errors and its exit code, built with LLVM, and what was pinned.
+/// What the program printed, its errors and its exit code, built with LLVM, and what's expected.
 pub(super) fn both(name: &str, source: &str) -> std::io::Result<(Outcome, Outcome)> {
-    both_built(name, source, &["--llvm"])
+    both_built(name, source, &[])
 }
 
 /// The same, built with these options.
@@ -73,32 +95,9 @@ pub(super) fn both_built(name: &str, source: &str, how: &[&str]) -> std::io::Res
     let built = fennec(&args, &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let wanted = pinned(name, source, || Ok(ours.clone()))?;
+    let wanted = pinned_outcome(name)?;
     std::fs::remove_dir_all(&dir)?;
     Ok((ours, wanted))
-}
-
-/// The outcome pinned for program `name` in `tests/fixtures/pinned`, one file for each program,
-/// named as the test names it. They were pinned before the engines were removed.
-pub(super) fn pinned(
-    name: &str,
-    source: &str,
-    reference: impl FnOnce() -> std::io::Result<Outcome>,
-) -> std::io::Result<Outcome> {
-    // With `FENNEC_PIN_OUTPUTS` set, it's written from `reference`, the build's own outcome, which
-    // then has to be checked by reading it: a new test's expected outcome is decided before it's
-    // built, not copied from it.
-    if std::env::var_os("FENNEC_PIN_OUTPUTS").is_some() {
-        let (out, err, code) = reference()?;
-        let code = code.map_or_else(|| "none".to_owned(), |code| code.to_string());
-        let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pinned");
-        std::fs::create_dir_all(&folder)?;
-        let text =
-            format!("source {hash}\ncode {code}\nstdout {}\n{out}stderr {}\n{err}", out.len(), err.len());
-        std::fs::write(folder.join(format!("{name}.txt")), text)?;
-    }
-    pinned_in("pinned", name, source)
 }
 
 /// An outcome with the folder it ran in written as `<dir>`, so it reads the same wherever it ran.
@@ -116,34 +115,25 @@ pub(crate) fn apart_from(dir: &Path, (out, err, code): Outcome) -> Outcome {
     (plain(out), plain(err), code)
 }
 
-/// The outcome pinned for program `name` in `tests/fixtures/{kind}`. One pinned for other source
-/// than `source` is out of date, as is a missing one, and the test says so: what the program should
-/// do is then checked by hand and written there.
-pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result<Outcome> {
-    let file =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind).join(format!("{name}.txt"));
-    let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let read = read_pinned(&text).filter(|(pinned_for, _)| *pinned_for == hash);
-    read.map(|(_, outcome)| outcome).ok_or_else(|| {
-        std::io::Error::other(format!(
-            "{} is missing or was pinned for other source: check what the program should do, and write it there, for source {hash}",
-            file.display()
-        ))
-    })
-}
-
-/// A pinned file's source hash and outcome.
-pub(super) fn read_pinned(text: &str) -> Option<(String, Outcome)> {
-    let (hash, rest) = text.strip_prefix("source ")?.split_once('\n')?;
-    let (code, rest) = rest.strip_prefix("code ")?.split_once('\n')?;
-    let (length, rest) = rest.strip_prefix("stdout ")?.split_once('\n')?;
-    let (out, rest) = rest.split_at_checked(length.parse().ok()?)?;
-    let (length, err) = rest.strip_prefix("stderr ")?.split_once('\n')?;
-    if err.len() != length.parse::<usize>().ok()? {
-        return None;
+/// What the program the test names `name` should do, written by hand in `tests/fixtures/expected`
+/// from what the program says, and checked against the reference evaluator: `<name>.out` is what
+/// it prints, and `<name>.err`, there only for a program that fails, what it says on standard
+/// error as it ends with code 1. `None` where there's no `<name>.out`. Nothing writes these files:
+/// a change to what a program should do is an edit to them, made by hand.
+pub(super) fn expected(name: &str) -> std::io::Result<Option<Outcome>> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expected");
+    let out = match std::fs::read_to_string(folder.join(format!("{name}.out"))) {
+        Ok(out) => out,
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    match std::fs::read_to_string(folder.join(format!("{name}.err"))) {
+        Ok(err) => Ok(Some((out, err, Some(1)))),
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Some((out, String::new(), Some(0))))
+        }
+        Err(other) => Err(other),
     }
-    Some((hash.to_owned(), (out.to_owned(), err.to_owned(), code.parse().ok())))
 }
 
 pub(crate) type Outcome = (String, String, Option<i32>);
@@ -158,8 +148,8 @@ pub(crate) fn outcome(output: &Output) -> Outcome {
 
 /// `units[at].tags.append(x)` with the list in a local: the inner list goes on growing in place,
 /// and what's shared with it, at any level, doesn't change.
-/// What a program printed, how it ended and its first error line, built with LLVM and in dev
-/// and `--release` both, is as pinned. What the backend remembers about a local
+/// What a program printed, how it ended and all it said on standard error, built with LLVM and
+/// in dev and `--release` both, is what's expected. What the backend remembers about a local
 /// has to end when something changes it, and only optimizing shows some of that.
 pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::io::Result<()> {
     let dir = folder(name)?;
@@ -167,8 +157,8 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
     let output = executable.to_string_lossy().into_owned();
-    let (wanted_out, wanted_err, wanted_code) = pinned_outcome(name, source)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    let (wanted_out, wanted_err, wanted_code) = pinned_outcome(name)?;
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -178,45 +168,30 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let (out, err, code) = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
         assert_eq!((&out, code), (&wanted_out, wanted_code), "{how:?}");
-        assert_eq!(err.lines().next(), wanted_err.lines().next(), "{how:?}");
+        // A release build names the files a failure shows from where it was given them, never
+        // from the folder it was built in, so it says `x.fen` where a dev build says `<dir>/x.fen`.
+        let wanted_err = if how.is_empty() { wanted_err.clone() } else { wanted_err.replace("<dir>/", "") };
+        assert_eq!(err, wanted_err, "{how:?}");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
-/// Built with every type that doesn't contain itself in place and with `FENNEC_BOXED_TYPES=1`, in
-/// dev and release, a program prints `wanted` each way and ends with nothing held.
-pub(super) fn same_in_place_and_boxed(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
-    same_with_and_without("FENNEC_BOXED_TYPES", name, source, wanted)
-}
-
-/// Built without the switch `switch` and with it set to `1`, in dev and release, a program prints
-/// `wanted` each way and ends with nothing held.
-pub(super) fn same_with_and_without(
-    switch: &str,
-    name: &str,
-    source: &str,
-    wanted: &str,
-) -> std::io::Result<()> {
-    for set in [false, true] {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
-            let dir = folder(name)?;
-            let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
-            std::fs::write(&program, source)?;
-            let mut command = crate::executables::fennec_command();
-            command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
-            command.env_remove(switch);
-            if set {
-                command.env(switch, "1");
-            }
-            let built = command.output_before(FENNEC_DEADLINE)?;
-            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-            let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
-            std::fs::remove_dir_all(&dir)?;
-            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{switch} {set} {how:?}: {said}");
-            assert!(said.lines().any(|line| line.ends_with(" live 0")), "{switch} {set} {how:?}: {said}");
-        }
+/// Built in dev and release, a program prints `wanted` each way and ends with nothing held.
+pub(super) fn prints_holding_nothing(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
+    for how in [&[][..], &["--release"][..]] {
+        let dir = folder(name)?;
+        let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
+        std::fs::write(&program, source)?;
+        let mut command = crate::executables::fennec_command();
+        command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
+        std::fs::remove_dir_all(&dir)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}: {said}");
+        assert!(said.lines().any(|line| line.ends_with(" live 0")), "{how:?}: {said}");
     }
     Ok(())
 }
@@ -248,7 +223,7 @@ pub(super) fn prints_built(
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join(name));
     let output = output.to_string_lossy().into_owned();
-    let ways = [(&["--llvm"][..], false), (&["--llvm", "--release"][..], false), (&["--llvm"][..], true)];
+    let ways = [(&[][..], false), (&["--release"][..], false), (&[][..], true)];
     for (how, checking) in ways.into_iter().filter(|(_, checking)| checking_too || !checking) {
         let mut command = crate::executables::fennec_command();
         command.arg("build").args(how).args([program.as_str(), "-o", &output]).env("FENNEC_HOME", &dir);
@@ -278,9 +253,20 @@ pub(super) fn prints_with_nothing_left(
     wanted: &str,
     threads: &[&str],
 ) -> std::io::Result<()> {
+    prints_with_nothing_left_within(dir, program, wanted, threads, crate::executables::PROGRAM_DEADLINE)
+}
+
+/// [`prints_with_nothing_left`], each run with `cpu` of CPU time.
+pub(super) fn prints_with_nothing_left_within(
+    dir: &Path,
+    program: &Path,
+    wanted: &str,
+    threads: &[&str],
+    cpu: std::time::Duration,
+) -> std::io::Result<()> {
     let output = program.with_extension("");
     let (program, output) = (program.to_string_lossy().into_owned(), output.to_string_lossy().into_owned());
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -292,7 +278,7 @@ pub(super) fn prints_with_nothing_left(
             let ran = Command::new(&output)
                 .env("FENNEC_THREADS", count)
                 .env("FENNEC_COUNTS", "1")
-                .output_within()?;
+                .output_before(cpu)?;
             let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
             assert_eq!(said.0, wanted, "{how:?} on {count} threads: {}", said.1);
             assert!(said.1.contains(" live 0"), "{how:?} on {count} threads left blocks live: {}", said.1);
@@ -301,16 +287,16 @@ pub(super) fn prints_with_nothing_left(
     std::fs::remove_dir_all(dir)
 }
 
-/// What a program prints through LLVM is what was pinned for it before the engines were removed.
+/// What a program built with LLVM prints, says and ends with is what's expected for it.
 pub(super) fn same_as_expected(name: &str, source: &str) -> std::io::Result<()> {
     let dir = folder(name)?;
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome(name, source)?;
+    let pinned_outcome = pinned_outcome(name)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     Ok(())
@@ -330,7 +316,7 @@ pub(super) fn not_native_yet(path: &Path) -> bool {
 /// sanitizer's job sees; too late adds up.
 pub(super) fn read_until_its_last_use(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
     prints_in_both_builds(name, source, wanted)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder(&format!("{name}_checked"))?;
         let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
         std::fs::write(&program, source)?;
@@ -370,7 +356,7 @@ pub(super) fn counts_of(name: &str, source: &str) -> std::io::Result<String> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -402,24 +388,6 @@ pub(crate) fn serving(report: &Path, at_least: usize) {
         assert!(
             started.elapsed() < crate::executables::WALL_DEADLINE,
             "the server took {connections} of {at_least} connections:\n{counts}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-/// Waits until the live count at `report` says `stopping 1`: the server has taken the stop and is
-/// draining, on either runtime. Fails if it never does.
-#[cfg(unix)]
-pub(crate) fn stopping(report: &Path) {
-    let started = std::time::Instant::now();
-    loop {
-        let counts = std::fs::read_to_string(report).unwrap_or_default();
-        if counts.lines().any(|line| line == "stopping 1") {
-            return;
-        }
-        assert!(
-            started.elapsed() < crate::executables::WALL_DEADLINE,
-            "the server never said it was stopping:\n{counts}"
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -459,6 +427,7 @@ pub(super) fn peak_memory_with(
             .args(args)
             .current_dir(dir)
             .env("FENNEC_HOME", dir)
+            .envs(measured_asan_options())
             .envs(set.iter().copied())
             .output_within()?;
         return Ok((ran, None));
@@ -469,6 +438,7 @@ pub(super) fn peak_memory_with(
         .args(args)
         .current_dir(dir)
         .env("FENNEC_HOME", dir)
+        .envs(measured_asan_options())
         .envs(set.iter().copied())
         .output_within()?;
     let said = String::from_utf8_lossy(&ran.stderr);
@@ -481,6 +451,37 @@ pub(super) fn peak_memory_with(
         kilobytes.trim().parse::<u64>().ok().map(|kilobytes| kilobytes * 1024)
     });
     Ok((ran, peak))
+}
+
+/// What a run whose memory is measured has for `ASAN_OPTIONS` under `AddressSanitizer`, which only
+/// CI's sanitizer jobs run: the job's own, with no quarantine and no stacks of the sanitizer's own.
+/// The sanitizer keeps each block freed, up to 256 MB of them, to catch a read of one, so once the
+/// runtime gave the blocks its table frees back for it to watch, a bound on what the program holds
+/// measured the quarantine instead. It also keeps each call's locals on a stack it makes, to catch
+/// a read of one after the call returns, and a server's crashing tasks left theirs: 10,000 rounds
+/// grew a server by 2.9 GB. These runs still catch an overflow, and every other run a read of a
+/// freed block or a returned call's local.
+pub(super) fn measured_asan_options() -> Option<(&'static str, String)> {
+    if std::env::var_os("FENNEC_SANITIZE").is_none_or(|kind| kind != "address") {
+        return None;
+    }
+    let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
+    let none_kept = "quarantine_size_mb=0:detect_stack_use_after_return=0";
+    Some((
+        "ASAN_OPTIONS",
+        if options.is_empty() { none_kept.to_owned() } else { format!("{options}:{none_kept}") },
+    ))
+}
+
+/// The CPU time a program gets that was measured to need more under `AddressSanitizer`: five
+/// minutes there, which only CI's sanitizer jobs run, as the sanitizer checks every read and write
+/// of the program and its runtime. Everywhere else it's the minute every program gets.
+pub(super) fn cpu_with_the_sanitizers_cost() -> std::time::Duration {
+    if std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address") {
+        std::time::Duration::from_mins(5)
+    } else {
+        crate::executables::PROGRAM_DEADLINE
+    }
 }
 
 /// The server `http_requests_go_through_native_code` asks: it answers three requests with the
@@ -579,7 +580,7 @@ def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | Io
     shared delivered = Count()
     with net.listen(0)? as server:
         stdout.print(server.port)
-        with launch((inbox) => hub(inbox, delivered)?, inbox_size=256)? as to_hub:
+        with launch((inbox) => hub(inbox, delivered), inbox_size=256)? as to_hub:
             for conn in parallel(server):
                 first = conn.read_line()? else ""
                 if first == "stop":
@@ -633,8 +634,7 @@ pub(super) fn printed_by(name: &str, source: &str) -> std::io::Result<String> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;

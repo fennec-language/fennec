@@ -1,0 +1,14 @@
+# A program never sees a tag: an `Id` doesn't print it, as examples/id_in_a_map.fen shows, and
+# two can't be ordered.
+from std.collections import Table
+
+def main(stdout: Stdout):
+    mut names = Table[str]()
+    ash = names.add("ash")
+    vex = names.add("vex")
+    # error: can't order an Id[str] and an Id[str] with `<`
+    stdout.print(ash < vex)
+    # error: `max` compares its items with `<`, but an Id[str] can't be ordered
+    stdout.print(max(vex, ash))
+    # error: `sorted` compares its items with `<`, but an Id[str] can't be ordered
+    stdout.print(sorted([vex, ash]))

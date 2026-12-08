@@ -1,0 +1,22 @@
+# Inside a `case .Button(ref clicks):`, what the `match` is over can't change another way, as what
+# a `for ref` loops over can't: it's a compile error.
+enum Kind:
+    Button(clicks: int)
+    Label(text: str)
+
+struct Widget:
+    kind: Kind
+
+def click(ref widgets: list[Widget], widget_id: int):
+    match widgets[widget_id].kind:
+        case .Button(ref clicks):
+            clicks += 1
+            widgets.append(Widget(kind=.Label(text="more")))
+            # error: you can't change `widgets` while a `ref` case changes `widgets[widget_id].kind`
+        case .Label(_):
+            return
+
+def main(stdout: Stdout):
+    mut widgets = [Widget(kind=.Button(clicks=0))]
+    click(ref widgets, widget_id=0)
+    stdout.print(widgets)

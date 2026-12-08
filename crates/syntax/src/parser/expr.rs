@@ -37,7 +37,7 @@ fn mixed_else(inner: &Expr) -> Diagnostic {
 
 impl Parser {
     pub(super) fn expr(&mut self) -> Result<Expr, Diagnostic> {
-        self.expr_made().map(|(made, _)| made)
+        self.nested(Self::expr_made).map(|(made, _)| made)
     }
 
     /// An expression, and whether this call made a one-line `if` or a fallback `else` of its own,
@@ -57,7 +57,7 @@ impl Parser {
                 return Err(Diagnostic::new("a conditional expression needs `else`", self.span())
                     .with_help("write `a if condition else b`"));
             }
-            let (otherwise, made) = self.expr_made()?;
+            let (otherwise, made) = self.nested(Self::expr_made)?;
             if made == Formed::Fallback {
                 return Err(mixed_else(&otherwise));
             }
@@ -206,7 +206,7 @@ impl Parser {
     }
 
     /// `continue`, `break`, `return` or `fail` after `else`, as a `match` with one case that leaves, which
-    /// every engine and analysis already follows out of the expression.
+    /// lowering and every analysis already follow out of the expression.
     fn leaving(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.span();
         let word = self.peek().clone();
@@ -260,8 +260,26 @@ impl Parser {
             _ => return Ok(None),
         };
         let body = self.expr()?;
+        if let Tok::P(punct) = self.peek()
+            && changes_a_name(*punct)
+        {
+            return Err(self.arrow_changes_a_name(&body, *punct));
+        }
         let span = start.to(body.span);
         Ok(Some(Expr { kind: ExprKind::Lambda { params, body: Box::new(body) }, span }))
+    }
+
+    /// `() => count += 1`: an arrow's body is one value, so a `=` or `+=` after it isn't part of
+    /// it. Said as what it is, where it was "expected `)`, found `+=`".
+    fn arrow_changes_a_name(&self, body: &Expr, punct: Punct) -> Diagnostic {
+        let changed = crate::dotted(body).map_or_else(|| "a name".to_owned(), |name| format!("`{name}`"));
+        Diagnostic::new(
+            format!("an arrow's body is one value, so it can't change {changed} with `{}`", punct.text()),
+            self.span(),
+        )
+        .with_help(
+            "an arrow reads the names around it but doesn't change them: change it outside the arrow, or write a `def` for a body of statements",
+        )
     }
 
     /// Looks ahead for `(a, b) =>`, returning the names and how many tokens they take. A
@@ -287,26 +305,34 @@ impl Parser {
 
     pub(super) fn or_expr(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.and_expr()?;
+        let mut links = 0;
         while self.eat_kw(Kw::Or) {
+            self.deeper()?;
+            links += 1;
             let rhs = self.and_expr()?;
             lhs = binary(BinOp::Or, lhs, rhs);
         }
+        self.depth -= links;
         Ok(lhs)
     }
 
     fn and_expr(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.not_expr()?;
+        let mut links = 0;
         while self.eat_kw(Kw::And) {
+            self.deeper()?;
+            links += 1;
             let rhs = self.not_expr()?;
             lhs = binary(BinOp::And, lhs, rhs);
         }
+        self.depth -= links;
         Ok(lhs)
     }
 
     fn not_expr(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.span();
         if self.eat_kw(Kw::Not) {
-            let expr = self.not_expr()?;
+            let expr = self.nested(Self::not_expr)?;
             let span = start.to(expr.span);
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::Not, expr: Box::new(expr) }, span });
         }
@@ -317,7 +343,10 @@ impl Parser {
     fn comparison(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.bit_or()?;
         let mut chain: Option<Expr> = None;
+        let mut links = 0;
         while let Some(op) = self.comparison_op() {
+            self.deeper()?;
+            links += 1;
             let rhs = self.bit_or()?;
             let pair = binary(op, lhs, rhs.clone());
             chain = Some(match chain {
@@ -326,6 +355,7 @@ impl Parser {
             });
             lhs = rhs;
         }
+        self.depth -= links;
         Ok(chain.unwrap_or(lhs))
     }
 
@@ -349,40 +379,58 @@ impl Parser {
 
     fn bit_or(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.bit_xor()?;
+        let mut links = 0;
         while self.eat_p(Punct::Pipe) {
+            self.deeper()?;
+            links += 1;
             let rhs = self.bit_xor()?;
             lhs = binary(BinOp::BitOr, lhs, rhs);
         }
+        self.depth -= links;
         Ok(lhs)
     }
 
     fn bit_xor(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.bit_and()?;
+        let mut links = 0;
         while self.eat_p(Punct::Caret) {
+            self.deeper()?;
+            links += 1;
             let rhs = self.bit_and()?;
             lhs = binary(BinOp::BitXor, lhs, rhs);
         }
+        self.depth -= links;
         Ok(lhs)
     }
 
     fn bit_and(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.shift()?;
+        let mut links = 0;
         while self.eat_p(Punct::Amp) {
+            self.deeper()?;
+            links += 1;
             let rhs = self.shift()?;
             lhs = binary(BinOp::BitAnd, lhs, rhs);
         }
+        self.depth -= links;
         Ok(lhs)
     }
 
     fn shift(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.sum()?;
+        let mut links = 0;
         loop {
             let op = match self.peek() {
                 Tok::P(Punct::ShiftLeft) => BinOp::ShiftLeft,
                 Tok::P(Punct::ShiftRight) => BinOp::ShiftRight,
-                _ => return Ok(lhs),
+                _ => {
+                    self.depth -= links;
+                    return Ok(lhs);
+                }
             };
             self.advance();
+            self.deeper()?;
+            links += 1;
             let rhs = self.sum()?;
             lhs = binary(op, lhs, rhs);
         }
@@ -390,13 +438,19 @@ impl Parser {
 
     fn sum(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.term()?;
+        let mut links = 0;
         loop {
             let op = match self.peek() {
                 Tok::P(Punct::Plus) => BinOp::Add,
                 Tok::P(Punct::Minus) => BinOp::Sub,
-                _ => return Ok(lhs),
+                _ => {
+                    self.depth -= links;
+                    return Ok(lhs);
+                }
             };
             self.advance();
+            self.deeper()?;
+            links += 1;
             let rhs = self.term()?;
             lhs = binary(op, lhs, rhs);
         }
@@ -404,15 +458,21 @@ impl Parser {
 
     fn term(&mut self) -> Result<Expr, Diagnostic> {
         let mut lhs = self.unary()?;
+        let mut links = 0;
         loop {
             let op = match self.peek() {
                 Tok::P(Punct::Star) => BinOp::Mul,
                 Tok::P(Punct::Slash) => BinOp::Div,
                 Tok::P(Punct::SlashSlash) => BinOp::FloorDiv,
                 Tok::P(Punct::Percent) => BinOp::Mod,
-                _ => return Ok(lhs),
+                _ => {
+                    self.depth -= links;
+                    return Ok(lhs);
+                }
             };
             self.advance();
+            self.deeper()?;
+            links += 1;
             let rhs = self.unary()?;
             lhs = binary(op, lhs, rhs);
         }
@@ -421,18 +481,18 @@ impl Parser {
     fn unary(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.span();
         if self.eat_p(Punct::Minus) {
-            let expr = self.unary()?;
+            let expr = self.nested(Self::unary)?;
             let span = start.to(expr.span);
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::Neg, expr: Box::new(expr) }, span });
         }
         if self.eat_p(Punct::Tilde) {
-            let expr = self.unary()?;
+            let expr = self.nested(Self::unary)?;
             let span = start.to(expr.span);
             return Ok(Expr { kind: ExprKind::Unary { op: UnaryOp::BitNot, expr: Box::new(expr) }, span });
         }
         let base = self.postfix()?;
         if self.eat_p(Punct::StarStar) {
-            let exponent = self.unary()?;
+            let exponent = self.nested(Self::unary)?;
             return Ok(binary(BinOp::Pow, base, exponent));
         }
         Ok(base)
@@ -440,7 +500,12 @@ impl Parser {
 
     fn postfix(&mut self) -> Result<Expr, Diagnostic> {
         let mut expr = self.atom()?;
+        let mut links = 0;
         loop {
+            if matches!(self.peek(), Tok::P(Punct::LParen | Punct::Dot | Punct::LBracket | Punct::Question)) {
+                self.deeper()?;
+                links += 1;
+            }
             expr = if self.eat_p(Punct::LParen) {
                 let args = self.call_args()?;
                 let span = expr.span.to(self.expect_p(Punct::RParen)?);
@@ -456,10 +521,12 @@ impl Parser {
             } else if self.eat_p(Punct::LBracket) {
                 self.index(expr)?
             } else if self.eat_p(Punct::Question) {
-                let context = if self.eat_kw(Kw::From) { Some(Box::new(self.postfix()?)) } else { None };
+                let context =
+                    if self.eat_kw(Kw::From) { Some(Box::new(self.nested(Self::postfix)?)) } else { None };
                 let span = expr.span.to(self.prev_span());
                 Expr { kind: ExprKind::Try { value: Box::new(expr), context }, span }
             } else {
+                self.depth -= links;
                 return Ok(expr);
             };
         }
@@ -609,8 +676,8 @@ impl Parser {
             Tok::Float(value) => ExprKind::Float(value),
             Tok::Duration(nanos) => ExprKind::Duration(nanos),
             Tok::Str(text) => ExprKind::Str(text),
-            Tok::FStr(parts) => ExprKind::FStr(fstring_parts(parts)?),
-            Tok::TStr(parts) => return super::template::template(parts, span),
+            Tok::FStr(parts) => ExprKind::FStr(fstring_parts(parts, self.depth)?),
+            Tok::TStr(parts) => return super::template::template(parts, span, self.depth),
             Tok::Kw(Kw::True) => ExprKind::Bool(true),
             Tok::Kw(Kw::False) => ExprKind::Bool(false),
             Tok::Kw(Kw::None) => ExprKind::None,
@@ -762,20 +829,21 @@ fn unreachable_tuple(span: Span) -> Expr {
     Expr { kind: ExprKind::Tuple(Vec::new()), span }
 }
 
-fn fstring_parts(parts: Vec<FPart>) -> Result<Vec<FStrPart>, Diagnostic> {
+fn fstring_parts(parts: Vec<FPart>, depth: usize) -> Result<Vec<FStrPart>, Diagnostic> {
     parts
         .into_iter()
         .map(|part| match part {
             FPart::Text(text) => Ok(FStrPart::Text(text)),
             FPart::Expr { source, offset, spec } => {
-                Ok(FStrPart::Expr { expr: interpolated(&source, offset, "f-string")?, spec })
+                Ok(FStrPart::Expr { expr: interpolated(&source, offset, "f-string", depth)?, spec })
             }
         })
         .collect()
 }
 
-/// The expression written in an f-string's or template's `{}`, from the source the lexer kept.
-pub(super) fn interpolated(source: &str, offset: u32, what: &str) -> Result<Expr, Diagnostic> {
+/// The expression written in an f-string's or template's `{}`, from the source the lexer kept,
+/// read as nested `depth` deep, as the string holding it is.
+pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) -> Result<Expr, Diagnostic> {
     if source.trim().is_empty() {
         return Err(Diagnostic::new(
             format!("this {what} has an empty `{{}}`"),
@@ -784,6 +852,7 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str) -> Result<Expr
         .with_help("put an expression inside, or write `{{` for a literal brace"));
     }
     let mut parser = Parser::new(super::interpolated_tokens(source, offset)?);
+    parser.depth = depth;
     let expr = parser.expr()?;
     parser.eat(&Tok::Newline);
     if !parser.at(&Tok::Eof) {
@@ -796,7 +865,7 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str) -> Result<Expr
 }
 
 /// What a default that leaves parses to: a `match` with one case, holding the statements that
-/// leave, which every engine and analysis already follows out of the expression.
+/// leave, which lowering and every analysis already follow out of the expression.
 pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
     let arm = MatchArm { pattern: Pattern::Wildcard, guard: None, body, span };
     // Expressions are told apart by span, and nothing's written here, so it's empty.
@@ -824,4 +893,24 @@ fn tuple_item_by_dot(object: &Expr, at: i64, written: Span) -> Diagnostic {
     Diagnostic::new(format!("a tuple's items are read with brackets, not `.{at}`"), written)
         .with_help(format!("write `{read}`, or unpack it into a name for each item"))
         .with_hint(format!("write `[{at}]`"), written, format!("[{at}]"))
+}
+
+/// Whether `punct` gives a name a value, as `=` and `+=` do.
+fn changes_a_name(punct: Punct) -> bool {
+    matches!(
+        punct,
+        Punct::Assign
+            | Punct::PlusEq
+            | Punct::MinusEq
+            | Punct::StarEq
+            | Punct::SlashEq
+            | Punct::AmpEq
+            | Punct::PipeEq
+            | Punct::CaretEq
+            | Punct::ShiftLeftEq
+            | Punct::ShiftRightEq
+            | Punct::SlashSlashEq
+            | Punct::PercentEq
+            | Punct::StarStarEq
+    )
 }

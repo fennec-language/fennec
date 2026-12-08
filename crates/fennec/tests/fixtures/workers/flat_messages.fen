@@ -1,8 +1,8 @@
 # Each kind of flat message, sent to a task: a string, short, long and empty; a struct of numbers,
 # bools and a narrow number; one holding strings, an optional string and bytes; and a struct of
 # those inside another. Each arrives as it was sent, and the sender keeps its own and changes it
-# after. A message that isn't flat, holding a list, still goes as a block. It prints the same with
-# flat messages sent as their words and with FENNEC_BLOCK_MESSAGES=1, and ends with nothing held.
+# after. A message that isn't flat, holding a list, still goes as a block. It ends with nothing
+# held.
 from std.concurrent import Closed, Crashed, Inbox
 
 struct Point:
@@ -41,7 +41,16 @@ def packets(inbox: Inbox[Packet], stdout: Stdout):
     for got in inbox:
         mut mine = got
         mine.note.body += " (changed by the task)"
-        stdout.print("packet", got.seq, got.at.x, got.at.near, got.note.title, got.note.body, got.note.tag, got.note.raw)
+        stdout.print(
+            "packet",
+            got.seq,
+            got.at.x,
+            got.at.near,
+            got.note.title,
+            got.note.body,
+            got.note.tag,
+            got.note.raw,
+        )
         stdout.print("its copy", mine.note.body)
 
 def bundles(inbox: Inbox[Bundle], stdout: Stdout):

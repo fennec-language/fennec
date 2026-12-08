@@ -7,7 +7,7 @@ type EnemyId = Id[Enemy]
 
 struct Enemy:
     position: Vec3
-    velocity = Vec3.zero
+    velocity = Vec3.zero()
     health = 100
 
     def take_damage(ref self, amount: int):
@@ -15,7 +15,7 @@ struct Enemy:
 
 struct World:
     enemies = Table[Enemy]()
-    player = Vec3.zero
+    player = Vec3.zero()
 
 error TargetGone:
     target: EnemyId
@@ -52,7 +52,7 @@ def main(stdout: Stdout):
     step(ref world, 2.0)
     stdout.print(world.enemies[near].position)
 
-    _ = world.enemies.modify(far, foe => foe.take_damage(25))
+    _ = world.enemies.modify(far, (foe) => foe.take_damage(25))
     stdout.print(world.enemies[far].health)
 
     _ = world.enemies.remove(near)
@@ -60,7 +60,7 @@ def main(stdout: Stdout):
         stdout.print(why)
     stdout.print(len(world.enemies), world.enemies.get(near))
 
-    weakest = min(world.enemies.values(), key=enemy => enemy.health)
+    weakest = min(world.enemies.values(), key=(enemy) => enemy.health)
     stdout.print(weakest.health)
 
 test "attacking a distant enemy fails":
@@ -70,13 +70,13 @@ test "attacking a distant enemy fails":
 
 test "attacking a removed enemy fails":
     mut world = World()
-    id = world.enemies.add(Enemy(position=Vec3.zero))
+    id = world.enemies.add(Enemy(position=Vec3.zero()))
     _ = world.enemies.remove(id)
     assert attack(ref world, id) fails TargetGone(id)
 
-test "update replaces a live enemy, and leaves a removed one's Id alone"():
+test "update replaces a live enemy, and leaves a removed one's Id alone":
     mut world = World()
-    id = world.enemies.add(Enemy(position=Vec3.zero))
+    id = world.enemies.add(Enemy(position=Vec3.zero()))
     moved = Enemy(position=Vec3(x=1.0, y=0.0, z=0.0))
     assert world.enemies.update(id, moved)
     assert world.enemies[id].position.x == 1.0

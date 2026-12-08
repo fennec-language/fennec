@@ -1,6 +1,6 @@
 //! Fixed-size arrays, `array[T, N]`: what lowering does for them beyond what it does for lists.
 //! An array's length is known here, so `len` is a number and a loop over one counts to it. What
-//! the engines take a list for is given an array's items as one.
+//! a builtin takes a list for is given an array's items as one.
 
 use fennec_check::Type;
 use fennec_syntax::{Arg, BinOp, Expr, ExprKind, Span, UnaryOp};
@@ -12,7 +12,7 @@ use crate::{InstKind, LocalId, Operand, Terminator, type_in};
 /// The name a loop through an array's items gives each, which no name in a program can be.
 const ITEM: &str = "\0array item";
 
-/// The engines' functions that go through what they're given, which take an array as a list of
+/// The builtins that go through what they're given, which take an array as a list of
 /// its items.
 const TAKE_ITEMS: &[&str] = &[
     "list",
@@ -75,7 +75,7 @@ impl Lowering<'_> {
         }
     }
 
-    /// Gives a function of the engines that goes through what it's given each array's items as a
+    /// Gives a builtin that goes through what it's given each array's items as a
     /// new list.
     pub(super) fn arrays_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) -> Lowered<()> {
         let called = name.split('.').next().unwrap_or(name);

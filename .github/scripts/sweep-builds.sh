@@ -14,7 +14,7 @@
 # starts a moment later finds no half-deleted folder: it builds from nothing.
 #
 # Left alone too, however long they've been idle, as `sweep-worktrees.sh` leaves them:
-#   - one whose name ends in `-keep`, `-base` or `-gate`: a lane's baseline or gate worktree,
+#   - one whose name ends in `-keep`, `-base` or `-gate`: a baseline or gate worktree kept on purpose,
 #     whose build it keeps on purpose, a measuring baseline above all;
 #   - one the app made for a session, named like `blissful-lederberg-d82a7e`: that session works
 #     in it.
@@ -22,7 +22,7 @@
 #   sweep-builds.sh                    deletes them, and says how much it freed
 #   sweep-builds.sh --dry-run          says what it would delete, deleting nothing
 #   sweep-builds.sh --days N           files unused for N days rather than two
-#   sweep-builds.sh --hours N          files unused for N hours: every two hours, the lanes' sweep
+#   sweep-builds.sh --hours N          files unused for N hours: every two hours, the scheduled sweep
 #                                      runs it with `--hours 2`
 #   sweep-builds.sh --worktrees DIR    the worktrees in DIR rather than this checkout's
 #

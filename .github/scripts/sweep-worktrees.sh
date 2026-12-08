@@ -6,11 +6,11 @@
 #
 # Landed means its branch's pull request was merged, which a squash merge leaves no other trace of,
 # or its last commit is on main. Left alone whatever they hold:
-#   - one whose name ends in `-keep`, `-base` or `-gate`: a lane's baseline or gate worktree,
+#   - one whose name ends in `-keep`, `-base` or `-gate`: a baseline or gate worktree kept on purpose,
 #     which it keeps on purpose;
 #   - one the app made for a session, named like `blissful-lederberg-d82a7e`: that session works
 #     in it;
-#   - one with no branch checked out, which only a lane knows the use of.
+#   - one with no branch checked out, which only whoever made it knows the use of.
 #
 # Something running in a worktree is a program whose folder is inside it, or that names it on its
 # command line. What's running is listed into files first and searched there, so the search never

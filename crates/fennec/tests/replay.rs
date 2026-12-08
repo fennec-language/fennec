@@ -146,6 +146,36 @@ def main(env: Env, stdout: Stdout):
     Ok(())
 }
 
+/// A recording names the program its replay builds and runs, so `fennec replay` takes it only as a
+/// kit is taken: from a folder anyone may write to, it's refused, saying why and what fixes it, and
+/// nothing runs. Before, a recording sent as a repro could have it build and run whatever was put
+/// at the path it named (Fable 5.2's replay audit, R4).
+#[cfg(unix)]
+#[test]
+fn a_replay_builds_its_program_only_from_a_trusted_folder() -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("trusted")?;
+    let place = dir.join("program");
+    std::fs::create_dir(&place)?;
+    let program = place.join("hello.fen");
+    std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"replayed\")\n")?;
+    let log = dir.join("hello.log");
+    let (recorded, replayed) = recorded_and_replayed(&program, b"", &log)?;
+    assert_eq!(recorded.2, Some(0), "{}", recorded.1);
+    assert_eq!(replayed, recorded);
+    std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o777))?;
+    let refused = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
+    std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!((refused.0.as_str(), refused.2), ("", Some(1)), "{}", refused.1);
+    assert!(refused.1.contains("names ") && refused.1.contains("which isn't taken"), "{}", refused.1);
+    assert!(refused.1.contains("can be written by anyone: `chmod o-w "), "{}", refused.1);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `fennec run --no-test --record` records as `--no-test` runs, without the program's tests first,
 /// which a replay never runs either: a program whose test fails is recorded and replays the same,
 /// where `--record` alone stops at the failing test and records nothing that ran.
@@ -171,6 +201,16 @@ fn a_recording_without_the_tests_first_replays_as_it_ran() -> std::io::Result<()
             .output_within()?,
     );
     assert_eq!((recorded.0.as_str(), recorded.2), ("ran\n", Some(0)), "{}", recorded.1);
+    // `--no-test` after the recording's file is the same: it was read as the program's path
+    // (fennec#2821).
+    let other_log = dir.join("untested-other-order.log");
+    let other_order = outcome(
+        &fennec_command()
+            .args(["run", "--record", &other_log.to_string_lossy(), "--no-test"])
+            .arg(&program)
+            .output_within()?,
+    );
+    assert_eq!((other_order.0.as_str(), other_order.2), ("ran\n", Some(0)), "{}", other_order.1);
     let replayed = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
     assert_eq!(without_build_hints(replayed), without_build_hints(recorded));
     std::fs::remove_dir_all(&dir)?;
@@ -284,6 +324,78 @@ fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std:
             "{to}: {}",
             replayed.1
         );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A crash's block that goes on hearing from its other tasks, and whose waits end once none of them
+/// is at work, replays as it ran: whose answers came before the cut, and the cut itself, are the
+/// recording's. A recording keeps a cut wait as a channel found closed, as it did when the crash
+/// cut it at once, so its format is the same.
+#[test]
+fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_hears")?;
+    let programs = [
+        ("jobs", include_str!("fixtures/workers/crash_in_a_job_runner.fen")),
+        ("room", include_str!("fixtures/workers/crash_with_senders_waiting_for_room.fen")),
+        ("borrows", include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.fen")),
+    ];
+    for (name, source) in programs {
+        for threads in ["1", "4"] {
+            let program = dir.join(format!("{name}.fen"));
+            std::fs::write(&program, source)?;
+            let log = dir.join(format!("{name}-{threads}.log"));
+            let mut record = fennec_command();
+            record.env("FENNEC_THREADS", threads);
+            record
+                .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+                .arg(&program)
+                .current_dir(&dir);
+            let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+            assert_eq!(recorded.2, Some(0), "{name} on {threads} threads: {}", recorded.1);
+            let mut replay = fennec_command();
+            replay.env("FENNEC_THREADS", threads);
+            replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+            let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+            assert_eq!(replayed, recorded, "{name} on {threads} threads");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A crash's block whose wait ended once a task's `stop_after` was up replays as it ran: the
+/// recording keeps the cut as a channel found closed, and the replay gives that back where the run
+/// waited, with no clock to wait on, so no bound is ever up in one.
+#[test]
+fn a_crash_s_block_cut_at_a_task_s_stop_after_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_bounded")?;
+    let program = dir.join("bounded.fen");
+    std::fs::write(&program, include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.fen"))?;
+    for threads in ["1", "4"] {
+        let log = dir.join(format!("bounded-{threads}.log"));
+        let mut record = fennec_command();
+        record.env("FENNEC_THREADS", threads);
+        record.args(["run", "--no-test", "--record", &log.to_string_lossy()]).arg(&program).current_dir(&dir);
+        let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+        assert_eq!(recorded.2, Some(0), "on {threads} threads: {}", recorded.1);
+        assert_eq!(
+            recorded.0,
+            include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.out"),
+            "on {threads} threads"
+        );
+        let mut replay = fennec_command();
+        replay.env("FENNEC_THREADS", threads);
+        replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+        let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+        assert_eq!(replayed, recorded, "on {threads} threads");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -729,12 +841,7 @@ fn a_recording_that_cant_be_opened_stops_the_program() -> std::io::Result<()> {
     let program = dir.join("hello.fen");
     std::fs::write(&program, "def main(stdout: Stdout, clock: Clock):\n    stdout.print(clock.now())\n")?;
     let executable = dir.join("hello");
-    let built = fennec_command()
-        .args(["build", "--llvm"])
-        .arg(&program)
-        .arg("-o")
-        .arg(&executable)
-        .output_within()?;
+    let built = fennec_command().args(["build"]).arg(&program).arg("-o").arg(&executable).output_within()?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let missing = dir.join("no such folder").join("log");
     for variable in ["FENNEC_RECORD", "FENNEC_REPLAY"] {
@@ -786,6 +893,17 @@ fn a_recorded_server_replays_its_rounds_with_no_network() -> std::io::Result<()>
     assert!(status.success(), "the recorded server failed");
     let recorded = format!("{port}\n{rest}");
     assert_eq!(rest.trim(), (0..20).map(|n| 6 + n).sum::<usize>().to_string());
+    // The recording notes the most rounds it had running at once, as many as its replay starts at
+    // once: one client after another, so a few at most of its 21, noted as the fewest it notes.
+    let held = std::fs::read(&log)?;
+    let at = held
+        .windows(9)
+        .position(|part| part == b"most open")
+        .ok_or_else(|| std::io::Error::other("the recording doesn't note the most rounds it had running"))?;
+    let noted = held.get(at + 9..at + 21).ok_or_else(|| std::io::Error::other("cut short"))?;
+    assert_eq!(noted.get(..4), Some(&8_u32.to_le_bytes()[..]), "{noted:?}");
+    let most = u64::from_le_bytes(noted.get(4..).and_then(|word| word.try_into().ok()).unwrap_or_default());
+    assert_eq!(most, 1024, "the most rounds running at once");
     for threads in ["4", "1"] {
         let replayed = fennec_command()
             .env("FENNEC_THREADS", threads)
@@ -904,7 +1022,7 @@ fn a_replay_hands_on_a_locks_turn_when_its_given_back() -> std::io::Result<()> {
 /// The replay fuzz target's program that hung after #2283: `t1` takes `b`, then `t0` takes `a` and
 /// `b` at once, recorded on one worker. A replay took `a`, then waited for its turn at `b`, which
 /// was `t1`'s. Holding `a`, `t0` couldn't make way on its worker, and `t1` was behind it there.
-const TURNS_AT_TWO_LOCKS: &str = "from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout
+const TURNS_AT_TWO_LOCKS: &str = "from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut
 from std.net import Connection, NetError, Server
 from std.time import Duration
 
@@ -921,12 +1039,12 @@ def counted(turns: int) -> int:
 
 # The next number, if it comes within `wait`: -1 when it doesn't, -2 when the inbox closed.
 def got_within(inbox: Inbox[int], wait: Duration) -> int:
-    got = inbox.receive_within(wait) except Timeout(): return -1
+    got = inbox.receive_within(wait) except TimedOut(): return -1
     return got else -2
 
 # Sends `number` within `wait`, or gives up, when the task has ended or its inbox stays full.
 def handed(to: Sender[int], number: int, wait: Duration):
-    to.send_within(number, wait) except Closed() | Timeout(): return
+    to.send_within(number, wait) except Closed() | TimedOut(): return
 
 def task_0(a: shared Account, b: shared Account, inbox: Inbox[int], stdout: Stdout):
     got_0 = inbox.receive() else -1
@@ -1007,7 +1125,7 @@ fn a_replay_waits_for_every_turn_a_lock_of_two_values_has_before_taking_either()
     std::fs::write(&program, TURNS_AT_TWO_LOCKS)?;
     let executable = dir.join("accounts");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1073,9 +1191,9 @@ def mover(fs: Fs, savings: shared Account, checking: shared Account, start: int,
 def main(fs: Fs, stdout: Stdout) fails IoError | Crashed:
     shared savings = Account(total=100)
     shared checking = Account(total=100)
-    with launch(() => mover(fs, savings=savings, checking=checking, start=10, stdout=stdout)?)?:
-        with launch(() => mover(fs, savings=savings, checking=checking, start=20, stdout=stdout)?)?:
-            with launch(() => mover(fs, savings=savings, checking=checking, start=30, stdout=stdout)?)?:
+    with launch(() => mover(fs, savings=savings, checking=checking, start=10, stdout=stdout))?:
+        with launch(() => mover(fs, savings=savings, checking=checking, start=20, stdout=stdout))?:
+            with launch(() => mover(fs, savings=savings, checking=checking, start=30, stdout=stdout))?:
                 moved(fs, giving=savings, taking=checking, amount=1, stdout=stdout)?
     lock savings, checking as held_savings, held_checking:
         stdout.print(\"savings\", held_savings.total, \"checking\", held_checking.total)
@@ -1094,7 +1212,7 @@ fn reads_and_prints_inside_locks_of_two_values_replay_as_they_ran() -> std::io::
     std::fs::write(dir.join("note.txt"), "kept\n")?;
     let executable = dir.join("moves");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1183,7 +1301,7 @@ fn readers_of_two_values_at_once_replay_however_their_entries_crossed() -> std::
     std::fs::write(&program, TWO_READERS)?;
     let executable = dir.join("readers");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1219,7 +1337,7 @@ fn readers_of_two_values_at_once_replay_however_their_entries_crossed() -> std::
     Ok(())
 }
 
-const FLAT_NOTES: &str = "from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+const FLAT_NOTES: &str = "from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 from std.time import Duration
 
 struct Note:
@@ -1241,7 +1359,7 @@ def long_text(user: int) -> str:
 # Whether a note came within a millisecond, which none does: `main` sends nothing until it hears
 # that this one gave up.
 def waited(inbox: Inbox[Note]) -> str:
-    _ = inbox.receive_within(1ms) except Timeout(): return \"nothing came in time\"
+    _ = inbox.receive_within(1ms) except TimedOut(): return \"nothing came in time\"
     return \"a note came early\"
 
 # Takes notes once `main` says to, which it does once its offers are done, so they find the inbox
@@ -1255,14 +1373,14 @@ def reader(inbox: Inbox[Note], heard: Sender[str], go: Channel[int], stdout: Std
 
 # Sends a note from `user` if there's room for it within `wait`, saying whether it went.
 def offered(to: Sender[Note], user: int, wait: Duration) -> str:
-    to.send_within(Note(user=user, room=\"lobby\", text=long_text(user)), wait) except Closed() | Timeout(): return \"full\"
+    to.send_within(Note(user=user, room=\"lobby\", text=long_text(user)), wait) except Closed() | TimedOut(): return \"full\"
     return \"sent\"
 
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[str](size=1) as heard:
         back = heard.sender()
         with channel[int](size=1) as go:
-            with launch((inbox) => reader(inbox, heard=back, go=go, stdout=stdout)?, inbox_size=1)? as to_reader:
+            with launch((inbox) => reader(inbox, heard=back, go=go, stdout=stdout), inbox_size=1)? as to_reader:
                 stdout.print(\"main heard\", heard.receive() else \"nothing\")
                 for user in range(6):
                     stdout.print(\"main\", user, offered(to_reader, user=user, wait=0ms if user % 2 == 0 else 1ms))
@@ -1287,7 +1405,7 @@ fn flat_messages_replay_as_they_ran_on_one_thread_and_four() -> std::io::Result<
     std::fs::write(&program, FLAT_NOTES)?;
     let executable = dir.join("notes");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1376,7 +1494,7 @@ fn copied_tables_replay_as_they_ran_on_four_threads_and_one() -> std::io::Result
     std::fs::write(&program, include_str!("fixtures/tables_copied.fen"))?;
     let executable = dir.join("tables");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1410,29 +1528,29 @@ fn copied_tables_replay_as_they_ran_on_four_threads_and_one() -> std::io::Result
 
 /// `main` printing before and after receives that time out, which a recording waits out and a
 /// replay doesn't.
-const KEPT_TO_THE_END: &str = "from std.concurrent import Closed, Timeout, channel
+const KEPT_TO_THE_END: &str = "from std.concurrent import Closed, TimedOut, channel
 
 def main(stdout: Stdout) fails Closed:
     with channel[int](size=1) as jobs:
         stdout.print(\"before the wait\")
-        first = jobs.receive_within(1ms) except Timeout(): -1
+        first = jobs.receive_within(1ms) except TimedOut(): -1
         stdout.print(\"after the wait\", first)
-        second = jobs.receive_within(1ms) except Timeout(): -2
+        second = jobs.receive_within(1ms) except TimedOut(): -2
         stdout.print(\"at the end\", second)
 ";
 
 /// The same, with a `parallel` loop printing from its pieces between, run on `main`'s thread.
-const KEPT_BEFORE_A_RANGE: &str = "from std.concurrent import Closed, Timeout, channel
+const KEPT_BEFORE_A_RANGE: &str = "from std.concurrent import Closed, TimedOut, channel
 
 def main(stdout: Stdout) fails Closed:
     with channel[int](size=1) as jobs:
         stdout.print(\"before the wait\")
-        first = jobs.receive_within(1ms) except Timeout(): -1
+        first = jobs.receive_within(1ms) except TimedOut(): -1
         stdout.print(\"after the wait\", first)
         for item in parallel([1, 2, 3]):
             stdout.print(\"piece\", item)
         stdout.print(\"after the pieces\")
-        second = jobs.receive_within(1ms) except Timeout(): -2
+        second = jobs.receive_within(1ms) except TimedOut(): -2
         stdout.print(\"at the end\", second)
 ";
 
@@ -1746,7 +1864,7 @@ def serving(server: Server, stdout: Stdout) fails NetError:
 def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => serving(server, stdout=stdout)?, stop_after=50ms)?:
+        with launch(() => serving(server, stdout=stdout), stop_after=50ms)?:
             with net.connect(\"127.0.0.1\", port)? as first:
                 first.write(\"hello\\n\")?
                 stdout.print(first.read_line()? else \"nothing\")
@@ -2031,7 +2149,7 @@ fn a_server_recorded_stopping_when_asked_replays_its_drain() -> std::io::Result<
     std::fs::write(&program, STOPPING_SERVER)?;
     let executable = dir.join("server");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -2176,7 +2294,7 @@ fn tasks_contending_for_a_lock_replay_the_order_they_took_it() -> std::io::Resul
 
 /// The main thread and a task trading messages through two channels with waits of 5 µs, so how
 /// many sends and receives time out, and what's received, are the machine's to say.
-const WAITS_TIMED_OUT_OR_NOT: &str = "from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+const WAITS_TIMED_OUT_OR_NOT: &str = "from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 from std.time import Duration
 
 def echo(to: Channel[int], back: Channel[int]):
@@ -2190,16 +2308,16 @@ def trade(stdout: Stdout, to: Channel[int], back: Channel[int]):
     mut waited = 0
     mut total = 0
     for n in range(3000):
-        to.send_within(n, Duration(nanos=5_000)) except Timeout() | Closed():
+        to.send_within(n, Duration(nanos=5_000)) except TimedOut() | Closed():
             waited += 1
-        got: int? = back.receive_within(Duration(nanos=5_000)) except Timeout():
+        got: int? = back.receive_within(Duration(nanos=5_000)) except TimedOut():
             waited += 1
             None
         if got is not None:
             total += got
     stdout.print(waited, total)
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     with channel[int](size=1) as to:
         with channel[int](size=4096) as back:
             with launch(() => echo(to, back=back))?:
@@ -2310,7 +2428,7 @@ def outer(clock: Clock, stdout: Stdout) fails Crashed:
     stdout.print(\"outer never said\")
 
 def main(clock: Clock, stdout: Stdout) fails Crashed:
-    with launch(() => outer(clock, stdout=stdout)?, stop_after=20ms)?:
+    with launch(() => outer(clock, stdout=stdout), stop_after=20ms)?:
         pass
     stdout.print(\"both are over\")
 ";
@@ -2344,7 +2462,7 @@ def outer(clock: Clock, stdout: Stdout) fails Crashed:
     stdout.print(\"outer never said\")
 
 def gives_up(clock: Clock, stdout: Stdout) fails Crashed | Gave:
-    with launch(() => outer(clock, stdout=stdout)?)?:
+    with launch(() => outer(clock, stdout=stdout))?:
         clock.sleep(5ms)
         fail Gave(at=1)
 
@@ -2383,7 +2501,7 @@ def main(net: Net, stdout: Stdout) fails Crashed | NetError:
     with net.listen(0)? as server:
         with net.connect(\"127.0.0.1\", server.port)? as first:
             with server.accept()? as taken:
-                with launch(() => waits(first, stdout=stdout)?, stop_after=20ms)?:
+                with launch(() => waits(first, stdout=stdout), stop_after=20ms)?:
                     pass
                 stdout.print(\"the stopped one is over\", taken)
 ";
@@ -2596,7 +2714,7 @@ def late(clock: Clock, to: Sender[int]) fails Closed:
 
 def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
     with channel[int](size=1) as numbers:
-        with launch(() => late(clock, to=numbers.sender())?)?:
+        with launch(() => late(clock, to=numbers.sender()))?:
             stdout.print(\"before\")
             stdout.print(numbers.receive() else -1)
 ";
@@ -2665,8 +2783,8 @@ def turns(stdout: Stdout, name: str, mine: Channel[int], theirs: Channel[int], c
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as to_first:
         with channel[int](size=1) as to_second:
-            with launch(() => turns(stdout, \"first\", mine=to_first, theirs=to_second, count=200)?)?:
-                with launch(() => turns(stdout, \"second\", mine=to_second, theirs=to_first, count=200)?)?:
+            with launch(() => turns(stdout, \"first\", mine=to_first, theirs=to_second, count=200))?:
+                with launch(() => turns(stdout, \"second\", mine=to_second, theirs=to_first, count=200))?:
                     pass
     stdout.print(\"done\")
 ";

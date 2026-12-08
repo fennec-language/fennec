@@ -1,6 +1,6 @@
 //! `std.math` gives what glam gives. `examples/game_math.fen` prints each operation of the `D`
 //! types on fixed inputs, and `examples/game_math_f32.fen` of the `f32` ones, and the examples'
-//! tests hold their `.out`s on every engine. This reads each `.out` beside what glam printed for
+//! tests hold their `.out`s built natively. This reads each `.out` beside what glam printed for
 //! the same inputs, `fixtures/game_math.glam` and `fixtures/game_math_f32.glam`: see
 //! `bench/realworld/twin/game_math_check.rs` and `game_math_f32_check.rs`. Every number has to be
 //! the same `f64` or `f32`, bit for bit: `std.math` uses glam's formulas in glam's order, and

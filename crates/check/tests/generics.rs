@@ -357,6 +357,47 @@ fn function_types_let_arrow_functions_be_passed_to_your_own_functions() {
     );
 }
 
+/// Functions that take and give back the same are one function type: a list or a dict holds them
+/// side by side, written under that type or not, and an arrow among them takes its parameters'
+/// types from it. One that takes or gives back something else, or has type parameters of its
+/// own, doesn't fit, and is said as its type.
+#[test]
+fn functions_of_one_type_go_in_one_list_or_dict() {
+    let program = "
+        def doubled(number: int) -> int:
+            return number * 2
+
+        def tripled(number: int) -> int:
+            return number * 3
+
+        def shout(text: str) -> str:
+            return text.upper()
+
+        def same[T](value: T) -> T:
+            return value
+
+        def main(stdout: Stdout):
+            steps: list[(int) -> int] = [doubled, tripled]
+            plain = [doubled, tripled]
+            named: dict[str, (int) -> int] = {'double': doubled, 'triple': tripled}
+            loose = {'double': doubled, 'triple': tripled}
+            mixed: list[(int) -> int] = [doubled, number => number + 1]
+            stdout.print(steps[1](2), plain[0](2), named['double'](3), loose['triple'](1), mixed[1](1))
+            wrong: list[(int) -> int] = [doubled, shout]
+            apart = [doubled, shout]
+            generic: dict[str, (int) -> int] = {'same': same}
+            stdout.print(len(wrong), len(apart), len(generic))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "an item here should be a (int) -> int, but this is a function @ shout",
+            "this list mixes a (int) -> int and a (str) -> str @ [doubled, shout]",
+            "an item here should be a (int) -> int, but this is a function @ same",
+        ]
+    );
+}
+
 #[test]
 fn self_in_an_interface_is_the_type_that_fits_it() {
     let program = "

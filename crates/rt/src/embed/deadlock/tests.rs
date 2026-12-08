@@ -132,6 +132,6 @@ fn a_blocked_waits_note_stops_holding_while_a_crash_of_a_task_its_code_launched_
     assert!(note.holds(), "nothing's crashed");
     launcher.task_crashed();
     assert!(!note.holds(), "a crash wakes it");
-    launcher.crash_said();
+    launcher.crash_said(&launcher);
     assert!(note.holds(), "once the crash is said, it waits as before");
 }

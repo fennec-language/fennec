@@ -275,7 +275,7 @@ impl FnCx<'_> {
     }
 
     /// A result's type with the errors `taken` by earlier cases left out of its error, when that
-    /// leaves one: `case Err(error)` after `case Err(Timeout(...))` on `fails SqlError | Timeout`
+    /// leaves one: `case Err(error)` after `case Err(TimedOut(...))` on `fails SqlError | TimedOut`
     /// holds a `SqlError`.
     fn without_taken(&self, subject: &Type, taken: &[String]) -> Type {
         let settled = self.checker.settled(subject);
@@ -370,10 +370,20 @@ impl FnCx<'_> {
             .collect()
     }
 
-    /// Notes a `case` that names a case of the enum or error being matched without its dot. On a
-    /// result, a name with no dot means a case of the error and a dot means one of the value, so
-    /// a dot wouldn't mean the same there, and nothing's noted.
+    /// Notes a `case` that names a case of the enum or error being matched without its dot, each
+    /// alternative of an or-pattern on its own: `case Open(r) | Shut(r):` is two. On a result, a
+    /// name with no dot means a case of the error and a dot means one of the value, so a dot
+    /// wouldn't mean the same there, and nothing's noted.
     fn note_undotted_case(&mut self, pattern: &Pattern, subject: &Type, span: Span) {
+        // An alternative's place in the text isn't in the tree, so its fix is worked out from
+        // the text afterwards, by `add_pattern_fixes`; a whole pattern starts after `case `.
+        let alone = !matches!(pattern, Pattern::Or(_));
+        for alternative in alternatives(pattern) {
+            self.note_undotted_alternative(alternative, subject, span, alone);
+        }
+    }
+
+    fn note_undotted_alternative(&mut self, pattern: &Pattern, subject: &Type, span: Span, alone: bool) {
         let Pattern::Variant { name, dotted: false, .. } = pattern else { return };
         let (Type::Named(owner) | Type::Generic(owner, _)) = self.checker.settled(subject) else { return };
         // `case Kind.One:` where the type is known is written `case .One:`.
@@ -388,11 +398,10 @@ impl FnCx<'_> {
             let start = span.start + 5;
             let prefix = u32::try_from(written.len()).unwrap_or(0) + 1;
             let message = format!("the type here is known, so write this case as `.{case}`");
-            self.error(
-                Diagnostic::new(message, span)
-                    .with_help("`fennec fix` makes this change")
-                    .with_fix(Span { start, end: start + prefix }, "."),
-            );
+            let said = Diagnostic::new(message, span)
+                .with_help("`fennec fix` makes this change")
+                .with_kind(fennec_syntax::Kind::Undotted { case: case.to_string() });
+            self.error(if alone { said.with_fix(Span { start, end: start + prefix }, ".") } else { said });
             return;
         }
         let info = self.checker.program.type_info(&owner);
@@ -403,11 +412,10 @@ impl FnCx<'_> {
             // The pattern starts after `case` and its one space, as `fennec fmt` writes it.
             let start = span.start + 5;
             let message = format!("the type here is known, so write this case as `.{name}`");
-            self.error(
-                Diagnostic::new(message, span)
-                    .with_help("`fennec fix` makes this change")
-                    .with_fix(Span { start, end: start }, "."),
-            );
+            let said = Diagnostic::new(message, span)
+                .with_help("`fennec fix` makes this change")
+                .with_kind(fennec_syntax::Kind::Undotted { case: name.clone() });
+            self.error(if alone { said.with_fix(Span { start, end: start }, ".") } else { said });
         }
     }
 
@@ -615,7 +623,12 @@ impl FnCx<'_> {
         }
         let message = format!("`{variant}` {POSITIONAL}");
         let help = crate::named::help(variant, names);
-        self.error(Diagnostic::new(message, span).with_help(help));
+        let kind = fennec_syntax::Kind::Positional {
+            // As the message says it, a name from another kit dotted.
+            variant: variant.replace(fennec_syntax::KIT_MARK, "."),
+            fields: names.to_vec(),
+        };
+        self.error(Diagnostic::new(message, span).with_help(help).with_kind(kind));
     }
 
     /// `a | b`: each alternative has to bind the same names, with the same types.
@@ -630,6 +643,9 @@ impl FnCx<'_> {
             self.pop();
         }
         let Some((first, rest)) = bound.split_first() else { return };
+        // After a mistake in what they bind, each name is still bound, as unknown, so a use of it
+        // says nothing more and never reads a name from outside the `case`.
+        let every: Vec<String> = bound.iter().flatten().map(|(name, _)| name.clone()).collect();
         for other in rest {
             let only_some = first
                 .iter()
@@ -647,6 +663,7 @@ impl FnCx<'_> {
                 self.error(Diagnostic::new(message, span).with_help(format!(
                     "bind `{name}` in every alternative, or write `_` in its place in all of them"
                 )));
+                self.declare_unknown(&every, span);
                 return;
             }
             for ((name, ty), (_, other_ty)) in first.iter().zip(other) {
@@ -655,12 +672,24 @@ impl FnCx<'_> {
                         format!("`{name}` is {} in one alternative and {} in another", a(ty), a(other_ty));
                     let help = "write the alternatives as cases of their own, each with its own body, as `case .Square(side):`";
                     self.error(Diagnostic::new(message, span).with_help(help));
+                    self.declare_unknown(&every, span);
                     return;
                 }
             }
         }
         for (name, ty) in first.clone() {
             self.declare(&name, ty, false, span);
+        }
+    }
+
+    /// Each of `names` bound once, as a type a mistake already said has left unknown.
+    fn declare_unknown(&mut self, names: &[String], span: Span) {
+        let mut done: Vec<&String> = Vec::new();
+        for name in names {
+            if !done.contains(&name) {
+                self.declare(name, Type::Unknown, false, span);
+                done.push(name);
+            }
         }
     }
 
@@ -750,7 +779,7 @@ impl FnCx<'_> {
         if !dotted && matches!(kind, Some(TypeKind::Struct | TypeKind::Error)) {
             return Some((name.to_owned(), None));
         }
-        match self.checker.program.enums_with_case(name).as_slice() {
+        match self.checker.program.enums_with_case(name, span).as_slice() {
             [owner] if dotted && *subject == Type::Unknown => Some((owner.clone(), Some(name.to_owned()))),
             _ => None,
         }

@@ -6,20 +6,20 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built_unpinned, count, counts_of, fennec, folder, outcome, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, read_until_its_last_use, ready,
-    same_as_expected_in_both_builds, same_as_pinned, same_in_place_and_boxed,
+    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds, read_until_its_last_use,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct holding a `u64`, an `f32`, `bytes`, a set, a text, a `str?` and a dict is held in place,
 /// as are a program's own types named `Option`, `Match`, `Table` and `Id`: each compared with `==`,
 /// printed, copied and changed, its copy unchanged, and used as a dict's value, after other values
-/// of the same shape are made. It prints the same boxed.
+/// of the same shape are made. It prints what it should and ends with nothing held.
 #[test]
-fn a_struct_holding_any_kind_of_field_is_held_in_place_as_it_prints_boxed() -> std::io::Result<()> {
+fn a_struct_holding_any_kind_of_field_is_held_in_place() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_in_place_and_boxed("any_field_in_place", ANY_FIELD_IN_PLACE, ANY_FIELD_IN_PLACE_PRINTS)
+    prints_holding_nothing("any_field_in_place", ANY_FIELD_IN_PLACE, ANY_FIELD_IN_PLACE_PRINTS)
 }
 
 const ANY_FIELD_IN_PLACE: &str = r#"# Each kind of field Fable's matrix was missing, in a struct that's now held in place: made after
@@ -89,13 +89,14 @@ Option(value=1, label="a label long enough for a block 1") Match(text="a matched
 "#;
 
 /// Fable's ten shapes of types that hold themselves, each made, copied, compared and printed: the
-/// blocks only those that contain themselves by value. It prints the same with every type boxed.
+/// blocks only those that contain themselves by value. It prints what it should and ends with
+/// nothing held.
 #[test]
-fn types_holding_themselves_every_way_print_the_same_in_place_and_boxed() -> std::io::Result<()> {
+fn types_holding_themselves_every_way_print_what_they_should() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_in_place_and_boxed("shapes_in_place", SHAPES_IN_PLACE, SHAPES_IN_PLACE_PRINTS)
+    prints_holding_nothing("shapes_in_place", SHAPES_IN_PLACE, SHAPES_IN_PLACE_PRINTS)
 }
 
 const SHAPES_IN_PLACE: &str = r#"# The recursive shapes the block decision has to get right.
@@ -323,7 +324,9 @@ def main(stdout: Stdout):
     copied = holder
     lock copied.audit as ref lines:
         lines.append("written through a copy")
-    same = holder == copied
+    # A struct holding a `shared` value isn't compared whole: what it holds there is read under
+    # its lock. Its own fields are.
+    same = holder.label == copied.label
     lock holder.audit as lines:
         stdout.print(len(lines), lines[0], same)
     talker = Talker(out=stdout, word="a word long enough for a block of its own", tags={})
@@ -361,35 +364,26 @@ a teller long enough for a block told
 /// nothing, an int, a long text, a list, a dict, an optional, a struct in place and one in a block,
 /// on success and on failure, `fails A | B`, and a failure passed up through three `?`. Called
 /// directly, through a function value and an arrow, by `parallel` workers, out of `lock ... as ref`
-/// and in a launched task. Built both ways, kept in place and as a block (`FENNEC_BOXED_RESULTS`),
-/// in dev and release, each printing the same and holding nothing at the end.
+/// and in a launched task. Built in dev and release, each printing the same and holding nothing at
+/// the end.
 #[test]
 fn a_result_of_every_kind_is_kept_in_place_wherever_it_is_given_back() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for boxed in ["0", "1"] {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
-            let dir = folder("results_in_place")?;
-            let (program, executable) = (dir.join("results.fen"), dir.join("results"));
-            std::fs::write(&program, RESULTS_IN_PLACE)?;
-            let mut command = crate::executables::fennec_command();
-            command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
-            if boxed == "1" {
-                command.env("FENNEC_BOXED_RESULTS", "1");
-            }
-            let built = command.output_before(FENNEC_DEADLINE)?;
-            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-            let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
-            std::fs::remove_dir_all(&dir)?;
-            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                "5157 1164 5157 566 570 140\n",
-                "boxed {boxed} {how:?}: {said}"
-            );
-            assert!(said.lines().any(|line| line.ends_with(" live 0")), "boxed {boxed} {how:?}: {said}");
-        }
+    for how in [&[][..], &["--release"][..]] {
+        let dir = folder("results_in_place")?;
+        let (program, executable) = (dir.join("results.fen"), dir.join("results"));
+        std::fs::write(&program, RESULTS_IN_PLACE)?;
+        let mut command = crate::executables::fennec_command();
+        command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
+        std::fs::remove_dir_all(&dir)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "5157 1164 5157 566 570 140\n", "{how:?}: {said}");
+        assert!(said.lines().any(|line| line.ends_with(" live 0")), "{how:?}: {said}");
     }
     Ok(())
 }
@@ -531,7 +525,7 @@ def main(stdout: Stdout) fails Crashed | Oops:
     for n in range(rounds):
         in_lock += locked(out, n=n)
     for n in [0, 3, 6]:
-        with launch(() => tasked(n, out)?)?:
+        with launch(() => tasked(n, out))?:
             pass
     lock out as held:
         stdout.print(direct, valued, workers, generated(rounds), in_lock, held.seen)
@@ -1261,7 +1255,7 @@ def main(stdout: Stdout):
     stdout.print(count(s), backwards(s), s[7], s[-2], s[3], s[0])
     return
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         for proofs in ["0", "1"] {
             let dir = folder("string_cursor")?;
             let (program, executable) = (dir.join("cursor.fen"), dir.join("cursor"));
@@ -1316,13 +1310,11 @@ fn a_place_is_found_again_after_a_call_changes_its_index() -> std::io::Result<()
     )?;
     let executable = dir.join("place");
     let (program, executable_name) = (program.to_string_lossy().into_owned(), executable.to_string_lossy());
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable_name], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable_name], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let stopped = fennec(
-        &["build", "--llvm", &refused.to_string_lossy(), "-o", &dir.join("refused").to_string_lossy()],
-        &dir,
-    )?;
+    let stopped =
+        fennec(&["build", &refused.to_string_lossy(), "-o", &dir.join("refused").to_string_lossy()], &dir)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 11 14 3\n");
     assert!(!stopped.status.success());
@@ -1357,14 +1349,11 @@ fn mut_arguments_to_different_fields_both_change_and_overlapping_ones_dont_build
         ),
     )?;
     let executable = dir.join("apart");
-    let built =
-        fennec(&["build", "--llvm", &apart.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &apart.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
-    let refused = fennec(
-        &["build", "--llvm", &together.to_string_lossy(), "-o", &dir.join("together").to_string_lossy()],
-        &dir,
-    )?;
+    let refused =
+        fennec(&["build", &together.to_string_lossy(), "-o", &dir.join("together").to_string_lossy()], &dir)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours.0, "1 10\n");
     assert!(!refused.status.success());
@@ -1593,7 +1582,7 @@ fn a_ref_argument_that_holds_less_is_refused_before_the_ir() -> std::io::Result<
          total = numbers[2] + 1\n    stdout.print(numbers, total)\n    return\n",
     )?;
     let built = fennec(
-        &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join("ref_holds_less").to_string_lossy()],
+        &["build", &program.to_string_lossy(), "-o", &dir.join("ref_holds_less").to_string_lossy()],
         &dir,
     )?;
     std::fs::remove_dir_all(&dir)?;
@@ -1956,6 +1945,28 @@ def main(stdout: Stdout):
         )?,
         "Table([Unit(health=2, target=7), Unit(health=6, target=0)])\n\
          {\"a\": Unit(health=11, target=0), \"b\": Unit(health=2, target=0)}\n{\"x\": 3}\n"
+    );
+    Ok(())
+}
+
+/// `for _, ref value in x.items()` throws the key away and changes each value where it is,
+/// natively. Before, it stopped with an internal error, as the loop read `_` for its key.
+#[test]
+fn a_ref_over_items_can_throw_its_key_away_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    assert_eq!(
+        printed_by(
+            "ref_over_items_key_thrown_away",
+            r"def main(stdout: Stdout):
+    mut healths = {1: 3, 2: 9}
+    for _, ref health in healths.items():
+        health -= 1
+    stdout.print(healths)
+"
+        )?,
+        "{1: 2, 2: 8}\n"
     );
     Ok(())
 }
@@ -2351,7 +2362,7 @@ fn a_borrow_lent_to_a_call_that_changes_where_it_came_from_has_an_owner() -> std
         return Ok(());
     }
     let expected = "8000 [1, 2, 3] [4, 5, 6]\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("borrow_lent_to_change", BORROW_LENT_TO_CHANGE, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
         let dir = folder("borrow_lent_to_change_checked")?;
@@ -2412,7 +2423,7 @@ fn a_name_given_its_own_value_keeps_what_it_holds() -> std::io::Result<()> {
         return Ok(());
     }
     let expected = "B(a) Unit(hp=1, tags=[1, 2]) Pack(unit=Unit(hp=2, tags=[3]), names=[\"n\"]) [Unit(hp=3, tags=[4, 5])] Unit(hp=4, tags=[7]) 2 3\n[6]\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("own_value", OWN_VALUE, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
     }
@@ -2548,7 +2559,7 @@ fn a_ref_loop_over_items_holding_blocks_copies_nothing() -> std::io::Result<()> 
     }
     let dir = folder("ref_loops_holding_blocks")?;
     std::fs::write(dir.join("ref_loops_holding_blocks.fen"), REF_LOOPS_HOLDING_BLOCKS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "ref_loops_holding_blocks", how)?;
         assert_eq!(printed, "24110 1000 3225 2000\n", "{how:?}");
         assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2644,7 +2655,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
     }
     let dir = folder("array_ref_loop")?;
     std::fs::write(dir.join("array_ref_loop.fen"), ARRAY_REF_LOOP)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "array_ref_loop", how)?;
         assert_eq!(
             printed,
@@ -2660,7 +2671,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
             &format!("    for _ in range({times}):\n        bump(ref cells)\n"),
         );
         std::fs::write(dir.join(format!("{name}.fen")), source)?;
-        let (_, counts) = printed_and_counts(&dir, &name, &["--llvm"])?;
+        let (_, counts) = printed_and_counts(&dir, &name, &[])?;
         Ok(count(&counts, "copies"))
     };
     let (once, often) = (rounds(1)?, rounds(20)?);
@@ -2668,7 +2679,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
     // `cells[at].x += 1`, and an item copied out with `mut` and put back, take it out too: eighty
     // of each copy only what the items first shared, and what the copy kept first shares.
     std::fs::write(dir.join("array_item_forms.fen"), ARRAY_ITEM_FORMS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "array_item_forms", how)?;
         assert_eq!(printed, "8080 86 8\n0 6 4\n", "{how:?}");
         assert!(count(&counts, "copies") < Some(30) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2912,11 +2923,11 @@ def main(stdout: Stdout):
         set_token(ref token, other)
         mut people = [Person(long + "a", 1), Person(long + "b", 2), Person(long + "c", 3)]
         gone = people.pop() else return
-        first = people.pop(0)
+        first = people.pop(0) else return
         _ = people.pop()
         mut tokens = [Token.Word(long + "a"), Token.Blank, Token.Word(long + "b"), Token.Word(long + "c")]
         last = tokens.pop() else return
-        early = tokens.pop(0)
+        early = tokens.pop(0) else return
         _ = tokens.pop(0)
         tokens.remove_where((item) => item == .Blank)
         total += len(gone.name) + len(first.name) + len(people) + len(tokens)
@@ -2939,7 +2950,7 @@ fn a_constant_struct_in_place_keeps_its_blocks_for_the_whole_run() -> std::io::R
     let dir = folder("constant_blocks_kept")?;
     let (program, executable) = (dir.join("kept.fen"), dir.join("kept"));
     std::fs::write(&program, CONSTANT_BLOCKS_KEPT)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())

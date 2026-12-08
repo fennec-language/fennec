@@ -3,4 +3,4 @@
 -6
 exit 1
 error: index 4 is out of range for length 4
---> n7_way_out_holds_nested.fen:9:24
+--> n7_way_out_holds_nested.fen:15:24

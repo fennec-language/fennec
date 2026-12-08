@@ -51,8 +51,8 @@ def combine(join: (int, int) -> int, left_value: int, right_value: int) -> int:
     return join(left_value, right_value)
 
 def main(stdout: Stdout):
-    # A named constructor that takes nothing can be used without parentheses.
-    stdout.print(Light.default(), Light.default, Light.Green)
+    # A function on a type is called with its brackets, even one taking nothing. A case needs none.
+    stdout.print(Light.default(), Light.Red, Light.Green)
     # A case name that only one enum has needs no type in front of it.
     stdout.print([.Heads, .Tails], .Green)
 

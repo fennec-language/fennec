@@ -1,4 +1,4 @@
-//! Writes `shared T` and `lock` in as what every engine runs today, once a program checks:
+//! Writes `shared T` and `lock` in as what the compiler builds today, once a program checks:
 //! each `shared T` is given a `shared` declaration holding one field, `value: T`, which the
 //! written `shared T` then means, so every message still says what was written, and
 //! `lock x as ref s:` becomes `with x as ref s__lock:` with each `s` read as `s__lock.value`.

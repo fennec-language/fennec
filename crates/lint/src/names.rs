@@ -12,12 +12,14 @@ use crate::Lint;
 use crate::sizes::{blocks, functions};
 
 /// Short names that say enough, by long use: a change in each coordinate, and a speed along it,
-/// are as well known in game and physics code as `x` is.
-const SHORT_ENOUGH: [&str; 18] =
-    ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "dx", "dy", "dz", "vx", "vy", "vz", "id", "db", "tx"];
+/// are as well known in game and physics code as `x` is, and `ch` for a character in a loop over
+/// text as `i` for an index.
+const SHORT_ENOUGH: [&str; 19] = [
+    "i", "j", "k", "n", "x", "y", "z", "w", "dt", "dx", "dy", "dz", "vx", "vy", "vz", "id", "db", "tx", "ch",
+];
 
-/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `ch` isn't.
-const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` and `tx`, or a two-letter word like `to`, so write a word";
+/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `nm` isn't.
+const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word";
 
 /// Two-letter names that are words, not abbreviations.
 const WORDS: [&str; 18] = [
@@ -43,7 +45,7 @@ struct Named<'m> {
     span: Span,
     /// The name of the type it's written with, for a parameter: `fs: Fs` names what it holds.
     written_type: Option<&'m str>,
-    /// Whether it's a parameter, which may be one of `calls::PLACEHOLDERS`, as in `dot(a, b)`.
+    /// Whether it's a parameter, which may be one of `PLACEHOLDERS`, as in `dot(a, b)`.
     parameter: bool,
 }
 
@@ -162,6 +164,10 @@ fn top_level<'m>(module: &'m Module, found: &mut Vec<Named<'m>>) {
 }
 
 /// What's wrong with a name, if anything.
+/// Parameter names that say only where a parameter comes, as in `dot(a, b)` or `max(a, b)`, which
+/// `short-name` takes as a parameter's name.
+const PLACEHOLDERS: [&str; 4] = ["a", "b", "c", "d"];
+
 fn judge(named: &Named<'_>) -> Option<Lint> {
     let Named { name, kind, span, written_type, parameter } = *named;
     // An operator method's name, like `+` or `[]`, isn't a name to judge.
@@ -170,9 +176,8 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     }
     let short = name.trim_start_matches('_');
     let named_for_its_type = written_type.is_some_and(|ty| ty.to_lowercase() == name);
-    // `positional-arguments` lets an argument go unnamed for a parameter that says only which comes
-    // first, as in `dot(a, b)`, so such a parameter's name is short enough.
-    let placeholder = parameter && crate::calls::PLACEHOLDERS.contains(&name);
+    // A parameter that says only which comes first, as in `dot(a, b)`, has a name short enough.
+    let placeholder = parameter && PLACEHOLDERS.contains(&name);
     let too_short = short.chars().count() == 1 || (short.chars().count() == 2 && !WORDS.contains(&short));
     let (rule, message) = if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder
     {

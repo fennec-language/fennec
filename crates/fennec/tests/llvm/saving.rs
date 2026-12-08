@@ -6,8 +6,8 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both, both_built, count, counts_of, fennec, folder, next_connection, outcome, printed_and_counts,
-    printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned, whole_request,
+    both_built, count, counts_of, fennec, folder, next_connection, outcome, printed_and_counts, printed_by,
+    prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned, whole_request,
 };
 
 /// Writes under a lock that nothing after them can undo go unsaved, and the rest are saved: kept,
@@ -18,7 +18,7 @@ fn a_write_nothing_after_can_undo_goes_unsaved_and_the_rest_go_back() -> std::io
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_unsaved_writes")?;
         let (program, executable) = (dir.join("unsaved.fen"), dir.join("unsaved"));
         std::fs::write(&program, include_str!("../fixtures/workers/lock_unsaved_writes.fen"))?;
@@ -189,21 +189,21 @@ struct Switch:
 
 def near(stdout: Stdout, text: str):
     got_value = json.loads[Near](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
 
 def wide(stdout: Stdout, text: str):
     got_value = json.loads[Wide](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
 
 def switch(stdout: Stdout, text: str):
     got_value = json.loads[Switch](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
@@ -518,7 +518,7 @@ def main(stdout: Stdout):
     failed = load("{") except ParseError(): Bag(items=[], at=Point(x=9, y=9))
     stdout.print(failed.at.x)
 "#;
-    for (name, how) in [("json", &["--llvm"][..]), ("json_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("json", &[][..]), ("json_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -557,8 +557,7 @@ def main(stdout: Stdout, env: Env):
     stdout.print((got_value2) == placed)
     stdout.print("PATH" in [name.upper() for name in env.all().keys()])
 "#;
-    for (name, how) in [("json_dicts", &["--llvm"][..]), ("json_dicts_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("json_dicts", &[][..]), ("json_dicts_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -667,7 +666,7 @@ def main(net: Net, stdout: Stdout):
     let program = program.to_string_lossy().into_owned();
     let server = std::thread::spawn(move || echo_three_bodies(&listener));
     let executable = dir.join(format!("post{}", std::env::consts::EXE_SUFFIX));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = outcome(&Command::new(&executable).output_within()?);
     let answered = server.join().map_err(|_| std::io::Error::other("the test's server panicked"))?;
@@ -735,7 +734,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("formats");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -930,7 +929,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("tuples");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1001,7 +1000,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("marks");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &dir.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &dir.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", dir.join("home"))
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1041,7 +1040,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("later");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1080,7 +1079,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("loaded");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1126,7 +1125,7 @@ struct Unit:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 def main(stdout: Stdout):
@@ -1152,17 +1151,16 @@ def main(stdout: Stdout):
     )
 }
 
-/// Two known differences between native JSON and what was pinned for it, both only in what a
-/// failed read says: a key given twice whose first value doesn't fit fails natively, where the
-/// pinned outcome keeps the last value; and with two fields of the wrong type, native code names
-/// the first in the text, where the pinned outcome names the first the type declares.
+/// What a failed JSON read says: a key given twice whose first value doesn't fit fails there,
+/// rather than reading the last value, and with two fields of the wrong type, the first in the
+/// text is named, not the first the type declares. The reference evaluator says the same.
 #[test]
 fn json_fails_on_a_repeated_key_that_misfits_and_names_the_first_wrong_field_in_the_text()
 -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let ((ours, _, _), (wanted, _, _)) = both(
+    prints_in_both_builds(
         "native_json_differences",
         r#"from std import json
 
@@ -1172,27 +1170,24 @@ struct Spot:
 
 def said(run: () -> Spot fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 def main(stdout: Stdout):
     stdout.print(said(() => json.loads[Spot]("{\"x\": \"one\", \"x\": 2}")?))
     stdout.print(said(() => json.loads[Spot]("{\"y\": \"no\", \"x\": \"one\"}")?))
 "#,
-    )?;
-    assert_eq!(ours, "`x` should be an int, but it's a str\n`y` should be a float, but it's a str\n");
-    assert_eq!(wanted, "read\n`x` should be an int, but it's a str\n");
-    Ok(())
+        "`x` should be an int, but it's a str\n`y` should be a float, but it's a str\n",
+    )
 }
 
-/// A known difference: native code writes a field holding a union tagged with its member, as
-/// the language says, where the pinned outcome left the tag out.
+/// A field holding a union is written tagged with its member, as the language says.
 #[test]
 fn json_tags_a_field_holding_a_union_with_its_member() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let ((ours, _, _), (wanted, _, _)) = both(
+    prints_in_both_builds(
         "native_json_union_tags",
         r"from std import json
 
@@ -1205,9 +1200,65 @@ struct Scene:
 def main(stdout: Stdout):
     stdout.print(json.dumps(Scene(main=Circle(radius=1.5))))
 ",
+        "{\"main\": {\"Circle\": {\"radius\": 1.5}}}\n",
+    )
+}
+
+/// TOML writes a struct with an optional or an enum field, as `toml.loads` reads one (std audit,
+/// 2026-11-29). A field that's `None` has its key left out, which reads back as `None`, and a
+/// case is its name, or a table of its fields under its name. Before, both were compile errors.
+#[test]
+fn toml_writes_optional_and_enum_fields() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("toml_optional_enum")?;
+    let program = dir.join("saved.fen");
+    std::fs::write(
+        &program,
+        r#"from std import toml
+
+enum Kind:
+    Plain
+    Fancy
+
+enum Shape:
+    Dot
+    Circle(radius: float)
+
+struct Inner:
+    name: str
+    size: int? = None
+
+struct Settings:
+    port: int?
+    kind: Kind
+    shape: Shape
+    inner: Inner?
+
+def main(stdout: Stdout):
+    for settings in [
+        Settings(port=None, kind=.Plain, shape=.Dot, inner=None),
+        Settings(port=80, kind=.Fancy, shape=.Circle(radius=1.5), inner=Inner(name="a", size=None)),
+    ]:
+        text = toml.dumps(settings)
+        stdout.print(text)
+        back = toml.loads[Settings](text) except why:
+            stdout.print(why.message())
+            settings
+        stdout.print(back == settings)
+"#,
     )?;
-    assert_eq!(ours, "{\"main\": {\"Circle\": {\"radius\": 1.5}}}\n");
-    assert_eq!(wanted, "{\"main\": {\"radius\": 1.5}}\n");
+    let executable = dir.join("saved");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "kind = \"Plain\"\nshape = \"Dot\"\n\nTrue\n\
+         port = 80\nkind = \"Fancy\"\n\n[shape.Circle]\nradius = 1.5\n\n[inner]\nname = \"a\"\n\nTrue\n"
+    );
     Ok(())
 }
 
@@ -1238,13 +1289,12 @@ def main(stdout: Stdout):
         stdout.print(text, back.data == blob.data)
     stdout.print(toml.dumps(Blob(data="hello".encode())))
     _ = json.loads[Blob]("{\"data\": \"ab=c\"}") except bad:
-        stdout.print(bad.message)
+        stdout.print(bad.message())
         Blob(data=bytes([]))
 "#,
     )?;
     let executable = dir.join("blob");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -1270,7 +1320,7 @@ fn toml_reads_many_tables_and_keys_in_time_in_proportion_to_its_size() -> std::i
     }
     let dir = folder("toml_many")?;
     std::fs::write(dir.join("toml_many_tables.fen"), TOML_MANY_TABLES)?;
-    let (printed, counts) = printed_and_counts(&dir, "toml_many_tables", &["--llvm"])?;
+    let (printed, counts) = printed_and_counts(&dir, "toml_many_tables", &[])?;
     assert_eq!(printed, "3000 2999 3000 2999 3000 2999\n");
     let copied = counts.split(' ').skip_while(|word| *word != "copied_bytes").nth(1);
     let copied: u64 = copied.and_then(|bytes| bytes.parse().ok()).unwrap_or(u64::MAX);
@@ -1278,8 +1328,7 @@ fn toml_reads_many_tables_and_keys_in_time_in_proportion_to_its_size() -> std::i
     let program = dir.join("toml_many_keys.fen");
     std::fs::write(&program, TOML_MANY_KEYS)?;
     let executable = dir.join("toml_many_keys");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_before(std::time::Duration::from_secs(20))?;
     std::fs::remove_dir_all(&dir)?;
@@ -1458,7 +1507,7 @@ fn pack_lock_leaves_the_layout_out_and_the_next_version_reads_by_it() -> std::io
     let said = String::from_utf8_lossy(&updated.stdout).into_owned();
     let lock = std::fs::read_to_string(kit.join("pack.lock"))?;
     let short = ran(first)?;
-    let next = "from std import pack\n\nstruct Entry:\n    path: str\n    size: float\n    tags = list[str]()\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    found = pack.loads[Entry](fs.read_bytes(\"entry.pack\")?) except error:\n        stdout.print(error.message)\n        return\n    stdout.print(found.path, found.size, found.tags)\n";
+    let next = "from std import pack\n\nstruct Entry:\n    path: str\n    size: float\n    tags = list[str]()\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    found = pack.loads[Entry](fs.read_bytes(\"entry.pack\")?) except error:\n        stdout.print(error.message())\n        return\n    stdout.print(found.path, found.size, found.tags)\n";
     let read = ran(next)?;
     // A version that can't load what was locked says so as it's checked, without failing.
     let breaking = "from std import pack\n\nstruct Entry:\n    path: str\n    size: str\n    rank: int\n    note = \"\"\n\ndef main(stdout: Stdout):\n    stdout.print(len(pack.dumps(Entry(path=\"a\", size=\"1\", rank=2))))\n";
@@ -1521,7 +1570,7 @@ struct Link:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def changed(data: bytes, at: int, to: int) -> bytes:
@@ -1591,7 +1640,7 @@ fn pack_reads_back_what_it_wrote_and_says_why_other_bytes_do_not_load() -> std::
     let printed = printed_by("pack_messages", PACK_MESSAGES)?;
     assert_eq!(
         printed,
-        "245 True vëx -9223372036854775808 {\"a\": 1, \"b\": -1} 2.25\n-0.1 \n`x` isn't in the data, and has no default, at byte 177\nthe data ends too soon, at byte 244\nthese aren't bytes `std.pack` wrote, at byte 0\nthere's more after the value, at byte 15\na length is over the limit of 4, at byte 14\nit nests deeper than the limit of 4, at byte 31 loaded\n`Kind` has no case 9, at byte 51\na bool should be 0 or 1, at byte 14\nGuarded.points breaks its `where` rule, at byte 26\n"
+        "245 True vëx -9223372036854775808 {\"a\": 1, \"b\": -1} 2.25\n-0.1 \n`x` isn't in the data, and has no default, at byte 177\nthe data ends too soon, at byte 244\nthese aren't bytes `std.pack` wrote, at byte 0\nthere's more after the value, at byte 15\na length is over the limit of 4, at byte 14\nit nests deeper than the limit of 4, at byte 31 loaded\n`Kind` has no case 9, at byte 51\na bool should be 0 or 1, at byte 14\nGuarded.points is -1, which breaks its `where` rule `points >= 0`, at byte 26\n"
     );
     Ok(())
 }
@@ -1801,13 +1850,13 @@ def names(node: NewNode) -> list[str]:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 ## What `data` loads as, as an `After`.
 def show_after(data: bytes, stdout: Stdout):
     found = pack.loads[After](data) except error:
-        stdout.print("failed:", error.message)
+        stdout.print("failed:", error.message())
         return
     stdout.print(found.name, found.health, found.level, found.tags, found.pair, found.either, found.code.text)
     stdout.print([(spot.x, spot.y, spot.z) for spot in found.spots])
@@ -2163,7 +2212,7 @@ def main(stdout: Stdout):
     mut failed = ""
     while True:
         found = cut.next[Event]() except error:
-            failed = error.message
+            failed = error.message()
             break
         if found is None: break
         read += 1
@@ -2306,7 +2355,7 @@ def asking(start: bytes, count: int) -> bytes:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def main(stdout: Stdout):
@@ -2392,7 +2441,7 @@ struct Scene:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 ## Where the value starts: after the header, and the layout saved with it.
@@ -2470,7 +2519,7 @@ struct Log:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def main(stdout: Stdout):
@@ -2532,7 +2581,7 @@ struct World:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def changed(data: bytes, at: int, to: int) -> bytes:
@@ -2638,7 +2687,7 @@ fn a_table_saved_exactly_keeps_no_id_whose_item_has_gone() -> std::io::Result<()
         include_str!("../fixtures/table_saved_exactly.out"),
     )?;
     let program = "from std import pack\nfrom std.collections import Id, Table\n\nstruct Unit:\n    hp: int\n\nstruct Saved:\n    units: Table[Unit]\n    chosen: Id[Unit]\n\ndef main(stdout: Stdout):\n    mut units = Table[Unit]()\n    stale = units.add(Unit(hp=1))\n    _ = units.remove(stale)\n    data = pack.dumps(Saved(units=units, chosen=stale), exact=True)\n    stdout.print(len(data))\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("table_saved_exactly_stale")?;
         let (at, executable) = (dir.join("stale.fen"), dir.join("stale"));
         std::fs::write(&at, program)?;
@@ -2666,32 +2715,32 @@ struct Words:
 
     def next(ref self) -> str fails ParseError:
         if self.at >= len(self.parts):
-            fail ParseError(message="out of words", line=0, column=self.at)
+            fail ParseError(reason="out of words", line=0, column=self.at)
         self.at += 1
         return self.parts[self.at - 1]
 
     def int(ref self) -> int fails ParseError:
         word = self.next()?
         n = int.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be an int", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be an int", line=0, column=self.at)
         return n
 
     def float(ref self) -> float fails ParseError:
         word = self.next()?
         x = float.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be a float", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a float", line=0, column=self.at)
         return x
 
     def f32(ref self) -> f32 fails ParseError:
         word = self.next()?
         x = f32.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be an f32", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be an f32", line=0, column=self.at)
         return x
 
     def u64(ref self) -> u64 fails ParseError:
         word = self.next()?
         n = u64.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be a u64", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a u64", line=0, column=self.at)
         return n
 
     def bool(ref self) -> bool fails ParseError:
@@ -2704,10 +2753,10 @@ struct Words:
         return self.next()?.encode()
 
     def at_item(self, at: int, message: str) -> ParseError:
-        return ParseError(message=f"item {at} {message}", line=0, column=0)
+        return ParseError(reason=f"item {at} {message}", line=0, column=0)
 
     def here(self, message: str) -> ParseError:
-        return ParseError(message=message, line=0, column=0)
+        return ParseError(reason=message, line=0, column=0)
 
     def saw_id(ref self, kind: str, position: int, generation: int):
         pass
@@ -2770,7 +2819,7 @@ struct Words:
     def record(ref self, name: str) fails ParseError:
         word = self.next()?
         if word != name:
-            fail ParseError(message=f"`{word}` should be a {name}", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a {name}", line=0, column=self.at)
 
     def next_field(ref self, fields: list[(str, str)]) -> bool fails ParseError:
         word = self.next()?
@@ -2782,16 +2831,16 @@ struct Words:
                 self.place = at
                 return True
             at += 1
-        fail ParseError(message=f"no field `{word}`", line=0, column=self.at)
+        fail ParseError(reason=f"no field `{word}`", line=0, column=self.at)
 
     def field_at(self) -> int:
         return self.place
 
     def missing(self, name: str) -> ParseError:
-        return ParseError(message=f"`{name}` is missing", line=0, column=self.at)
+        return ParseError(reason=f"`{name}` is missing", line=0, column=self.at)
 
     def rule(self, message: str) -> ParseError:
-        return ParseError(message=f"in the text, {message}", line=0, column=self.at)
+        return ParseError(reason=f"in the text, {message}", line=0, column=self.at)
 
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError:
         word = self.next()?
@@ -2800,13 +2849,13 @@ struct Words:
             if case_name == word:
                 return at
             at += 1
-        fail ParseError(message=f"no case `{word}` in {name}", line=0, column=self.at)
+        fail ParseError(reason=f"no case `{word}` in {name}", line=0, column=self.at)
 
     def end_case(ref self) fails ParseError:
         _ = self.next()?
 
     def member(ref self, names: list[str]) -> int fails ParseError:
-        fail ParseError(message="no unions here", line=0, column=0)
+        fail ParseError(reason="no unions here", line=0, column=0)
 
     def end_member(ref self) fails ParseError:
         pass
@@ -2846,7 +2895,7 @@ def read(text: str) -> Unit fails ParseError:
 
 def shown(text: str) -> str:
     unit = read(text) except error:
-        return f"failed: {error.message} at {error.column}"
+        return f"failed: {error.message()} at {error.column}"
     orders = " ".join([str(order) for order in unit.orders])
     pet = unit.pet else "no pet"
     return f"{unit.name} {unit.health} {pet} {unit.pace} {unit.ready} {unit.tags} {len(unit.seen)} {unit.scores} {orders}"
@@ -2879,7 +2928,7 @@ fn a_format_reads_a_type_through_its_deserialize() -> std::io::Result<()> {
     let program = dir.join("words.fen");
     std::fs::write(&program, WORDS_FORMAT)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("words"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -2893,7 +2942,7 @@ fn a_format_reads_a_type_through_its_deserialize() -> std::io::Result<()> {
          failed: `Spot` should be a Unit at 1\n\
          failed: no case `Wander` in Order at 4\n\
          failed: out of words at 4\n\
-         failed: in the text, Unit.health breaks its `where` rule at 6\n\
+         failed: in the text, Unit.health is -1, which breaks its `where` rule `health >= 0` at 6\n\
          1 2 7\n"
     );
     Ok(())

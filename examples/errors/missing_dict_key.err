@@ -4,4 +4,4 @@ error: the dict has no key "vex"
 3 |     stdout.print(hp["vex"])
   |                  ^^^^^^^^^
   |
-  = help: use `.get(key)`, which gives None instead
+  = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`

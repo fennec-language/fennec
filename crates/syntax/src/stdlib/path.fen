@@ -49,22 +49,22 @@ export struct Path:
         for c in part:
             if c.code() < 32 or c.code() == 127 or c == "\\":
                 fail InvalidValue(
-                    message=f"`{cut_input(part)}` can't be a path inside `{cut_input(self.text)}`",
+                    reason=f"`{cut_input(part)}` can't be a path inside `{cut_input(self.text)}`",
                 )
         kept = Path(part).parts()
         # On Windows, `C:` first is another drive's folder, wherever the path was joined.
         if len(kept) > 0 and is_drive(kept[0]):
-            fail InvalidValue(message=f"`{cut_input(part)}` would leave `{cut_input(self.text)}`")
+            fail InvalidValue(reason=f"`{cut_input(part)}` would leave `{cut_input(self.text)}`")
         for name in kept:
             # Windows drops a name's last dots and spaces, so `.. ` and `...` climb as `..` does.
             dropped = name.endswith(".") or name.endswith(" ")
             if name == ".." or (dropped and name.startswith("..")):
                 fail InvalidValue(
-                    message=f"`{cut_input(part)}` would leave `{cut_input(self.text)}`",
+                    reason=f"`{cut_input(part)}` would leave `{cut_input(self.text)}`",
                 )
             if dropped or is_device(name):
                 fail InvalidValue(
-                    message=f"`{cut_input(part)}` can't be a path inside `{cut_input(self.text)}`",
+                    reason=f"`{cut_input(part)}` can't be a path inside `{cut_input(self.text)}`",
                 )
         return self.join("/".join(kept))
 

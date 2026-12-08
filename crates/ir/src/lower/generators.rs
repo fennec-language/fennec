@@ -253,7 +253,9 @@ impl<'a> Lowering<'a> {
             let mut here = marked.get(at)?.clone()?;
             for inst in self.blocks.get(at).into_iter().flat_map(|block| &block.insts) {
                 match &inst.kind {
-                    InstKind::CrashCleanup { cleanup: Operand::Local(local) } if !here.contains(local) => {
+                    InstKind::CrashCleanup { cleanup: Operand::Local(local), .. }
+                        if !here.contains(local) =>
+                    {
                         here.push(*local);
                     }
                     InstKind::CrashCleanupDone { cleanup: Operand::Local(local) } => {
@@ -398,14 +400,29 @@ impl<'a> Lowering<'a> {
         let pc = self.temporary(Type::Int);
         self.emit(InstKind::GetSlot { dest: pc, generator: this.clone(), slot: slot::PC }, span);
         self.branch_if_pc(pc, RUNNING, span, |lowering| {
-            lowering
-                .finish(Terminator::Stop { message: "this generator is already running".to_owned(), span });
+            lowering.finish(Terminator::Stop {
+                message: "this generator is already running".to_owned(),
+                span,
+                through: Box::default(),
+            });
         });
         for ended in [FINISHED, FAILED] {
             self.branch_if_pc(pc, ended, span, |lowering| {
                 lowering.finish(Terminator::Return(Some(Operand::Bool(false))));
             });
         }
+        // What says each cleanup's failure, as it was marked, to mark it again with.
+        let said: HashMap<LocalId, Option<String>> = self
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .filter_map(|inst| match &inst.kind {
+                InstKind::CrashCleanup { cleanup: Operand::Local(local), said } => {
+                    Some((*local, said.clone()))
+                }
+                _ => None,
+            })
+            .collect();
         for (place, next, saved, leaving, marks) in places {
             self.branch_if_pc(pc, *place, span, |lowering| {
                 lowering.set_slot(slot::PC, Operand::Int(RUNNING), span);
@@ -414,7 +431,8 @@ impl<'a> Lowering<'a> {
                     lowering.emit(kind, span);
                 }
                 for cleanup in marks {
-                    lowering.emit(InstKind::CrashCleanup { cleanup: Operand::Local(*cleanup) }, span);
+                    let said = said.get(cleanup).cloned().flatten();
+                    lowering.emit(InstKind::CrashCleanup { cleanup: Operand::Local(*cleanup), said }, span);
                 }
                 if let Some(flag) = abandoning {
                     lowering.emit(InstKind::Copy { dest: flag, value: Operand::Bool(*leaving) }, span);
@@ -501,6 +519,59 @@ impl<'a> Lowering<'a> {
         args.push(source_value);
         let dest = self.temporary(ty);
         self.emit(InstKind::Call { dest: Some(dest), function: key, args }, span);
+        Ok(Operand::Local(dest))
+    }
+
+    /// An iterator as one of other items: of wider ones where one of those goes, as an
+    /// `Iterator[int]` where `Iterator[int?]` goes, or of narrower ones where the checker has
+    /// shown that's what it gives, as a name declared `Iterator[int?]` and given an
+    /// `Iterator[int]`. It's a generator going through the iterator as it's asked, giving each
+    /// item made to fit or read as the narrower type. It fails with what the one it goes through
+    /// fails with, as a generator expression does.
+    pub(super) fn fitted_generator(
+        &mut self,
+        value: Operand,
+        (from, to): (&Type, &Type),
+        widened: bool,
+        span: Span,
+    ) -> Lowered<Operand> {
+        const SOURCE: &str = "\0source";
+        let (Type::Iterator(held, _), Type::Iterator(wanted, failure)) = (from, to) else {
+            return Err(format!("it gives {from} where {to} goes"));
+        };
+        let returns = failure
+            .as_deref()
+            .map_or(Type::Unit, |error| Type::Result(Box::new(Type::Unit), Box::new(error.clone())));
+        // Numbered among this function's, as its fitted closures are, so text added above it
+        // renames nothing.
+        let prefix = format!("{}.{}#", self.name, if widened { "widened" } else { "narrowed" });
+        let number = self.lifted.iter().filter(|function| function.name.starts_with(&prefix)).count();
+        let key = format!("{prefix}{number}");
+        let instance =
+            FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
+        let mut lifted = Lowering::new(&instance, self.context, self.body, returns);
+        lifted.begin_generator((**wanted).clone());
+        let source = lifted.declare(SOURCE, from.clone());
+        let each = "\0each".to_owned();
+        let names = [each.clone()];
+        let (held, wanted) = ((**held).clone(), (**wanted).clone());
+        let through = (Operand::Local(source), held.clone());
+        lifted.through_generator(&names, through, (None, None), (span, span), |inner| {
+            let item = Operand::Local(inner.lookup(&each).ok_or("a fitted iterator lost its item")?);
+            let fitted = if held == wanted {
+                item
+            } else if widened {
+                inner.coerce(item, &wanted, span)?
+            } else {
+                inner.narrowed_as(item, (&held, wanted), span)?
+            };
+            inner.yield_operand(fitted);
+            Ok(())
+        })?;
+        lifted.end_function(span)?;
+        self.lifted.extend(lifted.finish_generator(&[source], to, span)?);
+        let dest = self.temporary(to.clone());
+        self.emit(InstKind::Call { dest: Some(dest), function: key, args: vec![value] }, span);
         Ok(Operand::Local(dest))
     }
 
@@ -808,7 +879,7 @@ impl<'a> Lowering<'a> {
         // What's after the marker is the help the runtime shows under the error.
         let message =
             format!("this generator has already been used{}{}", fennec_syntax::HELP_MARK, USED_ONCE);
-        self.finish(Terminator::Stop { message, span });
+        self.finish(Terminator::Stop { message, span, through: Box::default() });
         self.current = otherwise;
         let kind = InstKind::SetSlot {
             generator: generator.clone(),
@@ -863,7 +934,7 @@ impl<'a> Lowering<'a> {
         // can't fail never gets here, so its slot isn't read as anything.
         let Some(own) = self.generator_error(generator) else {
             let message = "a generator that can't fail failed, which is a bug in the compiler".to_owned();
-            self.finish(Terminator::Stop { message, span });
+            self.finish(Terminator::Stop { message, span, through: Box::default() });
             return Ok(());
         };
         // The checker refuses a generator that can fail looped over where its failure can't pass
@@ -921,12 +992,12 @@ fn make_block_function(
     let made = LocalId(locals.len());
     locals.push(Local { name: None, ty: item, copied: false });
     let mut insts =
-        vec![Inst { kind: InstKind::MakeGenerator { dest: made, generator: name.to_owned(), args }, span }];
+        vec![Inst::at(InstKind::MakeGenerator { dest: made, generator: name.to_owned(), args }, span)];
     let mut result = made;
     if matches!(returns, Type::Result(..)) {
         result = LocalId(locals.len());
         locals.push(Local { name: None, ty: returns.clone(), copied: false });
-        insts.push(Inst { kind: InstKind::MakeOk { dest: result, value: Some(Operand::Local(made)) }, span });
+        insts.push(Inst::at(InstKind::MakeOk { dest: result, value: Some(Operand::Local(made)) }, span));
     }
     Function {
         name: name.to_owned(),
@@ -949,7 +1020,7 @@ fn stop_on_failure(
     span: Span,
 ) {
     let this = Operand::Local(LocalId(0));
-    let inst = |kind: InstKind| Inst { kind, span };
+    let inst = |kind: InstKind| Inst::at(kind, span);
     let (ended, failed, held, said) =
         (temporary(Type::Int), temporary(Type::Bool), temporary(error), temporary(Type::Str));
     let shown = "a generator's cleanup failed as it was let go by its last owner: ".to_owned();
@@ -1005,7 +1076,7 @@ fn abandon_function(
         LocalId(locals.len() - 1)
     };
     let pc = temporary(Type::Int);
-    let inst = |kind: InstKind| Inst { kind, span };
+    let inst = |kind: InstKind| Inst::at(kind, span);
     let mut blocks = vec![crate::Block {
         insts: vec![inst(InstKind::GetSlot { dest: pc, generator: this.clone(), slot: slot::PC })],
         end: Terminator::Unreachable,

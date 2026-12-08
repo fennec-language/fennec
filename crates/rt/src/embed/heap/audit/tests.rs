@@ -10,7 +10,7 @@ use crate::packed::Element;
 /// Starts a run whose only shape is `Node`, a struct holding another `Node` and a string.
 fn started() {
     let fields = vec![(Rc::from("next"), Element::Boxed(0)), (Rc::from("name"), Element::Str)];
-    let node = Element::Struct { name: Rc::from("Node"), fields };
+    let node = Element::Struct { name: Rc::from("Node"), fields, tuple: false };
     let tables =
         Tables { shapes: vec![Rc::new(node), Rc::new(Element::Str)], str_shape: 1, ..Tables::default() };
     start(tables, crate::Inputs::default());

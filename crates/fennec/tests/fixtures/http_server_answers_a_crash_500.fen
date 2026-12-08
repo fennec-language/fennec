@@ -1,0 +1,25 @@
+# For the test that `serve` answers a request its handler crashed on with a 500, as it answers a
+# failed one, and carries on.
+from std.concurrent import Crashed
+from std.net import NetError, Request, Response, Server
+
+def respond(request: Request) -> Response:
+    if request.path == "/crash":
+        pair = [1, 2]
+        return Response(status=200, body=f"{pair[len(request.path)]}".encode())
+    return Response(status=200, body=f"hello {request.path}".encode())
+
+def serving(server: Server, stdout: Stdout):
+    server.serve(respond)
+    stdout.print("serve returned")
+
+# Serves HTTP in a task while `main` asks for a path whose handler crashes, then one that doesn't,
+# then closes the server, which ends `serve`.
+def main(net: Net, stdout: Stdout) fails NetError | Crashed:
+    with net.listen(0)? as server:
+        with launch(() => serving(server, stdout))?:
+            for path in ["crash", "den"]:
+                got = net.get(f"http://127.0.0.1:{server.port}/{path}")?
+                stdout.print(got.status, got.text())
+            server.close()
+    stdout.print("stopped")

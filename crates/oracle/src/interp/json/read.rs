@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use fennec_check::Type;
 use fennec_syntax::{Expr, Span};
 
-use super::parse::{self, Entry, Node, cut_input, grouped, holds_too_big, is_float_text};
+use super::parse::{self, Bad, Entry, Node, cut_input, first_too_big, grouped, is_float_text, too_big_at};
 use super::{Names, Options, SavedField, article, parse_error, spelled_as, type_name};
 use crate::interp::calls::ArgVal;
 use crate::interp::{Flow, Interp, Run, unsupported};
@@ -110,6 +110,11 @@ fn says(message: String) -> Flow {
     Flow::Fail(parse_error(message, 0, 0), Span::default())
 }
 
+/// A load's failure at a place in the text.
+fn said_at(bad: Bad) -> Flow {
+    Flow::Fail(parse_error(bad.message, bad.line, bad.column), Span::default())
+}
+
 /// A failing load whose message the oracle can't be sure of.
 fn refused<T>(why: &str) -> Run<T> {
     unsupported(format!("json.loads failing ({why})"))
@@ -118,13 +123,13 @@ fn refused<T>(why: &str) -> Run<T> {
 /// What the next value is, as a message names it.
 fn found(node: &Node) -> &'static str {
     match node {
-        Node::Object(_) => "an object",
+        Node::Object(..) => "an object",
         Node::Null => "null",
         Node::Str(_) => "a str",
         Node::Array(_) => "a list",
         Node::Bool(_) => "a bool",
-        Node::Number(number) if is_float_text(number) => "a float",
-        Node::Number(_) => "an int",
+        Node::Number(number, _) if is_float_text(number) => "a float",
+        Node::Number(..) => "an int",
     }
 }
 
@@ -136,18 +141,12 @@ impl Interp {
             Err(bad) => return Err(Flow::Fail(parse_error(bad.message, bad.line, bad.column), span)),
         };
         let mut reading = Reading::new(options);
-        let read =
-            self.read(&parsed.node, ty, &mut reading, false).and_then(|value| match reading.problem() {
-                Some(problem) => Err(says(problem)),
-                None => Ok(value),
-            });
+        let read = self.read(&parsed, ty, &mut reading, false).and_then(|value| match reading.problem() {
+            Some(problem) => Err(says(problem)),
+            None => Ok(value),
+        });
         match read {
-            // Text that doesn't load is checked as JSON first: an int too big for an int is what's
-            // wrong with it, even where it's not what failed.
-            Err(Flow::Fail(error, _)) => match parsed.too_big {
-                Some(bad) => Err(Flow::Fail(parse_error(bad.message, bad.line, bad.column), span)),
-                None => Err(Flow::Fail(error, span)),
-            },
+            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
             other => other,
         }
     }
@@ -157,7 +156,7 @@ impl Interp {
         self.tick()?;
         match (ty, node) {
             (Type::Int, _) => read_int(node, reading, in_key).map(Value::Int),
-            (Type::Float, Node::Number(number)) => match number.parse::<f64>() {
+            (Type::Float, Node::Number(number, _)) => match number.parse::<f64>() {
                 Ok(x) if x.is_infinite() => Err(says(format!("{} is too big for a float", reading.here()))),
                 Ok(x) => Ok(Value::Float(x)),
                 Err(_) => unsupported("a number Rust can't read"),
@@ -165,7 +164,7 @@ impl Interp {
             (Type::Float, _) => Err(reading.misfit("float", node)),
             // Read as a float first, as std does to check the number, and then straight to the
             // nearest `f32`, rounded once.
-            (Type::Sized(fennec_check::Num::F32), Node::Number(number)) => {
+            (Type::Sized(fennec_check::Num::F32), Node::Number(number, _)) => {
                 match (number.parse::<f64>(), number.parse::<f32>()) {
                     (Ok(wide), _) if wide.is_infinite() => {
                         Err(says(format!("{} is too big for a float", reading.here())))
@@ -225,7 +224,7 @@ impl Interp {
     fn read_union(&mut self, node: &Node, members: &[Type], reading: &mut Reading) -> Run<Value> {
         let names: Vec<String> = members.iter().map(member_name).collect();
         let union = names.join(" | ");
-        let Node::Object(entries) = node else { return Err(reading.misfit(&union, node)) };
+        let Node::Object(entries, _) = node else { return Err(reading.misfit(&union, node)) };
         let Some(first) = entries.first() else { return Err(reading.misfit(&union, node)) };
         let Some(member) = names.iter().position(|name| *name == first.key).and_then(|at| members.get(at))
         else {
@@ -313,7 +312,7 @@ impl Interp {
             Node::Array(items) if !matches!(key_ty, Type::Str | Type::LiteralStr | Type::Int) => {
                 self.read_pairs(items, (key_ty, value_ty), reading)
             }
-            Node::Object(entries) => {
+            Node::Object(entries, _) => {
                 let mut pairs = Vec::with_capacity(entries.len());
                 for entry in entries {
                     let key = self.read(&Node::Str(entry.key.clone()), key_ty, reading, true)?;
@@ -395,16 +394,18 @@ impl Interp {
         }
         match self.saved_type(name)? {
             Kind::Struct => {
-                let Node::Object(entries) = node else { return Err(reading.misfit(shown, node)) };
+                let Node::Object(entries, (line, column)) = node else {
+                    return Err(reading.misfit(shown, node));
+                };
                 let fields = self.saved_fields(name, None, args)?;
                 let values = self.read_record(entries, &fields, shown, reading)?;
                 let instance =
                     Instance { ty: name.to_owned(), case: None, fields: values, notes: Vec::new() };
-                if let Some(broken) = self.broken_rule(&instance)? {
-                    return Err(says(format!(
-                        "in {}, {shown}.{broken} breaks its `where` rule",
-                        reading.here()
-                    )));
+                // A value breaking its rule is said with what was read and the place of its object
+                // (fennec#2917), as `json`'s reader says it.
+                if let Some(words) = self.broken_rule_words(&instance, shown)? {
+                    let message = format!("in {}, {words}, at line {line}, column {column}", reading.here());
+                    return Err(Flow::Fail(parse_error(message, *line, *column), Span::default()));
                 }
                 Ok(Value::Instance(Held::new(instance)))
             }
@@ -504,7 +505,7 @@ impl Interp {
         let [key_ty, value_ty] = types.as_slice() else {
             return unsupported("`map` read as what isn't a list of pairs");
         };
-        if !matches!(loading.node, Node::Object(_) | Node::Array(_)) {
+        if !matches!(loading.node, Node::Object(..) | Node::Array(_)) {
             return unsupported("a map read from what's neither an object nor an array");
         }
         // Every pair as the text gives it, a key given twice too, as json.fen's `map` reads them:
@@ -542,10 +543,10 @@ impl Interp {
                 }
                 return Ok(Value::instance(name, Some(key), Vec::new()));
             }
-            Node::Object(entries) => entries,
+            Node::Object(entries, _) => entries,
             _ => return Err(reading.misfit(shown, node)),
         };
-        let Some(Entry { key, value: Node::Object(inner), .. }) = entries.first() else {
+        let Some(Entry { key, value: Node::Object(inner, _), .. }) = entries.first() else {
             return Err(reading.misfit(shown, node));
         };
         let Some(case) = cases.iter().find(|case| case.name == *key) else {
@@ -604,8 +605,8 @@ impl Interp {
         let mut read: Vec<Option<Value>> = saved.iter().map(|_| None).collect();
         for entry in entries {
             let Some(at) = place_of(&entry.key, &listed, names) else {
-                if holds_too_big(&entry.value) {
-                    return Err(says("an int too big for an int".to_owned()));
+                if let Some((number, at)) = first_too_big(&entry.value) {
+                    return Err(said_at(too_big_at(number, at)));
                 }
                 continue;
             };
@@ -692,7 +693,7 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
     let doesnt_fit = |shown: &str| {
         says(format!("{} {shown} doesn't fit in u64, which holds 0 to 18446744073709551615", reading.here()))
     };
-    if let Node::Number(number) = node
+    if let Node::Number(number, _) = node
         && number.len() >= 19
         && !number.starts_with('0')
         && number.bytes().all(|b| b.is_ascii_digit())
@@ -717,9 +718,9 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
 
 fn read_int(node: &Node, reading: &Reading, in_key: bool) -> Run<i64> {
     match node {
-        // One too big for an int fails the read, and the text is said to be wrong for it.
-        Node::Number(number) if !is_float_text(number) => {
-            number.parse::<i64>().map_err(|_| says("an int too big for an int".to_owned()))
+        // One too big for an int fails the read, said where it starts.
+        Node::Number(number, at) if !is_float_text(number) => {
+            number.parse::<i64>().map_err(|_| said_at(too_big_at(number, *at)))
         }
         Node::Str(key) if in_key => {
             // `int()` reads it, past the spaces around it and a `+`, and then it has to be

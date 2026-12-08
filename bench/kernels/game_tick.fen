@@ -210,7 +210,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
     mut checksum = 0
     with channel[Command](size=64) as commands:
         sender = commands.sender()
-        with launch(() => players(sender, seed=7)?)?:
+        with launch(() => players(sender, seed=7))?:
             for turn in range(TICKS):
                 for _ in range(COMMANDS):
                     command = commands.receive() else break

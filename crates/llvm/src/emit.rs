@@ -271,7 +271,14 @@ pub struct Reuse<'r> {
     pub keep: Option<Vec<u8>>,
 }
 
-/// What can't be emitted yet says so, by function.
+/// The line under the functions a build can't make native code for yet: the checker passed the
+/// program, so what stops it is the compiler's limit, which the person running it can only report.
+pub const CANT_BUILD_YET_HELP: &str = "  = help: this is a limit of the compiler, not a mistake in the program: please report it with the program";
+
+/// How a refusal of something the checker passed ends, after what the function does.
+pub(crate) const CANT_BUILD_YET: &str = "which the compiler can't build yet";
+
+/// What can't be emitted yet says so, by function, with [`CANT_BUILD_YET_HELP`] under them.
 /// The layouts come back too: they number the blocks lists hold as they meet them, so the
 /// program's image has to be made from the same ones.
 pub fn emit(program: &Program) -> Result<(Vec<Unit>, Shared, Layouts), String> {
@@ -405,7 +412,7 @@ pub(crate) fn emit_keeping(
         crate::analysis::whole_kept(program)
     };
     // An analysis used again from the build before that isn't what analyzing it again gives is
-    // this backend's mistake: the build stops rather than use it (see `kept`).
+    // the compiler's mistake: the build stops rather than use it (see `kept`).
     if !differ.is_empty() {
         return Err(format!(
             "the analysis kept from the build before of {} isn't what analyzing it again gives, which is a bug in the backend",
@@ -432,7 +439,18 @@ pub(crate) fn emit_keeping(
     let waiting: BTreeSet<String> = waits.marked.into_keys().collect();
     // What units read of these is noted, so they're kept apart from what units write while
     // they're written, and put in `shared` after, for the entry.
-    let reads = Reads::new(&everything, &native, (&waiting, !waiting_closures.is_empty()), keeping);
+    // The types that write their own text: a value holding one is written by the runtime, which
+    // calls the program's `def str` for it.
+    let own_texts: BTreeSet<u32> = program
+        .own_texts
+        .iter()
+        .filter_map(|own| match Kind::of(&layouts, &own.ty).ok()? {
+            Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let reads =
+        Reads::new(&everything, (&native, &own_texts), (&waiting, !waiting_closures.is_empty()), keeping);
     let build = build_key(&shared, (header, &attributes), (threads, &reads), &layouts);
     // Each unit's IR key, worked out once, where units are used again: what their reuse checks
     // compare, and, together, which builds check the index they bring up to date, as an edit
@@ -548,6 +566,7 @@ pub(crate) fn emit_keeping(
         }
     }
     if !refused.is_empty() {
+        refused.push(CANT_BUILD_YET_HELP.to_owned());
         return Err(refused.join("\n"));
     }
     if checking {
@@ -926,6 +945,11 @@ impl<'p> Module<'_, 'p> {
         self.helpers.entry(name.to_owned()).or_insert(text);
     }
 
+    /// Whether a helper of this name is written already, for one that takes some writing.
+    pub(crate) fn has_helper(&self, name: &str) -> bool {
+        self.helpers.contains_key(name)
+    }
+
     pub(crate) fn function_named(&self, name: &str) -> Result<&'p Function, String> {
         self.reads.function(name).ok_or_else(|| format!("it uses `{name}`, which isn't lowered"))
     }
@@ -1047,7 +1071,7 @@ impl<'p> Module<'_, 'p> {
         let known = self.reads.analysis(function.name.as_str()).ok_or("no analysis")?;
         let mut kinds = Vec::with_capacity(function.locals.len());
         let joined = self.reads.builders(function.name.as_str());
-        let builder = if self.layouts.text_headers() { Kind::TextBlock } else { Kind::Str };
+        let builder = Kind::TextBlock;
         for (at, local) in function.locals.iter().enumerate() {
             // Pieces only ever joined are the string they're joined into, a block that grows.
             let kind = if joined.is_some_and(|locals| locals.contains(&at)) {
@@ -1097,6 +1121,7 @@ impl<'p> Module<'_, 'p> {
             places_out: HashMap::new(),
             out_of_dicts: BTreeSet::new(),
             at: (usize::MAX, usize::MAX),
+            through: &[],
             check_kind: None,
             inside_items: Vec::new(),
             inside_slots: HashMap::new(),
@@ -1109,6 +1134,7 @@ impl<'p> Module<'_, 'p> {
             saving: crate::rollback::saving_handles(function),
             on_crash: crate::rollback::given_back_on_crash(function),
             saving_slots: HashMap::new(),
+            caught: None,
             lock_record: None,
             clean_blocks: HashMap::new(),
             locks_held: None,
@@ -1223,7 +1249,7 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) function: &'p Function,
     pub(crate) known: &'w Analysis,
     kinds: Vec<Kind>,
-    returns: Kind,
+    pub(crate) returns: Kind,
     pub(crate) allocas: String,
     /// Where a list a loop fills keeps its length while the loop runs, by the list's local: in
     /// a local of its own, which LLVM holds in a register, written to the list as the loop ends.
@@ -1290,6 +1316,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) out_of_dicts: BTreeSet<usize>,
     /// The instruction being written: its block, and its place in it.
     pub(crate) at: (usize, usize),
+    /// The `with` calls of the program's own sources the step being written is in a copy of
+    /// (`Inst::through`), which what crashes at it says it leaves.
+    through: &'p [Span],
     /// The handles of the `lock ... as ref` blocks whose changes are saved, for a crash to put
     /// back, by local.
     pub(crate) saving: Vec<usize>,
@@ -1298,6 +1327,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// For each of those handles, a flag that's set while its lock is held, for a crash to know
     /// which to put back.
     pub(crate) saving_slots: HashMap<usize, String>,
+    /// Where a failure a crash was caught with waits on the way out, with what says it and its
+    /// kind, once a cleanup that can catch one is written (`rollback::caught_slot`).
+    pub(crate) caught: Option<(String, String, Kind)>,
     /// The slot holding the address of this thread's record of plain saves, once a lock that saves
     /// its changes is taken, for its saves to go in without a call (see `rollback::save_plain`).
     pub(crate) lock_record: Option<String>,
@@ -1676,6 +1708,7 @@ impl Emit<'_, '_, '_> {
             let mut appended = false;
             for (index, inst) in block.insts.iter().enumerate() {
                 self.at = (at, index);
+                self.through = &inst.through;
                 self.filling = filled(&self.holding, &inst.kind);
                 if let Some(next) = block.insts.get(index + 1) {
                     self.filling.extend(filled(&self.holding, &next.kind));
@@ -1754,7 +1787,9 @@ impl Emit<'_, '_, '_> {
             // What's owed is paid in the block that owes it: the block written next may not be the
             // one run next.
             self.pay_free_check();
+            self.through = block.end.through();
             self.terminator(&block.end)?;
+            self.through = &[];
             if let Some(loop_) = copied {
                 let text = ((written_from.0, self.out.len()), (written_from.1, self.cold.len()));
                 self.copied_text.entry(loop_).or_default().push(text);
@@ -1782,6 +1817,7 @@ impl Emit<'_, '_, '_> {
                 self.release_locals_at_prop(|at| !handles.contains(&at) && !on_crash.contains(&at));
                 self.roll_back_on_crash()?;
                 self.release_locals_at_prop(|at| handles.contains(&at));
+                self.give_back_caught()?;
             }
             // Leaving as it failed already.
             self.free_owed = false;
@@ -1835,7 +1871,7 @@ impl Emit<'_, '_, '_> {
 
     /// One owner fewer for a value of this kind.
     pub(crate) fn release_kind(&mut self, value: &str, kind: &Kind) {
-        if (*kind == Kind::Str && self.headers()) || *kind == Kind::MaybeText {
+        if (*kind == Kind::Str) || *kind == Kind::MaybeText {
             self.release_text(value);
         } else if matches!(kind, Kind::Closure(..)) {
             self.release_closure(value);
@@ -1940,7 +1976,7 @@ impl Emit<'_, '_, '_> {
         if value == "null" {
             return;
         }
-        if (*kind == Kind::Str && self.headers()) || *kind == Kind::MaybeText {
+        if (*kind == Kind::Str) || *kind == Kind::MaybeText {
             self.retain_text(value);
             return;
         }
@@ -2022,7 +2058,7 @@ impl Emit<'_, '_, '_> {
                 Ok((at, false))
             }
             Kind::Boxed(id) => Ok((self.new_block(*id)?, true)),
-            other => Err(format!("it uses `None` as a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("it uses `None` as a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -2217,6 +2253,7 @@ impl Emit<'_, '_, '_> {
     /// Where a span is in the source, for a runtime call that says where it failed: its two ends,
     /// the first read from this function's table of places and the second that far on.
     pub(crate) fn place_in_source(&mut self, span: Span) -> (String, String) {
+        let span = self.failed_at(span);
         // A place in the standard library never moves with the program's text, so it's written
         // as it is: std's own code, where most of these calls are, is what it was.
         if span.in_prelude() || matches!(self.named, Places::FromStart(_)) {
@@ -2233,6 +2270,7 @@ impl Emit<'_, '_, '_> {
 
     /// Where a span is, from this function's table of places, for failing with.
     pub(crate) fn span_values(&mut self, fail: &str, span: Span) -> (String, String) {
+        let span = self.failed_at(span);
         if let Places::FromStart(start) = self.named {
             let symbol = self.start_symbol.clone();
             let (from, to) = (span.start.saturating_sub(start), span.end.saturating_sub(start));
@@ -2262,14 +2300,42 @@ impl Emit<'_, '_, '_> {
             let out = self.way_out("prop");
             return format!("br label %{out}");
         }
+        if self.failed != "unreachable" {
+            let failed = self.failed.clone();
+            if let Some(through) = self.through_sources(None, &failed) {
+                return format!("br label %{through}");
+            }
+        }
         self.failed.clone()
+    }
+
+    /// Where what crashes at the step being written goes on its way out, when the step is in a
+    /// copy of a `with` source the program writes: a block away from the hot path that says, after
+    /// `first`, each of the `with` calls it leaves, innermost first, as leaving a call of the
+    /// source would, then does `then`. `None` for a step in no such copy.
+    fn through_sources(&mut self, first: Option<Span>, then: &str) -> Option<String> {
+        if self.through.is_empty() {
+            return None;
+        }
+        self.declare("declare void @fennec_trace_frame(i64, i64) nounwind cold");
+        let (label, through) = (self.label("through"), self.through);
+        let mut text = format!("{label}:\n");
+        for (number, span) in first.into_iter().chain(through.iter().copied()).enumerate() {
+            let (place, _) = self.span_values(&format!("{label}.{number}"), span);
+            let start = format!("%a{label}.{number}");
+            let _ = writeln!(text, "{place}  call void @fennec_trace_frame(i64 {start}, i64 {start})");
+        }
+        let _ = writeln!(text, "  {then}");
+        self.cold.push_str(&text);
+        Some(label)
     }
 
     /// Where a failure here goes on the way to `then`: a block away from the hot path that lets go
     /// of the short-lived locals that may hold something here, which `prop` leaves, or straight
     /// to `then` when there are none.
     fn way_out(&mut self, then: &str) -> String {
-        self.ways_out(then).0
+        let through = self.through_sources(None, &format!("br label %{then}"));
+        self.ways_out(through.as_deref().unwrap_or(then)).0
     }
 
     /// [`Self::way_out`], with the block that goes on to `then`, if it's one of its own.
@@ -2359,8 +2425,16 @@ impl Emit<'_, '_, '_> {
     /// Every such call leaves by one block, which a phi tells which call it was: a branch per call
     /// and nothing more, so the calls' code is what it would be without it.
     pub(crate) fn leave_traced(&mut self, failed: &str, span: Span) {
+        let span = self.failed_at(span);
         let ok = self.label("ok");
         self.needs_prop = true;
+        // A call in a copy of a source says each `with` it's in after itself, on a way of its own.
+        if let Some(through) = self.through_sources(Some(span), "br label %prop") {
+            let out = self.ways_out(&through).0;
+            self.line(&format!("br i1 {failed}, label %{out}, label %{ok}, !prof !0"));
+            self.start_block(&ok);
+            return;
+        }
         let (out, last) = self.ways_out("left_traced");
         let from = last.unwrap_or_else(|| self.current.clone());
         let place = match self.named {
@@ -2409,6 +2483,12 @@ impl Emit<'_, '_, '_> {
         let (place, args) = self.span_values(&here, span);
         let out = self.way_out("prop");
         let _ = writeln!(self.cold, "{here}:\n{place}  call void @fennec_at_call({args})\n  br label %{out}");
+    }
+
+    /// Where what fails at `span` is said to fail: at the call a `with` wrote a copy of the
+    /// standard library's text in for, when it's in one (`Reads::failed_at`).
+    pub(crate) fn failed_at(&self, span: Span) -> Span {
+        self.module.reads.failed_at(&self.function.name, span)
     }
 
     /// Where the instruction being written is in the source.
@@ -3049,23 +3129,10 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{temp} = icmp {cc} i1 {a}, {b}"));
                 temp
             }
-            Kind::Str if self.headers() && self.grows_in_place(op, lhs, dest) => {
+            Kind::Str if self.grows_in_place(op, lhs, dest) => {
                 return self.header_append(dest, &a, &b);
             }
-            Kind::Str if self.headers() => self.header_binary(op, (&a, &b))?,
-            Kind::Str if self.grows_in_place(op, lhs, dest) => {
-                // `text += more` takes over the owner the local had, and grows in place if it can.
-                let joined = self.append_text(&a, &b);
-                let slot = self.slot(dest);
-                self.line(&format!("store ptr {joined}, ptr {slot}"));
-                return Ok(());
-            }
-            Kind::Str if matches!(op, BinOp::Eq | BinOp::NotEq) => match (lhs, rhs) {
-                (_, Operand::Str(literal)) if literal.len() <= 8 => self.same_as_short(op, &a, literal),
-                (Operand::Str(literal), _) if literal.len() <= 8 => self.same_as_short(op, &b, literal),
-                _ => self.string_binary(op, (&a, &b))?,
-            },
-            Kind::Str => self.string_binary(op, (&a, &b))?,
+            Kind::Str => self.header_binary(op, (&a, &b))?,
             // Two `shared` values are the same only if they're one value.
             Kind::Boxed(_) if self.is_cell(&kind) && matches!(op, BinOp::Eq | BinOp::NotEq) => {
                 let (same, cc) = (self.temp(), if op == BinOp::Eq { "eq" } else { "ne" });
@@ -3098,12 +3165,12 @@ impl Emit<'_, '_, '_> {
                 self.lists_in_order(op, item, (&a, &b), span)?
             }
             Kind::Enum(id) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_enums(op, id, (&a, &b))?,
-            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b))?,
+            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b), span)?,
             Kind::Boxed(id) if matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => {
-                self.compare_boxed(op, id, (&a, &b))?
+                self.compare_boxed(op, id, (&a, &b), span)?
             }
             other => {
-                return Err(format!("it uses an operator on {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it uses an operator on {other}, which the compiler can't build yet"));
             }
         };
         self.assign(dest, &value)
@@ -3211,7 +3278,12 @@ impl Emit<'_, '_, '_> {
                 self.leave_if_failed();
                 temp
             }
-            other => return Err(format!("it uses {other:?} on ints, which this backend doesn't take yet")),
+            other => {
+                return Err(format!(
+                    "it uses `{}` on ints, which the compiler can't build yet",
+                    other.symbol()
+                ));
+            }
         })
     }
 
@@ -3424,7 +3496,12 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{temp} = call double @fennec_float_power(double {a}, double {b})"));
                 return Ok(temp);
             }
-            other => return Err(format!("it uses {other:?} on floats, which this backend doesn't take yet")),
+            other => {
+                return Err(format!(
+                    "it uses `{}` on floats, which the compiler can't build yet",
+                    other.symbol()
+                ));
+            }
         };
         let temp = self.temp();
         self.line(&format!("{temp} = {word} double {a}, {b}"));
@@ -3499,7 +3576,7 @@ impl Emit<'_, '_, '_> {
         args: &[Operand],
         span: Span,
     ) -> Result<(), String> {
-        if let ("str.isdigit", Some(dest), [text], true) = (name, dest, args, self.headers()) {
+        if let ("str.isdigit", Some(dest), [text]) = (name, dest, args) {
             return self.header_isdigit(dest, text);
         }
         if let (Some(dest), [a, b]) = (dest, args)
@@ -3521,9 +3598,7 @@ impl Emit<'_, '_, '_> {
             let number = if name == "int.parse" { "int" } else { "float" };
             return self.number_of_text(dest, number, text);
         }
-        if let ("str.startswith" | "str.endswith", Some(dest), [text, part], true) =
-            (name, dest, args, self.headers())
-        {
+        if let ("str.startswith" | "str.endswith", Some(dest), [text, part]) = (name, dest, args) {
             return self.header_affix(dest, (text, part), name == "str.endswith");
         }
         // What `fennec test` calls before each input of a property test with capabilities: a new
@@ -3665,7 +3740,7 @@ impl Emit<'_, '_, '_> {
             let (held, failed) = (self.temp(), self.temp());
             self.line(&format!("{held} = load ptr, ptr %err"));
             self.line(&format!("{failed} = icmp ne ptr {held}, null"));
-            if !span.in_prelude() && written_in_std(callee) {
+            if !self.failed_at(span).in_prelude() && written_in_std(callee) {
                 self.leave_pointing_here(&failed, span);
             } else {
                 self.leave_traced(&failed, span);
@@ -3779,7 +3854,7 @@ impl Emit<'_, '_, '_> {
             // when its text is held in its header, and let go of after.
             "intrinsics.report" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
-                let made = kind == Kind::Str && self.headers();
+                let made = kind == Kind::Str;
                 let block = if made { self.owned_text_block(&value) } else { value };
                 self.declare("declare void @fennec_report(ptr) nounwind");
                 self.line(&format!("call void @fennec_report(ptr {block})"));
@@ -3790,7 +3865,7 @@ impl Emit<'_, '_, '_> {
             }
             "intrinsics.stop" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
-                let made = kind == Kind::Str && self.headers();
+                let made = kind == Kind::Str;
                 let block = if made { self.owned_text_block(&value) } else { value };
                 self.declare("declare ptr @fennec_block_text(ptr) nounwind");
                 let text = self.temp();
@@ -3812,7 +3887,7 @@ impl Emit<'_, '_, '_> {
                 self.parallel_builtin(dest, (name, changes), args, span)
             }
             channel if channel.starts_with("intrinsics.channel_") => self.channel_builtin(dest, name, args),
-            "intrinsics.launch" | "intrinsics.launch_take" => self.launch_builtin(dest, name, args),
+            "intrinsics.launch" | "intrinsics.launch_take" => self.launch_builtin(dest, name, args, span),
             "error.add_note" | "error.notes" => self.notes_builtin(dest, name, args),
             "error.raised" | "error.passed" => self.error_frame(name, args, span),
             "lock.roll_back" => {
@@ -3837,14 +3912,14 @@ impl Emit<'_, '_, '_> {
                 self.regex_builtin(dest, name, args, span)
             }
             "json.dumps" | "json.loads" | "toml.dumps" | "toml.loads" => {
-                Err(crate::json::not_saved_natively(name))
+                Err(crate::json::not_saved_natively(name, self.saved_type(name, dest, args).as_ref()))
             }
             named
                 if ["json.dumps.", "json.loads.", "toml.dumps.", "toml.loads."]
                     .iter()
                     .any(|format| named.starts_with(format)) =>
             {
-                Err(crate::json::not_saved_natively(name))
+                Err(crate::json::not_saved_natively(name, self.saved_type(name, dest, args).as_ref()))
             }
             pure if pure.starts_with("crypto.")
                 || pure.starts_with("compress.")
@@ -3857,11 +3932,10 @@ impl Emit<'_, '_, '_> {
                 let wrapper = first.ok_or("no argument")?;
                 self.copy(dest.ok_or("no result")?, wrapper)
             }
-            buffer if buffer.starts_with("Buffer.") => self.buffer_builtin(dest, name, args, span),
+            "list.reserve" | "list.capacity" => self.list_room(dest, name, args),
             "str.len" | "str" | "repr" | "str.code" | "str.join" | "str.contains" | "str.upper"
-            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" => {
-                self.text_builtin(dest, name, args, span)
-            }
+            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" | "str.strip"
+            | "str.lstrip" | "str.rstrip" => self.text_builtin(dest, name, args, span),
             "float" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
                 let temp = self.temp();
@@ -3922,7 +3996,7 @@ impl Emit<'_, '_, '_> {
             },
             // In a test, the runtime hands a socket's method to the fake network it holds.
             other if crate::analysis::is_socket_method(other) => self.socket_call(dest, other, args, span),
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 
@@ -3959,7 +4033,7 @@ impl Emit<'_, '_, '_> {
             Operand::Bytes(_) => Kind::Bytes,
             Operand::None => wanted.clone(),
         };
-        if from != wanted && self.headers() {
+        if from != wanted {
             let as_block = |kind: &Kind| *kind == Kind::TextBlock;
             // A string held as a block, as a dict holds one, and as a header.
             if as_block(&from) && matches!(wanted, Kind::Str | Kind::MaybeText) {
@@ -4239,7 +4313,7 @@ impl Emit<'_, '_, '_> {
             InstKind::Lock { handle, write } => self.lock(handle, *write, span),
             InstKind::Unlock { handle } => self.unlock(handle),
             // A crash doesn't run a `with` source's `else:` natively yet.
-            InstKind::CrashCleanup { cleanup } => {
+            InstKind::CrashCleanup { cleanup, .. } => {
                 self.crash_cleanup(cleanup, true);
                 Ok(())
             }
@@ -4288,7 +4362,6 @@ impl Emit<'_, '_, '_> {
         // A field taken out only just before the `+=` isn't in its local yet.
         if added != made
             || self.known.path_due((self.at.0, self.at.1 + 1)).is_some()
-            || !self.headers()
             || !self.known.used_once(*made)
             || !matches!(self.kinds.get(dest.0), Some(Kind::Str))
             || !self.grows_in_place(BinOp::Add, lhs, *dest)
@@ -4349,14 +4422,9 @@ impl Emit<'_, '_, '_> {
         for item in items {
             let same = match item {
                 // As `==` on two strings is, by the way strings are held.
-                Operand::Str(_) if self.headers() => {
-                    let (b, _) = self.operand(item)?;
-                    self.header_binary(BinOp::Eq, (&a, &b))?
-                }
-                Operand::Str(literal) if literal.len() <= 8 => self.same_as_short(BinOp::Eq, &a, literal),
                 Operand::Str(_) => {
                     let (b, _) = self.operand(item)?;
-                    self.string_binary(BinOp::Eq, (&a, &b))?
+                    self.header_binary(BinOp::Eq, (&a, &b))?
                 }
                 Operand::Int(number) => {
                     let same = self.temp();
@@ -4796,13 +4864,12 @@ impl Emit<'_, '_, '_> {
         // it's never counted as left over. That goes for a string whose text is in a block and
         // for an optional held as one word too, which a missing one has no block for.
         let block = match &returns {
-            Kind::Str | Kind::MaybeText if self.headers() => self.header_block(held),
+            Kind::Str | Kind::MaybeText => self.header_block(held),
             Kind::List(_)
             | Kind::Dict(..)
             | Kind::Boxed(_)
             | Kind::Bytes
             | Kind::Maybe(_)
-            | Kind::Str
             | Kind::TextBlock => held.to_owned(),
             _ => return,
         };
@@ -4955,8 +5022,8 @@ impl Emit<'_, '_, '_> {
             }
             Terminator::Return(value) => self.give_back(value.as_ref())?,
             Terminator::Unreachable => self.line("unreachable"),
-            Terminator::NoMatch { value, span } => self.no_match(value, *span)?,
-            Terminator::Stop { message, span } => self.stop(message, *span),
+            Terminator::NoMatch { value, span, .. } => self.no_match(value, *span)?,
+            Terminator::Stop { message, span, .. } => self.stop(message, *span),
         }
         Ok(())
     }
@@ -5043,7 +5110,8 @@ mod tests {
         let source = "struct Spot:\n    x: int\n    y: float\n\ndef ints(ref xs: list[int]):\n    xs.clear()\n    return\n\ndef spots(ref xs: list[Spot]):\n    xs.clear()\n    return\n\ndef names(ref xs: list[str]):\n    xs.clear()\n    return\n\ndef main(stdout: Stdout):\n    mut a = [1]\n    mut b = [Spot(x=1, y=2.0)]\n    mut c = [\"c\"]\n    ints(ref a)\n    spots(ref b)\n    names(ref c)\n    stdout.print(len(a), len(b), len(c))\n    return\n";
         for plain in ["ints", "spots"] {
             let text = text_of(source, plain)?;
-            assert!(!text.contains("@fennec_list_clear(") && text.contains("store i64 0, ptr"), "{text}");
+            crate::absent::assert_absent(&text, "@fennec_list_clear(", &text);
+            assert!(text.contains("store i64 0, ptr"), "{text}");
         }
         let text = text_of(source, "names")?;
         assert!(text.contains("call void @fennec_list_clear("), "{text}");
@@ -5126,7 +5194,8 @@ def main(stdout: Stdout, args: Args, clock: Clock):
 ";
         let text = text_of(source, "main")?;
         assert!(text.contains("@fennec_args_list("), "{text}");
-        assert!(!text.contains("fennec_capability_call"), "{text}");
+        // No method goes through the crossing every method with no export of its own goes to.
+        crate::absent::assert_absent(&text, "@fennec_native_capability(", &text);
         Ok(())
     }
 
@@ -5187,7 +5256,7 @@ def main(stdout: Stdout):
         let text = text_of(source, "is_eof")?;
         let (before, after) = text.split_once("same_case").ok_or_else(|| text.clone())?;
         assert!(before.contains("icmp ne i64"), "the cases are compared first: {text}");
-        assert!(!before.contains("call i8 @fennec_box_equal("), "{text}");
+        crate::absent::assert_absent(before, "call i8 @fennec_box_equal(", &text);
         assert!(after.contains("call i8 @fennec_box_equal("), "{text}");
         Ok(())
     }
@@ -5203,7 +5272,7 @@ def main(stdout: Stdout):
 ";
         let text = text_of(source, "has_x")?;
         assert!(text.contains("@fennec_text_contains("), "{text}");
-        assert!(!text.contains("fennec_text_block"), "{text}");
+        crate::absent::assert_absent(&text, "fennec_text_block", &text);
         Ok(())
     }
 
@@ -5320,6 +5389,39 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// `f32(9.8)`, a float written out that fits, can't fail, so a constant of it is kept in a
+    /// program using `parallel`, worked out once before any worker starts, and never checked for
+    /// being past an `f32`'s largest. `f32` of a float that isn't written out is still checked.
+    #[test]
+    fn an_f32_of_a_float_written_out_is_kept_with_threads_and_never_checked() -> Result<(), String> {
+        let source = "GRAVITY = f32(9.8)\n\ndef narrowed(wide: float) -> f32:\n    return f32(wide)\n\n\
+                      def main(stdout: Stdout):\n    mut speeds = [f32(1.0), f32(2.0)]\n    \
+                      for ref speed in parallel(speeds):\n        speed += GRAVITY\n    \
+                      stdout.print(speeds, narrowed(0.5))\n";
+        let mut module = fennec_syntax::parse(source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let program = fennec_ir::lower_with(
+            &module,
+            &checked,
+            fennec_ir::Options { outline_parallel: true, ..fennec_ir::Options::default() },
+        );
+        assert!(crate::parallel::uses_parallel(&program), "{:?}", program.not_lowered);
+        let (units, _, _) = emit(&program)?;
+        let text =
+            |name: &str| units.iter().find(|unit| unit.function == name).map(|unit| unit.text.as_str());
+        let kept = text("GRAVITY").ok_or("`GRAVITY` isn't lowered")?;
+        assert!(kept.contains("@\"f_GRAVITY.kept\""), "{kept}");
+        assert!(!kept.contains("too_big"), "{kept}");
+        let main = text("main").ok_or("`main` isn't lowered")?;
+        assert!(
+            main.contains("call swiftcc double @\"f_GRAVITY\""),
+            "`main` doesn't work out `GRAVITY`:\n{main}"
+        );
+        let narrowed = text("narrowed").ok_or("`narrowed` isn't lowered")?;
+        assert!(narrowed.contains("too_big"), "{narrowed}");
+        Ok(())
+    }
+
     /// A field of a local list's item, changed by `append`, is taken out for the change rather
     /// than given a second owner, whether the list is the local itself or a field of it.
     #[test]
@@ -5336,7 +5438,7 @@ def main(stdout: Stdout):
             assert!(text.contains("getelementptr inbounds %\"s.Unit\""), "{function}: {text}");
             assert!(text.contains("fennec_list_grow"), "{function}: {text}");
             // Nothing here has an owner to let go of, as a field read with one would.
-            assert!(!text.contains("call void @fennec_free"), "{function}: {text}");
+            crate::absent::assert_absent(&text, "call void @fennec_free", &format!("{function}: {text}"));
         }
         // A plain read of a field reads it.
         assert!(text_of(&source, "read")?.contains("getelementptr"));
@@ -5371,7 +5473,7 @@ def main(stdout: Stdout):
             assert!(text.contains("@fennec_str_append("), "{function}: {text}");
         }
         let text = text_of(source, "anew")?;
-        assert!(!text.contains("@fennec_str_append("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_str_append(", &text);
         Ok(())
     }
 
@@ -5588,7 +5690,7 @@ def main(stdout: Stdout):
         let mut program = lowered(source)?;
         let plain = emitted(&program)?;
         assert!(plain.contains("@fennec_fs_capability("), "{plain}");
-        assert!(!plain.contains("@fennec_native_capability("), "{plain}");
+        crate::absent::assert_absent(&plain, "@fennec_native_capability(", &plain);
         // A test is a function named `test:` and its number, as `fennec test` and `fennec run`
         // build one in.
         let mut test = program.functions.iter().find(|function| function.name == "adds").cloned();
@@ -5598,7 +5700,7 @@ def main(stdout: Stdout):
         program.functions.extend(test);
         let tested = emitted(&program)?;
         assert!(tested.contains("@fennec_native_capability("), "{tested}");
-        assert!(!tested.contains("@fennec_fs_capability("), "{tested}");
+        crate::absent::assert_absent(&tested, "@fennec_fs_capability(", &tested);
         Ok(())
     }
 
@@ -5798,7 +5900,7 @@ def main(stdout: Stdout):
         let (units, _, _) = emit(&lowered(source)?)?;
         let text: String = units.iter().map(|unit| unit.text.as_str()).collect();
         assert!(text.contains("@fennec_free_plain"), "{text}");
-        assert!(!text.contains("@fennec_free("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_free(", &text);
         Ok(())
     }
 
@@ -5960,7 +6062,7 @@ def main(stdout: Stdout):
             args: vec![Operand::Local(LocalId(0))],
             changes: false,
         };
-        block.insts.insert(0, fennec_ir::Inst { kind: stop, span: Span::default() });
+        block.insts.insert(0, fennec_ir::Inst::at(stop, Span::default()));
         let (units, shared, _) = emit(&program)?;
         assert!(shared.can_fail.contains("halts"), "{:?}", shared.can_fail);
         let text = units.into_iter().find(|unit| unit.function == "halts").map(|unit| unit.text);
@@ -5979,7 +6081,7 @@ def main(stdout: Stdout):
         for bounds in ["[1:]", "[-1:]", "[:-1]", "[len(joined):len(lines)]"] {
             let walked = source.replace("[1:]", bounds);
             let text = text_of(&walked, "main")?;
-            assert!(!text.contains("@fennec_list_slice("), "{bounds}: {text}");
+            crate::absent::assert_absent(&text, "@fennec_list_slice(", &format!("{bounds}: {text}"));
         }
         let kept = "def main(stdout: Stdout):\n    lines = [\"a\", \"b\", \"c\"]\n    rest = lines[1:]\n    stdout.print(rest)\n";
         let text = text_of(kept, "main")?;
@@ -5994,7 +6096,7 @@ def main(stdout: Stdout):
         let source = "def walked(text: str, stdout: Stdout):\n    mut count = 0\n    for part in text.split(\",\"):\n        count += len(part)\n    stdout.print(count)\n\ndef listed(text: str, stdout: Stdout):\n    parts = text.split(\",\")\n    stdout.print(len(parts))\n\ndef main(stdout: Stdout):\n    walked(\"a,b\", stdout)\n    listed(\"a,b\", stdout)\n";
         let walked = text_of(source, "walked")?;
         assert!(walked.contains("@fennec_str_split_at_header("), "{walked}");
-        assert!(!walked.contains("@fennec_str_split_header("), "{walked}");
+        crate::absent::assert_absent(&walked, "@fennec_str_split_header(", &walked);
         let listed = text_of(source, "listed")?;
         assert!(listed.contains("@fennec_str_split_header("), "{listed}");
         Ok(())
@@ -6339,12 +6441,33 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// What stops a build names each function the compiler can't build yet and what it does, with
+    /// the type as the program writes it rather than as Rust prints it, and a nearby form that
+    /// builds, then says once that it's the compiler's limit (#2820).
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
-        // Sorting lists of lists isn't built natively yet.
-        let source = "def f() -> int:\n    xs = sorted([[2], [1]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
+        // Sorting lists of a type with its own `<` isn't built natively yet, as that `<` can fail
+        // where the runtime's sort has nowhere to say so; by a key giving an int, it is.
+        let source = "struct Money:\n    cents: int\n\n    def <(self, other: Money) -> bool:\n        return self.cents < other.cents\n\ndef f() -> int:\n    xs = sorted([[Money(cents=2)], [Money(cents=1)]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
         let error = emit(&lowered(source)?).err().unwrap_or_default();
-        assert!(error.contains("`f`"), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(
+            lines.get(..2),
+            Some(
+                &[
+                    "`f`: it orders `list[Money]` values, which the compiler can't build yet",
+                    "  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `sorted(items, key=(item) => ...)`",
+                ][..]
+            ),
+            "{error}"
+        );
+        assert_eq!(lines.last().copied(), Some(CANT_BUILD_YET_HELP), "{error}");
+        assert_eq!(lines.iter().filter(|line| **line == CANT_BUILD_YET_HELP).count(), 1, "{error}");
+        let keyed = source.replace(
+            "sorted([[Money(cents=2)], [Money(cents=1)]])",
+            "sorted([[Money(cents=2)], [Money(cents=1)]], key=(row) => row[0].cents)",
+        );
+        emit(&lowered(&keyed)?)?;
         Ok(())
     }
 }

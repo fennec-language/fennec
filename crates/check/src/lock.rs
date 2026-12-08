@@ -2,7 +2,7 @@
 //! `shared scores = Scores()` and reached only inside `lock scores as current:`, to read it, or
 //! `lock scores as ref current:`, to change it. Inside the block the name is what it holds.
 //! Once checked, `lowering` writes these in as today's `shared` declarations and `with` blocks,
-//! which every engine runs.
+//! which the compiler already builds.
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Span, Stmt, WithName};
 

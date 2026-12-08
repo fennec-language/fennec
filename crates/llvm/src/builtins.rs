@@ -1,13 +1,26 @@
 //! Builtins written out here: loops over a list that the runtime has no call for.
 
+use fennec_check::Type;
 use fennec_ir::{LocalId, Operand};
-use fennec_layout::ListItem;
-use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS};
+use fennec_layout::{ListItem, Ty};
+use fennec_rt::embed::layout::TEXT;
 use fennec_rt::embed::lists::{SORT_FLOATS, SORT_INTS, SORT_STRINGS, SORT_U64S};
 use fennec_syntax::Span;
 
-use crate::emit::{Emit, ITEM_ACCESS};
-use crate::kinds::Kind;
+use crate::emit::{CANT_BUILD_YET, Emit, ITEM_ACCESS};
+use crate::kinds::{Kind, ty_named};
+use crate::lists::FIELDS_OFFSET;
+
+/// What a sort, `max` or `min` is given that holds or gives the values it orders.
+#[derive(Clone, Copy)]
+pub(crate) enum Ordered<'a> {
+    /// A list of them.
+    Items(&'a Operand),
+    /// A key, giving what it orders by.
+    Keys(&'a Operand),
+    /// One of them, as `max(a, b)` is given.
+    Values(&'a Operand),
+}
 
 /// A loop that's underway: the slot holding its count, and where it goes back to and out to.
 pub(crate) struct LoopEnd {
@@ -16,6 +29,11 @@ pub(crate) struct LoopEnd {
     done: String,
 }
 
+/// How a sort orders its items: by one of the runtime's own orders, or by a function comparing two.
+enum SortOrder {
+    Runtime(i64),
+    Function(String),
+}
 impl Emit<'_, '_, '_> {
     /// A slot holding a count, starting from zero.
     pub(crate) fn counter(&mut self) -> String {
@@ -51,7 +69,7 @@ impl Emit<'_, '_, '_> {
         let (list, kind) = self.operand(operand)?;
         let Kind::List(item) = kind else { return Err(format!("it goes through a {kind:?} as if a list")) };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         Ok((list, item, held))
     }
 
@@ -194,7 +212,7 @@ impl Emit<'_, '_, '_> {
             return Err("`enumerate`, not as a list".to_owned());
         };
         let item_kind = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let length = self.list_length(list);
         let result = self.new_list(item, &length);
         let memory = item_kind.memory(self.module.layouts);
@@ -214,7 +232,7 @@ impl Emit<'_, '_, '_> {
             return Err("`zip`, not as a list".to_owned());
         };
         let item_kind = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let (a_length, b_length) = (self.list_length(&a), self.list_length(&b));
         let (shorter, length) = (self.temp(), self.temp());
         self.line(&format!("{shorter} = icmp slt i64 {a_length}, {b_length}"));
@@ -236,106 +254,128 @@ impl Emit<'_, '_, '_> {
             // An `f32` is held as the float it rounds to, so it orders as a float does.
             Kind::Float | Kind::F32 => Ok(SORT_FLOATS),
             Kind::Str => Ok(SORT_STRINGS),
-            other => Err(format!("it sorts by a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("it sorts by a {other}, which the compiler can't build yet")),
         }
+    }
+
+    /// What stops a sort, `max` or `min` whose order the compiler can't build yet: what it orders,
+    /// with the type as the program writes it, and the nearby form that builds, `with_key`, a key
+    /// giving what it can order (#2820). Any other failure is given as it is.
+    pub(crate) fn cant_order(&self, why: String, ordered: Ordered<'_>, with_key: &str) -> String {
+        if !why.ends_with(CANT_BUILD_YET) {
+            return why;
+        }
+        let (ty, what) = match ordered {
+            Ordered::Items(list) => match self.function.type_of(list) {
+                Some(Type::List(item)) => (Some(*item), "values"),
+                _ => (None, "values"),
+            },
+            Ordered::Keys(key) => match self.function.type_of(key) {
+                Some(Type::Arrow(_, gives)) => (Some(*gives), "keys"),
+                _ => (None, "keys"),
+            },
+            Ordered::Values(value) => (self.function.type_of(value), "values"),
+        };
+        let said = ty.map_or(why, |ty| format!("it orders `{ty}` {what}, {CANT_BUILD_YET}"));
+        format!(
+            "{said}\n  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `{with_key}`"
+        )
     }
 
     pub(crate) fn sorted(&mut self, dest: LocalId, list: &Operand) -> Result<(), String> {
         let (list, _, held) = self.list_operand(list)?;
-        if matches!(held, Kind::Struct(_) | Kind::Boxed(_)) {
-            let compare = self.tuple_comparison(&held)?;
-            self.declare("declare ptr @fennec_list_sorted_with(ptr, ptr) nounwind");
-            let result = self.temp();
-            self.line(&format!("{result} = call ptr @fennec_list_sorted_with(ptr {list}, ptr {compare})"));
-            // A type's own `<` can fail, which ends the sort.
-            self.leave_if_failed();
-            return self.assign(dest, &result);
-        }
-        let how = Self::sort_kind(&held)?;
-        self.declare("declare ptr @fennec_list_sorted(ptr, i64) nounwind");
         let result = self.temp();
-        self.line(&format!("{result} = call ptr @fennec_list_sorted(ptr {list}, i64 {how})"));
+        match self.sort_order(&held)? {
+            SortOrder::Runtime(how) => {
+                self.declare("declare ptr @fennec_list_sorted(ptr, i64) nounwind");
+                self.line(&format!("{result} = call ptr @fennec_list_sorted(ptr {list}, i64 {how})"));
+            }
+            SortOrder::Function(compare) => {
+                self.declare("declare ptr @fennec_list_sorted_with(ptr, ptr) nounwind");
+                self.line(&format!(
+                    "{result} = call ptr @fennec_list_sorted_with(ptr {list}, ptr {compare})"
+                ));
+                self.leave_if_failed();
+            }
+        }
         self.assign(dest, &result)
     }
 
-    /// The function comparing two tuples in a list, by their items' addresses, item by item.
-    fn tuple_comparison(&mut self, held: &Kind) -> Result<String, String> {
-        let (Kind::Struct(id) | Kind::Boxed(id)) = held else {
-            return Err("a sort of something else".to_owned());
+    /// How a sort orders values of this kind: a list or a tuple by a function comparing two, and
+    /// anything else by one of the runtime's own orders.
+    fn sort_order(&mut self, held: &Kind) -> Result<SortOrder, String> {
+        if Self::ordered_by_function(held) {
+            return self.ordering_function(held).map(SortOrder::Function);
+        }
+        Self::sort_kind(held).map(SortOrder::Runtime)
+    }
+
+    /// Whether a sort orders values of this kind by a function comparing two of them.
+    fn ordered_by_function(kind: &Kind) -> bool {
+        matches!(kind, Kind::Struct(_) | Kind::Boxed(_) | Kind::List(_))
+    }
+
+    /// The function comparing two items of a list by their addresses, as the runtime's sorts call
+    /// it, for lists and tuples. It orders them as `<` does, item by item all the way down, and
+    /// gives below zero, zero or above zero as the first comes before the second, ties with it or
+    /// comes after it. It's written as a function of its own, with its own places on the stack.
+    fn ordering_function(&mut self, held: &Kind) -> Result<String, String> {
+        // A type's own `<` can fail, and a comparison the runtime calls has nowhere to say so.
+        if !self.orders_plainly(held) {
+            return Err(format!(
+                "it sorts by a {held} holding a type's own `<`, or something else it can't order, {CANT_BUILD_YET}"
+            ));
+        }
+        let ty = match held {
+            Kind::List(item) => Ty::List(*item),
+            Kind::Struct(id) => Ty::Struct(*id),
+            Kind::Boxed(id) => Ty::Boxed(*id),
+            _ => return Err("a sort of something else".to_owned()),
         };
-        let layouts = self.module.layouts;
-        let layout = layouts.get(*id).ok_or("no such layout")?;
-        if !layout.name.starts_with('(') {
-            return Err(format!("it sorts `{}` values, which this backend doesn't take yet", layout.name));
+        let name = format!("@\"order_{}\"", ty_named(self.module.layouts, ty));
+        if self.module.has_helper(&name) {
+            return Ok(name);
         }
-        let boxed = matches!(held, Kind::Boxed(_));
-        let name = format!("@\"cmp_{}\"", layout.name);
-        let mut text = format!(
-            "define internal i64 {name}(i64 %x_at, i64 %y_at) #0 {{\nentry:\n  %x_item = inttoptr i64 %x_at to ptr\n  %y_item = inttoptr i64 %y_at to ptr\n"
+        let callers = std::mem::take(&mut self.allocas);
+        let mut ordering = Err(String::new());
+        let body = self.written_apart(|emit| {
+            "entry".clone_into(&mut emit.current);
+            ordering = emit.items_order(held);
+        });
+        let allocas = std::mem::replace(&mut self.allocas, callers);
+        let ordering = ordering?;
+        self.module.add_helper(
+            &name,
+            format!(
+                "define internal i64 {name}(i64 %x_at, i64 %y_at) #0 {{\nentry:\n{allocas}  %x_item = inttoptr i64 %x_at to ptr\n  %y_item = inttoptr i64 %y_at to ptr\n{body}  ret i64 {ordering}\n}}\n\n"
+            ),
         );
-        if boxed {
-            text += "  %x_block = load ptr, ptr %x_item\n  %y_block = load ptr, ptr %y_item\n  %x = getelementptr inbounds i8, ptr %x_block, i64 16\n  %y = getelementptr inbounds i8, ptr %y_block, i64 16\n";
-        } else {
-            text += "  %x = getelementptr inbounds i8, ptr %x_item, i64 0\n  %y = getelementptr inbounds i8, ptr %y_item, i64 0\n";
-        }
-        text += "  br label %f0\n";
-        for (at, field) in layout.fields.iter().enumerate() {
-            let kind =
-                Kind::from_ty(layouts, field.ty).ok_or("a tuple item this backend doesn't take yet")?;
-            let next = at + 1;
-            let offset = field.offset;
-            text += &format!(
-                "f{at}:\n  %xa{at} = getelementptr inbounds i8, ptr %x, i64 {offset}\n  %ya{at} = getelementptr inbounds i8, ptr %y, i64 {offset}\n"
-            );
-            let (below, above) = match kind {
-                Kind::Int | Kind::Bool => {
-                    text +=
-                        &format!("  %xv{at} = load i64, ptr %xa{at}\n  %yv{at} = load i64, ptr %ya{at}\n");
-                    (format!("icmp slt i64 %xv{at}, %yv{at}"), format!("icmp sgt i64 %xv{at}, %yv{at}"))
-                }
-                Kind::U64 => {
-                    text +=
-                        &format!("  %xv{at} = load i64, ptr %xa{at}\n  %yv{at} = load i64, ptr %ya{at}\n");
-                    (format!("icmp ult i64 %xv{at}, %yv{at}"), format!("icmp ugt i64 %xv{at}, %yv{at}"))
-                }
-                // An `f32` is held as the float it rounds to.
-                Kind::Float | Kind::F32 => {
-                    text += &format!(
-                        "  %xv{at} = load double, ptr %xa{at}\n  %yv{at} = load double, ptr %ya{at}\n"
-                    );
-                    // Floats order with NaN last, whatever its sign.
-                    text += &format!(
-                        "  %xu{at} = fcmp ult double %xv{at}, %yv{at}\n  %xo{at} = fcmp ord double %xv{at}, %xv{at}\n  %yu{at} = fcmp ult double %yv{at}, %xv{at}\n  %yo{at} = fcmp ord double %yv{at}, %yv{at}\n"
-                    );
-                    (format!("and i1 %xu{at}, %xo{at}"), format!("and i1 %yu{at}, %yo{at}"))
-                }
-                Kind::Str if self.headers() => {
-                    self.header_order_helper();
-                    text += &format!("  %o{at} = call i64 @fen_header_order(ptr %xa{at}, ptr %ya{at})\n");
-                    (format!("icmp slt i64 %o{at}, 0"), format!("icmp sgt i64 %o{at}, 0"))
-                }
-                Kind::Str => {
-                    self.declare("declare i64 @fennec_str_compare(ptr, ptr) nounwind");
-                    text += &format!(
-                        "  %xv{at} = load ptr, ptr %xa{at}\n  %yv{at} = load ptr, ptr %ya{at}\n  %o{at} = call i64 @fennec_str_compare(ptr %xv{at}, ptr %yv{at})\n"
-                    );
-                    (format!("icmp slt i64 %o{at}, 0"), format!("icmp sgt i64 %o{at}, 0"))
-                }
-                other => {
-                    return Err(format!(
-                        "it sorts tuples holding a {other:?}, which this backend doesn't take yet"
-                    ));
-                }
-            };
-            text += &format!(
-                "  %b{at} = {below}\n  br i1 %b{at}, label %less, label %g{at}\ng{at}:\n  %a{at} = {above}\n  br i1 %a{at}, label %more, label %f{next}\n"
-            );
-        }
-        let count = layout.fields.len();
-        text += &format!("f{count}:\n  ret i64 0\nless:\n  ret i64 -1\nmore:\n  ret i64 1\n}}\n\n");
-        let key = name.clone();
-        self.module.add_helper(&key, text);
         Ok(name)
+    }
+
+    /// How the items at `%x_item` and `%y_item` order, for `ordering_function`.
+    fn items_order(&mut self, held: &Kind) -> Result<String, String> {
+        // No type's own `<` is reached, the only order that says where in the program it failed.
+        let span = Span::default();
+        let loaded = |emit: &mut Self| {
+            let (x, y) = (emit.temp(), emit.temp());
+            emit.line(&format!("{x} = load ptr, ptr %x_item"));
+            emit.line(&format!("{y} = load ptr, ptr %y_item"));
+            (x, y)
+        };
+        match held {
+            Kind::Struct(id) => self.struct_order(*id, ("%x_item", "%y_item"), span),
+            Kind::Boxed(id) => {
+                let (x, y) = loaded(self);
+                let (x, y) = (self.offset(&x, FIELDS_OFFSET), self.offset(&y, FIELDS_OFFSET));
+                self.struct_order(*id, (&x, &y), span)
+            }
+            Kind::List(item) => {
+                let (x, y) = loaded(self);
+                self.list_order(*item, (&x, &y), span)
+            }
+            _ => Err("a sort of something else".to_owned()),
+        }
     }
 
     /// `sorted(list, key=f)`: the keys go in a list of their own, which the runtime goes by.
@@ -348,20 +388,21 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(), String> {
         let (list, _, held) = self.list_operand(list)?;
         let (keys, kind) = self.keys_of(&list, &held, key, span)?;
-        if matches!(kind, Kind::Struct(_) | Kind::Boxed(_)) {
-            let compare = self.tuple_comparison(&kind)?;
-            self.declare("declare ptr @fennec_list_sorted_by_keys_with(ptr, ptr, ptr) nounwind");
-            let result = self.temp();
-            self.line(&format!(
-                "{result} = call ptr @fennec_list_sorted_by_keys_with(ptr {list}, ptr {keys}, ptr {compare})"
-            ));
-            self.release_quietly(&keys);
-            return self.assign(dest, &result);
-        }
-        let how = Self::sort_kind(&kind)?;
-        self.declare("declare ptr @fennec_list_sorted_by(ptr, ptr, i64) nounwind");
         let result = self.temp();
-        self.line(&format!("{result} = call ptr @fennec_list_sorted_by(ptr {list}, ptr {keys}, i64 {how})"));
+        match self.sort_order(&kind)? {
+            SortOrder::Runtime(how) => {
+                self.declare("declare ptr @fennec_list_sorted_by(ptr, ptr, i64) nounwind");
+                self.line(&format!(
+                    "{result} = call ptr @fennec_list_sorted_by(ptr {list}, ptr {keys}, i64 {how})"
+                ));
+            }
+            SortOrder::Function(compare) => {
+                self.declare("declare ptr @fennec_list_sorted_by_keys_with(ptr, ptr, ptr) nounwind");
+                self.line(&format!(
+                    "{result} = call ptr @fennec_list_sorted_by_keys_with(ptr {list}, ptr {keys}, ptr {compare})"
+                ));
+            }
+        }
         self.release_quietly(&keys);
         self.assign(dest, &result)
     }
@@ -370,21 +411,19 @@ impl Emit<'_, '_, '_> {
     /// gains or loses an owner, where a sorted copy would count every one twice.
     pub(crate) fn sort_in_place(&mut self, list: LocalId) -> Result<(), String> {
         let held = self.items_held(list)?;
-        let compare = if matches!(held, Kind::Struct(_) | Kind::Boxed(_)) {
-            Some(self.tuple_comparison(&held)?)
-        } else {
-            None
-        };
-        let how = if compare.is_none() { Self::sort_kind(&held)? } else { 0 };
+        let order = self.sort_order(&held)?;
         let owned = self.unshared(list);
-        if let Some(compare) = compare {
-            self.declare("declare void @fennec_list_sort_with(ptr, ptr) nounwind");
-            self.line(&format!("call void @fennec_list_sort_with(ptr {owned}, ptr {compare})"));
-            self.leave_if_failed();
-            return Ok(());
+        match order {
+            SortOrder::Runtime(how) => {
+                self.declare("declare void @fennec_list_sort(ptr, i64) nounwind");
+                self.line(&format!("call void @fennec_list_sort(ptr {owned}, i64 {how})"));
+            }
+            SortOrder::Function(compare) => {
+                self.declare("declare void @fennec_list_sort_with(ptr, ptr) nounwind");
+                self.line(&format!("call void @fennec_list_sort_with(ptr {owned}, ptr {compare})"));
+                self.leave_if_failed();
+            }
         }
-        self.declare("declare void @fennec_list_sort(ptr, i64) nounwind");
-        self.line(&format!("call void @fennec_list_sort(ptr {owned}, i64 {how})"));
         Ok(())
     }
 
@@ -398,20 +437,21 @@ impl Emit<'_, '_, '_> {
         let held = self.items_held(list)?;
         let owned = self.unshared(list);
         let (keys, kind) = self.keys_of(&owned, &held, key, span)?;
-        if matches!(kind, Kind::Struct(_) | Kind::Boxed(_)) {
-            let compare = self.tuple_comparison(&kind)?;
-            self.declare("declare void @fennec_list_sort_by_keys_with(ptr, ptr, ptr) nounwind");
-            self.line(&format!(
-                "call void @fennec_list_sort_by_keys_with(ptr {owned}, ptr {keys}, ptr {compare})"
-            ));
-            self.release_quietly(&keys);
-            self.leave_if_failed();
-            return Ok(());
+        match self.sort_order(&kind)? {
+            SortOrder::Runtime(how) => {
+                self.declare("declare void @fennec_list_sort_by(ptr, ptr, i64) nounwind");
+                self.line(&format!("call void @fennec_list_sort_by(ptr {owned}, ptr {keys}, i64 {how})"));
+                self.release_quietly(&keys);
+            }
+            SortOrder::Function(compare) => {
+                self.declare("declare void @fennec_list_sort_by_keys_with(ptr, ptr, ptr) nounwind");
+                self.line(&format!(
+                    "call void @fennec_list_sort_by_keys_with(ptr {owned}, ptr {keys}, ptr {compare})"
+                ));
+                self.release_quietly(&keys);
+                self.leave_if_failed();
+            }
         }
-        let how = Self::sort_kind(&kind)?;
-        self.declare("declare void @fennec_list_sort_by(ptr, ptr, i64) nounwind");
-        self.line(&format!("call void @fennec_list_sort_by(ptr {owned}, ptr {keys}, i64 {how})"));
-        self.release_quietly(&keys);
         Ok(())
     }
 
@@ -488,7 +528,7 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(String, Kind), String> {
         let (closure, kind) = self.operand(key)?;
         let Kind::Closure(_, returns) = kind else { return Err("a key that isn't a closure".to_owned()) };
-        if !matches!(*returns, Kind::Struct(_) | Kind::Boxed(_)) {
+        if !Self::ordered_by_function(&returns) {
             Self::sort_kind(&returns)?;
         }
         let key_item = match *returns {
@@ -499,6 +539,16 @@ impl Emit<'_, '_, '_> {
             Kind::F32 => ListItem::F32,
             Kind::Struct(id) => ListItem::Struct(id),
             Kind::Boxed(id) => ListItem::Boxed(id),
+            // A list held in a list is named by the type of list it is.
+            Kind::List(_) => {
+                let Some(Type::Arrow(_, gives)) = self.function.type_of(key) else {
+                    return Err("a key that isn't a function".to_owned());
+                };
+                let Kind::List(item) = Kind::of(self.module.layouts, &Type::List(gives))? else {
+                    return Err("keys that aren't a list".to_owned());
+                };
+                item
+            }
             _ => ListItem::Str,
         };
         let length = self.list_length(list);
@@ -531,13 +581,13 @@ impl Emit<'_, '_, '_> {
             return self.pop_at(dest, *local, at, span);
         }
         let [Operand::Local(local)] = args else {
-            return Err("`list.pop` on a literal, which this backend doesn't take yet".to_owned());
+            return Err("`list.pop` on a literal, which the compiler can't build yet".to_owned());
         };
         let Kind::List(item) = self.kind_of(*local)?.clone() else {
             return Err("`pop` on something else".to_owned());
         };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let list = self.popped_from(*local);
         let length = self.list_length(&list);
         let (empty, fail, ok) = (self.temp(), self.label("empty"), self.label("ok"));
@@ -687,7 +737,7 @@ impl Emit<'_, '_, '_> {
             return Err("`remove_where` on something else".to_owned());
         };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let (closure, kind) = self.operand(test)?;
         let Kind::Closure(_, returns) = kind else { return Err("a test that isn't a closure".to_owned()) };
         let list = self.unshared(*local);
@@ -760,49 +810,7 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(), String> {
         let dest = dest.ok_or("no result")?;
         let (text, _) = self.operand(args.first().ok_or("no argument")?)?;
-        if self.headers() {
-            return self.header_by_bytes(dest, name, args, &text);
-        }
-        self.text_by_bytes_of(dest, name, args, &text)
-    }
-
-    /// [`Self::text_by_bytes`] on a string's block.
-    fn text_by_bytes_of(
-        &mut self,
-        dest: LocalId,
-        name: &str,
-        args: &[Operand],
-        text: &str,
-    ) -> Result<(), String> {
-        let text = text.to_owned();
-        if name == "str.byte_len" {
-            let (at, bytes) = (self.offset(&text, TEXT_BYTES.unsigned_abs()), self.temp());
-            self.load_length(&bytes, &at);
-            return self.assign(dest, &bytes);
-        }
-        if name == "str.is_ascii" {
-            let (bytes_at, chars_at) = (
-                self.offset(&text, TEXT_BYTES.unsigned_abs()),
-                self.offset(&text, TEXT_CHARS.unsigned_abs()),
-            );
-            let (bytes, chars, same) = (self.temp(), self.temp(), self.temp());
-            self.load_length(&bytes, &bytes_at);
-            self.load_length(&chars, &chars_at);
-            self.line(&format!("{same} = icmp eq i64 {bytes}, {chars}"));
-            return self.assign(dest, &same);
-        }
-        let (byte, _) = self.operand(args.get(1).ok_or("no argument")?)?;
-        let start = self.offset(&text, TEXT.unsigned_abs());
-        let (one, _) = self.char_at_byte(&text, &start, &byte);
-        if self.headers() {
-            let header = self.text_from_borrowed_block(&one);
-            return self.assign(dest, &header);
-        }
-        // Each character's block lasts the whole run, so a local reading it needn't own it.
-        if !self.known.is_borrowed(dest) {
-            self.retain(&one);
-        }
-        self.assign(dest, &one)
+        self.header_by_bytes(dest, name, args, &text)
     }
 
     /// `text.chars()`: each character's block lasts the whole run, and comes from its byte place.
@@ -829,15 +837,9 @@ impl Emit<'_, '_, '_> {
         let byte = self.temp();
         self.line(&format!("{byte} = load i64, ptr {byte_place}"));
         let (one, lead) = self.char_at_byte(&text, &start, &byte);
-        if self.headers() {
-            let header = self.text_from_borrowed_block(&one);
-            let place = self.item_address(&list, crate::headers::HEADER, &at);
-            self.line(&format!("store {} {header}, ptr {place}{ITEM_ACCESS}", crate::headers::HEADER));
-        } else {
-            self.retain(&one);
-            let place = self.item_address(&list, "ptr", &at);
-            self.line(&format!("store ptr {one}, ptr {place}{ITEM_ACCESS}"));
-        }
+        let header = self.text_from_borrowed_block(&one);
+        let place = self.item_address(&list, crate::headers::HEADER, &at);
+        self.line(&format!("store {} {header}, ptr {place}{ITEM_ACCESS}", crate::headers::HEADER));
         let (under_two, under_three, under_four) = (self.temp(), self.temp(), self.temp());
         self.line(&format!("{under_two} = icmp ult i8 {lead}, -64"));
         self.line(&format!("{under_three} = icmp ult i8 {lead}, -32"));
@@ -870,10 +872,12 @@ impl Emit<'_, '_, '_> {
             ("any", [list]) => result(dest).and_then(|dest| self.all_or_any(dest, list, false)),
             ("enumerate", [list]) => result(dest).and_then(|dest| self.enumerate(dest, list)),
             ("zip", [a, b]) => result(dest).and_then(|dest| self.zip(dest, a, b)),
-            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)),
-            ("sorted.key", [list, key]) => {
-                result(dest).and_then(|dest| self.sorted_by(dest, list, key, span))
-            }
+            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)).map_err(|why| {
+                self.cant_order(why, Ordered::Items(list), "sorted(items, key=(item) => ...)")
+            }),
+            ("sorted.key", [list, key]) => result(dest)
+                .and_then(|dest| self.sorted_by(dest, list, key, span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "sorted(items, key=(item) => ...)")),
             ("list.pop", _) => self.pop(dest, args, span),
             ("list.insert", _) => self.insert(args, "fennec_list_insert", span),
             ("list.remove_where", _) => self.remove_where(args, span),
@@ -913,11 +917,7 @@ impl Emit<'_, '_, '_> {
                     "str.rstrip" => 2,
                     _ => 0,
                 };
-                if self.headers() {
-                    let stripped = self.header_strip(&text, which);
-                    return self.assign(dest, &stripped);
-                }
-                let stripped = self.strip_text(&text, which);
+                let stripped = self.header_strip(&text, which);
                 self.assign(dest, &stripped)
             }),
             _ => return None,

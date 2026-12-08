@@ -1,0 +1,8 @@
+error: this `lock` takes the same `shared` value twice
+ --> <dir>/passed.fen:8:10
+  |
+8 |     lock a, b as ref x, ref y:
+  |          ^^^^
+  |
+  = in `both`
+  = called from `main` at <dir>/passed.fen:18:5

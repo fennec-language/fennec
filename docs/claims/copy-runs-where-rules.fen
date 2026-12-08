@@ -1,0 +1,8 @@
+# `copy(x, field=...)` re-runs `where` rules: a copy that breaks one stops the program there.
+struct Stats:
+    level: int where level >= 1
+
+def main(stdout: Stdout):
+    stats = Stats(level=3)
+    stdout.print(copy(stats, level=2))
+    stdout.print(copy(stats, level=0))

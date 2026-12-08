@@ -1,0 +1,5 @@
+error: can't insert at 3 in a list of length 1
+ --> <dir>/list_insert_past.fen:3:5
+  |
+3 |     ns.insert(3, 2)
+  |     ^^^^^^^^^^^^^^^

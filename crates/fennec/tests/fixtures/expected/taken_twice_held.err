@@ -1,0 +1,5 @@
+error: this `lock` takes the same `shared` value twice
+  --> <dir>/held.fen:18:10
+   |
+18 |     lock Holder(box=one).box, one as ref x, y:
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^

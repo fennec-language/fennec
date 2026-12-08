@@ -35,7 +35,10 @@ def main(net: Net, entropy: Entropy, stdout: Stdout) fails NetError | Crashed:
         port = server.port
         with net.connect("127.0.0.1", port)? as slow:
             slow.write("GET /slow HTTP/1.1\r\nhost: here\r\n\r\n")?
-            with launch(() => serving(server, tally=tally, stored=stored, stdout=stdout), stop_after=300ms)?:
+            with launch(
+                () => serving(server, tally=tally, stored=stored, stdout=stdout),
+                stop_after=300ms,
+            )?:
                 got = net.get(f"http://127.0.0.1:{port}/one")?
                 stdout.print(got.text())
     lock tally as held:

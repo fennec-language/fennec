@@ -26,15 +26,12 @@ pub enum Type {
     Str,
     /// `LiteralStr`: a `str` written in the source as a literal, or literals joined with `+`,
     /// never one made while the program runs. It goes anywhere a `str` does, but a `str` never
-    /// goes where it's asked for. Only the checker has it: what's given to the engines writes
+    /// goes where it's asked for. Only the checker has it: what's given to lowering writes
     /// it as `str`.
     LiteralStr,
     /// Binary data: a run of bytes, each an int from 0 to 255.
     Bytes,
     List(Box<Type>),
-    /// `Buffer[T]`: the growable, counted run of slots `list` is built on, with public
-    /// methods. Its block is a list's.
-    Buffer(Box<Type>),
     /// `array[T, N]`: exactly `N` items, held where the array is, with no block of their own.
     Array(Box<Type>, u64),
     Set(Box<Type>),
@@ -148,6 +145,20 @@ impl Num {
     }
 }
 
+/// Whether a float is finite but rounds to an infinite `f32`, past an `f32`'s largest: one that
+/// doesn't fit. Rounding to the nearest `f32` is silent, so one a little past the largest that
+/// rounds back to it fits, and NaN and infinity convert as themselves.
+#[must_use]
+#[expect(clippy::cast_possible_truncation, reason = "rounding to the nearest f32 is what's asked")]
+pub fn past_f32(x: f64) -> bool {
+    x.is_finite() && (x as f32).is_infinite()
+}
+
+/// What a program says as it stops when `f32(x)` is given a finite float past an `f32`'s largest,
+/// before the float: in the words a sized integer's conversion uses, with the range an `f32`
+/// prints as.
+pub const F32_DOESNT_FIT: &str = "it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: ";
+
 impl Type {
     pub(crate) fn list(item: Type) -> Type {
         Type::List(Box::new(item))
@@ -192,7 +203,6 @@ impl Type {
                 vec![item]
             }
             Type::List(inner)
-            | Type::Buffer(inner)
             | Type::Array(inner, _)
             | Type::Set(inner)
             | Type::Optional(inner)
@@ -289,7 +299,6 @@ impl Type {
             Type::LiteralStr => "LiteralStr".to_owned(),
             Type::Bytes => "bytes".to_owned(),
             Type::List(_) => "list".to_owned(),
-            Type::Buffer(_) => "Buffer".to_owned(),
             Type::Array(..) => "array".to_owned(),
             Type::Set(_) => "set".to_owned(),
             Type::Iterator(..) => "Iterator".to_owned(),
@@ -309,7 +318,7 @@ impl Type {
     }
 
     /// The same type with each `LiteralStr` in it a `str`: what a value is once it's used for
-    /// anything but going where a `LiteralStr` is asked for, and what the engines are given.
+    /// anything but going where a `LiteralStr` is asked for, and what lowering is given.
     #[must_use]
     pub fn without_literal(&self) -> Type {
         self.map(&mut |part| matches!(part, Type::LiteralStr).then_some(Type::Str))
@@ -325,7 +334,6 @@ impl Type {
         matches!(
             self,
             Type::List(_)
-                | Type::Buffer(_)
                 | Type::Array(..)
                 | Type::Str
                 | Type::LiteralStr
@@ -355,7 +363,6 @@ impl Type {
     pub(crate) fn children(&self) -> Vec<&Type> {
         match self {
             Type::List(inner)
-            | Type::Buffer(inner)
             | Type::Array(inner, _)
             | Type::Set(inner)
             | Type::Iterator(inner, None)
@@ -386,7 +393,6 @@ impl Type {
         let mut inner = |ty: &Type| Box::new(ty.map(change));
         let mapped = match self {
             Type::List(item) => Type::List(inner(item)),
-            Type::Buffer(item) => Type::Buffer(inner(item)),
             Type::Array(item, size) => Type::Array(inner(item), *size),
             Type::Set(item) => Type::Set(inner(item)),
             Type::Iterator(item, failure) => {
@@ -413,7 +419,7 @@ impl Type {
 
     /// The name of the struct, enum, error or capability this is a value of.
     /// The name a type's methods are kept under: a struct's or enum's own name, or a built-in
-    /// type's, as `float` for the methods the standard library and the engines give it.
+    /// type's, as `float` for the methods the standard library and the runtime give it.
     #[must_use]
     pub fn method_owner(&self) -> Option<&str> {
         match self {
@@ -424,7 +430,6 @@ impl Type {
             Type::Bytes => Some("bytes"),
             Type::Str | Type::LiteralStr => Some("str"),
             Type::List(_) => Some("list"),
-            Type::Buffer(_) => Some("Buffer"),
             Type::Array(..) => Some("array"),
             Type::Dict(..) => Some("dict"),
             Type::Set(_) => Some("set"),
@@ -440,7 +445,6 @@ impl Type {
     pub(crate) fn built_in_generic(name: &str, args: &[Type]) -> Option<Type> {
         match (name, args) {
             ("list", [item]) => Some(Type::list(item.clone())),
-            ("Buffer", [item]) => Some(Type::Buffer(Box::new(item.clone()))),
             ("dict", [key, value]) => Some(Type::Dict(Box::new(key.clone()), Box::new(value.clone()))),
             ("set", [item]) => Some(Type::Set(Box::new(item.clone()))),
             ("Optional", [item]) => Some(Type::optional(item.clone())),
@@ -455,7 +459,6 @@ impl Type {
         match self {
             Type::Generic(_, args) => args.clone(),
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Set(item)
             | Type::Optional(item)
             | Type::Id(item)
@@ -523,7 +526,6 @@ impl Type {
             Type::Unit => plain("nothing", Vec::new()),
             Type::None => plain("None", Vec::new()),
             Type::List(item) => plain("list", vec![item.written(span)?]),
-            Type::Buffer(item) => plain("Buffer", vec![item.written(span)?]),
             Type::Array(item, size) => {
                 plain("array", vec![item.written(span)?, plain(&size.to_string(), Vec::new())])
             }
@@ -577,7 +579,6 @@ impl Type {
             | Type::Bytes => self.kind(),
             Type::None => "None".to_owned(),
             Type::List(item) => format!("list[{}]", item.source()?),
-            Type::Buffer(item) => format!("Buffer[{}]", item.source()?),
             Type::Array(item, size) => format!("array[{}, {size}]", item.source()?),
             Type::Set(item) => format!("set[{}]", item.source()?),
             Type::Iterator(item, None) => format!("Iterator[{}]", item.source()?),
@@ -633,7 +634,6 @@ impl fmt::Display for Type {
         match self {
             Type::Sized(num) => f.write_str(num.name()),
             Type::List(item) => write!(f, "list[{item}]"),
-            Type::Buffer(item) => write!(f, "Buffer[{item}]"),
             Type::Array(item, size) => write!(f, "array[{item}, {size}]"),
             Type::Set(item) => write!(f, "set[{item}]"),
             Type::Iterator(item, None) => write!(f, "Iterator[{item}]"),
@@ -715,9 +715,57 @@ pub(crate) fn article(name: &str) -> String {
             format!("an {name}")
         };
     }
-    if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
-        format!("an {name}")
-    } else {
-        format!("a {name}")
+    if starts_with_a_vowel_sound(name) { format!("an {name}") } else { format!("a {name}") }
+}
+
+/// Whether a name is said starting with a vowel, which takes "an": by its first letter, but for
+/// the cheap common cases where the sound differs. `Unit`, `Union`, `User` and `Url` start with
+/// "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes "an".
+pub(crate) fn starts_with_a_vowel_sound(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    // "uni" says "you" before most letters, as `Unit`, `Union` and `Unique`, but not in `un-`
+    // words that begin "unin" and "unim".
+    let you = lower.starts_with("uni") && !lower.starts_with("unin") && !lower.starts_with("unim");
+    let says_you = you
+        || ["use", "usa", "usu", "uti", "uri", "url", "utf", "uuid", "eu"]
+            .iter()
+            .any(|start| lower.starts_with(start));
+    if says_you || lower.starts_with("one") || lower.starts_with("once") {
+        return false;
+    }
+    if ["hour", "honest", "honor", "honour", "heir"].iter().any(|start| lower.starts_with(start)) {
+        return true;
+    }
+    lower.starts_with(['a', 'e', 'i', 'o', 'u'])
+}
+
+#[cfg(test)]
+mod said_with {
+    use super::article;
+
+    /// The article goes by how a name is said, where that's cheap to tell: "you" and "w" sounds
+    /// take "a", and a silent h takes "an".
+    #[test]
+    fn a_name_takes_the_article_it_is_said_with() {
+        let cases = [
+            ("Unit", "a Unit"),
+            ("Union", "a Union"),
+            ("User", "a User"),
+            ("Url", "a Url"),
+            ("Uuid", "a Uuid"),
+            ("OneShot", "a OneShot"),
+            ("Euro", "a Euro"),
+            ("Hour", "an Hour"),
+            ("Unknown", "an Unknown"),
+            ("Uninitialized", "an Uninitialized"),
+            ("Owl", "an Owl"),
+            ("int", "an int"),
+            ("list[int]", "a list[int]"),
+            ("u8", "a u8"),
+            ("i32", "an i32"),
+        ];
+        for (name, said) in cases {
+            assert_eq!(article(name), said);
+        }
     }
 }

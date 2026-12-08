@@ -1,0 +1,31 @@
+# A pool lends inside the block of a task that crashed.
+from std.concurrent import Crashed, Pool, PoolError, pool
+from std.time import Duration
+
+struct Link:
+    number: int
+
+    def reset(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Takes a link once a task it launched has crashed.
+def borrowed(links: Pool[Link], clock: Clock, stdout: Stdout) fails Crashed | PoolError:
+    with launch(() => crasher())? as broken:
+        clock.sleep(Duration(nanos=100_000_000))
+        with links.take()? as link:
+            stdout.print("took", link.number)
+
+def pooled(clock: Clock, stdout: Stdout) fails Crashed | PoolError:
+    with pool[Link](open=() => Link(number=1), size=1)? as links:
+        borrowed(links, clock, stdout)?
+
+def main(clock: Clock, stdout: Stdout):
+    pooled(clock, stdout) except why:
+        stdout.print(f"then {why}")

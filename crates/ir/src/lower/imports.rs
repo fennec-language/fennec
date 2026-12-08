@@ -94,8 +94,8 @@ fn add(imports: &mut Imports, import: &Import) {
 }
 
 impl Lowering<'_> {
-    /// What the standard library calls a name imported from it: its full name when the
-    /// engines provide it, like `math.sqrt`, and its own name when it's written in Fennec.
+    /// What the standard library calls a name imported from it: its full name when it's
+    /// built in, like `math.sqrt`, and its own name when it's written in Fennec.
     pub(super) fn std_member(&self, expr: &Expr) -> Option<String> {
         let in_library = self.name.split('.').scan(String::new(), |path, part| {
             if !path.is_empty() {
@@ -127,7 +127,7 @@ impl Lowering<'_> {
         Some(if fennec_check::is_builtin(&full) { full } else { name })
     }
 
-    /// A value the engines provide, like `math.PI`.
+    /// A built-in value, like `math.PI`.
     pub(super) fn std_value(&mut self, name: String, expr: &Expr) -> Lowered<Operand> {
         let dest = self.temporary(self.ty(expr)?);
         let kind = InstKind::Builtin { dest: Some(dest), name, args: Vec::new(), changes: false };

@@ -33,7 +33,7 @@ When a model reaches for something Fennec doesn't have, the compiler recognizes 
 | `try: ... except NotFound:` | A failure is handled at the call. Pass it up with `?`, or put `except` after the call, as `x = f() except why:`. |
 | `print(value)` | There's no global `print`. A function reaches outside itself only through its signature: write `stdout.print(...)`. |
 
-The same kind of help covers `lambda`, which is `x => x * 2` here, `class`, which is a `struct`, and `def __add__`, which is `def +`.
+The same kind of help covers `lambda`, which is `(x) => x * 2` here, `class`, which is a `struct`, and `def __add__`, which is `def +`.
 
 ## Guardrails for the mistakes models actually make
 

@@ -5,5 +5,5 @@ def check(ready: bool?, stdout: Stdout):
         stdout.print("not go")
 
 def main(stdout: Stdout):
-    check(True, stdout)
+    check(ready=True, stdout=stdout)
     check(None, stdout)

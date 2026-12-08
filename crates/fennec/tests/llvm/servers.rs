@@ -8,45 +8,42 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 #[cfg(not(windows))]
 use super::common::serving;
-#[cfg(not(windows))]
-use super::common::stopping;
 use super::common::{
-    HUB_WRITES_TO_EVERY_MEMBER, every_member_hears_every_line, fennec, folder, next_connection, outcome,
-    printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds, whole_request,
+    HUB_WRITES_TO_EVERY_MEMBER, every_member_hears_every_line, fennec, folder, measured_asan_options,
+    next_connection, outcome, printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds,
+    whole_request,
 };
 
-/// A server built on the runtime `threads` names, `"1"` with threads and `"0"` without, serving
-/// HTTP until the program's asked to stop, with 2 seconds' grace. Gives it running, the port it
-/// listens on, and what it prints after.
+/// A server built on the runtime with threads, serving HTTP until the program's asked to stop, with 2 seconds' grace. It answers with the request's
+/// path, `/slow` after a second's work. Gives it running, the port it listens on, and what it
+/// prints after.
 #[cfg(unix)]
 fn stopping_server(
-    threads: &str,
     name: &str,
 ) -> std::io::Result<(fennec_temp::Temp, Running, u16, std::io::BufReader<std::process::ChildStdout>)> {
-    if threads == "1" {
-        assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
-    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
     let dir = folder(name)?;
     let program = dir.join("serve.fen");
     std::fs::write(
         &program,
         "from std.net import Request, Response
 
-def respond(request: Request) -> Response:
+def respond(request: Request, clock: Clock) -> Response:
+    if request.path == \"/slow\": clock.sleep(1s)
     return Response(status=200, body=request.path.encode())
 
-def main(net: Net, signals: Signals, stdout: Stdout):
+def main(net: Net, signals: Signals, clock: Clock, stdout: Stdout):
     with net.listen(0)? as server:
         stdout.print(server.port)
-        server.serve(respond, timeout=60s, until=signals, grace=2s)
+        server.serve((request) => respond(request, clock), timeout=60s, until=signals, grace=2s)
     stdout.print(\"stopped\")
 ",
     )?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
-        .env("FENNEC_THREADS_RUNTIME", threads)
+        .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
@@ -103,7 +100,7 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let (dir, server, port, printed) = stopping_server("1", "server_until_threads")?;
+    let (dir, server, port, printed) = stopping_server("server_until_threads")?;
     let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n/a";
     // Kept alive, answered, and then waiting for a next request.
     let mut idle = connected(port)?;
@@ -143,49 +140,170 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     Ok(())
 }
 
-/// The same on the runtime without threads, which serves a connection at a time: the one being
-/// served is answered and closed when it's partway through a request, and one waiting for its next
-/// request ends at once. A server waiting for a connection stops at once.
+/// A server's round that launched a task that crashed is cut short as `main` would be, once nothing
+/// under it is at work: its own tasks are all that's under it, so another round computing beside it
+/// keeps nothing going. Counted over every round, a busy server would never quiet down, and the
+/// round would wait for good.
 #[cfg(unix)]
 #[test]
-fn a_server_on_the_plain_runtime_serving_until_signals_stops_when_asked() -> std::io::Result<()> {
+fn a_round_s_crashed_task_cuts_its_waits_short_while_other_rounds_work() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("round_crash_cuts")?;
+    let program = dir.join("rounds.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Channel, Closed, Crashed, Sender, channel
+from std.net import Request, Response
+
+# Crashes before it answers.
+def answers(out: Sender[int]) fails Closed:
+    short = [1, 2]
+    out.send(short[5])?
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+def waited(answer: Channel[int], ref said: str) fails Closed | Crashed:
+    with launch(() => answers(answer.sender()))? as broken:
+        got = answer.receive()
+        said = f"heard {got is not None}"
+
+def heard() -> str:
+    mut said = "nothing"
+    with channel[int](size=1) as answer:
+        waited(answer, ref said) except why:
+            return f"{said}, then {why}"
+    return said
+
+def respond(request: Request) -> Response:
+    if request.path == "/busy":
+        return Response(status=200, body=f"{computes(400_000_000)}".encode())
+    return Response(status=200, body=heard().encode())
+
+def main(net: Net, signals: Signals, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve((request) => respond(request), timeout=60s, until=signals, grace=1s)
+"#,
+    )?;
+    let executable = dir.join("rounds");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut busy = connected(port)?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut crashed = connected(port)?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut answered = String::new();
+    crashed.read_to_string(&mut answered)?;
+    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A server's round whose task crashed, beside one of its own reading a socket with `stop_after`,
+/// is answered once that bound is up, while another round computes: the bound is the round's, as
+/// its tasks are. Before, the reader held the round's wait for good.
+#[cfg(unix)]
+#[test]
+fn a_round_s_crashed_block_waits_on_its_bounded_task_only_that_long_while_other_rounds_work()
+-> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("round_crash_bounded")?;
+    let program = dir.join("rounds.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Channel, Closed, Crashed, channel
+from std.net import NetError, Request, Response
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Waits on a socket nothing writes to: waiting on the world outside, it's still at work.
+def reads(net: Net, port: int) fails NetError:
+    with net.connect("127.0.0.1", port)? as conn:
+        _ = conn.read(1)?
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+def waited(net: Net, port: int, answer: Channel[int], ref said: str) fails Closed | Crashed | NetError:
+    with launch(() => crasher())? as broken, launch(
+        () => reads(net, port),
+        stop_after=200ms,
+    )? as reader:
+        got = answer.receive()
+        said = f"heard {got is not None}"
+
+def heard(net: Net, port: int) -> str:
+    mut said = "nothing"
+    with channel[int](size=1) as answer:
+        waited(net, port, answer, ref said) except why:
+            return f"{said}, then {why}"
+    return said
+
+def respond(request: Request, net: Net, port: int) -> Response:
+    if request.path == "/busy":
+        return Response(status=200, body=f"{computes(400_000_000)}".encode())
+    return Response(status=200, body=heard(net, port).encode())
+
+def main(net: Net, signals: Signals, stdout: Stdout):
+    with net.listen(0)? as server, net.listen(0)? as unanswered:
+        stdout.print(server.port)
+        port = unanswered.port
+        server.serve((request) => respond(request, net, port), timeout=60s, until=signals, grace=1s)
+"#,
+    )?;
+    let executable = dir.join("rounds");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut busy = connected(port)?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut crashed = connected(port)?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut answered = String::new();
+    crashed.read_to_string(&mut answered)?;
+    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// The answer to a request whose handler is at work when the server's asked to stop says the
+/// connection closes, as it then does (HTTP audit, 2026-11-29). Before, whether to keep it was
+/// settled before the handler ran: the answer said nothing of closing, and the connection closed
+/// under a client told it could ask again.
+#[cfg(unix)]
+#[test]
+fn a_server_asked_to_stop_mid_answer_says_it_closes() -> std::io::Result<()> {
     use std::io::{Read, Write};
     if !ready() {
         return Ok(());
     }
-    let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n/a";
-    let (dir, server, port, printed) = stopping_server("0", "server_until_plain_partway")?;
-    let mut partway = connected(port)?;
-    partway.write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n")?;
-    let mut first = vec![0; answer.len()];
-    partway.read_exact(&mut first)?;
-    assert_eq!(String::from_utf8_lossy(&first), answer);
+    let (dir, server, port, printed) = stopping_server("server_until_mid_answer")?;
+    let mut working = connected(port)?;
+    working.write_all(b"GET /slow HTTP/1.1\r\n\r\n")?;
+    serving(&dir.join("live"), 1);
+    // Well into the handler's second of work.
+    std::thread::sleep(std::time::Duration::from_millis(300));
     terminate(&server)?;
-    // The server has taken the stop before the request's finished, as its live count says.
-    stopping(&dir.join("live"));
-    partway.write_all(b"\r\n")?;
     let mut answered = Vec::new();
-    partway.read_to_end(&mut answered)?;
+    working.read_to_end(&mut answered)?;
     assert_eq!(
         String::from_utf8_lossy(&answered),
-        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n/b"
+        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n/slow"
     );
-    stopped_cleanly(server, printed)?;
-    std::fs::remove_dir_all(&dir)?;
-    let (dir, server, port, printed) = stopping_server("0", "server_until_plain_idle")?;
-    let mut idle = connected(port)?;
-    idle.write_all(b"GET /a HTTP/1.1\r\n\r\n")?;
-    let mut first = vec![0; answer.len()];
-    idle.read_exact(&mut first)?;
-    assert_eq!(String::from_utf8_lossy(&first), answer);
-    terminate(&server)?;
-    let mut rest = Vec::new();
-    idle.read_to_end(&mut rest)?;
-    assert!(rest.is_empty(), "{}", String::from_utf8_lossy(&rest));
-    stopped_cleanly(server, printed)?;
-    std::fs::remove_dir_all(&dir)?;
-    let (dir, server, _, printed) = stopping_server("0", "server_until_plain_waiting")?;
-    terminate(&server)?;
     stopped_cleanly(server, printed)?;
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -284,7 +402,7 @@ fn a_server_whose_output_nobody_reads_keeps_serving_and_ticking() -> std::io::Re
     std::fs::write(&program, PRINTS_AND_TICKS)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
@@ -387,7 +505,7 @@ fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Re
     std::fs::write(&program, PRINTS_THEN_ENDS)?;
     let executable = dir.join("ends");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
@@ -438,7 +556,7 @@ fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Re
 /// What the next test builds: everything `std.postgres` does, against the server
 /// `FENNEC_TEST_POSTGRES` names, or, with none, against a port nothing listens on.
 const POSTGRES_SERVER: &str = r#"from std import postgres
-from std.concurrent import Timeout
+from std.concurrent import TimedOut
 from std.crypto import Secret
 from std.sql import SqlError
 
@@ -474,9 +592,9 @@ def told[T](run: () -> T fails SqlError, worked: str) -> str:
     return worked
 
 ## What a failure says, whichever kind it is.
-def said_of(error: SqlError | Timeout) -> str:
+def said_of(error: SqlError | TimedOut) -> str:
     match error:
-        case Timeout(waited=_):
+        case TimedOut(after=_):
             return "no connection came free"
         case Constraint(reason=reason) | Busy(reason=reason) | Failed(reason=reason):
             return reason
@@ -506,7 +624,7 @@ struct Server:
 def url_of(server: Server) -> str:
     return f"postgres://{server.user}@{server.host}:{server.port}/{server.database}"
 
-def run(server: Server, stdout: Stdout, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def run(server: Server, stdout: Stdout, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, url_of(server), password=server.secret, pool_size=1, tls=False)? as pool:
         with pool.borrow()? as db:
             # A temporary table is this connection's own, so runs at once can't meet.
@@ -545,7 +663,7 @@ def signing_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy)
         return said_of(error)
     return "signed in"
 
-def signed_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def signed_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, url_of(server), password=secret, tls=False)? as pool:
         with pool.borrow()? as db:
             _ = db.execute(t"select 1")?
@@ -618,7 +736,7 @@ fn tasks_wait_their_turn_at_a_connection_parked() -> std::io::Result<()> {
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -676,7 +794,7 @@ def talk(net: Net, stdout: Stdout) -> int fails NetError:
                 stdout.print(conn.read_line()?)
                 stdout.print(conn.read_line()?)
                 stdout.print(reason(() => conn.read_line(timeout=20ms)?))
-                stdout.print(reason(() => accepting(server, wait=20ms)?))
+                stdout.print(reason(() => accepting(server, timeout=20ms)?))
                 client.write(\"\\n\")?
                 stdout.print(conn.read_line()?)
                 client.write(\"one\\ntwo\\n\")?
@@ -692,9 +810,9 @@ def printed_lines(conn: Connection, stdout: Stdout) fails NetError:
     for line in conn.lines()?:
         stdout.print(line)
 
-## Takes the next connection, waiting up to `wait`, and hangs up, to see how taking one goes.
-def accepting(server: Server, wait: Duration) fails NetError:
-    with server.accept(timeout=wait)? as _:
+## Takes the next connection, waiting up to `timeout`, and hangs up, to see how taking one goes.
+def accepting(server: Server, timeout: Duration) fails NetError:
+    with server.accept(timeout=timeout)? as _:
         pass
 
 ## Connects and hangs up, to see how connecting goes.
@@ -711,7 +829,7 @@ def looped(net: Net, stdout: Stdout) -> int fails NetError:
             break
         port = server.port
         server.close()
-        stdout.print(reason(() => accepting(server, wait=1s)?))
+        stdout.print(reason(() => accepting(server, timeout=1s)?))
         return port
     return 0
 
@@ -727,6 +845,101 @@ fn the_real_network_works_natively() -> std::io::Result<()> {
         return Ok(());
     }
     same_as_expected_in_both_builds("real_network", REAL_NETWORK)
+}
+
+/// `net.listen`'s `host=` reaches the runtime from native code, and `server.host` says what it
+/// bound: a server on `0.0.0.0` is reached at `127.0.0.1` too, a name, even `localhost`, fails
+/// saying what to write, and so does an address that isn't this machine's. That the default isn't
+/// reached from the network is the runtime's test,
+/// `a_server_listens_on_this_machine_only_unless_its_given_a_host`.
+#[test]
+fn a_server_listens_where_its_host_says_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+def heard(net: Net, host: str) -> str fails NetError:
+    with net.listen(0, host=host)? as server:
+        with net.connect(\"127.0.0.1\", server.port)? as client:
+            client.write(\"hi\\n\")?
+            with server.accept()? as conn:
+                line = conn.read_line()?
+                said = line else \"nothing\"
+                return f\"{server.host} heard {said}\"
+
+def main(net: Net, stdout: Stdout):
+    for host in [\"127.0.0.1\", \"0.0.0.0\", \"localhost\", \"192.0.2.1\"]:
+        said = heard(net, host) except why:
+            stdout.print(f\"{host}: {why.message()}\")
+            continue
+        stdout.print(f\"{host}: {said}\")
+";
+    prints_in_both_builds(
+        "listen_host",
+        source,
+        "127.0.0.1: 127.0.0.1 heard hi\n0.0.0.0: 0.0.0.0 heard hi\nlocalhost: `host=\"localhost\"` isn't an address, \
+         and a server listens on an address, not a name: leave `host=` out for this machine only, \
+         or write `host=\"0.0.0.0\"` for every address\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
+    )
+}
+
+/// The address this machine would send from to reach the network: one of its own that isn't
+/// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
+fn this_machines_other_address() -> std::io::Result<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0))?;
+    // 192.0.2.1 is kept for documentation (RFC 5737), so nothing's there to hear it.
+    socket.connect(("192.0.2.1", 9))?;
+    let address = socket.local_addr()?.ip();
+    assert!(!address.is_loopback() && !address.is_unspecified(), "no address but loopback: {address}");
+    Ok(address)
+}
+
+/// A UDP socket on port 0 is a client, bound to every address: it sends to this machine's
+/// non-loopback address and hears the answer. One on a port named is a server, bound to
+/// `127.0.0.1`, so a packet to it at that address isn't heard, until `host="0.0.0.0"` opens it,
+/// and what it sends elsewhere fails, saying so. Each says what it's bound to as its `host`. The
+/// packet that isn't heard goes from a socket of its own, as Windows tells the socket that sent it
+/// that nothing was there.
+#[test]
+fn a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let other = this_machines_other_address()?.to_string();
+    let port = std::net::UdpSocket::bind(("0.0.0.0", 0))?.local_addr()?.port().to_string();
+    let source = "from std.net import NetError, UdpSocket
+
+def heard(socket: UdpSocket) -> str:
+    packet = socket.receive(timeout=1s) except why:
+        return \"nothing\" if why.message().startswith(\"gave up\") else why.message()
+    return f\"{len(packet.data)} bytes\"
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.udp(port=PORT)? as server:
+        with net.udp()? as prober:
+            stdout.print(f\"port 0 on {prober.host}, named on {server.host}\")
+            prober.send_to(\"one\", \"OTHER:PORT\")?
+        stdout.print(f\"named, from off loopback: {heard(server)}\")
+        server.send_to(\"out\", \"OTHER:9\") except why:
+            stdout.print(why.message())
+    with net.udp()? as client:
+        with net.udp(port=PORT, host=\"0.0.0.0\")? as server:
+            client.send_to(\"two!\", \"OTHER:PORT\")?
+            packet = server.receive(timeout=5s)?
+            stdout.print(f\"named on 0.0.0.0 heard {len(packet.data)} bytes\")
+            server.send_to(\"back\", packet.sender)?
+            stdout.print(f\"port 0 heard back: {heard(client)}\")
+"
+    .replace("OTHER", &other)
+    .replace("PORT", &port);
+    prints_in_both_builds(
+        "udp_hosts",
+        &source,
+        "port 0 on 0.0.0.0, named on 127.0.0.1\nnamed, from off loopback: nothing\n\
+         this socket is on 127.0.0.1, so it reaches only this machine: open it with `host=\"0.0.0.0\"`\n\
+         named on 0.0.0.0 heard 4 bytes\nport 0 heard back: 4 bytes\n",
+    )
 }
 
 /// The server's answers reach a client that's still sending when it's refused. A refused request's answer, here a 413 while the body is still coming, isn't lost to a
@@ -753,7 +966,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -819,10 +1032,15 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    // What it holds is measured, in `many_stalled_bodies_hold_what_they_sent_not_what_they_named`.
+    let mut server = Running(
+        Command::new(&executable)
+            .envs(measured_asan_options())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     Ok((server, port, dir))
 }
@@ -881,8 +1099,9 @@ fn said_within(
 /// room counts what clients have sent, 64 KiB at a time, not what their heads say is coming (HTTP
 /// audit, 2026-11-29). Twenty-six clients each send only a head, 25 naming the biggest body there may be and one
 /// 6 MiB, 256 MiB in all, and a request with a body is still answered: before, those heads had
-/// every body answered 503. Then thirty clients each send all but the last byte of a body that big:
-/// some are answered 503, and the rest wait, so the room still holds now that it counts bytes sent.
+/// every body answered 503. Then thirty clients each send all but the last byte of a body that big,
+/// half by its length and half as one chunk that big: some are answered 503, and the rest wait, so
+/// the room still holds now that it counts bytes sent, however the body's framed.
 /// Once they've closed, the room's all back, and a request is answered.
 #[test]
 fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<()> {
@@ -901,13 +1120,18 @@ fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<
     std::thread::sleep(std::time::Duration::from_millis(300));
     let beside_heads = small_body(port)?;
     drop(heads);
-    // Each sends all of the biggest body there may be but its last byte, one after another.
+    // Each sends all of the biggest body there may be but its last byte, one after another: by its
+    // length, or as one chunk that big.
     let rest = vec![b'x'; MOST_BODY - 1];
     let mut started = Vec::new();
-    for _ in 0..30 {
+    for client in 0..30 {
         let mut stream = body_client(port)?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
-        let head = format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n");
+        let head = if client % 2 == 0 {
+            format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n")
+        } else {
+            format!("POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{MOST_BODY:x}\r\n")
+        };
         // One that's refused may be closed before it's sent it all.
         let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&rest));
         started.push(stream);
@@ -1017,7 +1241,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
     for threads in ["1", "4"] {
@@ -1094,7 +1318,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     std::fs::copy(testdata.join("tls-test-chain.pem"), dir.join("chain.pem"))?;
     std::fs::copy(testdata.join("tls-test-key.pem"), dir.join("key.pem"))?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1185,6 +1409,66 @@ fn a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next(
     Ok(())
 }
 
+/// A server out of files ends a closing connection's linger to make room, as it ends an idle one.
+/// A linger waits on its client, for what it still sends, for a second of quiet or two of a
+/// trickle, and wasn't marked as waiting on its client: a server whose files all went to
+/// lingering connections took no new one until a linger ran out (found 2026-12-04).
+/// Under `ulimit -n 40`, 60 clients come one after another, each asking to close, reading its
+/// answer and staying, silent. On macOS a connection that finds no file is dropped at once, so of
+/// any two in a row at least one is answered, half of them in all, as for idle connections. Before,
+/// every client after the limit was lost until the first lingers ran out. On one worker and on four.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_out_of_files_on_macos_ends_a_closing_connections_linger_for_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_out_of_files_lingering", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 40 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut kept = Vec::new();
+        let mut answered = Vec::new();
+        for client in 0..60 {
+            let path = format!("/{client}");
+            let asked = || -> std::io::Result<(bool, std::net::TcpStream)> {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+                stream.write_all(
+                    format!("GET {path} HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n").as_bytes(),
+                )?;
+                let wanted = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}",
+                    path.len()
+                );
+                let mut heard = vec![0; wanted.len()];
+                let read = stream.read_exact(&mut heard);
+                Ok((read.is_ok() && heard == wanted.as_bytes(), stream))
+            };
+            // A connection dropped as it was taken, or reset on the way, is a client lost.
+            let (heard, stream) = match asked() {
+                Ok((heard, stream)) => (heard, Some(stream)),
+                Err(_) => (false, None),
+            };
+            answered.push(heard);
+            kept.extend(stream);
+        }
+        let shown: String = answered.iter().map(|heard| if *heard { 'a' } else { '-' }).collect();
+        assert!(!shown.contains("--"), "on {threads} threads, `a` answered and `-` lost: {shown}");
+        assert!(shown.matches('a').count() >= 30, "on {threads} threads, `a` answered and `-` lost: {shown}");
+        drop(kept);
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A server keeps files for its handlers: near the most the process may open, a new connection
 /// first ends the one that's waited longest for its next request. Under `ulimit -n 64`, 80 clients
 /// each send a request, read its answer and stay. Then a request whose handler holds one file open
@@ -1230,7 +1514,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     std::fs::write(dir.join("kept.txt"), "the file's text")?;
     std::fs::write(dir.join("also.txt"), ", and another's")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1385,7 +1669,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1503,7 +1787,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4"] {
         let mut server = Running(
@@ -1621,7 +1905,8 @@ fn seen_ended(waiting: &mut Vec<std::net::TcpStream>, within: std::time::Duratio
 }
 
 /// A native server gives a whole request, its head and body, one `timeout`, so a client sending a
-/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending.
+/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending:
+/// by its length, or in chunks of a byte each.
 #[test]
 fn a_native_server_cuts_off_a_request_sent_a_byte_at_a_time() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -1642,41 +1927,204 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
-    trickle.write_all(b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n")?;
-    // A byte of the body each tenth of a second, each well within the timeout, for up to 20
-    // seconds: with only each read timed, each read gets its byte and this never ends.
-    let started = std::time::Instant::now();
-    let mut heard = Vec::new();
-    let mut closed = false;
-    while started.elapsed() < std::time::Duration::from_secs(20) {
-        if trickle.write_all(b"x").is_err() {
-            closed = true;
-            break;
-        }
-        let mut buffer = [0; 512];
-        match trickle.read(&mut buffer) {
-            Ok(0) => {
+    let framings: [(&[u8], &[u8]); 2] = [
+        (b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n", b"x"),
+        (b"POST /slow HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n"),
+    ];
+    for (head, piece) in framings {
+        let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+        trickle.write_all(head)?;
+        // A byte of the body each tenth of a second, each well within the timeout, for up to 20
+        // seconds: with only each read timed, each read gets its byte and this never ends.
+        let started = std::time::Instant::now();
+        let mut heard = Vec::new();
+        let mut closed = false;
+        while started.elapsed() < std::time::Duration::from_secs(20) {
+            if trickle.write_all(piece).is_err() {
                 closed = true;
                 break;
             }
-            Ok(read) => heard.extend_from_slice(&buffer[..read]),
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => {
-                closed = true;
-                break;
+            let mut buffer = [0; 512];
+            match trickle.read(&mut buffer) {
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => {
+                    closed = true;
+                    break;
+                }
             }
         }
+        let framed = String::from_utf8_lossy(head);
+        assert!(closed, "the server still held a request sent a byte at a time after 20 seconds: {framed}");
+        // Cut off at its timeout, with nothing said, rather than refused at once.
+        let said = String::from_utf8_lossy(&heard);
+        assert!(heard.is_empty(), "{framed}: {said}");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(900), "{framed}: cut off at once");
     }
     drop(server);
     std::fs::remove_dir_all(&dir)?;
-    assert!(closed, "the server still held a request sent a byte at a time after 20 seconds");
-    assert!(!String::from_utf8_lossy(&heard).contains("200 OK"), "{}", String::from_utf8_lossy(&heard));
+    Ok(())
+}
+
+/// Each line framing a chunked body is refused once it's past what it may hold, as it's read, not
+/// once its end comes (found 2026-12-04): a size line past its 1,024 bytes, more than its
+/// ending after a chunk's data, and a trailer past what's left of the framing's 1 MiB. Each is sent
+/// with no end and answered at once, well within the request's 30 s. Before, a size line was read
+/// up to a mebibyte before its 1,024 were checked, so the first wasn't answered at all while its
+/// end didn't come, and the server held all of it.
+#[test]
+fn a_chunked_bodys_framing_line_is_refused_once_its_past_its_most() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+";
+    let dir = folder("http_server_chunk_lines")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let head = "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let lines: [(String, &str, &str); 3] = [
+        (format!("{head}{}", "f".repeat(2000)), "400", "a chunk's size line is too long"),
+        (format!("{head}1\r\nx{}", "y".repeat(100)), "400", "a chunk's data doesn't end where its size says"),
+        (format!("{head}0\r\nx-a: {}", "b".repeat(1_100_000)), "431", "the trailers are too big"),
+    ];
+    for (sent, status, reason) in lines {
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let started = std::time::Instant::now();
+        // The server may close before it's all been sent.
+        let _ = client.write_all(sent.as_bytes());
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        let said = String::from_utf8_lossy(&answer);
+        let shown: String = sent.chars().take(head.len() + 12).collect();
+        assert!(
+            said.starts_with(&format!("HTTP/1.1 {status}")) && said.contains(reason),
+            "{shown:?}: {said}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{shown:?}: answered late");
+    }
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A request's `timeout` starts with its first byte, so a client that keeps its connection open
+/// between requests doesn't have the wait taken from its next one (#2999).
+///
+/// The server gives up on a client that keeps it waiting past its 3 seconds for a next request, or
+/// whose request takes longer than that, as it should. On a busy machine the client's sleeps can
+/// wake late, as on main's macOS CI (run 47088161906), so it measures both at most, and the server
+/// is held to answering only when the client kept within them. Each byte is sent at its own time
+/// from the first, so one late wake doesn't push every byte after it later.
+#[test]
+fn a_native_server_times_a_next_request_from_its_first_byte_not_from_the_last_answer() -> std::io::Result<()>
+{
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::{Duration, Instant};
+    // The server's `timeout`: for the wait for a next request, and for a request from its first byte.
+    const TIMEOUT: Duration = Duration::from_secs(3);
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=3s)
+";
+    let dir = folder("http_server_keep_alive_gap")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut writer = client.try_clone()?;
+    // What the client hears until `wanted` comes, the connection closes, or `within` passes.
+    let mut hear = |wanted: &str, within: Duration| -> String {
+        let started = Instant::now();
+        let mut heard = Vec::new();
+        while started.elapsed() < within && !String::from_utf8_lossy(&heard).contains(wanted) {
+            let mut buffer = [0; 512];
+            match client.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&heard).into_owned()
+    };
+    let asked_first = Instant::now();
+    writer.write_all(b"GET /first HTTP/1.1\r\nHost: here\r\n\r\n")?;
+    let first = hear("/first", Duration::from_secs(5));
+    // Two of the three seconds kept open, then the next request a byte at a time over two more:
+    // timed from the first answer, it runs out a second before its last byte.
+    std::thread::sleep(Duration::from_secs(2));
+    let mut sent_all = true;
+    // How long the server waited for the next request, at most: from before the first was sent to
+    // after the next one's first byte.
+    let mut kept_waiting = Duration::ZERO;
+    let began = Instant::now();
+    for (at, byte) in b"GET /second HTTP/1.1\r\nHost: here\r\n\r\n".iter().enumerate() {
+        let due = began + Duration::from_millis(55) * u32::try_from(at).unwrap_or(u32::MAX);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        let sent = writer.write_all(&[*byte]);
+        if at == 0 {
+            kept_waiting = asked_first.elapsed();
+        }
+        if sent.is_err() {
+            sent_all = false;
+            break;
+        }
+    }
+    // How long the request took, at most: from before its first byte to after its last.
+    let took = began.elapsed();
+    let second = hear("/second", Duration::from_secs(3));
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert!(first.starts_with("HTTP/1.1 200 OK") && first.ends_with("/first"), "{first}");
+    if kept_waiting < TIMEOUT && took < TIMEOUT {
+        assert!(
+            sent_all && second.starts_with("HTTP/1.1 200 OK") && second.ends_with("/second"),
+            "{second:?}, with the server kept waiting {kept_waiting:?} and the request taking {took:?}"
+        );
+    } else {
+        eprintln!(
+            "the server was kept waiting {kept_waiting:?} and the request took {took:?}, so it may give up"
+        );
+    }
     Ok(())
 }
 
@@ -1761,8 +2209,7 @@ fn built_in(dir: &Path, name: &str, source: &str) -> std::io::Result<PathBuf> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     Ok(executable)
 }
@@ -1901,7 +2348,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -1919,7 +2366,9 @@ def main(net: Net, stdout: Stdout):
           POST /echo HTTP/1.1\r\nContent-Length: 3\r\n\r\nden\
           GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
     );
-    let chunked = exchange(b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nden\r\n0\r\n\r\n");
+    let chunked = exchange(
+        b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nden\r\n0\r\n\r\n",
+    );
     let not_http = exchange(b"HELLO THERE\r\n\r\n");
     let too_big = exchange(b"POST /echo HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
     let many = format!("GET / HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(101));
@@ -1932,7 +2381,10 @@ def main(net: Net, stdout: Stdout):
          HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\n\r\nden\
          HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     );
-    assert!(chunked?.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+    assert_eq!(
+        chunked?,
+        "HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\nconnection: close\r\n\r\nden"
+    );
     assert!(not_http?.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     assert!(too_big?.starts_with("HTTP/1.1 413 Content Too Large\r\n"));
     assert!(many_headers?.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"));
@@ -1972,7 +2424,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let reported = dir.join("stderr");
     let mut server = Running(
@@ -2051,7 +2503,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -2119,7 +2571,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -2156,9 +2608,8 @@ def main(net: Net, stdout: Stdout):
 }
 
 /// What a server says to `asked` on one connection, sent whole with the sending side then
-/// closed, built with the runtime `threads` names: `"1"` for the one with threads, `"0"` for the
-/// plain one. A reset after what was said shows as `[reset]`.
-fn served_on(threads: &str, name: &str, asked: &[u8]) -> std::io::Result<String> {
+/// closed, built with the runtime with threads. A reset after what was said shows as `[reset]`.
+fn served_on(name: &str, asked: &[u8]) -> std::io::Result<String> {
     use std::io::{Read, Write};
     let source = r"from std.net import Request, Response
 
@@ -2170,17 +2621,15 @@ def main(net: Net, stdout: Stdout):
         stdout.print(server.port)
         server.serve(respond, timeout=10s)
 ";
-    if threads == "1" {
-        assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
-    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
     let dir = folder(name)?;
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
-        .env("FENNEC_THREADS_RUNTIME", threads)
+        .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
@@ -2198,9 +2647,8 @@ def main(net: Net, stdout: Stdout):
 
 /// What a server echoing each request says on a connection of its own to each of `scripts`, sent
 /// whole with the sending side then closed, as `served_on` sends one. It's built on the runtime
-/// `threads` names, with the calls std.net makes for each request through their typed exports, or
-/// by name when `named`. A reset after what was said shows as `[reset]`.
-fn echoed_on(threads: &str, named: bool, scripts: &[&[u8]]) -> std::io::Result<Vec<String>> {
+/// with threads. A reset after what was said shows as `[reset]`.
+fn echoed_on(scripts: &[&[u8]]) -> std::io::Result<Vec<String>> {
     use std::io::{Read, Write};
     let source = r#"from std.net import Request, Response
 
@@ -2212,15 +2660,14 @@ def main(net: Net, stdout: Stdout):
         stdout.print(server.port)
         server.serve(respond, timeout=10s)
 "#;
-    let dir = folder(&format!("conn_calls_{threads}_{}", if named { "named" } else { "typed" }))?;
+    let dir = folder("conn_calls")?;
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
-        .env("FENNEC_THREADS_RUNTIME", threads)
-        .env("FENNEC_NAMED_CONN_CALLS", if named { "1" } else { "0" })
+        .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
@@ -2240,11 +2687,20 @@ def main(net: Net, stdout: Stdout):
     Ok(said)
 }
 
-/// A server whose per-request calls go through their typed exports, `fennec_conn_*`, answers every
-/// byte as one calling them by name, `FENNEC_NAMED_CONN_CALLS=1`, on either runtime: requests with
-/// and without bodies, one after another on a connection, and each way a head or body goes wrong.
+/// One answer the echo server's test wants: its status, then for the program's own answer its
+/// `x-asked` and body, the body `None` for an answer to a `HEAD`.
+type Answer = (u16, Option<(&'static str, Option<&'static str>)>);
+
+/// A server answers each script with what its program and the language page say it should:
+/// requests with and without bodies, one after another on a connection, and each way a head or
+/// body goes wrong. The program answers every request 200, naming its method and path, without
+/// the query, in `x-asked` and sending its body back. What's wrong is answered with the status
+/// the page names, without calling the program: a line ended by a bare line feed, and a request
+/// cut short when the client closes, are each a 400, as decisions.md and `serve`'s doc say. A
+/// blank line before a request line is passed over, and nothing's reset after an answer, as the
+/// server reads what the client is still sending before it closes.
 #[test]
-fn typed_connection_calls_answer_every_byte_as_named_ones_do() -> std::io::Result<()> {
+fn a_server_answers_each_request_and_each_way_one_goes_wrong() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
@@ -2263,34 +2719,108 @@ fn typed_connection_calls_answer_every_byte_as_named_ones_do() -> std::io::Resul
         long_line.as_bytes(),
         many_headers.as_bytes(),
     ];
-    for threads in ["0", "1"] {
-        if threads == "1" {
-            assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    // Each answer: its status, then for the program's own its `x-asked` and body, `None` for an
+    // answer to a `HEAD`, which has no body.
+    let ok = |asked: &'static str, body: Option<&'static str>| (200, Some((asked, body)));
+    let refused = |status: u16| (status, None);
+    let wanted: [Vec<Answer>; 10] = [
+        vec![ok("GET /a", Some(""))],
+        vec![
+            ok("GET /a", Some("")),
+            ok("POST /echo", Some("den")),
+            ok("HEAD /h", None),
+            ok("POST /empty", Some("")),
+        ],
+        vec![refused(400)],
+        vec![refused(413)],
+        vec![refused(400)],
+        vec![refused(400)],
+        vec![refused(400)],
+        vec![],
+        vec![refused(414)],
+        vec![refused(431)],
+    ];
+    let said = echoed_on(&scripts)?;
+    for (at, (said, wanted)) in said.iter().zip(&wanted).enumerate() {
+        let mut rest = said.as_str();
+        for (status, program) in wanted {
+            let (head, after) = rest
+                .split_once("\r\n\r\n")
+                .unwrap_or_else(|| panic!("script {at}: no whole answer in {said:?}"));
+            let mut lines = head.split("\r\n");
+            let status_line = lines.next().unwrap_or("");
+            assert!(status_line.starts_with(&format!("HTTP/1.1 {status} ")), "script {at}: {said:?}");
+            let headers: Vec<(String, &str)> = lines
+                .filter_map(|line| line.split_once(": "))
+                .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                .collect();
+            let header = |name: &str| headers.iter().find(|(had, _)| had == name).map(|(_, value)| *value);
+            let length: usize = header("content-length").and_then(|length| length.parse().ok()).unwrap_or(0);
+            let body_length = if matches!(program, Some((_, None))) { 0 } else { length };
+            assert!(after.len() >= body_length, "script {at}: a body cut short in {said:?}");
+            let (body, next) = after.split_at(body_length);
+            if let Some((asked, sent)) = program {
+                assert_eq!(header("x-asked"), Some(*asked), "script {at}: {said:?}");
+                assert_eq!(body, sent.unwrap_or(""), "script {at}");
+            }
+            rest = next;
         }
-        let typed = echoed_on(threads, false, &scripts)?;
-        let named = echoed_on(threads, true, &scripts)?;
-        for (at, (typed, named)) in typed.iter().zip(&named).enumerate() {
-            assert_eq!(typed, named, "script {at}, threads {threads}");
-        }
-        // Each script was answered, so there was something to compare: all but the one that sends
-        // only blank lines, which the server closes on with nothing said.
-        let answered = typed.iter().filter(|said| said.starts_with("HTTP/1.1 ")).count();
-        assert_eq!(answered, scripts.len() - 1, "threads {threads}: {typed:?}");
+        assert_eq!(rest, "", "script {at}: more than was wanted, or a reset, in {said:?}");
     }
     Ok(())
 }
 
-/// A server built on the plain runtime, as `fennec build` makes one where the runtime with threads
-/// isn't there, closes as gently as one on the threads runtime: a refusal with what the client
-/// sent still unread reaches it whole, with no reset. `close` on the plain runtime shut the
-/// socket at once. Found by fuzzing the server (`fennec-fuzz run http-server`).
+/// A program that serves is refused a build on the runtime without threads, as one that launches a
+/// task is: a server has one serving loop, on the runtime with threads. A second, on the plain
+/// runtime, took the connections one at a time, and a crashed round there got no 500.
 #[test]
-fn a_server_on_the_plain_runtime_closes_gently() -> std::io::Result<()> {
+fn a_server_is_refused_the_runtime_without_threads() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("serve_without_threads")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(
+        &program,
+        "from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net):
+    with net.listen(0)? as server:
+        server.serve(respond, timeout=10s)
+",
+    )?;
+    let executable = dir.join("serve");
+    let built = crate::executables::fennec_command()
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "0")
+        .output_before(FENNEC_DEADLINE)?;
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(!built.status.success(), "{said}");
+    assert!(
+        said.contains(
+            "a server takes each connection on the runtime's threads, and FENNEC_THREADS_RUNTIME=0 asks for the runtime without them"
+        ),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A server closes gently: a refusal with what the client sent still unread reaches it whole, with
+/// no reset. A second serving loop, on the plain runtime since removed, shut the socket at once.
+/// Found by fuzzing the server (`fennec-fuzz run http-server`).
+#[test]
+fn a_server_closes_gently() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
     let asked = [&b"NOT HTTP\r\n\r\n"[..], &b"x".repeat(100_000)].concat();
-    let said = served_on("0", "plain_runtime_close", &asked)?;
+    let said = served_on("gentle_close", &asked)?;
     assert_eq!(
         said,
         "HTTP/1.1 400 Bad Request\r\ncontent-length: 35\r\nconnection: close\r\n\r\nthat isn't an HTTP/1.1 request line"
@@ -2307,16 +2837,13 @@ fn a_bare_carriage_return_isnt_taken_off_a_line() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for threads in ["0", "1"] {
-        let said =
-            served_on(threads, &format!("bare_carriage_return_{threads}"), b"\r\r\nGET /a HTTP/1.1\r\n\r\n")?;
-        assert!(said.starts_with("HTTP/1.1 400 Bad Request\r\n"), "threads {threads}: {said}");
-    }
+    let said = served_on("bare_carriage_return", b"\r\r\nGET /a HTTP/1.1\r\n\r\n")?;
+    assert!(said.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{said}");
     Ok(())
 }
 
 /// A request line longer than a whole head may be is a 414, as HTTP/1.1 has a server answer a
-/// target longer than it takes, on either runtime: one of 20 KB, and one longer than the runtime
+/// target longer than it takes: one of 20 KB, and one longer than the runtime
 /// reads into a line, sent with no end. One with no headers after it was taken up to a mebibyte,
 /// and past that was a 431, the status for headers too big. Found by fuzzing the server with large
 /// requests.
@@ -2327,11 +2854,9 @@ fn a_request_line_too_long_is_a_414() -> std::io::Result<()> {
     }
     let long_target = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000));
     let unending = "G".repeat(1_100_000);
-    for threads in ["0", "1"] {
-        for (name, asked) in [("target", long_target.as_bytes()), ("unending", unending.as_bytes())] {
-            let said = served_on(threads, &format!("long_request_line_{name}_{threads}"), asked)?;
-            assert!(said.starts_with("HTTP/1.1 414 URI Too Long\r\n"), "{name}, threads {threads}: {said}");
-        }
+    for (name, asked) in [("target", long_target.as_bytes()), ("unending", unending.as_bytes())] {
+        let said = served_on(&format!("long_request_line_{name}"), asked)?;
+        assert!(said.starts_with("HTTP/1.1 414 URI Too Long\r\n"), "{name}: {said}");
     }
     Ok(())
 }
@@ -2363,8 +2888,7 @@ fn hostile_built_from(name: &str, source: &str) -> std::io::Result<(fennec_temp:
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     Ok((dir, executable))
 }
@@ -2583,32 +3107,36 @@ fn a_client_that_isnt_http_is_refused_and_the_next_is_served() -> std::io::Resul
     hostile_cases("hostile_not_http", &cases)
 }
 
-/// A body framed any way but one plain `content-length` is refused, and the server reads nothing
-/// after the head, so a request hidden in the body is never answered: a chunked body is a 501, its
-/// chunks well made or not, `chunked` in any case; another coding, both framings, either header
-/// twice, or a length that isn't plain digits that fit is a 400. The server serves the next client
-/// after each.
+/// A body is read by one plain `content-length` or by `chunked` alone, in any case, and a request
+/// hidden in its chunks is never answered. A chunk size that isn't hexadecimal, both framings,
+/// either header twice, or a length that isn't plain digits that fit is a 400, and a coding before
+/// `chunked` the server doesn't undo is a 501; the server reads nothing after the head of any of
+/// those. The server serves the next client after each.
 #[test]
 fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let chunked = hostile_refusal("501 Not Implemented", "chunked bodies aren't taken yet");
+    let framed = hostile_answer("/framed");
     let not_a_number = hostile_refusal("400 Bad Request", "the content length isn't a number");
     let post = |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\n{head}\r\n{body}").into_bytes();
     let cases = [
-        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), chunked.clone()),
-        ("bad-chunk-size", post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"), chunked.clone()),
+        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), framed.clone()),
+        (
+            "bad-chunk-size",
+            post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "a chunk's size isn't hexadecimal"),
+        ),
         (
             "request-in-chunks",
-            post("transfer-encoding: chunked\r\n", "0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n"),
-            chunked.clone(),
+            post("transfer-encoding: chunked\r\n", "1a\r\nGET /smuggled HTTP/1.1\r\n\r\n\r\n0\r\n\r\n"),
+            framed.clone(),
         ),
-        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), chunked),
+        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), framed),
         (
             "another-coding",
             post("transfer-encoding: gzip, chunked\r\n", "0\r\n\r\n"),
-            hostile_refusal("400 Bad Request", "the only transfer-encoding taken is `chunked`"),
+            hostile_refusal("501 Not Implemented", "the only transfer-encoding taken is `chunked`"),
         ),
         (
             "both-framings",
@@ -2682,9 +3210,16 @@ fn a_flood_of_pipelined_requests_is_answered_in_order_and_the_next_is_served() -
 /// a time, and 24 kept alive between requests. While they're held, an ordinary client is answered
 /// within 3 seconds, half the server's 6 second timeout, and a kept-alive one's second request is
 /// answered. Each is then closed, with nothing more said, within 30 seconds.
+///
+/// A kept-alive client's second request is held to an answer only when it came within the server's
+/// 6 seconds of waiting for it, measured at most from before its first: on a busy machine this
+/// client can take longer than that to get to it, and then the server may have closed it, as it
+/// should.
 #[test]
 fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    // The server's `timeout`, here for the wait for a kept-alive client's next request.
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
     if !ready() {
         return Ok(());
     }
@@ -2709,20 +3244,27 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
         let mut idle = Vec::new();
         let mut slow = Vec::new();
         for _ in 0..24 {
+            let asked = std::time::Instant::now();
             let mut kept = connect(port, b"GET /idle HTTP/1.1\r\n\r\n")?;
             answered(&mut kept, "/idle")?;
-            idle.push(kept);
+            idle.push((asked, kept));
             slow.push(connect(port, b"GET /slow-head HTTP/1.1\r\nx-a: ")?);
             slow.push(connect(port, b"POST /slow-body HTTP/1.1\r\ncontent-length: 1000\r\n\r\n")?);
         }
         still_served(port, &format!("held-on-{threads}"), std::time::Duration::from_secs(3))?;
-        for kept in &mut idle {
-            kept.write_all(b"GET /again HTTP/1.1\r\n\r\n")?;
-            answered(kept, "/again")?;
+        for (asked, kept) in &mut idle {
+            let wrote = kept.write_all(b"GET /again HTTP/1.1\r\n\r\n");
+            let waited = asked.elapsed();
+            let again = wrote.and_then(|()| answered(kept, "/again"));
+            if waited < TIMEOUT {
+                again?;
+            } else if let Err(error) = again {
+                eprintln!("on {threads} threads, a kept-alive client asked again after {waited:?}: {error}");
+            }
         }
         let mut held: Vec<(bool, std::net::TcpStream)> = idle
             .into_iter()
-            .map(|kept| (false, kept))
+            .map(|(_, kept)| (false, kept))
             .chain(slow.into_iter().map(|kept| (true, kept)))
             .collect();
         for (_, stream) in &held {
@@ -2979,9 +3521,19 @@ def main(net: Net, stdout: Stdout):
 /// server reads and drops it for that long, so its answer isn't lost to a reset, and no longer.
 /// The client's writes then fail, between 1 and 6 seconds after the answer came. The server serves
 /// the next client.
+///
+/// The server also lets go of a client that's sent nothing for a second (`LINGER_QUIET`), as one
+/// that's done. This client sends every 50 ms, but on a busy machine a sleep can wake late, past
+/// 200 ms when that was the quiet, on main's macOS CI (run 47067939716), and a server that lets go
+/// then is right to. So the client measures its longest pause between sends, and the server is
+/// held to its 2 seconds only when the client kept sending; after a pause, only to letting it go,
+/// and soon.
 #[test]
 fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    use std::time::Duration;
+    // The server's `LINGER_QUIET`: a client that's sent nothing for this long is taken as done.
+    const QUIET: Duration = Duration::from_secs(1);
     if !ready() {
         return Ok(());
     }
@@ -2996,13 +3548,22 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
         let mut heard = Vec::new();
         let mut answered = None;
         let mut let_go = None;
+        // The longest a send came after the one before, at most: from when that one began to when
+        // this one ended.
+        let mut longest_pause = Duration::ZERO;
+        let mut last_began = started.elapsed();
         // A kibibyte each twentieth of a second, steadily, so the server never finds it quiet.
         let sent = [b'x'; 1024];
         let mut chunk = [0_u8; 256];
-        while let_go.is_none() && started.elapsed() < std::time::Duration::from_secs(20) {
+        while let_go.is_none() && started.elapsed() < Duration::from_secs(20) {
+            let began = started.elapsed();
             match stream.write(&sent) {
+                Ok(_) => {
+                    longest_pause = longest_pause.max(started.elapsed().saturating_sub(last_began));
+                    last_began = began;
+                }
                 Err(error) if error.kind() != ErrorKind::WouldBlock => let_go = Some(started.elapsed()),
-                _ => {}
+                Err(_) => {}
             }
             match stream.read(&mut chunk) {
                 Ok(read) => heard.extend_from_slice(chunk.get(..read).unwrap_or_default()),
@@ -3012,16 +3573,142 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
             if answered.is_none() && heard.len() >= wanted.len() {
                 answered = Some(started.elapsed());
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The client finds it's let go only as it next sends or reads, a pause after its last send.
+        if let Some(let_go) = let_go {
+            longest_pause = longest_pause.max(let_go.saturating_sub(last_began));
         }
         assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
         let lingered = let_go.zip(answered).map(|(let_go, answered)| let_go.saturating_sub(answered));
-        let within = std::time::Duration::from_secs(1)..std::time::Duration::from_secs(6);
+        let kept_sending = longest_pause < QUIET;
+        if !kept_sending {
+            eprintln!(
+                "on {threads} threads, the client paused {longest_pause:?} and was let go after {lingered:?}"
+            );
+        }
+        let held = if kept_sending { Duration::from_secs(1) } else { Duration::ZERO };
+        let within = held..Duration::from_secs(6) + longest_pause;
         assert!(
             lingered.is_some_and(|lingered| within.contains(&lingered)),
-            "on {threads} threads, answered at {answered:?} and let go at {let_go:?}"
+            "on {threads} threads, answered at {answered:?} and let go at {let_go:?}, \
+             with the client's longest pause {longest_pause:?}"
         );
-        still_served(port, &format!("lingered-on-{threads}"), std::time::Duration::from_secs(10))?;
+        still_served(port, &format!("lingered-on-{threads}"), Duration::from_secs(10))?;
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A client that sends as fast as it can after the server has answered and closed, so the server's
+/// reads of what's still coming never find it quiet, is let go once the server's 2 seconds of
+/// reading are up, as one sending slowly is. The linger looked at its time only when a read would
+/// block, so it read for as long as the client kept sending, and its task never made way: on one
+/// thread, no other client was served meanwhile (found 2026-12-04). Another client is
+/// served while it lingers, before it's let go.
+#[test]
+fn a_client_sending_flat_out_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_flat_out", "10s")?;
+    let wanted = hostile_refusal("413 Content Too Large", "the body is too big");
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\n")?;
+        // The answer comes at once, as the body's too big, and is read whole before the flood.
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut heard = vec![0; wanted.len()];
+        stream.read_exact(&mut heard)?;
+        assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
+        let answered = Instant::now();
+        // Sent flat out, on a thread of its own, until the server lets it go or 20 seconds pass.
+        let mut flood = stream.try_clone()?;
+        let sending = std::thread::spawn(move || {
+            let sent = vec![b'x'; 64 * 1024];
+            while answered.elapsed() < Duration::from_secs(20) {
+                if flood.write(&sent).is_err() {
+                    return Some(answered.elapsed());
+                }
+            }
+            None
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        still_served(port, &format!("flat-out-on-{threads}"), Duration::from_secs(10))?;
+        let other_answered = answered.elapsed();
+        let let_go = sending.join().map_err(|_| std::io::Error::other("the sending thread panicked"))?;
+        assert!(
+            let_go.is_some_and(|let_go| let_go < Duration::from_secs(6)),
+            "on {threads} threads, a client sending flat out was let go at {let_go:?}"
+        );
+        assert!(
+            let_go.is_some_and(|let_go| other_answered < let_go),
+            "on {threads} threads, another client was served at {other_answered:?}, after the lingering one was let go at {let_go:?}"
+        );
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A client that pauses before its last bytes, as one does whose bytes were lost on the way and
+/// are sent again, still gets the server's whole answer and a clean end. The server takes a client
+/// for done after a second of quiet (`LINGER_QUIET`), the least RFC 6298 lets a sender wait before
+/// it sends again. At 200 ms, as it was, the server had closed when the last bytes came, and they
+/// reset the connection: the client's side could no longer be shut, on Linux and macOS, and on
+/// macOS a read after the answer failed. A reset throws away what a client hasn't read yet, here
+/// the answer, where its system does that.
+///
+/// The client leaves the answer unread, pauses 300 ms, then 800 on a second connection, and sends
+/// its last bytes. On a busy machine a sleep can wake late, so it measures the longest the server
+/// could have heard nothing, at most, and holds the server to the clean end only under a second.
+#[test]
+fn a_client_that_pauses_before_its_last_bytes_still_gets_its_whole_answer() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    // The server's `LINGER_QUIET`: a client that's sent nothing for this long is taken as done.
+    const QUIET: Duration = Duration::from_secs(1);
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_paused", "10s")?;
+    let wanted = hostile_refusal("413 Content Too Large", "the body is too big");
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        for pause in [300, 800] {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            let began = Instant::now();
+            stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\nthe first bytes")?;
+            // The answer has come, and is left unread.
+            stream.peek(&mut [0_u8; 1])?;
+            std::thread::sleep(Duration::from_millis(pause));
+            let last = stream.write_all(b"the last bytes");
+            // From before the first bytes went to after the last did: the longest the server heard
+            // nothing, at most.
+            let quiet = began.elapsed();
+            // A reset comes back at once on a connection to this machine; this leaves it the time.
+            // Shut straight after the last bytes, the client could shut before it came, and then
+            // took it for a clean end.
+            std::thread::sleep(Duration::from_millis(100));
+            let shut = stream.shutdown(std::net::Shutdown::Write);
+            let mut heard = Vec::new();
+            let read = stream.read_to_end(&mut heard);
+            let heard = String::from_utf8_lossy(&heard);
+            let ended = last.and(shut).and(read);
+            if quiet < QUIET {
+                assert!(
+                    ended.is_ok() && heard == wanted,
+                    "on {threads} threads, after a pause of {pause} ms, {quiet:?} at most: {ended:?}, \
+                     having heard {heard:?}"
+                );
+            } else {
+                eprintln!("on {threads} threads, the server may have heard nothing for {quiet:?}: {ended:?}");
+            }
+        }
+        still_served(port, &format!("paused-on-{threads}"), Duration::from_secs(10))?;
         drop(server);
     }
     Ok(())
@@ -3078,7 +3765,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("http.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("http"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let server = std::thread::spawn(move || answer_three_requests(&listener));
     let ours = outcome(&Command::new(&executable).output_within()?);
@@ -3095,6 +3782,45 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// An answer with no length is read to its end, whatever its status line's reason says: a reason
+/// that reads like a header, as `O-Length: 5`, is still a reason, and the body is what follows the
+/// blank line until the server closes. The fuzzer found it read on the Mac and refused on Linux
+/// (#3258), where the client said only that it failed: here it says why.
+#[test]
+fn an_answer_with_no_length_is_read_to_its_end_whatever_its_reason_says() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let source = format!(
+        r#"def main(net: Net, stdout: Stdout):
+    answer = net.get("http://127.0.0.1:{port}/", timeout=5s) except why:
+        stdout.print("err", why)
+        return
+    stdout.print(answer.status, answer.text(), len(answer.body))
+"#
+    );
+    let dir = folder("http_no_length")?;
+    let program = dir.join("read.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("read"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let mut conn =
+            next_connection(&listener, std::time::Instant::now() + crate::executables::WALL_DEADLINE)?;
+        whole_request(&mut conn)?;
+        std::io::Write::write_all(&mut conn, b"HTTP/1.1 200 O-Length: 5\r\n\r\nh\xc3\xa9\xf0\x9f\xa6\x8aello")
+    });
+    let ours = outcome(&Command::new(&executable).output_within()?);
+    std::fs::remove_dir_all(&dir)?;
+    server.join().map_err(|_| std::io::Error::other("the test's server panicked"))??;
+    assert_eq!(ours.0, "200 h\u{e9}\u{1f98a}ello 11\n", "{}", ours.1);
+    Ok(())
+}
+
 /// TLS costs a program that uses it: its size, and loading what checks certificates on every
 /// run. One that makes no requests has none of it.
 #[test]
@@ -3106,7 +3832,7 @@ fn a_program_that_makes_no_requests_links_no_tls() -> std::io::Result<()> {
     let program = dir.join("plain.fen");
     std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("plain"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let linked = std::fs::read(&executable)?;
     std::fs::remove_dir_all(&dir)?;
@@ -3143,7 +3869,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
 ",
     )?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("raw_tls"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -3156,8 +3882,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
 /// A raw TLS connection with a timeout runs its handshake to the end against a TLS server: here a
 /// second program, serving with the runtime's test certificate. The client trusts only what the
 /// system trusts, with nothing that turns that off, so the certificate is refused, saying why,
-/// before the time runs out; and the server says it took that connection, so the refusal came
-/// from its handshake and from nowhere else.
+/// before the time runs out; and the server says it took that connection and its first write, which
+/// shakes hands, failed, so the refusal came from its handshake and from nowhere else.
 #[test]
 fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::io::Result<()> {
     use std::io::BufRead as _;
@@ -3172,10 +3898,7 @@ fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::i
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
-        let made = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
-            &dir,
-        )?;
+        let made = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         Ok(executable)
     };
@@ -3186,8 +3909,8 @@ fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::i
 from std.net import Certificate, NetError, Server
 
 def taken(server: Server) fails NetError:
-    with server.accept(timeout=20s)? as _:
-        pass
+    with server.accept(timeout=20s)? as conn:
+        conn.write(\"hello\")?
 
 def main(net: Net, stdout: Stdout) fails NetError:
     certificate = Certificate(chain=\"{chain}\", key=Secret.of(\"{key}\"))
@@ -3269,7 +3992,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("rounds");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -3278,6 +4001,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,
@@ -3305,6 +4030,77 @@ def main(net: Net, stdout: Stdout) fails NetError:
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     assert!(ended.success(), "{ended}");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A connection a server took holds a line to 64 KiB, its ending included, unless `max_line=` lets
+/// it hold more, and a read given `timeout=` gives up then: a client can't hold a round, or its
+/// memory, for good. Given no `timeout=`, a read there waits 5 minutes, which
+/// `net::tests::a_servers_connection_waits_a_while_and_holds_a_shorter_line` holds to. From the
+/// HTTP server limits audit (#2999).
+#[test]
+fn a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+## How long the line read was, or why it failed.
+def answer(read: () -> str? fails NetError) -> str:
+    line = read() except why:
+        return why.message()
+    text = line else \"\"
+    return str(len(text))
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            asked = conn.read_line()? else \"\"
+            mut said = \"\"
+            if asked == \"raised\":
+                said = answer(() => conn.read_line(max_line=65537)?)
+            elif asked == \"quick\":
+                said = answer(() => conn.read_line(timeout=50ms)?)
+            else:
+                said = answer(() => conn.read_line()?)
+            conn.write(f\"{said}\\n\")?
+";
+    let long = format!("{}\n", "x".repeat(65_536));
+    let dir = folder("served_line_cap")?;
+    let program = dir.join("lines.fen");
+    std::fs::write(&program, source)?;
+    let executable = dir.join("lines");
+    let built = crate::executables::fennec_command()
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new(&executable)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    // What the server answers `asked` and then `sent` with, the connection left open.
+    let ask = |asked: &str, sent: &[u8]| -> std::io::Result<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(format!("{asked}\n").as_bytes())?;
+        stream.write_all(sent)?;
+        let mut back = String::new();
+        let _ = std::io::BufReader::new(stream).read_line(&mut back);
+        Ok(back)
+    };
+    assert_eq!(ask("plain", long.as_bytes())?, "a line was longer than 65536 bytes\n");
+    assert_eq!(ask("raised", long.as_bytes())?, "65536\n");
+    assert_eq!(ask("plain", b"short\n")?, "5\n");
+    assert_eq!(ask("quick", b"")?, "gave up after 0.05s\n");
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -3346,7 +4142,7 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
         std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
         let executable = dir.join(shape);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -3379,6 +4175,92 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
     std::fs::remove_dir_all(&dir)
 }
 
+/// A round launches a task with `stop_after=100ms`. The task computes for three seconds, past its
+/// stop and the hard stop a second after it, and then reads the round's connection, whose client
+/// stays silent.
+#[cfg(unix)]
+const STOPPED_BEFORE_ITS_READ: &str = "from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+# Computes for three seconds, then reads.
+def late(conn: Connection, clock: Clock) fails NetError:
+    started = clock.now()
+    mut spins = 0
+    while (clock.now() - started).nanos < 3_000_000_000:
+        spins += 1
+    got = conn.read(1)?
+    if len(got) > spins: return
+
+def serve_one(conn: Connection, clock: Clock, stdout: Stdout) fails Crashed | NetError:
+    started = clock.now()
+    with launch(() => late(conn, clock), stop_after=100ms)?:
+        stdout.print(\"the block's code is done\")
+    took = clock.now() - started
+    stdout.print(\"the block ended within six seconds:\", took.nanos < 6_000_000_000)
+
+def main(net: Net, clock: Clock, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            serve_one(conn, clock, stdout) except why:
+                stdout.print(f\"the round ended early: {why}\")
+            break
+";
+
+/// A task told to stop before it comes to its round's connection's wait is cut short there, as at
+/// every other wait. That wait was the one park that didn't look for a stop first, so the task
+/// parked, and its block waited with it until the client closed (found 2026-12-04).
+/// A task that came to it before its hard stop, as one computing for only a second does, was
+/// woken by that, so this one comes after. The client stays connected and silent for 20 seconds;
+/// the block ends about three seconds in.
+#[cfg(unix)]
+#[test]
+fn a_task_stopped_before_its_connections_wait_is_cut_short_there() -> std::io::Result<()> {
+    use std::io::{BufRead, Read};
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("stopped-before-its-connection-wait")?;
+    let program = dir.join("late.fen");
+    std::fs::write(&program, STOPPED_BEFORE_ITS_READ)?;
+    let executable = dir.join("late");
+    let built = crate::executables::fennec_command()
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new(&executable)
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let mut printed =
+            std::io::BufReader::new(server.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+        let mut port = String::new();
+        printed.read_line(&mut port)?;
+        let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        let silent = connected(port)?;
+        // Closed after 20 seconds, so a program waiting for its client ends rather than hanging
+        // the test: it then says the block took longer than six.
+        let closer = silent.try_clone()?;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            let _ = closer.shutdown(std::net::Shutdown::Both);
+        });
+        let mut rest = String::new();
+        printed.read_to_string(&mut rest)?;
+        assert_eq!(
+            rest, "the block's code is done\nthe block ended within six seconds: True\n",
+            "on {threads} threads"
+        );
+        assert_eq!(server.0.wait()?.code(), Some(0), "on {threads} threads");
+        drop(silent);
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// `serve` answers a request its handler failed on with a 500 that says only that the server
 /// couldn't answer it, and carries on: the next request is answered as before, and `serve` returns
 /// once the server is closed. The failure is an error in the server's log, on one line: the
@@ -3401,7 +4283,7 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     )?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -3440,6 +4322,59 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     std::fs::remove_dir_all(&dir)
 }
 
+/// `serve` answers a request its handler crashed on with a 500, as `docs/language.md` says, the
+/// same one it answers a failed handler with, and carries on: the next request is answered as
+/// before. Before, the round's crash closed the connection with no answer at all, which a client
+/// or a proxy takes for a broken connection (found 2026-12-04). Built for a heap
+/// audit and run under it on 1, 4 and 16 threads, it ends with what it should have printed and
+/// nothing live, and says the crash.
+#[test]
+fn a_server_answers_a_crashed_handler_with_a_500() -> std::io::Result<()> {
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder("server-crashed-handler")?;
+    let shape = "http_server_answers_a_crash_500";
+    let program = dir.join(format!("{shape}.fen"));
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{shape}.fen")),
+        &program,
+    )?;
+    let executable = dir.join(shape);
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let wanted =
+        ["200 hello /den", "500 the server couldn't answer this request", "serve returned", "stopped"];
+    for threads in ["1", "4", "16"] {
+        let how = format!("on {threads} threads");
+        let ended = Command::new(&executable)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_COUNTS", "1")
+            .env("FENNEC_THREADS", threads)
+            .env_remove("FENNEC_AUDIT_SELFTEST")
+            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+        let (printed, said) =
+            (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
+        assert_eq!(ended.status.code(), Some(0), "{how}: {printed}{said}");
+        let mut lines: Vec<&str> = printed.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, wanted, "{how}: {said}");
+        assert!(said.contains("index"), "{how}: the crash wasn't said: {said}");
+        assert!(said.contains(" live 0"), "{how}: {said}");
+        assert!(!said.contains("heap audit"), "{how}: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A server's blocking work isn't starved by clients waiting on that same server. Clients in
 /// `parallel` rounds `net.post` to a server served from a task, whose handler writes to SQLite on
 /// a blocking thread. When each client's exchange held a blocking thread while it waited for its
@@ -3472,7 +4407,7 @@ fn served_while_its_clients_post(name: &str, clients: &[usize]) -> std::io::Resu
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -3506,26 +4441,23 @@ fn served_while_its_clients_post(name: &str, clients: &[usize]) -> std::io::Resu
     std::fs::remove_dir_all(&dir)
 }
 
-/// A `return` in a server's round leaves the function serving, as it does from a plain `parallel`
-/// loop, and each connection still closes (#2284). Written in an `except` arm, it used to be missed,
-/// so the round was made a task that gives back how it ended, and the `return` in it gave back
-/// nothing: "the IR isn't sound". Two servers, each answering two lines and then told to stop:
-/// one whose only `return` is in an `except` arm, stopped by `break`, and one stopped by a `return`
-/// in its body, after which `main` goes on.
+/// A server's round that ends early from an `except` arm, with `continue`, gives back how it ended
+/// as one ending in its body does, and each connection still closes (#2284). A server answering two
+/// lines and then told to stop by `break`, after which `main` goes on.
 #[test]
-fn a_return_in_a_served_round_leaves_the_function_serving() -> std::io::Result<()> {
+fn a_round_that_ends_in_an_except_arm_serves_until_break() -> std::io::Result<()> {
     use std::io::{BufRead as _, Write as _};
     if !ready() {
         return Ok(());
     }
-    let dir = folder("round-returns")?;
+    let dir = folder("round-ends")?;
     let head = "from std.net import NetError, Server
 
 def answering(server: Server, stdout: Stdout):
     for conn in parallel(server):
         line = conn.read_line() except why:
             stdout.print(\"a read failed\", f\"{why}\")
-            return
+            continue
         said = line else \"nothing\"
         if said == \"stop\":
 ";
@@ -3538,46 +4470,45 @@ def main(net: Net, stdout: Stdout) fails NetError:
         answering(server, stdout=stdout)
     stdout.print(\"served\")
 ";
-    for (name, stops) in [("by_break", "            break\n"), ("by_return", "            return\n")] {
-        let program = dir.join(format!("{name}.fen"));
-        std::fs::write(&program, format!("{head}{stops}{tail}"))?;
-        let executable = dir.join(name);
-        let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
-            .arg(&program)
-            .arg("-o")
-            .arg(&executable)
-            .env("FENNEC_HOME", &dir)
-            .output_before(FENNEC_DEADLINE)?;
-        assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
-        let mut server = Running(
-            Command::new(&executable)
-                .env("FENNEC_THREADS", "2")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()?,
-        );
-        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
-        for line in ["a", "b", "stop"] {
-            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-            stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-            stream.write_all(format!("{line}\n").as_bytes())?;
-            let mut back = String::new();
-            let _ = std::io::BufReader::new(stream).read_line(&mut back);
-            let wanted = if line == "stop" { String::new() } else { format!("{line} back\n") };
-            assert_eq!(back, wanted, "{name}");
-        }
-        // Serving ends, `answering` returns and `main` ends: the program exits by itself.
-        let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
-        let ended = loop {
-            if let Some(status) = server.0.try_wait()? {
-                break status;
-            }
-            assert!(std::time::Instant::now() < deadline, "{name}: the server went on after `stop`");
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert_eq!(ended.code(), Some(0), "{name}");
+    let name = "by_break";
+    let program = dir.join(format!("{name}.fen"));
+    std::fs::write(&program, format!("{head}            break\n{tail}"))?;
+    let executable = dir.join(name);
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new(&executable)
+            .env("FENNEC_THREADS", "2")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    for line in ["a", "b", "stop"] {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(format!("{line}\n").as_bytes())?;
+        let mut back = String::new();
+        let _ = std::io::BufReader::new(stream).read_line(&mut back);
+        let wanted = if line == "stop" { String::new() } else { format!("{line} back\n") };
+        assert_eq!(back, wanted, "{name}");
     }
+    // Serving ends, `answering` returns and `main` ends: the program exits by itself.
+    let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
+    let ended = loop {
+        if let Some(status) = server.0.try_wait()? {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "{name}: the server went on after `stop`");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(ended.code(), Some(0), "{name}");
     std::fs::remove_dir_all(&dir)
 }
 
@@ -3656,7 +4587,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("rounds");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -3708,7 +4639,7 @@ fn a_block_a_round_leaves_is_found_wherever_the_server_runs() -> std::io::Result
         std::fs::copy(fixtures.join(format!("rounds_left_{shape}.fen")), &program)?;
         let executable = dir.join(shape);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -3788,7 +4719,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("crashing");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -3879,14 +4810,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("ticking");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -3938,14 +4862,7 @@ fn a_round_spinning_through_any_way_back_lets_the_others_answer() -> std::io::Re
     std::fs::write(&program, WAYS_BACK)?;
     let executable = dir.join("ways_back");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4073,14 +4990,7 @@ fn a_hub_on_another_worker_writes_to_every_members_connection() -> std::io::Resu
     std::fs::write(&program, HUB_WRITES_TO_EVERY_MEMBER)?;
     let executable = dir.join("hub");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4110,6 +5020,77 @@ fn a_hub_on_another_worker_writes_to_every_members_connection() -> std::io::Resu
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A server whose rounds each write through a task of their own, as a chat's do: each line a
+/// client sends comes back to it through its writer task, while its round reads the next.
+const WRITER_TASK_PER_CONNECTION: &str = r#"from std.concurrent import Closed, Crashed, Inbox
+from std.net import Connection, NetError
+
+## Writes each line it's sent to its connection.
+def deliver(inbox: Inbox[str], conn: Connection) fails NetError:
+    for line in inbox:
+        conn.write(line)?
+    return
+
+## A round: each line its client sends goes back through the round's writer task.
+def attend(conn: Connection) fails NetError | Closed | Crashed:
+    with launch((inbox) => deliver(inbox, conn), inbox_size=64)? as mailbox:
+        for line in conn.lines()?:
+            mailbox.send(f"{line}\n")?
+    return
+
+def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | IoError:
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            attend(conn) except why:
+                stderr.write_line(f"{why}")?
+    return
+"#;
+
+/// As many clients as the server has workers each send 4 MB and never read what comes back, so
+/// each one's writer task waits on it, and another client is still answered at once, on 1 worker
+/// and on 2. Such a write parked only when no other wait on its connection had, and its round was
+/// waiting to read, so it blocked its worker's thread, and every task there, until its client read:
+/// the server answered no one else.
+#[test]
+fn writer_tasks_waiting_on_clients_that_never_read_leave_their_workers_to_the_rest() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("writer-tasks")?;
+    let executable = built_in(&dir, "writers", WRITER_TASK_PER_CONNECTION)?;
+    let line = [vec![b'y'; 500_000], b"\n".to_vec()].concat();
+    for threads in ["1", "2"] {
+        let mut server = Running(
+            Command::new(&executable)
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        let mut never_reading = Vec::new();
+        for _ in 0..threads.parse().unwrap_or(1) {
+            let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            client.set_write_timeout(Some(std::time::Duration::from_secs(20)))?;
+            for _ in 0..8 {
+                client.write_all(&line)?;
+            }
+            never_reading.push(client);
+        }
+        // Their answers fill what the sockets hold well within this, and their writer tasks wait.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut other = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        other.set_read_timeout(Some(std::time::Duration::from_secs(20)))?;
+        other.write_all(b"hello\n")?;
+        let mut said = String::new();
+        std::io::BufReader::new(&other).read_line(&mut said)?;
+        assert_eq!(said, "hello\n", "on {threads} threads");
+        drop(never_reading);
+    }
+    std::fs::remove_dir_all(&dir)
 }
 
 /// On one thread, a handler only computing, given to `serve` by name or kept in a `Router`, still
@@ -4238,14 +5219,7 @@ fn served_on_one_thread(dir: &Path, source: &str) -> std::io::Result<(Running, u
     std::fs::write(&program, source)?;
     let executable = dir.join("served");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4322,7 +5296,7 @@ def main(net: Net, stdout: Stdout):
     )?;
     let executable = dir.join("failing");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4518,7 +5492,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -4623,21 +5597,21 @@ fn postgres_scripted(answers: Vec<Vec<u8>>) -> std::io::Result<(u16, std::sync::
 
 /// What the next test builds: `connect`, a transaction and a query, against each port it's given.
 const POSTGRES_SCRIPTED: &str = r#"from std import postgres
-from std.concurrent import Timeout
+from std.concurrent import TimedOut
 from std.crypto import Secret
 from std.sql import SqlError
 
 ## What a failure says, whichever kind it is.
-def said_of(error: SqlError | Timeout) -> str:
+def said_of(error: SqlError | TimedOut) -> str:
     match error:
-        case Timeout(waited=_):
+        case TimedOut(after=_):
             return "no connection came free"
         case Constraint(reason=reason) | Busy(reason=reason) | Failed(reason=reason):
             return reason
         case Column(name=name, reason=reason):
             return f"column {name}: {reason}"
 
-def run(port: int, weak: bool, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def run(port: int, weak: bool, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, f"postgres://u@127.0.0.1:{port}/d", password=Secret.of("pw"), allow_weak_sign_in=weak, pool_size=1, tls=False)? as db:
         with db.transaction()? as tx:
             _ = tx.execute(t"select 1")?
@@ -4775,91 +5749,6 @@ fn postgres_asks_for_tls_and_never_falls_back_to_the_clear() -> std::io::Result<
     Ok(())
 }
 
-/// A `parallel` `for ref` whose body reads what it loops over sees its item as it is now, as a
-/// plain one does: the round's own change is there for a `return` of the list, from an `except`
-/// arm or a loop inside it, and for a read of the list in the body. They lost it, since the round's
-/// item was out of the list until the round ended (#2356). At 1 and 4 threads, in dev and release.
-#[test]
-fn a_parallel_round_that_reads_its_list_sees_its_own_change() -> std::io::Result<()> {
-    if !ready() || !crate::executables::threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = folder("parallel_round_reads_its_list")?;
-    let (program, executable) = (dir.join("rounds.fen"), dir.join("rounds"));
-    std::fs::write(&program, PARALLEL_ROUND_READS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
-        let args: Vec<&str> = ["build"]
-            .into_iter()
-            .chain(how.iter().copied())
-            .chain([program.to_str().unwrap_or_default(), "-o", executable.to_str().unwrap_or_default()])
-            .collect();
-        let built = fennec(&args, &dir)?;
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        for threads in ["1", "4"] {
-            let ran = Command::new(&executable).env("FENNEC_THREADS", threads).output_within()?;
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                "[Spot(x=9)] [Spot(x=1), Spot(x=3), Spot(x=5)]\n[Spot(x=9)]\n[Spot(x=9)]\n[Spot(x=9), Spot(x=1)]\n9\n9\n",
-                "{how:?} at {threads}: {}",
-                String::from_utf8_lossy(&ran.stderr)
-            );
-        }
-    }
-    std::fs::remove_dir_all(&dir)?;
-    Ok(())
-}
-
-const PARALLEL_ROUND_READS: &str = r#"struct Spot:
-    x: int
-
-def returned(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        return kept
-    return kept
-
-def grown_until(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x += 1
-        if spot.x > 2:
-            return kept
-    return kept
-
-def excepted(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        _ = int.parse("no") except InvalidValue():
-            return kept
-    return kept
-
-def nested(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        for step in range(3):
-            if step == 1:
-                return kept
-    return kept
-
-def main(stdout: Stdout):
-    stdout.print(returned([Spot(x=0)]), grown_until([Spot(x=0), Spot(x=2), Spot(x=5)]))
-    stdout.print(excepted([Spot(x=0)]))
-    stdout.print(nested([Spot(x=0)]))
-    mut spots = [Spot(x=0), Spot(x=1)]
-    for ref spot in parallel(spots):
-        if spot.x == 0:
-            spot.x = 9
-        break
-    stdout.print(spots)
-    mut read = [Spot(x=0), Spot(x=1)]
-    for ref spot in parallel(read):
-        spot.x = 9
-        stdout.print(read[0].x)
-"#;
-
 /// A generic function's type parameter can be used only in its body, when a call writes it in
 /// brackets: each copy is made from that, not only from the function's signature.
 #[test]
@@ -4879,7 +5768,7 @@ fn a_type_parameter_used_only_in_a_body_is_given_by_the_call() -> std::io::Resul
     let program = dir.join("told.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("told"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;

@@ -106,7 +106,9 @@ def sliced_keys(stdout: Stdout):
     for round in range(3):
         for part in text.split(";"):
             equals = part.find("=") else 0
-            many[part[:equals]] = part[equals + 1:] if round == 0 else f"{part[equals + 1:]} {round}"
+            many[part[:equals]] = part[
+                equals + 1:
+            ] if round == 0 else f"{part[equals + 1:]} {round}"
     stdout.print(len(many), many["k6"], many["k9"])
     missing = many.get(text[0:1]) else "none"
     stdout.print(missing)

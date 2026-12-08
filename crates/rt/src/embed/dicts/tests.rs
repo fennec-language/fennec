@@ -12,7 +12,13 @@ const LONG: &str = "a name long enough for a block of its own";
 
 fn named(name: &str, fields: Vec<(&str, Element)>) -> Element {
     let fields = fields.into_iter().map(|(field, element)| (Rc::from(field), element)).collect();
-    Element::Struct { name: Rc::from(name), fields }
+    Element::Struct { name: Rc::from(name), fields, tuple: false }
+}
+
+/// A tuple of a number and a string's header, laid out as a struct, as a backend lays one out.
+fn int_and_text() -> Element {
+    let fields = vec![(Rc::from("0"), Element::Int), (Rc::from("1"), Element::Text)];
+    Element::Struct { name: Rc::from("(int, str)"), fields, tuple: true }
 }
 
 /// A struct of five words: a number, a string's header and a list.
@@ -39,7 +45,7 @@ fn point_or_text() -> Element {
 /// `Point`, a result of a `Point` or a string, a `Visit` of two numbers, and a string held as its
 /// header: numbers 0 to 5.
 fn elements() -> Vec<Rc<Element>> {
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let none: Vec<(Rc<str>, Element)> = Vec::new();
     let maybe = Element::Enum {
         name: Rc::from("Option[Point]"),
@@ -63,7 +69,6 @@ fn started() {
         shapes: vec![Rc::new(Element::Str)],
         elements: elements(),
         str_shape: 0,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -514,13 +519,8 @@ fn a_dict_made_of_a_shape_that_is_no_dict_s_stops_the_program() {
     let mut kinds = elements();
     kinds.push(Rc::new(empty));
     let of_no_words = u32::try_from(kinds.len() - 1).unwrap();
-    let tables = Tables {
-        shapes: vec![Rc::new(Element::Str)],
-        elements: kinds,
-        str_shape: 0,
-        text_headers: true,
-        ..Tables::default()
-    };
+    let tables =
+        Tables { shapes: vec![Rc::new(Element::Str)], elements: kinds, str_shape: 0, ..Tables::default() };
     start(tables, crate::Inputs::default());
     let before = live();
     let said = "a dict was made of a shape that's no dict's: no kind of key and value has it";
@@ -547,13 +547,11 @@ fn a_call_for_one_word_values_on_a_dict_of_values_in_place_stops_the_program() {
     let header = super::super::text::inline(b"k");
     let text = with(|state| heap::text_from_bytes(state, LONG.as_bytes(), LONG.len()));
     // Every way to set one word: by a key, as `fennec_dict_set` does and `fennec_dict_set_found`
-    // falls back to; by a string's header; and by a key cut from a text. Each used to change
-    // nothing and say nothing.
+    // falls back to, and by a string's header. Each used to change nothing and say nothing.
     let set = "a dict that holds its values in place was set a value of one word";
     assert_eq!(stops(|| with(|state| super::set_in(state, signed(dict), 7, 5))), set);
     assert_eq!(with(|state| super::set_at_entry(state, signed(dict), 1, 7, 5)), None);
     assert_eq!(stops(|| with(|state| super::set_by_header(state, signed(by_text), header, 5))), set);
-    assert_eq!(stops(|| with(|state| super::add_by_slice(state, signed(by_text), (text, 0, 1), 5))), set);
     // And to take one out as a word, which used to leave it in the buffer, where a caller of
     // these doesn't look.
     let taken = "a value was taken as one word out of a dict that holds its values in place";
@@ -609,12 +607,11 @@ fn a_call_for_values_in_place_on_a_dict_of_one_word_values_stops_the_program() {
 #[test]
 fn the_buffer_is_made_for_each_run_as_long_as_that_runs_widest_kind() {
     // A first run whose widest kind of item is a tuple of four words.
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let tables = Tables {
         shapes: vec![Rc::new(Element::Str)],
         elements: vec![Rc::new(pair)],
         str_shape: 0,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -826,7 +823,6 @@ fn started_with_a_holder() {
         shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
         elements: elements(),
         str_shape: 1,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -1168,8 +1164,6 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
                 let key = slice(text, start, end.max(start));
                 let found = found_value(dict, super::find_slice(dict, address, from, to));
                 assert_eq!(found, wanted(&key), "{text:?}[{from}:{to}] is {key:?}");
-                let [a, b, c] = with(|state| Some(super::super::text::header(state, &key))).unwrap();
-                assert_eq!(found_value(dict, super::find_header(dict, a, b, c)), wanted(&key), "{key:?}");
             }
         }
     }

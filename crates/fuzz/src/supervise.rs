@@ -35,6 +35,16 @@ pub(crate) const SANITIZER_ALLOWANCE: u32 = 1;
 /// How many times its CPU time a process may go on the clock before it counts as stuck anyway:
 /// one waiting on something forever uses no CPU time at all.
 const WAITING_TIMES: u32 = 30;
+
+/// How long an input may go on the clock without moving on, in a run of `seconds`, before it counts
+/// as stuck: `stuck` times `WAITING_TIMES`, but no more than half the run. At 300 s, more than a
+/// nightly target's 240, an input that waited on something forever was stopped at the run's end,
+/// which counts it as neither a failure nor an input: `http-client` did 0 inputs on 2026-12-07,
+/// and no stuck report said why.
+fn waiting_in(stuck: Duration, seconds: Option<u64>) -> Duration {
+    let waiting = stuck * WAITING_TIMES;
+    seconds.map_or(waiting, |seconds| waiting.min(Duration::from_secs(seconds) / 2))
+}
 /// The most memory a worker may hold.
 pub(crate) const MOST_KILOBYTES: u64 = 4 * 1024 * 1024;
 /// How much CPU time building a program may take, the tools `fennec build` starts included:
@@ -76,7 +86,7 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Where a worker notes which input it's on, and how many before it it cut: two numbers
+/// Where a worker notes which input it's on, and how many before it its target tallied: two numbers
 /// written over themselves, so it costs almost nothing and is still there if the process dies.
 pub(crate) struct Progress(File);
 
@@ -85,11 +95,11 @@ impl Progress {
         File::create(path).map(Progress).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    pub(crate) fn note(&mut self, number: u64, cut: u64) {
+    pub(crate) fn note(&mut self, number: u64, tally: u64) {
         let _ = self.0.rewind();
         let mut both = [0; 16];
         both[..8].copy_from_slice(&number.to_le_bytes());
-        both[8..].copy_from_slice(&cut.to_le_bytes());
+        both[8..].copy_from_slice(&tally.to_le_bytes());
         let _ = self.0.write_all(&both);
     }
 }
@@ -100,8 +110,8 @@ fn noted(path: &Path) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?))
 }
 
-/// How many inputs before the one a worker last noted it cut, 0 if it noted none.
-fn cut_noted(path: &Path) -> u64 {
+/// How many inputs before the one a worker last noted its target tallied, 0 if it noted none.
+fn tally_noted(path: &Path) -> u64 {
     let Ok(bytes) = std::fs::read(path) else { return 0 };
     bytes.get(8..16).and_then(|bytes| bytes.try_into().ok()).map_or(0, u64::from_le_bytes)
 }
@@ -272,8 +282,9 @@ pub(crate) fn output_watched(
     let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>));
     let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>));
     // How it ended is the status's to say: only being stopped is a failure here.
-    let failure = watch_as(&mut child, Watched::Group, stuck, None, most_kilobytes, || false)
-        .filter(|failure| matches!(failure, Failure::Stuck | Failure::TooMuchMemory));
+    let failure =
+        watch_as(&mut child, Watched::Group, (stuck, stuck * WAITING_TIMES), None, most_kilobytes, || false)
+            .filter(|failure| matches!(failure, Failure::Stuck | Failure::TooMuchMemory));
     let status = child
         .wait()
         .map_err(|err| format!("couldn't wait for `{}`: {err}", command.get_program().display()))?;
@@ -314,7 +325,7 @@ pub(crate) fn watch(
     most_kilobytes: u64,
     moved: impl FnMut() -> bool,
 ) -> Option<Failure> {
-    watch_as(child, Watched::Process, stuck, deadline, most_kilobytes, moved)
+    watch_as(child, Watched::Process, (stuck, stuck * WAITING_TIMES), deadline, most_kilobytes, moved)
 }
 
 /// What `watch_as` counts memory and CPU time over.
@@ -379,7 +390,7 @@ impl Cpu {
 fn watch_as(
     child: &mut Child,
     watched: Watched,
-    stuck: Duration,
+    (stuck, waiting): (Duration, Duration),
     deadline: Option<Instant>,
     most_kilobytes: u64,
     mut moved: impl FnMut() -> bool,
@@ -402,7 +413,7 @@ fn watch_as(
         let mut too_big =
             ASKED_OFTEN && checks.is_multiple_of(10) && cpu.ask(child.id(), watched, most_kilobytes);
         let on_the_clock = since.elapsed();
-        let mut is_stuck = on_the_clock > stuck * WAITING_TIMES;
+        let mut is_stuck = on_the_clock > waiting;
         // Only what it's used, asked just now, makes it stuck: a busy machine runs up the time on
         // the clock without the process doing anything. Where CPU time can't be asked at all, the
         // clock stands in for it.
@@ -497,8 +508,8 @@ fn tree_use(listed: &str, id: u32, tree: bool) -> Option<(u64, Duration)> {
 /// What fuzzing one target found.
 pub(crate) struct Outcome {
     pub(crate) inputs: u64,
-    /// How many of `inputs` its target cut to a bound its docs give before running them.
-    pub(crate) cut: u64,
+    /// How many of `inputs` its target tallied, as [`crate::targets::tally_of`] says.
+    pub(crate) tally: u64,
     /// Each kind of failure once, with every input that failed that way, in order: the first is
     /// the one cut down and kept, and the rest say how widespread it is, where a list of firsts
     /// alone left a second failure of a kind unseen.
@@ -584,21 +595,25 @@ impl Run<'_> {
         crate::owned::own(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
         let progress = folder.join(self.target.name);
         let said = folder.join(format!("{}.stderr", self.target.name));
-        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, tally: 0, failures: Vec::new() };
         let mut next = 0_u64;
         while next < inputs && deadline.is_none_or(|deadline| Instant::now() < deadline) {
             let _ = std::fs::remove_file(&progress);
             let mut child = self.worker(next, inputs, &progress, &said)?;
             let mut heard = Heard::default();
-            let failure =
-                watch(&mut child, self.stuck, deadline, MOST_KILOBYTES, || heard.check(&progress, &said));
+            // An input that waits is stopped as stuck while the run still has time, rather than
+            // left to its end.
+            let limits = (self.stuck, waiting_in(self.stuck, seconds));
+            let failure = watch_as(&mut child, Watched::Process, limits, deadline, MOST_KILOBYTES, || {
+                heard.check(&progress, &said)
+            });
             // A stopped worker can't remove its own.
             crate::llvm::forget(child.id());
             // The worker notes an input as it starts it, and `inputs` once it's run them all. So
             // only inputs before the one it last noted are done, and the one it failed on: one it
             // was stopped in at the deadline isn't counted, nor one it never got to.
             let reached = noted(&progress).unwrap_or(next);
-            outcome.cut += cut_noted(&progress);
+            outcome.tally += tally_noted(&progress);
             let Some(failure) = failure else {
                 outcome.inputs = reached;
                 break;
@@ -668,12 +683,45 @@ mod tests {
         Duration, Failure, Heard, MOST_SAID, Outcome, Progress, SAID_KEPT, cpu_time_in, said_in, tree_use,
     };
 
+    /// An input that waits on something forever, using no CPU time, is stopped as stuck while its
+    /// run still has time: half the run, at most. At `STUCK` times `WAITING_TIMES`, 300 s, the run's
+    /// end came first, and stopped it as neither a failure nor an input, as `http-client`'s first
+    /// input was on 2026-12-07.
+    #[test]
+    fn an_input_that_waits_is_stuck_before_its_run_ends() {
+        #[cfg(windows)]
+        let (program, args) = (r"C:\Windows\System32\PING.EXE", ["-n", "30", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let (program, args) = ("/bin/sleep", ["30"]);
+        let mut child = std::process::Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let seconds = 2;
+        let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+        let limits = (super::STUCK, super::waiting_in(super::STUCK, Some(seconds)));
+        let failure = super::watch_as(
+            &mut child,
+            super::Watched::Process,
+            limits,
+            Some(deadline),
+            super::MOST_KILOBYTES,
+            || false,
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(failure, Some(Failure::Stuck));
+        assert_eq!(super::waiting_in(super::STUCK, Some(240)), Duration::from_secs(120));
+        assert_eq!(super::waiting_in(super::STUCK, None), super::STUCK * super::WAITING_TIMES);
+    }
+
     /// Every input that fails is counted under its kind, in order, the first kept first: a second
     /// failure of a kind once went unseen, as only the first of each was kept. What each wrote to
     /// standard error is kept with it, for the first few of a kind.
     #[test]
     fn every_failing_input_is_counted_under_its_kind() {
-        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, tally: 0, failures: Vec::new() };
         let mut failing =
             vec![(Failure::Wrong, 2), (Failure::Crashed, 4), (Failure::Wrong, 5), (Failure::Wrong, 9)];
         failing.extend((20..30).map(|input| (Failure::Wrong, input)));
@@ -791,8 +839,9 @@ mod tests {
 
     /// Only inputs a worker finished are counted: every one when it notes the end, those before the
     /// one it was stopped in at the deadline, and none when it ends having noted nothing, as a
-    /// worker that dies at its start does. Counting the input it last noted, done or not, read a
-    /// worker that ran nothing as one input run. What it cut of them is counted from its note.
+    /// worker that dies at its start does. The one stopped at the deadline starts in the run's
+    /// second half, 2 s before its end, so it hasn't waited the half of the run that makes it stuck. Counting the input it last noted, done or not, read a
+    /// worker that ran nothing as one input run. What it tallied of them is counted from its note.
     #[cfg(unix)]
     #[test]
     fn only_inputs_a_worker_finished_are_counted() {
@@ -813,15 +862,15 @@ mod tests {
             };
             let outcome = run.until(seconds, 3).unwrap();
             assert!(outcome.failures.is_empty(), "{name}");
-            (outcome.inputs, outcome.cut)
+            (outcome.inputs, outcome.tally)
         };
         let all = format!("{}{}{}{}exit 0\n", note(0), note(1), note(2), note(3));
-        let stopped = format!("{}{}{}sleep 30\n", note(0), note(1), note(2));
-        // Past the last of its 3, having cut 2 of them.
+        let stopped = format!("{}sleep 2\n{}sleep 2\n{}sleep 30\n", note(0), note(1), note(2));
+        // Past the last of its 3, having tallied 2 of them.
         let cutting = "printf '\\003\\000\\000\\000\\000\\000\\000\\000\\002\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\nexit 0\n";
         let counts = (
             counted("all", &all, None),
-            counted("stopped", &stopped, Some(1)),
+            counted("stopped", &stopped, Some(6)),
             counted("nothing", "exit 0\n", None),
             counted("cutting", cutting, None),
         );

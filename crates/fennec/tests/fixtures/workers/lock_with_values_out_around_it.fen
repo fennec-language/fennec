@@ -32,8 +32,7 @@ def refuse_each(box: shared Count, ref bags: list[Bag]) fails Refused:
     for ref bag in bags:
         lock box as ref held:
             held.seen += 10
-            if len(bag.items) > 1:
-                fail Refused(code=len(bag.items))
+            if len(bag.items) > 1: fail Refused(code=len(bag.items))
         bag.items.append(0)
 
 def main(stdout: Stdout):

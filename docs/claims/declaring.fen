@@ -1,0 +1,14 @@
+# Nearly everything written is a `struct`, and `shared` is a type, not something declared: a
+# `shared` name holds a struct made the plain way.
+struct Scores:
+    best = dict[str, int]()
+
+def record(scores: shared Scores, name: str):
+    lock scores as ref current:
+        current.best[name] = 1
+
+def main(stdout: Stdout):
+    shared scores = Scores()
+    record(scores, name="ana")
+    lock scores as current:
+        stdout.print(current)

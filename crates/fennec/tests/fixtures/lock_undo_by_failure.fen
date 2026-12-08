@@ -131,8 +131,8 @@ def modeled(
             names[random.below(4)] = "direct, and long enough to be held in a block of its own"
             if "d0" in counts:
                 _ = counts.pop("d0")
-        change(ref words, ref numbers, ref counts, ref names, ref random, boom=False) except Boom(
-        ): return
+        change(ref words, ref numbers, ref counts, ref names, ref random, boom=False) except Boom():
+            return
 
 def ran(holder: shared Holder, seed: int, steps: int, crash_at: int) -> bool:
     _ = changed(holder, seed=seed, steps=steps, crash_at=crash_at) except Boom():

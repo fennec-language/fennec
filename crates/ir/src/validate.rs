@@ -129,9 +129,8 @@ impl<'p> Check<'p> {
                 self.make_closure(*dest, function, captures);
             }
             InstKind::CallClosure { dest, closure, args } => self.call_closure(*dest, closure, args),
-            InstKind::CrashCleanup { cleanup } | InstKind::CrashCleanupDone { cleanup } => {
-                self.crash_cleanup(inst, cleanup);
-            }
+            InstKind::CrashCleanup { cleanup, said } => self.crash_cleanup(inst, cleanup, said.is_some()),
+            InstKind::CrashCleanupDone { cleanup } => self.crash_cleanup(inst, cleanup, false),
             InstKind::Lock { .. }
             | InstKind::Unlock { .. }
             | InstKind::LockAll { .. }
@@ -140,14 +139,25 @@ impl<'p> Check<'p> {
         }
     }
 
-    /// What a crash runs, which is a closure taking nothing.
-    fn crash_cleanup(&mut self, inst: &InstKind, cleanup: &Operand) {
+    /// What a crash runs, which is a closure taking nothing, or, where what says its failure is
+    /// named, one taking the failure passing, as an optional.
+    fn crash_cleanup(&mut self, inst: &InstKind, cleanup: &Operand, said: bool) {
         let held = match cleanup {
             Operand::Local(local) => self.local(*local),
             _ => None,
         };
-        if !matches!(held, Some(Type::Arrow(params, _)) if params.is_empty()) {
-            self.problems.push(format!("`{inst}` is on something other than a closure taking nothing"));
+        let fits = match held {
+            Some(Type::Arrow(params, _)) => match params.as_slice() {
+                [] => true,
+                [Type::Optional(_)] => said || matches!(inst, InstKind::CrashCleanupDone { .. }),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !fits {
+            self.problems.push(format!(
+                "`{inst}` is on something other than a closure taking nothing or the failure passing"
+            ));
         }
     }
 
@@ -297,7 +307,7 @@ impl<'p> Check<'p> {
                     ty = ty.and_then(|ty| self.field(&ty, field));
                 }
                 let (key, item) = match ty {
-                    Some(Type::List(item) | Type::Buffer(item) | Type::Array(item, _)) => (Type::Int, *item),
+                    Some(Type::List(item) | Type::Array(item, _)) => (Type::Int, *item),
                     Some(Type::Dict(key, item)) => (*key, *item),
                     Some(Type::Table(item)) => (Type::Id(item.clone()), *item),
                     _ => {
@@ -329,7 +339,7 @@ impl<'p> Check<'p> {
         }
     }
 
-    /// F-strings and what the engines provide.
+    /// F-strings and builtins.
     fn engine_inst(&mut self, inst: &InstKind) {
         match inst {
             InstKind::Format { dest, parts } => {
@@ -597,7 +607,7 @@ impl<'p> Check<'p> {
     }
 }
 
-/// Whether `<` and so on on a type are the engines' own, not a method.
+/// Whether `<` and so on on a type are built in, not a method.
 pub(crate) fn plainly_ordered(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Float | Type::Sized(_) | Type::Bool | Type::Str | Type::Bytes => true,
@@ -610,7 +620,7 @@ pub(crate) fn plainly_ordered(ty: &Type) -> bool {
 /// What a value of this type is indexed by, and what that gives.
 fn indexed(ty: &Type) -> Option<(Type, Type)> {
     match ty {
-        Type::List(item) | Type::Buffer(item) | Type::Array(item, _) => Some((Type::Int, *item.clone())),
+        Type::List(item) | Type::Array(item, _) => Some((Type::Int, *item.clone())),
         Type::Str => Some((Type::Int, Type::Str)),
         Type::Bytes => Some((Type::Int, Type::Int)),
         Type::Dict(key, value) => Some((*key.clone(), *value.clone())),

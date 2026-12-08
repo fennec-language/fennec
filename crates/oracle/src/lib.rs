@@ -42,6 +42,9 @@ pub enum Ended {
     Invalid(String),
     /// The oracle itself stopped, which is a bug in the oracle and never the program's.
     OracleStopped,
+    /// The oracle lost track of something it keeps for itself, named: a bug in the oracle too,
+    /// which `lost.txt` says can't happen.
+    OracleLost(String),
 }
 
 /// What a run printed, and how it ended.
@@ -57,7 +60,11 @@ impl Outcome {
         match &self.ended {
             Ended::Exited(code) => Some(*code),
             Ended::Stopped(_) => Some(1),
-            Ended::Unsupported(_) | Ended::PastBudget(_) | Ended::Invalid(_) | Ended::OracleStopped => None,
+            Ended::Unsupported(_)
+            | Ended::PastBudget(_)
+            | Ended::Invalid(_)
+            | Ended::OracleStopped
+            | Ended::OracleLost(_) => None,
         }
     }
 
@@ -249,11 +256,12 @@ fn said(program: &Program, message: &str, span: fennec_syntax::Span) -> String {
     program.sources.render(&fennec_syntax::Diagnostic::new(message, span))
 }
 
-/// How a run the oracle gave up on ended: not modeled, or past a budget.
+/// How a run the oracle gave up on ended: not modeled, past a budget, or lost track of its own.
 fn refused_as(why: interp::Refusal) -> Ended {
     match why {
         interp::Refusal::NotModeled(why) => Ended::Unsupported(why),
         interp::Refusal::PastBudget(which) => Ended::PastBudget(which),
+        interp::Refusal::Lost(what) => Ended::OracleLost(what.to_owned()),
     }
 }
 

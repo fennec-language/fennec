@@ -1,0 +1,35 @@
+# The oracle's rules that rest on what the compiled program does, where `docs/language.md` says
+# nothing that promises it. Agreeing with the compiled program there shows the two are the same,
+# not that either is right. Each rule in the oracle's code that gives the compiled program as its
+# reason ends its comment with `Rests on:` and the claims of the page it rests on, `harness` for how
+# the oracle runs a program rather than what the language does, or `unpromised` and a name from
+# here. `tests/rules.rs` holds the code to this list, and `.github/shrink-only.txt` holds the list
+# to only shrinking: a line comes off when the page promises the rule, and the rule names the claim.
+#
+# Name | what the oracle does, which the page doesn't promise | how many rules rest on it
+#
+assertion-stops-at-condition | a failed `assert` stops at the condition, not at `assert` | 2
+entropy-differs-every-run | random bytes and seeds differ every run, and a count below 0 stops | 2
+failure-notes-under-stop | a stop prints each of a failure's notes on a line of its own under it | 1
+float-mod-sign-of-divisor | a float `%` is exact, takes the sign of what it divides by, and is 0.0 when nothing's left | 1
+generator-cleanup-failure-stops-naming-its-function | a generator's cleanup that fails as it's let go of stops the program, naming where the generator function is written | 4
+generator-let-go-runs-cleanups-where-freed | a generator let go of partway leaves at its `yield`, running each `with`'s cleanup, where its last owner lets it go | 6
+generator-second-use-stops-at-argument | a generator's second use stops at the argument that took it | 1
+int-mod-minus-one-is-zero | an int `% -1` is 0, the smallest int's included | 1
+joining-generator-text-passes-failure-up | joining a generator's text asks for each in turn, a failure passing up from there | 1
+json-where-the-page-is-silent | `std.json`'s writing and reading, where the page and the examples leave it open | 1
+lend-source-sees-block-changes | a source lent a name sees the block's changes to it, its cleanup's included | 1
+loop-lets-go-of-generators-last-first | a loop left early lets go of the generators made for it last first | 1
+notes-never-in-failure-text | an error's notes are never part of how it prints | 1
+ordering-through-def-lt | values order through a type's own `def <` | 1
+parallel-results-in-order-first-failure-first | a `parallel` call gives its results in the list's order, and passes up the first round's failure by position | 1
+parallel-rounds-after-a-stop-may-not-run | rounds after one that failed or broke out may run or not | 2
+parallel-rounds-run-beside-each-other | a `parallel` call's rounds run beside each other, so their sends, sleeps and waits overlap | 6
+parallel-sum-tree-or-order | which `sum` over `parallel` adds in the runtime's fixed tree and which in order | 1
+rule-runs-before-def-set-write-back | a struct's `where` rules run on a part lent from it before a type's own `def []=` writes it back | 1
+rule-stop-said-at-return | a `where` rule broken by an item a `return` leaves a `for ref` with stops at the `return` | 1
+runtime-stop-words | the words of a stop: a number that doesn't fit, an overflow, a shift count, a missing key, a generator's second use | 6
+table-slot-order | a `Table` adds in its lowest free slot, a removed slot counts on to its next generation, and its items go in slot order | 1
+task-crash-stop-names-no-place | a task's crash comes out of its `with launch` as a failure whose stop names no place | 1
+text-written-as-python | floats written as Python writes them, strings quoted inside a collection, and f-string format specs | 1
+zip-and-enumerate-start-at-call | `zip` and `enumerate` start a stream when first asked for an item, at the call | 2

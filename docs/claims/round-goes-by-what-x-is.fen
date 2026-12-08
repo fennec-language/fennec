@@ -1,0 +1,6 @@
+# `round(x, places)` goes by the number `x` really is: the float written 2.675 is a little under
+# it, so it rounds down, though 2.675 times a hundred is the float 267.5.
+def main(stdout: Stdout):
+    stdout.print(round(2.675, 2), 2.675 * 100.0)
+    # 1.115 is a little under it too, and a negative number rounds the same way, toward its value
+    stdout.print(round(1.115, 2), round(-2.675, 2))

@@ -76,7 +76,7 @@ fn built() -> Result<PathBuf, String> {
             std::fs::write(&program, SERVER).map_err(|err| format!("{}: {err}", program.display()))?;
             let mut command = Command::new(crate::llvm::fennec());
             command
-                .args(["build", "--llvm"])
+                .args(["build"])
                 .arg(&program)
                 .arg("-o")
                 .arg(&executable)

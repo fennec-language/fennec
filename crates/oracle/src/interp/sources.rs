@@ -5,7 +5,7 @@
 use fennec_syntax::{Expr, ExprKind, Stmt, StmtKind, WithName};
 
 use super::calls::Target;
-use super::{Flow, Interp, Run, unsupported};
+use super::{Flow, Interp, Run, lost, unsupported};
 use crate::value::Value;
 
 /// A `with` whose source is running: what its `lend` hands the caller's block, and how the
@@ -102,7 +102,7 @@ impl Interp {
             pending: None,
         });
         let ran = self.invoke(target, given, call);
-        let Some(lending) = self.lends.pop() else { return unsupported("a `with` lost its source") };
+        let Some(lending) = self.lends.pop() else { return lost("a `with` lost its source") };
         match ran {
             Err(Flow::Abandoned) => {
                 self.shared.refuse("a generator let go of inside a `with` block".into());
@@ -124,12 +124,13 @@ impl Interp {
         };
         // A name lent is lent by name: the block's changes are what the source sees after, its
         // cleanup included, as compiled code's are.
+        // Rests on: unpromised lend-source-sees-block-changes.
         let place = match &value.kind {
             ExprKind::Name(_) => self.place_of(value)?,
             _ => None,
         };
         let lent = self.eval(value)?;
-        let Some(lending) = self.lends.get_mut(at) else { return unsupported("a `with` lost its source") };
+        let Some(lending) = self.lends.get_mut(at) else { return lost("a `with` lost its source") };
         lending.lent = true;
         let (caller, handles, level, body) =
             (lending.caller_frame, lending.handles.clone(), lending.level, lending.body);

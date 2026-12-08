@@ -37,7 +37,6 @@ fn a_use_that_may_not_happen_or_a_new_generator_is_left_to_the_run() {
     for body in [
         "    g = count(3)\n    if flag:\n        stdout.print(sum(g))\n    stdout.print(list(g))\n",
         "    mut g = count(3)\n    stdout.print(sum(g))\n    g = count(2)\n    stdout.print(sum(g))\n",
-        "    g = count(3)\n    stdout.print(g)\n    stdout.print(sum(g))\n",
         "    g = count(3)\n    for i in range(2):\n        stdout.print(sum(g))\n",
         "    g = count(3)\n    if flag:\n        return\n    stdout.print(sum(g))\n",
     ] {
@@ -70,7 +69,7 @@ fn a_generator_that_can_fail_is_looped_over_in_the_function_that_got_it() {
     let empty: [&str; 0] = [];
     for rest in [
         // Named, and looped over later, in a loop, a comprehension or `list`.
-        "def f(stdout: Stdout) fails Shut | Wrapped:\n    kept = first(\"a\")?\n    for each in kept:\n        stdout.print(each)\n    stdout.print(second(\"b\")?)\n",
+        "def f(stdout: Stdout) fails Shut | Wrapped:\n    kept = first(\"a\")?\n    for each in kept:\n        stdout.print(each)\n    stdout.print(sum(second(\"b\")?))\n",
         "def f(stdout: Stdout) fails Shut:\n    kept = first(\"a\")?\n    stdout.print([each * 2 for each in kept])\n",
         "def f(stdout: Stdout) fails Shut:\n    kept = first(\"a\")?\n    stdout.print(list(kept))\n",
         "def f(stdout: Stdout) fails Shut:\n    stdout.print(\", \".join(f\"{each}\" for each in first(\"a\")?))\n",
@@ -230,7 +229,7 @@ fn a_generator_that_can_fail_held_or_got_with_except_can_t_reach_a_loop_that_did
         ),
         // One in a union's member.
         (
-            "struct Box[T]:\n    item: T\n\nstruct Empty:\n    why: str\n\ndef boxed[T](item: T) -> Box[T] | Empty:\n    return Box(item=item)\n\ndef f(stdout: Stdout) fails Shut:\n    held = boxed(first(\"a\")?)\n    def walked(out: Stdout):\n        out.print(held)\n    walked(stdout)\n",
+            "struct Box[T]:\n    item: T\n\nstruct Empty:\n    why: str\n\ndef boxed[T](item: T) -> Box[T] | Empty:\n    return Box(item=item)\n\ndef f(stdout: Stdout) fails Shut:\n    held = boxed(first(\"a\")?)\n    def walked(out: Stdout):\n        out.print(held is Empty)\n    walked(stdout)\n",
             "`held` holds a generator that can fail, so a nested function, an arrow function, a generator kept for later or a `parallel` body can't use it @ held",
         ),
     ] {

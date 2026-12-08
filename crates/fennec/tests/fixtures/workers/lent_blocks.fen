@@ -24,7 +24,7 @@ def main(stdout: Stdout):
     counts = {word: n for n, word in enumerate(words)}
     stdout.print(sum(counts[word] for word in parallel(words)))
     suffix = "? and long enough to be a block of its own"
-    asked = over(word => word + suffix, words)
+    asked = over((word) => word + suffix, words)
     stdout.print(asked[11])
     pairs = [[word, word] for word in parallel(words)]
     stdout.print(pairs[5][1], len(pairs))

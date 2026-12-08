@@ -1,0 +1,8 @@
+error: `main` failed: Coded(code=2)
+  --> <dir>/several.fen:16:15
+   |
+16 |     if n > 1: fail Coded(code=n)
+   |               ^^^^^^^^^^^^^^^^^^
+   |
+   = in `coded`
+   = called from `main` at <dir>/several.fen:28:18

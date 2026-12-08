@@ -1,4 +1,4 @@
-//! Operators: those the engines provide, and a type's own, which are calls to its methods.
+//! Operators: the built-in ones, and a type's own, which are calls to its methods.
 
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -25,11 +25,19 @@ impl Lowering<'_> {
             return Ok(value);
         }
         let left = type_in(&self.locals, &lhs);
-        // A `shared` value is compared by what it holds, as a type with its own `==` is by that:
-        // so is anything holding either, part by part.
+        // Tuples and lists holding a type with its own `<` are ordered item by item through it.
+        if let (
+            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq,
+            Some(held @ (Type::Tuple(_) | Type::List(_))),
+        ) = (op, &left)
+            && !plainly_ordered(held)
+        {
+            return self.ordered(op, (lhs, rhs), held, span);
+        }
+        // A type with its own `==` is compared by that: so is anything holding one, part by part.
+        // A `shared` value is never compared: the checker refuses it.
         if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(left) =
-                left.filter(|left| self.context.signatures.own_equality(left) || self.holds_shared(left))
+            && let Some(left) = left.filter(|left| self.context.signatures.own_equality(left))
         {
             // Both sides as one type first, as a value beside an optional of it is an optional.
             let (lhs, rhs) = self.one_type(lhs, rhs, span)?;
@@ -44,11 +52,10 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
-    /// `==` or `!=` on values holding a `shared` value or a type with its own `def ==`, compared
-    /// part by part: a `shared` value by what it holds, a struct by its fields, a list by its
-    /// items, an enum by its case and that case's fields, an optional and a tuple by what's in
-    /// them. Each part is compared with [`Self::operate`], so a type's own `==` is called where
-    /// it has one. A dict or a set holding one isn't lowered yet.
+    /// `==` or `!=` on values holding a type with its own `def ==`, compared part by part: a struct
+    /// by its fields, a list by its items, an enum by its case and that case's fields, an optional and a tuple by what's in
+    /// them, a dict by its values. Each part is compared with [`Self::operate`], so a type's own `==`
+    /// is called where it has one. A set holding one isn't lowered yet.
     fn parts_equal(
         &mut self,
         op: BinOp,
@@ -58,7 +65,6 @@ impl Lowering<'_> {
     ) -> Lowered<Operand> {
         let (first, second) = (self.in_local(lhs, ty, span), self.in_local(rhs, ty, span));
         let same = match ty {
-            held if self.context.is_handle(held) => self.shared_equal((first, second), held, span)?,
             // A struct or an enum through a function of its own, since a type can hold itself, as
             // a tree holds trees: written out where it's compared, that would never end.
             Type::Named(_) => {
@@ -71,6 +77,7 @@ impl Lowering<'_> {
             Type::List(item) => self.lists_equal((first, second), item, span)?,
             Type::Optional(inner) => self.optionals_equal((first, second), inner, span)?,
             Type::Tuple(items) => self.tuples_equal((first, second), items, span)?,
+            Type::Dict(key, value) => self.dicts_equal((first, second), (key, value), span)?,
             _ => return Err(OWN_EQUALITY.to_owned()),
         };
         if op == BinOp::Eq {
@@ -142,72 +149,6 @@ impl Lowering<'_> {
         self.emit(InstKind::Copy { dest: same, value: Operand::Bool(false) }, span);
         self.finish(Terminator::Jump(out));
         self.current = next;
-        Ok(())
-    }
-
-    /// Two `shared` values: what they hold, compared with both locks held to read. One compared
-    /// with itself takes its lock once. Two take theirs in the order of their cells' addresses,
-    /// as a `lock` of both does, so `a == b` on one thread and `b == a` on another never wait on
-    /// each other. The checker refuses the comparison inside a `lock` of either, so neither lock
-    /// is this thread's already.
-    fn shared_equal(
-        &mut self,
-        (first, second): (LocalId, LocalId),
-        ty: &Type,
-        span: Span,
-    ) -> Lowered<LocalId> {
-        let Type::Named(cell) = ty else { return Err(OWN_EQUALITY.to_owned()) };
-        let fields = self.struct_fields(cell)?;
-        let held = fields.into_iter().find(|(name, _)| name == "value").map(|(_, held)| held);
-        let held = held.ok_or("a `shared` value with nothing held")?;
-        let handles = (Operand::Local(first), Operand::Local(second));
-        // Which cell each is: the same one, when the two are one `shared` value.
-        let one_cell = self.temporary(Type::Bool);
-        let cells = InstKind::Binary {
-            dest: one_cell,
-            op: BinOp::Eq,
-            lhs: handles.0.clone(),
-            rhs: handles.1.clone(),
-        };
-        self.emit(cells, span);
-        let same = self.temporary(Type::Bool);
-        let (one, two, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.finish(Terminator::Branch { cond: Operand::Local(one_cell), then: one, otherwise: two });
-        self.current = one;
-        self.emit(InstKind::Lock { handle: handles.0.clone(), write: false }, span);
-        self.held_equal(same, &[first], (first, first), &held, span)?;
-        self.emit(InstKind::Unlock { handle: handles.0.clone() }, span);
-        self.finish(Terminator::Jump(join));
-        self.current = two;
-        let both = vec![(handles.0.clone(), false), (handles.1.clone(), false)];
-        self.emit(InstKind::LockAll { handles: both }, span);
-        self.held_equal(same, &[first, second], (first, second), &held, span)?;
-        self.emit(InstKind::UnlockAll { handles: vec![handles.0, handles.1] }, span);
-        self.finish(Terminator::Jump(join));
-        self.current = join;
-        Ok(same)
-    }
-
-    /// Sets `same` to whether what two `shared` values hold is equal, with the locks of `locked`
-    /// held: reading what one holds takes no lock of its own then.
-    fn held_equal(
-        &mut self,
-        same: LocalId,
-        locked: &[LocalId],
-        (first, second): (LocalId, LocalId),
-        held: &Type,
-        span: Span,
-    ) -> Lowered<()> {
-        let before = self.locked.len();
-        self.locked.extend_from_slice(locked);
-        let (mine, theirs) = (self.temporary(held.clone()), self.temporary(held.clone()));
-        let value = || "value".to_owned();
-        self.emit(InstKind::GetField { dest: mine, object: Operand::Local(first), field: value() }, span);
-        self.emit(InstKind::GetField { dest: theirs, object: Operand::Local(second), field: value() }, span);
-        let equal =
-            self.operate(BinOp::Eq, (Operand::Local(mine), Operand::Local(theirs)), &Type::Bool, span);
-        self.locked.truncate(before);
-        self.emit(InstKind::Copy { dest: same, value: equal? }, span);
         Ok(())
     }
 
@@ -284,8 +225,8 @@ impl Lowering<'_> {
         Ok(same)
     }
 
-    /// Whether a list holds an item equal to `sought`, compared part by part: for a list of
-    /// `shared` values, or of a type with its own `==`, which `in` asks about. The first item
+    /// Whether a list holds an item equal to `sought`, compared part by part: for a list of a
+    /// type with its own `==`, which `in` asks about. The first item
     /// that's equal ends the search.
     pub(super) fn list_holds(
         &mut self,
@@ -434,6 +375,202 @@ impl Lowering<'_> {
         Ok(same)
     }
 
+    /// `<`, `>`, `<=` or `>=` on two tuples or two lists, some item of which has no built-in
+    /// order, as a struct with its own `<`. Each is `<` with its sides swapped or its answer
+    /// turned over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
+    /// `not b < a`.
+    fn ordered(
+        &mut self,
+        op: BinOp,
+        (lhs, rhs): (Operand, Operand),
+        ty: &Type,
+        span: Span,
+    ) -> Lowered<Operand> {
+        let (first, second) = (self.in_local(lhs, ty, span), self.in_local(rhs, ty, span));
+        let (swap, flip) = match op {
+            BinOp::Gt => (true, false),
+            BinOp::LtEq => (true, true),
+            BinOp::GtEq => (false, true),
+            _ => (false, false),
+        };
+        let pair = if swap { (second, first) } else { (first, second) };
+        let less = match ty {
+            Type::Tuple(items) => self.tuple_less(pair, items, span)?,
+            Type::List(item) => self.list_less(pair, item, span)?,
+            _ => return Err(format!("it uses `{}` in a way that isn't lowered yet", op.symbol())),
+        };
+        if !flip {
+            return Ok(Operand::Local(less));
+        }
+        let flipped = self.temporary(Type::Bool);
+        self.emit(InstKind::Unary { dest: flipped, op: UnaryOp::Not, value: Operand::Local(less) }, span);
+        Ok(Operand::Local(flipped))
+    }
+
+    /// Whether the first tuple comes before the second: the first item where one is less than
+    /// the other settles it, through each item's `<`, and tuples with no such item are in order.
+    fn tuple_less(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        items: &[Type],
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let less = self.temporary(Type::Bool);
+        let done = self.new_block();
+        for (at, item) in items.iter().enumerate() {
+            let (mine, theirs) = (self.temporary(item.clone()), self.temporary(item.clone()));
+            self.emit(InstKind::GetTupleItem { dest: mine, value: Operand::Local(first), at }, span);
+            self.emit(InstKind::GetTupleItem { dest: theirs, value: Operand::Local(second), at }, span);
+            let (mine, theirs) = (Operand::Local(mine), Operand::Local(theirs));
+            for (pair, answer) in [((mine.clone(), theirs.clone()), true), ((theirs, mine), false)] {
+                let settled = self.operate(BinOp::Lt, pair, &Type::Bool, span)?;
+                let (settles, next) = (self.new_block(), self.new_block());
+                self.finish(Terminator::Branch { cond: settled, then: settles, otherwise: next });
+                self.current = settles;
+                self.emit(InstKind::Copy { dest: less, value: Operand::Bool(answer) }, span);
+                self.finish(Terminator::Jump(done));
+                self.current = next;
+            }
+        }
+        self.emit(InstKind::Copy { dest: less, value: Operand::Bool(false) }, span);
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(less)
+    }
+
+    /// Whether the first list comes before the second: the first place where one's item is less
+    /// than the other's settles it, through the items' `<`, and if neither list has such a place
+    /// before one runs out, the shorter comes first.
+    fn list_less(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        item: &Type,
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let (mine, theirs) = (self.list_length(first, span), self.list_length(second, span));
+        // Unless an item settles it, the shorter comes first, and the items are read up to its end.
+        let less = self.temporary(Type::Bool);
+        let lengths = (Operand::Local(mine), Operand::Local(theirs));
+        self.emit(InstKind::Binary { dest: less, op: BinOp::Lt, lhs: lengths.0, rhs: lengths.1 }, span);
+        let shorter = self.temporary(Type::Int);
+        self.emit(InstKind::Copy { dest: shorter, value: Operand::Local(theirs) }, span);
+        let (mine_shorter, counted) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch {
+            cond: Operand::Local(less),
+            then: mine_shorter,
+            otherwise: counted,
+        });
+        self.current = mine_shorter;
+        self.emit(InstKind::Copy { dest: shorter, value: Operand::Local(mine) }, span);
+        self.finish(Terminator::Jump(counted));
+        self.current = counted;
+        // No name a program can write.
+        let names = ["\0ordered".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(0),
+            limit: Operand::Local(shorter),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0ordered").ok_or("a place in a list has no name")?;
+            let (mine, theirs) = (lowering.temporary(item.clone()), lowering.temporary(item.clone()));
+            let index = Operand::Local(at);
+            lowering.emit(
+                InstKind::GetIndex { dest: mine, object: Operand::Local(first), index: index.clone() },
+                span,
+            );
+            lowering.emit(InstKind::GetIndex { dest: theirs, object: Operand::Local(second), index }, span);
+            // The first items where one is less than the other end the loop.
+            let out = lowering.loops.last().map(|within| within.exit).ok_or("a loop went missing")?;
+            let (mine, theirs) = (Operand::Local(mine), Operand::Local(theirs));
+            for (pair, answer) in [((mine.clone(), theirs.clone()), true), ((theirs, mine), false)] {
+                let settled = lowering.operate(BinOp::Lt, pair, &Type::Bool, span)?;
+                let (settles, next) = (lowering.new_block(), lowering.new_block());
+                lowering.finish(Terminator::Branch { cond: settled, then: settles, otherwise: next });
+                lowering.current = settles;
+                lowering.emit(InstKind::Copy { dest: less, value: Operand::Bool(answer) }, span);
+                lowering.finish(Terminator::Jump(out));
+                lowering.current = next;
+            }
+            Ok(())
+        })?;
+        Ok(less)
+    }
+
+    /// How many items a list holds, in a temporary.
+    fn list_length(&mut self, list: LocalId, span: Span) -> LocalId {
+        let dest = self.temporary(Type::Int);
+        let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
+        self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+        dest
+    }
+
+    /// Two dicts: as long as each other, and each key of the first in the second with a value
+    /// equal to its own, up to the first that isn't. Their keys are compared as the dict finds
+    /// them, so keys holding a type with its own `==` aren't lowered yet.
+    fn dicts_equal(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        (key, value): (&Type, &Type),
+        span: Span,
+    ) -> Lowered<LocalId> {
+        if self.context.signatures.own_equality(key) {
+            return Err(OWN_EQUALITY.to_owned());
+        }
+        let length = |lowering: &mut Self, dict: LocalId| {
+            let dest = lowering.temporary(Type::Int);
+            let (name, args) = ("dict.len".to_owned(), vec![Operand::Local(dict)]);
+            lowering.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+            dest
+        };
+        let (mine, theirs) = (length(self, first), length(self, second));
+        let same = self.temporary(Type::Bool);
+        let lengths = (Operand::Local(mine), Operand::Local(theirs));
+        self.emit(InstKind::Binary { dest: same, op: BinOp::Eq, lhs: lengths.0, rhs: lengths.1 }, span);
+        // Values are read only from dicts of one length.
+        let (values, done) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(same), then: values, otherwise: done });
+        self.current = values;
+        let keys = self.temporary(Type::List(Box::new(key.clone())));
+        let (name, args) = ("dict.keys".to_owned(), vec![Operand::Local(first)]);
+        self.emit(InstKind::Builtin { dest: Some(keys), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0key".to_owned()];
+        self.count_through(&names, (keys, key.clone()), None, span, |lowering| {
+            let each = lowering.lookup("\0key").ok_or("a dict's key has no name")?;
+            let out = lowering.loops.last().map(|within| within.exit).ok_or("a loop went missing")?;
+            let there = lowering.temporary(Type::Bool);
+            let (name, args) =
+                ("dict.contains".to_owned(), vec![Operand::Local(second), Operand::Local(each)]);
+            lowering.emit(InstKind::Builtin { dest: Some(there), name, args, changes: false }, span);
+            // A key of the first missing from the second: they differ, and nothing more is read.
+            let (found, missing) = (lowering.new_block(), lowering.new_block());
+            lowering.finish(Terminator::Branch {
+                cond: Operand::Local(there),
+                then: found,
+                otherwise: missing,
+            });
+            lowering.current = missing;
+            lowering.emit(InstKind::Copy { dest: same, value: Operand::Bool(false) }, span);
+            lowering.finish(Terminator::Jump(out));
+            lowering.current = found;
+            let (mine, theirs) = (lowering.temporary(value.clone()), lowering.temporary(value.clone()));
+            let index = Operand::Local(each);
+            lowering.emit(
+                InstKind::GetIndex { dest: mine, object: Operand::Local(first), index: index.clone() },
+                span,
+            );
+            lowering.emit(InstKind::GetIndex { dest: theirs, object: Operand::Local(second), index }, span);
+            lowering.and_equal(same, (Operand::Local(mine), Operand::Local(theirs)), out, span)
+        })?;
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(same)
+    }
+
     /// Makes both sides of `==` one type: a value and an optional compare as optionals.
     fn one_type(&mut self, lhs: Operand, rhs: Operand, span: Span) -> Lowered<(Operand, Operand)> {
         // A number written out beside a sized one is of its size, as the checker found.
@@ -534,7 +671,7 @@ impl Lowering<'_> {
         Ok(Some(Operand::Local(flipped)))
     }
 
-    /// Whether the engines provide an operator on these values.
+    /// Whether an operator on these values is built in.
     pub(super) fn check_operands(&self, op: BinOp, lhs: &Operand, rhs: &Operand) -> Lowered<()> {
         let (mut left, mut right) = (type_in(&self.locals, lhs), type_in(&self.locals, rhs));
         // A number written out beside a sized one is of its size, as the checker found.

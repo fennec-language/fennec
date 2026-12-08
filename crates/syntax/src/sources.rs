@@ -136,18 +136,72 @@ impl Sources {
     }
 
     /// A failure's call chain, to go under it: the function it failed in, then each call it left
-    /// on its way out, innermost first, with the file, line and column of each. Nothing when
-    /// it left no call. Calls in the standard library's code are said to be there.
-    pub fn render_trace(&self, failed_at: Span, trace: &Trace) -> String {
+    /// on its way out, innermost first, with the file, line and column of each. Nothing when it
+    /// left no call. Calls in the standard library's code are said to be there.
+    ///
+    /// Its lines go under the failure's own, as its `= help:` does: as wide as its gutter, so
+    /// under line 10 and up each `=` is under the `|` above it, and after the gutter's blank line
+    /// when the failure has no help or note of its own to follow (fennec#3001).
+    pub fn render_trace(&self, failure: &Diagnostic, trace: &Trace) -> String {
         if trace.is_empty() {
             return String::new();
         }
+        let (pad, mut rendered) = self.chain_start(failure);
+        self.write_chain(&mut rendered, &pad, failure.span, trace);
+        rendered
+    }
+
+    /// A test's failure's call chain, as `render_trace` gives it, with the test last, unless the
+    /// chain names it already, so a report read apart from the test's name, on standard error
+    /// alone, still says which test it's of. Apart from `render_trace`, as every program carries
+    /// that one, and only `fennec test` needs this.
+    pub fn render_test_trace(&self, failure: &Diagnostic, trace: &Trace, test: &str) -> String {
+        let (pad, mut rendered) = self.chain_start(failure);
+        if !trace.is_empty() {
+            self.write_chain(&mut rendered, &pad, failure.span, trace);
+        }
+        let test = format!("`test \"{test}\"`");
+        if !rendered.contains(&test) {
+            let _ = writeln!(rendered, "{pad} = in {test}");
+        }
+        rendered
+    }
+
+    /// How a call chain under `failure` starts, as `render_trace` says: the padding that puts
+    /// each `=` under the gutter's `|`, and the gutter's blank line when the failure has no help
+    /// or note of its own to follow.
+    fn chain_start(&self, failure: &Diagnostic) -> (String, String) {
+        let gutter = self.gutter(failure.span);
+        let pad = " ".repeat(gutter.unwrap_or(1));
+        let mut rendered = String::new();
+        if gutter.is_some() && failure.help.is_none() && failure.hint.is_none() && failure.also().is_none() {
+            let _ = writeln!(rendered, "{pad} |");
+        }
+        (pad, rendered)
+    }
+
+    /// How wide the gutter `render` gives a failure at `span` is: its line number's width. `None`
+    /// when it's rendered without a line of source, in the standard library or in no file.
+    fn gutter(&self, span: Span) -> Option<usize> {
+        let file = self.file(span).or_else(|| self.files.first())?;
+        let local = span.start.saturating_sub(file.base);
+        if Span::new(usize::try_from(local).ok()?, usize::try_from(local).ok()?).in_prelude() {
+            return None;
+        }
+        let at = usize::try_from(local).ok()?.min(file.text.len());
+        Some(file.line_of(at).0.to_string().len())
+    }
+
+    /// Writes a failure's call chain into `rendered`, a line each after `pad`: where it failed,
+    /// then each call it left on its way out. Straight into the text, with no list of lines
+    /// first, as every program carries it.
+    fn write_chain(&self, rendered: &mut String, pad: &str, failed_at: Span, trace: &Trace) {
         let named = |span: Span| match self.function_at(span) {
             Some(name) => format!("`{name}`"),
             None if self.file(span).is_some() => "the program's top level".to_owned(),
             None => "the standard library".to_owned(),
         };
-        let mut text = format!("  = in {}\n", named(failed_at));
+        let _ = writeln!(rendered, "{pad} = in {}", named(failed_at));
         // Calls the standard library's code makes among its own functions all say the same, once.
         let mut lines: Vec<(String, u64)> = Vec::new();
         let mut add = |line: String, times: u64| match lines.last_mut() {
@@ -167,11 +221,10 @@ impl Sources {
         // the machine, and a failure says the same wherever it runs.
         for (line, times) in lines {
             let _ = match times {
-                1 => writeln!(text, "  = {line}"),
-                _ => writeln!(text, "  = {line}, more than once"),
+                1 => writeln!(rendered, "{pad} = {line}"),
+                _ => writeln!(rendered, "{pad} = {line}, more than once"),
             };
         }
-        text
     }
 
     /// A call in a call chain, as `called from ... at path:line:column`.

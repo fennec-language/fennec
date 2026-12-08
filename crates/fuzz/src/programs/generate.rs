@@ -183,7 +183,7 @@ const OWN_INDEXES: bool = true;
 
 /// Whether random programs make copies of collections and their parts, change each through every
 /// way of writing in place, and print them all: the shape that shows an in-place write reaching a
-/// second holder. On since the LLVM lane's in-place writes and their fixes (#1543, #1558).
+/// second holder. On since the code generator's in-place writes and their fixes (#1543, #1558).
 const ALIASING: bool = true;
 
 /// Whether random programs read module constants of lists, dicts and structs on the main thread,
@@ -258,7 +258,7 @@ const NAME_CAPTURE: bool = true;
 /// fixed both; the seed `review_1785_crash_in_locked_part` is a program that failed before.
 const PART_CRASHES: bool = true;
 
-/// Whether a call handling several of `Crashed`, `Closed`, `Timeout` and `Refused` prints each
+/// Whether a call handling several of `Crashed`, `Closed`, `TimedOut` and `Refused` prints each
 /// one's own word, `crashed`, `closed`, `timeout` or `refused`, rather than one word for them all,
 /// so a task's failure that comes out as the wrong one shows. On since a launched task that fails
 /// while its block still sends ends the block with its own failure rather than `Closed` (#1724).
@@ -288,7 +288,7 @@ fn seeded(bytes: &[u8]) -> u64 {
 const MOST_DEPTH: usize = 3;
 /// How deep blocks nest.
 const MOST_BLOCKS: usize = 3;
-/// What prints a value: a buffer, which can't be printed whole, by its items, a deep tree by how
+/// What prints a value: a list with room reserved by its items, a deep tree by how
 /// deep it is, and where the program never prints a tree, as the native-blocks work needs some
 /// programs to, a tree by its digest.
 fn printable(value: Expr, ty: Ty, digest_only: bool) -> Expr {
@@ -2120,7 +2120,7 @@ impl Writer<'_> {
         self.read_back(body, &counts);
     }
 
-    /// A change to a `Buffer[int]`, kept from failing unless the program is risky.
+    /// A change to a list with room reserved, kept from failing unless the program is risky.
     fn change_buffer(&mut self, body: &mut Vec<Stmt>) {
         let Some(buffer) = self.name_of(Ty::Buf, true) else { return self.print(body) };
         let length = Expr::BufLen(Box::new(Expr::Name(buffer.clone())));
@@ -2162,7 +2162,7 @@ impl Writer<'_> {
                 match others.get(self.choice(others.len().max(1))) {
                     Some(other) => Stmt::Buffered(buffer.clone(), BufOp::Extend(other.clone())),
                     None => {
-                        Stmt::Buffered(buffer.clone(), BufOp::Truncate(Expr::Int(i64::from(self.byte() % 4))))
+                        Stmt::Buffered(buffer.clone(), BufOp::Reserve(Expr::Int(i64::from(self.byte() % 4))))
                     }
                 }
             }

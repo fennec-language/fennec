@@ -89,9 +89,9 @@ fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
 }
 
 /// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
-/// runs after its call is over, kept past its loop's turn, calling itself, and in a method with
-/// `self` and a type parameter (Fable's oracle audit, finding 7). A change to a name it reads
-/// after it's written is refused in check, since #2877.
+/// runs after its call is over, kept past its loop's turn, held in a list and called from there,
+/// calling itself, and in a method with `self` and a type parameter (Fable's oracle audit,
+/// finding 7). A change to a name it reads after it's written is refused in check, since #2877.
 #[test]
 fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
     prints(
@@ -124,9 +124,15 @@ fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
                     return n + turn * 10
                 last = shown
             stdout.print(last(1))
+            mut made = list[(int) -> int]()
+            for turn in [1, 2]:
+                def scaled(n: int) -> int:
+                    return n * turn
+                made.append(scaled)
+            stdout.print(made[0](10), made[1](10))
             stdout.print(countdown(3), Box[str](item='x').doubled())
         ",
-        "7\n21\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
+        "7\n21\n10 20\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
     );
 }
 
@@ -278,7 +284,7 @@ fn a_case_with_ref_changes_the_field_it_names() {
 /// a part given a whole new value, parts named out of their fields' order or left out, a `ref`
 /// name a parameter the place reads has too, a guard reading a `ref` name, and a body that changes
 /// an index of the place. The compiled program put several of these back wrong, or stopped
-/// building, until the checker lane's fix; these are its programs, and what it prints now
+/// building, until the checker's fix; these are its programs, and what it prints now
 /// (`llvm::refs::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
 #[test]
 fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
@@ -362,7 +368,7 @@ fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
 
 /// A `ref` case is put back with its own names, past names inside its body that a `ref` name has
 /// too, a loop's, a nested function's parameter or a `with`'s, and from an `except` block. This is
-/// the checker lane's program, and what the compiled program prints with its fix.
+/// the program the checker's fix came with, and what the compiled program prints with its fix.
 #[test]
 fn a_ref_case_is_put_back_past_names_inside_it() {
     prints(
@@ -427,7 +433,7 @@ fn a_ref_case_is_put_back_past_names_inside_it() {
 }
 
 /// A failure leaving a `ref` case from a `?` in a `while` condition or after `and` puts it back
-/// with its own names, not a loop's or an inner case's. This is the checker lane's program, and
+/// with its own names, not a loop's or an inner case's. This is the program the checker's fix came with, and
 /// what the compiled program prints with its fix.
 #[test]
 fn a_ref_case_left_by_a_failure_is_put_back_with_its_own_names() {
@@ -593,10 +599,6 @@ fn a_missing_key_says_the_dict_has_no_key() {
             "error: the dict has no key \"bo\"\n --> test.fen:3:18",
         ),
         (
-            "mut ages = {'ann': 3}\n    stdout.print(ages.pop('bo'))",
-            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
-        ),
-        (
             "mut ages = {'ann': 3}\n    ages['bo'] += 1\n    stdout.print(ages)",
             "error: the dict has no key \"bo\"\n --> test.fen:3:5",
         ),
@@ -672,7 +674,7 @@ fn a_failure_out_of_a_task_names_where_it_was_made() {
             fail Late(by=1)
 
         def main(stdout: Stdout) fails Late | Crashed:
-            with launch(() => slow()?)?:
+            with launch(() => slow())?:
                 stdout.print('launched')
         ");
     assert_eq!(printed, "launched\n");
@@ -692,7 +694,7 @@ fn a_failure_out_of_a_task_names_where_it_was_made() {
     assert_eq!(printed, "launched\n");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(
-        said.contains("error: `main` failed: the task crashed\n  Crashed(why=\"the task crashed\")\n"),
+        said.contains("error: `main` failed: the task crashed\n  Crashed(reason=\"the task crashed\")\n"),
         "{said}"
     );
     assert!(!said.contains("-->"), "{said}");
@@ -747,6 +749,34 @@ fn an_int_that_overflows_stops_the_program() {
         ");
     assert_eq!(printed, "2432902008176640000\n");
     assert!(matches!(&ended, Ended::Stopped(said) if said.contains("overflows an int")), "{ended:?}");
+}
+
+/// `f32(x)` of a finite float past an `f32`'s largest stops the program, in compiled code's words,
+/// where one that rounds to the largest, NaN and infinity convert without a word.
+#[test]
+fn an_f32_of_a_float_past_its_largest_stops_the_program() {
+    prints(
+        "
+        from std.math import INFINITY, NAN
+
+        def main(stdout: Stdout):
+            stdout.print(f32(3.4028235e38), f32(NAN), f32(-INFINITY), f32(3.0e38) * f32(3.0e38))
+        ",
+        "3.4028235e+38 nan -inf inf\n",
+    );
+    let (printed, ended) = ran("
+        def main(stdout: Stdout):
+            x = -1e300
+            stdout.print('before')
+            stdout.print(f32(x))
+        ");
+    assert_eq!(printed, "before\n");
+    assert!(
+        matches!(&ended, Ended::Stopped(said) if said.starts_with(
+            "error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: -1e+300\n"
+        )),
+        "{ended:?}"
+    );
 }
 
 /// A `-` in front of a written number is part of the number, so the least each size holds can be
@@ -1401,7 +1431,7 @@ Holder(order=Order.Move(steps=2), orders=[Order.Wait, Order.Move(steps=5)])
         ),
         (
             SAVED_RULE_THROUGH_PACK,
-            r"refused Gauge.level breaks its `where` rule, at byte 25
+            r"refused Gauge.level is -4, which breaks its `where` rule `level >= 0`, at byte 25
 ",
         ),
     ] {
@@ -2931,12 +2961,12 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
         )
     };
     let one = program(
-        "        with launch(() => told(answers.sender(), what=1)?)?:\n            \
+        "        with launch(() => told(answers.sender(), what=1))?:\n            \
          total += answers.receive() else 0",
     );
     let two = program(
-        "        with launch(() => told(answers.sender(), what=1)?)?:\n            \
-         with launch(() => told(answers.sender(), what=2)?)?:\n                \
+        "        with launch(() => told(answers.sender(), what=1))?:\n            \
+         with launch(() => told(answers.sender(), what=2))?:\n                \
          total += answers.receive() else 0\n                total += answers.receive() else 0",
     );
     let ran_within =
@@ -2961,23 +2991,8 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
     );
 }
 
-#[test]
-fn a_buffer_is_held_as_the_list_it_prints_as() {
-    prints(
-        "
-        def main(stdout: Stdout):
-            mut buffer = Buffer[int](capacity=2)
-            buffer.push(3)
-            buffer.push(4)
-            buffer.insert(0, 9)
-            stdout.print(len(buffer), buffer.remove(1), buffer.pop(), buffer)
-        ",
-        "3 3 4 [9]\n",
-    );
-}
-
-/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]` does: `-1` goes
-/// before the last item. One before the front stops the program (#2825). The compiled program does
+/// `list.insert` counts a negative place from the end, as `[]` does: `-1` goes before the last
+/// item. One before the front stops the program (#2825). The compiled program does
 /// the same, in `llvm/lists.rs`'s `a_negative_insert_counts_from_the_end`.
 #[test]
 fn a_negative_insert_counts_from_the_end() {
@@ -2990,16 +3005,11 @@ fn a_negative_insert_counts_from_the_end() {
             mut words = ['b', 'd']
             words.insert(-1, 'c')
             words.insert(-3, 'a')
-            mut buffer = Buffer[int](capacity=2)
-            buffer.push(7)
-            buffer.push(9)
-            buffer.insert(-1, 8)
-            buffer.insert(-3, 6)
-            stdout.print(ns, words, buffer)
+            stdout.print(ns, words)
             ns.insert(-7, 0)
             stdout.print(ns)
         ");
-    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", "{ended:?}");
+    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"]\n", "{ended:?}");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(said.starts_with("error: can't insert at -7 in a list of length 5"), "{said}");
 }
@@ -3034,42 +3044,42 @@ fn a_struct_with_no_fields_equals_every_other_of_its_type() {
     );
 }
 
-/// A buffer's room is known only as far as `docs/language.md` promises it: at least what it
+/// A list's room is known only as far as `docs/language.md` promises it: at least what it
 /// holds, and right after `reserve(n)`, at least `n` more. Those comparisons answer, and what
 /// they'd answer the same way whatever the runtime's growth rule. The number itself, or a
 /// comparison past what's promised, is refused, and so is the reserved room once anything's
 /// written. What it prints is what the compiled program printed.
 #[test]
-fn a_buffers_room_is_known_only_as_far_as_its_promised() {
+fn a_lists_room_is_known_only_as_far_as_its_promised() {
     prints(
         "
         def main(stdout: Stdout):
-            mut buffer = Buffer[int]()
-            buffer.push(1)
-            stdout.print(buffer.capacity() >= len(buffer), len(buffer) <= buffer.capacity())
-            buffer.reserve(10)
-            stdout.print(buffer.capacity() >= len(buffer) + 10, buffer.capacity() > 0)
+            mut items: list[int] = []
+            items.append(1)
+            stdout.print(items.capacity() >= len(items), len(items) <= items.capacity())
+            items.reserve(10)
+            stdout.print(items.capacity() >= len(items) + 10, items.capacity() > 0)
         ",
         "True True\nTrue True\n",
     );
     let refused = Ended::Unsupported(
-        "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, \
+        "a list's exact room, which `docs/language.md` promises only to be at least what it holds, \
          and n more right after `reserve(n)`"
             .to_owned(),
     );
     for after in [
-        "stdout.print(buffer.capacity())",
-        "stdout.print(buffer.capacity() >= 3)",
-        "stdout.print(buffer.capacity() == 1)",
-        "buffer.push(2)\n            stdout.print(buffer.capacity() >= 12)",
+        "stdout.print(items.capacity())",
+        "stdout.print(items.capacity() >= 3)",
+        "stdout.print(items.capacity() == 1)",
+        "items.append(2)\n            stdout.print(items.capacity() >= 12)",
     ] {
         let (_, ended) = ran(&format!(
             "
         def main(stdout: Stdout):
-            mut buffer = Buffer[int]()
-            buffer.push(1)
-            buffer.reserve(10)
-            buffer.truncate(0)
+            mut items: list[int] = []
+            items.append(1)
+            items.reserve(10)
+            items.clear()
             {after}
         "
         ));
@@ -3237,6 +3247,9 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
             units[unit_id].health += 5
             for ref unit in units:
                 unit.health *= 2
+            for found, ref unit in units.items():
+                if found == unit_id:
+                    unit.health += 1
             stdout.print(units, units.update(unit_id, Unit(health=9)), units[unit_id].health)
             _ = units.remove(unit_id)
             stdout.print(units[unit_id])
@@ -3245,7 +3258,7 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
         printed,
         "Table([\"d\", \"b\", \"e\"]) 3 Id(0) Id(2) False False None\n\
          False [(Id(0), \"d\"), (Id(1), \"b\"), (Id(2), \"e\")]\n\
-         Table([Unit(health=12)]) True 9\n"
+         Table([Unit(health=13)]) True 9\n"
     );
     let Ended::Stopped(said) = ended else { panic!("it ended {ended:?}") };
     assert!(
@@ -3831,6 +3844,112 @@ fn a_types_own_index_reads_writes_back_and_gives_positions() {
     );
 }
 
+/// A field of a part read through a type's plain `def []` and lent by `ref` to a call comes back
+/// at the call's end, is checked against its struct's `where` rule, and is written back through
+/// `def []=`, nested too, in a program with `where` rules anywhere. The oracle used to look for
+/// the part after writing it back, and refused such a program, "a place whose name is gone": the
+/// night of 2026-12-04's random program 155 for seed 47264438176 (#3087). A part kept within its
+/// rule is written back; one that breaks it stops the program at the call. What each prints is
+/// what the compiled program printed.
+#[test]
+fn a_part_lent_through_a_types_own_index_is_checked_and_written_back() {
+    prints(
+        PART_LENT_THROUGH_AN_INDEX,
+        "[Part(name=\"bolt\", x=11), Part(name=\"nut\", x=3)] 1\n\
+         [Gauge(name=\"a\", level=5), Gauge(name=\"b\", level=10)] 2\n\
+         [Gauge(name=\"a\", level=7), Gauge(name=\"b\", level=10)] 3\n",
+    );
+    let (printed, ended) = ran(PART_BROKEN_THROUGH_AN_INDEX);
+    assert_eq!(printed, "[Gauge(name=\"a\", level=15)] 1\n");
+    let broken = "this breaks the `where` rule on `Gauge.level`\n  --> test.fen:23:5\n";
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(broken)), "{ended:?}");
+}
+
+const PART_LENT_THROUGH_AN_INDEX: &str = r#"struct Part:
+    name: str
+    x = 0
+
+struct Shelf:
+    parts: list[Part]
+    writes = 0
+
+    def [](self, at: int) -> Part:
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.parts[at] = part
+        self.writes += 1
+
+struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+struct Room:
+    rack: Rack
+
+    def [](self, name: str) -> Rack:
+        return self.rack
+
+    def []=(ref self, name: str, rack: Rack):
+        self.rack = rack
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def dipped(ref value: int, by: int):
+    value += by
+    value -= by
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(parts=[Part(name="bolt", x=2), Part(name="nut", x=3)])
+    bumped(ref shelf[0].x, by=9)
+    stdout.print(shelf.parts, shelf.writes)
+    mut rack = Rack(gauges=[Gauge(name="a", level=5), Gauge(name="b")])
+    dipped(ref rack[0].level, by=30)
+    bumped(ref rack[1].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    mut room = Room(rack=rack)
+    bumped(ref room["back"][0].level, by=2)
+    stdout.print(room.rack.gauges, room.rack.writes)
+"#;
+
+const PART_BROKEN_THROUGH_AN_INDEX: &str = r#"struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def main(stdout: Stdout):
+    mut rack = Rack(gauges=[Gauge(name="a", level=5)])
+    bumped(ref rack[0].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    bumped(ref rack[0].level, by=30)
+    stdout.print(rack.gauges, rack.writes)
+"#;
+
 /// Through a type's own `def []`, every built-in method that changes its value is written back
 /// through `def []=`, as compiled code does: a list's `sort`, with a key too, and `remove_where`,
 /// and a table's `add`, `modify` and `remove_where`. One that only reads, a list's `count`,
@@ -4003,7 +4122,7 @@ fn bytes_are_made_read_joined_and_decoded() {
 
         def problem(text: str) -> str:
             _ = bytes.fromhex(text) except why:
-                return why.message
+                return why.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -4013,7 +4132,7 @@ fn bytes_are_made_read_joined_and_decoded() {
             stdout.print(joined, joined == bytes([1, 2, 255]), bytes() < joined, joined.hex(), joined.hex(':'))
             stdout.print(bytes.fromhex('0a 0B')?, problem('zz'), problem('8'))
             text = bytes([255]).decode() except why:
-                why.message
+                why.message()
             stdout.print(text, data.decode()?)
             stdout.print(base64.encode(data), base64.decode('Zm94IMOp')? == data)
             return
@@ -4213,7 +4332,7 @@ fn json_runs_a_types_own_serialize_and_deserialize() {
 
         def failure[T](run: () -> T fails ParseError) -> str:
             _ = run() except why:
-                return why.message
+                return why.message()
             return 'loaded'
 
         def main(stdout: Stdout):
@@ -4304,7 +4423,7 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             three = f32(3)
             summed = tenth + tenth + tenth
             stdout.print(tenth, three, summed, tenth * three, three / f32(7), -tenth, summed == f32(0.3), summed < three)
-            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(1e39), f32(2.5e-7), f32(123456789.0))
+            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(3.4028235e38), f32(2.5e-7), f32(123456789.0))
             body = Body(mass=1.5, speed=f32(1) / f32(3))
             stdout.print(body, [tenth, three], {tenth: 'tenth'}, f'{summed}')
             mut total: f32 = 0.0
@@ -4314,9 +4433,38 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             return
         ",
         "0.1 3.0 0.3 0.3 0.42857143 -0.1 True True\n\
-         0.10000000149011612 1 16777216.0 inf 2.5e-07 123456790.0\n\
+         0.10000000149011612 1 16777216.0 3.4028235e+38 2.5e-07 123456790.0\n\
          Body(mass=1.5, speed=0.33333334) [0.1, 3.0] {0.1: \"tenth\"} 0.3\n\
          4.5 200.0 -0.0 1e+20\n",
+    );
+}
+
+/// Numbers written out and joined by arithmetic, where an `f32` goes, are worked out in `f32`, as
+/// compiled code works them out (`llvm::sums_of_literals_are_worked_out_in_the_size_they_go_into`).
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() {
+    prints(
+        "
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def picked(found: f32?) -> f32:
+            return found else 16.0 / 9.0
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            speed: f32 = 0.1
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            stdout.print(aspect, level, sized, 16.0 / 9.0, aspect * (1.0 / 3.0))
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+        ",
+        "1.7777778 249 [1.7777778, 0.25] 1.7777777777777777 0.5925926\n0.5 0.33333334 -0.75 1.7777778\n",
     );
 }
 
@@ -4522,7 +4670,7 @@ fn toml_loads_runs_std_tomls_own_reader_through_each_types_deserialize() {
 
         def failure(text: str) -> str:
             _ = toml.loads[Server](text) except why:
-                return why.message
+                return why.message()
             return 'loaded'
 
         def main(stdout: Stdout):
@@ -4561,17 +4709,17 @@ fn sized_parse_and_from_run_the_cores_own_code() {
         "
         def parsed(text: str) -> str:
             value = u64.parse(text) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def small(text: str) -> str:
             value = i8.parse(text) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def fitted(number: int) -> str:
             value = u16.from(number) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def main(stdout: Stdout):
@@ -4629,15 +4777,15 @@ fn tasks_talk_through_channels_and_listeners() {
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=2) as jobs, channel[int](size=4) as answers:
-                with launch(() => doubled(jobs.inbox(), back=answers.sender(), count=5)?)?:
+                with launch(() => doubled(jobs.inbox(), back=answers.sender(), count=5))?:
                     for job in range(1, 6):
                         jobs.send(job)?
                         stdout.print(answers.receive() else -1)
             with channel[int](size=8, to=.Every) as news, channel[int](size=2) as totals:
                 first = news.inbox()
                 second = news.inbox()
-                with launch(() => summed(first, back=totals.sender(), count=3)?)?:
-                    with launch(() => summed(second, back=totals.sender(), count=3)?)?:
+                with launch(() => summed(first, back=totals.sender(), count=3))?:
+                    with launch(() => summed(second, back=totals.sender(), count=3))?:
                         for item in [3, 4, 5]:
                             news.send(item)?
                 stdout.print(totals.receive() else -1, totals.receive() else -1)
@@ -4690,12 +4838,12 @@ const READ_THEN_SENT_ON_A_GATE: &str = "
                     inbox = hits.inbox()
                     hits.send(1)?
                     with launch(() => took(inbox, stdout=stdout))?:
-                        with launch(() => later(hits, gate=gate)?)?:
+                        with launch(() => later(hits, gate=gate))?:
                             gate.send(0)?
         ";
 
 const READ_THEN_SENT_AFTER_A_TIMEOUT: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Inbox, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Inbox, TimedOut, channel
 
         def took(hits: Inbox[int], stdout: Stdout):
             got = hits.receive() else -1
@@ -4707,7 +4855,7 @@ const READ_THEN_SENT_AFTER_A_TIMEOUT: &str = "
                     inbox = hits.inbox()
                     hits.send(1)?
                     with launch(() => took(inbox, stdout=stdout))?:
-                        _ = quiet.receive_within(2ms) except Timeout(): -1
+                        _ = quiet.receive_within(2ms) except TimedOut(): -1
                         hits.send(2)?
         ";
 
@@ -4721,21 +4869,21 @@ fn a_loop_polling_with_waits_of_no_time_beside_a_waiting_task_runs() {
 }
 
 const POLLING_WITH_NO_TIME: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def waiting(quiet: Inbox[int], done: Sender[int]) fails Closed:
-            _ = quiet.receive_within(10s) except Timeout(): -1
+            _ = quiet.receive_within(10s) except TimedOut(): -1
             done.send(0)?
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as quiet, channel[int](size=1) as done:
-                with launch(() => waiting(quiet.inbox(), done=done.sender())?)?:
+                with launch(() => waiting(quiet.inbox(), done=done.sender()))?:
                     with channel[int](size=4) as box:
                         mut found = 0
                         for at in range(2000):
                             if at % 100 == 0:
                                 box.send(at)?
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             if got is not None and got >= 0:
                                 found += 1
                         stdout.print('found', found)
@@ -4775,7 +4923,7 @@ const LISTENER_STARTED_BESIDE_SENDS_AFTER_AN_UNTIMED_WAIT: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as ready:
                 with launch(() => listening(hits, stdout=stdout))?:
-                    with launch(() => signalling(ready.sender())?)?:
+                    with launch(() => signalling(ready.sender()))?:
                         _ = ready.receive() else -1
                         hits.send(1)?
                         hits.send(2)?
@@ -4793,14 +4941,14 @@ const LISTENER_STARTED_FIRST: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as ready:
-                with launch(() => listening(hits, ready=ready.sender(), stdout=stdout)?)?:
+                with launch(() => listening(hits, ready=ready.sender(), stdout=stdout))?:
                     _ = ready.receive() else -1
                     hits.send(1)?
                     hits.send(2)?
         ";
 
 const LISTENER_STARTED_BESIDE_SENDS: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Sender, TimedOut, channel
 
         def listening(hits: Channel[int], replies: Sender[int], stdout: Stdout) fails Closed:
             mut got: list[int] = []
@@ -4811,14 +4959,14 @@ const LISTENER_STARTED_BESIDE_SENDS: &str = "
                 got.append(hit)
             stdout.print('heard', got)
 
-        def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
             with channel[int](size=8, to=.Every) as hits, channel[int](size=1) as replies:
-                with launch(() => listening(hits, replies=replies.sender(), stdout=stdout)?)?:
+                with launch(() => listening(hits, replies=replies.sender(), stdout=stdout))?:
                     hits.send(1)?
                     hits.send(2)?
                     while True:
                         hits.send(-1)?
-                        heard = replies.receive_within(2ms) except Timeout(): continue
+                        heard = replies.receive_within(2ms) except TimedOut(): continue
                         if heard is not None:
                             break
         ";
@@ -4885,18 +5033,18 @@ fn a_wait_of_no_time_or_a_listener_read_by_two_tasks_is_refused_where_it_hangs_o
 }
 
 const WAITS_OF_NO_TIME: &str = "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def main(stdout: Stdout) fails Closed:
             with channel[int](size=1) as box:
                 box.send(5)?
-                got = box.receive_within(0ms) except Timeout(): -1
+                got = box.receive_within(0ms) except TimedOut(): -1
                 stdout.print('got', got)
-                again = box.receive_within(0ms) except Timeout(): -1
+                again = box.receive_within(0ms) except TimedOut(): -1
                 stdout.print('again', again)
                 box.send(6)?
                 box.send_within(7, 0ms) except why:
-                    case Timeout():
+                    case TimedOut():
                         stdout.print('full')
                         return
                     case _:
@@ -4906,20 +5054,20 @@ const WAITS_OF_NO_TIME: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BESIDE_A_SENDER: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def sending(box: Sender[int]) fails Closed:
             box.send(5)?
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box:
-                with launch(() => sending(box.sender())?)?:
-                    got = box.receive_within(0ms) except Timeout(): -1
+                with launch(() => sending(box.sender()))?:
+                    got = box.receive_within(0ms) except TimedOut(): -1
                     stdout.print('got', got)
         ";
 
 const SEND_OF_NO_TIME_BESIDE_A_TAKER: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut, channel
 
         def taking(box: Inbox[int]):
             _ = box.receive() else -1
@@ -4929,7 +5077,7 @@ const SEND_OF_NO_TIME_BESIDE_A_TAKER: &str = "
                 box.send(5)?
                 with launch(() => taking(box.inbox())):
                     box.send_within(6, 0ms) except why:
-                        case Timeout():
+                        case TimedOut():
                             stdout.print('full')
                             return
                         case _:
@@ -4948,15 +5096,15 @@ const ONE_LISTENER_TWO_READERS: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as first, channel[int](size=1) as second:
                 inbox = hits.inbox()
-                with launch(() => reading(inbox, back=first.sender())?)?:
-                    with launch(() => reading(inbox, back=second.sender())?)?:
+                with launch(() => reading(inbox, back=first.sender()))?:
+                    with launch(() => reading(inbox, back=second.sender()))?:
                         hits.send(1)?
                         hits.send(2)?
                 stdout.print('a', first.receive() else -1, 'b', second.receive() else -1)
         ";
 
 const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def holder(pipe: Inbox[Sender[int]], ack: Sender[int], wake: Inbox[int], done: Sender[int]) fails Closed:
             out = pipe.receive() else return
@@ -4966,24 +5114,24 @@ const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
             done.send(0)?
 
         def waker(quiet: Inbox[int], wake: Sender[int]) fails Closed:
-            _ = quiet.receive_within(1ns) except Timeout(): -1
+            _ = quiet.receive_within(1ns) except TimedOut(): -1
             wake.send(0)?
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack, channel[int](size=1) as wake:
                 with channel[int](size=1) as quiet, channel[int](size=1) as done:
-                    with launch(() => waker(quiet.inbox(), wake=wake.sender())?)?:
-                        with launch(() => holder(pipe.inbox(), ack=ack.sender(), wake=wake.inbox(), done=done.sender())?)?:
+                    with launch(() => waker(quiet.inbox(), wake=wake.sender()))?:
+                        with launch(() => holder(pipe.inbox(), ack=ack.sender(), wake=wake.inbox(), done=done.sender()))?:
                             with channel[int](size=1) as box:
                                 pipe.send(box.sender())?
                                 _ = ack.receive() else -1
-                                got = box.receive_within(0ms) except Timeout(): -1
+                                got = box.receive_within(0ms) except TimedOut(): -1
                                 stdout.print('got', got)
                                 _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_A_HANDED_ROUND_TOOK: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def take(pipe: Inbox[Sender[int]], ack: Sender[int], go: Inbox[int], at: int) -> list[Sender[int]] fails Closed:
             if at == 0:
@@ -5004,17 +5152,17 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_HANDED_ROUND_TOOK: &str = "
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack, channel[int](size=1) as go:
                 with channel[int](size=1) as done:
                     go.send(0)?
-                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), go=go.inbox(), done=done.sender())?)?:
+                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), go=go.inbox(), done=done.sender()))?:
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_A_ROUND_TOOK: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def relay(pipe: Inbox[Sender[int]], ack: Sender[int], gate: Inbox[int], done: Sender[int], at: int) -> int fails Closed:
             out = pipe.receive() else return -1
@@ -5031,17 +5179,17 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_ROUND_TOOK: &str = "
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack:
                 with channel[int](size=1) as gate, channel[int](size=1) as done:
                     gate.send(0)?
-                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), gate=gate.inbox(), done=done.sender())?)?:
+                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), gate=gate.inbox(), done=done.sender()))?:
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_HANDED_TWICE: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def relay(first: Inbox[Inbox[Sender[int]]], done: Sender[int]) fails Closed:
             second = first.receive() else return
@@ -5051,18 +5199,18 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_HANDED_TWICE: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[Inbox[Sender[int]]](size=1) as first, channel[int](size=1) as done:
-                with launch(() => relay(first.inbox(), done=done.sender())?)?:
+                with launch(() => relay(first.inbox(), done=done.sender()))?:
                     with channel[Sender[int]](size=1) as second:
                         first.send(second.inbox())?
                         with channel[int](size=1) as box:
                             second.send(box.sender())?
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def filling(box: Sender[int]) fails Closed:
             box.send(5)?
@@ -5072,11 +5220,11 @@ const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box, channel[int](size=1) as ready:
-                with launch(() => filling(box.sender())?)?:
-                    with launch(() => signalling(ready.sender())?)?:
+                with launch(() => filling(box.sender()))?:
+                    with launch(() => signalling(ready.sender()))?:
                         _ = ready.receive() else -1
                         box.send_within(6, 0ms) except why:
-                            case Timeout():
+                            case TimedOut():
                                 stdout.print('full')
                                 return
                             case _:
@@ -5086,12 +5234,12 @@ const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
         ";
 
 const SEND_OF_NO_TIME_IN_A_ROUND: &str = "
-        from std.concurrent import Channel, Closed, Timeout, channel
+        from std.concurrent import Channel, Closed, TimedOut, channel
 
         def turn(box: Channel[int], at: int) -> int fails Closed:
             if at == 0:
                 box.send_within(6, 0ms) except why:
-                    case Timeout():
+                    case TimedOut():
                         return -1
                     case _:
                         fail why
@@ -5108,7 +5256,7 @@ const SEND_OF_NO_TIME_IN_A_ROUND: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def first_in(ready: Sender[int], spot: Sender[int]) fails Closed:
             ready.send(0)?
@@ -5120,10 +5268,10 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as ready, channel[int](size=1) as spot, channel[int](size=1) as box:
-                with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
-                    with launch(() => second_in(spot.sender(), box=box.sender())?)?:
+                with launch(() => first_in(ready.sender(), spot=spot.sender()))?:
+                    with launch(() => second_in(spot.sender(), box=box.sender()))?:
                         _ = ready.receive() else -1
-                        got = box.receive_within(0ms) except Timeout(): -1
+                        got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
                         _ = spot.receive() else -1
                         _ = spot.receive() else -1
@@ -5131,7 +5279,7 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def first_in(ready: Sender[int], spot: Sender[int]) fails Closed:
             ready.send(0)?
@@ -5147,10 +5295,10 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as ready, channel[int](size=1) as spot, channel[int](size=1) as box:
-                with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
-                    with launch(() => second_in(spot.sender(), box=box.sender())?)?:
+                with launch(() => first_in(ready.sender(), spot=spot.sender()))?:
+                    with launch(() => second_in(spot.sender(), box=box.sender()))?:
                         _ = ready.receive() else -1
-                        got = box.receive_within(0ms) except Timeout(): -1
+                        got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
                         _ = spot.receive() else -1
                         _ = spot.receive() else -1
@@ -5158,13 +5306,13 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
         ";
 
 const WAITS_OF_NO_TIME_ON_A_ROUND_S_OWN_CHANNEL: &str = "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def own(at: int) -> int fails Closed:
             with channel[int](size=1) as box:
                 box.send(at)?
-                got = box.receive_within(0ms) except Timeout(): -1
-                again = box.receive_within(0ms) except Timeout(): -1
+                got = box.receive_within(0ms) except TimedOut(): -1
+                again = box.receive_within(0ms) except TimedOut(): -1
                 return (got else -2) * 10 + (again else -2)
 
         def rounds() -> list[int] fails Closed:
@@ -5175,7 +5323,7 @@ const WAITS_OF_NO_TIME_ON_A_ROUND_S_OWN_CHANNEL: &str = "
         ";
 
 const BEHIND: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def took(hits: Inbox[int], count: int, stdout: Stdout):
             mut got: list[int] = []
@@ -5203,10 +5351,10 @@ const BEHIND: &str = "
             stdout.print('skipped to', got)
             replies.send(0)?
 
-        def until_heard(hits: Channel[int], replies: Channel[int]) fails Closed | Timeout:
+        def until_heard(hits: Channel[int], replies: Channel[int]) fails Closed | TimedOut:
             while True:
                 hits.send(-1)?
-                heard = replies.receive_within(2ms) except Timeout(): continue
+                heard = replies.receive_within(2ms) except TimedOut(): continue
                 if heard is not None:
                     return
 
@@ -5223,18 +5371,18 @@ const BEHIND: &str = "
                 reading(late, count=2, stdout=stdout) except Crashed():
                     stdout.print('late fell behind')
 
-        def dropping(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def dropping(stdout: Stdout) fails Closed | Crashed | TimedOut:
             with channel[int](size=2, to=.Every) as hits:
                 with channel[int](size=4) as replies:
                     with channel[int](size=1) as gate:
-                        with launch(() => skipping(hits, replies=replies.sender(), gate=gate, stdout=stdout)?)?:
+                        with launch(() => skipping(hits, replies=replies.sender(), gate=gate, stdout=stdout))?:
                             until_heard(hits, replies=replies)?
                             for hit in range(1, 6):
                                 hits.send(hit)?
                             gate.send(1)?
                             _ = replies.receive() else fail Closed()
 
-        def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
             inboxes(stdout)?
             dropping(stdout)?
         ";
@@ -5382,7 +5530,7 @@ fn a_task_ending_with_messages_left_runs_where_every_order_ends_the_same() {
                     fail Refused(code=number)
 
         def guard_all(items: list[int], stdout: Stdout) fails Closed | Crashed | Refused:
-            with launch((inbox) => guarding(inbox)?)? as sends:
+            with launch((inbox) => guarding(inbox))? as sends:
                 for item in items:
                     sends.send(item)?
                     stdout.print('sent', item)
@@ -5407,8 +5555,8 @@ fn messages_whose_order_changes_what_prints_are_refused() {
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4) as answers:
-                with launch(() => told(answers.sender(), what=1)?)?:
-                    with launch(() => told(answers.sender(), what=2)?)?:
+                with launch(() => told(answers.sender(), what=1))?:
+                    with launch(() => told(answers.sender(), what=2))?:
                         stdout.print(answers.receive() else -1)
                         stdout.print(answers.receive() else -1)
             return
@@ -5837,14 +5985,14 @@ fn a_deadlock_the_runtime_finds_stops_the_program_after_what_it_printed() {
     let stuck = |body: &str| {
         let text = format!(
             "
-        from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
         def drained(jobs: Channel[int], stdout: Stdout):
             stdout.print('task waits')
             number = jobs.receive() else return
             stdout.print('never', number)
 
-        def stuck(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def stuck(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with channel[int](size=1) as jobs:
 {body}
 
@@ -5893,11 +6041,11 @@ fn a_deadlock_the_runtime_finds_stops_the_program_after_what_it_printed() {
 fn a_wait_times_out_when_nothing_can_answer_it() {
     prints(
         "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def main(stdout: Stdout) fails Closed:
             with channel[int](size=1) as quiet:
-                got = quiet.receive_within(10ms) except Timeout():
+                got = quiet.receive_within(10ms) except TimedOut():
                     stdout.print('timed out')
                     return
                 stdout.print(got)
@@ -5932,6 +6080,49 @@ fn main_takes_env_stderr_signals_and_a_clock() {
             return
         ",
         "True False ORACLE_TEST_VARIABLE_NEVER_SET is not set\nTrue 1min30s 16ms True\n",
+    );
+}
+
+/// What runs side by side sleeps at once, so a `Clock` moves on by the longest of them: a
+/// `parallel` call's four rounds of 200ms each take 200ms, where one after another they take
+/// 800ms, and a task and its block by the longer of their naps. A message brings the time its
+/// sender slept with it. It once moved on by every sleep added up, so the rounds took 800ms. What
+/// it prints is what the compiled program printed.
+#[test]
+fn what_runs_side_by_side_sleeps_at_once() {
+    prints(
+        "
+        from std.concurrent import Closed, Crashed, Sender, channel
+        from std.time import Clock
+
+        def napped(clock: Clock, worker: int) -> int:
+            clock.sleep(200ms)
+            return worker
+
+        def late(clock: Clock, done: Sender[int]) fails Closed:
+            clock.sleep(300ms)
+            done.send(1)?
+
+        def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
+            started = clock.now()
+            workers = [napped(clock, worker) for worker in parallel(range(4))]
+            at_once = clock.now() - started
+            stdout.print(workers, not at_once < 200ms, at_once < 400ms)
+            second = clock.now()
+            for worker in range(4):
+                _ = napped(clock, worker)
+            stdout.print(not clock.now() - second < 800ms)
+            third = clock.now()
+            with launch(() => clock.sleep(300ms))?:
+                clock.sleep(200ms)
+            both = clock.now() - third
+            stdout.print(not both < 300ms, both < 500ms)
+            with channel[int](size=1) as done:
+                fourth = clock.now()
+                with launch(() => late(clock, done.sender()))?:
+                    stdout.print(done.receive() else -1, not clock.now() - fourth < 300ms)
+        ",
+        "[0, 1, 2, 3] True True\nTrue\nTrue True\n1 True\n",
     );
 }
 
@@ -5971,7 +6162,7 @@ fn a_json_load_that_fails_says_what_and_where_as_std_json_does() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return f'{problem.message} ({problem.line}:{problem.column})'
+                return f'{problem.message()} ({problem.line}:{problem.column})'
             return 'read'
 
         def main(stdout: Stdout):
@@ -6007,7 +6198,7 @@ fn json_holds_a_dict_with_text_keys_to_an_object_and_bytes_to_base64() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return problem.message
+                return problem.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -6045,7 +6236,7 @@ fn a_json_enum_with_a_key_after_its_case_fails_once_its_fields_have_read() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return problem.message
+                return problem.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -6216,13 +6407,13 @@ fn the_file_system_fails_with_the_case_and_the_words_the_runtime_gives() {
         "
         ),
         "IoError.NotFound(path=\"missing.txt\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
          IoError.NotFound(path=\"missing\")\n\
-         IoError.Other(reason=\"the folder isn't empty\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": the folder isn't empty\")\n\
          IoError.AlreadyExists(path=\"note.txt\")\n\
          IoError.Other(reason=\"this file was opened to read, not to write\")\n\
-         IoError.Other(reason=\"`a\\\\0b` can't be a path: it holds a NUL\")\n",
+         IoError.Other(reason=\"\\\"a\\\\0b\\\" can't be a path: it holds a NUL\")\n",
     );
 }
 
@@ -6240,7 +6431,9 @@ fn a_path_through_a_file_fails_as_not_a_folder() {
             stdout.print(why(() => fs.list_dir('note.txt')?))
         "
         ),
-        &"IoError.Other(reason=\"part of the path is a file, not a folder\")\n".repeat(3),
+        "IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt\\\": part of the path is a file, not a folder\")\n",
     );
 }
 
@@ -6272,12 +6465,12 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
             stdout.print(why(() => saves.read_text('saves/a\\x00b')?))
         ",
         "{} True\n\
-         `secret.txt`: it's outside what this Fs can reach\n\
-         `saves/../secret.txt`: it's outside what this Fs can reach\n\
-         `other`: it's outside what this Fs can reach\n\
-         nothing is at `missing/x`\n\
-         {} `saves/new.txt`: this Fs only reads, so it can't change it\n\
-         `saves/a\\0b` can't be a path: it holds a NUL\n",
+         \"secret.txt\": it's outside what this Fs can reach\n\
+         \"saves/../secret.txt\": it's outside what this Fs can reach\n\
+         \"other\": it's outside what this Fs can reach\n\
+         nothing is at \"missing/x\"\n\
+         {} \"saves/new.txt\": this Fs only reads, so it can't change it\n\
+         \"saves/a\\0b\" can't be a path: it holds a NUL\n",
     );
 }
 
@@ -6480,9 +6673,9 @@ fn a_path_is_its_text_and_its_methods_only_look_at_it() {
             stdout.print(slot, slot.name(), slot.stem(), slot.extension(), slot.parent().text, slot.is_absolute())
             stdout.print(Path('a/./b/../c').normalize().text, Path('/a/../../b').normalize().text, Path('x').join('/etc').text)
             inside = Path('www').inside('/css/site.css') except why:
-                Path(why.message)
+                Path(why.message())
             outside = Path('www').inside('../secret') except why:
-                Path(why.message)
+                Path(why.message())
             stdout.print(inside.text, outside.text)
             fs.write_text(slot.name(), 'kept')?
             stdout.print(fs.read_text(Path('slot1.json'))?)
@@ -6511,7 +6704,7 @@ fn a_program_makes_an_io_error_of_its_own() {
                 stdout.print(repr(why), why.message())
                 ''
         ",
-        "IoError.Other(reason=\"missing.txt is missing: nothing is at `missing.txt`\") missing.txt is missing: nothing is at `missing.txt`\n",
+        "IoError.Other(reason=\"missing.txt is missing: nothing is at \\\"missing.txt\\\"\") missing.txt is missing: nothing is at \"missing.txt\"\n",
     );
 }
 
@@ -6713,32 +6906,9 @@ fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
     );
 }
 
-/// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
-/// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
-/// of itself, and a change through one cell is seen by the next comparison.
-#[test]
-fn two_shared_values_are_equal_when_they_hold_equal_values() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def main(stdout: Stdout):
-            shared first = Account(total=1)
-            shared second = Account(total=1)
-            copy = first
-            stdout.print(first == second, first == copy, first == first)
-            lock second as ref held:
-                held.total += 1
-            stdout.print(first == second, first != second)
-        ",
-        "True True True\nFalse True\n",
-    );
-}
-
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
-/// `T?` or an `int??` returned that holds an `int?` that's `None`. `else` takes off one level, as
+/// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
 /// narrowing with `is not None` does, and it prints as what it holds. Held to native code, debug
 /// and release.
 #[test]
@@ -6752,10 +6922,13 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                 return None
             return items[0]
 
-        def held_as_found(given: int?) -> int??:
+        def held_as_found[T](given: T) -> T?:
             return given
 
-        def described(found: int??) -> str:
+        def blank() -> int?:
+            return None
+
+        def described[T](found: T?) -> str:
             match found:
                 case None:
                     return "nothing"
@@ -6763,7 +6936,7 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                     return f"found {inner}"
 
         def main(stdout: Stdout):
-            none_int: int? = None
+            none_int = blank()
             mut numbers: list[int?] = [none_int, 5]
             stdout.print(numbers.get(0) is None, numbers.get(9) is None, numbers.get(0) else 8, numbers.get(9) else 8)
             stdout.print(numbers.remove(none_int) is None, numbers.remove(none_int) is None, len(numbers))
@@ -6785,29 +6958,27 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
     );
 }
 
-/// A `T?` that's `None`, passed to a `T??` parameter or put in a `T??` field, is held there
-/// apart from nothing, as native code holds it and as a `return` does: a `T??` never collapses
-/// into a `T?` (#2465). A `None` written out is nothing at every level, and a `T??` given to a
-/// `T??` is kept as it is. A `T??` local the checker narrows to the `T?` it was given is read as
-/// that `T?`, natively too, until the checker keeps its levels.
+/// A `T?` that's `None`, put in a generic's `T?` field with `T` an optional, is held there apart
+/// from nothing, as native code holds it and as a `return` does: an optional of an optional never
+/// collapses into a `T?` (#2465). A `None` written out is nothing at every level.
 #[test]
 fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     prints(
         r"
-        struct Holder:
-            value: int??
+        struct Holder[T]:
+            value: T?
 
-        def shown(value: int??) -> bool:
-            return value is None
+        def shown(held: Holder[int?]) -> bool:
+            return held.value is None
 
-        def given_back(inner: int?) -> int??:
-            return inner
+        def given_back(inner: int?) -> Holder[int?]:
+            return Holder[int?](value=inner)
 
         def probe(inner: int?, stdout: Stdout):
-            stdout.print(shown(inner), shown(None), shown(given_back(inner)))
-            held = Holder(value=inner)
+            stdout.print(shown(Holder[int?](value=inner)), shown(Holder[int?](value=None)), shown(given_back(inner)))
+            held = Holder[int?](value=inner)
             stdout.print(held.value is None, (held.value else 1) is None)
-            mut box = Holder(value=None)
+            mut box = Holder[int?](value=None)
             stdout.print(box.value is None)
             box.value = inner
             stdout.print(box.value is None)
@@ -6817,6 +6988,48 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             probe(3, stdout)
         ",
         "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+    );
+}
+
+/// A `T?` a check has shown holds `None` is still the `T?` it was declared: put in a generic's
+/// `T?` with `T` an optional, or given to a type parameter, it's held apart from nothing, as one
+/// the check can't see is, and as native code holds it (#2830).
+#[test]
+fn a_none_the_check_can_see_is_held_apart_as_one_it_cant_see_is() {
+    prints(
+        r"
+        struct Kept[T]:
+            item: T?
+
+        struct Shelf:
+            item: int?
+
+        def wrap[T](value: T) -> T?:
+            return value
+
+        def narrowed(inner: int?) -> str:
+            if inner is None:
+                return f'{Kept[int?](item=inner).item is None} {wrap(inner) is None}'
+            return 'held'
+
+        def main(stdout: Stdout):
+            known: int? = None
+            ages = {'a': 1}
+            unknown = ages.get('zz')
+            stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+            stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+            stdout.print(narrowed(None), narrowed(4))
+            shelf = Shelf(item=None)
+            if shelf.item is None:
+                stdout.print(Kept[int?](item=shelf.item).item is None)
+            mut item = Kept[int?](item=5).item
+            item = known
+            stdout.print(item is None, (item else 7) is None)
+            item = None
+            stdout.print(item is None)
+            stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+        ",
+        "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n",
     );
 }
 
@@ -6847,49 +7060,38 @@ fn a_generic_given_only_none_for_its_type_runs() {
     );
 }
 
-/// An optional `shared` value that's there is equal to the cell it holds and never to one that's
-/// missing, either way round.
+/// `==` on a `shared` value is a compile error since 2026-11-29, so the oracle never compares
+/// one: what it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Until then two were equal when what they held was (2026-11-14), an optional one was never
+/// equal to a missing one, and a type's own `def ==` decided even for a cell with itself (#597).
 #[test]
-fn an_optional_shared_value_is_never_equal_to_a_missing_one() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def picked(account: shared Account, there: bool) -> (shared Account)?:
-            if there:
-                return account
-            return None
-
-        def main(stdout: Stdout):
-            shared account = Account(total=1)
-            held = picked(account, there=True)
-            missing = picked(account, there=False)
-            stdout.print(held == missing, missing == held, held == account, missing == None)
-        ",
-        "False False True True\n",
-    );
+fn a_shared_value_is_never_compared() {
+    let source = "struct Account:\n    total = 0\n\n\
+                  def main(stdout: Stdout):\n    shared first = Account(total=1)\n    \
+                  shared second = Account(total=1)\n    stdout.print(first == second)\n";
+    let outcome = run_source_in(source, "test.fen", Workdir::current());
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
-/// A type's own `def ==` decides `==` on `shared` values even for a cell compared with itself:
-/// there's no shortcut for one cell, as native code has none (#597).
+/// `==` on a capability, or on anything holding one, is a compile error (#3103), so the oracle
+/// never meets one compared: a struct or tuple holding one, compared or made a set's item, is
+/// refused before it runs, as `stdout == stdout` is, the way a `shared` value is.
 #[test]
-fn a_shared_value_is_unequal_to_itself_when_its_def_eq_says_so() {
-    prints(
-        "
-        struct Never:
-            n = 0
-
-            def ==(self, other: Never) -> bool:
-                return False
-
-        def main(stdout: Stdout):
-            shared never = Never(n=1)
-            copy = never
-            stdout.print(never == never, never == copy, never != never)
-        ",
-        "False False True\n",
-    );
+fn a_capability_is_never_compared_even_inside_what_holds_it() {
+    for compared in [
+        "stdout == stdout",
+        "App(out=stdout, name=\"a\") == App(out=stdout, name=\"a\")",
+        "(1, stdout) == (1, stdout)",
+        "len({App(out=stdout, name=\"a\")})",
+    ] {
+        let source = format!(
+            "struct App:\n    out: Stdout\n    name: str\n\ndef main(stdout: Stdout):\n    stdout.print({compared})\n"
+        );
+        let outcome = run_source_in(&source, "test.fen", Workdir::current());
+        let Ended::Invalid(why) = &outcome.ended else { panic!("{compared} ran: {:?}", outcome.ended) };
+        assert!(why.contains("capability"), "{compared}: {why}");
+    }
 }
 
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`
@@ -6941,153 +7143,6 @@ fn parallel_rounds_give_what_every_order_gives() {
         ",
         "[0, 1, 9, 16, 25]\n33\n[Spot(x=1), Spot(x=11), Spot(x=21), Spot(x=31)]\n3\nodd 7\n[]\n\
          streamed -20\nstreamed -25\nstreamed -34\n",
-    );
-}
-
-/// A `for` over `parallel` whose body has a `return` in it runs one round after another, as a
-/// plain loop over the list: it prints in order, and the `return`, written as a statement or in an
-/// `except` block, leaves the function at the round it's in, with no round after it run. What's
-/// printed is what the compiled program printed.
-#[test]
-fn a_parallel_loop_with_a_return_runs_as_a_plain_loop() {
-    prints(
-        "
-        error Odd:
-            number: int
-
-        def halved(number: int) -> int fails Odd:
-            if number % 2 == 1:
-                fail Odd(number)
-            return number // 2
-
-        def first_big(items: list[int], stdout: Stdout) -> int:
-            for item in parallel(items):
-                stdout.print('looking', item)
-                if item > 10:
-                    return item
-            return -1
-
-        def first_odd(items: list[int], stdout: Stdout) -> int:
-            for item in parallel(items):
-                half = halved(item) except why:
-                    stdout.print('odd', why.number)
-                    return item
-                stdout.print('half', half)
-            return 0
-
-        def main(stdout: Stdout):
-            stdout.print(first_big([1, 5, 20, 3, 40], stdout))
-            stdout.print(first_big([1, 2], stdout))
-            stdout.print(first_odd([4, 8, 3, 6], stdout))
-        ",
-        "looking 1\nlooking 5\nlooking 20\n20\nlooking 1\nlooking 2\n-1\nhalf 2\nhalf 4\nodd 3\n3\n",
-    );
-}
-
-/// A `for ref` over `parallel` whose round reads the list it goes over runs as a plain loop, as
-/// the checker writes it in to go by position (#2356): each round sees the items as they are now,
-/// its own change included, prints in order, and a `return`, written as a statement, in an
-/// `except` block or in a loop inside the round, keeps the change the round made. A loop that
-/// reads another field of what holds its list still runs as rounds, so printing in it is
-/// refused. What's printed is what the compiled program printed.
-#[test]
-fn a_parallel_for_ref_that_reads_its_list_runs_as_a_plain_loop() {
-    prints(
-        "
-        error Odd:
-            number: int
-
-        struct Spot:
-            x: int
-
-        def halved(number: int) -> int fails Odd:
-            if number % 2 == 1:
-                fail Odd(number)
-            return number // 2
-
-        def returned(spots: list[Spot]) -> list[Spot]:
-            mut kept = spots
-            for ref spot in parallel(kept):
-                spot.x += 1
-                if spot.x > 2:
-                    return kept
-            return kept
-
-        def returned_from_except(spots: list[Spot]) -> list[Spot]:
-            mut kept = spots
-            for ref spot in parallel(kept):
-                spot.x += 1
-                _ = halved(spot.x) except why:
-                    spot.x += why.number * 100
-                    return kept
-            return kept
-
-        def returned_from_inner_loop(spots: list[Spot]) -> list[Spot]:
-            mut kept = spots
-            for ref spot in parallel(kept):
-                spot.x += 1
-                for step in range(2):
-                    if spot.x + step > 3:
-                        return kept
-            return kept
-
-        def read_in_round(spots: list[Spot], stdout: Stdout) -> list[Spot]:
-            mut kept = spots
-            for ref spot in parallel(kept):
-                spot.x = spot.x * 10 + 1
-                stdout.print('first is', kept[0].x, 'last is', kept[len(kept) - 1].x)
-            return kept
-
-        def main(stdout: Stdout):
-            stdout.print(returned([Spot(x=0), Spot(x=2), Spot(x=5)]))
-            stdout.print(returned_from_except([Spot(x=1), Spot(x=4), Spot(x=6)]))
-            stdout.print(returned_from_inner_loop([Spot(x=0), Spot(x=1), Spot(x=7)]))
-            stdout.print(read_in_round([Spot(x=1), Spot(x=2), Spot(x=3)], stdout))
-        ",
-        "[Spot(x=1), Spot(x=3), Spot(x=5)]\n[Spot(x=2), Spot(x=505), Spot(x=6)]\n[Spot(x=1), Spot(x=2), Spot(x=8)]\n\
-         first is 11 last is 3\nfirst is 11 last is 3\nfirst is 11 last is 31\n[Spot(x=11), Spot(x=21), Spot(x=31)]\n",
-    );
-    let (_, ended) = ran("
-        struct Spot:
-            x: int
-
-        struct World:
-            spots: list[Spot]
-            score: int
-
-        def main(stdout: Stdout):
-            mut world = World(spots=[Spot(x=1), Spot(x=2)], score=7)
-            for ref spot in parallel(world.spots):
-                spot.x += world.score
-            stdout.print(world.spots)
-            for ref spot in parallel(world.spots):
-                stdout.print(spot.x)
-        ");
-    assert_eq!(
-        ended,
-        Ended::Unsupported("printing inside a `parallel` round, whose order isn't promised".to_owned())
-    );
-}
-
-/// A set or dict comprehension over `parallel` takes its rounds' items in the list's order, as a
-/// plain one does: the first of equal items is kept where it came, and a key keeps its first place
-/// and its last value. What's printed is what the compiled program printed.
-#[test]
-fn a_set_or_dict_made_over_parallel_holds_its_items_in_the_lists_order() {
-    prints(
-        "
-        def main(stdout: Stdout):
-            stdout.print({item % 5 for item in parallel([7, 3, 12, 8, 2, 7])})
-            stdout.print({item for item in parallel(list(range(3000))) if item % 1000 == 7})
-            stdout.print({(left, right % 2) for left, right in parallel([(1, 4), (2, 5), (1, 6)])})
-            stdout.print(len({item // 3 for item in parallel(list(range(5000)))}))
-            stdout.print({item % 5: item for item in parallel([7, 3, 12, 8, 2, 7])})
-            stdout.print({item: item * 2 for item in parallel(list(range(3000))) if item % 1000 == 7})
-            stdout.print({left: right for left, right in parallel([(1, 4), (2, 5), (1, 6)])})
-            stdout.print(len({item // 3: item for item in parallel(list(range(5000)))}))
-        ",
-        "{2, 3}\n{7, 1007, 2007}\n{(1, 0), (2, 1)}\n1667\n{2: 7, 3: 8}\n{7: 14, 1007: 2014, 2007: 4014}\n\
-         {1: 6, 2: 5}\n1667\n",
     );
 }
 
@@ -7178,7 +7233,7 @@ fn a_sum_over_parallel_adds_in_the_runtimes_tree_where_its_lifted_and_in_order_w
 fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     prints(
         "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         error Refused:
             code: int
@@ -7193,7 +7248,7 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
                     held.y += 1
                     held.x += 100 // number
 
-        def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | Timeout:
+        def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | TimedOut:
             with launch((inbox) => tallying(inbox, totals))? as sends:
                 for item in items:
                     sends.send(item)?
@@ -7204,29 +7259,29 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
                 if number == 7:
                     fail Refused(code=number)
 
-        def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | Timeout | Refused:
-            with launch((inbox) => guarding(inbox, stdout)?)? as sends:
+        def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
+            with launch((inbox) => guarding(inbox, stdout))? as sends:
                 for item in items:
                     sends.send(item)?
 
         def main(stdout: Stdout):
             shared totals = Point(x=0, y=0)
             tally(totals, [1, 2, 5]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
-                case Closed() | Timeout():
+                case Closed() | TimedOut():
                     stdout.print('other')
             tally(totals, [4, 2, 0]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
-                case Closed() | Timeout():
+                case Closed() | TimedOut():
                     stdout.print('other')
             lock totals as held:
                 stdout.print(held)
             guard_all([1, 3, 7], stdout) except why:
                 case Refused(code):
                     stdout.print('refused', code)
-                case Crashed() | Closed() | Timeout():
+                case Crashed() | Closed() | TimedOut():
                     stdout.print('other')
         ",
         "crashed the task crashed\nPoint(x=245, y=5)\ntask 1\ntask 3\ntask 7\nrefused 7\n",
@@ -7235,13 +7290,13 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     // promised.
     prints(
         "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         def echoing(inbox: Inbox[int], stdout: Stdout):
             for number in inbox:
                 stdout.print('task', number)
 
-        def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def main(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with launch((inbox) => echoing(inbox, stdout))? as sends:
                 stdout.print('block')
                 sends.send(1)?
@@ -7250,14 +7305,14 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     );
     // Here nothing orders the task's first print and the block's.
     let (_, ended) = ran("
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         def echoing(inbox: Inbox[int], stdout: Stdout):
             stdout.print('task')
             for number in inbox:
                 stdout.print('task', number)
 
-        def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def main(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with launch((inbox) => echoing(inbox, stdout))? as sends:
                 stdout.print('block')
                 sends.send(1)?

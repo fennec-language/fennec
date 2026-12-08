@@ -110,11 +110,9 @@ fn checked(path: &str, json: bool) -> ExitCode {
 fn refused_as_checked(path: &str, program: &fennec_kit::Program, json: bool) -> Option<ExitCode> {
     // As a run checks it: all of the program, and of the standard library just what it reaches,
     // since the library's own tests check the rest.
-    let mut diagnostics = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources)
+    let diagnostics = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources)
         .err()
         .unwrap_or_default();
-    fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
-    fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
     if !diagnostics.is_empty() {
         return Some(rejected(program, &diagnostics, json));
     }
@@ -295,7 +293,7 @@ fn errors_remembered_with(
     lent: &std::sync::mpsc::Receiver<std::sync::Arc<fennec_kit::Program>>,
 ) -> String {
     let Some(cache) = crate::run::cache() else { return errors_shown(path) };
-    let files = crate::image::files_now(path, &cache);
+    let files = crate::image::kit_files_now(path, &cache);
     // A single file's lint goes by its text, read once here.
     let single = match &files {
         Some(_) => None,

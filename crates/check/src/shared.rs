@@ -11,18 +11,17 @@ use crate::function::{FnCx, Origin};
 use crate::program::Program;
 use crate::stmt::Flow;
 use crate::types::{Type, a};
+use crate::values::Handle;
 
-/// Whether a type is a capability, through which all I/O goes.
+/// Whether a type is a capability, through which all I/O goes: one of the eleven in
+/// `values::HANDLE_TYPES`.
 pub(crate) fn is_capability(name: &str) -> bool {
-    matches!(
-        name,
-        "Stdout" | "Stderr" | "Fs" | "Clock" | "Args" | "Stdin" | "Process" | "Entropy" | "Env" | "Signals"
-    )
+    crate::values::is_capability(name)
 }
 
 /// Whether a type is a capability, by itself.
 pub(crate) fn is_capability_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if is_capability(name) || name == "Net")
+    matches!(ty, Type::Named(name) if is_capability(name))
 }
 
 impl Program {
@@ -71,38 +70,6 @@ impl Checker {
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
             if self.holds_function_value(&held, open) {
-                found = true;
-                break;
-            }
-        }
-        open.pop();
-        found
-    }
-
-    /// Whether a value of this type holds a capability, in it or anything inside it.
-    pub(crate) fn holds_capability(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        if is_capability_type(ty) {
-            return true;
-        }
-        if ty.children().iter().any(|child| self.holds_capability(&(*child).clone(), open)) {
-            return true;
-        }
-        let (Type::Named(name) | Type::Generic(name, _)) = ty else { return false };
-        if open.contains(name) {
-            return false;
-        }
-        let Some(info) = self.program.type_info(name) else { return false };
-        let def = info.def.clone();
-        open.push(name.clone());
-        let fields = def.fields.iter().map(|field| (None, field));
-        let in_cases = def
-            .cases
-            .iter()
-            .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
-        let mut found = false;
-        for (case, field) in fields.chain(in_cases) {
-            let held = self.field_type(name, case, &field.name);
-            if self.holds_capability(&held, open) {
                 found = true;
                 break;
             }
@@ -470,6 +437,9 @@ impl FnCx<'_> {
             (_, ty) => (vec![value], vec![ty]),
         };
         self.several_held(value, &items, &types);
+        for item in &items {
+            self.launch_takes_a_try(item);
+        }
         for (item, ty) in items.iter().zip(&types) {
             let shared = self.checker.program.takes_lock(ty);
             if shared && names.is_empty() {
@@ -532,20 +502,68 @@ impl FnCx<'_> {
         }
         for ((held, ty), item) in names.iter().zip(types).zip(&items) {
             let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
-            self.declare_with_name(held, ty, origin, body);
+            self.declare_with_name((held, item), ty, origin, body);
             self.note_to_every(&held.name, item);
         }
-        let flow = self.stmts(body, used);
+        let flow = self.with_body((value, names), body, used);
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;
         flow
     }
 
+    /// `with launch(...)` with no `?` in a function whose failure has nowhere to go: one that says
+    /// no `fails`, and isn't `main`, a test or what the compiler writes in, which may leave theirs
+    /// unwritten. The task's crash passed up there anyway, and stopped the compiler, saying its
+    /// own signature was wrong. Elsewhere it still passes up unmarked, for now (#3118's sweep).
+    fn launch_takes_a_try(&mut self, item: &Expr) {
+        let ExprKind::Call { callee, .. } = &item.kind else { return };
+        if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") {
+            return;
+        }
+        let Some(entry) = self.checker.program.functions.get(&self.key) else { return };
+        let test = self.key.starts_with("test \"") || self.key.starts_with("test:");
+        let def = &entry.def;
+        if def.fails.is_some()
+            || def.name == "main"
+            || test
+            || crate::lend_lowering::not_written_by_hand(def.span)
+        {
+            return;
+        }
+        let name = def.name.clone();
+        self.error(
+            Diagnostic::new("a task can crash, and its failure passes up only with `?`", item.span)
+                .with_help(format!("add `?`, as `with launch(...)?:`, and say `fails Crashed` on `{name}`")),
+        );
+    }
+
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's
     /// to use, `ref self` methods included: it only can't leave the block (see `lent.rs`).
-    fn declare_with_name(&mut self, held: &WithName, ty: Type, origin: Origin, body: &[Stmt]) {
+    fn declare_with_name(
+        &mut self,
+        (held, value): (&WithName, &Expr),
+        ty: Type,
+        origin: Origin,
+        body: &[Stmt],
+    ) {
         let lends = crate::lend::lent(&ty).is_some();
+        // A source that can fail, as `launch(...)` with no `?`, lends through its result.
+        let lends_through = match self.checker.settled(&ty) {
+            Type::Result(value, _) => crate::lend::lent(&value).is_some(),
+            _ => false,
+        };
+        // A `shared` value given to a `with` is refused as one already: it's reached with `lock`.
+        let shared = self.checker.program.is_shared(&self.checker.settled(&ty));
+        if !lends
+            && !lends_through
+            && !shared
+            && origin != Origin::Locked
+            && self.checker.settled(&ty).is_known()
+        {
+            let settled = self.checker.settled(&ty);
+            self.error(crate::messages::with_takes_a_source((&held.name, value), &settled));
+        }
         let ty = self.lent_to(ty, body);
         self.declare_as(&held.name, ty.clone(), held.is_mut || lends, origin, held.span);
         if lends {
@@ -644,16 +662,34 @@ impl FnCx<'_> {
         true
     }
 
-    /// `==` on a `shared` value compares what it holds, under its lock, which a lock body can't
-    /// take: said once for the comparison.
-    pub(crate) fn compared_in_lock(&mut self, (left, right): (&Type, &Type), spans: (Span, Span)) {
-        if !self.shown_in_lock(left, "comparing this", spans.0) {
-            let _ = self.shown_in_lock(right, "comparing this", spans.1);
+    /// `==`, `!=` and `in` compare plain values: not a handle, or what holds one
+    /// (`values.rs`). Asking whether one that might be None is, `out == None`, compares no
+    /// handle, and a type with its own `def ==` decides with its own code, but for a `shared`
+    /// value: what it holds is read under its lock, and the answer would be old by the time it's
+    /// used. Said once, on the first side that's or holds one; whether it was said.
+    pub(crate) fn compares_handle(
+        &mut self,
+        what: &str,
+        (left, right): (&Type, &Type),
+        spans: (Span, Span),
+    ) -> bool {
+        let (left, right) = (self.checker.settled(left), self.checker.settled(right));
+        if left == Type::None || right == Type::None {
+            return false;
         }
+        let own = left.method_owner().is_some_and(|name| self.checker.program.method(name, "==").is_some());
+        for (ty, at) in [(&left, spans.0), (&right, spans.1)] {
+            let wanted = |kind: Handle| !own || kind == Handle::Shared;
+            let Some(kind) = self.checker.handle_where(ty, &wanted) else { continue };
+            let bare = self.checker.handle_of(&ty.without_none()).is_some();
+            self.error(crate::messages::handle_compared(what, kind, bare, at));
+            return true;
+        }
+        false
     }
 
     /// A failed `assert` that compares shows each side, which inside a lock body can't hold a
-    /// `shared` value. `==` and `!=` are refused there already, as they compare what one holds.
+    /// `shared` value. `==` and `!=` are refused everywhere on one.
     pub(crate) fn assert_shown_in_lock(&mut self, cond: &Expr) {
         if self.lock.is_none() {
             return;

@@ -1,0 +1,9 @@
+error: the dict has no key "nine"
+  --> <dir>/fails_only_in_max.fen:14:9
+   |
+14 |     _ = ages["nine"]
+   |         ^^^^^^^^^^^^
+   |
+   = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`
+   = in `gone`
+   = called from `main` at <dir>/fails_only_in_max.fen:24:5

@@ -14,12 +14,7 @@ const MISSING: i64 = i64::MIN;
 
 fn begin() {
     let text = Rc::new(Element::Text);
-    let tables = Tables {
-        shapes: vec![Rc::new(Element::Str)],
-        elements: vec![text],
-        text_headers: true,
-        ..Tables::default()
-    };
+    let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![text], ..Tables::default() };
     start(tables, crate::Inputs::default());
 }
 

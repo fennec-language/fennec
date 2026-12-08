@@ -16,7 +16,7 @@ def main(stdout: Stdout):
     stdout.print(header + bytes([13, 10]), header == bytes([137, 80, 78, 71]), bytes() < header)
 
     text = data.decode() except why:
-        why.message
+        why.message()
     stdout.print("decoded", text)
     _ = header.decode() except InvalidValue():
         stdout.print("the header isn't text")
@@ -34,4 +34,4 @@ test "fromhex fails on text that isn't pairs of hex digits":
     for text in ["8", "zz", "8 9"]:
         error = failure_of(() => bytes.fromhex(text)?)
         assert error is not None
-        assert error.message.startswith("`fromhex` needs two hex digits for each byte")
+        assert error.message().startswith("`fromhex` needs two hex digits for each byte")

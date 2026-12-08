@@ -264,6 +264,9 @@ impl Finder<'_> {
             Item::Interface(interface) => {
                 self.names(interface.span, &interface.name, || Target::Global(interface.name.clone()));
                 for method in &interface.methods {
+                    let member =
+                        || Target::TypeMember { owner: interface.name.clone(), name: method.name.clone() };
+                    self.names(method.span, &method.name, member);
                     self.function(method, format!("{}.{}", interface.name, method.name));
                 }
             }

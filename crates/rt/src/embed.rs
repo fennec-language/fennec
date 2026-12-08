@@ -32,20 +32,6 @@ pub mod lists;
 #[cfg(any(test, feature = "threads"))]
 pub(crate) mod live;
 
-/// Without threads, a runtime counts nothing for `FENNEC_LIVE_REPORT`: its one line is whether a
-/// server has taken a stop the program was asked for (see `live` in the threads build).
-#[cfg(not(any(test, feature = "threads")))]
-pub(crate) mod live {
-    /// A server has taken a stop the program was asked for, and is draining: written to the report,
-    /// if it's asked for, as `stopping 1`, once.
-    pub(crate) fn stop_taken() {
-        let Some(path) = std::env::var_os("FENNEC_LIVE_REPORT").map(std::path::PathBuf::from) else { return };
-        let writing = path.with_extension("writing");
-        if std::fs::write(&writing, "stopping 1\n").is_ok() {
-            let _ = std::fs::rename(&writing, &path);
-        }
-    }
-}
 pub mod conn_calls;
 pub mod notes;
 pub mod numbers;
@@ -58,8 +44,7 @@ pub mod report;
 #[cfg(any(test, feature = "threads"))]
 pub mod serve;
 
-/// Without the `threads` feature, a program has no tasks, so a server takes its connections one
-/// at a time, as looping over it does.
+/// Without the `threads` feature, a program has no tasks, so it can neither launch one nor serve.
 #[cfg(not(any(test, feature = "threads")))]
 pub mod serve {
     use std::time::Duration;
@@ -85,41 +70,12 @@ pub mod serve {
         static FAILED_WITH: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     }
 
-    /// Each round in turn: 1 is a crash, ending only itself; 2 a failure, passing up out of the
-    /// loop; 3 a `break`.
-    /// A server told to `stop_on` signals takes no more once one comes: the connection being
-    /// served finishes, and the loop ends.
-    pub extern "C" fn net_serve(server: i64, body: ConnBody, env: i64) -> i64 {
-        super::write_kept_output();
-        let draining = crate::stdlib::net::drain_on_stop(server);
-        let stopped = || draining.is_some() && crate::signals::stopping();
-        let mut how = 0;
-        while !stopped() {
-            let Ok(conn) = crate::stdlib::net::accepted(server) else { break };
-            // What woke the `accept` may be the stop's own connection.
-            if stopped() {
-                crate::stdlib::net::closed(conn);
-                break;
-            }
-            crate::stdlib::net::serving(Some(conn));
-            let round = body(env, conn, 0);
-            crate::stdlib::net::serving(None);
-            super::write_kept_output();
-            crate::stdlib::net::closed(conn);
-            match round {
-                0 => {}
-                2 => {
-                    how = 2;
-                    break;
-                }
-                3 => break,
-                _ => super::report_failure(),
-            }
-        }
-        if let Some(listening) = draining {
-            crate::signals::forget(listening);
-        }
-        how
+    /// A server needs a program built with threads, which `fennec build` refuses to build it
+    /// without: it has one serving loop, on the runtime with threads. A second one here took the
+    /// connections one at a time, and behaved otherwise, as a crashed round got no 500.
+    pub extern "C" fn net_serve(_server: i64, _body: ConnBody, _env: i64) -> i64 {
+        super::fail_with(Diagnostic::new("a server needs a program built with threads", Span::default()));
+        0
     }
 
     /// Without tasks, nothing makes way.
@@ -135,8 +91,16 @@ pub mod serve {
     pub type TaskBody = extern "C" fn(env: i64, thread: i64) -> i64;
 
     /// `with launch(...)` needs tasks, so threads.
-    pub extern "C" fn launch(_body: TaskBody, _env: i64) -> i64 {
-        super::fail_with(Diagnostic::new("`launch` needs a program built with threads", Span::default()));
+    pub extern "C" fn launch(
+        _body: TaskBody,
+        _env: i64,
+        start: i64,
+        end: i64,
+        _inbox: i64,
+        _stop_after: i64,
+    ) -> i64 {
+        let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
+        super::fail_with(Diagnostic::new("`launch` needs a program built with threads", site));
         0
     }
 
@@ -292,9 +256,6 @@ pub struct Tables {
     pub literals: HashMap<String, i64>,
     /// What closes what's open in a generator that's let go partway, by its block's shape.
     pub abandons: HashMap<u64, extern "C" fn(i64)>,
-    /// Whether native code holds a `str` as its 24-byte header (see `text`), so a list of
-    /// strings the runtime makes holds headers.
-    pub text_headers: bool,
     /// The kinds of item the runtime last asked the number of, with each one's number in
     /// `elements`, which never changes once given: a list of strings `split` makes finds its
     /// number here, however many kinds a program describes before strings.
@@ -354,6 +315,25 @@ thread_local! {
     /// `parallel` range's output is kept to come out whole, but tasks talk to each other, and what
     /// one printed before it told another comes first.
     static TASK_WRITES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Where this thread's stack is now, which every limit on how deep calls go is worked out from and
+/// checked against: its real stack pointer, as compiled code reads its own with
+/// `llvm.frameaddress`. Not a local's address: under `AddressSanitizer` a local whose address is
+/// taken lives on a stack the sanitizer keeps elsewhere, so a limit from it was off the real stack
+/// and a runaway recursion ran past it into the guard page.
+#[cfg(not(miri))]
+pub(crate) fn stack_here() -> usize {
+    psm::stack_pointer().addr()
+}
+
+/// Where this thread's stack is now, under Miri: a local's address. Miri runs no assembly, so psm
+/// leaves out its stack pointer there, and Miri has no sanitizer's stack to put a local on.
+#[cfg(miri)]
+#[inline(never)]
+pub(crate) fn stack_here() -> usize {
+    let marker = 0_u8;
+    std::hint::black_box(&raw const marker).addr()
 }
 
 /// Whether a task launched from here writes as it goes: as what launches it does, whether that's a
@@ -694,10 +674,9 @@ struct State {
     heap: heap::Heap,
     /// The block of each plain capability, by its kind, once it's been asked for.
     capabilities: Vec<i64>,
-    /// A test's fake capabilities, while one that takes them runs. Behind a box whose type is
-    /// known only where one is made, so a program that isn't a test links none of what a test's
-    /// world does, like cleaning up the files its fakes made.
-    world: Option<Box<dyn std::any::Any>>,
+    /// The capture of the test running, while one that takes capabilities runs. It holds the
+    /// test's fakes, for the test and the tasks and ranges it starts.
+    test: Option<std::sync::Arc<crate::fakes::Capture>>,
     /// The program's name, as `args.program`.
     program: String,
     /// What it was given on its command line, as `args`.
@@ -829,7 +808,7 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
         name_ids,
         heap: heap::Heap::new(std::mem::take(&mut tables.statics)).planned(&tables.shapes, &tables.elements),
         capabilities: Vec::new(),
-        world: None,
+        test: None,
         program,
         arguments,
         tables,
@@ -934,6 +913,18 @@ pub fn fail_with(diagnostic: Diagnostic) {
     set_failed(1);
 }
 
+/// Records a failure that happened elsewhere, a range's on another thread, with the call chain
+/// it left there, which the calls it leaves here go on.
+pub(crate) fn fail_with_trace(diagnostic: Diagnostic, trace: Trace) {
+    with(|state| {
+        if state.failure.is_none() {
+            state.failure = Some(diagnostic);
+            state.trace = trace;
+        }
+    });
+    set_failed(1);
+}
+
 /// `fennec_trace_frame(start, end)`: a failure leaves the call at this span on its way out, which
 /// goes in its call chain. Native code only says so on that way out, so it costs nothing else.
 pub extern "C" fn trace_frame(start: i64, end: i64) {
@@ -986,8 +977,6 @@ fn state_is_borrowed() -> bool {
     STATE.with(|state| state.try_borrow_mut().is_err())
 }
 
-/// Says what this thread's runtime holds as a failure and forgets it, as a server does for a
-/// connection's task that failed, which ends only that task.
 /// Forgets this thread's failure, for a task whose failure is no one's to report.
 #[cfg(any(test, feature = "threads"))]
 fn clear_failure() {
@@ -995,16 +984,39 @@ fn clear_failure() {
     set_failed(0);
 }
 
-fn report_failure() {
+/// A task that crashed without ending the program, for its report to say which (#3001).
+#[cfg(any(test, feature = "threads"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::embed) enum Crashed {
+    /// One `launch` started, at this place in the source.
+    Launched(Span),
+    /// One a server started to serve a connection.
+    Serving,
+}
+
+/// Says what this thread's runtime holds as a failure and forgets it, for a task that crashed,
+/// which ends only that task: a server's for a connection, or one `launch` started. Its first line
+/// says a task crashed, and its last which, as a failure that ends the program reads the same
+/// otherwise, and the program goes on.
+#[cfg(any(test, feature = "threads"))]
+fn report_failure(crashed: Crashed) {
     let failure = with(|state| state.failure.take());
     set_failed(0);
     // A replay that couldn't follow its recording says where it first couldn't, once, as it ends:
     // a task's failure after that comes of it, as another task's patience running out with its own.
     let followed = crate::replay::divergence().is_none();
-    if let Some(failure) = failure.filter(|_| followed) {
+    if let Some(mut failure) = failure.filter(|_| followed) {
         write_kept_output();
-        // Where it happened, as `main`'s failure and a range's say it (#2045).
-        let said = aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
+        // A test's task: its test's failure says why, as no one reads where this report goes.
+        if let Some(capture) = capture_given() {
+            let help = failure.help.as_deref().map_or_else(String::new, |help| format!("; {help}"));
+            capture.crashed(&format!("{}{help}", failure.message));
+        }
+        failure.message = format!("a task crashed: {}", failure.message);
+        // Where it happened, as `main`'s failure and a range's say it (#2045), then which task.
+        let mut said =
+            aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
+        said.push_str(&aot::crashed_in(crashed));
         // In the order its recording said it, in a replay, among other tasks' reports (#2706).
         // Through standard error's writer, so a stuck standard output doesn't hold it, and
         // after what the task printed where the two go to the same place.
@@ -1080,14 +1092,18 @@ fn handle(at: usize) -> i64 {
 }
 
 impl State {
-    /// The fakes of the test running, if one is.
-    fn world(&self) -> Option<&crate::fakes::TestWorld> {
-        self.world.as_ref().and_then(|world| world.downcast_ref())
+    /// What `act` gives with the fakes of the test this runs for: the test's own, or those of the
+    /// test that started the task or range running here. `None` outside a test that takes
+    /// capabilities, and for a task that has outlived its test.
+    fn in_world<R>(&self, act: impl FnOnce(&mut crate::fakes::TestWorld) -> R) -> Option<R> {
+        // A task's own test comes first: one that outlived its test, on the thread of a test that
+        // came after, mustn't reach the later test's fakes.
+        capture_given().or_else(|| self.test.clone())?.in_world(act)
     }
 
-    /// `world`, to change.
-    fn world_mut(&mut self) -> Option<&mut crate::fakes::TestWorld> {
-        self.world.as_mut().and_then(|world| world.downcast_mut())
+    /// Whether the test this runs for has fakes, rather than `fennec test --real`'s real ones.
+    fn faked(&self) -> bool {
+        self.in_world(|world| !world.real()).unwrap_or(false)
     }
 
     fn push(&mut self, value: Value) -> i64 {
@@ -1162,16 +1178,6 @@ pub mod temps {
         });
     }
 
-    /// Drops a returning function's temporaries except the value it returns.
-    pub extern "C" fn keep(mark: i64, value: i64) -> i64 {
-        with(|state| {
-            let value = if value >= mark { state.take_raw(value) } else { state.raw(value) };
-            state.temps.truncate(usize::try_from(mark).unwrap_or(0));
-            state.let_go();
-            state.push(value)
-        })
-    }
-
     pub extern "C" fn int(n: i64) -> i64 {
         with(|state| state.push(Value::Int(n)))
     }
@@ -1184,29 +1190,9 @@ pub mod temps {
         with(|state| state.push(Value::Bool(b != 0)))
     }
 
-    /// A capability as a value, for code that passes one on, like `len(args)`: a block or a
-    /// kind, as for `declare_capability`.
-    pub extern "C" fn capability(kind: i64) -> i64 {
-        with(|state| {
-            let capability = super::capabilities::value_of(state, kind);
-            state.push(capability)
-        })
-    }
-
     /// Nothing: what a function without a value gives back.
     pub extern "C" fn unit() -> i64 {
         with(|state| state.push(Value::Unit))
-    }
-
-    pub extern "C" fn none() -> i64 {
-        with(|state| state.push(Value::None))
-    }
-
-    pub extern "C" fn str(index: i64) -> i64 {
-        with(|state| {
-            let text = usize::try_from(index).ok().and_then(|at| state.tables.strings.get(at)).cloned();
-            state.push(Value::str(text.as_deref().unwrap_or_default()))
-        })
     }
 
     fn mismatch(value: &Value, wanted: &str, start: i64, end: i64) -> Diagnostic {
@@ -1303,38 +1289,6 @@ pub mod temps {
         with(|state| i8::from(matches!(state.raw(value), Value::None)))
     }
 
-    /// The value inside a successful result, or the value itself when it isn't a result.
-    /// The `at`th of `count` names a tuple is unpacked into. Fails when the value can't be
-    /// unpacked into that many names.
-    pub extern "C" fn unpack(value: i64, at: i64, count: i64, for_loop: i8, start: i64, end: i64) -> i64 {
-        attempt(|state: &mut State| {
-            let value = state.temp(value);
-            let Value::Tuple(items) = &value else {
-                let into = if for_loop != 0 { format!(" into {count} names") } else { String::new() };
-                return Err(Diagnostic::new(
-                    format!("can't unpack a {}{into}", value.type_name()),
-                    span(start, end),
-                ));
-            };
-            if super::handle(items.len()) != count {
-                return Err(Diagnostic::new(
-                    format!("can't unpack {} values into {count} names", items.len()),
-                    span(start, end),
-                ));
-            }
-            let item = usize::try_from(at).ok().and_then(|at| items.get(at)).cloned().unwrap_or(Value::Unit);
-            Ok(state.push(item))
-        })
-    }
-
-    /// A copy of a temporary. Copies share memory until one changes.
-    pub extern "C" fn copy(value: i64) -> i64 {
-        with(|state| {
-            let value = state.raw(value);
-            state.push(value)
-        })
-    }
-
     pub extern "C" fn unwrap(value: i64) -> i64 {
         with(|state| {
             let inner = match state.raw(value) {
@@ -1354,42 +1308,6 @@ pub mod temps {
                 other => other,
             };
             state.push(inner)
-        })
-    }
-
-    /// The failed result `fail error` gives back.
-    pub extern "C" fn err(error: i64, start: i64, end: i64) -> i64 {
-        attempt(|state: &mut State| {
-            let error = state.take(error);
-            super::check_error(&error, span(start, end))?;
-            Ok(state.push(Value::Err(std::rc::Rc::new(error))))
-        })
-    }
-
-    /// Whether `?` passes a value up: a failed result, or None.
-    pub extern "C" fn passes(value: i64) -> i8 {
-        with(|state| i8::from(matches!(state.raw(value), Value::Err(_) | Value::None)))
-    }
-
-    /// `value? from wrapper`: the wrapper error, caused by the one passing up.
-    pub extern "C" fn with_cause(wrapper: i64, failed: i64) -> i64 {
-        with(|state| {
-            let mut wrapper = state.take(wrapper);
-            if let (Value::Instance(instance), Value::Err(cause)) = (&mut wrapper, state.temp(failed)) {
-                std::rc::Rc::make_mut(instance).cause = Some(cause.as_ref().clone());
-            }
-            state.push(Value::Err(std::rc::Rc::new(wrapper)))
-        })
-    }
-
-    /// A successful result holding a value, unless it already is a result.
-    pub extern "C" fn ok(value: i64) -> i64 {
-        with(|state| {
-            let wrapped = match state.take_raw(value) {
-                result @ (Value::Ok(_) | Value::Err(_)) => result,
-                other => Value::Ok(std::rc::Rc::new(other)),
-            };
-            state.push(wrapped)
         })
     }
 }
@@ -1444,11 +1362,43 @@ thread_local! {
 }
 
 /// The capture what's started from here prints into: the test's own on the thread running it, or
-/// the one this task or range was given. `None` outside a test, and in `fennec test --real`.
+/// the one this task or range was given. `None` outside a test.
 pub(in crate::embed) fn capture_here() -> Option<std::sync::Arc<crate::fakes::Capture>> {
-    CAPTURE.with_borrow(Option::clone).or_else(|| {
-        with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::capture))
-    })
+    CAPTURE.with_borrow(Option::clone).or_else(|| with(|state| state.test.clone()))
+}
+
+/// Why a task or range a test started can't use `capability` once its test has ended: the test's
+/// fakes went with it, and the call would reach the real disk, clock or network, which a test
+/// mustn't. `None` for printing, outside a test's task, while its test runs, and in `fennec test
+/// --real`, whose tasks use the real ones as the test does.
+pub(in crate::embed) fn refused_in_a_tests_task(capability: Capability, at: Span) -> Option<Diagnostic> {
+    if matches!(capability, Capability::Stdout | Capability::Stderr) {
+        return None;
+    }
+    let capture = capture_given()?;
+    if capture.is_real() || capture.in_world(|_| ()).is_some() {
+        return None;
+    }
+    Some(Diagnostic::new(
+        format!(
+            "a test's task used `{capability:?}` after its test ended, and the test's fakes went with it"
+        ),
+        at,
+    ))
+}
+
+/// Why a task or range a test started can't sleep on the test's fake clock: the clock is the
+/// test's, and two tasks sleeping at once would move it by both their sleeps, in whichever order
+/// their threads ran. `None` outside a test's task, and in `fennec test --real`.
+pub(in crate::embed) fn sleep_refused_in_a_tests_task(at: Span) -> Option<Diagnostic> {
+    let capture = capture_given()?;
+    if capture.is_real() {
+        return None;
+    }
+    Some(
+        Diagnostic::new("a test's tasks can't sleep: the test's clock is fake, and the test's alone", at)
+            .with_help("sleep in the test itself, or run the test with `fennec test --real`"),
+    )
 }
 
 /// Makes `capture` the one what runs here prints into, giving back the one before.
@@ -1504,12 +1454,14 @@ fn capture_given() -> Option<std::sync::Arc<crate::fakes::Capture>> {
     CAPTURE.with_borrow(Option::clone)
 }
 
-/// Writes what `parallel`'s ranges printed on workers, on this thread.
+/// Writes what `parallel`'s ranges printed on workers, on this thread. In a test, the ranges kept
+/// it in the test's capture as they printed it, so it goes straight out, and only in `fennec test
+/// --real`: a test with fakes hands over nothing.
 fn print_handed_over(printed: &[u8]) {
     if printed.is_empty() {
         return;
     }
-    printing(|state: &mut State| io::write(state, &String::from_utf8_lossy(printed)));
+    printing(|state: &mut State| io::write_out(state, &String::from_utf8_lossy(printed)));
 }
 
 /// `attempt`, for a print: once the runtime's state is free again, what printed waits if its
@@ -1528,18 +1480,25 @@ pub mod io {
     pub(super) fn write(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         // A test's `Stdout` keeps what it printed, for `stdout.captured()`, and a fake one prints
         // nothing more.
-        if let Some(world) = state.world_mut() {
+        if let Some(capture) = state.test.clone() {
             // Each line whole, as a task the test started may be printing at the same time.
-            super::capture_lines(&world.capture(), text);
-            if !world.real() {
+            super::capture_lines(&capture, text);
+            if !capture.is_real() {
                 return Ok(());
             }
         } else if let Some(capture) = super::capture_given() {
             // A task or range a test started, on a thread of its own: what it prints is the test's,
-            // each line whole.
+            // each line whole, and in `fennec test --real` it goes out too.
             super::capture_lines(&capture, text);
-            return Ok(());
+            if !capture.is_real() {
+                return Ok(());
+            }
         }
+        write_out(state, text)
+    }
+
+    /// Writes `text` to standard output, as a program's output, held and going out in pieces.
+    pub(super) fn write_out(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         state
             .output
             .write_all(text.as_bytes())
@@ -1588,17 +1547,6 @@ pub mod io {
             _ => 0,
         })
     }
-
-    /// The `at`th item of a list from `items`.
-    pub extern "C" fn item(list: i64, at: i64) -> i64 {
-        with(|state| {
-            let item = match state.temp(list) {
-                Value::List(items) => usize::try_from(at).ok().and_then(|at| items.get(at)).cloned(),
-                _ => None,
-            };
-            state.push(item.unwrap_or(Value::Unit))
-        })
-    }
 }
 
 /// A failure inside the standard library is reported where the program called it.
@@ -1607,15 +1555,4 @@ fn at_failed_call(mut diagnostic: Diagnostic, call: Span) -> Diagnostic {
         diagnostic.span = call;
     }
     diagnostic
-}
-
-/// Checks a value can be failed with: it must be declared with `error`.
-fn check_error(value: &Value, span: Span) -> Result<(), Diagnostic> {
-    match value {
-        Value::Instance(instance) if instance.is_error => Ok(()),
-        other => {
-            Err(Diagnostic::new(format!("`fail` needs an error, but this is a {}", other.type_name()), span)
-                .with_help("declare error types with `error`, like `error NotFound:`"))
-        }
-    }
 }

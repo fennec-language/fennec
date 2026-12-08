@@ -1,11 +1,11 @@
-# A wait on a channel can have a time limit: `send_within` and `receive_within` fail with `Timeout`
+# A wait on a channel can have a time limit: `send_within` and `receive_within` fail with `TimedOut`
 # when it runs out.
-from std.concurrent import Closed, Timeout, channel
+from std.concurrent import Closed, TimedOut, channel
 
 def main(stdout: Stdout) fails Closed:
     with channel[int](size=1) as jobs:
         # nothing has been sent, so the wait runs out
-        first = jobs.receive_within(10ms) except Timeout():
+        first = jobs.receive_within(10ms) except TimedOut():
             stdout.print("nothing came")
             None
         stdout.print(first)
@@ -13,10 +13,10 @@ def main(stdout: Stdout) fails Closed:
         jobs.send(1)?
         # the channel is full, so this send waits, then gives up
         jobs.send_within(2, 10ms) except why:
-            case Timeout():
+            case TimedOut():
                 stdout.print("no room")
             case _:
                 fail why
 
-        next = jobs.receive_within(10ms) except Timeout(): None
+        next = jobs.receive_within(10ms) except TimedOut(): None
         stdout.print(next)

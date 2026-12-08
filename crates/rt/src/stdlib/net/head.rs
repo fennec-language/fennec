@@ -1,7 +1,7 @@
 //! `Connection._read_head(most_bytes, most_lines, most_blank, timeout=)`: a request's head in one
 //! call, its request line and each header line up to the blank line that ends it, where std.net
 //! read it a line a call, each call crossing into the runtime by name with its arguments as values
-//! (`runtime-lane-perf/http-2026-11-21.md` in the coordinator's notes). Each line is read as
+//! (measured 2026-11-21). Each line is read as
 //! `read_line(timeout=, crlf=True)` reads one, by the connection's own line reader, so a line is
 //! split, refused and timed as it was. Only the head's own rules are here: the blank lines passed
 //! over before it, where it ends, and its limits. std keeps every other check of what's in it.

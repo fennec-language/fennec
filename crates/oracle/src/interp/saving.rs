@@ -695,12 +695,12 @@ impl Interp {
         src: &Place,
         span: Span,
     ) -> Run<Value> {
-        let made = self.made_unruled(name, case, given)?;
+        let made = self.made_unruled(name, case, given, None)?;
+        let shown = fennec_syntax::rename::shown_type_name(name).to_owned();
         if let Value::Instance(instance) = &made
-            && let Some(broken) = self.broken_rule(instance)?
+            && let Some(words) = self.broken_rule_words(instance, &shown)?
         {
-            let shown = fennec_syntax::rename::shown_type_name(name);
-            let message = Value::Str(Text::from(format!("{shown}.{broken} breaks its `where` rule")));
+            let message = Value::Str(Text::from(words));
             let error = self.ask(src, "rule", vec![message], Vec::new(), span)?;
             return Err(Flow::Fail(error, span));
         }

@@ -1,0 +1,7 @@
+error: `sort` compares its items with `<`, but an item might be None
+ --> examples/errors/sort_maybe_none.fen:3:5
+  |
+3 |     found.sort()
+  |     ^^^^^^^^^^^^
+  |
+  = help: leave the Nones out first, as `[item for item in found if item is not None]`

@@ -39,8 +39,22 @@ def check_i8(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (i8(x), i8(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [i8_wrapping_add(a, right=b), i8_wrapping_sub(a, right=b), i8_wrapping_mul(a, right=b), i8_saturating_add(a, right=b), i8_saturating_sub(a, right=b), i8_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                i8_wrapping_add(a, right=b),
+                i8_wrapping_sub(a, right=b),
+                i8_wrapping_mul(a, right=b),
+                i8_saturating_add(a, right=b),
+                i8_saturating_sub(a, right=b),
+                i8_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("i8 differs at", x, y, got, wanted)
                 wrong += 1
@@ -83,8 +97,22 @@ def check_i16(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (i16(x), i16(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [i16_wrapping_add(a, right=b), i16_wrapping_sub(a, right=b), i16_wrapping_mul(a, right=b), i16_saturating_add(a, right=b), i16_saturating_sub(a, right=b), i16_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                i16_wrapping_add(a, right=b),
+                i16_wrapping_sub(a, right=b),
+                i16_wrapping_mul(a, right=b),
+                i16_saturating_add(a, right=b),
+                i16_saturating_sub(a, right=b),
+                i16_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("i16 differs at", x, y, got, wanted)
                 wrong += 1
@@ -118,7 +146,16 @@ def i32_saturating_mul(left: i32, right: i32) -> i32:
     return i32(whole)
 
 def check_i32(stdout: Stdout) -> int:
-    mut values = [-2147483648, -2147483648 + 1, -1 if -2147483648 < 0 else 1, 0, 1, 2, 2147483647 - 1, 2147483647]
+    mut values = [
+        -2147483648,
+        -2147483648 + 1,
+        -1 if -2147483648 < 0 else 1,
+        0,
+        1,
+        2,
+        2147483647 - 1,
+        2147483647,
+    ]
     mut seed = 7
     for _ in range(24):
         seed = (seed * 1103515245 + 12345) % 2147483648
@@ -127,8 +164,22 @@ def check_i32(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (i32(x), i32(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [i32_wrapping_add(a, right=b), i32_wrapping_sub(a, right=b), i32_wrapping_mul(a, right=b), i32_saturating_add(a, right=b), i32_saturating_sub(a, right=b), i32_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                i32_wrapping_add(a, right=b),
+                i32_wrapping_sub(a, right=b),
+                i32_wrapping_mul(a, right=b),
+                i32_saturating_add(a, right=b),
+                i32_saturating_sub(a, right=b),
+                i32_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("i32 differs at", x, y, got, wanted)
                 wrong += 1
@@ -171,8 +222,22 @@ def check_u8(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (u8(x), u8(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [u8_wrapping_add(a, right=b), u8_wrapping_sub(a, right=b), u8_wrapping_mul(a, right=b), u8_saturating_add(a, right=b), u8_saturating_sub(a, right=b), u8_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                u8_wrapping_add(a, right=b),
+                u8_wrapping_sub(a, right=b),
+                u8_wrapping_mul(a, right=b),
+                u8_saturating_add(a, right=b),
+                u8_saturating_sub(a, right=b),
+                u8_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("u8 differs at", x, y, got, wanted)
                 wrong += 1
@@ -215,8 +280,22 @@ def check_u16(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (u16(x), u16(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [u16_wrapping_add(a, right=b), u16_wrapping_sub(a, right=b), u16_wrapping_mul(a, right=b), u16_saturating_add(a, right=b), u16_saturating_sub(a, right=b), u16_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                u16_wrapping_add(a, right=b),
+                u16_wrapping_sub(a, right=b),
+                u16_wrapping_mul(a, right=b),
+                u16_saturating_add(a, right=b),
+                u16_saturating_sub(a, right=b),
+                u16_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("u16 differs at", x, y, got, wanted)
                 wrong += 1
@@ -262,8 +341,22 @@ def check_u32(stdout: Stdout) -> int:
     for x in values:
         for y in values:
             (a, b) = (u32(x), u32(y))
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [u32_wrapping_add(a, right=b), u32_wrapping_sub(a, right=b), u32_wrapping_mul(a, right=b), u32_saturating_add(a, right=b), u32_saturating_sub(a, right=b), u32_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                u32_wrapping_add(a, right=b),
+                u32_wrapping_sub(a, right=b),
+                u32_wrapping_mul(a, right=b),
+                u32_saturating_add(a, right=b),
+                u32_saturating_sub(a, right=b),
+                u32_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("u32 differs at", x, y, got, wanted)
                 wrong += 1
@@ -303,16 +396,42 @@ def u64_saturating_mul(a: u64, b: u64) -> u64:
 
 def check_u64(stdout: Stdout) -> int:
     top = u64(9223372036854775807) * 2 + 1
-    mut values = [u64(0), u64(1), u64(2), u64(4294967295), u64(4294967296), u64(9223372036854775807), top - u64(1), top]
+    mut values = [
+        u64(0),
+        u64(1),
+        u64(2),
+        u64(4294967295),
+        u64(4294967296),
+        u64(9223372036854775807),
+        top - u64(1),
+        top,
+    ]
     mut seed = u64(7)
     for _ in range(24):
-        seed = u64_wrapping_add(u64_wrapping_mul(seed, u64(6364136223846793005)), u64(1442695040888963407))
+        seed = u64_wrapping_add(
+            u64_wrapping_mul(seed, u64(6364136223846793005)),
+            u64(1442695040888963407),
+        )
         values.append(seed)
     mut wrong = 0
     for a in values:
         for b in values:
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [u64_wrapping_add(a, b), u64_wrapping_sub(a, b), u64_wrapping_mul(a, b), u64_saturating_add(a, b), u64_saturating_sub(a, b), u64_saturating_mul(a, b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                u64_wrapping_add(a, b),
+                u64_wrapping_sub(a, b),
+                u64_wrapping_mul(a, b),
+                u64_saturating_add(a, b),
+                u64_saturating_sub(a, b),
+                u64_saturating_mul(a, b),
+            ]
             if got != wanted:
                 stdout.print("u64 differs at", a, b, got, wanted)
                 wrong += 1
@@ -358,17 +477,51 @@ def int_saturating_mul(left: int, right: int) -> int:
 
 def check_int(stdout: Stdout) -> int:
     least = -9223372036854775807 - 1
-    mut values = [least, least + 1, -4294967296, -4294967295, -3037000500, -2, -1, 0, 1, 2, 3037000499, 3037000500, 4294967295, 4294967296, 9223372036854775806, 9223372036854775807]
+    mut values = [
+        least,
+        least + 1,
+        -4294967296,
+        -4294967295,
+        -3037000500,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3037000499,
+        3037000500,
+        4294967295,
+        4294967296,
+        9223372036854775806,
+        9223372036854775807,
+    ]
     mut seed = u64(11)
     for _ in range(16):
-        seed = u64_wrapping_add(u64_wrapping_mul(seed, u64(6364136223846793005)), u64(1442695040888963407))
+        seed = u64_wrapping_add(
+            u64_wrapping_mul(seed, u64(6364136223846793005)),
+            u64(1442695040888963407),
+        )
         values.append(int_of_bits(seed))
         values.append(int_of_bits(seed >> 31) - 4294967296)
     mut wrong = 0
     for a in values:
         for b in values:
-            got = [a.wrapping_add(b), a.wrapping_sub(b), a.wrapping_mul(b), a.saturating_add(b), a.saturating_sub(b), a.saturating_mul(b)]
-            wanted = [int_wrapping_add(a, right=b), int_wrapping_sub(a, right=b), int_wrapping_mul(a, right=b), int_saturating_add(a, right=b), int_saturating_sub(a, right=b), int_saturating_mul(a, right=b)]
+            got = [
+                a.wrapping_add(b),
+                a.wrapping_sub(b),
+                a.wrapping_mul(b),
+                a.saturating_add(b),
+                a.saturating_sub(b),
+                a.saturating_mul(b),
+            ]
+            wanted = [
+                int_wrapping_add(a, right=b),
+                int_wrapping_sub(a, right=b),
+                int_wrapping_mul(a, right=b),
+                int_saturating_add(a, right=b),
+                int_saturating_sub(a, right=b),
+                int_saturating_mul(a, right=b),
+            ]
             if got != wanted:
                 stdout.print("int differs at", a, b, got, wanted)
                 wrong += 1

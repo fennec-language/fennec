@@ -25,7 +25,7 @@ fn does_more_than_hold(checker: &mut Checker, ty: &Type) -> bool {
     match ty {
         Type::Unknown | Type::Iterator(..) | Type::Function(_) | Type::Arrow(..) => true,
         _ => {
-            checker.holds_capability(ty, &mut Vec::new())
+            checker.holds(ty, crate::values::Handle::Capability)
                 || checker.shared_inside(ty, &mut Vec::new()).is_some()
         }
     }

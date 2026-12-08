@@ -71,6 +71,20 @@ impl Editor {
         response.and_then(|response| response.get("result")).cloned().unwrap_or(Json::string("no result"))
     }
 
+    /// Why a request was refused: its error's message, or nothing when it wasn't.
+    fn refusal(&mut self, method: &str, params: Json) -> String {
+        self.requests += 1;
+        let message = Json::object([
+            ("jsonrpc", Json::string("2.0")),
+            ("id", Json::number(self.requests)),
+            ("method", Json::string(method)),
+            ("params", params),
+        ]);
+        let answers = self.session.handle(&message);
+        let answer = answers.iter().find(|answer| answer.get("id") == Some(&Json::number(self.requests)));
+        answer.and_then(|answer| answer.at(&["error", "message"])?.as_str()).unwrap_or("").to_owned()
+    }
+
     /// Sends a notification, and gives back the diagnostics published, by file name.
     fn notify(&mut self, method: &str, params: Json) -> Vec<(String, Vec<Json>)> {
         let message = Json::object([
@@ -264,6 +278,26 @@ fn a_diagnostics_fix_is_a_code_action() {
     assert_eq!(edit.at(&["range", "start"]), Some(&position(text, ":\n", 0)));
 }
 
+/// The editor offers the fixes `fennec fix` makes for what the checker refuses: a local named
+/// after a builtin is renamed, where it's declared and where it's read.
+#[test]
+fn a_local_named_after_a_builtin_has_its_rename_as_a_code_action() {
+    let mut editor = Editor::new("reserved").unwrap();
+    let text = "def main(stdout: Stdout):\n    len = 2\n    stdout.print(len)\n";
+    editor.open("src/main.fen", text);
+    let params = Json::object([
+        ("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))])),
+        ("range", Json::object([("start", position(text, "len =", 0)), ("end", position(text, "len =", 3))])),
+        ("context", Json::object([("diagnostics", Json::Array(Vec::new()))])),
+    ]);
+    let actions = editor.request("textDocument/codeAction", params);
+    let [action] = actions.as_array().unwrap() else { panic!("{actions:?}") };
+    let edits =
+        action.at(&["edit", "changes"]).and_then(|changes| changes.get(&editor.uri("src/main.fen"))).unwrap();
+    let written: Vec<_> = edits.as_array().unwrap().iter().map(|edit| edit.get("newText")).collect();
+    assert_eq!(written, [Some(&Json::string("count")), Some(&Json::string("count"))], "{actions:?}");
+}
+
 #[test]
 fn a_fix_to_make_by_hand_is_offered_but_not_preferred() {
     let mut editor = Editor::new("by-hand").unwrap();
@@ -398,6 +432,56 @@ fn a_quick_edit_keeps_what_other_files_show_and_lints_the_edited_one() {
     assert_eq!(codes(for_file(&published, "combat.fen").unwrap()), ["needless-pass"], "still kept");
 }
 
+/// While a file doesn't parse, as most of the time while typing, a request about another file of
+/// the kit is answered from the last time all of them parsed, and so is the broken file's outline
+/// (#3002). Hover, definition and the outline answered nothing anywhere in the kit.
+#[test]
+fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
+    let mut editor = Editor::new("unparsed").unwrap();
+    editor.open("src/combat.fen", COMBAT);
+    editor.open("src/main.fen", MAIN);
+    editor.change("src/main.fen", &MAIN.replace("    damage = hit(fighter, 3)\n", "    damage = \n"));
+    let hover = editor.at("textDocument/hover", "src/combat.fen", COMBAT, "hit(", 1);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(shown.contains("def hit("), "{shown}");
+    let defined = editor.at("textDocument/definition", "src/combat.fen", COMBAT, "fighter.health", 1);
+    assert!(defined.as_array().is_some_and(|found| !found.is_empty()), "{defined:?}");
+    let params =
+        Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))]))]);
+    let outline = editor.request("textDocument/documentSymbol", params);
+    let names: Vec<&str> =
+        outline.as_array().unwrap_or(&[]).iter().filter_map(|symbol| symbol.get("name")?.as_str()).collect();
+    assert!(names.contains(&"main"), "{outline:?}");
+}
+
+/// A bare `True` among a call's positional arguments is refused by `fennec check`, so the editor
+/// marks it as an error too, with the fix that names it: after a quick edit to a body
+/// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
+#[test]
+fn a_call_fennec_check_refuses_for_its_arguments_is_an_error_in_the_editor() {
+    let mut editor = Editor::new("positional").unwrap();
+    let combat = format!("{COMBAT}\ndef tagged(name: str, hostile: bool) -> str:\n    return name\n");
+    std::fs::write(editor.dir.join("src/combat.fen"), &combat).unwrap();
+    let main = MAIN.replace("import Fighter, hit", "import Fighter, hit, tagged");
+    editor.open("src/main.fen", &main);
+    let swappable = main.replace("damage, SIZE)", "damage, SIZE, tagged(\"x\", True))");
+    let marked = |published: &[(String, Vec<Json>)]| {
+        for_file(published, "main.fen").unwrap_or(&[]).iter().any(|diagnostic| {
+            diagnostic.get("severity") == Some(&Json::number(1))
+                && diagnostic
+                    .get("message")
+                    .and_then(Json::as_str)
+                    .is_some_and(|message| message.contains("name it, as `hostile=`"))
+        })
+    };
+    let quick = editor.change("src/main.fen", &swappable);
+    assert!(marked(&quick), "after a quick edit: {quick:?}");
+    let mut whole = Editor::new("positional_whole").unwrap();
+    std::fs::write(whole.dir.join("src/combat.fen"), &combat).unwrap();
+    let opened = whole.open("src/main.fen", &swappable);
+    assert!(marked(&opened), "on opening: {opened:?}");
+}
+
 #[test]
 fn definitions_of_functions_locals_members_and_constants() {
     let mut editor = Editor::new("definitions").unwrap();
@@ -466,6 +550,48 @@ fn a_parameter_typed_by_an_interface_shows_the_interface() {
     assert_eq!(shown(&held), "```fennec\nheld: Shape\n```");
 }
 
+/// A value typed by an interface has the interface's methods, as a struct's value has the
+/// struct's: completion after its dot offers them, and hover, definition and signature help
+/// find them. That holds for a parameter written `shape: Shape` and for one of a type parameter
+/// bounded by it, `T: Shape` (#3002).
+#[test]
+fn a_value_typed_by_an_interface_has_the_interfaces_methods() {
+    let text = "interface Shape:\n    ## How much room it takes.\n    def area(self) -> float\n    def scaled(self, by: float) -> float\n\n\
+                struct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\n    \
+                def scaled(self, by: float) -> float:\n        return self.area() * by\n\n\
+                def total(shape: Shape) -> float:\n    held = shape\n    return held.area() + shape.scaled(by=2.0)\n\n\
+                def first_area[T: Shape](shapes: list[T]) -> float:\n    first = shapes[0]\n    return first.area()\n\n\
+                def main(stdout: Stdout):\n    stdout.print(total(Square(side=1.0)), first_area([Square(side=2.0)]))\n";
+    let mut editor = Editor::new("interface_methods").unwrap();
+    editor.open("src/main.fen", text);
+    let shown = |hover: &Json| hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().to_owned();
+    let area = "```fennec\ndef area(self) -> float\n```\n\nHow much room it takes.";
+    for (needle, into) in [("held.area", 5), ("first.area", 6)] {
+        assert_eq!(
+            shown(&editor.at("textDocument/hover", "src/main.fen", text, needle, into)),
+            area,
+            "{needle}"
+        );
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, into);
+        let found = found.as_array().unwrap();
+        assert_eq!((found.len(), line_of(&found[0])), (1, 2), "{needle} goes to the interface's line");
+    }
+
+    let typing = text.replace("    held = shape\n", "    held = shape\n    shown = held.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "held.\n", 5));
+    assert_eq!(offered, ["area", "scaled"]);
+    let typing = text.replace("    first = shapes[0]\n", "    first = shapes[0]\n    shown = first.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "first.\n", 6));
+    assert_eq!(offered, ["area", "scaled"]);
+
+    let typing = text.replace("shape.scaled(by=2.0)", "shape.scaled(");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "scaled(\n", 7);
+    assert_eq!(signatures(&help), (vec!["scaled(by: float) -> float".to_owned()], Some(0.0)));
+}
+
 #[test]
 fn hovers_show_signatures_docs_and_what_names_hold() {
     let mut editor = Editor::new("hovers").unwrap();
@@ -489,14 +615,14 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     assert_eq!(shown(&size), "```fennec\nSIZE = 10\n```\n\nThe arena's size.");
 }
 
-/// A method of std's written in Rust that std doesn't declare yet, as a capability's, shows the
-/// signature the checker knows, with what can fail said as a signature says it. One the engines
-/// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
-/// of the same name.
+/// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
+/// signature the checker knows, with what can fail said as a signature says it. A built-in
+/// type's own method shows its declaration in std, and a `Table`'s is its own, not every type's
+/// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
-    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, fs: Fs):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = fs.read_text(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
+    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
     editor.open("src/main.fen", text);
     let shown = |editor: &mut Editor, needle: &str| {
         let hover = editor.at("textDocument/hover", "src/main.fen", text, needle, 1);
@@ -509,18 +635,50 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         shown(&mut editor, "split")
     );
     assert_eq!(
-        shown(&mut editor, "read_text"),
-        "```fennec\ndef read_text(self, str) -> str fails IoError\n```\n\nbuilt into `Fs`"
+        shown(&mut editor, "run(\"git"),
+        "```fennec\ndef run(self, value, [list[str]]) -> Output fails ProcessError\n```\n\nbuilt into `Process`"
     );
     assert_eq!(
-        shown(&mut editor, "print(parts"),
-        "```fennec\ndef print(self, ...)\n```\n\nbuilt into `Stdout`"
+        shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),
+        "```fennec\ndef print[T](self, value: T)\n```\n\nWrites each value it's given as `str()` would, with a space between them, then a new\nline: `stdout.print(\"score:\", 42)`. It takes any number of values, of any type."
     );
     let add = shown(&mut editor, "add(Spot");
     assert_eq!(
         add,
         "```fennec\ndef add(ref self, item: T) -> Id[T]\n```\n\nAdds `item` and gives back its `Id`, which stays its own while it's there."
     );
+}
+
+/// A value named like one of std's modules, as `fs: Fs` usually is, is a value: a hover on its
+/// method shows what its type declares, and going to it goes there. It was taken for the module,
+/// whose functions have no `read_text_if_present`, so a hover showed nothing and going to it went
+/// nowhere. A module's own function, as `json.dumps`, is still found as one.
+#[test]
+fn a_value_named_like_a_std_module_shows_its_types_method() {
+    let mut editor = Editor::new("value-named-like-a-module").unwrap();
+    let text = "from std import json\n\ndef main(stdout: Stdout, fs: Fs):\n    text = fs.read_text_if_present(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(text, json.dumps(1))\n";
+    editor.open("src/main.fen", text);
+    let hover = editor.at("textDocument/hover", "src/main.fen", text, "read_text_if_present", 0);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(
+        shown.starts_with("```fennec\ndef read_text_if_present(self, path: str) -> str? fails IoError")
+            && shown.contains("The text at `path`, or `None` when nothing is there"),
+        "{shown}"
+    );
+    for (needle, file, declared) in [
+        ("read_text_if_present", "/fs.fen", "    def read_text_if_present(self, path: str)"),
+        ("dumps(1)", "/json.fen", "export def dumps["),
+    ] {
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, 0);
+        let first = found.as_array().and_then(|found| found.first());
+        assert!(first.is_some(), "{needle}: {found:?}");
+        let found = first.unwrap();
+        let uri = found.get("uri").and_then(Json::as_str).unwrap();
+        assert!(uri.ends_with(file), "{needle}: {uri}");
+        let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
+        let line = copy.lines().nth(line_of(found)).unwrap();
+        assert!(line.starts_with(declared), "{needle}: {line}");
+    }
 }
 
 #[test]
@@ -695,7 +853,7 @@ fn the_standard_librarys_declarations_are_found_in_a_copy_of_its_files() {
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"));
 }
 
-/// A method the engines provide is declared in std's files too, for its signature and its doc, so a
+/// A built-in method is declared in std's files too, for its signature and its doc, so a
 /// hover shows them and going to it goes to its declaration, as for a method written in Fennec.
 #[test]
 fn an_engine_methods_declaration_is_shown_and_found() {
@@ -716,16 +874,13 @@ fn an_engine_methods_declaration_is_shown_and_found() {
     let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
     let line = copy.lines().nth(line_of(found)).unwrap();
     assert!(line.starts_with("    def split(self, separator: str)"), "{line}");
-    // A built-in type's method is its own, not one of the same name on another type: a `Buffer`'s
-    // `pop`, which a list and a dict have too.
-    let buffer = "def main(stdout: Stdout):\n    mut squares = Buffer[int]()\n    squares.push(4)\n    stdout.print(squares.pop())\n";
-    editor.change("src/main.fen", buffer);
-    let hover = editor.at("textDocument/hover", "src/main.fen", buffer, "pop()", 0);
+    // A built-in type's method is its own, not one of the same name on another type: a list's
+    // `clear`, which a dict has too, saying keys.
+    let cleared = "def main(stdout: Stdout):\n    mut squares = [4]\n    squares.clear()\n    stdout.print(len(squares))\n";
+    editor.change("src/main.fen", cleared);
+    let hover = editor.at("textDocument/hover", "src/main.fen", cleared, "clear()", 0);
     let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("");
-    assert_eq!(
-        shown,
-        "```fennec\ndef pop(ref self) -> T\n```\n\nTakes out the last item and gives it back. An empty buffer stops the program."
-    );
+    assert_eq!(shown, "```fennec\ndef clear(ref self)\n```\n\nTakes out every item.");
     // An annotation between a declaration and its doc, as a program's `@hot` is, is passed over.
     let hot = "## Twice `n`.\n@hot\ndef twice(n: int) -> int:\n    return n * 2\n\ndef main(stdout: Stdout):\n    stdout.print(twice(2))\n";
     editor.change("src/main.fen", hot);
@@ -822,6 +977,94 @@ fn a_rename_changes_every_use_and_refuses_what_it_cant_do_safely() {
     editor.change("src/main.fen", &MAIN.replace("damage, SIZE", "damage + True, SIZE"));
     let params = params_at(&editor, "src/main.fen", MAIN, "hit(", vec![("newName", Json::string("strike"))]);
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"), "with mistakes");
+}
+
+/// `text` with a rename's edits to it made. Its lines are ASCII, so a character is a byte.
+fn applied(text: &str, edits: &[Json]) -> String {
+    let offset = |place: &Json| {
+        let number = |key: &str| place.get(key).and_then(Json::as_usize).unwrap_or(0);
+        let line_start: usize = text.split_inclusive('\n').take(number("line")).map(str::len).sum();
+        line_start + number("character")
+    };
+    let mut made: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .filter_map(|edit| {
+            let range = edit.get("range")?;
+            Some((offset(range.get("start")?), offset(range.get("end")?), edit.get("newText")?.as_str()?))
+        })
+        .collect();
+    made.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut changed = text.to_owned();
+    for (start, end, new) in made {
+        changed.replace_range(start..end, new);
+    }
+    changed
+}
+
+/// The program after renaming what's at `needle` to `size`, when it's renamed to one that checks,
+/// and what came back otherwise.
+fn renamed_to_size(editor: &mut Editor, text: &str, needle: &str) -> Result<String, String> {
+    editor.change("src/main.fen", text);
+    let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string("size"))]);
+    let edit = editor.request("textDocument/rename", params);
+    let edits = edit.at(&["changes", editor.uri("src/main.fen").as_str()]).and_then(Json::as_array);
+    let changed = applied(text, edits.ok_or_else(|| format!("no edit: {edit:?}"))?);
+    let checks = fennec_syntax::parse(&changed)
+        .is_ok_and(|module| fennec_check::check_typed_refusing(&module).is_ok());
+    if checks { Ok(changed) } else { Err(format!("this doesn't check:\n{changed}")) }
+}
+
+/// A method an interface declares is renamed with the interface's and each other type's that meets
+/// the interface, and one reached through a union with each of the union's types' (#3002). Each was
+/// refused: renaming one type's left the others, and the interface's own line had no name to rename.
+#[test]
+fn a_method_an_interface_or_a_union_reaches_renames_everywhere_it_must() {
+    let mut editor = Editor::new("rename-families").unwrap();
+    editor.open("src/main.fen", MAIN);
+    let shapes = "struct Circle:\n    radius: float\n\n    def area(self) -> float:\n        return 3.0 * self.radius * self.radius\n\nstruct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\ninterface Shape:\n    def area(self) -> float\n\ndef total[T: Shape](shapes: list[T]) -> float:\n    return sum(shape.area() for shape in shapes)\n\ndef either(shape: Circle | Square) -> float:\n    return shape.area()\n\ndef main(stdout: Stdout):\n    stdout.print(total([Circle(radius=1.0)]), total([Square(side=2.0)]), either(Square(side=1.0)))\n";
+    // From a type's method, the interface's line, a call through a bound, and a call on a union.
+    for needle in [
+        "area(self) -> float:\n        return 3.0",
+        "area(self) -> float\n\ndef",
+        "area() for",
+        "area()\n\ndef main",
+    ] {
+        let changed = renamed_to_size(&mut editor, shapes, needle);
+        assert!(
+            changed.as_ref().is_ok_and(|changed| !changed.contains("area")),
+            "from `{needle}`: {changed:?}"
+        );
+    }
+    // A type whose methods don't meet the interface keeps its own method's name.
+    let plot = "struct Circle:\n    radius: float\n\n    def area(self) -> float:\n        return 3.0 * self.radius\n\nstruct Plot:\n    acres: float\n\n    def area(self, scale: float) -> float:\n        return self.acres * scale\n\ninterface Shape:\n    def area(self) -> float\n\ndef total[T: Shape](shapes: list[T]) -> float:\n    return sum(shape.area() for shape in shapes)\n\ndef main(stdout: Stdout):\n    stdout.print(total([Circle(radius=1.0)]), Plot(acres=2.0).area(3.0))\n";
+    let changed = renamed_to_size(&mut editor, plot, "area() for").unwrap();
+    assert_eq!(changed.matches("area").count(), 2, "Plot's own, and its call:\n{changed}");
+}
+
+/// A rename never leaves a program that doesn't check, nor merges what it renames with something
+/// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
+/// field's `where` rule, is said rather than left with the old name. A new name something in the
+/// way already has is refused, and so is a case more than one enum has, which renamed by its
+/// leading dot would be renamed in every enum.
+#[test]
+fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
+    let mut editor = Editor::new("rename-safe").unwrap();
+    let rename = |editor: &mut Editor, text: &str, needle: &str, name: &str| {
+        editor.change("src/main.fen", text);
+        let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string(name))]);
+        editor.refusal("textDocument/rename", params)
+    };
+    editor.open("src/main.fen", MAIN);
+    let ruled = "struct Player:\n    level: int where level >= 1\n\ndef main(stdout: Stdout):\n    player = Player(level=2)\n    stdout.print(player.level)\n";
+    let refused = rename(&mut editor, ruled, "level)", "rank");
+    assert!(refused.starts_with("renamed, the program would have a mistake at "), "{refused}");
+    let two = "def main(stdout: Stdout):\n    mut total = 1\n    mut count = 2\n    total += count\n    stdout.print(total, count)\n";
+    let refused = rename(&mut editor, two, "count = 2", "total");
+    assert!(refused.starts_with("`total` names something already, at "), "{refused}");
+    assert_eq!(rename(&mut editor, two, "count = 2", "extra"), "", "a name nothing has");
+    let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
+    let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
+    assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
 }
 
 #[test]
@@ -986,6 +1229,95 @@ fn signature_help_shows_what_a_call_takes_and_marks_the_argument() {
     let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "\", )", 3);
     assert_eq!(signatures(&help), (vec!["Fighter(name: str, health = 100)".to_owned()], Some(1.0)));
     assert_eq!(editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "damage =", 0), Json::Null);
+}
+
+/// Inside a call, completion offers the parameters no argument gives yet first, as `name=`, since
+/// many calls are refused until their arguments are named; signature help reads a call with type
+/// arguments, as `json.loads[Save](`, and a std module's function, as `math.sqrt(` (#3002). It
+/// offered only the names in scope there, and showed nothing for either call.
+#[test]
+fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
+    let mut editor = Editor::new("named-arguments").unwrap();
+    let typing = MAIN.replace("hit(fighter, 3)", "hit(fighter, p");
+    editor.open("src/main.fen", &typing);
+    let offered =
+        labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "hit(fighter, p", 14));
+    assert_eq!(offered.first().map(String::as_str), Some("power="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "fighter="), "given in its place: {offered:?}");
+    let named = MAIN.replace("hit(fighter, 3)", "hit(power=2, ");
+    editor.change("src/main.fen", &named);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &named, "hit(power=2, ", 13));
+    assert_eq!(offered.first().map(String::as_str), Some("fighter="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "power="), "named already: {offered:?}");
+    let typed = MAIN
+        .replace("    damage = hit(fighter, 3)\n", "    root = math.sqrt(\n    damage = hit(fighter, 3)\n")
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import math\n",
+        );
+    editor.change("src/main.fen", &typed);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typed, "math.sqrt(", 10);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("sqrt(")), "{help:?}");
+    let loads = MAIN
+        .replace(
+            "    damage = hit(fighter, 3)\n",
+            "    saved = json.loads[Fighter](\n    damage = hit(fighter, 3)\n",
+        )
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import json\n",
+        );
+    editor.change("src/main.fen", &loads);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &loads, "loads[Fighter](", 15);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("loads(")), "{help:?}");
+    // Its doc, above an `@intrinsic`, comes with it.
+    let doc = help
+        .get("signatures")
+        .and_then(Json::as_array)
+        .and_then(|all| all.first()?.at(&["documentation", "value"]).cloned());
+    assert!(doc.is_some(), "{help:?}");
+}
+
+/// A builtin function, which no file declares, is described from the checker's table (#3002):
+/// its hover is each way it's called and what it does, signature help shows those ways and marks
+/// the one that takes as many arguments as are written, and completion offers each, `len` among
+/// them, but never one only lowering writes. They had none of it, and `len` was never offered.
+#[test]
+fn builtin_functions_have_hover_signature_help_and_completion() {
+    let mut editor = Editor::new("builtins").unwrap();
+    let text = MAIN.replace("damage, SIZE)", "sorted([damage, SIZE]), len(\"ab\"))");
+    editor.open("src/main.fen", &text);
+    let mut shown = |needle: &str| {
+        let hover = editor.at("textDocument/hover", "src/main.fen", &text, needle, 1);
+        hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()
+    };
+    let sorted = shown("sorted(");
+    assert!(
+        sorted.starts_with("```fennec\nsorted(items, key=f) -> list[T]\n```\n\nThe items in a new list"),
+        "{sorted}"
+    );
+    let len = shown("len(");
+    assert!(len.starts_with("```fennec\nlen(items) -> int\n```\n\nHow many items"), "{len}");
+    let typing = MAIN.replace("hit(fighter, 3)", "range(1, ");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "range(1, ", 9);
+    assert_eq!(
+        signatures(&help),
+        (
+            vec![
+                "range(stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int, step: int) -> list[int]".to_owned(),
+            ],
+            Some(1.0)
+        )
+    );
+    assert_eq!(help.get("activeSignature"), Some(&Json::number(1)), "the way that takes two: {help:?}");
+    let typing = MAIN.replace("    damage = hit", "    le\n    damage = hit");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "le\n", 2));
+    assert!(offered.iter().any(|label| label == "len"), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "Ok" || label == "replace"), "{offered:?}");
 }
 
 #[test]

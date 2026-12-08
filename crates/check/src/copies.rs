@@ -33,7 +33,6 @@ pub fn type_depth(ty: &Type) -> usize {
     let deepest = |types: &[Type]| types.iter().map(type_depth).max().unwrap_or(0);
     1 + match ty {
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Array(item, _)
         | Type::Iterator(item, _)
         | Type::Set(item)

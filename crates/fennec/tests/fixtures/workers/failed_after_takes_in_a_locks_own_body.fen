@@ -10,8 +10,7 @@ struct Bag:
     def add_then_fail(ref self, count: int, limit: int) fails Tooth:
         for turn in range(count):
             self.items.append(f"by method {turn}, a text long enough for a block of its own")
-            if turn == limit:
-                fail .Bad(at=turn)
+            if turn == limit: fail .Bad(at=turn)
         return
 
 struct Shelf:
@@ -22,8 +21,7 @@ def first_bag() -> Bag:
     return Bag(items=["first, a text long enough for a block of its own"], seen=0)
 
 def checked(turn: int, limit: int) -> int fails Tooth:
-    if turn == limit:
-        fail .Bad(at=turn)
+    if turn == limit: fail .Bad(at=turn)
     return turn
 
 def straight(shelf: shared Shelf, count: int, limit: int, by_name: bool) fails Tooth:

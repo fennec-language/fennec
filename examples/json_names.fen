@@ -16,7 +16,7 @@ struct Player:
 
 def failure[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 def ash() -> Player:

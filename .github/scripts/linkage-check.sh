@@ -2,16 +2,21 @@
 # What programs that don't ask for SQLite, TLS or cryptography link of them anyway: none of it,
 # once everything that should be cut is. A hello world and a program that only reads a file are
 # built, their symbols read, and what's found compared with `.github/linkage-known.txt`, the cuts
-# still to make on each system:
+# still to make on each system. A release program leaves its symbols out, so each is built again
+# with `--symbols` for them to be read: the same program, but for its symbol table.
 #
 #   .github/scripts/linkage-check.sh target/release/fennec
 #
 # It fails when a program links something the list doesn't have, which is a new pull, and when it
 # no longer links something the list has, so the pull request that cuts it takes its line out. It
-# checks itself first: a program that does use SQLite has to be seen linking it.
+# checks itself first: a program that does use SQLite has to be seen linking it, and one that does
+# use TLS has to be seen linking TLS, ring and ring's assembly. Each is a program of its own whose
+# `main` uses it: what `main` doesn't reach isn't linked, and the SQLite example's tests use it but
+# its `main` doesn't, so a check built on it saw no SQLite, and passed because the program's name
+# had `sqlite` in it.
 #
-# The hello world, built for release, is held to the size the list's `<system> size hello <bytes>`
-# line gives too, on macOS without the padding of its segments to whole pages (below): a release program carries none of the runtime's debug information, and nothing
+# The hello world, built for release as it ships, its symbols left out, is held to the size the
+# list's `<system> size hello <bytes>` line gives too, on macOS without the padding of its segments to whole pages (below): a release program carries none of the runtime's debug information, and nothing
 # it doesn't call, so one that grows past it has taken on something new.
 #
 # What it looks for, in the symbols' demangled names: `sqlite3_` or `rusqlite::` (sqlite), `rustls::`
@@ -56,23 +61,57 @@ found() {
   return 0
 }
 
-# Builds `name` from `source`, as a release build ships.
-# A program, from its file, built as `$work/<name>`.
+# The size of a program's code: on macOS its `__TEXT` segment, its code and what it only reads, and
+# elsewhere its `.text` section. Nothing when `size` can't read it.
+code_size() {
+  if [ "$os" = macos ]; then
+    size -m -l "$1" > "$work/sizes" || return 1
+    awk '$1 == "Segment" && $2 == "__TEXT:" { print $3; exit }' "$work/sizes"
+  else
+    size -A "$1" > "$work/sizes" || return 1
+    awk '$1 == ".text" { print $2; exit }' "$work/sizes"
+  fi
+}
+
+# A program, from its file, built for release as `$work/<name>`, as it ships, and where symbols are
+# read, again with `--symbols` as `$work/<name>-symbols`. The symbols read have to be those of the
+# program that ships, so the two have to hold the same code: only their symbol tables differ.
 built() {
   cp "$2" "$work/$1.fen"
-  if ! .github/scripts/within.sh 120 "$fennec" build --release "$work/$1.fen" -o "$work/$1" > "$work/said" 2>&1; then
-    echo "::error::$1 didn't build"
-    cat "$work/said"
-    exit 1
+  local how
+  for how in "" --symbols; do
+    [ -z "$how" ] || [ "$symbols" = yes ] || continue
+    if ! .github/scripts/within.sh 120 "$fennec" build --release $how "$work/$1.fen" -o "$work/$1${how:+-symbols}" \
+      > "$work/said" 2>&1; then
+      echo "::error::$1 didn't build${how:+ with $how}"
+      cat "$work/said"
+      exit 1
+    fi
+  done
+  if [ "$symbols" = yes ]; then
+    local shipped kept
+    shipped=$(code_size "$work/$1")
+    kept=$(code_size "$work/$1-symbols")
+    if [ -z "$shipped" ] || [ "$shipped" != "$kept" ]; then
+      echo "::error::$1 holds ${shipped:-unreadable} bytes of code as it ships and ${kept:-unreadable} with --symbols: what's read of it isn't what ships"
+      exit 1
+    fi
   fi
 }
 
 if [ "$symbols" = yes ]; then
-  built uses_sqlite examples/std_sqlite.fen
-  if ! found uses_sqlite "$work/uses_sqlite" | grep -q sqlite; then
-    echo "::error::a program that uses SQLite wasn't seen linking it, so this check can't see it anywhere"
-    exit 1
-  fi
+  built uses_sqlite .github/programs/uses-sqlite.fen
+  built uses_tls .github/programs/uses-tls.fen
+  # Into a file first, as below.
+  {
+    found uses_sqlite "$work/uses_sqlite-symbols" && found uses_tls "$work/uses_tls-symbols"
+  } > "$work/seen" || exit 1
+  for wanted in "uses_sqlite sqlite" "uses_tls tls" "uses_tls crypto" "uses_tls ring-assembly"; do
+    if ! grep -qx "$wanted" "$work/seen"; then
+      echo "::error::a program that uses ${wanted#* } wasn't seen linking it, so this check can't see it anywhere"
+      exit 1
+    fi
+  done
 fi
 
 built hello .github/programs/hello.fen
@@ -81,7 +120,7 @@ if [ "$symbols" = yes ]; then
   # Into a file first: through a pipe, symbols that couldn't be read were lost, and a program with
   # nothing known for it passed with none read.
   {
-    found hello "$work/hello" && found fs "$work/fs"
+    found hello "$work/hello-symbols" && found fs "$work/fs-symbols"
   } > "$work/found-unsorted" || exit 1
   sort "$work/found-unsorted" > "$work/found"
 else

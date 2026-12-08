@@ -21,6 +21,7 @@ mod parallel;
 mod places;
 mod positions;
 mod structs;
+pub use structs::SHARED_IN_STD;
 mod tuples;
 mod words;
 
@@ -36,7 +37,7 @@ use crate::{
     Program, Terminator, type_in,
 };
 
-/// How a backend wants a program lowered. The default is what every engine can run.
+/// How a backend wants a program lowered. The default is the plain lowering the analyses read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// Whether the body of each `parallel` loop, comprehension and sum is lifted into a function
@@ -158,24 +159,104 @@ fn lower_from(
     take_what_was_found(&mut program, &context);
     (program.structs, program.enums, program.errors) = (defs, enums, errors);
     crate::arrays::spill_big_arrays(&mut program);
-    at_the_text(&mut program, &module.copied);
+    at_the_text(&mut program, module);
     program
 }
 
 /// Each step's place, where it's in a copy of the program's text the checker wrote in, as the
 /// text it copies, so what goes wrong there says where it's written. Each copy was lowered with
-/// the types found for its own spans (#2056); nothing after this finds anything by span.
-fn at_the_text(program: &mut Program, copied: &[fennec_syntax::Copied]) {
+/// the types found for its own spans (#2056); nothing after this finds anything by span. So is
+/// the call each copy of the standard library's text a `with` wrote in is for.
+fn at_the_text(program: &mut Program, module: &Module) {
+    passed_through_sources(program, module);
+    let copied = &module.copied;
+    program.std_calls = module
+        .std_calls
+        .iter()
+        .map(|copy| fennec_syntax::SourceCopy { call: copy.call.copied_from(copied), ..*copy })
+        .collect();
     if copied.is_empty() {
         return;
     }
+    let at_text = |spans: &mut [Span]| spans.iter_mut().for_each(|span| *span = span.copied_from(copied));
     let functions = program.functions.iter_mut().chain(&mut program.constants);
     for block in functions.flat_map(|function| &mut function.blocks) {
         for inst in &mut block.insts {
             inst.span = inst.span.copied_from(copied);
+            at_text(&mut inst.through);
         }
-        if let Terminator::NoMatch { span, .. } | Terminator::Stop { span, .. } = &mut block.end {
+        if let Terminator::NoMatch { span, through, .. } | Terminator::Stop { span, through, .. } =
+            &mut block.end
+        {
             *span = span.copied_from(copied);
+            at_text(through);
+        }
+    }
+}
+
+/// What fails in a copy of a `with` source the program writes, and leaves it, passes up through
+/// the `with`'s call, as it would out of the source's own function. Each step in a copy notes the
+/// calls it's in (`Inst::through`), out to the function's own text, for what crashes there; each
+/// place in one an error is raised or passed at is followed by those calls'. A step in a copy of
+/// the standard library's text is where its `with` is. What fails in a function lifted out of the
+/// copy, as an arrow written in the source, leaves only that function, so it takes no call's
+/// place: a lifted function, named with a `#`, with none of the program's text but the copy's.
+fn passed_through_sources(program: &mut Program, module: &Module) {
+    let calls = &module.own_calls;
+    if calls.is_empty() {
+        return;
+    }
+    let inside =
+        |copy: &fennec_syntax::SourceCopy, span: Span| (copy.at..copy.at + copy.len).contains(&span.start);
+    for function in program.functions.iter_mut().chain(&mut program.constants) {
+        let lifted = function.name.contains('#');
+        // The program's own text the function's steps are at: not the library's, nor written in.
+        let own: Vec<Span> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .map(|inst| inst.span)
+            .filter(|span| *span != Span::default() && span.start < Span::WRITTEN)
+            .collect();
+        let through_of = |span: Span| -> Box<[Span]> {
+            let mut at = if span.in_std_copy() { span.called_at(&module.std_calls) } else { span };
+            let mut through = Vec::new();
+            while let Some(copy) = at.copy_in(calls) {
+                if lifted && own.iter().all(|span| inside(copy, *span)) {
+                    break;
+                }
+                through.push(copy.call);
+                at = copy.call;
+            }
+            through.into()
+        };
+        for block in &mut function.blocks {
+            let mut insts = Vec::with_capacity(block.insts.len());
+            for mut inst in std::mem::take(&mut block.insts) {
+                inst.through = through_of(inst.span);
+                let passed = match &inst.kind {
+                    InstKind::Builtin { name, args, .. }
+                        if name == "error.raised" || name == "error.passed" =>
+                    {
+                        Some(args.clone())
+                    }
+                    _ => None,
+                };
+                let through = inst.through.clone();
+                insts.push(inst);
+                let Some(args) = passed else { continue };
+                for call in through {
+                    let name = "error.passed".to_owned();
+                    let kind = InstKind::Builtin { dest: None, name, args: args.clone(), changes: true };
+                    insts.push(Inst::at(kind, call));
+                }
+            }
+            block.insts = insts;
+            if let Terminator::NoMatch { span, through, .. } | Terminator::Stop { span, through, .. } =
+                &mut block.end
+            {
+                *through = through_of(*span);
+            }
         }
     }
 }
@@ -302,7 +383,7 @@ struct Loop {
     depth: usize,
 }
 
-/// The capabilities, whose methods the engines provide.
+/// The capabilities, whose methods the runtime provides.
 pub(crate) const CAPABILITIES: [&str; 11] =
     ["Stdout", "Fs", "Clock", "Args", "Stdin", "Process", "Entropy", "Net", "Env", "Signals", "Stderr"];
 
@@ -357,7 +438,7 @@ struct Context<'a> {
     /// Why a type can't load a layout its kit's `pack.lock` holds for it.
     layout_problems: std::cell::RefCell<Vec<String>>,
     /// The standard library's `@intrinsic` functions, which have no body: a call to one is an
-    /// [`InstKind::Builtin`] of its key, which each engine provides.
+    /// [`InstKind::Builtin`] of its key, which the backend provides.
     intrinsics: HashSet<String>,
     /// How the backend wants the program lowered.
     options: Options,
@@ -385,7 +466,6 @@ impl Context<'_> {
                 true
             }
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Iterator(item, _)
             | Type::Set(item)
             | Type::Optional(item)
@@ -470,6 +550,9 @@ struct Lowering<'a> {
     written_types: Vec<Type>,
     /// Set while lowering a `list.pop()` whose list is known not to be empty.
     popping: bool,
+    /// The arguments of the builtin call being lowered, already worked out, as a `pop(at)` tested
+    /// before its call has its argument.
+    given_args: Option<Vec<Operand>>,
     /// What the `with` blocks being lowered run when a failure leaves from inside what they
     /// call, innermost last.
     on_failure: Vec<failure::OnFailure<'a>>,
@@ -639,6 +722,7 @@ impl<'a> Lowering<'a> {
             yielded: Vec::new(),
             written_types: Vec::new(),
             popping: false,
+            given_args: None,
             on_failure: Vec::new(),
             plain_rounds: 0,
             retyped: Vec::new(),
@@ -727,6 +811,19 @@ impl<'a> Lowering<'a> {
         self.locals.get(local.0).map_or(Type::Unknown, |held| held.ty.clone())
     }
 
+    /// An operator's two sides, each a number written out, in an operation of a sized number, as
+    /// `16.0 / 9.0` where an `f32` goes: the left one is put in a local of that size first, so
+    /// it's worked out in that size, as one beside a sized number is. Any other two as they are.
+    fn sized_sides(&mut self, (lhs, rhs): (Operand, Operand), ty: &Type, span: Span) -> (Operand, Operand) {
+        let literal = |side: &Operand| matches!(side, Operand::Int(_) | Operand::Float(_));
+        if !matches!(ty, Type::Sized(_)) || !literal(&lhs) || !literal(&rhs) {
+            return (lhs, rhs);
+        }
+        let sized = self.temporary(ty.clone());
+        self.emit(InstKind::Copy { dest: sized, value: lhs }, span);
+        (Operand::Local(sized), rhs)
+    }
+
     fn temporary(&mut self, ty: Type) -> LocalId {
         self.locals.push(Local { name: None, ty, copied: false });
         LocalId(self.locals.len() - 1)
@@ -763,11 +860,11 @@ impl<'a> Lowering<'a> {
         let Some(block) = self.blocks.get_mut(self.current.0) else { return };
         for handle in &handles {
             let lock = InstKind::Lock { handle: handle.clone(), write: false };
-            block.insts.push(Inst { kind: lock, span });
+            block.insts.push(Inst::at(lock, span));
         }
-        block.insts.push(Inst { kind, span });
+        block.insts.push(Inst::at(kind, span));
         for handle in handles.into_iter().rev() {
-            block.insts.push(Inst { kind: InstKind::Unlock { handle }, span });
+            block.insts.push(Inst::at(InstKind::Unlock { handle }, span));
         }
     }
 
@@ -834,6 +931,8 @@ impl<'a> Lowering<'a> {
             Type::Tuple(items) => Type::Tuple(each(items)?),
             Type::List(item) => Type::List(Box::new(self.closures_for_functions(item)?)),
             Type::Optional(item) => Type::Optional(Box::new(self.closures_for_functions(item)?)),
+            // A dict's values, as `{"double": doubled}`'s: its keys are never functions.
+            Type::Dict(key, value) => Type::Dict(key.clone(), Box::new(self.closures_for_functions(value)?)),
             other => other.clone(),
         })
     }
@@ -1023,18 +1122,40 @@ impl<'a> Lowering<'a> {
         let value = self.expr(value)?;
         let dest = self.named_target(target, name)?;
         if let Some(op) = op {
-            let ty = self.local_type(dest);
             let left = before.unwrap_or(Operand::Local(dest));
-            if self.check_operands(op, &left, &value).is_ok() {
-                let kind = InstKind::Binary { dest, op, lhs: left, rhs: value };
-                self.emit(kind, span);
-            } else {
-                let value = self.operate(op, (left, value), &ty, span)?;
-                self.emit(InstKind::Copy { dest, value }, span);
-            }
+            return self.assign_operated(target, (dest, op), (left, value), span);
+        }
+        let ty = self.local_type(dest);
+        let value = self.coerce(value, &ty, span)?;
+        self.emit(InstKind::Copy { dest, value }, span);
+        Ok(())
+    }
+
+    /// `name op= value`, `left` being what `name` held, read first when `value` can change it.
+    fn assign_operated(
+        &mut self,
+        target: &Expr,
+        (dest, op): (LocalId, BinOp),
+        (left, value): (Operand, Operand),
+        span: Span,
+    ) -> Lowered<()> {
+        let ty = self.local_type(dest);
+        // A name a check has shown holds something, as `name += "!"` after `if name is not
+        // None:`, is added to as what it holds, and the sum goes back as the name's type has
+        // it (#2833).
+        let left = self.narrowed(left, target)?;
+        let read = type_in(&self.locals, &left).ok_or("a value has no type")?;
+        if read != ty {
+            let sum = self.operate(op, (left, value), &read, span)?;
+            let value = self.coerce(sum, &ty, span)?;
+            self.emit(InstKind::Copy { dest, value }, span);
+            return Ok(());
+        }
+        if self.check_operands(op, &left, &value).is_ok() {
+            let kind = InstKind::Binary { dest, op, lhs: left, rhs: value };
+            self.emit(kind, span);
         } else {
-            let ty = self.local_type(dest);
-            let value = self.coerce(value, &ty, span)?;
+            let value = self.operate(op, (left, value), &ty, span)?;
             self.emit(InstKind::Copy { dest, value }, span);
         }
         Ok(())
@@ -1233,6 +1354,7 @@ impl<'a> Lowering<'a> {
                 let ty = self.ty(expr)?;
                 let lhs = self.expr(lhs)?;
                 let sides = self.both(lhs, |lowering| lowering.expr(rhs), span)?;
+                let sides = self.sized_sides(sides, &ty, span);
                 self.operate(*op, sides, &ty, span)
             }
             ExprKind::Cond { then, cond, otherwise } => self.conditional(expr, (then, cond, otherwise)),
@@ -1433,13 +1555,14 @@ fn reachable(blocks: Vec<Open>) -> Vec<Block> {
 
 /// The `shared` types a module declares that take a lock. One the standard library ships, like a
 /// connection, is a resource: lowered like a struct around what it holds, with no lock, and a
-/// `with` on it runs its `del` when the block ends.
+/// `with` on it runs its `del` when the block ends. std's `HeldListener` is the one that isn't
+/// (`structs::laid_out_shared`).
 fn shared_types(module: &Module) -> Vec<String> {
     module
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Struct(def) if def.shared && !def.span.in_prelude() => Some(def.name.clone()),
+            Item::Struct(def) if structs::laid_out_shared(def) => Some(def.name.clone()),
             _ => None,
         })
         .collect()

@@ -8,24 +8,24 @@ from std import string
 def row(name: str, score: int) -> str:
     return name.ljust(10, fill=".") + str(score).rjust(6)
 
-test "padding goes on the side it says"():
+test "padding goes on the side it says":
     assert "ab".ljust(4, fill=".") == "ab.." and "7".rjust(3) == "  7"
     assert "ab".center(5, fill="*") == "**ab*" and "abc".center(6, fill="*") == "*abc**"
     assert "-7".zfill(3) == "-07" and "42".zfill(5) == "00042"
     assert "too long".ljust(3) == "too long"
     assert row("fox", score=120) == "fox.......   120"
 
-test "trimming, counting and looking from the end"():
+test "trimming, counting and looking from the end":
     assert "game.fen".removesuffix(".fen") == "game" and "game.fen".removeprefix("x") == "game.fen"
     assert "ababa".count("aba") == 1 and "aaa".count("") == 4
     assert "abcabc".rfind("bc") == 4 and "abc".rfind("z") is None
 
-test "case changes by word"():
+test "case changes by word":
     assert "fOX".capitalize() == "Fox" and "".capitalize() == ""
     assert "red fox's den".title() == "Red Fox'S Den"
     assert "été au lac".title() == "Été Au Lac"
 
-test "wrapping fills each line, and breaks a word too long for one"():
+test "wrapping fills each line, and breaks a word too long for one":
     assert (
         string.wrap("the quick brown fox jumps over the lazy dog", width=10)
         == ["the quick", "brown fox", "jumps over", "the lazy", "dog"]
@@ -34,12 +34,12 @@ test "wrapping fills each line, and breaks a word too long for one"():
     assert string.wrap("   ", width=4) == []
     assert string.fill("a b c", width=3) == "a b\nc"
 
-test "dedent and indent go both ways"():
+test "dedent and indent go both ways":
     assert string.dedent("    a\n      b\n\n    c") == "a\n  b\n\nc"
     assert string.indent("a\n\nb", prefix="> ") == "> a\n\n> b"
     assert string.dedent(string.indent("x\n  y", prefix="    ")) == "x\n  y"
 
-test "the sets of characters are Python's"():
+test "the sets of characters are Python's":
     assert string.ASCII_LETTERS == string.ASCII_LOWERCASE + string.ASCII_UPPERCASE
     assert len(string.DIGITS) == 10 and len(string.HEX_DIGITS) == 22
     assert len(string.PUNCTUATION) == 32 and len(string.WHITESPACE) == 6

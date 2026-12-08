@@ -1,5 +1,0 @@
-error: index 2 is out of range for length 1
- --> <dir>/pop_missing.fen:3:9
-  |
-3 |     _ = some.pop(2)
-  |         ^^^^^^^^^^^

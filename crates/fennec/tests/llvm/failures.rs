@@ -3225,23 +3225,6 @@ fn file_chunks_and_lines_fail_rather_than_end_early() -> std::io::Result<()> {
     Ok(())
 }
 
-/// A `Buffer` popped empty, or inserted into past its end, fails with a buffer's own message,
-/// not as a list does.
-#[test]
-fn an_empty_buffer_fails_to_pop_as_pinned() -> std::io::Result<()> {
-    if !ready() {
-        return Ok(());
-    }
-    same_as_pinned(
-        "empty_buffer",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.push(\"fox\")\n    stdout.print(kept.pop())\n    stdout.print(kept.pop())\n",
-    )?;
-    same_as_pinned(
-        "buffer_insert",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.insert(0, \"fox\")\n    kept.insert(1, \"kit\")\n    stdout.print(kept[0], kept[1])\n    kept.insert(5, \"den\")\n    stdout.print(kept[0])\n",
-    )
-}
-
 /// A field grown by a call that fails keeps what it had: the call runs before the field is read,
 /// so a failure out of it leaves the field as the last `+=` that finished left it, and what the
 /// calls print comes out in order.
@@ -3739,7 +3722,7 @@ def first(items: list[int], at: int) -> int:
 
 def popped(counts: dict[str, int], key: str) -> int:
     mut mine = counts
-    return mine.pop(key)
+    return mine.pop(key) else 0
 
 def by_size(items: list[int]) -> list[int]:
     return sorted(items, key=n => -n)
@@ -4356,7 +4339,7 @@ def main(stdout: Stdout):
 
 /// A function whose only way to fail is one of these still says it can, so it builds.
 #[test]
-fn a_function_failing_only_in_max_min_or_pop_builds() -> std::io::Result<()> {
+fn a_function_failing_only_in_max_min_or_a_key_builds() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
@@ -4375,7 +4358,8 @@ def shortest(words: list[str]) -> str:
     return min(words, key=word => len(word))
 
 def gone(ref ages: dict[str, int]):
-    _ = ages.pop("nine")
+    _ = ages["nine"]
+    ages.discard("nine")
 
 def main(stdout: Stdout):
     values = [1, 9, 2]

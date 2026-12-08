@@ -367,7 +367,6 @@ pub(crate) fn method(ty: &Type, name: &str) -> Option<Method> {
         ty,
         Type::List(_)
             | Type::Array(..)
-            | Type::Buffer(_)
             | Type::Set(_)
             | Type::Dict(..)
             | Type::Table(_)
@@ -386,7 +385,6 @@ pub(crate) fn method(ty: &Type, name: &str) -> Option<Method> {
     }
     match ty {
         Type::List(item) => list_method(item, name),
-        Type::Buffer(item) => buffer_method(item, name),
         Type::Set(item) => set_method(item, name),
         Type::Dict(key, value) => dict_method(key, value, name),
         Type::Table(item) => id_map_method(item, name),
@@ -405,23 +403,9 @@ fn list_method(item: &Type, name: &str) -> Option<Method> {
         "clear" => changes(&[], Type::Unit),
         "remove_where" => changes(&[], Type::Unit).receiving(&item).any_args(),
         "sort" => changes(&[], Type::Unit).receiving(&item),
-        "pop" => changes(&[Type::Int], item).optional(1),
-        _ => return None,
-    })
-}
-
-/// `Buffer[T]`'s methods. `b[i]` and `b[i] = v` are indexing, as for a list.
-fn buffer_method(item: &Type, name: &str) -> Option<Method> {
-    let item = item.clone();
-    Some(match name {
-        "push" => changes(std::slice::from_ref(&item), Type::Unit),
-        "pop" => changes(&[], item),
-        "extend" => changes(&[Type::Buffer(Box::new(item.clone()))], Type::Unit),
-        "insert" => changes(&[Type::Int, item], Type::Unit),
-        "remove" => changes(&[Type::Int], item),
-        "reserve" | "truncate" => changes(&[Type::Int], Type::Unit),
+        "pop" => changes(&[Type::Int], Type::optional(item)).optional(1),
+        "reserve" => changes(&[Type::Int], Type::Unit),
         "capacity" => reads(&[], Type::Int),
-        "is_unique" => reads(&[], Type::Bool),
         _ => return None,
     })
 }
@@ -437,7 +421,7 @@ fn set_method(item: &Type, name: &str) -> Option<Method> {
 fn dict_method(key: &Type, value: &Type, name: &str) -> Option<Method> {
     let (key, value) = (key.clone(), value.clone());
     Some(match name {
-        "pop" => changes(&[key], value),
+        "pop" => changes(&[key], Type::optional(value)),
         "get" => reads(&[key, value.clone()], Type::optional(value)).optional(1),
         "keys" => reads(&[], Type::list(key)),
         "values" => reads(&[], Type::list(value)),
@@ -786,11 +770,6 @@ impl FnCx<'_> {
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
             self.error(get_with_default(object, args, span, (*key, *default)));
             return value.as_ref().clone();
-        }
-        // `pop()` gives `None` for an empty list. `pop(at)` fails on a position that isn't there,
-        // as `items[at]` does.
-        if let (Type::List(item), "pop", []) = (ty, name, plain.as_slice()) {
-            return Type::optional(item.as_ref().clone());
         }
         method.returns
     }
@@ -1486,7 +1465,6 @@ impl FnCx<'_> {
 fn peek_item(ty: &Type) -> Type {
     match ty {
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Set(item)
         | Type::Iterator(item, _)
         | Type::Table(item)
@@ -1652,7 +1630,6 @@ mod declared {
             "list" => Type::List(param(0)),
             "set" => Type::Set(param(0)),
             "dict" => Type::Dict(param(0), param(1)),
-            "Buffer" => Type::Buffer(param(0)),
             "Table" => Type::Table(param(0)),
             other => Type::named(other),
         }

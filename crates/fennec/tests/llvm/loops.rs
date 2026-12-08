@@ -820,26 +820,26 @@ def main(stdout: Stdout):
     Ok(())
 }
 
-/// `reserve(n)` makes room for `n` more than a buffer holds, as Rust's `Vec::reserve` does, so
-/// adding `n` items after it never grows. It once made room for `n` in all: a buffer holding 4
-/// that reserved 20 had room for 20, not 24, and one holding 20 that reserved 20 got none.
+/// `reserve(n)` makes room for `n` more than a list holds, as Rust's `Vec::reserve` does, so
+/// adding `n` items after it never grows. It once made room for `n` in all: one holding 4 that
+/// reserved 20 had room for 20, not 24, and one holding 20 that reserved 20 got none.
 #[test]
-fn a_buffer_reserves_room_for_that_many_more() -> std::io::Result<()> {
+fn a_list_reserves_room_for_that_many_more() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
     let printed = printed_by(
-        "buffer_reserve",
+        "list_reserve",
         "def main(stdout: Stdout):
-    mut squares = Buffer[int]()
+    mut squares: list[int] = []
     for i in range(4):
-        squares.push(i * i)
+        squares.append(i * i)
     squares.reserve(20)
     stdout.print(squares.capacity() >= len(squares) + 20, squares.capacity())
     # Adding the 20 leaves its room as it was.
     mut room = squares.capacity()
     for i in range(20):
-        squares.push(i)
+        squares.append(i)
     stdout.print(len(squares), squares.capacity() == room)
     # It holds 24 now, and reserving 20 more makes room for 44, where it once made none.
     squares.reserve(20)

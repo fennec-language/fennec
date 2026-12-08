@@ -127,7 +127,7 @@ enum Value {
     Tally(i64),
     /// A `dict[str, int]`, in the order its keys went in.
     Counts(Vec<(String, i64)>),
-    /// A `Buffer[int]`'s filled slots.
+    /// A list with room reserved: its items.
     Buf(Vec<i64>),
     /// A `shared Outer`, by where its number is.
     Outer(usize),
@@ -426,10 +426,7 @@ impl Bag {
                     }
                 }
                 Op::SelfAssigned => {}
-                Op::PopCount(key) => {
-                    let at = self.counts.iter().position(|(held, _)| held == key)?;
-                    self.counts.remove(at);
-                }
+                Op::PopCount(key) => self.counts.retain(|(held, _)| held != key),
             }
         }
         Some(self)
@@ -1412,7 +1409,7 @@ fn shown(value: &Value) -> String {
         Value::Node(tree) => tree.shown(),
         Value::Nodes(trees) => trees_shown(trees),
         Value::Texts(texts) => texts_shown(texts),
-        // A buffer prints as a list does.
+        // A list with room reserved prints as any list does.
         Value::Buf(items) => shown(&Value::Ints(items.clone())),
         Value::Float(bits) => float_text(f64::from_bits(*bits)),
         Value::Counts(pairs) => {
@@ -1467,7 +1464,7 @@ impl Machine {
             _ => Vec::new(),
         };
         let (first, second) = match op {
-            BufOp::Push(value) | BufOp::Remove(value) | BufOp::Truncate(value) => {
+            BufOp::Push(value) | BufOp::Remove(value) | BufOp::Reserve(value) => {
                 (Some(int(&self.expr(value)?)?), None)
             }
             BufOp::Set(at, value) | BufOp::Insert(at, value) => {
@@ -1479,7 +1476,7 @@ impl Machine {
         match (op, first, second) {
             (BufOp::Push(_), Some(value), _) => items.push(value),
             (BufOp::Pop, ..) => {
-                items.pop().ok_or(Stop::Failed)?;
+                items.pop();
             }
             (BufOp::Set(..), Some(at), Some(value)) => {
                 *items.get_mut(place(at)?).ok_or(Stop::Failed)? = value;
@@ -1498,7 +1495,9 @@ impl Machine {
                 }
                 items.remove(at);
             }
-            (BufOp::Truncate(_), Some(count), _) => items.truncate(place(count)?),
+            (BufOp::Reserve(_), Some(more), _) => {
+                place(more)?;
+            }
             (BufOp::Extend(_), ..) => items.extend(other),
             _ => return Err(Stop::Unsure),
         }
@@ -3578,10 +3577,11 @@ impl Machine {
             None => "None".to_owned(),
         };
         let missing = alone(3);
-        // `pop(at)` and `remove` give the item, a `T?`, so `else` takes a `None` held for the default.
+        // `remove(value)` finds only a value, never a `None` held, so `else` gives the default only
+        // for what isn't there.
         let taken = |item: Option<Option<usize>>| item.flatten().map_or_else(|| missing.clone(), alone);
-        // `pop()` gives a `T??`, which keeps a `None` held apart from the list being empty: `else`
-        // takes off only the outer one, so a `None` held comes out as itself.
+        // `pop()` and `pop(at)` give a `T??`, which keeps a `None` held apart from nothing being
+        // there: `else` takes off only the outer one, so a `None` held comes out as itself.
         let popped = |item: Option<Option<usize>>| match item {
             None => missing.clone(),
             Some(None) => "None".to_owned(),
@@ -3606,7 +3606,7 @@ impl Machine {
                         PopWay::Middle => list.len() / 2,
                         _ => list.len() - 1,
                     };
-                    lines.push(taken(Some(list.remove(at))));
+                    lines.push(popped(Some(list.remove(at))));
                 }
                 PopWay::First | PopWay::Middle | PopWay::Last => {}
                 PopWay::Removed => {
@@ -4462,7 +4462,7 @@ impl Machine {
             Expr::BufAt(buffer, at) => {
                 let items = self.buffer_of(buffer)?;
                 let at = int(&self.expr(at)?)?;
-                // Counting from the end isn't said for a buffer.
+                // Counting from the end is left to the list programs.
                 let at = usize::try_from(at).map_err(|_| Stop::Unsure)?;
                 Value::Int(items.get(at).copied().ok_or(Stop::Failed)?)
             }

@@ -23,7 +23,7 @@ def main(stdout: Stdout):
             by_pair[key] = []
         by_pair[key].append(i)
     stdout.print(len(by_pair), by_pair[(1, "k1")], (19, "k9") in by_pair)
-    popped = by_pair.pop((1, "k1"))
+    popped = by_pair.pop((1, "k1")) else []
     stdout.print(len(popped), (1, "k1") in by_pair, len(by_pair))
     by_pair[(1, "k1")] = [7]
     stdout.print(by_pair[(1, "k1")], by_pair.keys()[len(by_pair) - 1])

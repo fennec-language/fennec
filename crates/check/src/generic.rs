@@ -201,7 +201,6 @@ impl FnCx<'_> {
             // A handle isn't a plain value (`values.rs`).
             ty if self.checker.handle_of(ty).is_some() => false,
             Type::List(_)
-            | Type::Buffer(_)
             | Type::Set(_)
             | Type::Dict(..)
             | Type::Table(_)

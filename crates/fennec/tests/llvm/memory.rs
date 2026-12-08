@@ -1570,7 +1570,7 @@ def main(stdout: Stdout):
             seed = next(seed)
             if seed % 3 == 0:
                 got = heap.pop() else -1
-                expected = model.pop(0) if len(model) > 0 else -1
+                expected = model.pop(0) else -1
                 if got != expected:
                     wrong += 1
                 popped += 1
@@ -1583,7 +1583,7 @@ def main(stdout: Stdout):
                 wrong += 1
         # What's left comes out in order.
         while len(model) > 0:
-            if (heap.pop() else -1) != model.pop(0):
+            if (heap.pop() else -1) != (model.pop(0) else -2):
                 wrong += 1
         if heap.pop() is not None:
             wrong += 1

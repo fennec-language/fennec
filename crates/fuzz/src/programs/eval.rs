@@ -426,10 +426,7 @@ impl Bag {
                     }
                 }
                 Op::SelfAssigned => {}
-                Op::PopCount(key) => {
-                    let at = self.counts.iter().position(|(held, _)| held == key)?;
-                    self.counts.remove(at);
-                }
+                Op::PopCount(key) => self.counts.retain(|(held, _)| held != key),
             }
         }
         Some(self)

@@ -1916,7 +1916,7 @@ def kept(ref xs: list[int], ys: list[int]) -> int:
     return show(xs, len(ys)) + show(ys, len(xs))
 
 def changed(ref xs: list[int]) -> int:
-    return show(xs, xs.pop(0))
+    return show(xs, xs.pop(0) else 0)
 ",
     )
     .unwrap();

@@ -873,8 +873,9 @@ def play(speakers: Speakers, input: Input) fails Closed | Crashed:
   `launch`'s own options, `stop_after=` and `inbox_size=`, sit outside it. <!-- claim: launch-own-options-stop-after -->
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end, as `sounds`. <!-- claim: parameter-typed-inbox-t-makes -->
   The enum is the protocol, so you can only send real cases and the task must handle each one. <!-- claim: enum-protocol-you-can-only -->
-  A task with no messages takes no inbox: `with launch(() => autosave(rooms, fs, clock)?)?:`. <!-- claim: task-with-no-messages-takes -->
+  A task with no messages takes no inbox: `with launch(() => autosave(rooms, fs, clock))?:`. <!-- claim: task-with-no-messages-takes -->
 - The `?` on its line covers the task: `with launch(...)` fails with the task's errors and `Crashed`, from `std.concurrent`, where the block ends. <!-- claim: line-covers-task-with-launch -->
+  The task's call takes no `?` of its own: `launch` takes its failure as the task's own, as `except` takes one, and a `?` there is a compile error with a fix that takes it off. <!-- claim: task-call-takes-no-own -->
   `inbox_size=` is 16 unless given. <!-- claim: inbox-size-16-unless-given -->
   A task runs on the runtime's threads, with what it captured copied for it. <!-- claim: task-runs-runtime-threads-with -->
 - Channels are always bounded, and `send` waits when one is full. <!-- claim: channels-always-bounded-send-waits -->
@@ -1342,6 +1343,7 @@ user = found else return f"Nobody here is called {name}."
   Nothing else can end the process. <!-- claim: nothing-else-can-end-process -->
 - A failure passes up only with `?`, so every place one can is marked: `return load(path)` in a function that fails is a compile error, and `fennec fix` adds the `?`. <!-- claim: failure-passes-up-only-with -->
   An arrow function is held to it too: `failure_of(() => load(path)?)`, whose `?` passes the failure up as the arrow's own, not the function's around it. <!-- claim: arrow-function-held-too-failure -->
+  The one arrow that isn't is the task `launch` is given, whose failure `launch` takes. <!-- claim: one-arrow-isnt-task-launch -->
   An arrow that can fail is refused where a builtin takes a function it calls, as `sorted`'s `key=`, which nothing there expects to fail. <!-- claim: arrow-can-fail-refused-where -->
   One a builtin keeps as a value, as `append` into a `list[() -> int fails Shut]`, goes where its type does. <!-- claim: one-builtin-keeps-as-value -->
 - `?` means the same everywhere, `parallel` included: a failure in one round passes up out of the loop once the other rounds stop. <!-- claim: means-same-everywhere-parallel-included -->
@@ -2005,7 +2007,7 @@ def main(net: Net, fs: Fs, clock: Clock, stdout: Stdout):
     shared rooms = dict[str, Room]()
     with sqlite.open(fs, "chat.db")? as db:
         _ = db.execute(t"create table if not exists messages (room text, author text, text text)")?
-        with launch(() => autosave(rooms, fs, clock)?, stop_after=5s)?:
+        with launch(() => autosave(rooms, fs, clock), stop_after=5s)?:
             with net.listen(9000)? as server:
                 # each connection gets its own task, and closes when its round ends
                 for conn in parallel(server):

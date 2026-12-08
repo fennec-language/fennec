@@ -77,7 +77,7 @@ pub(crate) enum Change {
     SetCount(usize, Arg),
     /// `_ = held.counts.remove(key)`, which takes nothing for a key that isn't there.
     Remove(usize),
-    /// `_ = held.counts.pop(key)`, which crashes for a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which gives `None` for a key that isn't there.
     PopCount(usize),
     /// `held.rows[at].append(arg)`, which crashes for a row outside the list.
     AppendRow(i64, Arg),
@@ -341,10 +341,7 @@ impl Bag {
                     }
                 }
                 Change::Remove(at) => bag.counts.retain(|(held, _)| *held != key(*at)),
-                Change::PopCount(at) => {
-                    let place = bag.counts.iter().position(|(held, _)| *held == key(*at)).ok_or(crashed)?;
-                    bag.counts.remove(place);
-                }
+                Change::PopCount(at) => bag.counts.retain(|(held, _)| *held != key(*at)),
                 Change::AppendRow(at, arg) => {
                     let value = bag.arg(*arg, number)?;
                     let at = place_in(*at, bag.rows.len()).ok_or(crashed)?;

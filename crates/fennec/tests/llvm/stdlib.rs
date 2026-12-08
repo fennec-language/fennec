@@ -3949,8 +3949,7 @@ fn small_calls_fail_as_pinned() -> std::io::Result<()> {
         "pop_missing",
         "def main(stdout: Stdout):
     mut some = [1]
-    _ = some.pop(2)
-    stdout.print(some)
+    stdout.print(some.pop(2), some.pop(-2), some)
 ",
     )
 }

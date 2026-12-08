@@ -1844,8 +1844,10 @@ export struct SortedMap[K: Ordered, V]:
         left = self._nodes[parent].children[i]
         right = self._nodes[parent].children[i + 1]
         moved = self._nodes[right]
-        key = self._nodes[parent].keys.pop(i)
-        value = self._nodes[parent].values.pop(i)
+        key = self._nodes[parent].keys[i]
+        value = self._nodes[parent].values[i]
+        _ = self._nodes[parent].keys.pop(i)
+        _ = self._nodes[parent].values.pop(i)
         self._nodes[left].keys.append(key)
         self._nodes[left].values.append(value)
         self._nodes[left].keys.extend(moved.keys)
@@ -1872,20 +1874,26 @@ export struct SortedMap[K: Ordered, V]:
             left = self._nodes[at].children[i - 1]
             self._nodes[child].keys.insert(0, self._nodes[at].keys[i - 1])
             self._nodes[child].values.insert(0, self._nodes[at].values[i - 1])
-            self._nodes[at].keys[i - 1] = self._nodes[left].keys.pop(-1)
-            self._nodes[at].values[i - 1] = self._nodes[left].values.pop(-1)
+            self._nodes[at].keys[i - 1] = self._nodes[left].keys[-1]
+            self._nodes[at].values[i - 1] = self._nodes[left].values[-1]
+            _ = self._nodes[left].keys.pop()
+            _ = self._nodes[left].values.pop()
             if len(self._nodes[left].children) > 0:
-                grandchild = self._nodes[left].children.pop(-1)
+                grandchild = self._nodes[left].children[-1]
+                _ = self._nodes[left].children.pop()
                 self._nodes[child].children.insert(0, grandchild)
             return child
         if i + 1 < siblings and len(self._nodes[self._nodes[at].children[i + 1]].keys) > fewest:
             right = self._nodes[at].children[i + 1]
             self._nodes[child].keys.append(self._nodes[at].keys[i])
             self._nodes[child].values.append(self._nodes[at].values[i])
-            self._nodes[at].keys[i] = self._nodes[right].keys.pop(0)
-            self._nodes[at].values[i] = self._nodes[right].values.pop(0)
+            self._nodes[at].keys[i] = self._nodes[right].keys[0]
+            self._nodes[at].values[i] = self._nodes[right].values[0]
+            _ = self._nodes[right].keys.pop(0)
+            _ = self._nodes[right].values.pop(0)
             if len(self._nodes[right].children) > 0:
-                grandchild = self._nodes[right].children.pop(0)
+                grandchild = self._nodes[right].children[0]
+                _ = self._nodes[right].children.pop(0)
                 self._nodes[child].children.append(grandchild)
             return child
         if i + 1 < siblings:

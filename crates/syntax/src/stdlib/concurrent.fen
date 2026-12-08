@@ -1145,11 +1145,13 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
         elif note.kind == WANT:
             reply = note.reply else continue
             if len(open_free) > 0:
-                told(keepers[open_free.pop(0)], KeeperOrder[T](reply=reply))
+                told(keepers[open_free[0]], KeeperOrder[T](reply=reply))
+                _ = open_free.pop(0)
             elif first_to_come and for_first is None:
                 for_first = reply
             elif len(empty_free) > 0:
-                told(keepers[empty_free.pop(0)], KeeperOrder[T](reply=reply))
+                told(keepers[empty_free[0]], KeeperOrder[T](reply=reply))
+                _ = empty_free.pop(0)
             else:
                 waiting.append(reply)
         elif note.kind == GAVE_UP:
@@ -1181,7 +1183,8 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
             if lent_first:
                 pass
             elif len(waiting) > 0 and not stopping:
-                told(keepers[keeper], KeeperOrder[T](reply=waiting.pop(0)))
+                told(keepers[keeper], KeeperOrder[T](reply=waiting[0]))
+                _ = waiting.pop(0)
             elif note.kind == EMPTY or (note.kind == HELLO and keeper != 0):
                 empty_free.append(keeper)
             else:

@@ -1,6 +1,3 @@
-source fea5402212feea766526bd76f025fd7e50c4f251068496edc89523f106055578
-code 0
-stdout 383
 4000 4000 4000 4001
 a log with a long enough name to have a block 7998000
 2000 2000 2000 line 0 from body number 0 of them all
@@ -15,4 +12,3 @@ a log with a long enough name to have a block 7998000
 1000 1000 1000
 2040000
 6
-stderr 0

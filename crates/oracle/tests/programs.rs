@@ -599,10 +599,6 @@ fn a_missing_key_says_the_dict_has_no_key() {
             "error: the dict has no key \"bo\"\n --> test.fen:3:18",
         ),
         (
-            "mut ages = {'ann': 3}\n    stdout.print(ages.pop('bo'))",
-            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
-        ),
-        (
             "mut ages = {'ann': 3}\n    ages['bo'] += 1\n    stdout.print(ages)",
             "error: the dict has no key \"bo\"\n --> test.fen:3:5",
         ),

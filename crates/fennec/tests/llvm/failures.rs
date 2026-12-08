@@ -3739,7 +3739,7 @@ def first(items: list[int], at: int) -> int:
 
 def popped(counts: dict[str, int], key: str) -> int:
     mut mine = counts
-    return mine.pop(key)
+    return mine.pop(key) else 0
 
 def by_size(items: list[int]) -> list[int]:
     return sorted(items, key=n => -n)
@@ -4356,7 +4356,7 @@ def main(stdout: Stdout):
 
 /// A function whose only way to fail is one of these still says it can, so it builds.
 #[test]
-fn a_function_failing_only_in_max_min_or_pop_builds() -> std::io::Result<()> {
+fn a_function_failing_only_in_max_min_or_a_key_builds() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
@@ -4375,7 +4375,8 @@ def shortest(words: list[str]) -> str:
     return min(words, key=word => len(word))
 
 def gone(ref ages: dict[str, int]):
-    _ = ages.pop("nine")
+    _ = ages["nine"]
+    ages.discard("nine")
 
 def main(stdout: Stdout):
     values = [1, 9, 2]

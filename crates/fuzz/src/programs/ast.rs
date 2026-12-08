@@ -296,7 +296,7 @@ pub(crate) enum Op {
     CountsCopied(&'static str, Amount),
     /// `held.items = held.items` and `held.counts = held.counts`, which change nothing.
     SelfAssigned,
-    /// `_ = held.counts.pop(key)`, which crashes on a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which gives `None` for a key that isn't there.
     PopCount(&'static str),
 }
 

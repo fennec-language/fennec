@@ -2923,11 +2923,11 @@ def main(stdout: Stdout):
         set_token(ref token, other)
         mut people = [Person(long + "a", 1), Person(long + "b", 2), Person(long + "c", 3)]
         gone = people.pop() else return
-        first = people.pop(0)
+        first = people.pop(0) else return
         _ = people.pop()
         mut tokens = [Token.Word(long + "a"), Token.Blank, Token.Word(long + "b"), Token.Word(long + "c")]
         last = tokens.pop() else return
-        early = tokens.pop(0)
+        early = tokens.pop(0) else return
         _ = tokens.pop(0)
         tokens.remove_where((item) => item == .Blank)
         total += len(gone.name) + len(first.name) + len(people) + len(tokens)

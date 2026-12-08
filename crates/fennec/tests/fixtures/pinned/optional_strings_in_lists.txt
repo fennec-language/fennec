@@ -1,8 +1,0 @@
-source 2cff2f2d74240a6040d72b35ee3bb4ea1e7e7cae74b28498dc42196cb590e50e
-code 0
-stdout 139
-["short", None, "a string long enough that it has a block of its own"] 3
-short
-missing
-a string long enough that it has a block of its own
-stderr 0

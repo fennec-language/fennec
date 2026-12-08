@@ -1,6 +1,0 @@
-source f71d22fe2d63db39780187f95b9cac59f4a42114a90c02c27cdb3b5794087f8d
-code 0
-stdout 152
--1 [Unit(tags=[1, 9], hp=1), Unit(tags=[2, 9], hp=2), Unit(tags=[3], hp=5)]
--2 [Unit(tags=[1, 8], hp=0), Unit(tags=[2, 8], hp=1), Unit(tags=[3], hp=5)]
-stderr 0

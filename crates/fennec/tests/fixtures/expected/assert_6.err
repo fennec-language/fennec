@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_6.fen:31:12
+   |
+31 |     assert "q" in ["a"]
+   |            ^^^^^^^^^^^^
+   |
+   = help: the left side is "q" and the right side is ["a"]

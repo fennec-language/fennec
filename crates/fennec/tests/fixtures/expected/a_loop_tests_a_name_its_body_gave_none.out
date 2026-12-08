@@ -1,6 +1,3 @@
-source e25785405f111be219a72d4ea6454251d686076d6653f1f56164a57970d08d72
-code 0
-stdout 215
 False 0
 True 1
 True 2
@@ -30,4 +27,3 @@ False 0
 True 1
 False 0
 True 1
-stderr 0

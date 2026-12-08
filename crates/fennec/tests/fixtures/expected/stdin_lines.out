@@ -1,6 +1,3 @@
-source 55f4f9cdfcab08b97611ac344db52c247944131b861cf07e7fc12817fd589159
-code 0
-stdout 217
 False
 one
 two
@@ -21,4 +18,3 @@ again
 this Process can run only `echo`, so it can't run `ls`
 ["first", "second"]
 True
-stderr 0

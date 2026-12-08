@@ -117,11 +117,6 @@ fn inline_words(text: &str) -> Option<[u64; 3]> {
 }
 
 impl Emit<'_, '_, '_> {
-    /// Whether strings are held as headers.
-    pub(crate) fn headers(&self) -> bool {
-        self.module.layouts.text_headers()
-    }
-
     /// One word of a header.
     pub(crate) fn header_word(&mut self, header: &str, at: u32) -> String {
         let word = self.temp();
@@ -323,15 +318,12 @@ impl Emit<'_, '_, '_> {
     }
 
     /// Runs `body` with strings as blocks: each header given as its block, or a block made for
-    /// it when it's inline, which is let go of after. Without headers, the values are blocks.
+    /// it when it's inline, which is let go of after.
     pub(crate) fn on_blocks<const N: usize, R>(
         &mut self,
         values: [&str; N],
         body: impl FnOnce(&mut Self, [String; N]) -> R,
     ) -> R {
-        if !self.headers() {
-            return body(self, values.map(str::to_owned));
-        }
         let made = values.map(|value| self.text_block(value));
         self.made_for_body.push(made.to_vec());
         let result = body(self, made.clone().map(|(block, _)| block));
@@ -342,10 +334,9 @@ impl Emit<'_, '_, '_> {
         result
     }
 
-    /// A string's new block, owned once, as a string value: its header, taking over the owner,
-    /// or the block itself without headers.
+    /// A string's new block, owned once, as a string value: its header, taking over the owner.
     pub(crate) fn text_value(&mut self, block: &str) -> String {
-        if self.headers() { self.text_from_block(block) } else { block.to_owned() }
+        self.text_from_block(block)
     }
 
     /// `==` on two optional strings held as headers, all zero for `None`: the same words are equal,
@@ -459,7 +450,7 @@ impl Emit<'_, '_, '_> {
     /// A value from where something holds a string as a block, as a string value: a header
     /// with an owner of its own (the third half says it has one), or the value as it is.
     pub(crate) fn as_header(&mut self, kind: &Kind, value: &str) -> (Kind, String, bool) {
-        if *kind == Kind::TextBlock && self.headers() {
+        if *kind == Kind::TextBlock {
             return (Kind::Str, self.text_from_borrowed_block(value), true);
         }
         (kind.clone(), value.to_owned(), false)
@@ -563,7 +554,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// `text += more` on a local that owns its string: a string in a block grows in place when
-    /// nothing else holds it and it has room, as without headers; anything else is joined.
+    /// nothing else holds it and it has room; anything else is joined.
     pub(crate) fn header_append(&mut self, dest: fennec_ir::LocalId, a: &str, b: &str) -> Result<(), String> {
         let in_block = self.header_in_block(a);
         let (grow, join, done) =
@@ -603,9 +594,6 @@ impl Emit<'_, '_, '_> {
         name: &str,
         args: &[fennec_ir::Operand],
     ) -> Result<(), String> {
-        if !self.headers() {
-            return Err(format!("it calls `{name}` where strings aren't headers"));
-        }
         let (text, _) = self.operand(args.first().ok_or("no text")?)?;
         let (from, _) = self.operand(args.get(1).ok_or("no place")?)?;
         let length = self.header_byte_length(&text);
@@ -657,9 +645,6 @@ impl Emit<'_, '_, '_> {
         dest: fennec_ir::LocalId,
         args: &[fennec_ir::Operand],
     ) -> Result<(), String> {
-        if !self.headers() {
-            return Err("it calls `intrinsics.text_same_at` where strings aren't headers".to_owned());
-        }
         let (text, _) = self.operand(args.first().ok_or("no text")?)?;
         let (start, _) = self.operand(args.get(1).ok_or("no place")?)?;
         let (word, _) = self.operand(args.get(2).ok_or("no word")?)?;
@@ -1240,7 +1225,7 @@ done:
     }
 
     /// `text[index]` on a header: in ASCII text inside it, the byte's character made inline;
-    /// anything else as the runtime does it. A block's counts are read as without headers.
+    /// anything else as the runtime does it. A block's counts are read from the block.
     pub(crate) fn header_index(
         &mut self,
         dest: fennec_ir::LocalId,
@@ -1371,9 +1356,6 @@ done:
         span: fennec_syntax::Span,
     ) -> Result<(), String> {
         let dest = dest.ok_or("no result")?;
-        if !self.headers() {
-            return Err(format!("it calls `{name}` where strings aren't headers"));
-        }
         let (text, _) = self.operand(args.first().ok_or("no argument")?)?;
         if name == "intrinsics.text_of_code" {
             self.declare(&format!(
@@ -1546,9 +1528,6 @@ done:
         dest: fennec_ir::LocalId,
         args: &[fennec_ir::Operand],
     ) -> Result<(), String> {
-        if !self.headers() {
-            return Err("it calls `bytes_text` where strings aren't headers".to_owned());
-        }
         let (data, _) = self.operand(args.first().ok_or("no bytes")?)?;
         let (start, _) = self.operand(args.get(1).ok_or("no start")?)?;
         let (end, _) = self.operand(args.get(2).ok_or("no end")?)?;
@@ -1966,10 +1945,9 @@ done:
         result
     }
 
-    /// A piece put on the end of the block pieces are joined into: a header, with headers, and
-    /// otherwise a string's block.
+    /// A piece put on the end of the block pieces are joined into, as a header.
     pub(crate) fn append_piece(&mut self, block: &str, piece: &str) -> String {
-        if self.headers() { self.append_header(block, piece) } else { self.append_text(block, piece) }
+        self.append_header(block, piece)
     }
 
     /// What kind of value an operand is, without making it.

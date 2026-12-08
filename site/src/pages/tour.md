@@ -172,7 +172,7 @@ def main(entropy: Entropy, stdout: Stdout):
     mut fixed = Random(seed=42)
     # different numbers each run
     mut dice = Random(seed=entropy.seed())
-    stdout.print(fixed.randint(1, high=6), dice.choice(["heads", "tails"]))
+    stdout.print(fixed.randint(1, 6), dice.choice(["heads", "tails"]))
 ```
 
 `Random` has `randint`, `random` for a float from 0.0 up to 1.0, `uniform`, `choice` and `shuffle`. It's for games and simulations: a secret comes from `entropy.bytes(n)`.
@@ -191,7 +191,7 @@ def main(stdout: Stdout):
 
 - A literal default is an `int`, `float`, `str` or `bool`, or an enum case. Writing `limit: int = 8` is an error whose fix drops the `: int`. The type is written when the default is `None`, as in `target: Unit? = None`.
 - An empty collection's default is its constructor: `items = list[str]()`. Inside a function body, `items = []` is fine.
-- Positional calls that are easy to get backwards are compile errors: a bare `True` or `False`, and neighboring arguments of the same type, which could be swapped and still compile. The error says which one to name. The first argument and `self` are exempt, and so are arguments each written as their parameter's name, as `spawn(count, seed)`.
+- When a call passes two or more arguments by position, a bare `True` or `False` among them is passed by name: `copy_file(source, backup, overwrite=True)`. The error says which name to write, and `fennec fix` writes it.
 
 ```fennec
 struct Account:

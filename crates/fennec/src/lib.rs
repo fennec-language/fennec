@@ -36,7 +36,6 @@ mod notices;
 mod parsed;
 mod report;
 mod run;
-mod rust_strings;
 mod test;
 mod test_inputs;
 mod toolchain;
@@ -221,10 +220,8 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fix",
         short: ("fix [path]", "make the fixes check and lint suggest"),
-        lines: "  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file
-  fennec fix --migrate [path]  move it to the forms of 2026-11-11 instead: `except`, `lend x except:`,
-      a `return` on each `def`'s value, and `len(x)`; `--std` does the standard library's code",
-        options: &["--migrate", "--std", "--rust-strings"],
+        lines: "  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file",
+        options: &[],
         valued: &[],
         needs: None,
     },
@@ -441,12 +438,8 @@ fn command() -> ExitCode {
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt_on_big_stack(rest),
         [which @ ("lint" | "check"), rest @ ..] => checking_command(which, rest),
-        ["fix"] => fix::fix(".", false),
-        ["fix", "--migrate"] => fix::fix(".", true),
-        ["fix", "--migrate", "--std"] => fix::migrate_std(),
-        ["fix", "--migrate", "--rust-strings", files @ ..] => rust_strings::migrate_files(files),
-        ["fix", "--migrate", path] => fix::fix(path, true),
-        ["fix", path] => fix::fix(path, false),
+        ["fix"] => fix::fix("."),
+        ["fix", path] => fix::fix(path),
         ["dev", "tokens", path] => dev(fennec_syntax::dump::tokens, path),
         ["dev", "tree", path] => dev(fennec_syntax::dump::tree, path),
         ["dev", "check", path] => dev(check_dump, path),

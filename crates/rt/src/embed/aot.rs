@@ -245,9 +245,15 @@ pub fn failed_for(text: i64) {
 pub fn test_world(fakes: i64) {
     crate::stdlib::net::labels_start_over();
     let capabilities = if real_tests() { TestCapabilities::Real } else { TestCapabilities::Fakes };
-    with(|state: &mut State| {
-        state.world = (fakes != 0).then(|| Box::new(TestWorld::new(capabilities)) as Box<dyn std::any::Any>);
+    let test = (fakes != 0).then(|| {
+        let world = TestWorld::new(capabilities);
+        let capture = world.capture();
+        capture.hold(world);
+        capture
     });
+    let before = with(|state: &mut State| std::mem::replace(&mut state.test, test));
+    // A test before that didn't end has its fakes go now, which hold its capture.
+    drop(before.and_then(|before| before.take_world()));
 }
 
 /// Whether `fennec test --real` runs these tests, with the real capabilities rather than fakes:
@@ -277,12 +283,10 @@ pub fn test_done(number: i64) {
     FAILED_FOR.take();
     // The test's fakes go now rather than with the next test's, so the last test's go too, and
     // what they hold outside the program, like a test's databases, is cleaned up.
-    let world = with(|state: &mut State| state.world.take());
+    let test = with(|state: &mut State| state.test.take());
+    let world = test.as_ref().and_then(|test| test.take_world());
     // A test that failed when a task it started crashed says why the task did.
-    let crash = world
-        .as_ref()
-        .and_then(|world| world.downcast_ref::<TestWorld>())
-        .and_then(|world| world.capture().crash());
+    let crash = test.and_then(|test| test.crash());
     let failure = failure.map(|failure| match crash {
         Some(crash) => {
             let help = match &failure.help {
@@ -404,6 +408,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
 /// `failure` as the end of a run says it, where it is in the program's source and the calls that
 /// led there, on a thread that has the program, as `main`'s and every worker do: a launched task's
 /// crash said on its worker. `None` on any other, as in a test.
+#[cfg(any(test, feature = "threads"))]
 pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<String> {
     SOURCES.with_borrow(|sources| sources.as_ref().map(|sources| rendered(sources, failure)))
 }
@@ -415,10 +420,10 @@ fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
 
 /// The line under a crashed task's report that says which task it was: where `launch` started
 /// it, or that a server started it for a connection.
+#[cfg(any(test, feature = "threads"))]
 pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
     match crashed {
         super::Crashed::Serving => "  = in a task serving a connection\n".to_owned(),
-        #[cfg(any(test, feature = "threads"))]
         super::Crashed::Launched(site) => launched_at(site),
     }
 }

@@ -32,20 +32,6 @@ pub mod lists;
 #[cfg(any(test, feature = "threads"))]
 pub(crate) mod live;
 
-/// Without threads, a runtime counts nothing for `FENNEC_LIVE_REPORT`: its one line is whether a
-/// server has taken a stop the program was asked for (see `live` in the threads build).
-#[cfg(not(any(test, feature = "threads")))]
-pub(crate) mod live {
-    /// A server has taken a stop the program was asked for, and is draining: written to the report,
-    /// if it's asked for, as `stopping 1`, once.
-    pub(crate) fn stop_taken() {
-        let Some(path) = std::env::var_os("FENNEC_LIVE_REPORT").map(std::path::PathBuf::from) else { return };
-        let writing = path.with_extension("writing");
-        if std::fs::write(&writing, "stopping 1\n").is_ok() {
-            let _ = std::fs::rename(&writing, &path);
-        }
-    }
-}
 pub mod conn_calls;
 pub mod notes;
 pub mod numbers;
@@ -58,8 +44,7 @@ pub mod report;
 #[cfg(any(test, feature = "threads"))]
 pub mod serve;
 
-/// Without the `threads` feature, a program has no tasks, so a server takes its connections one
-/// at a time, as looping over it does.
+/// Without the `threads` feature, a program has no tasks, so it can neither launch one nor serve.
 #[cfg(not(any(test, feature = "threads")))]
 pub mod serve {
     use std::time::Duration;
@@ -85,45 +70,12 @@ pub mod serve {
         static FAILED_WITH: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     }
 
-    /// Each round in turn: 1 is a crash, ending only itself; 2 a failure, passing up out of the
-    /// loop; 3 a `break`.
-    /// A server told to `stop_on` signals takes no more once one comes: the connection being
-    /// served finishes, and the loop ends.
-    pub extern "C" fn net_serve(server: i64, body: ConnBody, env: i64) -> i64 {
-        super::write_kept_output();
-        let draining = crate::stdlib::net::drain_on_stop(server);
-        let stopped = || draining.is_some() && crate::signals::stopping();
-        let mut how = 0;
-        while !stopped() {
-            let Ok(conn) = crate::stdlib::net::accepted(server) else { break };
-            // What woke the `accept` may be the stop's own connection.
-            if stopped() {
-                crate::stdlib::net::closed(conn);
-                break;
-            }
-            if !crate::stdlib::net::shook_hands(conn) {
-                crate::stdlib::net::closed(conn);
-                continue;
-            }
-            crate::stdlib::net::serving(Some(conn));
-            let round = body(env, conn, 0);
-            crate::stdlib::net::serving(None);
-            super::write_kept_output();
-            crate::stdlib::net::closed(conn);
-            match round {
-                0 => {}
-                2 => {
-                    how = 2;
-                    break;
-                }
-                3 => break,
-                _ => super::report_failure(super::Crashed::Serving),
-            }
-        }
-        if let Some(listening) = draining {
-            crate::signals::forget(listening);
-        }
-        how
+    /// A server needs a program built with threads, which `fennec build` refuses to build it
+    /// without: it has one serving loop, on the runtime with threads. A second one here took the
+    /// connections one at a time, and behaved otherwise, as a crashed round got no 500.
+    pub extern "C" fn net_serve(_server: i64, _body: ConnBody, _env: i64) -> i64 {
+        super::fail_with(Diagnostic::new("a server needs a program built with threads", Span::default()));
+        0
     }
 
     /// Without tasks, nothing makes way.
@@ -725,10 +677,9 @@ struct State {
     heap: heap::Heap,
     /// The block of each plain capability, by its kind, once it's been asked for.
     capabilities: Vec<i64>,
-    /// A test's fake capabilities, while one that takes them runs. Behind a box whose type is
-    /// known only where one is made, so a program that isn't a test links none of what a test's
-    /// world does, like cleaning up the files its fakes made.
-    world: Option<Box<dyn std::any::Any>>,
+    /// The capture of the test running, while one that takes capabilities runs. It holds the
+    /// test's fakes, for the test and the tasks and ranges it starts.
+    test: Option<std::sync::Arc<crate::fakes::Capture>>,
     /// The program's name, as `args.program`.
     program: String,
     /// What it was given on its command line, as `args`.
@@ -860,7 +811,7 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
         name_ids,
         heap: heap::Heap::new(std::mem::take(&mut tables.statics)).planned(&tables.shapes, &tables.elements),
         capabilities: Vec::new(),
-        world: None,
+        test: None,
         program,
         arguments,
         tables,
@@ -1037,10 +988,10 @@ fn clear_failure() {
 }
 
 /// A task that crashed without ending the program, for its report to say which (#3001).
+#[cfg(any(test, feature = "threads"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::embed) enum Crashed {
     /// One `launch` started, at this place in the source.
-    #[cfg(any(test, feature = "threads"))]
     Launched(Span),
     /// One a server started to serve a connection.
     Serving,
@@ -1050,6 +1001,7 @@ pub(in crate::embed) enum Crashed {
 /// which ends only that task: a server's for a connection, or one `launch` started. Its first line
 /// says a task crashed, and its last which, as a failure that ends the program reads the same
 /// otherwise, and the program goes on.
+#[cfg(any(test, feature = "threads"))]
 fn report_failure(crashed: Crashed) {
     let failure = with(|state| state.failure.take());
     set_failed(0);
@@ -1143,14 +1095,18 @@ fn handle(at: usize) -> i64 {
 }
 
 impl State {
-    /// The fakes of the test running, if one is.
-    fn world(&self) -> Option<&crate::fakes::TestWorld> {
-        self.world.as_ref().and_then(|world| world.downcast_ref())
+    /// What `act` gives with the fakes of the test this runs for: the test's own, or those of the
+    /// test that started the task or range running here. `None` outside a test that takes
+    /// capabilities, and for a task that has outlived its test.
+    fn in_world<R>(&self, act: impl FnOnce(&mut crate::fakes::TestWorld) -> R) -> Option<R> {
+        // A task's own test comes first: one that outlived its test, on the thread of a test that
+        // came after, mustn't reach the later test's fakes.
+        capture_given().or_else(|| self.test.clone())?.in_world(act)
     }
 
-    /// `world`, to change.
-    fn world_mut(&mut self) -> Option<&mut crate::fakes::TestWorld> {
-        self.world.as_mut().and_then(|world| world.downcast_mut())
+    /// Whether the test this runs for has fakes, rather than `fennec test --real`'s real ones.
+    fn faked(&self) -> bool {
+        self.in_world(|world| !world.real()).unwrap_or(false)
     }
 
     fn push(&mut self, value: Value) -> i64 {
@@ -1411,31 +1367,40 @@ thread_local! {
 /// The capture what's started from here prints into: the test's own on the thread running it, or
 /// the one this task or range was given. `None` outside a test.
 pub(in crate::embed) fn capture_here() -> Option<std::sync::Arc<crate::fakes::Capture>> {
-    CAPTURE
-        .with_borrow(Option::clone)
-        .or_else(|| with(|state| state.world().map(crate::fakes::TestWorld::capture)))
+    CAPTURE.with_borrow(Option::clone).or_else(|| with(|state| state.test.clone()))
 }
 
-/// Why a task or range a test started can't use `capability`: the test's fakes are on its own
-/// thread, so on this one the call would reach the real disk, clock or network, which a test
-/// mustn't. `None` for printing, outside a test's task, and in `fennec test --real`, whose tasks
-/// use the real ones as the test does.
+/// Why a task or range a test started can't use `capability` once its test has ended: the test's
+/// fakes went with it, and the call would reach the real disk, clock or network, which a test
+/// mustn't. `None` for printing, outside a test's task, while its test runs, and in `fennec test
+/// --real`, whose tasks use the real ones as the test does.
 pub(in crate::embed) fn refused_in_a_tests_task(capability: Capability, at: Span) -> Option<Diagnostic> {
     if matches!(capability, Capability::Stdout | Capability::Stderr) {
         return None;
     }
     let capture = capture_given()?;
-    if capture.is_real() || with(|state| state.world().is_some()) {
+    if capture.is_real() || capture.in_world(|_| ()).is_some() {
+        return None;
+    }
+    Some(Diagnostic::new(
+        format!(
+            "a test's task used `{capability:?}` after its test ended, and the test's fakes went with it"
+        ),
+        at,
+    ))
+}
+
+/// Why a task or range a test started can't sleep on the test's fake clock: the clock is the
+/// test's, and two tasks sleeping at once would move it by both their sleeps, in whichever order
+/// their threads ran. `None` outside a test's task, and in `fennec test --real`.
+pub(in crate::embed) fn sleep_refused_in_a_tests_task(at: Span) -> Option<Diagnostic> {
+    let capture = capture_given()?;
+    if capture.is_real() {
         return None;
     }
     Some(
-        Diagnostic::new(
-            format!(
-                "a test's tasks can't use `{capability:?}` yet: the test's fakes don't reach them, so it would be the real one"
-            ),
-            at,
-        )
-        .with_help("give the task what it needs over a channel, or run the test with `fennec test --real`"),
+        Diagnostic::new("a test's tasks can't sleep: the test's clock is fake, and the test's alone", at)
+            .with_help("sleep in the test itself, or run the test with `fennec test --real`"),
     )
 }
 
@@ -1518,10 +1483,10 @@ pub mod io {
     pub(super) fn write(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         // A test's `Stdout` keeps what it printed, for `stdout.captured()`, and a fake one prints
         // nothing more.
-        if let Some(world) = state.world_mut() {
+        if let Some(capture) = state.test.clone() {
             // Each line whole, as a task the test started may be printing at the same time.
-            super::capture_lines(&world.capture(), text);
-            if !world.real() {
+            super::capture_lines(&capture, text);
+            if !capture.is_real() {
                 return Ok(());
             }
         } else if let Some(capture) = super::capture_given() {

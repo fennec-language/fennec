@@ -453,14 +453,13 @@ scan(rows, limit=100)
 This replaces `limit: int = 8` as the written form.
 *Why:* Options read at the call, as `parallel(xs, limit=8)` does, and adding one never moves another argument. A default is a value, so no call can change it for the next one, which is Python's shared-mutable-default trap. The literal already states the type, so the signature stays complete, and the declaration reads like the call. Making the repeated type an error keeps one way to write it.
 
-**Some positional arguments are a hard error.** These are bare `True` or `False`, and positional arguments to neighboring parameters of the same type. The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which say only which comes first, as in `dot(a, b)`. So are neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. The fix names them:
+**When a call passes two or more arguments by position, a bare `True` or `False` among them is passed by name (2026-12-07).** From the 2026-12-07 health check. With a default passed by name, that's all a call is held to about where its arguments go. A call through a function value is left as it is, as a function value has no parameter names to write.
 ```fennec
-copy_file(src, overwrite=True)
-move(from_tile=a, to_tile=b)
+copy_file(source, backup, overwrite=True)
+roll = rng.randint(1, 6)
 ```
-*Why:* A call like `move(a, b, True)` compiles and reads fine when its arguments are swapped. Naming them makes that mistake visible to people and AI, and the first argument is almost always obvious from the function's name. Where no two neighbors could be swapped and still compile, the compiler already catches the mistake, so names would only add length.
-
-Three or more positional arguments are no longer refused for their number alone (2026-11-29, Chris took Fable 5.2's pick in the simplicity pass, #2796). Only a swap that still compiles is what the rule is for, and two neighbors of one type is where one does. Arguments each named as their parameters are allowed (2026-12-01, the first-hour trials and Fable's newcomer build both tripped on `spawn(count, seed)`): their names already say which is which, so a swap would show.
+Neighbors of one type passed by position are a hint, `same-typed-arguments`, which never fails a build. The exemptions by name are gone: for the first argument, for parameters named `a`, `b`, `c` and `d`, and the unwritten one for a method two types have with different parameters, which let an unrelated type change whether a call compiled. A bare `True` or `False` is refused there too, and its fix writes the name when every such method takes the same one.
+*Why:* A bare `True` or `False` never says what it's for, and a reader can tell from the call alone that the rule applies. The neighbors half was decided three times (2026-11-29, #2796; 2026-12-01; 2026-12-03, #2963), each time with a carve-out after newcomers tripped on it, until whether a call compiled turned on the names in the `def` and at the call, and std named parameters `a` and `b` to get the exemption. A swap of two arguments of one type is still worth knowing about, so it's a hint.
 
 **A function that can fail says so with `fails Name`, and every exit is visible.**
 ```fennec
@@ -953,7 +952,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 *Why:* Saves and network messages are where games and servers feel size most, and the types already say most of what a compact format needs to know.
 
-**HTTP is read strictly, so nothing in front of a server can read a request differently.** A second `content-length`, `host` or `transfer-encoding`, a length that isn't only digits, a space before a header's `:`, a folded header, a version other than 1.0 or 1.1, and a control character in a method, target or header each get a 400. A response header that would break its line makes the response a 500, and the client refuses a line break or control character in a URL, a method or a header before it connects. Built, in `examples/http_strict.fen`. A blank line or two before a request line is passed over, as RFC 9112 says a server should. Before closing a connection, the server reads and drops what the client is still sending, up to 64 MB, so the system doesn't reset the connection and lose the answer just written, and those before it. A bare line feed ending a line is still accepted, until reading a line can tell.
+**HTTP is read strictly, so nothing in front of a server can read a request differently.** A second `content-length`, `host` or `transfer-encoding`, a length that isn't only digits, a space before a header's `:`, a folded header, a version other than 1.0 or 1.1, and a control character in a method, target or header each get a 400. A response header that would break its line makes the response a 500, and the client refuses a line break or control character in a URL, a method or a header before it connects. Built, in `examples/http_strict.fen`. A blank line or two before a request line is passed over, as RFC 9112 says a server should. Before closing a connection, the server reads and drops what the client is still sending, up to 64 MB, so the system doesn't reset the connection and lose the answer just written, and those before it. A line ended by a bare line feed is a 400, as RFC 9112 lets a server refuse it.
 
 **A protocol is a union of message types.** `net.connect` stays about bytes, and `conn.messages[GameMsg]()?` puts a typed message layer on any byte stream: TCP, later QUIC, the test fake or a file. It sends in `std.pack` and checks fingerprints when it starts.
 ```fennec

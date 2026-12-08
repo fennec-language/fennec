@@ -37,7 +37,7 @@ def main(stdout: Stdout, net: Net):
 
 def main(stdout: Stdout, entropy: Entropy):
     mut dice = Random(seed=entropy.seed())
-    rolls = [dice.randint(1, high=6) for _ in range(5)]
+    rolls = [dice.randint(1, 6) for _ in range(5)]
     stdout.print(rolls)`,
   values: `struct Particle:
     position: float

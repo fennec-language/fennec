@@ -482,8 +482,9 @@ export shared Server:
     ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
     ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
     ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or
-    ## isn't HTTP, is answered with the 4xx status that says so, without calling `respond`. It
-    ## answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
+    ## isn't HTTP, is answered with the 4xx status that says so, without calling `respond`, and a
+    ## request cut short when the client closes is answered 400. It answers wherever the server
+    ## listens: on `127.0.0.1` unless `net.listen` was given `host=`.
     ## Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
     ## returns. `respond` may fail: the request it failed on is answered 500, saying

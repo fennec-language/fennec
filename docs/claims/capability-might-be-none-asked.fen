@@ -1,0 +1,7 @@
+# A capability isn't compared, but asking whether one that might be None is, `out is None`, is
+# fine.
+def is_missing(out: Stdout?) -> bool:
+    return out is None
+
+def main(stdout: Stdout):
+    stdout.print(is_missing(stdout), is_missing(None))

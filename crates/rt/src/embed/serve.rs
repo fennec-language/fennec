@@ -995,7 +995,9 @@ impl Conn {
                 let token = self.token;
                 let woken =
                     self.noted(ParkedTask::here(token).map(Waking::Task), Some(Wake::Ready(READY)), || {
-                        parking(interest, until.deadline, None);
+                        if parking_unless_stopped(interest, until.deadline, None) {
+                            return Some(Wake::Ready(STOPPED));
+                        }
                         fennec_parked::park(u64::try_from(token.0).unwrap_or(0))
                     });
                 self.parked.store(false, Ordering::Release);
@@ -1885,7 +1887,7 @@ impl Io {
             here.served.connections += 1;
             here.tasks.insert(task);
             self.owners.insert(task, id);
-            self.temporaries.insert(task, super::Temporaries::of_task(named));
+            self.temporaries.insert(task, super::Temporaries::of_replayed_round(named));
             self.ready.push_back((task, Wake::Ready(READY)));
         }
     }
@@ -1950,10 +1952,11 @@ impl Io {
     /// for a stuck one, its note.
     fn parked(&mut self, task: TaskId, token: u64) {
         let token = usize::try_from(token).unwrap_or(usize::MAX);
-        let Parking { interest, deadline, stuck, idle, answers_over } = PARKING.take().unwrap_or(Parking {
+        let Parking { interest, deadline, stuck, said, idle, answers_over } = PARKING.take().unwrap_or(Parking {
             interest: Interest::READABLE,
             deadline: None,
             stuck: None,
+            said: None,
             idle: None,
             answers_over: 0,
         });
@@ -1966,7 +1969,7 @@ impl Io {
             note.parked_by(std::ptr::from_ref(self.pool).addr(), self.at, task);
             note
         });
-        if let Some(was) = self.waiting.insert(token, (task, interest, deadline, stuck, idle)) {
+        if let Some(was) = self.waiting.insert(token, (task, interest, deadline, stuck, said, idle)) {
             self.stuck_waits -= usize::from(was.3.is_some());
         }
         if answers_over > 0 {
@@ -2431,15 +2434,15 @@ impl Io {
     }
 }
 
-/// A parked task's wait: the task, what it waits for, when it gives up, and, for a stuck wait, its
-/// note for the deadlock check.
-/// A parked task, what it waits for, when it gives up, its note if it's a stuck wait, and, for a
-/// connection held up by its client, its place in the order those parked here and which wait it is.
+/// A parked task, what it waits for, when it gives up, its note if it's a stuck wait, how a failure
+/// of a task its code launched wakes it, while it's said, and, for a connection held up by its
+/// client, its place in the order those parked here and which wait it is.
 type Waiting = (
     TaskId,
     Interest,
     Option<Instant>,
     Option<super::deadlock::Note>,
+    Option<super::threads::Waiting>,
     Option<(u64, Idle, Option<std::net::IpAddr>)>,
 );
 
@@ -2549,11 +2552,18 @@ fn timed_out(waiting: &HashMap<usize, Waiting>, now: Instant) -> Vec<usize> {
 /// Waits for each worker to leave a server. A task parks meanwhile, looking again now and then, as
 /// its own worker is one of those it waits for. Anything else blocks.
 ///
-/// A task told to stop while it serves stops its server with `stop`, once: its rounds are cut
+/// A task told to stop while it serves stops its server with `stopping`, once: its rounds are cut
 /// short and the workers leave. It waits for them all the same, as its rounds read what it lent,
-/// and nothing else would ever end the wait: a server only stops when it's told to.
-fn wait_for_every_worker(left: &Latch, stop: impl Fn()) {
+/// and nothing else would ever end the wait: a server only stops when it's told to. Code stopped by
+/// a failure of a task it launched stops its server the same way, `main` included.
+fn wait_for_every_worker(left: &Latch, stopping: &Stopper) {
+    let stop = || stopping.stop();
     if !can_park() {
+        let again = stopping.again();
+        let _said = super::threads::Launcher::waiting_here(move || again.stop());
+        if super::threads::stopped() {
+            stop();
+        }
         left.wait();
         return;
     }
@@ -2659,8 +2669,11 @@ pub(crate) fn park_on_fd(
     if !registered {
         return parked_a_moment(token, deadline);
     }
-    parking(interest, deadline, None);
-    let woken = fennec_parked::park(u64::try_from(token.0).unwrap_or(0));
+    let woken = if parking_unless_stopped(interest, deadline, None) {
+        Some(Wake::Ready(STOPPED))
+    } else {
+        fennec_parked::park(u64::try_from(token.0).unwrap_or(0))
+    };
     REGISTRY.with_borrow(|registry| registry.as_ref().map(|registry| registry.deregister(&mut source)));
     parked_as(woken)
 }
@@ -2748,8 +2761,11 @@ pub(crate) fn park_on_a_copy(
     };
     #[cfg(test)]
     PARKED_ON_COPIES.fetch_add(1, Ordering::Relaxed);
-    parking(interest, deadline, None);
-    let woken = fennec_parked::park(u64::try_from(token.0).unwrap_or(0));
+    let woken = if parking_unless_stopped(interest, deadline, None) {
+        Some(Wake::Ready(STOPPED))
+    } else {
+        fennec_parked::park(u64::try_from(token.0).unwrap_or(0))
+    };
     REGISTRY.with_borrow(|registry| registry.as_ref().map(|registry| registry.deregister(&mut source)));
     parked_as(woken)
 }
@@ -2814,6 +2830,8 @@ struct Parking {
     interest: Interest,
     deadline: Option<Instant>,
     stuck: Option<super::deadlock::Note>,
+    /// How a failure of a task its code launched wakes it, cancelling it as a stop does.
+    said: Option<super::threads::Waiting>,
     /// Whether it's a connection's wait on its client, which, and the client's address
     /// (`PARKS_IDLE`).
     idle: Option<(Idle, Option<std::net::IpAddr>)>,
@@ -2823,11 +2841,39 @@ struct Parking {
 }
 
 /// Says what the wait this task is about to park in waits for, when it gives up, and, for a stuck
-/// one, its note: what every park does just before it parks.
+/// one, its note: what every park does just before it parks. A failure of a task its code launched
+/// cancels the wait, as a stop does: a wait a stop cuts short is then cut short, and one that waits
+/// for other threads all the same looks again.
 fn parking(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) {
     let idle = PARKS_IDLE.replace(None);
     let answers_over = ANSWERS_OVER.replace(0);
-    PARKING.set(Some(Parking { interest, deadline, stuck, idle, answers_over }));
+    let said = said_for_park();
+    PARKING.set(Some(Parking { interest, deadline, stuck, said, idle, answers_over }));
+}
+
+/// `parking`, for a wait a stop cuts short, which looked at whether its task was stopped before
+/// this: gives back true, with nothing said, when it's stopped now. A failure that came between
+/// that look and this woke no one, so without a second look the wait would go on for as long as
+/// what it waits for takes.
+fn parking_unless_stopped(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) -> bool {
+    parking(interest, deadline, stuck);
+    if super::threads::stopped() {
+        drop(PARKING.take());
+        return true;
+    }
+    false
+}
+
+/// How a failure of a task the code running here launched wakes the park it's about to make:
+/// mail to its worker cancelling its wait. `None` when no failure could, as nothing's running under
+/// that code: nearly every park.
+fn said_for_park() -> Option<super::threads::Waiting> {
+    let task = RESUMED.get()?;
+    let (pool, at) = super::parallel::here()?;
+    let said = super::threads::Launcher::waiting_here(move || {
+        pool.run_on(at, Box::new(move |io: &mut Io| io.cancel(task)));
+    });
+    said.is_said().then_some(said)
 }
 
 /// A token for a wait on this thread that no other has.
@@ -2917,11 +2963,14 @@ fn park_on_token(
     }
     // What a task has printed comes out before it waits, however long that is.
     super::write_kept_output();
+    if stoppable {
+        if parking_unless_stopped(Interest::READABLE, deadline, stuck) {
+            return parked_as(Some(Wake::Ready(STOPPED)));
+        }
+        return parked_as(fennec_parked::park(u64::try_from(token.0).unwrap_or(0)));
+    }
     parking(Interest::READABLE, deadline, stuck);
     let woken = fennec_parked::park(u64::try_from(token.0).unwrap_or(0));
-    if stoppable {
-        return parked_as(woken);
-    }
     match woken {
         Some(Wake::Ready(TIMED_OUT)) => Parked::TimedOut,
         Some(Wake::Cancelled | Wake::Ready(STOPPED)) => Parked::Cancelled,
@@ -3410,7 +3459,7 @@ pub(super) fn serve(
         crate::signals::on_stop(Box::new(move || stopping.drain_for(grace)))
     });
     let stopping = Stopper { server: Arc::clone(&server), pool };
-    served_here(&server, || stopping.stop());
+    served_here(&server, &stopping);
     if let Some(listening) = listening {
         crate::signals::forget(listening);
     }
@@ -3459,12 +3508,12 @@ static PAUSE_BEFORE_KEPT: AtomicUsize = AtomicUsize::new(0);
 /// Waits for the server to end, as `wait_for_every_worker` does, with it noted meanwhile as one the
 /// task running here serves, when a task on a worker is: so leaving a server that task is a round
 /// of stops this one first, and cancels the round only once it's ended.
-fn served_here(server: &Arc<Server>, stop: impl Fn()) {
+fn served_here(server: &Arc<Server>, stopping: &Stopper) {
     let task = RESUMED.get().filter(|_| super::parallel::here().is_some());
     if let Some(task) = task {
         SERVING.with_borrow_mut(|serving| serving.entry(task).or_default().push(Arc::clone(server)));
     }
-    wait_for_every_worker(&server.left, stop);
+    wait_for_every_worker(&server.left, stopping);
     // A round its worker kept is cancelled by that worker, once it sees this server has ended. The
     // round can see that first, when another worker was the last to leave between its worker's
     // look and its own: it waits for the cancel, rather than go on uncancelled (#2004).
@@ -3543,7 +3592,7 @@ pub(super) fn serve_replayed(
     }
     // A task parks, as a live server's does, so its worker runs the rounds it was given (#1832).
     let stopping = Stopper { server: Arc::clone(&server), pool };
-    served_here(&server, || stopping.stop());
+    served_here(&server, &stopping);
     server.lent.lock().unwrap_or_else(PoisonError::into_inner).take();
     std::mem::take(&mut *server.total.lock().unwrap_or_else(PoisonError::into_inner))
 }

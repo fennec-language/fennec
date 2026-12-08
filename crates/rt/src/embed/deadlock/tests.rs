@@ -113,25 +113,25 @@ fn a_report_names_each_range_by_its_call_and_where_it_starts() {
     );
 }
 
-/// A channel wait that blocks its thread holds only while no task its code launched has a crash
-/// unsaid: a crash wakes the wait without changing the channel, so its note alone would still read
-/// as stuck. Once the block's end has said the crash, a wait is a wait again.
+/// A channel wait that blocks its thread holds only while no task its code launched has a failure
+/// unsaid: a failure wakes the wait without changing the channel, so its note alone would still
+/// read as stuck. Once the block's end has said the failure, a wait is a wait again.
 ///
 /// Tested here rather than by a program: with the check taken out, `crash_wakes` reported falsely
 /// 25 times in 900 before blocked waits and idle workers waited 1 ms before counting, but no time in
 /// 300 since. The worker that would look waits longer than a woken `main` takes to uncount itself,
 /// so only a thread held up past that, on a busy machine, now needs the check.
 #[test]
-fn a_blocked_waits_note_stops_holding_while_a_crash_of_a_task_its_code_launched_is_unsaid() {
+fn a_blocked_waits_note_stops_holding_while_a_failure_of_a_task_its_code_launched_is_unsaid() {
     let told: Arc<dyn Awaited> = Arc::new(Told { holds: AtomicBool::new(true), task: None });
     let launcher = Arc::new(super::super::threads::Launcher::default());
     let note = ThreadNote {
         note: Note::parked(told, Kind::Receive),
         launchers: [Some(Arc::clone(&launcher)), None],
     };
-    assert!(note.holds(), "nothing's crashed");
-    launcher.task_crashed();
-    assert!(!note.holds(), "a crash wakes it");
-    launcher.crash_said(&launcher);
-    assert!(note.holds(), "once the crash is said, it waits as before");
+    assert!(note.holds(), "nothing's failed");
+    launcher.task_failed();
+    assert!(!note.holds(), "a failure wakes it");
+    launcher.failure_said();
+    assert!(note.holds(), "once the failure is said, it waits as before");
 }

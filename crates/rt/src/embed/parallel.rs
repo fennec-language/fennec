@@ -337,8 +337,6 @@ impl Run {
         if self.waiting {
             self.done.counts_joins(true, self.task.as_ref().map(crate::replay::Task::name));
             self.named = Some(super::deadlock::CallName::here());
-            // Its ranges are under its caller while they run, as tasks it launched are.
-            self.calling.waits();
         }
     }
 
@@ -1209,8 +1207,6 @@ mod pool {
             false
         }
 
-        #[expect(clippy::unused_self, reason = "it stands in for the threads build's")]
-        pub(super) fn waits(&mut self) {}
     }
 
     pub(super) struct BeforeRange;

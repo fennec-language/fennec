@@ -522,6 +522,12 @@ pub(in crate::embed) struct Temporaries {
     /// For a server's round, what its server lent, when `round` is set.
     lent: Option<std::sync::Arc<table::Table>>,
     round: bool,
+    /// For a server's round, what it waits in as the code that launched tasks, once it has: its own,
+    /// not its worker's, which every round there would share, so one round's task failing would
+    /// stop the others.
+    launcher: Option<std::sync::Arc<threads::Launcher>>,
+    /// Whether it's a round's, run with a launcher of its own (`launcher`).
+    own_launcher: bool,
     /// Its failure, if it parked with one: it's the task's, not whatever its thread runs next.
     failure: Option<Diagnostic>,
     failed: u8,
@@ -536,6 +542,7 @@ impl Temporaries {
             && self.failure.is_none()
             && self.failed == 0
             && !self.round
+            && !self.own_launcher
     }
 
     /// A server's round's own: named in a recording or a replay, and reading what its server lent.
@@ -543,7 +550,12 @@ impl Temporaries {
         named: Option<crate::replay::Task>,
         lent: Option<std::sync::Arc<table::Table>>,
     ) -> Temporaries {
-        Temporaries { replay: named, lent, round: true, ..Temporaries::default() }
+        Temporaries { replay: named, lent, round: true, own_launcher: true, ..Temporaries::default() }
+    }
+
+    /// A replayed server's round's own, named `task`.
+    pub(in crate::embed) fn of_replayed_round(task: crate::replay::Task) -> Temporaries {
+        Temporaries { replay: Some(task), own_launcher: true, ..Temporaries::default() }
     }
 
     /// A task's own, named `task` in a recording or a replay.
@@ -578,6 +590,9 @@ pub(in crate::embed) fn swap_temporaries(own: &mut Temporaries) {
         }
     });
     own.failed = FLAGS.with(|flags| flags.failed.replace(own.failed));
+    if own.own_launcher {
+        threads::swap_launcher(&mut own.launcher);
+    }
     crate::replay::swap(&mut own.replay);
 }
 

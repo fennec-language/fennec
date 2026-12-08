@@ -68,17 +68,19 @@
 //!   lines are held to the recording's, and nothing may be left over. A replay of a recording
 //!   that didn't end in a deadlock, and comes to one, has diverged, and says so.
 //!
-//! The log is `FENREP11`, the header's length as four bytes and the header, then the entries. Each
+//! The log is `FENREP12`, the header's length as four bytes and the header, then the entries. Each
 //! entry is its task's name and its call's name, each with its length as two bytes, then what it
 //! gave, with its length as four. All numbers are little-endian. A `FENREPL1` log, from before
-//! tasks were named, has no task names, and replays as `main`'s. A `FENREP10` log has no hashes of
-//! what calls were given, and its replay holds each call to its name alone. A log from an older
+//! tasks were named, has no task names, and replays as `main`'s. A `FENREP11` log is from before a
+//! task's failure stopped the code that launched it, and its replay says so where a task fails. A
+//! `FENREP10` log has no hashes of what calls were given, and its replay holds each call to its name
+//! alone. A log from an older
 //! Fennec, which recorded less of what tasks do, replays as it did then, saying so when it has
 //! tasks: a `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
 //! no piece of blocking work a stop cut short, a `FENREPL6` log no `parallel` ranges a stop kept
 //! from beginning, a `FENREPL5` log no task stopped while it served, a `FENREPL4` log no
 //! `parallel` ranges a failure kept from starting, and a `FENREPL3` or `FENREPL2` log no stops.
-//! `FENREP11` keeps to eight bytes.
+//! `FENREP12` keeps to eight bytes.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -92,7 +94,11 @@ use fennec_syntax::{Diagnostic, Span};
 
 use crate::value::{Instance, Value};
 
-const MAGIC: &[u8; 8] = b"FENREP11";
+const MAGIC: &[u8; 8] = b"FENREP12";
+
+/// A log from before a task that failed or crashed stopped the code that launched it: the code went
+/// on, hearing from the block's other tasks, so its replay may not follow it past a task's failure.
+const MAGIC_BEFORE_CUTS: &[u8; 8] = b"FENREP11";
 
 /// A log from before calls were named with a hash of what they were given: its replay holds each
 /// call to its name alone.
@@ -155,6 +161,11 @@ const STRESSED: &str = "parallel stress";
 /// The entry that says a stop cut short the call logged just before it, in the same task: the
 /// task failed as stopped in it.
 const CUT_SHORT: &str = "cut short";
+
+/// The entry that says the stop logged just before it, of the same task, came from a failure of a
+/// task the code launched, not from the code's own stop: the code goes on to that task's block,
+/// where the failure comes out, rather than ending quietly as a stopped task does.
+const CUT_BY_FAILURE: &str = "cut by a task's failure";
 
 /// A wait that's no capability's call, where a task's stop can find it and fail it as stopped.
 #[cfg_attr(
@@ -219,6 +230,9 @@ struct Player {
     /// The first step a replay took past where its recording ended in a deadlock: a divergence,
     /// said when the replay comes to its deadlock or its end.
     past: Option<String>,
+    /// Whether it's from before a task's failure stopped the code that launched it.
+    #[cfg_attr(not(any(test, feature = "threads")), expect(dead_code, reason = "only launched tasks fail"))]
+    before_cuts: bool,
 }
 
 /// Which places' bursts a recording logged: standard output's, standard error's, both or neither.
@@ -784,22 +798,88 @@ pub(crate) fn swap(task: &mut Option<Task>) {
 /// recorded run never did. Its stop is set as well as its failure, so it ends quietly, as a stopped
 /// task does, and its `with launch` block ends as it did.
 pub(crate) fn stopped_as_recorded() {
+    let by_failure = next_is(CUT_BY_FAILURE);
+    stopped_as_recorded_by(by_failure);
+}
+
+/// `stopped_as_recorded`, by a failure of a task the code launched when `by_failure`: the code fails
+/// as stopped, and goes on to that task's block, where the failure comes out, so neither its task's
+/// stop nor its name is marked, which would end it quietly.
+fn stopped_as_recorded_by(by_failure: bool) {
     // What it printed goes out first, under its own name, as it did in the run when it parked in
     // the wait the stop cut short: a replay doesn't park there, and a round's output written later,
     // by its worker, didn't line up with its recording (#1918).
     crate::embed::write_kept_output();
     #[cfg(any(test, feature = "threads"))]
     {
-        if let Some(stop) = crate::embed::threads::task_stop() {
-            stop.fetch_max(crate::embed::threads::STOPPING, Ordering::AcqRel);
+        if !by_failure {
+            if let Some(stop) = crate::embed::threads::task_stop() {
+                stop.fetch_max(crate::embed::threads::STOPPING, Ordering::AcqRel);
+            }
+            mark_stopped();
         }
-        mark_stopped();
         crate::embed::serve::fail_as_stopped();
     }
     // Without threads there are no tasks to stop, so no recording a runtime like this one made says
     // a wait was cut short. One made with them that does still fails here, as it did.
     #[cfg(not(any(test, feature = "threads")))]
-    crate::embed::fail_with(Diagnostic::new(crate::embed::STOPPED_FAILURE, Span::default()));
+    {
+        let _ = by_failure;
+        crate::embed::fail_with(Diagnostic::new(crate::embed::STOPPED_FAILURE, Span::default()));
+    }
+}
+
+/// In a replay, whether the running task's next entry is `entry`, taking it if it is.
+fn next_is(entry: &str) -> bool {
+    let Mode::Replay(player) = mode() else { return false };
+    let task = running();
+    let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
+    let stream = player.streams.get_mut(&*task);
+    let here = stream.as_ref().and_then(|stream| stream.front()).is_some_and(|(next, _)| next == entry);
+    if here {
+        stream.and_then(VecDeque::pop_front);
+    }
+    here
+}
+
+/// Whether the stop that just cut the running code's wait short came from a failure of a task it
+/// launched, rather than from its own stop, or a cancel of a server's round.
+fn cut_by_a_failure() -> bool {
+    #[cfg(any(test, feature = "threads"))]
+    {
+        crate::embed::threads::stopped_by_a_failure() && !fennec_parked::is_cancelled()
+    }
+    #[cfg(not(any(test, feature = "threads")))]
+    {
+        false
+    }
+}
+
+/// In a recording, after the entry that says a stop cut the running code's wait short: notes that
+/// the stop came from a failure of a task the code launched, when it did, for a replay to end the
+/// code there the same way (`stopped_as_recorded`).
+pub(crate) fn if_cut_by_a_failure() {
+    if let Mode::Record(file) = mode()
+        && cut_by_a_failure()
+    {
+        log(file, &running(), CUT_BY_FAILURE, &[]);
+    }
+}
+
+/// In a replay, a task the running code launched failed or crashed: a recording from before such a
+/// failure stopped the code says so, once, as the code then went on where its replay stops.
+#[cfg_attr(not(any(test, feature = "threads")), expect(dead_code, reason = "only launched tasks fail"))]
+pub(crate) fn a_task_failed() {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let Mode::Replay(player) = mode() else { return };
+    if player.lock().unwrap_or_else(PoisonError::into_inner).before_cuts && !SAID.swap(true, Ordering::Relaxed) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "warning: this recording was made by an older Fennec, under which a task that failed or \
+             crashed didn't stop the code that launched it, so its replay may not follow it from here: \
+             record it again to replay it exactly"
+        );
+    }
 }
 
 /// In a replay, marks the running task as one its recording said a stop or a cancel cut short (see
@@ -1007,7 +1087,7 @@ fn playing(path: &Path) -> std::io::Result<Mode> {
 /// Whether `log` records all of what tasks do that this Fennec records: a deadlock, every stop.
 /// One from before calls were named with what they were given does.
 fn held_to_tasks(log: &[u8]) -> bool {
-    log.starts_with(MAGIC) || log.starts_with(MAGIC_BEFORE_ARGUMENTS)
+    log.starts_with(MAGIC) || log.starts_with(MAGIC_BEFORE_CUTS) || log.starts_with(MAGIC_BEFORE_ARGUMENTS)
 }
 
 /// Whether a replay of `log` should say an older Fennec made it: any log older than this one whose
@@ -1035,6 +1115,7 @@ impl Player {
 fn player_of(log: &[u8]) -> Option<Player> {
     let named = [
         MAGIC,
+        MAGIC_BEFORE_CUTS,
         MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
@@ -1056,8 +1137,10 @@ fn player_of(log: &[u8]) -> Option<Player> {
         deadlock: None,
         deadlock_said: None,
         past: None,
+        before_cuts: log.starts_with(MAGIC_BEFORE_CUTS),
         whole: ![
             MAGIC,
+            MAGIC_BEFORE_CUTS,
             MAGIC_BEFORE_ARGUMENTS,
             MAGIC_BEFORE_ERRORS,
             MAGIC_BEFORE_DEADLOCKS,
@@ -1336,6 +1419,7 @@ fn header_length(log: &[u8]) -> Option<usize> {
     let magic = log.get(..MAGIC.len())?;
     if ![
         MAGIC,
+        MAGIC_BEFORE_CUTS,
         MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
@@ -1537,7 +1621,11 @@ fn in_call<T>(live: impl FnOnce() -> T) -> T {
 /// once, and a replay went on past it, printing what the run never did.
 fn log_call(file: &Mutex<std::fs::File>, task: &str, call: &str, payload: &[u8], failing: bool) {
     if cut_short_by_a_stop(failing) {
-        log_entries(file, task, &[(call, payload), (CUT_SHORT, &[])]);
+        if cut_by_a_failure() {
+            log_entries(file, task, &[(call, payload), (CUT_SHORT, &[]), (CUT_BY_FAILURE, &[])]);
+        } else {
+            log_entries(file, task, &[(call, payload), (CUT_SHORT, &[])]);
+        }
     } else {
         log_entries(file, task, &[(call, payload)]);
     }
@@ -1588,7 +1676,11 @@ fn stopped_if_cut_short(player: &Mutex<Player>) {
 )]
 pub(crate) fn stopped_in(waiting: StoppedIn) {
     if let Mode::Record(file) = mode() {
-        log(file, &running(), waiting.entry(), &[]);
+        if cut_by_a_failure() {
+            log_entries(file, &running(), &[(waiting.entry(), &[]), (CUT_BY_FAILURE, &[])]);
+        } else {
+            log(file, &running(), waiting.entry(), &[]);
+        }
     }
 }
 
@@ -1622,7 +1714,10 @@ pub(crate) fn work_ended(cut: bool) -> bool {
     match mode() {
         Mode::Off => cut,
         Mode::Record(file) => {
-            if cut {
+            if cut && cut_by_a_failure() {
+                let number = number.to_le_bytes();
+                log_entries(file, &running(), &[(WORK_STOPPED, &number), (CUT_BY_FAILURE, &[])]);
+            } else if cut {
                 log(file, &running(), WORK_STOPPED, &number.to_le_bytes());
             }
             cut

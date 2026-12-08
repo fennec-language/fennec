@@ -69,10 +69,13 @@ case "${1:-}" in
       esac
       # A target that printed no line ran nothing, as one left out does, and tallied nothing.
       if [ -z "$word" ]; then
-        count=$(sed -n "s/^$target: \([0-9][0-9]*\) inputs, [0-9][0-9]* failures\(, [0-9][0-9]* .*\)\{0,1\}\$/\1/p" "$file" 2> /dev/null | tail -n 1)
+        line="s/^$target: \([0-9][0-9]*\) inputs, [0-9][0-9]* failures\(, [0-9][0-9]* .*\)\{0,1\}\$/\1/"
       else
-        count=$(sed -n "s/^$target: [0-9][0-9]* inputs, [0-9][0-9]* failures, \([0-9][0-9]*\) $word\( .*\)\{0,1\}\$/\1/p" "$file" 2> /dev/null | tail -n 1)
+        line="s/^$target: [0-9][0-9]* inputs, [0-9][0-9]* failures, \([0-9][0-9]*\) $word\( .*\)\{0,1\}\$/\1/"
       fi
+      # The last line that matches, with no pipe to lose sed's exit: each match is held, and the
+      # held one is printed at the end. A file that's missing leaves the count empty.
+      count=$(sed -n -e "$line" -e 't held' -e '$!d' -e 'x' -e 'p' -e 'q' -e ':held' -e 'h' -e '$p' "$file" 2> /dev/null)
       hold "$key" "${count:-0}" || status=$?
     done
     exit "$status"

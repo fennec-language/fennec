@@ -1915,8 +1915,12 @@ fn an_argument_is_copied_only_when_a_later_one_changes_it() {
 def kept(ref xs: list[int], ys: list[int]) -> int:
     return show(xs, len(ys)) + show(ys, len(xs))
 
+def grown(ref xs: list[int]) -> int:
+    xs.append(1)
+    return len(xs)
+
 def changed(ref xs: list[int]) -> int:
-    return show(xs, xs.pop(0) else 0)
+    return show(xs, grown(ref xs))
 ",
     )
     .unwrap();

@@ -86,7 +86,7 @@ def dict_list_key_removed(ref lists: dict[str, list[int]]):
         lists["a"] = taken
         turn += 1
         if turn == 3: break
-        _ = lists.remove("a")
+        _ = lists.pop("a")
     return
 
 def dict_point_key_removed(ref spots: dict[str, Point]):
@@ -97,7 +97,7 @@ def dict_point_key_removed(ref spots: dict[str, Point]):
         spots["a"] = taken
         turn += 1
         if turn == 3: break
-        _ = spots.remove("a")
+        _ = spots.pop("a")
     return
 
 def dict_holder_key_removed(ref keepers: dict[str, Holder]):
@@ -108,7 +108,7 @@ def dict_holder_key_removed(ref keepers: dict[str, Holder]):
         keepers["a"] = taken
         turn += 1
         if turn == 3: break
-        _ = keepers.remove("a")
+        _ = keepers.pop("a")
     return
 
 def main(stdout: Stdout):

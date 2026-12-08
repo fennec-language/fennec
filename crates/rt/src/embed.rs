@@ -875,8 +875,14 @@ pub fn finish() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
     // What every thread's queued comes out before what `main` kept, which the exit writes at once.
     writer::finish();
-    let (output, failure, leftovers) = finish_run(true);
-    (output, failure.map(said_of_an_uncaught_stop), leftovers)
+    #[cfg(any(test, feature = "threads"))]
+    {
+        let (output, failure, leftovers) = finish_run(true);
+        (output, failure.map(said_of_an_uncaught_stop), leftovers)
+    }
+    // Without threads a code launches no tasks, so no task's failure stops it.
+    #[cfg(not(any(test, feature = "threads")))]
+    finish_run(true)
 }
 
 /// A code that ends failing as stopped, though nothing told it to stop, was stopped by a failure of
@@ -884,6 +890,7 @@ pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 /// that's a bug in Fennec, and says so, with what was noted on the way. A launched task told to
 /// stop ends quietly, and never comes here.
 #[cfg(any(test, feature = "threads"))]
+#[cold]
 fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
     if let Some(notes) = failure.message.strip_prefix(STOPPED_FAILURE) {
         failure.message = format!(
@@ -891,12 +898,6 @@ fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
              failure: this is a bug in Fennec, please report it{notes}"
         );
     }
-    failure
-}
-
-/// Without threads a code launches no tasks, so no task's failure stops it.
-#[cfg(not(any(test, feature = "threads")))]
-fn said_of_an_uncaught_stop(failure: Diagnostic) -> Diagnostic {
     failure
 }
 

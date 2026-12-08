@@ -141,6 +141,36 @@ const END: &str = "end";
 /// A log from before tasks were named: every entry is `main`'s.
 const MAGIC_UNNAMED: &[u8; 8] = b"FENREPL1";
 
+/// Every log a replay reads, newest first, so a log's age is where its first eight bytes are here.
+const MAGICS: [&[u8; 8]; 12] = [
+    MAGIC,
+    MAGIC_BEFORE_CUTS,
+    MAGIC_BEFORE_ARGUMENTS,
+    MAGIC_BEFORE_ERRORS,
+    MAGIC_BEFORE_DEADLOCKS,
+    MAGIC_BEFORE_WORK_STOPS,
+    MAGIC_BEFORE_UNBEGUN,
+    MAGIC_BEFORE_SERVING_STOPS,
+    MAGIC_BEFORE_SKIPS,
+    MAGIC_BEFORE_STOPS,
+    MAGIC_UNMARKED,
+    MAGIC_UNNAMED,
+];
+
+/// The ages, in `MAGICS`, of `MAGIC_BEFORE_CUTS`, `MAGIC_BEFORE_ARGUMENTS`, `MAGIC_UNMARKED` and
+/// `MAGIC_UNNAMED`.
+const AGE_BEFORE_CUTS: usize = 1;
+const AGE_BEFORE_ARGUMENTS: usize = 2;
+const AGE_UNMARKED: usize = 10;
+const AGE_UNNAMED: usize = 11;
+
+/// How much older than this Fennec's `log` is: where its first eight bytes are in `MAGICS`, or
+/// nothing for a log no Fennec made.
+fn age(log: &[u8]) -> Option<usize> {
+    let magic = log.get(..MAGIC.len())?;
+    MAGICS.iter().position(|known| known.as_slice() == magic)
+}
+
 /// The entry a recording ends with, under `main`, when the deadlock check stopped its run: each
 /// stuck wait's line, `task kind place`, in order, split by line breaks.
 const DEADLOCK: &str = "deadlock";
@@ -1120,7 +1150,7 @@ fn playing(path: &Path) -> std::io::Result<Mode> {
 /// Whether `log` records all of what tasks do that this Fennec records: a deadlock, every stop.
 /// One from before calls were named with what they were given does.
 fn held_to_tasks(log: &[u8]) -> bool {
-    log.starts_with(MAGIC) || log.starts_with(MAGIC_BEFORE_CUTS) || log.starts_with(MAGIC_BEFORE_ARGUMENTS)
+    age(log).is_some_and(|age| age <= AGE_BEFORE_ARGUMENTS)
 }
 
 /// Whether a replay of `log` should say an older Fennec made it: any log older than this one whose
@@ -1146,21 +1176,8 @@ impl Player {
 
 /// A log's entries, each task's in a stream of its own: `None` if it's damaged.
 fn player_of(log: &[u8]) -> Option<Player> {
-    let named = [
-        MAGIC,
-        MAGIC_BEFORE_CUTS,
-        MAGIC_BEFORE_ARGUMENTS,
-        MAGIC_BEFORE_ERRORS,
-        MAGIC_BEFORE_DEADLOCKS,
-        MAGIC_BEFORE_WORK_STOPS,
-        MAGIC_BEFORE_UNBEGUN,
-        MAGIC_BEFORE_SERVING_STOPS,
-        MAGIC_BEFORE_SKIPS,
-        MAGIC_BEFORE_STOPS,
-        MAGIC_UNMARKED,
-    ]
-    .iter()
-    .any(|magic| log.starts_with(*magic));
+    let age = age(log);
+    let named = age.is_some_and(|age| age < AGE_UNNAMED);
     let mut player = Player {
         streams: HashMap::new(),
         workers: None,
@@ -1170,21 +1187,8 @@ fn player_of(log: &[u8]) -> Option<Player> {
         deadlock: None,
         deadlock_said: None,
         past: None,
-        before_cuts: log.starts_with(MAGIC_BEFORE_CUTS),
-        whole: ![
-            MAGIC,
-            MAGIC_BEFORE_CUTS,
-            MAGIC_BEFORE_ARGUMENTS,
-            MAGIC_BEFORE_ERRORS,
-            MAGIC_BEFORE_DEADLOCKS,
-            MAGIC_BEFORE_WORK_STOPS,
-            MAGIC_BEFORE_UNBEGUN,
-            MAGIC_BEFORE_SERVING_STOPS,
-            MAGIC_BEFORE_SKIPS,
-            MAGIC_BEFORE_STOPS,
-        ]
-        .iter()
-        .any(|magic| log.starts_with(*magic)),
+        before_cuts: age == Some(AGE_BEFORE_CUTS),
+        whole: age.is_none_or(|age| age >= AGE_UNMARKED),
     };
     let mut reader = Entries { log, at: entries_start(log)? };
     while reader.at < log.len() {
@@ -1449,26 +1453,7 @@ fn entries_start(log: &[u8]) -> Option<usize> {
 /// How long the header is that `log`'s front says it has: `None` if it isn't a recording's front,
 /// or the header is longer than one a recording writes.
 fn header_length(log: &[u8]) -> Option<usize> {
-    let magic = log.get(..MAGIC.len())?;
-    if ![
-        MAGIC,
-        MAGIC_BEFORE_CUTS,
-        MAGIC_BEFORE_ARGUMENTS,
-        MAGIC_BEFORE_ERRORS,
-        MAGIC_BEFORE_DEADLOCKS,
-        MAGIC_BEFORE_WORK_STOPS,
-        MAGIC_BEFORE_UNBEGUN,
-        MAGIC_BEFORE_SERVING_STOPS,
-        MAGIC_BEFORE_SKIPS,
-        MAGIC_BEFORE_STOPS,
-        MAGIC_UNMARKED,
-        MAGIC_UNNAMED,
-    ]
-    .iter()
-    .any(|known| known.as_slice() == magic)
-    {
-        return None;
-    }
+    age(log)?;
     let length = u32::from_le_bytes(log.get(MAGIC.len()..MAGIC.len() + 4)?.try_into().ok()?);
     usize::try_from(length).ok().filter(|length| *length <= MOST_HEADER)
 }

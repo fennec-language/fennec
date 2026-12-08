@@ -67,8 +67,8 @@ pub(crate) const CLIENT: &str = "\
 from std import json
 
 def main(net: Net, args: Args, stdout: Stdout):
-    response = net.get(f\"http://127.0.0.1:{args[0]}/\", timeout=5s) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
-        stdout.print(\"err\")
+    response = net.get(f\"http://127.0.0.1:{args[0]}/\", timeout=5s) except why:
+        stdout.print(\"err\", why)
         return
     stdout.print(\"ok\", response.status, json.dumps([b for b in response.body]))
 ";
@@ -1145,7 +1145,9 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let Some(printed) = printed else { return Ok(()) };
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let said = printed.trim_end();
-    let got = if said == "err" {
+    // A failure says what it was after `err`, so a wrong one shows why the client gave up.
+    let failed = said == "err" || said.starts_with("err ");
+    let got = if failed {
         Answer::Fails
     } else {
         let parts: Vec<&str> = said.splitn(3, ' ').collect();
@@ -1163,8 +1165,9 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let wanted = answer(input).unwrap_or_else(|stop| stop);
     if wanted != Answer::Unpromised && got != wanted {
         return Err(format!(
-            "answered {:?}, the client read {got:?}, not {wanted:?}",
-            String::from_utf8_lossy(input)
+            "answered {:?}, the client read {got:?}, not {wanted:?}{}",
+            String::from_utf8_lossy(input),
+            if failed { format!(", saying {said:?}") } else { String::new() }
         ));
     }
     Ok(())

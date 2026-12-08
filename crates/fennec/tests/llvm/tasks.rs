@@ -2347,7 +2347,7 @@ def main(stdout: Stdout):
 }
 
 /// A pool's wait counts only time a value could come free, however slowly the pool's own tasks
-/// start or hand a value over. A `take(wait=10ms)` just after a value was given back timed out on
+/// start or hand a value over. A `take(timeout=10ms)` just after a value was given back timed out on
 /// a busy Windows runner, in a doc example on main's Windows run (2026-12-02), as the ask went
 /// from the borrower to the dispatcher to the keeper and back. A wait of no time at all makes it
 /// sure: a first take, a take while a pool of four has values free, and a take just after the
@@ -2374,7 +2374,7 @@ struct Desk:
         pass
 
 def number_now(desks: Pool[Desk]) -> int fails PoolError:
-    with desks.take(wait=0ms)? as desk:
+    with desks.take(timeout=0ms)? as desk:
         return desk.number
     return 0
 
@@ -2392,7 +2392,7 @@ def none_free(desks: Pool[Desk]) -> int:
 def taken_from(size: int) -> int fails PoolError | Crashed:
     with pool[Desk, InvalidValue](open=() => Desk(number=size), size=size)? as desks:
         mut taken = 0
-        with desks.take(wait=0ms)? as held:
+        with desks.take(timeout=0ms)? as held:
             taken += held.number
             if size == 1:
                 taken += none_free(desks)

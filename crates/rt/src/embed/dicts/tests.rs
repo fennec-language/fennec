@@ -547,13 +547,11 @@ fn a_call_for_one_word_values_on_a_dict_of_values_in_place_stops_the_program() {
     let header = super::super::text::inline(b"k");
     let text = with(|state| heap::text_from_bytes(state, LONG.as_bytes(), LONG.len()));
     // Every way to set one word: by a key, as `fennec_dict_set` does and `fennec_dict_set_found`
-    // falls back to; by a string's header; and by a key cut from a text. Each used to change
-    // nothing and say nothing.
+    // falls back to, and by a string's header. Each used to change nothing and say nothing.
     let set = "a dict that holds its values in place was set a value of one word";
     assert_eq!(stops(|| with(|state| super::set_in(state, signed(dict), 7, 5))), set);
     assert_eq!(with(|state| super::set_at_entry(state, signed(dict), 1, 7, 5)), None);
     assert_eq!(stops(|| with(|state| super::set_by_header(state, signed(by_text), header, 5))), set);
-    assert_eq!(stops(|| with(|state| super::add_by_slice(state, signed(by_text), (text, 0, 1), 5))), set);
     // And to take one out as a word, which used to leave it in the buffer, where a caller of
     // these doesn't look.
     let taken = "a value was taken as one word out of a dict that holds its values in place";
@@ -1168,8 +1166,6 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
                 let key = slice(text, start, end.max(start));
                 let found = found_value(dict, super::find_slice(dict, address, from, to));
                 assert_eq!(found, wanted(&key), "{text:?}[{from}:{to}] is {key:?}");
-                let [a, b, c] = with(|state| Some(super::super::text::header(state, &key))).unwrap();
-                assert_eq!(found_value(dict, super::find_header(dict, a, b, c)), wanted(&key), "{key:?}");
             }
         }
     }

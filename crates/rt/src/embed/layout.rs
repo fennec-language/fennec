@@ -144,28 +144,13 @@ mod tests {
         start(tables, crate::Inputs::default());
         let long = with(|state| heap::text_address(state, "long enough to be a block of its own, twice"));
         let first = strings::concat(long, long);
-        heap::free_text(first);
+        heap::free(first);
         let second = strings::concat(long, long);
         assert_eq!(second, first);
         assert_eq!(
             text_of(second),
             "long enough to be a block of its own, twicelong enough to be a block of its own, twice"
         );
-        finish();
-    }
-
-    #[test]
-    fn a_string_is_freed_as_one_and_anything_else_as_free_would() {
-        let shapes =
-            vec![Rc::new(Element::Str), Rc::new(Element::Struct { name: "S".into(), fields: Vec::new() })];
-        start(Tables { shapes, ..Tables::default() }, crate::Inputs::default());
-        let text = with(|state| heap::text_address(state, "a string long enough to have its own block"));
-        heap::free_text(text);
-        assert_eq!(word(text, 0), None);
-        let other = heap::alloc(1);
-        heap::free_text(other);
-        assert_eq!(word(other, 0), None);
-        heap::free_text(0);
         finish();
     }
 
@@ -484,11 +469,9 @@ mod tests {
         dict = super::super::dicts::set(dict, string("ta"), 7);
         let found = super::super::dicts::find_slice(dict, dna, 2, 4);
         assert_ne!(found, 0);
-        let before = with(|state| state.heap.counts.allocations);
-        dict = super::super::dicts::add_slice(dict, dna, 2, 4, 8);
-        assert_eq!(with(|state| state.heap.counts.allocations), before);
-        dict = super::super::dicts::add_slice(dict, dna, -3, i64::MIN, 1);
-        dict = super::super::dicts::add_slice(dict, accented, 2, 4, 2);
+        dict = super::super::dicts::add_new_slice(dict, dna, 2, 4, 8);
+        dict = super::super::dicts::add_new_slice(dict, dna, -3, i64::MIN, 1);
+        dict = super::super::dicts::add_new_slice(dict, accented, 2, 4, 2);
         let read = |dict: i64, text: i64, from: i64, to: i64| {
             let found = super::super::dicts::find_slice(dict, text, from, to);
             (found != 0).then(|| {

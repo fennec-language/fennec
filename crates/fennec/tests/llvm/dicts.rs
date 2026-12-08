@@ -282,6 +282,68 @@ fn a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone() -> std
     Ok(())
 }
 
+/// Under `lock … as ref`, a put of a key that isn't there yet goes through the runtime, which marks
+/// the dict for the lock to put back. A put after that, following a lookup of the same key, goes to
+/// `fennec_dict_set_found`, which writes the value where the lookup found it, saving the old one
+/// first. Ints, bools and floats, a key added by the lock and one there before it. A lock that
+/// fails puts back every one of those writes: what it prints counts only the locks that ended.
+/// Dev and `--release` say how many puts went that way.
+#[test]
+fn a_put_after_a_lookup_in_a_dict_its_lock_marked_is_written_where_found_and_put_back() -> std::io::Result<()>
+{
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("found_after_marked")?;
+    std::fs::write(dir.join("found_after_marked.fen"), FOUND_AFTER_MARKED)?;
+    for how in [&[][..], &["--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "found_after_marked", how)?;
+        // 8 of 30 locks fail. Key 0 ends 7 locks, key 1 7 and key 2 8, each adding 2 to its count
+        // and its step to its total; every lock that ends adds a key to the totals, past the 3 it
+        // starts with; the flag flips twice a lock; a size doubles twice a lock from 0.5.
+        assert_eq!(printed, "8 14 14 16\n99 97 127 25\nFalse 1 8192.0 32768.0\n", "{how:?}");
+        assert_eq!(count(&counts, "found_puts"), Some(34), "{how:?}: {counts}");
+        assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+const FOUND_AFTER_MARKED: &str = r#"error Boom:
+    step: int
+
+struct Bins:
+    counts: dict[int, int]
+    totals: dict[int, int]
+    flags: dict[str, bool]
+    sizes: dict[int, float]
+
+def put(bins: shared Bins, step: int, failing: bool) fails Boom:
+    key = step % 3
+    lock bins as ref held:
+        held.counts[key] = (held.counts.get(key) else 0) + 1
+        held.counts[key] = (held.counts.get(key) else 0) + 1
+        held.totals[step + 10] = step
+        held.totals[key] = (held.totals.get(key) else 0) + step
+        held.flags["seen"] = not (held.flags.get("seen") else False)
+        held.flags["seen"] = not (held.flags.get("seen") else False)
+        held.sizes[key] = (held.sizes.get(key) else 0.5) * 2.0
+        held.sizes[key] = (held.sizes.get(key) else 0.5) * 2.0
+        if failing:
+            fail Boom(step=step)
+
+def main(stdout: Stdout):
+    shared bins = Bins(counts={}, totals={0: 0, 1: 0, 2: 0}, flags={}, sizes={})
+    mut failed = 0
+    for step in range(30):
+        _ = put(bins, step=step, failing=step % 4 == 0) except Boom():
+            failed += 1
+    lock bins as held:
+        stdout.print(failed, held.counts[0], held.counts[1], held.counts[2])
+        stdout.print(held.totals[0], held.totals[1], held.totals[2], len(held.totals))
+        stdout.print(held.flags["seen"], len(held.flags), held.sizes[0], held.sizes[2])
+"#;
+
 /// A store after a lookup of the same key in another dict writes the dict it's to, searching it,
 /// and leaves the one looked in as it was: a lookup's entry is reused only for its own dict.
 #[test]

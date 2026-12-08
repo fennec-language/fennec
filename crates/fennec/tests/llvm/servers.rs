@@ -2687,6 +2687,10 @@ def main(net: Net, stdout: Stdout):
     Ok(said)
 }
 
+/// One answer the echo server's test wants: its status, then for the program's own answer its
+/// `x-asked` and body, the body `None` for an answer to a `HEAD`.
+type Answer = (u16, Option<(&'static str, Option<&'static str>)>);
+
 /// A server answers each script with what its program and the language page say it should:
 /// requests with and without bodies, one after another on a connection, and each way a head or
 /// body goes wrong. The program answers every request 200, naming its method and path, without
@@ -2720,7 +2724,7 @@ fn a_server_answers_each_request_and_each_way_one_goes_wrong() -> std::io::Resul
     // answer to a `HEAD`, which has no body.
     let ok = |asked: &'static str, body: Option<&'static str>| (200, Some((asked, body)));
     let refused = |status: u16| (status, None);
-    let wanted: [Vec<(u16, Option<(&str, Option<&str>)>)>; 10] = [
+    let wanted: [Vec<Answer>; 10] = [
         vec![ok("GET /a", Some(""))],
         vec![
             ok("GET /a", Some("")),

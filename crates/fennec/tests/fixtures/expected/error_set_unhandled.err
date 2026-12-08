@@ -1,0 +1,8 @@
+error: `main` failed: TooWeak(level=1)
+ --> <dir>/error_set_unhandled.fen:9:19
+  |
+9 |     if level < 5: fail TooWeak(level)
+  |                   ^^^^^^^^^^^^^^^^^^^
+  |
+  = in `pick`
+  = called from `main` at <dir>/error_set_unhandled.fen:14:18

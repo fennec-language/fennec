@@ -1,7 +1,0 @@
-source 82afa49d0dd249ed1d83553b81fac6c4a0085ea9a48d9f1dbfe93487a2aff176
-code 0
-stdout 61
-True
-6 a name long enough to live in a block [4]
-4950 bo 101
-stderr 0

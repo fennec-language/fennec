@@ -1,0 +1,7 @@
+error: this calculation overflows an int
+ --> <dir>/given_mut_fails_3.fen:9:18
+  |
+9 |     stdout.print(big + 1)
+  |                  ^^^^^^^
+  |
+  = help: ints are 64-bit; check the values involved, or use floats for very large numbers

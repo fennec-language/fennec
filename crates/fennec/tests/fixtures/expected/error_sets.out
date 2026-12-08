@@ -1,0 +1,13 @@
+ash at 7
+weak 1
+other NotFound(name="") NotFound(name="")
+not found 0
+plain 3
+TooWeak(level=1)
+True
+False
+True
+False
+False
+True
+kit at 9 failed

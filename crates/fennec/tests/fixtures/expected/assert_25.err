@@ -1,0 +1,5 @@
+error: this assertion failed
+  --> <dir>/assert_25.fen:31:12
+   |
+31 |     assert not True
+   |            ^^^^^^^^

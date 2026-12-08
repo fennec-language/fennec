@@ -1,6 +1,0 @@
-source bd8dfaca636b1c4a501ba633edd7a7a19c0aa093423b92640afe1a9f48e1b447
-code 0
-stdout 21
-True 6 24
-False 6 24
-stderr 0

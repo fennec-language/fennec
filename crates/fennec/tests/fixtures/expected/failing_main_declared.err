@@ -1,0 +1,8 @@
+error: `main` failed: Short(why="too big")
+  --> <dir>/declared.fen:12:15
+   |
+12 |     if n > 1: fail Short(why="too big")
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = in `short`
+   = called from `main` at <dir>/declared.fen:28:18

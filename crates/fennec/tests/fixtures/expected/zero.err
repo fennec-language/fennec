@@ -1,0 +1,8 @@
+error: division by zero
+ --> <dir>/zero.fen:2:12
+  |
+2 |     return 10 // n
+  |            ^^^^^^^
+  |
+  = in `f`
+  = called from `main` at <dir>/zero.fen:6:18

@@ -1,5 +1,0 @@
-source a78fa997e08d78b11df1a5e6260ad09e56ca775a6d703df5a39d595b99d7850a
-code 0
-stdout 14
-1000 fox None
-stderr 0

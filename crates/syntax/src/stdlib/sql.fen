@@ -99,7 +99,7 @@ export error SqlError:
         match self:
             case .Column(name, reason):
                 return f"column `{name}`: {reason}"
-            case Constraint(reason) | Busy(reason) | Failed(reason):
+            case .Constraint(reason) | .Busy(reason) | .Failed(reason):
                 return reason
 
 ## A database, or a transaction in one: what runs queries.

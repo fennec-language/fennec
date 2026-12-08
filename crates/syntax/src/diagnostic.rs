@@ -46,6 +46,8 @@ pub enum Kind {
     TopLevelUnderscore { name: String },
     /// A local named after a builtin, and the name the message says to try instead.
     ReservedLocal { name: String, instead: String },
+    /// A case written without its dot where the type is known, as the message says it.
+    Undotted { case: String },
 }
 
 /// A fix to make by hand: what it says, and the change it is, for an editor to offer.

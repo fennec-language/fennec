@@ -79,14 +79,55 @@ fn in_order(pattern: &mut Pattern, span: Span, fields: &BTreeMap<(u32, u32, Stri
 /// `InvalidValue(_)` becomes `InvalidValue()`.
 pub fn add_pattern_fixes(diagnostics: &mut [Diagnostic], sources: &Sources) {
     for diagnostic in diagnostics.iter_mut() {
-        let Some(Kind::Positional { variant, fields }) = diagnostic.kind() else { continue };
         if !diagnostic.fixes.is_empty() {
             continue;
         }
-        if let Some(edit) = named_fix(sources, diagnostic.span, variant, fields) {
-            diagnostic.fixes.push(edit);
+        let edit = match diagnostic.kind() {
+            Some(Kind::Undotted { case }) => dotted_fix(sources, diagnostic.span, case),
+            Some(Kind::Positional { variant, fields }) => {
+                named_fix(sources, diagnostic.span, variant, fields)
+            }
+            _ => continue,
+        };
+        diagnostic.fixes.extend(edit);
+    }
+}
+
+/// The edit that dots `case` in the pattern of the `case` at `span`: a `.` before it, or in place
+/// of the type's name before it, as `Door.Shut` is written `.Shut`. Only the pattern is looked
+/// at, up to the `:` that ends it, so the arm's body isn't.
+fn dotted_fix(sources: &Sources, span: Span, case: &str) -> Option<Edit> {
+    let (_, text, base) = sources.file_at(span)?;
+    let lexed = fennec_syntax::lex_source(text).ok()?;
+    let written = |token: &fennec_syntax::SourceToken| {
+        text.get(usize::try_from(token.span.start).ok()?..usize::try_from(token.span.end).ok()?)
+    };
+    let tokens: Vec<&fennec_syntax::SourceToken> =
+        lexed.tokens.iter().filter(|token| base + token.span.start >= span.start).collect();
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate() {
+        match written(token) {
+            Some("(" | "[") => depth += 1,
+            Some(")" | "]") => depth = depth.saturating_sub(1),
+            Some(":") if depth == 0 => return None,
+            _ => {}
+        }
+        if token.kind != TokenKind::Name || written(token) != Some(case) {
+            continue;
+        }
+        let before = at.checked_sub(1).and_then(|before| tokens.get(before));
+        if before.and_then(|before| written(before)) != Some(".") {
+            let start = base + token.span.start;
+            return Some(Edit { span: Span { start, end: start }, text: ".".to_owned() });
+        }
+        // `Door.Shut`: the type's name and its dot go for a dot alone.
+        let owner = at.checked_sub(2).and_then(|owner| tokens.get(owner))?;
+        if owner.kind == TokenKind::Name {
+            let span = Span { start: base + owner.span.start, end: base + token.span.start };
+            return Some(Edit { span, text: ".".to_owned() });
         }
     }
+    None
 }
 
 /// The edit that names each part of the first `variant(...)` in the case at `span`.

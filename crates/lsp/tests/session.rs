@@ -434,24 +434,24 @@ fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
     assert!(names.contains(&"main"), "{outline:?}");
 }
 
-/// A call whose positional arguments are easy to get backwards is refused by `fennec check`, so
-/// the editor marks it as an error too, with the fix that names them: after a quick edit to a body
+/// A bare `True` among a call's positional arguments is refused by `fennec check`, so the editor
+/// marks it as an error too, with the fix that names it: after a quick edit to a body
 /// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
 #[test]
 fn a_call_fennec_check_refuses_for_its_arguments_is_an_error_in_the_editor() {
     let mut editor = Editor::new("positional").unwrap();
-    let combat = format!("{COMBAT}\ndef area(width: int, height: int) -> int:\n    return width * height\n");
+    let combat = format!("{COMBAT}\ndef tagged(name: str, hostile: bool) -> str:\n    return name\n");
     std::fs::write(editor.dir.join("src/combat.fen"), &combat).unwrap();
-    let main = MAIN.replace("import Fighter, hit", "import Fighter, area, hit");
+    let main = MAIN.replace("import Fighter, hit", "import Fighter, hit, tagged");
     editor.open("src/main.fen", &main);
-    let swappable = main.replace("damage, SIZE)", "damage, SIZE, area(2, 3))");
+    let swappable = main.replace("damage, SIZE)", "damage, SIZE, tagged(\"x\", True))");
     let marked = |published: &[(String, Vec<Json>)]| {
         for_file(published, "main.fen").unwrap_or(&[]).iter().any(|diagnostic| {
             diagnostic.get("severity") == Some(&Json::number(1))
                 && diagnostic
                     .get("message")
                     .and_then(Json::as_str)
-                    .is_some_and(|message| message.contains("name it, as `height=`"))
+                    .is_some_and(|message| message.contains("name it, as `hostile=`"))
         })
     };
     let quick = editor.change("src/main.fen", &swappable);

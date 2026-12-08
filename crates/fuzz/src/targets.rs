@@ -637,19 +637,30 @@ fn toml(input: &[u8]) -> Result<(), String> {
     crate::llvm::read_natively("toml", text(input).as_bytes()).map(|_| ())
 }
 
-/// How many inputs this process's targets have cut to a bound their docs give, as `regex` cuts a
-/// text to `find_all`'s.
-static CUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many of its inputs this process's target has tallied: `regex` the texts it cut to
+/// `find_all`'s bound, and `llvm` the programs it built.
+static TALLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How many inputs this process has cut, each to its target's bound.
-pub(crate) fn cut() -> u64 {
-    CUT.load(std::sync::atomic::Ordering::Relaxed)
+/// How many inputs this process has tallied.
+pub(crate) fn tally() -> u64 {
+    TALLY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The bound a target cuts inputs to, for the line saying how many it cut: only a target that
-/// can cut one has it, so a cut is never left unsaid.
-pub(crate) fn cut_for(name: &str) -> Option<&'static str> {
-    (name == "regex").then_some("the find_all bound")
+/// Counts an input in this process's tally.
+pub(crate) fn tallied() {
+    TALLY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What a target's tally counts, for the line saying how a run went: only a target that keeps
+/// one has it, so a tally is never left unsaid. `floor.sh` holds the `llvm` target's to a floor,
+/// since a run that built nothing would otherwise pass, every input taken for one the backend
+/// doesn't build yet.
+pub(crate) fn tally_of(name: &str) -> Option<&'static str> {
+    match name {
+        "regex" => Some("cut to the find_all bound"),
+        "llvm" => Some("built natively"),
+        _ => None,
+    }
 }
 
 /// The most a `find_all` the `regex` target runs may cost, as its pattern's size times its text's
@@ -684,7 +695,7 @@ fn regex(input: &[u8]) -> Result<(), String> {
     let Ok(regex) = fennec_re::Regex::new(pattern) else { return Ok(()) };
     let within = within_find_all_bound(&regex, subject);
     if within.len() < subject.len() {
-        CUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tallied();
     }
     let _ = regex.find_all(within);
     Ok(())
@@ -738,16 +749,17 @@ mod tests {
         assert!(subject.starts_with(within) && !within.is_empty());
         assert!(find_all_cost(&regex, within) <= super::MOST_FIND_ALL);
         assert!(find_all_cost(&regex, subject.get(..=within.len()).unwrap()) > super::MOST_FIND_ALL);
-        let before = super::cut();
+        let before = super::tally();
         assert_eq!((find("regex").unwrap().run)(&input), Ok(()));
-        assert!(super::cut() > before, "its text was run whole, not cut");
+        assert!(super::tally() > before, "its text was run whole, not cut");
         // A text within the bound is run whole, and isn't counted.
         assert_eq!(super::within_find_all_bound(&regex, "aaaa"), "aaaa");
         // A cut never splits a character.
         let foxes = "🦊".repeat(10_000);
         assert!(super::within_find_all_bound(&regex, &foxes).chars().all(|fox| fox == '🦊'));
-        assert_eq!(super::cut_for("regex"), Some("the find_all bound"));
-        assert_eq!(super::cut_for("json"), None);
+        assert_eq!(super::tally_of("regex"), Some("cut to the find_all bound"));
+        assert_eq!(super::tally_of("llvm"), Some("built natively"));
+        assert_eq!(super::tally_of("json"), None);
     }
 
     #[test]

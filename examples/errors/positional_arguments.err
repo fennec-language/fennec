@@ -1,7 +1,7 @@
-error: `width` and `height` both take `int`, so swapping them would still compile: name it, as `height=`
- --> examples/errors/positional_arguments.fen:5:26
+error: a bare `True` doesn't say what it's for: name it, as `loud=`
+ --> examples/errors/positional_arguments.fen:6:30
   |
-5 |     stdout.print(area(3, 4))
-  |                          ^
+6 |     stdout.print(shout("hi", True))
+  |                              ^^^^
   |
-  = help: an argument named at the call shows which parameter it's for, so a swap can't hide
+  = help: an argument named at the call says what it's for, which a bare `True` or `False` doesn't

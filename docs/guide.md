@@ -456,6 +456,7 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 - `[f(x) for x in parallel(xs)]` runs in parallel, and gives its results in input order.
 - `for ref x in parallel(xs):` changes each item where it is. A body changes only its own item.
 - `sum(f(x) for x in parallel(xs))` adds up in a fixed order, so a float total is the same on every run.
+- Different jobs at once are a loop over the functions that do them: `[part(n) for part in parallel([square_sum, cube_sum, nth_prime])]` runs the three together and gives their results in that order.
 - A failure in one round passes up out of the loop once the other rounds stop, as `?` does anywhere.
 - A crash in a round is a crash of the code that made the call, as if the round had run there, so in `main` it ends the program.
 
@@ -630,39 +631,13 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
 
 When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. A task that never waits is never stopped, even with `stop_after`, so a loop that only works, or watches `clock.now()`, holds the block too: sleep or receive somewhere in the loop. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
 
-Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
+`launch` is for a task that runs beside you, such as a ticker or a writer. For results, or many jobs at once, use [`parallel`](#parallel-over-data), which gives them back in order with no channel.
 
-```fennec
-from std.concurrent import Closed, Crashed, Inbox, Sender, channel
-
-def squares(inbox: Inbox[int], answers: Sender[int]) fails Closed:
-    for number in inbox:
-        answers.send(number * number)?
-
-def main(stdout: Stdout) fails Crashed | Closed:
-    numbers = [1, 2, 3, 4, 5, 6]
-    with channel[int](size=len(numbers)) as answers:
-        with launch(
-            (inbox) => squares(inbox, answers.sender()),
-        )? as left, launch(
-            (inbox) => squares(inbox, answers.sender()),
-        )? as right:
-            for number in numbers:
-                if number % 2 == 0:
-                    left.send(number)?
-                else:
-                    right.send(number)?
-        mut total = 0
-        for _ in numbers:
-            total += answers.receive() else 0
-        stdout.print(total)
-```
-
-- A channel closes when its `with` block ends, or before, with `close()` on the channel or a `Sender`: a send after it fails with `Closed`, and receivers take what's left, then `None`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. It also closes when the task ends, so a send to a task that has returned fails with `Closed`. A task looping over a channel made outside its block waits until the channel closes, so give each task its own inbox, or `close()` the channel once the last message is sent: every worker reading it stops when it's drained.
+- A channel, made with `channel[T](size=n)` from `std.concurrent`, carries a stream between tasks. Its `sender()` and `inbox()` hand one end to a task, typed `Sender[T]` and `Inbox[T]`.
+- A channel closes when its `with` block ends, or before, with `close()` on the channel or a `Sender`: a send after it fails with `Closed`, and receivers take what's left, then `None`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, as `total`'s does. It also closes when the task ends, so a send to a task that has returned fails with `Closed`. A task looping over a channel made outside its block waits until the channel closes, so give each task its own inbox, or `close()` the channel once the last message is sent: every task reading it stops when it's drained.
 - `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
-- `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
 - A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
-- The tasks of one `with` end innermost first, and the block's `?` covers each.
+- Several tasks can go in one `with`. They end innermost first, and the block's `?` covers each.
 
 ## Hashing
 

@@ -201,35 +201,6 @@ fn stray(address: u64) {
     }
 }
 
-/// `free`, for a block native code knows is a string's. A string's block holds no
-/// addresses, so freeing it needs none of the looking `free` does, and runs no program code. A
-/// block that isn't a string's is freed as [`free_plain`] would.
-pub extern "C" fn free_text(address: i64) {
-    // Another thread counted it: `free_plain` waits for that.
-    if crate::embed::threads::held_elsewhere(address.cast_unsigned()) {
-        free_plain(address);
-        return;
-    }
-    let freed = with(|state| {
-        let at = usize::try_from(address).ok()?;
-        state.heap.forget_place(u64::try_from(at).unwrap_or(0));
-        let block = state.heap.blocks.remove(at)?;
-        if !is_text(state, &block) {
-            state.heap.blocks.insert(block);
-            return None;
-        }
-        let texts = state.heap.texts.get_mut();
-        if !texts.is_empty() {
-            texts.remove(&at);
-        }
-        state.heap.recycle(block);
-        Some(())
-    });
-    if freed.is_none() {
-        free_plain(address);
-    }
-}
-
 /// `fennec_close_waiting()`: closes the generators let go of partway that wait to be, as a change
 /// to a list or a dict in the runtime leaves those it lets go of, at the line that let go of them.
 /// It can fail, as `free` can.

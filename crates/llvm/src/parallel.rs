@@ -1153,15 +1153,15 @@ def main(stdout: Stdout):
 ";
         let plain = text_of(source, "plain")?;
         assert!(plain.contains("@fennec_stack_limit_main"), "{plain}");
-        assert!(!plain.contains("@fennec_stack_limit,"), "{plain}");
+        crate::absent::assert_absent(&plain, "@fennec_stack_limit,", &plain);
         assert!(!plain.contains("call void @fen_retain"), "{plain}");
         assert!(plain.contains("load ptr, ptr @fennec_failed_main"), "{plain}");
-        assert!(!plain.contains("load ptr, ptr @fennec_failed,"), "{plain}");
+        crate::absent::assert_absent(&plain, "load ptr, ptr @fennec_failed,", &plain);
         let reached = text_of(source, "in_a_range")?;
         assert!(reached.contains("load i64, ptr @fennec_stack_limit,"), "{reached}");
-        assert!(!reached.contains("@fennec_stack_limit_main"), "{reached}");
+        crate::absent::assert_absent(&reached, "@fennec_stack_limit_main", &reached);
         assert!(reached.contains("load ptr, ptr @fennec_failed,"), "{reached}");
-        assert!(!reached.contains("@fennec_failed_main"), "{reached}");
+        crate::absent::assert_absent(&reached, "@fennec_failed_main", &reached);
         Ok(())
     }
 
@@ -1241,9 +1241,9 @@ def main(stdout: Stdout):
         // It calls the runtime's entry for a loop that writes its items back, never the plain one,
         // whose ranges the runtime may hand a copy of the list.
         assert!(text.contains("@fennec_parallel_for_in_place(ptr"), "{text}");
-        assert!(!text.contains("@fennec_parallel_for(ptr"), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_parallel_for(ptr", &text);
         // The range writes in place: no copy of the list it holds, which would lose the change.
-        assert!(!text.contains("fennec_list_copy"), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_list_slice(", &text);
         Ok(())
     }
 }

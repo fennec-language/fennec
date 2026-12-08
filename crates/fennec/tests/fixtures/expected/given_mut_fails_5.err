@@ -1,0 +1,5 @@
+error: index 100 is out of range for length 3
+  --> <dir>/given_mut_fails_5.fen:10:22
+   |
+10 |         stdout.print(xs[i])
+   |                      ^^^^^

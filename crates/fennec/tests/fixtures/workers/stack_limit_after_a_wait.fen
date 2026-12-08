@@ -1,4 +1,4 @@
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 def deep(n: int, text: str) -> int:
     if n == 0: return len(text)
@@ -10,7 +10,7 @@ def task(name: str, inbox: Inbox[int], stdout: Stdout):
     for got in inbox:
         stdout.print(name, got, deep(50, "start"))
 
-def main(clock: Clock, stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(clock: Clock, stdout: Stdout) fails Closed | Crashed | TimedOut:
     with launch((inbox) => task("first", inbox, stdout), inbox_size=4)? as a:
         clock.sleep(30ms)
         with launch((inbox) => task("second", inbox, stdout), inbox_size=4)? as b:

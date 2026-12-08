@@ -1,9 +1,0 @@
-source c9b97463ac9ebb21265f503b2d1e8a1a0ccb2e512eed52506730d470333ea08f
-code 0
-stdout 48
-ash 2 1.5
-di 6 4.5
-cy -1 3.5
-ash! cy 2 True
-7 3
-stderr 0

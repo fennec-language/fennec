@@ -674,7 +674,7 @@ impl Expr {
                 }
                 Some(TypeExpr { optional: true, ..held })
             }
-            // `launch_end[Closed | Timeout]`: one written type named `|`, as in a signature.
+            // `launch_end[Closed | TimedOut]`: one written type named `|`, as in a signature.
             ExprKind::Binary { op: BinOp::BitOr, lhs, rhs } => {
                 let mut members = match lhs.as_type()? {
                     left if left.name == "|" => left.args,

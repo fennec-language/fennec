@@ -1,0 +1,5 @@
+error: index 9 is out of range for length 2
+  --> <dir>/local_item_field_appends.fen:47:5
+   |
+47 |     units[9].tags.append(1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^

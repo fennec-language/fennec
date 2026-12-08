@@ -1,0 +1,8 @@
+error: index 2 is out of range for length 2
+ --> <dir>/outside.fen:2:12
+  |
+2 |     return [1, 2][n]
+  |            ^^^^^^^^^
+  |
+  = in `f`
+  = called from `main` at <dir>/outside.fen:6:18

@@ -1,7 +1,0 @@
-source 45bd13bf675080c84d3a602c8b6383f305768661b6bde82887355f6604350c73
-code 0
-stdout 28
-int 4 str x
-2 str x 2
-int 5
-stderr 0

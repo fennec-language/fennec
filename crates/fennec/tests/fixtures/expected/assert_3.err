@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_3.fen:31:12
+   |
+31 |     assert True != True
+   |            ^^^^^^^^^^^^
+   |
+   = help: the left side is True and the right side is True

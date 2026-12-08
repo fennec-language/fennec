@@ -1,8 +1,0 @@
-source b0d04ba14a84881ffc9f557df4b8ae4235c5bacb9b7d497500eda5b9854bf9f0
-code 0
-stdout 283
-21 [7, 2, 9]
-short 1 Bag(label="a label long enough to be held in a block", count=5)
-37 [7, 2, 9, 9] [7, 2, 9]
-a label long enough to be held in a block 5 Bag(label="a label long enough to be held in a block", count=5) Bag(label="a label long enough to be held in a block", count=5)
-stderr 0

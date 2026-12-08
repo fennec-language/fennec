@@ -1,7 +1,0 @@
-source 9235cf2acb06fd816ade9141480085fb27debfe1499857357084e2d0c6abf36a
-code 0
-stdout 555
-[Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline")]
-["changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline"]
-Token.Blank Token.Blank 1000
-stderr 0

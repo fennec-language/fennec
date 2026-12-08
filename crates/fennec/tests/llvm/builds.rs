@@ -631,7 +631,8 @@ fn a_release_build_optimized_as_a_whole_matches_what_was_pinned() -> std::io::Re
     let source = "struct Point:\n    x: int\n    y: int\n\n    def moved(self, by: int) -> Point:\n        return Point(x=self.x + by, y=self.y - by)\n\ndef count_up(limit: int) -> Iterator[int]:\n    mut at = 0\n    while at < limit:\n        yield at\n        at += 1\n\ndef main(stdout: Stdout):\n    mut points = [Point(x=i, y=i * 2) for i in range(5)]\n    mut seen: dict[str, int] = {}\n    for point in points:\n        moved = point.moved(3)\n        seen[f\"{moved.x}\"] = moved.y\n    stdout.print(len(seen), sum(n for n in count_up(10)), points[4].moved(1).y)\n    stdout.print([1, 2][5])\n";
     let (ours, wanted) = both_built("release", source, &["--release"])?;
     assert_eq!((ours.0, ours.2), (wanted.0, wanted.2));
-    assert_eq!(ours.1.lines().next(), wanted.1.lines().next());
+    // A release build names the file a failure shows as it was given, without the folder.
+    assert_eq!(ours.1, wanted.1.replace("<dir>/", ""));
     Ok(())
 }
 

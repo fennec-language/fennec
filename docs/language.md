@@ -1043,7 +1043,7 @@ def main(stdout: Stdout):
     source = "a.txt"
     backup = "b.txt"
     found = scan(rows, limit=100)
-    copy_file(source, destination=backup, overwrite=True)
+    copy_file(source, backup, overwrite=True)
     stdout.print(found)
 -->
 ```fennec fragment
@@ -1051,13 +1051,13 @@ def scan(rows: list[Row], limit=8) -> list[Row]:
     ...
 
 found = scan(rows, limit=100)
-copy_file(source, destination=backup, overwrite=True)
+copy_file(source, backup, overwrite=True)
 ```
 
 - A parameter with a default is passed by name only, and a literal default gives it its type. <!-- claim: parameter-with-default-passed-name -->
   An empty collection's default is its constructor: `items = list[str]()`. <!-- claim: empty-collection-default-constructor-items -->
-- Some positional arguments are a compile error whose fix names them: a bare `True` or `False`, and neighboring arguments of the same type. <!-- claim: some-positional-arguments-compile-error -->
-  The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, as in `dot(a, b)`, and neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. <!-- claim: first-argument-self-exempt-parameters -->
+- When a call passes two or more arguments by position, a bare `True` or `False` among them is passed by name: it's a compile error whose fix writes the name. <!-- claim: some-positional-arguments-compile-error -->
+  A call through a function value is left as it is, as a function value has no parameter names to write. <!-- claim: call-through-function-value-left -->
 
 ## Operators
 

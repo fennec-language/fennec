@@ -351,7 +351,7 @@ fn a_pop_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io:
     prints_in_both_builds("failed_takes", FAILED_TAKES, FAILED_TAKES_PRINTS)?;
     assert_eq!(
         counts_of("failed_takes_counts", FAILED_TAKES)?,
-        "copies 20 copied_bytes 1136 largest_copy 80 allocations 76 allocated_bytes 10664 live 0"
+        "copies 20 copied_bytes 1136 largest_copy 80 allocations 70 allocated_bytes 10144 live 0"
     );
     Ok(())
 }

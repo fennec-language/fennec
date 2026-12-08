@@ -1,11 +1,11 @@
 # decision: A database connects as a pool, and a keeper lends each connection for one block.
 #
-# `pool[T](open=..., size=10, wait=30s)` keeps each value in a task of its own, a keeper, and
+# `pool[T](open=..., size=10, timeout=30s)` keeps each value in a task of its own, a keeper, and
 # `take()` lends one to a `with` block, first come first served. One value opens up front, so a
 # pool that can't open any fails at its `with`, and the rest open when they're first needed. A
 # block that fails or crashes hands its value back to be `reset()`, and one that can't be reset
 # is closed and opened again when it's next needed, so the pool never shrinks. A borrower waits
-# up to `wait`, or a `take(wait=)` of its own, for a value to come free, then fails with
+# up to `timeout`, or a `take(timeout=)` of its own, for a value to come free, then fails with
 # `PoolError.Timeout`.
 from std.concurrent import Crashed, Pool, PoolError, pool
 from std.time import Duration
@@ -85,13 +85,13 @@ test "a value that can't be reset is replaced"():
         with links.take()? as again:
             assert again.number == 2
 
-test "a borrower waits up to wait, then fails"():
+test "a borrower waits up to timeout, then fails"():
     shared count = Tally()
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
         # The first takes the only link, waiting as long as the pool's tasks take to start; the
         # second asks for one with a short wait, and none can come free while the first is held.
         with links.take()? as _:
-            problem = failure_of(() => taken_number(links, wait=20ms)?)
+            problem = failure_of(() => taken_number(links, timeout=20ms)?)
             assert problem is not None
             assert problem.message() == "no value came free in 0.02s"
 
@@ -100,10 +100,10 @@ test "a borrower that gave up leaves the value for the next"():
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
         with links.take()? as _:
             # Two give up while the only link is held, so neither may keep it once it's back.
-            assert taken_number(links, wait=20ms) fails PoolError.Timeout()
-            assert taken_number(links, wait=Duration(nanos=-1)) fails PoolError.Timeout()
-        assert taken_number(links, wait=5s)? == 1
-        assert taken_number(links, wait=5s)? == 1
+            assert taken_number(links, timeout=20ms) fails PoolError.Timeout()
+            assert taken_number(links, timeout=Duration(nanos=-1)) fails PoolError.Timeout()
+        assert taken_number(links, timeout=5s)? == 1
+        assert taken_number(links, timeout=5s)? == 1
     assert opens(count) == 1
 
 test "a pool that can't open one fails at its with"():
@@ -129,9 +129,9 @@ def borrowed_and_broken(links: Pool[Link]) fails PoolError | Broke:
     with links.take()? as link:
         broken(link)?
 
-## The number of the link `take()` lends, waiting up to `wait` for it.
-def taken_number(links: Pool[Link], wait: Duration) -> int fails PoolError:
-    with links.take(wait=wait)? as link:
+## The number of the link `take()` lends, waiting up to `timeout` for it.
+def taken_number(links: Pool[Link], timeout: Duration) -> int fails PoolError:
+    with links.take(timeout=timeout)? as link:
         return link.number
     return 0
 

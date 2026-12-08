@@ -311,13 +311,10 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
         Ty::Bytes => Element::Boxed(usize::try_from(fennec_rt::embed::heap::BYTES_SHAPE).ok()?),
         // By its block's address, whose own shape says what it keeps.
         Ty::Gen => Element::Boxed(0),
-        Ty::Str if layouts.text_headers() => Element::Text,
-        Ty::Str => Element::Str,
+        Ty::Str => Element::Text,
         Ty::Obj => Element::Object,
-        // An optional string is a string's header, all zero for `None`, when strings are held
-        // as headers. Otherwise an optional's one word is a block's address, a string's too.
-        Ty::Maybe(Block::Str) if layouts.text_headers() => Element::Maybe(Rc::new(Element::Text)),
-        Ty::Maybe(Block::Str) => Element::Maybe(Rc::new(Element::Str)),
+        // An optional string is a string's header, all zero for `None`.
+        Ty::Maybe(Block::Str) => Element::Maybe(Rc::new(Element::Text)),
         Ty::Maybe(block) => Element::Maybe(Rc::new(describe(layouts, block.ty())?)),
         Ty::Block(id) => describe(layouts, layouts.block(id)?)?,
         Ty::List(ListItem::Struct(id)) if layouts.through_lists(id).is_some() => {
@@ -489,7 +486,7 @@ impl<'l> Registry<'l> {
             cells,
             blocks,
             str_shape: numbering.str_shape(),
-            text_headers: layouts.text_headers(),
+            text_headers: true,
             ..Tables::default()
         };
         // The numbers a type holding itself through a list refers to in its own description.

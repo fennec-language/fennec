@@ -1071,7 +1071,7 @@ impl<'p> Module<'_, 'p> {
         let known = self.reads.analysis(function.name.as_str()).ok_or("no analysis")?;
         let mut kinds = Vec::with_capacity(function.locals.len());
         let joined = self.reads.builders(function.name.as_str());
-        let builder = if self.layouts.text_headers() { Kind::TextBlock } else { Kind::Str };
+        let builder = Kind::TextBlock;
         for (at, local) in function.locals.iter().enumerate() {
             // Pieces only ever joined are the string they're joined into, a block that grows.
             let kind = if joined.is_some_and(|locals| locals.contains(&at)) {
@@ -1859,7 +1859,7 @@ impl Emit<'_, '_, '_> {
 
     /// One owner fewer for a value of this kind.
     pub(crate) fn release_kind(&mut self, value: &str, kind: &Kind) {
-        if (*kind == Kind::Str && self.headers()) || *kind == Kind::MaybeText {
+        if (*kind == Kind::Str) || *kind == Kind::MaybeText {
             self.release_text(value);
         } else if matches!(kind, Kind::Closure(..)) {
             self.release_closure(value);
@@ -1964,7 +1964,7 @@ impl Emit<'_, '_, '_> {
         if value == "null" {
             return;
         }
-        if (*kind == Kind::Str && self.headers()) || *kind == Kind::MaybeText {
+        if (*kind == Kind::Str) || *kind == Kind::MaybeText {
             self.retain_text(value);
             return;
         }
@@ -3073,23 +3073,10 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{temp} = icmp {cc} i1 {a}, {b}"));
                 temp
             }
-            Kind::Str if self.headers() && self.grows_in_place(op, lhs, dest) => {
+            Kind::Str if self.grows_in_place(op, lhs, dest) => {
                 return self.header_append(dest, &a, &b);
             }
-            Kind::Str if self.headers() => self.header_binary(op, (&a, &b))?,
-            Kind::Str if self.grows_in_place(op, lhs, dest) => {
-                // `text += more` takes over the owner the local had, and grows in place if it can.
-                let joined = self.append_text(&a, &b);
-                let slot = self.slot(dest);
-                self.line(&format!("store ptr {joined}, ptr {slot}"));
-                return Ok(());
-            }
-            Kind::Str if matches!(op, BinOp::Eq | BinOp::NotEq) => match (lhs, rhs) {
-                (_, Operand::Str(literal)) if literal.len() <= 8 => self.same_as_short(op, &a, literal),
-                (Operand::Str(literal), _) if literal.len() <= 8 => self.same_as_short(op, &b, literal),
-                _ => self.string_binary(op, (&a, &b))?,
-            },
-            Kind::Str => self.string_binary(op, (&a, &b))?,
+            Kind::Str => self.header_binary(op, (&a, &b))?,
             // Two `shared` values are the same only if they're one value.
             Kind::Boxed(_) if self.is_cell(&kind) && matches!(op, BinOp::Eq | BinOp::NotEq) => {
                 let (same, cc) = (self.temp(), if op == BinOp::Eq { "eq" } else { "ne" });
@@ -3533,7 +3520,7 @@ impl Emit<'_, '_, '_> {
         args: &[Operand],
         span: Span,
     ) -> Result<(), String> {
-        if let ("str.isdigit", Some(dest), [text], true) = (name, dest, args, self.headers()) {
+        if let ("str.isdigit", Some(dest), [text]) = (name, dest, args) {
             return self.header_isdigit(dest, text);
         }
         if let (Some(dest), [a, b]) = (dest, args)
@@ -3555,9 +3542,7 @@ impl Emit<'_, '_, '_> {
             let number = if name == "int.parse" { "int" } else { "float" };
             return self.number_of_text(dest, number, text);
         }
-        if let ("str.startswith" | "str.endswith", Some(dest), [text, part], true) =
-            (name, dest, args, self.headers())
-        {
+        if let ("str.startswith" | "str.endswith", Some(dest), [text, part]) = (name, dest, args) {
             return self.header_affix(dest, (text, part), name == "str.endswith");
         }
         // What `fennec test` calls before each input of a property test with capabilities: a new
@@ -3813,7 +3798,7 @@ impl Emit<'_, '_, '_> {
             // when its text is held in its header, and let go of after.
             "intrinsics.report" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
-                let made = kind == Kind::Str && self.headers();
+                let made = kind == Kind::Str;
                 let block = if made { self.owned_text_block(&value) } else { value };
                 self.declare("declare void @fennec_report(ptr) nounwind");
                 self.line(&format!("call void @fennec_report(ptr {block})"));
@@ -3824,7 +3809,7 @@ impl Emit<'_, '_, '_> {
             }
             "intrinsics.stop" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
-                let made = kind == Kind::Str && self.headers();
+                let made = kind == Kind::Str;
                 let block = if made { self.owned_text_block(&value) } else { value };
                 self.declare("declare ptr @fennec_block_text(ptr) nounwind");
                 let text = self.temp();
@@ -3992,7 +3977,7 @@ impl Emit<'_, '_, '_> {
             Operand::Bytes(_) => Kind::Bytes,
             Operand::None => wanted.clone(),
         };
-        if from != wanted && self.headers() {
+        if from != wanted {
             let as_block = |kind: &Kind| *kind == Kind::TextBlock;
             // A string held as a block, as a dict holds one, and as a header.
             if as_block(&from) && matches!(wanted, Kind::Str | Kind::MaybeText) {
@@ -4321,7 +4306,6 @@ impl Emit<'_, '_, '_> {
         // A field taken out only just before the `+=` isn't in its local yet.
         if added != made
             || self.known.path_due((self.at.0, self.at.1 + 1)).is_some()
-            || !self.headers()
             || !self.known.used_once(*made)
             || !matches!(self.kinds.get(dest.0), Some(Kind::Str))
             || !self.grows_in_place(BinOp::Add, lhs, *dest)
@@ -4382,14 +4366,9 @@ impl Emit<'_, '_, '_> {
         for item in items {
             let same = match item {
                 // As `==` on two strings is, by the way strings are held.
-                Operand::Str(_) if self.headers() => {
-                    let (b, _) = self.operand(item)?;
-                    self.header_binary(BinOp::Eq, (&a, &b))?
-                }
-                Operand::Str(literal) if literal.len() <= 8 => self.same_as_short(BinOp::Eq, &a, literal),
                 Operand::Str(_) => {
                     let (b, _) = self.operand(item)?;
-                    self.string_binary(BinOp::Eq, (&a, &b))?
+                    self.header_binary(BinOp::Eq, (&a, &b))?
                 }
                 Operand::Int(number) => {
                     let same = self.temp();
@@ -4829,13 +4808,12 @@ impl Emit<'_, '_, '_> {
         // it's never counted as left over. That goes for a string whose text is in a block and
         // for an optional held as one word too, which a missing one has no block for.
         let block = match &returns {
-            Kind::Str | Kind::MaybeText if self.headers() => self.header_block(held),
+            Kind::Str | Kind::MaybeText => self.header_block(held),
             Kind::List(_)
             | Kind::Dict(..)
             | Kind::Boxed(_)
             | Kind::Bytes
             | Kind::Maybe(_)
-            | Kind::Str
             | Kind::TextBlock => held.to_owned(),
             _ => return,
         };

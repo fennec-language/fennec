@@ -239,7 +239,7 @@ impl Kind {
             Ty::Bytes => Kind::Bytes,
             Ty::Gen => Kind::Gen,
             Ty::Dict(key, value) => Kind::Dict(key, value),
-            Ty::Maybe(Block::Str) if layouts.text_headers() => Kind::MaybeText,
+            Ty::Maybe(Block::Str) => Kind::MaybeText,
             Ty::Maybe(block) => Kind::Maybe(Box::new(Kind::from_ty(layouts, block.ty())?)),
             // A list's item that's a block of its own: what that block is.
             Ty::Block(id) => Kind::from_ty(layouts, layouts.block(id)?)?,
@@ -284,11 +284,9 @@ impl Kind {
             Kind::Int | Kind::Bool | Kind::U64 => "i64".to_owned(),
             Kind::Float | Kind::F32 => "double".to_owned(),
             Kind::Unit => "void".to_owned(),
-            Kind::Str if layouts.text_headers() => crate::headers::HEADER.to_owned(),
-            Kind::MaybeText => crate::headers::HEADER.to_owned(),
+            Kind::Str | Kind::MaybeText => crate::headers::HEADER.to_owned(),
             Kind::Cap
             | Kind::List(_)
-            | Kind::Str
             | Kind::Bytes
             | Kind::TextBlock
             | Kind::Boxed(_)
@@ -310,8 +308,7 @@ impl Kind {
             // A struct with no words is none in place, whatever its layout's size, which is a word at
             // least (#2854).
             Kind::Struct(id) | Kind::Enum(id) => layouts.words_held(*id) * WORD,
-            Kind::Str if layouts.text_headers() => 3 * WORD,
-            Kind::MaybeText => 3 * WORD,
+            Kind::Str | Kind::MaybeText => 3 * WORD,
             _ => WORD,
         }
     }

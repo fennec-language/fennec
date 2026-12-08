@@ -1,0 +1,9 @@
+# When a call passes two or more arguments by position, a bare `True` or `False` among them is
+# passed by name.
+def shout(text: str, loud: bool) -> str:
+    if loud: return text.upper()
+    return text
+
+def main(stdout: Stdout):
+    # error: a bare `True` doesn't say what it's for: name it, as `loud=`
+    stdout.print(shout("hi", True))

@@ -320,7 +320,7 @@ impl<'p> Emit<'_, '_, 'p> {
             self.retain_inline(&held, &fields);
             self.line(&format!("{error} = getelementptr inbounds i8, ptr {block}, i64 0"));
             made = true;
-        } else if held == Kind::Str && self.headers() {
+        } else if held == Kind::Str {
             let header = self.temp();
             self.line(&format!("{header} = load {}, ptr {at}", crate::headers::HEADER));
             let block = self.owned_text_block(&header);

@@ -181,7 +181,7 @@ pub extern "C" fn add(notes: i64, text: i64) -> i64 {
         if let Ok(Value::Str(added)) = u64::try_from(text).map(|address| read_block(state, address)) {
             all.push(added);
         }
-        let element = super::text::string_element(state);
+        let element = super::text::string_element();
         let list = Value::list(all.into_iter().map(Value::Str).collect());
         let made = super::lists::write_list(state, &element, &list).unwrap_or(notes);
         for address in [notes, text] {
@@ -208,7 +208,7 @@ pub extern "C" fn list(notes: i64) -> i64 {
             super::heap::retain(state, address);
             return notes;
         }
-        let element = super::text::string_element(state);
+        let element = super::text::string_element();
         let own = Value::list(texts(state, notes).into_iter().map(Value::Str).collect());
         super::lists::write_list(state, &element, &own).unwrap_or(0)
     })
@@ -279,15 +279,12 @@ fn change_for(items: &[u64], place: Place) -> Option<Change> {
     })
 }
 
-/// `frame` on the list where it is, when native code holds strings as headers: `None` to have it
-/// made anew, with nothing changed. A place on the end goes through what `fennec_list_grow` does,
-/// so a list something else holds is copied and one a lock's log marked has the append noted.
-/// Anything written inside the list is written only where nothing else holds it and no log has
-/// marked it: a marked list changed with no note is one a crash can't put back.
+/// `frame` on the list where it is: `None` to have it made anew, with nothing changed. A place on
+/// the end goes through what `fennec_list_grow` does, so a list something else holds is copied and
+/// one a lock's log marked has the append noted. Anything written inside the list is written only
+/// where nothing else holds it and no log has marked it: a marked list changed with no note is one
+/// a crash can't put back.
 fn noted_in_place(state: &mut State, notes: i64, place: Place) -> Option<i64> {
-    if !state.tables.text_headers {
-        return None;
-    }
     let address = u64::try_from(notes).ok()?;
     if address == 0 {
         return Some(super::lists::list_of_texts(state, &place.header()));
@@ -357,7 +354,7 @@ fn noted_anew(state: &mut State, notes: i64, place: Place) -> i64 {
             *text = Place::skipped(left_out).text();
         }
     }
-    let element = super::text::string_element(state);
+    let element = super::text::string_element();
     let anew = Value::list(all.into_iter().map(Value::Str).collect());
     let made = super::lists::write_list(state, &element, &anew).unwrap_or(notes);
     if let Ok(address) = u64::try_from(notes)
@@ -449,13 +446,6 @@ mod tests {
 
     fn begin() {
         let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
-        start(tables, crate::Inputs::default());
-    }
-
-    /// A run where strings are held as headers, as native code holds them, or as blocks.
-    fn begin_with(headers: bool) {
-        let tables =
-            Tables { shapes: vec![Rc::new(Element::Str)], text_headers: headers, ..Tables::default() };
         start(tables, crate::Inputs::default());
     }
 
@@ -555,10 +545,17 @@ mod tests {
     /// Notes with these places put in them by `frame`, a note of the program's added after every
     /// `note_every` places.
     fn noted(places: &[(u32, u64)], note_every: usize) -> i64 {
+        noted_by(places, note_every, |notes, raised, start| {
+            frame(notes, i64::from(raised), i64::from(start), i64::from(start + 5))
+        })
+    }
+
+    /// [`noted`], each place put in by `noted_by` rather than `frame`.
+    fn noted_by(places: &[(u32, u64)], note_every: usize, by: impl Fn(i64, bool, u32) -> i64) -> i64 {
         let mut notes = 0;
         for (number, (start, times)) in places.iter().enumerate() {
             for _ in 0..*times {
-                notes = frame(notes, i64::from(number == 0), i64::from(*start), i64::from(start + 5));
+                notes = by(notes, number == 0, *start);
             }
             if note_every > 0 && (number + 1) % note_every == 0 {
                 let text = with(|state| heap::text_address(state, &format!("a note after place {number}")));
@@ -628,23 +625,33 @@ mod tests {
         all.into_iter().flatten().map(|(place, times)| (place.map(|(_, start)| start), times)).collect()
     }
 
-    /// `frame` keeps a chain by its rule, with strings held as headers, where it changes the list
-    /// where it is, and as blocks, where it makes the list anew. The two hold the same notes, the
-    /// program's own come back in order with no place among them, and nothing is left behind.
+    /// `frame` keeps a chain by its rule, changing the list where it is, and so does making the
+    /// list anew each time, as `frame` does where the list can't be changed where it is. The two
+    /// hold the same notes, the program's own come back in order with no place among them, and
+    /// nothing is left behind.
     #[test]
     fn a_chain_is_the_same_noted_in_place_and_made_anew() {
+        let anew = |notes: i64, raised: bool, start: u32| {
+            let left = if raised { Left::Raised } else { Left::Passed };
+            let place = Place { left, start, end: start + 5, times: 1 };
+            with(|state| super::noted_anew(state, notes, place))
+        };
         for places in chains() {
             for note_every in [0, 1, 7] {
                 let mut read = Vec::new();
-                for headers in [true, false] {
-                    begin_with(headers);
+                for in_place in [true, false] {
+                    begin();
                     let before = with(|state| state.heap.live());
-                    let notes = noted(&places, note_every);
+                    let notes = if in_place {
+                        noted(&places, note_every)
+                    } else {
+                        noted_by(&places, note_every, anew)
+                    };
                     let held: Vec<(Option<u32>, u64)> = with(|state| chain(state, notes))
                         .into_iter()
                         .map(|(place, times)| (place.map(|place| place.start), times))
                         .collect();
-                    assert_eq!(held, kept(&places, note_every), "{headers} {note_every} {places:?}");
+                    assert_eq!(held, kept(&places, note_every), "{in_place} {note_every} {places:?}");
                     let own: Vec<String> =
                         with(|state| texts(state, notes)).iter().map(ToString::to_string).collect();
                     let added = places.len().checked_div(note_every).unwrap_or(0);
@@ -654,7 +661,7 @@ mod tests {
                     let listed = list(notes);
                     heap::free(listed);
                     heap::free(notes);
-                    with(|state| assert_eq!(state.heap.live(), before, "{headers} {note_every} {places:?}"));
+                    with(|state| assert_eq!(state.heap.live(), before, "{in_place} {note_every} {places:?}"));
                     finish();
                 }
                 assert_eq!(read.first(), read.get(1), "{note_every} {places:?}");
@@ -666,7 +673,7 @@ mod tests {
     /// notes word stays the same once the list has room, and no block is made.
     #[test]
     fn a_place_is_written_into_the_list_where_it_is() {
-        begin_with(true);
+        begin();
         let first = frame(0, 1, 10, 15);
         assert_ne!(first, 0);
         let made = with(|state| state.heap.live());
@@ -690,7 +697,7 @@ mod tests {
     #[test]
     fn a_list_held_twice_or_marked_is_made_anew_for_a_count() {
         for marked in [false, true] {
-            begin_with(true);
+            begin();
             let before = with(|state| state.heap.live());
             let held_twice = noted(&[(10, 1), (20, 2)], 0);
             let address = u64::try_from(held_twice).unwrap();

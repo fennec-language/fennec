@@ -481,14 +481,8 @@ impl<'l> Registry<'l> {
             .filter(|id| layouts.get(**id).is_some_and(|layout| layout.cell))
             .filter_map(|id| numbering.number(*id))
             .collect();
-        let mut tables = Tables {
-            shapes,
-            cells,
-            blocks,
-            str_shape: numbering.str_shape(),
-            text_headers: true,
-            ..Tables::default()
-        };
+        let mut tables =
+            Tables { shapes, cells, blocks, str_shape: numbering.str_shape(), ..Tables::default() };
         // The numbers a type holding itself through a list refers to in its own description.
         let mut elements = HashMap::new();
         for (number, id) in layouts.all_through_lists().iter().enumerate() {

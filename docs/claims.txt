@@ -320,11 +320,15 @@ task-failure-comes-out-where | none yet
 crash-ends-only-own-task | none yet
 report-goes-standard-error-as | none yet
 http-server-answers-request-with | none yet
-task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 task-inbox-own-closes-when | none yet
-ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
-task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long
-receive-then-gives-none-send | none yet
+task-fails-crashes-stops-block | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line crates/fennec/tests/parallel.rs::a_failure_of_a_launched_task_stops_the_code_that_launched_it crates/fennec/tests/parallel.rs::a_crash_of_a_launched_task_stops_the_pieces_its_launcher_waits_for
+code-computing-runs-on-until | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
+block-other-tasks-stopped-too | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
+what-they-hadnt-sent-by | explains | read
+more-than-one-block-tasks | none yet
+cleanup-after-stop-may-still | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
+block-end-still-waits-task | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
 crash-inside-lock-x-as | none yet
 runtime-puts-back-every-value | none yet
 fail-leaving-lock-as-ref | none yet

@@ -1,6 +1,3 @@
-source fe0efc3a4a7421a8046328d333f3b17351f9d3220ea5156f2d47cdf3ff832e73
-code 0
-stdout 294
 [] [] [] 0
 [] [] [] 0
 [x] [x] [x] 1
@@ -14,4 +11,3 @@ stdout 294
 [abc] [abc] [abc] 3
 [long text with spaces inside] [long text with spaces inside   ] [  long text with spaces inside] 28
 2890
-stderr 0

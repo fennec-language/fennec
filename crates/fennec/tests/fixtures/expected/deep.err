@@ -1,0 +1,10 @@
+error: calls nested too deeply
+ --> <dir>/deep.fen:2:12
+  |
+2 |     return f(n + 1) + 1
+  |            ^^^^^^^^
+  |
+  = help: check for recursion that never stops
+  = in `f`
+  = called from `f` at <dir>/deep.fen:2:12, more than once
+  = called from `main` at <dir>/deep.fen:6:18

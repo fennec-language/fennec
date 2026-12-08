@@ -1,0 +1,8 @@
+[] Dial.Closed
+["first", "second"] ["first"] True Dial.Closed
+Dial.Closed Dial.Closed
+["refused once"] Dial.Refused(host="db", port=-1) True
+matched db -1
+["refused once"] [] [] [Dial.Refused(host="db", port=-1), Dial.Refused(host="db", port=-1), Dial.Closed]
+["while dialing -2", "second line\nand a third"] Dial.Refused(host="db", port=-2)
+2

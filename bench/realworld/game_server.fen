@@ -129,7 +129,8 @@ struct Lobby:
         self.sessions[self.by_name[name]].score = score
 
     def leave(ref self, name: str):
-        _ = self.sessions.remove(self.by_name.pop(name))
+        id = self.by_name.pop(name) else return
+        _ = self.sessions.remove(id)
 
     # Who's online, with their scores, in order of name.
     def online(self) -> list[str]:
@@ -401,7 +402,8 @@ def ticker(inbox: Inbox[Note], lobby: shared Lobby, saves: Sender[Save], party: 
             saves.send(saved(world))?
         world.avatars = staying
         for avatar in leaving:
-            tell(replies.pop(avatar.name), what=.Bye(score=avatar.score, last=len(replies) == 0))
+            reply = replies.pop(avatar.name) else continue
+            tell(reply, what=.Bye(score=avatar.score, last=len(replies) == 0))
         if len(replies) == 0: return
     return
 

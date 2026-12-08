@@ -480,6 +480,8 @@ impl Parser {
             holds: crate::Holds::default(),
             files: Vec::new(),
             copied: Vec::new(),
+            std_calls: Vec::new(),
+            own_calls: Vec::new(),
         })
     }
 

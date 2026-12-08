@@ -1,0 +1,10 @@
+# A function on a type is called with its brackets, even one that takes nothing.
+struct Vec3:
+    x = 0.0
+
+    def zero() -> Vec3:
+        return Vec3()
+
+def main(stdout: Stdout):
+    # error: `Vec3.zero` is a function: call it, as `Vec3.zero()`
+    stdout.print(Vec3.zero.x)

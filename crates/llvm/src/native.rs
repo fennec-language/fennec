@@ -48,9 +48,8 @@ fn qualifies(program: &Program, layouts: &Layouts, name: &str) -> bool {
     // their headers and addresses.
     let fields = || layout.cases.iter().flatten().flat_map(|case| &case.fields);
     let plain = fields().all(|field| match Kind::from_ty(layouts, field.ty) {
-        Some(Kind::Int | Kind::Float | Kind::Bool) => true,
+        Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => true,
         Some(Kind::Boxed(of)) => of == id,
-        Some(Kind::Str) => layouts.text_headers(),
         Some(Kind::List(item)) => runtime_items(item),
         _ => false,
     });

@@ -30,7 +30,7 @@ fn names_from_other_languages_point_to_fennec_ones() {
     let cases = [
         ("stdout.print(true)", "`true` doesn't exist", "write `True` or `False`"),
         ("stdout.print(null)", "`null` doesn't exist", "write `None`"),
-        ("stdout.print(lambda)", "`lambda` doesn't exist", "write an arrow function: `x => x * 2`"),
+        ("stdout.print(lambda)", "`lambda` doesn't exist", "write an arrow function: `(x) => x * 2`"),
         (
             "stdout.print(raise)",
             "`raise` doesn't exist",

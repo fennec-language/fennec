@@ -145,7 +145,7 @@ pub extern "C" fn split_range(
         let (text, separator) = ([t0, t1, t2], [s0, s1, s2]);
         let separated = separator != [0; 3];
         let (between, size) = bytes_of(state, &separator);
-        if separated && (1..=strings::WORD_BYTES).contains(&size) && state.tables.text_headers {
+        if separated && (1..=strings::WORD_BYTES).contains(&size) {
             let between = between.first().map_or(0, |word| u64::from_le(*word));
             // The range's words are copied out, whole words at a time, so making a long part's
             // block can't move them.

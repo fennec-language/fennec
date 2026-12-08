@@ -271,7 +271,7 @@ fn len_calls_the_values_own_len() {
     );
     assert_eq!(
         helps("def main(stdout: Stdout):\n    stdout.print(sorted(['a'], key=len))"),
-        ["`len` is called on a value: write `len(x)`, or `x => len(x)` to pass it"]
+        ["`len` is called on a value: write `len(x)`, or `(x) => len(x)` to pass it"]
     );
 }
 
@@ -458,7 +458,7 @@ fn abs_calls_the_values_own_abs() {
     );
     assert_eq!(
         helps("def main(stdout: Stdout):\n    stdout.print(sorted([1], key=abs))"),
-        ["`abs` is called on a value: write `abs(x)`, or `x => abs(x)` to pass it"]
+        ["`abs` is called on a value: write `abs(x)`, or `(x) => abs(x)` to pass it"]
     );
 }
 

@@ -1237,19 +1237,24 @@ impl FnCx<'_> {
         Type::Unknown
     }
 
-    /// `Shape.Empty`, or a named constructor that takes nothing, like `Vec3.zero`.
+    /// `Shape.Empty`: a case. A function on the type is called with its brackets, even one that
+    /// takes nothing, so `Vec3.zero` is refused, and its fix writes `Vec3.zero()`.
     fn type_attr(&mut self, type_name: &str, name: &str, span: Span) -> Type {
         let info = self.checker.program.type_info(type_name);
         if info.is_some_and(|info| info.def.cases.iter().any(|case| case.name == name)) {
             return self.construct_variant(Some(type_name), name, &[], span);
         }
-        let constructor = self
+        let takes_nothing = self
             .checker
             .program
             .method(type_name, name)
             .filter(|(_, entry)| entry.def.params.is_empty())
             .map(|(key, _)| key);
-        if let Some(key) = constructor {
+        if let Some(key) = takes_nothing {
+            let message = format!("`{type_name}.{name}` is a function: call it, as `{type_name}.{name}()`");
+            self.error(
+                Diagnostic::new(message, span).with_fix(Span { start: span.end, end: span.end }, "()"),
+            );
             return self.checker.signature(&key).map_or(Type::Unknown, |signature| signature.returns);
         }
         let diagnostic = Diagnostic::new(format!("`{type_name}` has nothing called `{name}`"), span);

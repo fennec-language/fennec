@@ -38,7 +38,7 @@ def main(stdout: Stdout, args: Args):
     mut total = 0
     for at in range(OPS):
         items.reverse()
-        items.sort(key=item => item.id)
+        items.sort(key=(item) => item.id)
         total += items[at % 16].id
     stdout.print(total, len(items), items[shift].id, one.name)
     return

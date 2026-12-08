@@ -63,7 +63,6 @@ fn started() {
         shapes: vec![Rc::new(Element::Str)],
         elements: elements(),
         str_shape: 0,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -514,13 +513,8 @@ fn a_dict_made_of_a_shape_that_is_no_dict_s_stops_the_program() {
     let mut kinds = elements();
     kinds.push(Rc::new(empty));
     let of_no_words = u32::try_from(kinds.len() - 1).unwrap();
-    let tables = Tables {
-        shapes: vec![Rc::new(Element::Str)],
-        elements: kinds,
-        str_shape: 0,
-        text_headers: true,
-        ..Tables::default()
-    };
+    let tables =
+        Tables { shapes: vec![Rc::new(Element::Str)], elements: kinds, str_shape: 0, ..Tables::default() };
     start(tables, crate::Inputs::default());
     let before = live();
     let said = "a dict was made of a shape that's no dict's: no kind of key and value has it";
@@ -612,7 +606,6 @@ fn the_buffer_is_made_for_each_run_as_long_as_that_runs_widest_kind() {
         shapes: vec![Rc::new(Element::Str)],
         elements: vec![Rc::new(pair)],
         str_shape: 0,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
@@ -824,7 +817,6 @@ fn started_with_a_holder() {
         shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
         elements: elements(),
         str_shape: 1,
-        text_headers: true,
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());

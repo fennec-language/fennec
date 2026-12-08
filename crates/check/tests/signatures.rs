@@ -272,7 +272,7 @@ fn field_types_come_from_their_types_or_defaults() {
             fullscreen = False
             levels = ['intro']
             weapon = None
-            later = Config.make
+            later = Config.make()
             count: int = 'wrong'
 
             def make():

@@ -1751,6 +1751,37 @@ mod tests {
         Ok(units.into_iter().map(|unit| unit.text).collect())
     }
 
+    /// A `with launch` line in a function that fails asks, at its crash's way out, whether its
+    /// task's failure catches the crash, and, caught, gives the failure back as the function's
+    /// own once its cleanups have run.
+    #[test]
+    fn a_with_launch_line_that_fails_asks_whether_it_catches_the_crash() -> Result<(), String> {
+        let source = "\
+from std.concurrent import Crashed
+
+error Broke:
+    pass
+
+def work() fails Broke:
+    fail Broke()
+
+def run() -> int fails Broke | Crashed:
+    with launch(() => work())?:
+        return 1
+    return 0
+
+def main(stdout: Stdout) fails Broke | Crashed:
+    stdout.print(run()?)
+";
+        let text = texts(source)?;
+        let start = text.find(" @\"f_run\"(").ok_or("no `run`")?;
+        let run = text.get(start..).unwrap_or_default();
+        let run = run.get(..run.find("\n}\n").unwrap_or(run.len())).unwrap_or_default();
+        assert!(run.contains("call i64 @fennec_crash_caught("), "{run}");
+        assert!(run.contains("caught_given_back"), "{run}");
+        Ok(())
+    }
+
     /// A lock to write begins a log, saves each field before writing it, saves a list before
     /// appending to it, and keeps the log at its end. A lock to read does none of it.
     #[test]

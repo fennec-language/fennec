@@ -144,7 +144,7 @@ impl Lowering<'_> {
             self.finish(Terminator::Jump(join));
             self.current = next;
         }
-        self.finish(Terminator::NoMatch { value, span: subject.span });
+        self.finish(Terminator::NoMatch { value, span: subject.span, through: Box::default() });
         self.current = join;
         Ok(())
     }

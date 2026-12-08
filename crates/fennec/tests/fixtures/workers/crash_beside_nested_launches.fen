@@ -24,7 +24,7 @@ def ends_later(out: Sender[int]) fails Closed | Crashed:
 # Waits on a channel its own task sends on once it's worked, then sends.
 def relays(out: Sender[int]) fails Closed | Crashed:
     with channel[int](size=1) as inner:
-        with launch(() => feeds(inner.sender(), 3_000_000)?)? as feeder:
+        with launch(() => feeds(inner.sender(), 3_000_000))? as feeder:
             _ = inner.receive()
             out.send(2)?
 
@@ -32,9 +32,9 @@ def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
     with launch(
         () => crasher(),
     )? as broken, launch(
-        () => ends_later(results.sender())?,
+        () => ends_later(results.sender()),
     )? as first, launch(
-        () => relays(results.sender())?,
+        () => relays(results.sender()),
     )? as second:
         for _ in range(3):
             heard = results.receive() else break

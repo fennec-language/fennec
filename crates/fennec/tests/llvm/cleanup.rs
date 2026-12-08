@@ -55,7 +55,7 @@ def through(way: int, stdout: Stdout) -> int fails Shut | Closed | Crashed:
                     if way == 6 and round == 0:
                         continue
                     if way == 7:
-                        with launch(() => task_fails()?)?:
+                        with launch(() => task_fails())?:
                             stdout.print("in", a, b, c)
                     stdout.print("end of block", round)
         stdout.print("round", round)
@@ -2400,7 +2400,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
         log.lines.append("use")
     stdout.print(log.lines)
     with channel[int](size=4) as numbers:
-        with launch(() => produce(numbers, 1)?)?, launch(() => produce(numbers, 2)?)?:
+        with launch(() => produce(numbers, 1))?, launch(() => produce(numbers, 2))?:
             pass
         first = numbers.receive() else 0
         second = numbers.receive() else 0

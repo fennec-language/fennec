@@ -44,8 +44,8 @@ def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as back_server, net.listen(0)? as front_server:
         back_port = back_server.port
         front_port = front_server.port
-        with launch(() => back(back_server, said="the back's answer")?)?:
-            with launch(() => front(net, front_server, back_port=back_port)?)?:
+        with launch(() => back(back_server, said="the back's answer"))?:
+            with launch(() => front(net, front_server, back_port=back_port))?:
                 stdout.print("from main:", fetched(net, url=f"http://127.0.0.1:{back_port}/main"))
                 for answer in [
                     fetched(net, url=f"http://127.0.0.1:{back_port}/round") for _ in parallel(

@@ -300,16 +300,6 @@ impl Lowering<'_> {
             }
             return self.std_value(member, expr);
         }
-        if let ExprKind::Name(owner) = &object.kind
-            && self.lookup(owner).is_none()
-            && self.context.signatures.get(&format!("{owner}.{field}")).is_some()
-        {
-            // A function on a type that takes nothing needs no parentheses.
-            let dest = self.temporary(self.ty(expr)?);
-            let function = format!("{owner}.{field}");
-            self.emit(InstKind::Call { dest: Some(dest), function, args: Vec::new() }, expr.span);
-            return Ok(Operand::Local(dest));
-        }
         if field == "program"
             && matches!(self.type_at(object.span), Some(Type::Named(owner)) if owner == "Args")
         {

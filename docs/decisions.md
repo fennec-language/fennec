@@ -1085,6 +1085,9 @@ A big program that wants walls between its own parts splits into local kits in o
 
 ## Concurrency
 
+**`parallel` always runs its rounds at once.** A body that can't is a compile error: a `return` or `yield` in a round, as a statement or in an `except` arm, and a `for ref` over `parallel(xs)` whose body reads `xs`. `continue` ends a round, and `break` stops new ones from starting. Decided 2026-12-07.
+*Why:* Before, a `return` or a read of the list quietly made the loop run one round after another, so whether `parallel` ran in parallel depended on what its body said. Now `parallel` means the same thing everywhere, and a body that needs its rounds in order says so by not using `parallel`.
+
 **A task's call takes no `?`.** `with launch(() => autosave(rooms, fs, clock), stop_after=5s)?:`. `launch` takes the call's failure as the task's own, as `except` takes one, and the `?` on the `with` line passes it up where the block ends. A `?` on the task's call is a compile error, with a fix that takes it off. It's the one stated exception to "an arrow's failure passes up only with `?`". The compiler writes the `?` back into the task it starts, so what runs is as before. Decided 2026-12-07.
 *Why:* The line said the failure twice, `work()?)?`, once for the arrow and once for the block, and the inner one was the arrow rule's form, not the task's. One `?` on the line is the one place a task's failure is passed up.
 
@@ -1723,6 +1726,8 @@ Nothing here exists yet. Where `language.md` says what isn't built, it's the aut
 **`abs(x)` works on the sized numbers.**
 
 **A `shared` value's type may hold a type parameter, as `shared list[T]` in a generic struct or function.**
+
+**Every `parallel` call runs its rounds at once (#3210),** a list loop with `break` or `continue`, a `for ref` one whose body can fail, and a comprehension or sum with an `if` included.
 
 **`cases(T)`, `*Cs` and `if T is int:` join `fields(T)`.** `fields(T)` gives each field's type and annotations too, `cases(T)` gives an enum's cases, `*Cs` is a list of types, as in `world.query(Position, Velocity)`, and `if T is int:` is decided at compile time. Formats get their fields through it, not from the compiler.
 

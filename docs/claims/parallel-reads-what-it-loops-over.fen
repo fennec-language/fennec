@@ -1,7 +1,9 @@
-# A `for ref` over `parallel(xs)` whose body reads `xs` runs its rounds one after another, so each
-# sees the items as they are now.
+# What a `for ref` over `parallel(xs)` needs from `xs` is read before the loop, and `continue`
+# ends only its own round: the other rounds go on.
 def main(stdout: Stdout):
     mut levels = [1, 2, 3]
+    first = levels[0]
     for ref level in parallel(levels):
-        level += levels[0]
+        if level == 2: continue
+        level += first
     stdout.print(levels)

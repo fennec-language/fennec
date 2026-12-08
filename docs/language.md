@@ -295,7 +295,7 @@ for at, ref score in enumerate(scores): ...
   A `for ref` straight over a dict or a set is a compile error, since its keys and items are what find them. <!-- claim: for-ref-straight-over-dict -->
 - A `for ref` body may read what it loops over, as in `unit.target = nearest(units, unit.at)`, and sees the item as it is now, changes made through the loop's name included. <!-- claim: for-ref-body-may-read -->
   Not built yet for your own types with positions: it holds for lists, arrays and `Table`s. <!-- claim: not-built-yet-for-your -->
-  A `for ref` over `parallel(xs)` whose body reads `xs` runs its rounds one after another, as one with a `return` does, so each sees the items as they are now. <!-- claim: for-ref-over-parallel-xs -->
+  A `for ref` over `parallel(xs)` whose body reads `xs` is a compile error: its rounds run at once, and the others change `xs` as it reads. <!-- claim: for-ref-over-parallel-xs -->
 - `ref` over a generator is a compile error, since its items are made one at a time and aren't anywhere to change. <!-- claim: ref-over-generator-compile-error -->
 - `case .Button(ref clicks):` changes a field inside the enum a `match` statement is over, as `for ref` changes an item: `match widgets[widget_id].kind:` with `clicks += 1` in the case. <!-- claim: case-button-ref-clicks-changes -->
   The case is put back however its body ends, a failure included. <!-- claim: case-put-back-however-body -->
@@ -1347,12 +1347,14 @@ user = found else return f"Nobody here is called {name}."
   The one arrow that isn't is the task `launch` is given, whose failure `launch` takes. <!-- claim: one-arrow-isnt-task-launch -->
   An arrow that can fail is refused where a builtin takes a function it calls, as `sorted`'s `key=`, which nothing there expects to fail. <!-- claim: arrow-can-fail-refused-where -->
   One a builtin keeps as a value, as `append` into a `list[() -> int fails Shut]`, goes where its type does. <!-- claim: one-builtin-keeps-as-value -->
+- A `parallel` call runs its rounds at the same time, so one round's sends, sleeps and waits overlap another's. <!-- claim: parallel-call-runs-rounds-same -->
 - `?` means the same everywhere, `parallel` included: a failure in one round passes up out of the loop once the other rounds stop. <!-- claim: means-same-everywhere-parallel-included -->
   To let one piece fail alone, handle it in the body with `except why:`. <!-- claim: let-one-piece-fail-alone -->
   A crash in a round is a crash of the code that made the call, and its report says the calls the crash left in the round before the caller's. <!-- claim: crash-in-round-is-callers -->
   `break` stops new rounds from starting and lets the running ones finish, and a failure passing up cuts them short, like a failed `launch`. <!-- claim: break-stops-new-rounds-from -->
-  A `return` in a round, written as a statement or in an `except` arm, leaves the function, as from a plain loop. <!-- claim: return-in-round-written-as -->
-  A `parallel` body or a server's round with a `return` in it runs its rounds one after another. <!-- claim: parallel-body-server-round-with -->
+  A `return` or `yield` in a round, written as a statement or in an `except` arm, is a compile error: `parallel` runs its rounds at once, so one can't leave the function while the others run. <!-- claim: return-in-round-written-as -->
+  `continue` ends a round, and the other rounds go on. <!-- claim: continue-ends-round-other-rounds -->
+  **Not built yet:** a loop over a list whose body has a `break` or `continue`, a `for ref` one whose body can fail, and a comprehension or sum with an `if` run their rounds one after another, so a round that waits for another waits forever (#3210). <!-- claim: not-built-yet-loop-over -->
   Each connection a server lends closes when its round ends, however it ends. <!-- claim: each-connection-server-lends-closes -->
   `server.serve(handler)` turns a handler's failure into a 500, in plain Fennec: the answer says only `the server couldn't answer this request`, and the connection and the server carry on. <!-- claim: server-serve-handler-turns-handler -->
   The failure, with the request's method and path, is an error in the server's `log=` when it's given one, and otherwise written to standard error as the runtime writes a crash's report, on one line, its control characters escaped and cut at about a thousand characters. <!-- claim: failure-with-request-method-path -->

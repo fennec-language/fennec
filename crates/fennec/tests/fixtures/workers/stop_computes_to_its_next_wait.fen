@@ -8,7 +8,7 @@ def refuses_now() fails Refused:
     fail Refused(code=2)
 
 def computes(between: Channel[int], stdout: Stdout) fails Crashed | Refused:
-    with launch(() => refuses_now()?)?:
+    with launch(() => refuses_now())?:
         total = sum(k % 7 for k in range(3_000_000))
         stdout.print("computed", total)
         got = between.receive() else 0

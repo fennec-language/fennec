@@ -14,7 +14,7 @@ def computing(stdout: Stdout):
     stdout.print("computed", total)
 
 def both(clock: Clock, stdout: Stdout) fails Crashed | Refused:
-    with launch(() => refusing(clock)?)?:
+    with launch(() => refusing(clock))?:
         with launch(() => computing(stdout))?:
             clock.sleep(10s)
 

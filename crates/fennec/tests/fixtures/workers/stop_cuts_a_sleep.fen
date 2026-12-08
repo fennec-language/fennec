@@ -10,7 +10,7 @@ def refusing(clock: Clock) fails Refused:
     fail Refused(code=1)
 
 def sleeper(clock: Clock, stdout: Stdout) fails Crashed | Refused:
-    with launch(() => refusing(clock)?)?:
+    with launch(() => refusing(clock))?:
         stdout.print("before")
         clock.sleep(10s)
         stdout.print("after")

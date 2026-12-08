@@ -16,7 +16,7 @@ def held(clock: Clock, stdout: Stdout, cleanup: Duration) -> with int:
         stdout.print("cleaned up")
 
 def guarded(clock: Clock, stdout: Stdout, cleanup: Duration) fails Crashed | Refused:
-    with launch(() => refusing(clock)?)?:
+    with launch(() => refusing(clock))?:
         with held(clock, stdout=stdout, cleanup=cleanup) as one:
             clock.sleep(10s)
             stdout.print("never", one)

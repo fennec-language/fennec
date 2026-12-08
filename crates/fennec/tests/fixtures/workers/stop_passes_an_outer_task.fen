@@ -17,7 +17,7 @@ def listening(inbox: Inbox[int], stdout: Stdout):
 def nested(clock: Clock, stdout: Stdout) fails Closed | Crashed | Refused:
     with launch((inbox) => listening(inbox, stdout))? as sends:
         sends.send(1)?
-        with launch(() => refusing(clock)?)?:
+        with launch(() => refusing(clock))?:
             clock.sleep(10s)
             sends.send(2)?
 

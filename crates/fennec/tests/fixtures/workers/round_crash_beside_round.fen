@@ -12,7 +12,7 @@ def crash_now(out: Sender[int]) fails Closed:
     out.send(short[5])?
 
 def own_answer(clock: Clock, replies: Channel[int]) -> str fails Crashed | Closed:
-    with launch(() => answer_late(clock, replies.sender())?)?:
+    with launch(() => answer_late(clock, replies.sender()))?:
         got = replies.receive() else return "a got nothing"
         return f"a got {got}"
 
@@ -23,7 +23,7 @@ def wait_for_own(clock: Clock) -> str:
         return said
 
 def crashed_beside(clock: Clock, out: Channel[int]) fails Crashed | Closed:
-    with launch(() => crash_now(out.sender())?)?:
+    with launch(() => crash_now(out.sender()))?:
         clock.sleep(600ms)
 
 def crash_beside(clock: Clock) -> str:
@@ -41,7 +41,7 @@ def ask_a(net: Net, port: int, stdout: Stdout) fails NetError:
     stdout.print(ask(net, port=port, line="a")?)
 
 def clients(net: Net, clock: Clock, port: int, stdout: Stdout) fails NetError | Crashed:
-    with launch(() => ask_a(net, port=port, stdout=stdout)?)?:
+    with launch(() => ask_a(net, port=port, stdout=stdout))?:
         clock.sleep(50ms)
         stdout.print(ask(net, port=port, line="b")?)
     _ = ask(net, port=port, line="stop")?
@@ -49,7 +49,7 @@ def clients(net: Net, clock: Clock, port: int, stdout: Stdout) fails NetError | 
 def main(net: Net, clock: Clock, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => clients(net, clock=clock, port=port, stdout=stdout)?)?:
+        with launch(() => clients(net, clock=clock, port=port, stdout=stdout))?:
             for conn in parallel(server):
                 line = conn.read_line()? else ""
                 if line == "stop": break

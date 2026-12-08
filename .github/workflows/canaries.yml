@@ -240,13 +240,17 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: miri-canary
-      # One shard of the night's 8, with the planted test beside its own.
-      - name: Run a shard's tests under Miri, with a read of freed memory planted
+      # The runtime library's own few tests, which take seconds under Miri, with the planted test
+      # beside them, run and judged as a night's shard runs and judges its tests. A whole shard
+      # takes two to four hours, most of it in tests too slow to finish (#3105), so this job was
+      # stopped at its limit before it reached the planted test, and kept no report.
+      - name: Run a few tests under Miri, with a read of freed memory planted
         env:
           MIRI_CANARY: "1"
+          MIRI_ONLY: "^fennec-runtime --lib[|]"
         run: |
           .github/scripts/canary.sh "Miri" "the planted read of freed memory" miri.md -- \
-            .github/scripts/miri.sh miri.md 1/8
+            .github/scripts/miri.sh miri.md
       - name: Keep what Miri said
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

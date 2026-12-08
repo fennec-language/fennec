@@ -1537,7 +1537,7 @@ fn find_byte(bytes: &[u8], wanted: u8) -> Option<usize> {
 /// after. An empty separator fails, as the method says.
 fn split_into(state: &mut State, whole: &str, between: Option<&str>, at: Span) -> Result<i64, Diagnostic> {
     if between == Some("") {
-        return crate::collections::str_method(whole, "split", &[Value::str("")], at).map(|_| 0);
+        return Err(Diagnostic::new("can't split by an empty string", at));
     }
     let headers = state.tables.text_headers;
     let mut items = SPLIT_ITEMS.take();

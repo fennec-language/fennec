@@ -729,6 +729,76 @@ export struct Router:
             body=f"this takes {allowed}".encode(),
         )
 
+    ## Answers `GET` on `path` with `handler`, checked where it's written: the handler takes the
+    ## `Request`, then each of the path's `{name}`s by name, in any order, each a `str`, an `int` or
+    ## a sized int, and gives back a `Response`. A segment that doesn't read as what it's taken as,
+    ## like `abc` for an `int`, is a 404, as a path no route has. An arrow handler takes each as a
+    ## `str`, since its parameters can't be typed.
+    ##
+    ## ```fennec
+    ## from std.net import Request, Response, Router
+    ##
+    ## def show(request: Request, id: int) -> Response:
+    ##     return Response(status=200, body=f"note {id}".encode())
+    ##
+    ## mut router = Router()
+    ## router.get("/notes/{id}", show)
+    ## assert router.respond(Request(method="GET", path="/notes/7")).text() == "note 7"
+    ## assert router.respond(Request(method="GET", path="/notes/abc")).status == 404
+    ## assert router.respond(Request(method="POST", path="/notes/7")).status == 405
+    ## ```
+    @intrinsic
+    def get[H](ref self, path: str, handler: H)
+
+    ## Answers `POST` on `path` with `handler`, as `get` does `GET`.
+    ##
+    ## ```fennec
+    ## from std.net import Request, Response, Router
+    ##
+    ## mut router = Router()
+    ## router.post("/notes", (request) => Response(status=201, body=request.body))
+    ## answer = router.respond(Request(method="POST", path="/notes", body="hi".encode()))
+    ## assert answer.status == 201 and answer.text() == "hi"
+    ## ```
+    @intrinsic
+    def post[H](ref self, path: str, handler: H)
+
+    ## Answers `PUT` on `path` with `handler`, as `get` does `GET`.
+    ##
+    ## ```fennec
+    ## from std.net import Request, Response, Router
+    ##
+    ## mut router = Router()
+    ## router.put("/notes/{id}", (request, id) => Response(status=200, body=f"put {id}".encode()))
+    ## assert router.respond(Request(method="PUT", path="/notes/3")).text() == "put 3"
+    ## ```
+    @intrinsic
+    def put[H](ref self, path: str, handler: H)
+
+    ## Answers `PATCH` on `path` with `handler`, as `get` does `GET`.
+    ##
+    ## ```fennec
+    ## from std.net import Request, Response, Router
+    ##
+    ## mut router = Router()
+    ## router.patch("/notes/{id}", (request, id) => Response(status=200, body=f"patched {id}".encode()))
+    ## assert router.respond(Request(method="PATCH", path="/notes/3")).text() == "patched 3"
+    ## ```
+    @intrinsic
+    def patch[H](ref self, path: str, handler: H)
+
+    ## Answers `DELETE` on `path` with `handler`, as `get` does `GET`.
+    ##
+    ## ```fennec
+    ## from std.net import Request, Response, Router
+    ##
+    ## mut router = Router()
+    ## router.delete("/notes/{id}", (request, id) => Response(status=204))
+    ## assert router.respond(Request(method="DELETE", path="/notes/3")).status == 204
+    ## ```
+    @intrinsic
+    def delete[H](ref self, path: str, handler: H)
+
     ## The node a static segment from `start` up to `end` of `path` leads to from `node`, or -1.
     def _static(self, node: int, path: str, start: int, end: int) -> int:
         for at in range(len(self._nodes[node].statics)):

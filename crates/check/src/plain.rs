@@ -181,7 +181,8 @@ impl Walk<'_> {
     }
 
     fn unhandled(&self, expr: &Expr) -> Diagnostic {
-        let said = Diagnostic::new("this can fail, but nothing handles it", expr.span);
+        let said = Diagnostic::new(crate::messages::UNHANDLED, expr.span)
+            .with_kind(fennec_syntax::Kind::UnhandledFailure);
         let error = match self.typed.expr(expr.span) {
             Some(Type::Result(_, error)) => error.as_ref(),
             _ => &Type::Unknown,

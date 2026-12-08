@@ -512,7 +512,7 @@ fn a_u64_too_big_is_quoted_by_its_start_and_its_length() -> std::io::Result<()> 
         "u64_too_big_quoted",
         r#"def said(run: () -> u64 fails InvalidValue) -> str:
     n = run() except why:
-        return why.message
+        return why.message()
     return f"{n}"
 
 def main(stdout: Stdout):
@@ -560,7 +560,7 @@ fn a_u64_from_outside_and_its_wrapping_and_saturating_methods() -> std::io::Resu
         "u64_from_outside",
         "def said(run: () -> u64 fails InvalidValue) -> str:
     n = run() except why:
-        return f\"[{why.message}]\"
+        return f\"[{why.message()}]\"
     return f\"{n}\"
 
 def main(stdout: Stdout):

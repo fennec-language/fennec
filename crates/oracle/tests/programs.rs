@@ -694,7 +694,7 @@ fn a_failure_out_of_a_task_names_where_it_was_made() {
     assert_eq!(printed, "launched\n");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(
-        said.contains("error: `main` failed: the task crashed\n  Crashed(why=\"the task crashed\")\n"),
+        said.contains("error: `main` failed: the task crashed\n  Crashed(reason=\"the task crashed\")\n"),
         "{said}"
     );
     assert!(!said.contains("-->"), "{said}");
@@ -4122,7 +4122,7 @@ fn bytes_are_made_read_joined_and_decoded() {
 
         def problem(text: str) -> str:
             _ = bytes.fromhex(text) except why:
-                return why.message
+                return why.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -4132,7 +4132,7 @@ fn bytes_are_made_read_joined_and_decoded() {
             stdout.print(joined, joined == bytes([1, 2, 255]), bytes() < joined, joined.hex(), joined.hex(':'))
             stdout.print(bytes.fromhex('0a 0B')?, problem('zz'), problem('8'))
             text = bytes([255]).decode() except why:
-                why.message
+                why.message()
             stdout.print(text, data.decode()?)
             stdout.print(base64.encode(data), base64.decode('Zm94IMOp')? == data)
             return
@@ -4332,7 +4332,7 @@ fn json_runs_a_types_own_serialize_and_deserialize() {
 
         def failure[T](run: () -> T fails ParseError) -> str:
             _ = run() except why:
-                return why.message
+                return why.message()
             return 'loaded'
 
         def main(stdout: Stdout):
@@ -4670,7 +4670,7 @@ fn toml_loads_runs_std_tomls_own_reader_through_each_types_deserialize() {
 
         def failure(text: str) -> str:
             _ = toml.loads[Server](text) except why:
-                return why.message
+                return why.message()
             return 'loaded'
 
         def main(stdout: Stdout):
@@ -4709,17 +4709,17 @@ fn sized_parse_and_from_run_the_cores_own_code() {
         "
         def parsed(text: str) -> str:
             value = u64.parse(text) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def small(text: str) -> str:
             value = i8.parse(text) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def fitted(number: int) -> str:
             value = u16.from(number) except why:
-                return why.message
+                return why.message()
             return f'{value}'
 
         def main(stdout: Stdout):
@@ -6162,7 +6162,7 @@ fn a_json_load_that_fails_says_what_and_where_as_std_json_does() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return f'{problem.message} ({problem.line}:{problem.column})'
+                return f'{problem.message()} ({problem.line}:{problem.column})'
             return 'read'
 
         def main(stdout: Stdout):
@@ -6198,7 +6198,7 @@ fn json_holds_a_dict_with_text_keys_to_an_object_and_bytes_to_base64() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return problem.message
+                return problem.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -6236,7 +6236,7 @@ fn a_json_enum_with_a_key_after_its_case_fails_once_its_fields_have_read() {
 
         def why[T](run: () -> T fails ParseError) -> str:
             _ = run() except problem:
-                return problem.message
+                return problem.message()
             return 'read'
 
         def main(stdout: Stdout):
@@ -6673,9 +6673,9 @@ fn a_path_is_its_text_and_its_methods_only_look_at_it() {
             stdout.print(slot, slot.name(), slot.stem(), slot.extension(), slot.parent().text, slot.is_absolute())
             stdout.print(Path('a/./b/../c').normalize().text, Path('/a/../../b').normalize().text, Path('x').join('/etc').text)
             inside = Path('www').inside('/css/site.css') except why:
-                Path(why.message)
+                Path(why.message())
             outside = Path('www').inside('../secret') except why:
-                Path(why.message)
+                Path(why.message())
             stdout.print(inside.text, outside.text)
             fs.write_text(slot.name(), 'kept')?
             stdout.print(fs.read_text(Path('slot1.json'))?)
@@ -7414,12 +7414,12 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
         def main(stdout: Stdout):
             shared totals = Point(x=0, y=0)
             tally(totals, [1, 2, 5]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
                 case Closed() | TimedOut():
                     stdout.print('other')
             tally(totals, [4, 2, 0]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
                 case Closed() | TimedOut():
                     stdout.print('other')

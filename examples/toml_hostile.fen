@@ -23,13 +23,13 @@ struct Server:
 ## Why `text` doesn't read as a `Count`, or "loaded".
 def why_not(text: str) -> str:
     _ = toml.loads[Count](text) except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 ## Why `text` doesn't read as a `Word`, or the word it reads as.
 def word_of(text: str) -> str:
     found = toml.loads[Word](text) except why:
-        return why.message
+        return why.message()
     return found.word
 
 def server() -> Server:

@@ -47,7 +47,7 @@ test "text that isn't a UUID says why":
     ]:
         problem = failure_of(() => Uuid.parse(text)?)
         assert problem is not None
-        assert problem.message == f"`{text}` isn't a UUID: {why}"
+        assert problem.message() == f"`{text}` isn't a UUID: {why}"
 
 test "a UUID saves as its text":
     found = Uuid.parse("0f8fad5b-d9cb-469f-a165-70867728950e")?

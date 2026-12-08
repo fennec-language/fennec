@@ -22,7 +22,7 @@ def where[T](run: () -> T fails ParseError) -> str:
 ## What's wrong with what a read was given, or `read` when nothing is.
 def what[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 test "an int reads whole, to its limits, and nothing else is one":
@@ -110,7 +110,7 @@ struct MaybeDefaulted:
 ## What `run` loads, as text, or why it fails.
 def loaded[T](run: () -> T fails ParseError) -> str:
     value = run() except why:
-        return why.message
+        return why.message()
     return f"{value}"
 
 test "null is a value, and a default fills only a key that isn't there":
@@ -146,7 +146,7 @@ test "extra=.Ignore skips a key no field has, however deep it goes":
 def streamed(text: str) -> str:
     mut src = MemoryStream.of(text.encode())
     _ = json.load[Point](ref src) except why:
-        case ParseError(message=message):
+        case ParseError(reason=message):
             return message
         case .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
             return "it couldn't be read"
@@ -210,5 +210,5 @@ test "nesting deeper than 500 fails rather than running out of stack":
 def main(stdout: Stdout):
     # Text that isn't JSON says where it goes wrong.
     _ = json.loads[Point]("{\"x\": 1,}") except why:
-        stdout.print(why.message)
+        stdout.print(why.message())
         Point(x=0, y=0)

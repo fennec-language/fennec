@@ -7,7 +7,7 @@ from std import compress
 ## Why reading fails, or "read".
 def why_not(run: () -> bytes fails InvalidValue) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 ## What `data` reads as, as gzip or as zlib, or "fails".

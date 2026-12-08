@@ -11,7 +11,7 @@ def greet() -> Cli:
 
 def problem(run: () -> CliArgs fails CliError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "no problem"
 
 test "flags and options are read in any order":
@@ -89,7 +89,7 @@ test "the help lists everything":
 def main(stdout: Stdout, args: Args):
     cli = greet()
     given = cli.parse([arg for arg in args]) except why:
-        stdout.print(f"{why.message}; `--help` lists what it takes")
+        stdout.print(f"{why.message()}; `--help` lists what it takes")
         return
     if given.wants_help:
         stdout.write(cli.help())

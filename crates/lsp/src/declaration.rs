@@ -62,6 +62,19 @@ pub(crate) fn declarations(
         .collect()
 }
 
+/// The types a member written `object.name` is found under, by its object's checked type: a
+/// union's each, a type parameter's each bound. None when `target` isn't such a member, or its
+/// object's type isn't known.
+pub(crate) fn member_owners(
+    target: &Target,
+    module: &Module,
+    sources: &Sources,
+    checked: Option<&Checked>,
+) -> Vec<String> {
+    let Target::Member { object, function, .. } = target else { return Vec::new() };
+    Found { module, program: module, sources, library: None }.owners(*object, function, checked)
+}
+
 /// The text `span` covers.
 fn covered(sources: &Sources, span: Span) -> Option<&str> {
     let (_, text, base) = sources.file_at(span)?;
@@ -116,8 +129,8 @@ impl Found<'_> {
     }
 
     /// The types the members of the object at `object` in the function with key `function` are
-    /// found under: its type's, or for a type parameter, each interface that bounds it. None
-    /// when its type isn't known.
+    /// found under: its type's, for a type parameter each interface that bounds it, and for a
+    /// union each of its types'. None when its type isn't known.
     fn owners(&self, object: Span, function: &str, checked: Option<&Checked>) -> Vec<String> {
         let Some(mut ty) = checked.and_then(|checked| checked.types.body(function)?.expr(object)) else {
             return Vec::new();
@@ -127,6 +140,7 @@ impl Found<'_> {
         }
         match ty {
             Type::Param(param) => crate::completion::bounds(self.program, function, param),
+            Type::Union(members) => members.iter().filter_map(type_name).collect(),
             _ => type_name(ty).into_iter().collect(),
         }
     }

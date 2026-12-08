@@ -466,6 +466,9 @@ impl FnCx<'_> {
             self.note_wait("`parallel`", iter.span);
             self.writes_only_its_own(body, names);
         }
+        if let Some(items) = parallel {
+            self.rounds_at_once((names, is_mut), items, body);
+        }
         let positions = match parallel.filter(|_| is_mut) {
             // What's split is `xs` itself, which needs no `def iter`.
             Some(items) => {

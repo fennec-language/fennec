@@ -4441,26 +4441,23 @@ fn served_while_its_clients_post(name: &str, clients: &[usize]) -> std::io::Resu
     std::fs::remove_dir_all(&dir)
 }
 
-/// A `return` in a server's round leaves the function serving, as it does from a plain `parallel`
-/// loop, and each connection still closes (#2284). Written in an `except` arm, it used to be missed,
-/// so the round was made a task that gives back how it ended, and the `return` in it gave back
-/// nothing: "the IR isn't sound". Two servers, each answering two lines and then told to stop:
-/// one whose only `return` is in an `except` arm, stopped by `break`, and one stopped by a `return`
-/// in its body, after which `main` goes on.
+/// A server's round that ends early from an `except` arm, with `continue`, gives back how it ended
+/// as one ending in its body does, and each connection still closes (#2284). A server answering two
+/// lines and then told to stop by `break`, after which `main` goes on.
 #[test]
-fn a_return_in_a_served_round_leaves_the_function_serving() -> std::io::Result<()> {
+fn a_round_that_ends_in_an_except_arm_serves_until_break() -> std::io::Result<()> {
     use std::io::{BufRead as _, Write as _};
     if !ready() {
         return Ok(());
     }
-    let dir = folder("round-returns")?;
+    let dir = folder("round-ends")?;
     let head = "from std.net import NetError, Server
 
 def answering(server: Server, stdout: Stdout):
     for conn in parallel(server):
         line = conn.read_line() except why:
             stdout.print(\"a read failed\", f\"{why}\")
-            return
+            continue
         said = line else \"nothing\"
         if said == \"stop\":
 ";
@@ -4473,46 +4470,45 @@ def main(net: Net, stdout: Stdout) fails NetError:
         answering(server, stdout=stdout)
     stdout.print(\"served\")
 ";
-    for (name, stops) in [("by_break", "            break\n"), ("by_return", "            return\n")] {
-        let program = dir.join(format!("{name}.fen"));
-        std::fs::write(&program, format!("{head}{stops}{tail}"))?;
-        let executable = dir.join(name);
-        let built = crate::executables::fennec_command()
-            .args(["build"])
-            .arg(&program)
-            .arg("-o")
-            .arg(&executable)
-            .env("FENNEC_HOME", &dir)
-            .output_before(FENNEC_DEADLINE)?;
-        assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
-        let mut server = Running(
-            Command::new(&executable)
-                .env("FENNEC_THREADS", "2")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()?,
-        );
-        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
-        for line in ["a", "b", "stop"] {
-            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-            stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-            stream.write_all(format!("{line}\n").as_bytes())?;
-            let mut back = String::new();
-            let _ = std::io::BufReader::new(stream).read_line(&mut back);
-            let wanted = if line == "stop" { String::new() } else { format!("{line} back\n") };
-            assert_eq!(back, wanted, "{name}");
-        }
-        // Serving ends, `answering` returns and `main` ends: the program exits by itself.
-        let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
-        let ended = loop {
-            if let Some(status) = server.0.try_wait()? {
-                break status;
-            }
-            assert!(std::time::Instant::now() < deadline, "{name}: the server went on after `stop`");
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        assert_eq!(ended.code(), Some(0), "{name}");
+    let name = "by_break";
+    let program = dir.join(format!("{name}.fen"));
+    std::fs::write(&program, format!("{head}            break\n{tail}"))?;
+    let executable = dir.join(name);
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new(&executable)
+            .env("FENNEC_THREADS", "2")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    for line in ["a", "b", "stop"] {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(format!("{line}\n").as_bytes())?;
+        let mut back = String::new();
+        let _ = std::io::BufReader::new(stream).read_line(&mut back);
+        let wanted = if line == "stop" { String::new() } else { format!("{line} back\n") };
+        assert_eq!(back, wanted, "{name}");
     }
+    // Serving ends, `answering` returns and `main` ends: the program exits by itself.
+    let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
+    let ended = loop {
+        if let Some(status) = server.0.try_wait()? {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "{name}: the server went on after `stop`");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(ended.code(), Some(0), "{name}");
     std::fs::remove_dir_all(&dir)
 }
 
@@ -5752,91 +5748,6 @@ fn postgres_asks_for_tls_and_never_falls_back_to_the_clear() -> std::io::Result<
     assert!(lines.get(1).is_some_and(|line| line.starts_with("TLS with the server failed: ")), "{printed}");
     Ok(())
 }
-
-/// A `parallel` `for ref` whose body reads what it loops over sees its item as it is now, as a
-/// plain one does: the round's own change is there for a `return` of the list, from an `except`
-/// arm or a loop inside it, and for a read of the list in the body. They lost it, since the round's
-/// item was out of the list until the round ended (#2356). At 1 and 4 threads, in dev and release.
-#[test]
-fn a_parallel_round_that_reads_its_list_sees_its_own_change() -> std::io::Result<()> {
-    if !ready() || !crate::executables::threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = folder("parallel_round_reads_its_list")?;
-    let (program, executable) = (dir.join("rounds.fen"), dir.join("rounds"));
-    std::fs::write(&program, PARALLEL_ROUND_READS)?;
-    for how in [&[][..], &["--release"][..]] {
-        let args: Vec<&str> = ["build"]
-            .into_iter()
-            .chain(how.iter().copied())
-            .chain([program.to_str().unwrap_or_default(), "-o", executable.to_str().unwrap_or_default()])
-            .collect();
-        let built = fennec(&args, &dir)?;
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        for threads in ["1", "4"] {
-            let ran = Command::new(&executable).env("FENNEC_THREADS", threads).output_within()?;
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                "[Spot(x=9)] [Spot(x=1), Spot(x=3), Spot(x=5)]\n[Spot(x=9)]\n[Spot(x=9)]\n[Spot(x=9), Spot(x=1)]\n9\n9\n",
-                "{how:?} at {threads}: {}",
-                String::from_utf8_lossy(&ran.stderr)
-            );
-        }
-    }
-    std::fs::remove_dir_all(&dir)?;
-    Ok(())
-}
-
-const PARALLEL_ROUND_READS: &str = r#"struct Spot:
-    x: int
-
-def returned(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        return kept
-    return kept
-
-def grown_until(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x += 1
-        if spot.x > 2:
-            return kept
-    return kept
-
-def excepted(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        _ = int.parse("no") except InvalidValue():
-            return kept
-    return kept
-
-def nested(spots: list[Spot]) -> list[Spot]:
-    mut kept = spots
-    for ref spot in parallel(kept):
-        spot.x = 9
-        for step in range(3):
-            if step == 1:
-                return kept
-    return kept
-
-def main(stdout: Stdout):
-    stdout.print(returned([Spot(x=0)]), grown_until([Spot(x=0), Spot(x=2), Spot(x=5)]))
-    stdout.print(excepted([Spot(x=0)]))
-    stdout.print(nested([Spot(x=0)]))
-    mut spots = [Spot(x=0), Spot(x=1)]
-    for ref spot in parallel(spots):
-        if spot.x == 0:
-            spot.x = 9
-        break
-    stdout.print(spots)
-    mut read = [Spot(x=0), Spot(x=1)]
-    for ref spot in parallel(read):
-        spot.x = 9
-        stdout.print(read[0].x)
-"#;
 
 /// A generic function's type parameter can be used only in its body, when a call writes it in
 /// brackets: each copy is made from that, not only from the function's signature.

@@ -27,7 +27,8 @@ test "text that isn't RFC 3339 fails, saying what it was given":
     mut problem = failure_of(() => Time.parse("2026-11-06T21:55")?)
     assert problem is not None
     assert (
-        problem.message() == "`2026-11-06T21:55` isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`"
+        problem.message()
+        == "`2026-11-06T21:55` isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`"
     )
     problem = failure_of(() => Time.parse("2026-11-06T21:55:56+0200")?)
     assert problem is not None

@@ -1426,11 +1426,7 @@ struct JsonReader:
 
     def _not_a_pair(self) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(
-            reason=f"{self._where()} should be a [key, value] pair",
-            line=0,
-            column=0,
-        )
+        return ParseError(reason=f"{self._where()} should be a [key, value] pair", line=0, column=0)
 
     def record(ref self, name: str) fails ParseError:
         if self._space() != 123:

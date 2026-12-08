@@ -560,7 +560,9 @@ export struct Request:
     ## assert Request(method="POST", path="/", body=bytes([255])).text() fails InvalidValue()
     ## ```
     def text(self) -> str fails InvalidValue:
-        return self.body.decode() except InvalidValue(): fail InvalidValue(reason="the body isn't UTF-8 text")
+        return self.body.decode() except InvalidValue(): fail InvalidValue(
+            reason="the body isn't UTF-8 text",
+        )
 
     ## The body read as JSON into a `T`, as `json.loads[T]` reads text: what a client sent. A body
     ## that isn't UTF-8 or isn't JSON, or doesn't fit `T`, fails with a `ParseError` saying where.

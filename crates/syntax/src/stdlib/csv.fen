@@ -51,8 +51,7 @@ export def dumps(rows: list[list[str]], delimiter = ",") -> str fails InvalidVal
     if wrong != "": fail InvalidValue(reason=wrong)
     mut lines = list[str]()
     for at, row in enumerate(rows):
-        if len(row) == 0:
-            fail InvalidValue(reason=f"row {at} has no fields, which CSV can't write")
+        if len(row) == 0: fail InvalidValue(reason=f"row {at} has no fields, which CSV can't write")
         lines.append(written_row(row, delimiter))
     return "".join(lines)
 
@@ -102,11 +101,7 @@ def delimiter_problem(delimiter: str) -> str:
     return ""
 
 def parse_problem(problem: str, line: int, column: int) -> ParseError:
-    return ParseError(
-        reason=f"{problem} at line {line}, column {column}",
-        line=line,
-        column=column,
-    )
+    return ParseError(reason=f"{problem} at line {line}, column {column}", line=line, column=column)
 
 ## Each row, with the line it starts on. It goes through the characters once, since
 ## finding a character by its position can mean walking from the start.

@@ -44,6 +44,23 @@ fn failure() -> Option<String> {
     with(|state| state.failure.as_ref().map(|failure| failure.message.clone()))
 }
 
+/// A `with launch` block's cleanup that catches nothing ends as any crash's cleanup does: the crash
+/// goes on, with no notes handed back.
+#[test]
+fn a_crash_nothing_catches_goes_on_as_after_any_cleanup() {
+    begin();
+    crash("the block crashed");
+    let held = crash_hold();
+    assert!(!failed());
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, &mut notes), 0, "not caught");
+    assert_eq!(notes, 0, "no notes");
+    assert!(failed());
+    assert_eq!(failure().as_deref(), Some("the block crashed"));
+    assert!(!threads::cleaning_up(), "the cleanup's over");
+    finish();
+}
+
 #[test]
 fn a_crash_is_held_aside_while_its_cleanup_runs_and_goes_on_after() {
     begin();

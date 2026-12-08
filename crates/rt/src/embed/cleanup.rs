@@ -59,6 +59,16 @@ pub extern "C" fn crash_resume(number: i64) {
     set_failed(1);
 }
 
+/// `fennec_crash_caught(held, notes)`: a `with launch` block's crash cleanup has ended. Gives back 1
+/// when the crash ends at that block, as a stop its task's failure caused, with the crash's notes
+/// handed back in `notes`, and 0 when it goes on, as `fennec_crash_resume` has it. Nothing catches
+/// a crash yet, so it always goes on: `notes` is left 0.
+pub extern "C" fn crash_caught(number: i64, notes: &mut i64) -> i64 {
+    *notes = 0;
+    crash_resume(number);
+    0
+}
+
 /// `fennec_crash_note(held, text)`: the cleanup of the crash `fennec_crash_hold` gave back `held`
 /// for ended, giving back `text`, a string's block it lets go of: how it failed, or nothing when it
 /// didn't. A failure is a note on the crash, under its message, as a failed block's cleanup is on

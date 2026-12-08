@@ -384,7 +384,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
         // A lock's word is in the cell, so a handle has to last until it's given back.
         InstKind::Lock { handle, .. } | InstKind::Unlock { handle } => read(handle),
         // A crash's cleanup has to last until a crash could run it.
-        InstKind::CrashCleanup { cleanup } | InstKind::CrashCleanupDone { cleanup } => read(cleanup),
+        InstKind::CrashCleanup { cleanup, .. } | InstKind::CrashCleanupDone { cleanup } => read(cleanup),
         InstKind::LockAll { handles } => handles.iter().for_each(|(handle, _)| read(handle)),
         InstKind::UnlockAll { handles } => handles.iter().for_each(&mut read),
         InstKind::SetField { object, value, .. } => {

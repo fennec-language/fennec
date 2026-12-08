@@ -1,6 +1,3 @@
-source e0f6246b0527fbf7e3fd42ddb5e32907f706a069272b902e861e712d0b69e086
-code 0
-stdout 151
 {"ash": 1, "vex": 3} 3
 {1: "intro", 42: "boss"} boss
 True rock
@@ -8,4 +5,3 @@ True rock
 {(0, 0): "start", (3, 4): "end"} {(0, 0): "start", (3, 4): "end"}
 True
 True
-stderr 0

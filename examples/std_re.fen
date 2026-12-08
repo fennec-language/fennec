@@ -22,7 +22,7 @@ def refused(pattern: str) -> str:
         return why.message
     return "built"
 
-test "a pattern from outside nested too deep fails, rather than running the stack out"():
+test "a pattern from outside nested too deep fails, rather than running the stack out":
     deep = "(" * 10_000 + "a" + ")" * 10_000
     too_deep = "this pattern isn't valid: groups nest more than 250 deep (at character 250)"
     assert refused(deep) == too_deep

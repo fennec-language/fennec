@@ -24,7 +24,7 @@ def balance(account: shared Account) -> int:
     lock account as current:
         return current.balance
 
-test "a transfer moves money"():
+test "a transfer moves money":
     shared ana = Account(owner="ana", balance=10)
     shared bob = Account(owner="bo")
     shared log = list[str]()

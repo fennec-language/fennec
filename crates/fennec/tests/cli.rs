@@ -673,31 +673,33 @@ fn real_tests_run_through_llvm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A test's fakes are on its own thread, and a task it launched once reached the real disk, clock,
-/// network, environment and programs from its own: it wrote a file the test's fake `Fs` never saw.
-/// Now each is refused there, failing the test with why and what to do, and nothing reaches the
-/// disk. A task that only prints is fine, and its lines are the test's.
+/// A task a test launched uses the test's fakes, on its own thread: the file it writes is in the
+/// test's `Fs`, its request gets what the test scripted, it reads the variable the test set, and
+/// the program it runs is the test's scripted one. Once each was refused, as the fakes were on the
+/// test's thread alone. Only sleeping is refused, as the test's clock is the test's: two tasks
+/// sleeping at once would move it by both. Nothing reaches the real disk.
 #[test]
-fn a_tests_tasks_are_refused_the_real_capabilities() {
+fn a_tests_tasks_use_the_tests_fakes() {
     if !llvm_ready_for_run() {
         return;
     }
-    let dir = scratch("tasks-refused-the-real-ones").unwrap();
+    let dir = scratch("tasks-use-the-fakes").unwrap();
+    // In the scratch folder, which the run is in, so a task reaching the real disk is seen.
     let written = dir.join("written_by_a_task.txt");
     let touched = dir.join("touched_by_a_task.txt");
     let source = r#"from std.concurrent import Crashed
-from std.net import NetError
-from std.process import ProcessError
+from std.net import NetError, Response
+from std.process import Output, ProcessError
 
 def write_one(fs: Fs) fails IoError:
-    fs.write_text(WRITTEN, "from the task\n")?
+    fs.write_text("written_by_a_task.txt", "from the task\n")?
 
 def nap(clock: Clock):
     clock.sleep(2s)
 
-def reach(net: Net) fails NetError:
-    with net.connect("127.0.0.1", 9)? as conn:
-        conn.close()
+def ask(net: Net) fails NetError:
+    answer = net.get("https://example.com/weather")?
+    assert answer.text() == "sunny"
 
 def home(env: Env, stdout: Stdout):
     stdout.print(env.get("HOME") else "none")
@@ -705,49 +707,45 @@ def home(env: Env, stdout: Stdout):
 def run_it(process: Process) fails ProcessError:
     _ = process.run("touch", [TOUCHED])?
 
-def say(stdout: Stdout):
-    stdout.print("from the task")
-
 test "fs"(fs: Fs):
     with launch(() => write_one(fs)?)?:
         pass
+    assert fs.read_text("written_by_a_task.txt")? == "from the task\n"
 
 test "clock"(clock: Clock):
     with launch(() => nap(clock))?:
         pass
 
 test "net"(net: Net):
-    with launch(() => reach(net)?)?:
+    net.script("GET https://example.com/weather", Response(status=200, body="sunny".encode()))
+    with launch(() => ask(net)?)?:
         pass
+    assert net.requests() == ["GET https://example.com/weather"]
 
 test "env"(env: Env, stdout: Stdout):
+    env.set("HOME", "/home/fox")
     with launch(() => home(env, stdout))?:
         pass
+    assert stdout.captured() == "/home/fox\n"
 
 test "process"(process: Process):
+    process.script("touch", Output())
     with launch(() => run_it(process)?)?:
         pass
-
-test "prints"(stdout: Stdout):
-    with launch(() => say(stdout))?:
-        pass
-    assert stdout.captured() == "from the task\n"
+    assert process.ran() == [["touch", TOUCHED]]
 "#
-    .replace("WRITTEN", &format!("{:?}", written.to_str().unwrap()))
     .replace("TOUCHED", &format!("{:?}", touched.to_str().unwrap()));
     let path = dir.join("tasks.fen");
     std::fs::write(&path, source).unwrap();
-    let ran = fennec(&["test", "--all", path.to_str().unwrap()], "").unwrap();
+    let ran = fennec_in(&dir, &["test", "--all", path.to_str().unwrap()], "").unwrap();
     let said = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
-    assert!(said.contains("1 passed, 5 failed"), "{said}");
-    for capability in ["Fs", "Clock", "Net", "Env", "Process"] {
-        assert!(
-            said.contains(&format!(
-                "a task it started crashed: a test's tasks can't use `{capability}` yet: the test's fakes don't reach them, so it would be the real one; give the task what it needs over a channel, or run the test with `fennec test --real`"
-            )),
-            "{capability}: {said}"
-        );
-    }
+    assert!(said.contains("4 passed, 1 failed"), "{said}");
+    assert!(
+        said.contains(
+            "a task it started crashed: a test's tasks can't sleep: the test's clock is fake, and the test's alone; sleep in the test itself, or run the test with `fennec test --real`"
+        ),
+        "{said}"
+    );
     assert!(!written.exists() && !touched.exists(), "a test's task reached the real disk");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -4595,8 +4593,8 @@ def main(net: Net, stdout: Stdout) -> int:
     assert_eq!(hints, said, "{shown}");
 }
 
-/// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
-/// side among them, so the program it leaves checks and prints what it did.
+/// `fennec fix` makes the fixes of what `fennec check` refuses, a bare `True` among positional
+/// arguments among them, so the program it leaves checks and prints what it did.
 #[test]
 fn fix_names_an_argument_beside_one_of_its_type() {
     let dir = scratch("fix_positional").unwrap();
@@ -4604,24 +4602,25 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     let path = program.to_string_lossy().into_owned();
     std::fs::write(
         &program,
-        "def area(width: int, height: int) -> int:\n    return width * height\n\ndef main(stdout: Stdout):\n    \
-         stdout.print(area(3, 4))\n",
+        "def shout(text: str, loud: bool) -> str:\n    if loud:\n        return text.upper()\n    return text\n\n\
+         def main(stdout: Stdout):\n    stdout.print(shout(\"hi\", True))\n",
     )
     .unwrap();
     assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
     let fixed = fennec(&["fix", &path], "").unwrap();
     assert!(fixed.status.success(), "{}", text(&fixed.stderr));
     let after = std::fs::read_to_string(&program).unwrap();
-    assert!(after.contains("area(3, height=4)"), "{after}");
+    assert!(after.contains("shout(\"hi\", loud=True)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
-    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "HI\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// An argument written as its parameter's name needn't be named however the name was bound, as
-/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
-/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
-/// to name `line=`, though `name` was a plain local's.
+/// by `with ... as name`. Checking a program to run gives a `with`'s name one of the compiler's
+/// own, and the rule was asked after that, so `act(name, line)` was told to name `line=`, though
+/// `name` was a plain local's. Since 2026-12-07 a swap of two of one type is a hint, which `check`
+/// doesn't refuse.
 #[test]
 fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
     let dir = scratch("with_named_argument").unwrap();
@@ -4641,13 +4640,12 @@ fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
     std::fs::write(&program, greet("act(line, name)")).unwrap();
     let swapped = fennec(&["check", &path], "").unwrap();
-    assert_eq!(swapped.status.code(), Some(1));
-    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    assert!(swapped.status.success(), "{}", text(&swapped.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
-/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// A source called in a `with` is a call like any other, so a bare `True` among its positional
+/// arguments is refused there too. Asked of the program after it was lowered, the rule never saw
 /// the source's own call.
 #[test]
 fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
@@ -4656,19 +4654,19 @@ fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
     let path = program.to_string_lossy().into_owned();
     let joined = |call: &str| {
         format!(
-            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
-             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+            "def joined(first: str, loud: bool) -> with str:\n    lend f\"{{first}}{{loud}}\"\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    \
              with {call} as both:\n        stdout.print(both)\n"
         )
     };
-    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    std::fs::write(&program, joined("joined(left, True)")).unwrap();
     let unnamed = fennec(&["check", &path], "").unwrap();
     assert_eq!(unnamed.status.code(), Some(1));
-    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
-    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    assert!(text(&unnamed.stderr).contains("a bare `True` doesn't say what it's for: name it, as `loud=`"));
+    std::fs::write(&program, joined("joined(left, loud=True)")).unwrap();
     let checked = fennec(&["check", &path], "").unwrap();
     assert!(checked.status.success(), "{}", text(&checked.stderr));
-    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "aTrue\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

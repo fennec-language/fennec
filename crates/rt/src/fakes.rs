@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fennec_syntax::{Diagnostic, Span};
 
 use crate::stdlib::fs::Fail;
-use crate::value::{Capability, Value};
+use crate::value::{Capability, Kept, Value};
 
 /// What reading or writing a folder as a file fails with, in the real file system's words.
 const FOLDER: &str = "it's a folder, not a file";
@@ -34,9 +34,15 @@ pub(crate) enum TestCapabilities {
 /// test ends: a task still writing then has outlived its test, and what it writes goes to standard
 /// error with a warning, never into another test's. In `fennec test --real`, what's kept goes out
 /// too, as a run's output does.
+///
+/// It holds the test's world too, so the test's tasks and ranges use the test's fakes on their
+/// own threads. Each call into the world takes its lock for that call alone: a fake never waits.
 pub(crate) struct Capture {
     kept: Mutex<Captured>,
     real: bool,
+    /// The test's `TestWorld`, until the test ends. Behind a box whose type is known only where
+    /// one is made, so a program that isn't a test links none of what a test's world does.
+    world: Mutex<Option<Box<dyn std::any::Any + Send>>>,
 }
 
 #[derive(Default)]
@@ -50,12 +56,12 @@ struct Captured {
 
 impl Capture {
     pub(crate) fn new() -> Arc<Capture> {
-        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false })
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false, world: Mutex::new(None) })
     }
 
     /// The capture of a test run with `fennec test --real`, whose output also goes out.
     pub(crate) fn for_real() -> Arc<Capture> {
-        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true })
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true, world: Mutex::new(None) })
     }
 
     /// Whether it's a `fennec test --real` test's: what's kept in it goes out too.
@@ -112,6 +118,22 @@ impl Capture {
         self.captured().crashed.clone()
     }
 
+    /// Holds `world` for the test and every task and range it starts.
+    pub(crate) fn hold(&self, world: TestWorld) {
+        *self.world.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(world));
+    }
+
+    /// Takes the test's world out, as the test ends, for it to go.
+    pub(crate) fn take_world(&self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.world.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// What `act` gives with the test's world, or `None` once the test has ended.
+    pub(crate) fn in_world<R>(&self, act: impl FnOnce(&mut TestWorld) -> R) -> Option<R> {
+        let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        world.as_mut().and_then(|world| world.downcast_mut()).map(act)
+    }
+
     /// The test has ended: anything written from now on is a task's that outlived it.
     fn close(&self) {
         self.captured().closed = true;
@@ -134,7 +156,7 @@ pub(crate) struct TestWorld {
     /// What the test and its tasks printed and wrote to standard error.
     capture: Arc<Capture>,
     /// What each program gives back, by name, as the test scripted it.
-    pub(crate) scripts: BTreeMap<String, Value>,
+    pub(crate) scripts: BTreeMap<String, Kept>,
     /// Each program the test ran, with its arguments, in order.
     pub(crate) ran: Vec<Vec<String>>,
     /// How many bytes the fake `Entropy` has given so far.
@@ -549,10 +571,13 @@ impl TestWorld {
                     Err(refused) => refused,
                 })
             }
-            ("script", [Value::Str(program), output @ Value::Instance(_)]) => {
-                self.scripts.insert(program.to_string(), output.clone());
-                Ok(Value::Unit)
-            }
+            ("script", [Value::Str(program), output @ Value::Instance(_)]) => match Kept::of(output) {
+                Some(output) => {
+                    self.scripts.insert(program.to_string(), output);
+                    Ok(Value::Unit)
+                }
+                None => Err(Diagnostic::new("`script` can't keep what it was given", span)),
+            },
             ("ran", []) => {
                 let lists =
                     self.ran.iter().map(|run| Value::list(run.iter().map(|part| Value::str(part)).collect()));
@@ -571,8 +596,8 @@ impl TestWorld {
         let mut run = vec![program.to_owned()];
         run.extend(arguments);
         self.ran.push(run);
-        if let Some(output) = self.scripts.get(program).cloned() {
-            return Value::Ok(Rc::new(output));
+        if let Some(output) = self.scripts.get(program) {
+            return Value::Ok(Rc::new(output.value()));
         }
         let message = format!(
             "the test's fake Process has nothing scripted for `{program}`: give it what to answer with `process.script(\"{program}\", Output(...))`"

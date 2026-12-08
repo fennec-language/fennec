@@ -182,14 +182,14 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let planted = planted(target);
     Ok(on_big_stack(move || {
         for number in first..end {
-            progress.note(number, targets::cut());
+            progress.note(number, targets::tally());
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;
             if planted && number == 1 {
                 return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));
             }
         }
         // Past the last, so the supervisor counts every one as done.
-        progress.note(end, targets::cut());
+        progress.note(end, targets::tally());
         Ok(())
     }))
 }
@@ -330,10 +330,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         let run = supervise::Run { fennec_fuzz: &fennec_fuzz, target, seed: options.seed, stuck };
         let outcome =
             run.until(options.seconds, options.inputs).map_err(|err| format!("{}: {err}", target.name))?;
-        let cut = targets::cut_for(target.name)
-            .map(|bound| format!(", {} cut to {bound}", outcome.cut))
+        let tally = targets::tally_of(target.name)
+            .map(|what| format!(", {} {what}", outcome.tally))
             .unwrap_or_default();
-        println!("{}: {} inputs, {} failures{cut}", target.name, outcome.inputs, outcome.failures.len());
+        println!("{}: {} inputs, {} failures{tally}", target.name, outcome.inputs, outcome.failures.len());
         for failed in outcome.failures {
             found_any = true;
             println!("{} {}: {}", target.name, failed.failure, how_many(&failed.inputs, outcome.inputs));

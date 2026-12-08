@@ -591,12 +591,6 @@ impl Interp {
                 if declared.kind != Kind::Struct && declared.def.cases.iter().any(|case| case.name == name) {
                     return self.construct(owner, Some(name), Vec::new(), span);
                 }
-                // A type's function that takes nothing is read as a value, as `Vec3.zero` is.
-                if let Some(def) = self.program.method(owner, name)
-                    && def.params.is_empty()
-                {
-                    return self.call_def(def, None, None, Vec::new(), span);
-                }
                 return unsupported(format!("`{owner}.{name}`"));
             }
             if let Some(from) = self.program.imported.get(owner, object.span) {

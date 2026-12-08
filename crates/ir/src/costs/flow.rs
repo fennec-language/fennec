@@ -158,11 +158,10 @@ impl Flow<'_> {
     fn step_type(&self, ty: &Type, step: &str) -> Option<Type> {
         match ty {
             Type::Optional(inner) => self.step_type(inner, step),
-            Type::List(item) | Type::Array(item, _) | Type::Set(item) if step == ITEM => {
+            Type::List(item) | Type::Array(item, _) | Type::Set(item) | Type::Table(item) if step == ITEM => {
                 Some((**item).clone())
             }
             Type::Dict(_, value) if step == ITEM => Some((**value).clone()),
-            Type::Generic(name, args) if step == ITEM && name == "Table" => args.first().cloned(),
             Type::Tuple(items) => {
                 step.trim_start_matches('_').parse::<usize>().ok().and_then(|at| items.get(at)).cloned()
             }

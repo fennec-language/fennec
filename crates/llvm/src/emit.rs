@@ -1133,6 +1133,7 @@ impl<'p> Module<'_, 'p> {
             saving: crate::rollback::saving_handles(function),
             on_crash: crate::rollback::given_back_on_crash(function),
             saving_slots: HashMap::new(),
+            caught: None,
             lock_record: None,
             clean_blocks: HashMap::new(),
             locks_held: None,
@@ -1247,7 +1248,7 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) function: &'p Function,
     pub(crate) known: &'w Analysis,
     kinds: Vec<Kind>,
-    returns: Kind,
+    pub(crate) returns: Kind,
     pub(crate) allocas: String,
     /// Where a list a loop fills keeps its length while the loop runs, by the list's local: in
     /// a local of its own, which LLVM holds in a register, written to the list as the loop ends.
@@ -1322,6 +1323,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// For each of those handles, a flag that's set while its lock is held, for a crash to know
     /// which to put back.
     pub(crate) saving_slots: HashMap<usize, String>,
+    /// Where a failure a crash was caught with waits on the way out, with what says it and its
+    /// kind, once a cleanup that can catch one is written (`rollback::caught_slot`).
+    pub(crate) caught: Option<(String, String, Kind)>,
     /// The slot holding the address of this thread's record of plain saves, once a lock that saves
     /// its changes is taken, for its saves to go in without a call (see `rollback::save_plain`).
     pub(crate) lock_record: Option<String>,
@@ -1806,6 +1810,7 @@ impl Emit<'_, '_, '_> {
                 self.release_locals_at_prop(|at| !handles.contains(&at) && !on_crash.contains(&at));
                 self.roll_back_on_crash()?;
                 self.release_locals_at_prop(|at| handles.contains(&at));
+                self.give_back_caught()?;
             }
             // Leaving as it failed already.
             self.free_owed = false;

@@ -111,7 +111,12 @@ impl Emit<'_, '_, '_> {
     /// Where the notes word is of the error held at `place`: the value itself when it's in place,
     /// and the address of its block when boxed, which is made its own first when it's to change.
     /// `None` when it has no notes.
-    fn notes_in(&mut self, place: &str, kind: &Kind, change: bool) -> Result<Option<String>, String> {
+    pub(crate) fn notes_in(
+        &mut self,
+        place: &str,
+        kind: &Kind,
+        change: bool,
+    ) -> Result<Option<String>, String> {
         let (Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id)) = *kind else { return Ok(None) };
         let layout = self.layout_of(id)?;
         let notes = notes_offset(layout);

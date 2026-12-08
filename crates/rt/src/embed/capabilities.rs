@@ -458,21 +458,22 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
 /// there are no fakes or they leave the method to the real capability.
 fn asked_of_fakes(receiver: &Value, name: &str, given: &[Value], at: Span) -> Option<i64> {
     attempt(|state: &mut State| {
-        let Some(fakes) = state.world_mut() else { return Ok(None) };
-        let done = match receiver {
-            // Narrowing a whole capability touches nothing, so a test's is narrowed as the real one is.
-            Value::Capability(_) if narrows(name) => None,
-            Value::Capability(capability) => fakes.method(*capability, name, given, at),
-            Value::Limited(limited) => {
-                let real = fakes.real();
-                Some(narrowed(limited, name, given, (real, at), &mut |capability, method, args| {
-                    fakes
-                        .method(capability, method, args, at)
-                        .unwrap_or_else(|| native_method(capability, method, args, at))
-                }))
-            }
-            _ => None,
-        };
+        let done = state
+            .in_world(|fakes| match receiver {
+                // Narrowing a whole capability touches nothing, so a test's is narrowed as the real one is.
+                Value::Capability(_) if narrows(name) => None,
+                Value::Capability(capability) => fakes.method(*capability, name, given, at),
+                Value::Limited(limited) => {
+                    let real = fakes.real();
+                    Some(narrowed(limited, name, given, (real, at), &mut |capability, method, args| {
+                        fakes
+                            .method(capability, method, args, at)
+                            .unwrap_or_else(|| native_method(capability, method, args, at))
+                    }))
+                }
+                _ => None,
+            })
+            .flatten();
         match done {
             Some(done) => done.map(|value| Some(state.push(value))),
             None => Ok(None),
@@ -679,10 +680,10 @@ pub(in crate::embed) fn socket_method(handle: i64, name: &str, given: &[Value], 
     // A test's network is a fake the runtime holds, which never waits, so it runs here with the
     // state borrowed. The real one runs below with nothing borrowed, so a socket's wait can park
     // its task.
-    if with(|state| state.world().is_some_and(|world| !world.real())) {
+    if with(|state| state.faked()) {
         return attempt(|state: &mut State| {
-            let done = match state.world_mut() {
-                Some(world) => world.net.socket_method(handle, name, given, at)?,
+            let done = match state.in_world(|world| world.net.socket_method(handle, name, given, at)) {
+                Some(done) => done?,
                 None => crate::stdlib::net::failed(&crate::stdlib::net::Failure::Closed),
             };
             Ok(state.push(done))
@@ -890,7 +891,7 @@ pub extern "C" fn clock_now() -> i64 {
 
 /// A test's fake clock's reading, which stands still but for sleeping, if a test's running.
 fn fake_clock() -> Option<i64> {
-    with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::now))
+    with(|state| state.in_world(|world| (!world.real()).then(|| world.now())).flatten())
 }
 
 /// Whether the clock is refused here, as a test's task is refused the real one, having failed if
@@ -929,14 +930,21 @@ pub extern "C" fn clock_time() -> i64 {
 /// first, as it does before anything else that waits. It's recorded like the clock's readings,
 /// so a replay doesn't wait it out, and a replay that sleeps where its recording didn't stops.
 pub extern "C" fn clock_sleep(nanos: i64) {
+    if let Some(refused) = super::sleep_refused_in_a_tests_task(Span::default()) {
+        super::fail_with(refused);
+        return;
+    }
     // A test's sleep passes no time at all.
-    let faked = with(|state| match state.world_mut().filter(|world| !world.real()) {
-        Some(world) => {
-            world.sleep(u64::try_from(nanos).unwrap_or(0));
-            true
-        }
-        None => false,
+    let faked = with(|state| {
+        state.in_world(|world| {
+            let faked = !world.real();
+            if faked {
+                world.sleep(u64::try_from(nanos).unwrap_or(0));
+            }
+            faked
+        })
     });
+    let faked = faked.unwrap_or(false);
     if faked || clock_refused() {
         return;
     }

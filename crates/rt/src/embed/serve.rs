@@ -1202,11 +1202,14 @@ static PEERS: std::sync::LazyLock<Mutex<HashMap<std::net::IpAddr, usize>>> =
 static ROOM: AtomicUsize = AtomicUsize::new(0);
 
 /// The most connections the program's servers hold at once, however many files the process may
-/// open (#2999). Each holds a head being read, up to about 32 KB, a TLS session's buffers and its
-/// task's stack pages, so a process allowed a million files ran out of memory long before it ran
-/// out of files. Past it, a new connection ends one held up by its client, as one past the file
-/// room does, or is refused when nothing here can be ended.
-const MOST_CONNECTIONS: usize = 16_384;
+/// open (#2999): as many as fit in half the memory of a machine with 1 GB. Measured on Linux on
+/// Arm, with 2,000 held at once, a connection takes 32 KiB of the process's memory waiting for its
+/// next request, 40 KiB with TLS, and 72 KiB at the most, partway through a TLS request's head:
+/// 7,000 of those are 495 MiB, which leaves the rest of the half for the kernel's side of each
+/// socket. A process allowed a million files ran out of memory long before it ran out of files.
+/// Past it, a new connection ends one held up by its client, as one past the file room does, or
+/// is refused when nothing here can be ended.
+const MOST_CONNECTIONS: usize = 7_000;
 
 /// `MOST_CONNECTIONS`: the ceiling past which a new connection is refused when nothing can be
 /// ended for it.

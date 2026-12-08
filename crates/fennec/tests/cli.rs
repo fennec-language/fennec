@@ -709,7 +709,7 @@ def say(stdout: Stdout):
     stdout.print("from the task")
 
 test "fs"(fs: Fs):
-    with launch(() => write_one(fs)?)?:
+    with launch(() => write_one(fs))?:
         pass
 
 test "clock"(clock: Clock):
@@ -717,7 +717,7 @@ test "clock"(clock: Clock):
         pass
 
 test "net"(net: Net):
-    with launch(() => reach(net)?)?:
+    with launch(() => reach(net))?:
         pass
 
 test "env"(env: Env, stdout: Stdout):
@@ -725,7 +725,7 @@ test "env"(env: Env, stdout: Stdout):
         pass
 
 test "process"(process: Process):
-    with launch(() => run_it(process)?)?:
+    with launch(() => run_it(process))?:
         pass
 
 test "prints"(stdout: Stdout):
@@ -783,7 +783,7 @@ fn a_deadlocked_test_says_each_tasks_wait() {
     let dir = scratch("deadlocked-test").unwrap();
     let source = "from std.concurrent import Closed, Crashed, Inbox, Sender, channel\n\n\
                   def work(jobs: Inbox[int], results: Sender[int]) fails Closed:\n    for job in jobs:\n        results.send(job * 2)?\n\n\
-                  test \"a pool left without close\"():\n    with channel[int](size=4) as jobs, channel[int](size=4) as results:\n        with launch(() => work(jobs.inbox(), results.sender())?)?:\n            jobs.send(1)?\n            for doubled in results:\n                assert doubled == 2\n";
+                  test \"a pool left without close\"():\n    with channel[int](size=4) as jobs, channel[int](size=4) as results:\n        with launch(() => work(jobs.inbox(), results.sender()))?:\n            jobs.send(1)?\n            for doubled in results:\n                assert doubled == 2\n";
     let path = dir.join("stuck.fen");
     std::fs::write(&path, source).unwrap();
     let ran = fennec(&["test", path.to_str().unwrap()], "").unwrap();
@@ -839,7 +839,7 @@ fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() 
          def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
          for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
          test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
-         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with launch(() => echo(server), stop_after=1s)? as _:\n            \
          with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
          first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
          with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
@@ -4608,7 +4608,7 @@ def greets(conn: Connection) fails NetError:
 
 def launches(conn: Connection) fails NetError | Crashed:
     conn.write(f\"launching {conn.peer}\\n\")?
-    with launch(() => greets(conn)?, stop_after=100ms)?:
+    with launch(() => greets(conn), stop_after=100ms)?:
         conn.write(\"served\\n\")?
 
 def serves(conn: Connection) fails NetError:

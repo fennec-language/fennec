@@ -15,7 +15,7 @@ def reads(net: Net, port: int) fails NetError:
 def waited(net: Net, stdout: Stdout) fails Closed | Crashed | NetError:
     with net.listen(0)? as server, channel[int](size=1) as results:
         port = server.port
-        with launch(() => crasher())? as broken, launch(() => reads(net, port)?)? as reader:
+        with launch(() => crasher())? as broken, launch(() => reads(net, port))? as reader:
             with server.accept()? as conn:
                 heard = results.receive_within(300ms) except Timeout():
                     stdout.print("timed out")

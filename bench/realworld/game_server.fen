@@ -602,9 +602,9 @@ def client(net: Net, port: int, number: int) -> Played:
 def run_instance(net: Net, server: Server, lobby: shared Lobby, db: Database) -> list[
     Played
 ] fails Closed | SqlError | Crashed:
-    with launch((inbox) => saver(inbox, db)?, inbox_size=8)? as saves:
+    with launch((inbox) => saver(inbox, db), inbox_size=8)? as saves:
         with launch(
-            (inbox) => ticker(inbox, lobby, saves, party=PLAYERS)?,
+            (inbox) => ticker(inbox, lobby, saves, party=PLAYERS),
             inbox_size=PLAYERS * 2,
         )? as to_ticker:
             with launch(() => admit(server, lobby, to_ticker))?:

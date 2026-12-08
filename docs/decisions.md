@@ -1167,6 +1167,9 @@ A big program that wants walls between its own parts splits into local kits in o
 
 ## Concurrency
 
+**A task's call takes no `?` (2026-12-07).** From the 2026-12-07 concurrency review: `with launch(() => autosave(rooms, fs, clock), stop_after=5s)?:`. `launch` takes the call's failure as the task's own, as `except` takes one, and the `?` on the `with` line passes it up where the block ends. A `?` on the task's call is a compile error, with a fix that takes it off. It's the one stated exception to "an arrow's failure passes up only with `?`". The compiler writes the `?` back into the task it starts, so what runs is as before.
+*Why:* The line said the failure twice, `work()?)?`, once for the arrow and once for the block, and the inner one was the arrow rule's form, not the task's. One `?` on the line is the one place a task's failure is passed up.
+
 **Four questions, each with its own words:** `mut` and `ref` say whether something can change; `shared` and `lock` say who's touching it; `with` says when it goes back; `launch` and channels say who talks to whom.
 *Why:* Each question gets one answer you can see in the code, and every borrow lives in a block, so there are no lifetimes to write.
 

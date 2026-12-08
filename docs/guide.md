@@ -643,9 +643,9 @@ def main(stdout: Stdout) fails Crashed | Closed:
     numbers = [1, 2, 3, 4, 5, 6]
     with channel[int](size=len(numbers)) as answers:
         with launch(
-            (inbox) => squares(inbox, answers.sender())?,
+            (inbox) => squares(inbox, answers.sender()),
         )? as left, launch(
-            (inbox) => squares(inbox, answers.sender())?,
+            (inbox) => squares(inbox, answers.sender()),
         )? as right:
             for number in numbers:
                 if number % 2 == 0:

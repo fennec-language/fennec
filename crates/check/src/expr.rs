@@ -1584,7 +1584,7 @@ impl FnCx<'_> {
             if given.is_none() {
                 self.error(
                     Diagnostic::new(format!("can't tell the type of `{param}`"), span).with_help(
-                        "pass the arrow function straight to a call that gives it values, like `sorted(items, key=x => ...)`, or write a nested `def` with its parameters' types",
+                        "pass the arrow function straight to a call that gives it values, like `sorted(items, key=(x) => ...)`, or write a nested `def` with its parameters' types",
                     ),
                 );
             }
@@ -1605,8 +1605,10 @@ impl FnCx<'_> {
         self.arrows -= 1;
         self.value_functions -= 1;
         self.pop();
-        if matches!(self.checker.settled(&returns), Type::Result(..)) {
-            // A failure passes up only with `?`, from an arrow as from a `def`.
+        // A task's arrow gives its call's failure as the task's own, with no `?`, and `launch`
+        // takes it apart; any other's failure passes up only with `?`, as from a `def`.
+        let task = self.task_arrow == Some((span.start, span.end));
+        if !task && matches!(self.checker.settled(&returns), Type::Result(..)) {
             let end = Span { start: body.span.end, end: body.span.end };
             self.error(
                 Diagnostic::new("this can fail, and a failure passes up only with `?`", body.span)

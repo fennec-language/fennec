@@ -24,7 +24,7 @@ def beats(clock: Clock, inbox: Inbox[int]):
 def waited(clock: Clock, stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as answer:
         with launch(
-            () => answers(answer.sender())?,
+            () => answers(answer.sender()),
         )? as broken, launch(
             (inbox) => ticks(inbox),
         )? as ticker, launch(

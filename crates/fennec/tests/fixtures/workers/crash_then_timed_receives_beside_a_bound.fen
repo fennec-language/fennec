@@ -18,7 +18,7 @@ def waited(net: Net, stdout: Stdout) fails Closed | Crashed | NetError:
         with launch(
             () => crasher(),
         )? as broken, launch(
-            () => reads(net, port)?,
+            () => reads(net, port),
             stop_after=1s,
         )? as reader:
             short = results.receive_within(50ms) except Timeout():

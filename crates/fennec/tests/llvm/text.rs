@@ -742,7 +742,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
         mut whole = 0
         with channel[str](size=16) as results:
             back = results.sender()
-            with launch((inbox) => reader(inbox, back)?, inbox_size=4)? as to_reader:
+            with launch((inbox) => reader(inbox, back), inbox_size=4)? as to_reader:
                 for n in range(5):
                     to_reader.send(Event(user=n, text=text_of(length, n=n)))?
             for n in range(5):

@@ -1191,9 +1191,9 @@ def mover(fs: Fs, savings: shared Account, checking: shared Account, start: int,
 def main(fs: Fs, stdout: Stdout) fails IoError | Crashed:
     shared savings = Account(total=100)
     shared checking = Account(total=100)
-    with launch(() => mover(fs, savings=savings, checking=checking, start=10, stdout=stdout)?)?:
-        with launch(() => mover(fs, savings=savings, checking=checking, start=20, stdout=stdout)?)?:
-            with launch(() => mover(fs, savings=savings, checking=checking, start=30, stdout=stdout)?)?:
+    with launch(() => mover(fs, savings=savings, checking=checking, start=10, stdout=stdout))?:
+        with launch(() => mover(fs, savings=savings, checking=checking, start=20, stdout=stdout))?:
+            with launch(() => mover(fs, savings=savings, checking=checking, start=30, stdout=stdout))?:
                 moved(fs, giving=savings, taking=checking, amount=1, stdout=stdout)?
     lock savings, checking as held_savings, held_checking:
         stdout.print(\"savings\", held_savings.total, \"checking\", held_checking.total)
@@ -1380,7 +1380,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
     with channel[str](size=1) as heard:
         back = heard.sender()
         with channel[int](size=1) as go:
-            with launch((inbox) => reader(inbox, heard=back, go=go, stdout=stdout)?, inbox_size=1)? as to_reader:
+            with launch((inbox) => reader(inbox, heard=back, go=go, stdout=stdout), inbox_size=1)? as to_reader:
                 stdout.print(\"main heard\", heard.receive() else \"nothing\")
                 for user in range(6):
                     stdout.print(\"main\", user, offered(to_reader, user=user, wait=0ms if user % 2 == 0 else 1ms))
@@ -1864,7 +1864,7 @@ def serving(server: Server, stdout: Stdout) fails NetError:
 def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => serving(server, stdout=stdout)?, stop_after=50ms)?:
+        with launch(() => serving(server, stdout=stdout), stop_after=50ms)?:
             with net.connect(\"127.0.0.1\", port)? as first:
                 first.write(\"hello\\n\")?
                 stdout.print(first.read_line()? else \"nothing\")
@@ -2428,7 +2428,7 @@ def outer(clock: Clock, stdout: Stdout) fails Crashed:
     stdout.print(\"outer never said\")
 
 def main(clock: Clock, stdout: Stdout) fails Crashed:
-    with launch(() => outer(clock, stdout=stdout)?, stop_after=20ms)?:
+    with launch(() => outer(clock, stdout=stdout), stop_after=20ms)?:
         pass
     stdout.print(\"both are over\")
 ";
@@ -2462,7 +2462,7 @@ def outer(clock: Clock, stdout: Stdout) fails Crashed:
     stdout.print(\"outer never said\")
 
 def gives_up(clock: Clock, stdout: Stdout) fails Crashed | Gave:
-    with launch(() => outer(clock, stdout=stdout)?)?:
+    with launch(() => outer(clock, stdout=stdout))?:
         clock.sleep(5ms)
         fail Gave(at=1)
 
@@ -2501,7 +2501,7 @@ def main(net: Net, stdout: Stdout) fails Crashed | NetError:
     with net.listen(0)? as server:
         with net.connect(\"127.0.0.1\", server.port)? as first:
             with server.accept()? as taken:
-                with launch(() => waits(first, stdout=stdout)?, stop_after=20ms)?:
+                with launch(() => waits(first, stdout=stdout), stop_after=20ms)?:
                     pass
                 stdout.print(\"the stopped one is over\", taken)
 ";
@@ -2714,7 +2714,7 @@ def late(clock: Clock, to: Sender[int]) fails Closed:
 
 def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
     with channel[int](size=1) as numbers:
-        with launch(() => late(clock, to=numbers.sender())?)?:
+        with launch(() => late(clock, to=numbers.sender()))?:
             stdout.print(\"before\")
             stdout.print(numbers.receive() else -1)
 ";
@@ -2783,8 +2783,8 @@ def turns(stdout: Stdout, name: str, mine: Channel[int], theirs: Channel[int], c
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as to_first:
         with channel[int](size=1) as to_second:
-            with launch(() => turns(stdout, \"first\", mine=to_first, theirs=to_second, count=200)?)?:
-                with launch(() => turns(stdout, \"second\", mine=to_second, theirs=to_first, count=200)?)?:
+            with launch(() => turns(stdout, \"first\", mine=to_first, theirs=to_second, count=200))?:
+                with launch(() => turns(stdout, \"second\", mine=to_second, theirs=to_first, count=200))?:
                     pass
     stdout.print(\"done\")
 ";

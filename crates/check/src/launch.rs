@@ -89,7 +89,22 @@ impl FnCx<'_> {
             .map(|name| self.checker.fresh(task.span, Hole::TypeParam(name.clone())))
             .into_iter()
             .collect();
+        // A task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on
+        // the `with` line passes it up.
+        if let ExprKind::Try { value, context: None } = &body.kind {
+            let at = Span { start: value.span.end, end: body.span.end };
+            self.error(
+                Diagnostic::new(
+                    "a task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the `with` line passes it up",
+                    at,
+                )
+                .with_help("take the `?` off: `fennec fix` makes this change")
+                .with_fix(at, ""),
+            );
+        }
+        let outer = self.task_arrow.replace((task.span.start, task.span.end));
         let arrow = self.lambda(params, body, &inbox, task.span);
+        self.task_arrow = outer;
         self.no_generator_taken(params, body);
         let returns = match arrow {
             Type::Arrow(_, returns) => self.checker.settled(&returns),
@@ -373,7 +388,20 @@ pub(crate) fn source(launch: &Launch) -> Option<crate::lend_lowering::Source> {
         _ => None,
     };
     let ExprKind::Lambda { .. } = &launch.task.kind else { return None };
-    let task = Task { arrow: launch.task.clone(), inbox };
+    // The task's call is written with no `?`, its failure being the task's own: what runs passes
+    // it up from the closure started.
+    let mut arrow = launch.task.clone();
+    if launch.error.is_some()
+        && let ExprKind::Lambda { body, .. } = &mut arrow.kind
+        && !matches!(body.kind, ExprKind::Try { .. })
+    {
+        let span = body.span;
+        let call = std::mem::replace(body.as_mut(), Expr { kind: ExprKind::None, span });
+        // One past the call, where a `?` would be, so the two have places of their own.
+        let at = Span { start: span.start, end: span.end + 1 };
+        **body = Expr { kind: ExprKind::Try { value: Box::new(call), context: None }, span: at };
+    }
+    let task = Task { arrow, inbox };
     let lent =
         launch.message.clone().map_or(Type::Int, |message| Type::Generic("Sender".to_owned(), vec![message]));
     Some(crate::lend_lowering::Source {

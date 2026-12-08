@@ -1751,7 +1751,7 @@ fn main(plan: &Plan, clock: bool, handed: &str) -> String {
     let mut indent = String::from("    ");
     if plan.outside != 0 {
         let (_, arguments) = plan.outside_given();
-        let _ = writeln!(out, "{indent}with launch(() => outside({arguments})?)?:");
+        let _ = writeln!(out, "{indent}with launch(() => outside({arguments}))?:");
         indent.push_str("    ");
     }
     out.push_str(&http_blocks(plan, &mut indent));
@@ -1932,7 +1932,7 @@ fn http_blocks(plan: &Plan, indent: &mut String) -> String {
         let clock = if sleeps { ", clock" } else { "" };
         let _ = writeln!(
             out,
-            "{indent}with launch(() => client_{client}(client_{client}_conn{clock}, stdout)?)?:"
+            "{indent}with launch(() => client_{client}(client_{client}_conn{clock}, stdout))?:"
         );
         indent.push_str("    ");
     }
@@ -1957,7 +1957,7 @@ fn channels(plan: &Plan, indent: &mut String) -> String {
         indent.push_str("    ");
         for (sender, (_, wait)) in gather.senders.iter().enumerate() {
             let clock = if matches!(wait, Some(Wait::Sleep(_))) { ", clock=clock" } else { "" };
-            let _ = writeln!(out, "{indent}with launch(() => sender_{sender}(gathered{clock})?)?:");
+            let _ = writeln!(out, "{indent}with launch(() => sender_{sender}(gathered{clock}))?:");
             indent.push_str("    ");
         }
     }

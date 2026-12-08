@@ -36,10 +36,10 @@ def round(hits: Channel[int], how: int) fails Boom | Closed | Crashed | Timeout:
     with channel[int](size=4) as ready:
         back = ready.sender()
         if how == 3:
-            with launch(() => listens(hits, back, how)?, stop_after=Duration(nanos=1))?:
+            with launch(() => listens(hits, back, how), stop_after=Duration(nanos=1))?:
                 started(hits, ready=ready)?
         else:
-            with launch(() => listens(hits, back, how)?)?:
+            with launch(() => listens(hits, back, how))?:
                 started(hits, ready=ready)?
 
 # Takes one message from an inbox copied into this task, its copy the last one left.

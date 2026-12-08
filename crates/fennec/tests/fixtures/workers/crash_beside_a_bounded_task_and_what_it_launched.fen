@@ -28,7 +28,7 @@ def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crash
         with launch(
             () => crasher(),
         )? as broken, launch(
-            () => waits_on_its_own(stop)?,
+            () => waits_on_its_own(stop),
             stop_after=300ms,
         )? as outer:
             heard = results.receive()

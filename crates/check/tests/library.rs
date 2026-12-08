@@ -842,7 +842,7 @@ fn a_static_method_takes_its_types_from_the_type_written() {
 /// checks it again once trimmed.
 #[test]
 fn with_launch_is_written_in_around_the_launch_intrinsics() {
-    let source = "from std.concurrent import Closed, Crashed, Inbox, Timeout\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:\n    with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
+    let source = "from std.concurrent import Closed, Crashed, Inbox, Timeout\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:\n    with launch((inbox) => audio(inbox, stdout), stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
     let mut module = fennec_syntax::parse(source).unwrap();
     fennec_check::check_and_resolve(&mut module).unwrap();
     assert_eq!(fennec_check::check(&module).err(), None);
@@ -900,6 +900,29 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
         program("    with launch((inbox) => work(inbox), stop_after=50ms, inbox_size=4)?:\n        pass\n"),
         Vec::<String>::new()
     );
+}
+
+/// A task's call takes no `?` of its own: `launch` takes its failure as the task's own, as
+/// `except` takes one, and the `?` on the `with` line passes it up. It's the one arrow whose
+/// failure isn't marked. A `?` there is refused, with the fix that takes it off.
+#[test]
+fn a_tasks_call_takes_no_question_mark_of_its_own() {
+    let program = |call: &str| {
+        format!(
+            "from std.concurrent import Crashed\n\nerror Tired:\n    why: str\n\n\
+             def work() fails Tired:\n    fail Tired(why='done')\n\n\
+             def main() fails Crashed | Tired:\n    with launch(() => {call})?:\n        pass\n"
+        )
+        .replace('\'', "\"")
+    };
+    assert_eq!(problems(&program("work()")), Vec::<String>::new());
+    let said = "a task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the `with` line passes it up";
+    assert_eq!(problems(&program("work()?")), [format!("{said} @ ?")]);
+    assert_eq!(helps(&program("work()?")), ["take the `?` off: `fennec fix` makes this change"]);
+    let module = fennec_syntax::parse(&program("work()?")).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let fixed = fennec_syntax::apply_fixes(&program("work()?"), 0, &diagnostics).unwrap();
+    assert_eq!(fixed, program("work()"));
 }
 
 /// A channel's message may be optional: `receive()` gives an optional of the message, so a `None` that was sent is

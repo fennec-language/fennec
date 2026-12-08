@@ -4,4 +4,4 @@ error: can't tell the type of `n`
 2 |     double = n => n * 2
   |              ^^^^^^^^^^
   |
-  = help: pass the arrow function straight to a call that gives it values, like `sorted(items, key=x => ...)`, or write a nested `def` with its parameters' types
+  = help: pass the arrow function straight to a call that gives it values, like `sorted(items, key=(x) => ...)`, or write a nested `def` with its parameters' types

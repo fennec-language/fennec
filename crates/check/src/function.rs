@@ -208,9 +208,6 @@ pub(crate) struct FnCx<'c> {
     /// Those of them whose arms take a whole type of error, already refused, so what they leave
     /// out isn't said again.
     pub(crate) except_refused: std::collections::HashSet<(u32, u32)>,
-    /// Whether a `with launch` block is around what's being checked, where a `yield` isn't built
-    /// yet (#3243).
-    pub(crate) in_launch_block: bool,
     /// Which locks are held while checking a lock body, a `shared` type's method or a `with`
     /// block that locks handles, for messages: "while `x` is locked".
     pub(crate) lock: Option<String>,
@@ -279,7 +276,6 @@ impl<'c> FnCx<'c> {
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
             fails: None,
-            in_launch_block: false,
             lock: None,
             locked_types: Vec::new(),
             changed_at: std::collections::HashMap::new(),
@@ -385,6 +381,9 @@ impl<'c> FnCx<'c> {
         }
         let effects = effects::of_body(&def.body);
         (cx.generator, cx.fallible) = (effects.yields, effects.fails || def.fails.is_some());
+        for span in effects::yields_in_launch_blocks(&def.body, false) {
+            cx.error(crate::messages::yield_in_launch_block(span));
+        }
         cx.no_ref_parameters(def, effects.yields);
         for binding in captured {
             cx.capture(binding);

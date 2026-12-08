@@ -73,7 +73,7 @@ The one exception is a `shared` value, which prints outside its lock, showing wh
 | a channel's end | no | no | no | yes |
 | a `shared` value | no | outside its lock | no | yes |
 
-**Not built yet:** a task given a function that captures a generator isn't refused yet (#3195). <!-- claim: not-built-yet-task-given -->
+A task given a function that captures a generator is a compile error, as a task given the generator is. <!-- claim: task-given-function-captures-generator -->
 
 ## What you can declare
 

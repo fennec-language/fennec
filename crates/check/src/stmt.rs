@@ -107,6 +107,7 @@ impl FnCx<'_> {
             }
             StmtKind::Assign { target, op, value, declare_mut, ty } => {
                 self.assign_naming(target, *op, value, *declare_mut, ty.as_ref());
+                self.note_function_value(target, value);
                 Flow::unit()
             }
             StmtKind::If { branches, otherwise } => {
@@ -156,6 +157,7 @@ impl FnCx<'_> {
             StmtKind::With { value, names, body, .. } => self.with_block(value, names, body, used, stmt.span),
             StmtKind::Def(def) => {
                 self.nested(def);
+                self.note_nested_function(def);
                 Flow::unit()
             }
             StmtKind::Break | StmtKind::Continue => self.leave_loop(stmt),

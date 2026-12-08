@@ -54,7 +54,7 @@ handle-passed-held-used-through | refused | crates/check/tests/safety.rs::a_hand
 type-own-def-or-def | runs | docs/claims/plain-values-and-handles.fen crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
 one-exception-shared-value-which | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
 what-each-value-can-do | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
-not-built-yet-task-given | not built
+task-given-function-captures-generator | refused | crates/check/tests/shared.rs::a_task_cant_take_a_function_that_captures_a_generator
 there-no-classes-no-handle | refused | docs/claims/no-classes-refused.fen docs/claims/no-handle-keyword-refused.fen
 nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-refused.fen docs/claims/declaring.fen
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen

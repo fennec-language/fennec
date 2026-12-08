@@ -214,6 +214,10 @@ pub(crate) struct FnCx<'c> {
     /// Which locks are held while checking a lock body, a `shared` type's method or a `with`
     /// block that locks handles, for messages: "while `x` is locked".
     pub(crate) lock: Option<String>,
+    /// The locals holding a function that captures a generator, each with what it captures: a
+    /// task can't take one, as it can't take the generator (#3195). A function's type doesn't say
+    /// what it captures, so it's noted where the function is written.
+    pub(crate) captured_generators: std::collections::HashMap<String, String>,
     /// The `shared` types whose locks are held, which a lock body can take only the inner
     /// types of: those they hold.
     pub(crate) locked_types: Vec<String>,
@@ -281,6 +285,7 @@ impl<'c> FnCx<'c> {
             except_refused: std::collections::HashSet::new(),
             fails: None,
             lock: None,
+            captured_generators: std::collections::HashMap::new(),
             locked_types: Vec::new(),
             changed_at: std::collections::HashMap::new(),
         }

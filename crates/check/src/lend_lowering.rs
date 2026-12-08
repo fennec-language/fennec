@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use fennec_syntax::sight::Binder;
 use fennec_syntax::{
-    Copied, Expr, ExprKind, FnDef, Item, MatchArm, Module, Pattern, Span, StdCall, Stmt, StmtKind, TypeExpr,
-    WithName,
+    Copied, Expr, ExprKind, FnDef, Item, MatchArm, Module, Pattern, SourceCopy, Span, Stmt, StmtKind,
+    TypeExpr, WithName,
 };
 
 /// A source a `with` uses: its definition, and whether it's a method, called on a value.
@@ -267,7 +267,10 @@ struct Room {
     generators: std::cell::RefCell<BTreeSet<String>>,
     /// Where each copy of the standard library's text a `with` wrote in went, with the call it's
     /// written in for, as `Module::std_calls` holds it, so a copy of a copy is noted with its call.
-    std_calls: std::cell::RefCell<Vec<StdCall>>,
+    std_calls: std::cell::RefCell<Vec<SourceCopy>>,
+    /// Where each copy of the text of a source the program writes went, with the call it's written
+    /// in for, as `Module::own_calls` holds it.
+    own_calls: std::cell::RefCell<Vec<SourceCopy>>,
     /// Copies just made, noted in `COPIED` once it's no longer being read.
     pending: std::cell::RefCell<Vec<Copied>>,
     /// The next span for a copy of the program's text that stays the program's, counting down
@@ -287,6 +290,7 @@ impl Room {
             copied: std::cell::RefCell::new(Vec::new()),
             moved: std::cell::RefCell::new(Vec::new()),
             std_calls: std::cell::RefCell::new(Vec::new()),
+            own_calls: std::cell::RefCell::new(Vec::new()),
             generators: std::cell::RefCell::new(BTreeSet::new()),
             pending: std::cell::RefCell::new(Vec::new()),
             program_copies: std::cell::Cell::new((WRITTEN_FROM - 1, 0)),
@@ -322,6 +326,7 @@ pub(crate) fn copies_from(module: &mut Module) {
         room.std_copies_ran_out.set(false);
         *room.copied.borrow_mut() = copied;
         room.std_calls.borrow_mut().clone_from(&module.std_calls);
+        room.own_calls.borrow_mut().clone_from(&module.own_calls);
         room.moved.borrow_mut().clear();
     });
 }
@@ -409,6 +414,9 @@ pub(crate) fn copies_into(module: &mut Module) {
     let mut std_calls = ROOM.with(|room| std::mem::take(&mut *room.std_calls.borrow_mut()));
     std_calls.sort_by_key(|copy| copy.at);
     module.std_calls = std_calls;
+    let mut own_calls = ROOM.with(|room| std::mem::take(&mut *room.own_calls.borrow_mut()));
+    own_calls.sort_by_key(|copy| copy.at);
+    module.own_calls = own_calls;
 }
 
 /// The program's own text a copy keeps together: spans no further apart than this are one
@@ -1152,9 +1160,11 @@ impl Lowering<'_> {
         let region = moved_apart(&mut written, &mut body);
         // A source from the standard library fails, in its copy, where the program calls it.
         if let Some((at, len)) = region.filter(|_| def.span.in_prelude()) {
-            ROOM.with(|room| room.std_calls.borrow_mut().push(StdCall { at, len, call: call.span }));
+            ROOM.with(|room| room.std_calls.borrow_mut().push(SourceCopy { at, len, call: call.span }));
         }
+        let before = copies_made();
         copied_apart(Region::Program, &mut [&mut written, &mut body])?;
+        own_copies_noted(def, call.span, &before);
         // The caller's name for what's lent: the source's own name for it, when it lends one,
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
         // apart from the source's hidden ones.
@@ -2314,7 +2324,7 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
             for copy in calls.iter() {
                 let (low, high) = (start.max(copy.at), end.min(copy.at + (copy.len - 1)));
                 if low <= high {
-                    found.push(StdCall { at: low - start + to, len: high - low + 1, call: copy.call });
+                    found.push(SourceCopy { at: low - start + to, len: high - low + 1, call: copy.call });
                 }
             }
         }
@@ -2332,6 +2342,36 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
         }
     });
     Some(())
+}
+
+/// Where each copy of the program's text made so far went, by its first span.
+fn copies_made() -> BTreeSet<u32> {
+    ROOM.with(|room| room.copied.borrow().iter().map(|copy| copy.at).collect())
+}
+
+/// Notes each copy of the text of `def`, a source the program writes, made since `before`, with
+/// the `with`'s `call` (`Module::own_calls`): what fails in it passes up through the call, as it
+/// would out of the source's own function. What's copied of the caller's text, its arguments,
+/// isn't noted.
+fn own_copies_noted(def: &FnDef, call: Span, before: &BTreeSet<u32>) {
+    if def.span.in_prelude() {
+        return;
+    }
+    // Its text: from its signature to the last of its body.
+    let mut end = def.span.end;
+    let mut body = def.body.clone();
+    fennec_syntax::visit::in_stmts(&mut body, &mut |expr| end = end.max(expr.span.end));
+    let source = def.span.start..=end;
+    ROOM.with(|room| {
+        let own: Vec<SourceCopy> = room
+            .copied
+            .borrow()
+            .iter()
+            .filter(|copy| !before.contains(&copy.at) && source.contains(&copy.from))
+            .map(|copy| SourceCopy { at: copy.at, len: copy.len, call })
+            .collect();
+        room.own_calls.borrow_mut().extend(own);
+    });
 }
 
 /// `if failed is not None:` the `lend`'s `else:`, then failing with what's held, which a block's

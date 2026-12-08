@@ -336,7 +336,7 @@ pub(crate) struct Whole<'p> {
     pub(crate) abandons: bool,
     /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
     /// for, where what fails in it is said to fail (`Reads::failed_at`).
-    pub(crate) std_calls: &'p [fennec_syntax::StdCall],
+    pub(crate) std_calls: &'p [fennec_syntax::SourceCopy],
 }
 
 /// What a function calls by name, a constant being a call of a function of no arguments, and a

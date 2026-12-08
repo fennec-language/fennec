@@ -3488,6 +3488,68 @@ fn a_failure_opening_a_with_says_the_call_and_its_chain() -> std::io::Result<()>
     Ok(())
 }
 
+/// A failure leaving a `with` source the program writes passes up through the `with`'s call, as
+/// it would out of the source's own function, so its chain names the function the `with` is in:
+/// one a source raises, one it passes up from a call, one an arrow in it passes up, which says
+/// the arrow's call and not the `with`'s twice, and one from a source inside another. A failure
+/// in the `with`'s own block is the caller's, with no call of the source's in its chain.
+#[test]
+fn a_failure_leaving_a_with_source_of_the_programs_passes_up_through_its_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let program = |which: usize| {
+        format!(
+            "error Closed:\n    pass\n\ndef check(n: int) -> int fails Closed:\n    if n > 3:\n        \
+             fail Closed()\n    return n\n\n\
+             def apply(n: int, step: (int) -> int fails Closed) -> int fails Closed:\n    return step(n)?\n\n\
+             def helped(n: int) -> with int fails Closed:\n    checked = check(n)?\n    lend checked\n\n\
+             def arrowed(n: int) -> with int fails Closed:\n    stepped = apply(n, x => check(x)?)?\n    \
+             lend stepped\n\n\
+             def inner(n: int) -> with int fails Closed:\n    with helped(n)? as got:\n        lend got\n\n\
+             def run(which: int, n: int) -> int fails Closed:\n    if which == 0:\n        \
+             with helped(n)? as _:\n            return 1\n    if which == 1:\n        \
+             with arrowed(n)? as _:\n            return 1\n    if which == 2:\n        \
+             with helped(1)? as _:\n            fail Closed()\n    with inner(n)? as _:\n        \
+             return 1\n    return 0\n\n\
+             def main(stdout: Stdout) fails Closed:\n    stdout.print(run({which}, 5)?)\n"
+        )
+    };
+    let chains: [&[(&str, &str)]; 4] = [
+        &[("helped", "13:15"), ("run", "26:14"), ("main", "39:18")],
+        &[
+            ("arrowed", "17:29"),
+            ("apply", "10:12"),
+            ("arrowed", "17:15"),
+            ("run", "29:14"),
+            ("main", "39:18"),
+        ],
+        &[("main", "39:18")],
+        &[("helped", "13:15"), ("inner", "21:10"), ("run", "34:10"), ("main", "39:18")],
+    ];
+    for (which, chain) in chains.into_iter().enumerate() {
+        let name = format!("source_chain_{which}");
+        for how in [&[][..], &["--release"][..]] {
+            let (_, said, code) = both_built_unpinned(&name, &program(which), how)?;
+            assert_eq!(code, Some(1), "{name} {how:?}: {said}");
+            let at = if how.contains(&"--release") { "" } else { "<dir>/" };
+            let (place, failed_in) = if which == 2 { ("33:13", "run") } else { ("6:9", "check") };
+            assert!(said.contains(&format!("> {at}{name}.fen:{place}\n")), "{name} {how:?}: {said}");
+            // The notes are indented by the gutter, which is wider for a two-digit line.
+            let mut wanted = vec![format!("= in `{failed_in}`")];
+            wanted.extend(
+                chain
+                    .iter()
+                    .map(|(function, line)| format!("= called from `{function}` at {at}{name}.fen:{line}")),
+            );
+            let notes: Vec<&str> =
+                said.lines().map(str::trim).skip_while(|line| !line.starts_with("= in ")).collect();
+            assert_eq!(notes, wanted, "{name} {how:?}: {said}");
+        }
+    }
+    Ok(())
+}
+
 /// A crash in a range of a `parallel` call says the calls it left in the range, then the caller's:
 /// the function it crashed in, the one that called that, the function the call is written in, and
 /// `main`. A comprehension's and a `sum`'s, on one thread and on four, where most ranges run on

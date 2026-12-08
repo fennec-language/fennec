@@ -794,7 +794,7 @@ def talk(net: Net, stdout: Stdout) -> int fails NetError:
                 stdout.print(conn.read_line()?)
                 stdout.print(conn.read_line()?)
                 stdout.print(reason(() => conn.read_line(timeout=20ms)?))
-                stdout.print(reason(() => accepting(server, wait=20ms)?))
+                stdout.print(reason(() => accepting(server, timeout=20ms)?))
                 client.write(\"\\n\")?
                 stdout.print(conn.read_line()?)
                 client.write(\"one\\ntwo\\n\")?
@@ -810,9 +810,9 @@ def printed_lines(conn: Connection, stdout: Stdout) fails NetError:
     for line in conn.lines()?:
         stdout.print(line)
 
-## Takes the next connection, waiting up to `wait`, and hangs up, to see how taking one goes.
-def accepting(server: Server, wait: Duration) fails NetError:
-    with server.accept(timeout=wait)? as _:
+## Takes the next connection, waiting up to `timeout`, and hangs up, to see how taking one goes.
+def accepting(server: Server, timeout: Duration) fails NetError:
+    with server.accept(timeout=timeout)? as _:
         pass
 
 ## Connects and hangs up, to see how connecting goes.
@@ -829,7 +829,7 @@ def looped(net: Net, stdout: Stdout) -> int fails NetError:
             break
         port = server.port
         server.close()
-        stdout.print(reason(() => accepting(server, wait=1s)?))
+        stdout.print(reason(() => accepting(server, timeout=1s)?))
         return port
     return 0
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use fennec_syntax::{Expr, ExprKind, FnDef, Span};
 
-use super::{Binding, Flow, Interp, Run, Shared, crash, unsupported};
+use super::{Binding, Flow, Interp, Run, Shared, crash, lost, unsupported};
 use crate::value::{Cap, Held, Stream, Text, Value};
 
 /// The most generators that may be running at once.
@@ -296,12 +296,12 @@ impl Source {
                 if let Some(at) = start.take() {
                     stream.start(at)?;
                 }
-                let Ok(mut source) = stream.source.lock() else { return unsupported("a generator was lost") };
+                let Ok(mut source) = stream.source.lock() else { return lost("a generator was lost") };
                 source.next(shared)
             }
             Source::Lines(lines) => {
                 read_in_round(shared, lines.made)?;
-                let Ok(mut disk) = lines.disk.lock() else { return unsupported("the file system was lost") };
+                let Ok(mut disk) = lines.disk.lock() else { return lost("the file system was lost") };
                 let read = disk.read_line(lines.handle);
                 drop(disk);
                 super::files::done(read, lines.span).map(|line| line.map(|text| Value::Str(text.into())))
@@ -373,7 +373,7 @@ impl Interp {
         match items {
             Items::List(items) => Ok(items.next()),
             Items::Stream(stream) => {
-                let Ok(mut source) = stream.source.lock() else { return unsupported("a generator was lost") };
+                let Ok(mut source) = stream.source.lock() else { return lost("a generator was lost") };
                 source.next(&self.shared)
             }
             Items::Channel(number) => {

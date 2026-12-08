@@ -27,7 +27,7 @@ use fennec_check::Type;
 use fennec_syntax::{Expr, ExprKind, Pattern, Span, Stmt, StmtKind, read, visit};
 
 use super::calls::ArgVal;
-use super::{Flow, Interp, Place, Run, Step, as_int, crash, unsupported};
+use super::{Flow, Interp, Place, Run, Step, as_int, crash, lost, unsupported};
 use crate::value::{Held, Value};
 
 /// What runs beside something else now: a `parallel` call's rounds, or a `with launch`'s block
@@ -510,7 +510,7 @@ impl Interp {
     /// isn't promised. A launched task's is held in order beside its block by `actors.rs`.
     pub(crate) fn reach_out(&self, outside: Outside) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         if scopes.iter().any(|scope| matches!(scope, Scope::Rounds(_))) {
             return unsupported(format!(
@@ -526,7 +526,7 @@ impl Interp {
     /// round can be sent. What a wait of no time finds there hangs on time.
     pub(crate) fn beside_other_rounds(&self) -> Run<bool> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         Ok(scopes.iter().any(|scope| matches!(scope, Scope::Rounds(call) if call.count > 1)))
     }
@@ -539,7 +539,7 @@ impl Interp {
     /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn channel_in_rounds(&self, channel: i64, used: ChannelUse) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter() {
             let Scope::Rounds(call) = scope else { continue };
@@ -574,7 +574,7 @@ impl Interp {
         // One sent on a channel isn't the round's own that made it: another may have taken it.
         let sent = self.shared.sent_cells.lock().is_ok_and(|sent| sent.contains(&cell));
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter_mut() {
             let rounds = match scope {
@@ -604,7 +604,7 @@ impl Interp {
             }
             let round = rounds.round;
             let Ok(mut locked) = rounds.locked.lock() else {
-                return unsupported("a `parallel` call was lost");
+                return lost("a `parallel` call was lost");
             };
             let clashes =
                 locked.iter().any(|&(held, by, wrote)| held == cell && by != round && (wrote || writes));
@@ -635,7 +635,7 @@ impl Interp {
 
     pub(crate) fn push_scope(&self, scope: Scope) -> Run<()> {
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         scopes.push(scope);
         Ok(())
@@ -651,10 +651,10 @@ impl Interp {
         let started = self.shared.rounds_started.fetch_add(1, Ordering::SeqCst) + 1;
         let first_channel = self.channels_made()?;
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         let Some(Scope::Rounds(call)) = scopes.last_mut() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         call.round = round;
         call.maybe = maybe;

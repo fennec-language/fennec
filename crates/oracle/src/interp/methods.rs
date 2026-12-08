@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, lost, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -1260,7 +1260,7 @@ impl Interp {
 impl Interp {
     /// What's left of standard input, taken off it.
     fn stdin_taken(&self, most: usize) -> Run<Vec<u8>> {
-        let Ok(mut held) = self.shared.stdin.lock() else { return unsupported("standard input was lost") };
+        let Ok(mut held) = self.shared.stdin.lock() else { return lost("standard input was lost") };
         let (bytes, at) = &mut *held;
         let rest = bytes.get(*at..).unwrap_or_default();
         let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();

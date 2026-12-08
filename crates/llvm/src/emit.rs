@@ -2241,6 +2241,7 @@ impl Emit<'_, '_, '_> {
     /// Where a span is in the source, for a runtime call that says where it failed: its two ends,
     /// the first read from this function's table of places and the second that far on.
     pub(crate) fn place_in_source(&mut self, span: Span) -> (String, String) {
+        let span = self.failed_at(span);
         // A place in the standard library never moves with the program's text, so it's written
         // as it is: std's own code, where most of these calls are, is what it was.
         if span.in_prelude() || matches!(self.named, Places::FromStart(_)) {
@@ -2257,6 +2258,7 @@ impl Emit<'_, '_, '_> {
 
     /// Where a span is, from this function's table of places, for failing with.
     pub(crate) fn span_values(&mut self, fail: &str, span: Span) -> (String, String) {
+        let span = self.failed_at(span);
         if let Places::FromStart(start) = self.named {
             let symbol = self.start_symbol.clone();
             let (from, to) = (span.start.saturating_sub(start), span.end.saturating_sub(start));
@@ -2383,6 +2385,7 @@ impl Emit<'_, '_, '_> {
     /// Every such call leaves by one block, which a phi tells which call it was: a branch per call
     /// and nothing more, so the calls' code is what it would be without it.
     pub(crate) fn leave_traced(&mut self, failed: &str, span: Span) {
+        let span = self.failed_at(span);
         let ok = self.label("ok");
         self.needs_prop = true;
         let (out, last) = self.ways_out("left_traced");
@@ -2433,6 +2436,12 @@ impl Emit<'_, '_, '_> {
         let (place, args) = self.span_values(&here, span);
         let out = self.way_out("prop");
         let _ = writeln!(self.cold, "{here}:\n{place}  call void @fennec_at_call({args})\n  br label %{out}");
+    }
+
+    /// Where what fails at `span` is said to fail: at the call a `with` wrote a copy of the
+    /// standard library's text in for, when it's in one (`Reads::failed_at`).
+    pub(crate) fn failed_at(&self, span: Span) -> Span {
+        self.module.reads.failed_at(&self.function.name, span)
     }
 
     /// Where the instruction being written is in the source.
@@ -3684,7 +3693,7 @@ impl Emit<'_, '_, '_> {
             let (held, failed) = (self.temp(), self.temp());
             self.line(&format!("{held} = load ptr, ptr %err"));
             self.line(&format!("{failed} = icmp ne ptr {held}, null"));
-            if !span.in_prelude() && written_in_std(callee) {
+            if !self.failed_at(span).in_prelude() && written_in_std(callee) {
                 self.leave_pointing_here(&failed, span);
             } else {
                 self.leave_traced(&failed, span);

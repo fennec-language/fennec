@@ -1,7 +1,7 @@
 # A listener that falls behind on a channel to every listener, and asked to go on from the oldest
 # message kept rather than fail: it hears only the newest messages, as a screen showing the
 # latest score would.
-from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 
 # Listens from the first message it hears, says so, waits for `go`, then prints what it hears up
 # to `last`, which is all the channel kept for it.
@@ -39,7 +39,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
             # Says 0 until the screen is listening, so it hears what comes next.
             while True:
                 scores.send(0)?
-                _ = listening.receive_within(10ms) except Timeout(): continue
+                _ = listening.receive_within(10ms) except TimedOut(): continue
                 break
             # Ten scores, while the screen hears none: it keeps the newest four.
             for score in range(1, 11):

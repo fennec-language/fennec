@@ -719,11 +719,11 @@ fn a_case_two_enums_share_is_named_by_an_enum_the_program_never_imported() {
 
 #[test]
 fn a_channel_opens_through_its_generic_source() {
-    let source = "from std.concurrent import Closed, Inbox, Sender, Timeout, channel\n\n\
+    let source = "from std.concurrent import Closed, Inbox, Sender, TimedOut, channel\n\n\
         enum Job:\n    Build(name: str)\n    Stop\n\n\
         def drain(inbox: Inbox[Job]) -> int:\n    mut count = 0\n    for job in inbox:\n        match job:\n            \
         case .Build(name):\n                count += len(name)\n            case .Stop:\n                return count\n    return count\n\n\
-        def main(stdout: Stdout) fails Closed | Timeout:\n    with channel[Job](size=4) as jobs:\n        \
+        def main(stdout: Stdout) fails Closed | TimedOut:\n    with channel[Job](size=4) as jobs:\n        \
         sender: Sender[Job] = jobs.sender()\n        sender.send(.Build(name=\"core\"))?\n        jobs.send_within(.Stop, 1s)?\n        \
         stdout.print(drain(jobs.inbox()))\n";
     let mut module = fennec_syntax::parse(source).unwrap();
@@ -785,8 +785,8 @@ fn a_channel_of_functions_is_written_in() {
 /// catches.
 #[test]
 fn a_plain_receive_from_a_channel_to_every_listener_is_refused() {
-    let imports = "from std import concurrent\nfrom std.concurrent import Channel, Closed, Delivery, Timeout, channel\n\n";
-    let refused = "def main(stdout: Stdout) fails Closed | Timeout:\n    \
+    let imports = "from std import concurrent\nfrom std.concurrent import Channel, Closed, Delivery, TimedOut, channel\n\n";
+    let refused = "def main(stdout: Stdout) fails Closed | TimedOut:\n    \
         with channel[int](size=8, to=.Every) as hits:\n        hits.send(1)?\n        \
         stdout.print(hits.receive() else -1, hits.receive_within(1ms)? else -1)\n        \
         def later() -> int:\n            return hits.receive() else -1\n        stdout.print(later())\n    \
@@ -808,7 +808,7 @@ fn a_plain_receive_from_a_channel_to_every_listener_is_refused() {
         "loop over it with `for message in hits`, or take an inbox with `hits.inbox()` and receive from that";
     assert_eq!(helps(&format!("{imports}{refused}")).first().map(String::as_str), Some(help));
     let fine = "def take(queue: Channel[int]) -> int:\n    return queue.receive() else -1\n\n\
-        def main(stdout: Stdout) fails Closed | Timeout:\n    \
+        def main(stdout: Stdout) fails Closed | TimedOut:\n    \
         with channel[int](size=8, to=.Every) as hits:\n        box = hits.inbox()\n        hits.send(1)?\n        \
         stdout.print(box.receive() else -1, box.receive_within(1ms)? else -1, take(hits))\n        \
         for hit in hits:\n            stdout.print(hit)\n        for hit in hits.listen():\n            stdout.print(hit)\n    \
@@ -842,7 +842,7 @@ fn a_static_method_takes_its_types_from_the_type_written() {
 /// checks it again once trimmed.
 #[test]
 fn with_launch_is_written_in_around_the_launch_intrinsics() {
-    let source = "from std.concurrent import Closed, Crashed, Inbox, Timeout\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:\n    with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
+    let source = "from std.concurrent import Closed, Crashed, Inbox, TimedOut\n\nenum Sound:\n    Play(name: str, volume: float)\n    StopAll\n\nerror Muted:\n    why: str\n\ndef audio(inbox: Inbox[Sound], stdout: Stdout) fails Muted:\n    for sound in inbox:\n        match sound:\n            case .Play(name, volume):\n                if volume > 1.0: fail Muted(why=\"too loud\")\n                stdout.print(f\"play {name}\")\n            case .StopAll:\n                stdout.print(\"stop\")\n\ndef tick(stdout: Stdout):\n    stdout.print(\"tick\")\n\ndef main(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:\n    with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:\n        sounds.send(.Play(name=\"jump\", volume=0.8))?\n        sounds.send(.StopAll)?\n    with launch(() => tick(stdout))?:\n        stdout.print(\"ticking\")\n";
     let mut module = fennec_syntax::parse(source).unwrap();
     fennec_check::check_and_resolve(&mut module).unwrap();
     assert_eq!(fennec_check::check(&module).err(), None);

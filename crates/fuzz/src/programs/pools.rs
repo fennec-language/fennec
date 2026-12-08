@@ -229,7 +229,7 @@ fn pool_cases(out: &mut String, indent: &str, alone: bool) {
     let named = if alone { "" } else { "PoolError" };
     let _ = write!(
         out,
-        "{indent}case {named}.Timeout():\n{indent}    stdout.print(\"timed out\")\n{indent}case \
+        "{indent}case {named}.TimedOut():\n{indent}    stdout.print(\"timed out\")\n{indent}case \
          {named}.Open(reason=reason):\n{indent}    stdout.print(\"open failed\", reason)\n{indent}case \
          {named}.Closed:\n{indent}    stdout.print(\"closed\")\n"
     );

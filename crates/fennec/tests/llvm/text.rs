@@ -982,7 +982,7 @@ def main(stdout: Stdout):
 }
 
 /// A value whose field writes its own text prints the same alone as inside a union or a list:
-/// the channel's `Timeout`, whose `Duration` has its own `def str`, didn't build printed alone.
+/// the channel's `TimedOut`, whose `Duration` has its own `def str`, didn't build printed alone.
 #[test]
 fn a_value_whose_field_writes_its_own_text_prints_the_same_alone() -> std::io::Result<()> {
     if !ready() {

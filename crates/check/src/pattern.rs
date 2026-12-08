@@ -275,7 +275,7 @@ impl FnCx<'_> {
     }
 
     /// A result's type with the errors `taken` by earlier cases left out of its error, when that
-    /// leaves one: `case Err(error)` after `case Err(Timeout(...))` on `fails SqlError | Timeout`
+    /// leaves one: `case Err(error)` after `case Err(TimedOut(...))` on `fails SqlError | TimedOut`
     /// holds a `SqlError`.
     fn without_taken(&self, subject: &Type, taken: &[String]) -> Type {
         let settled = self.checker.settled(subject);

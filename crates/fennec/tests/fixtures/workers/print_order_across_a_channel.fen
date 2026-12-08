@@ -1,4 +1,4 @@
-from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
 def first(ping: Channel[int], pong: Channel[int], stdout: Stdout):
     stdout.print("1 first prints, then sends")
@@ -13,7 +13,7 @@ def second(ping: Channel[int], pong: Channel[int], stdout: Stdout):
     pong.send(1) except Closed():
         pass
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     with channel[int](size=1) as ping:
         with channel[int](size=1) as pong:
             with launch(() => first(ping, pong=pong, stdout=stdout))?:

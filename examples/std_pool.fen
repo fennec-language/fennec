@@ -6,7 +6,7 @@
 # block that fails or crashes hands its value back to be `reset()`, and one that can't be reset
 # is closed and opened again when it's next needed, so the pool never shrinks. A borrower waits
 # up to `timeout`, or a `take(timeout=)` of its own, for a value to come free, then fails with
-# `PoolError.Timeout`.
+# `PoolError.TimedOut`.
 from std.concurrent import Crashed, Pool, PoolError, pool
 from std.time import Duration
 
@@ -100,8 +100,8 @@ test "a borrower that gave up leaves the value for the next"():
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
         with links.take()? as _:
             # Two give up while the only link is held, so neither may keep it once it's back.
-            assert taken_number(links, timeout=20ms) fails PoolError.Timeout()
-            assert taken_number(links, timeout=Duration(nanos=-1)) fails PoolError.Timeout()
+            assert taken_number(links, timeout=20ms) fails PoolError.TimedOut()
+            assert taken_number(links, timeout=Duration(nanos=-1)) fails PoolError.TimedOut()
         assert taken_number(links, timeout=5s)? == 1
         assert taken_number(links, timeout=5s)? == 1
     assert opens(count) == 1
@@ -113,7 +113,7 @@ test "many tasks share a few values"():
     shared count = Tally()
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=3)? as links:
         for _ in parallel(range(12)):
-            served_once(links, count) except .Timeout() | .Open() | .Closed: continue
+            served_once(links, count) except .TimedOut() | .Open() | .Closed: continue
     assert opens(count) <= 3
     lock count as counts:
         assert counts.served == 12

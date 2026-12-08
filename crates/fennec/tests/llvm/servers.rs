@@ -610,7 +610,7 @@ fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Re
 /// What the next test builds: everything `std.postgres` does, against the server
 /// `FENNEC_TEST_POSTGRES` names, or, with none, against a port nothing listens on.
 const POSTGRES_SERVER: &str = r#"from std import postgres
-from std.concurrent import Timeout
+from std.concurrent import TimedOut
 from std.crypto import Secret
 from std.sql import SqlError
 
@@ -646,9 +646,9 @@ def told[T](run: () -> T fails SqlError, worked: str) -> str:
     return worked
 
 ## What a failure says, whichever kind it is.
-def said_of(error: SqlError | Timeout) -> str:
+def said_of(error: SqlError | TimedOut) -> str:
     match error:
-        case Timeout(waited=_):
+        case TimedOut(after=_):
             return "no connection came free"
         case Constraint(reason=reason) | Busy(reason=reason) | Failed(reason=reason):
             return reason
@@ -678,7 +678,7 @@ struct Server:
 def url_of(server: Server) -> str:
     return f"postgres://{server.user}@{server.host}:{server.port}/{server.database}"
 
-def run(server: Server, stdout: Stdout, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def run(server: Server, stdout: Stdout, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, url_of(server), password=server.secret, pool_size=1, tls=False)? as pool:
         with pool.borrow()? as db:
             # A temporary table is this connection's own, so runs at once can't meet.
@@ -717,7 +717,7 @@ def signing_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy)
         return said_of(error)
     return "signed in"
 
-def signed_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def signed_in(server: Server, secret: Secret[str]?, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, url_of(server), password=secret, tls=False)? as pool:
         with pool.borrow()? as db:
             _ = db.execute(t"select 1")?
@@ -5549,21 +5549,21 @@ fn postgres_scripted(answers: Vec<Vec<u8>>) -> std::io::Result<(u16, std::sync::
 
 /// What the next test builds: `connect`, a transaction and a query, against each port it's given.
 const POSTGRES_SCRIPTED: &str = r#"from std import postgres
-from std.concurrent import Timeout
+from std.concurrent import TimedOut
 from std.crypto import Secret
 from std.sql import SqlError
 
 ## What a failure says, whichever kind it is.
-def said_of(error: SqlError | Timeout) -> str:
+def said_of(error: SqlError | TimedOut) -> str:
     match error:
-        case Timeout(waited=_):
+        case TimedOut(after=_):
             return "no connection came free"
         case Constraint(reason=reason) | Busy(reason=reason) | Failed(reason=reason):
             return reason
         case Column(name=name, reason=reason):
             return f"column {name}: {reason}"
 
-def run(port: int, weak: bool, net: Net, entropy: Entropy) fails SqlError | Timeout:
+def run(port: int, weak: bool, net: Net, entropy: Entropy) fails SqlError | TimedOut:
     with postgres.connect(net, entropy, f"postgres://u@127.0.0.1:{port}/d", password=Secret.of("pw"), allow_weak_sign_in=weak, pool_size=1, tls=False)? as db:
         with db.transaction()? as tx:
             _ = tx.execute(t"select 1")?

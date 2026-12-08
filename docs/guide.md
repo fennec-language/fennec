@@ -616,12 +616,12 @@ def main(net: Net, env: Env, stdout: Stdout):
 `with launch(...)` runs a function beside the block until the block ends, so no task outlives the code that started it. A parameter typed `Inbox[T]` gives the task a channel, and the `as` name is its sending end. The `?` on the line covers the task's own failures and `Crashed`:
 
 ```fennec
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 def total(inbox: Inbox[int], stdout: Stdout):
     stdout.print(sum(number for number in inbox))
 
-def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+def main(stdout: Stdout) fails Crashed | Closed | TimedOut:
     with launch((inbox) => total(inbox, stdout), stop_after=1s)? as numbers:
         for number in range(5):
             numbers.send(number)?
@@ -659,7 +659,7 @@ def main(stdout: Stdout) fails Crashed | Closed:
 ```
 
 - A channel closes when its `with` block ends, or before, with `close()` on the channel or a `Sender`: a send after it fails with `Closed`, and receivers take what's left, then `None`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. It also closes when the task ends, so a send to a task that has returned fails with `Closed`. A task looping over a channel made outside its block waits until the channel closes, so give each task its own inbox, or `close()` the channel once the last message is sent: every worker reading it stops when it's drained.
-- `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `TimedOut`.
 - `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
 - A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
 - The tasks of one `with` end innermost first, and the block's `?` covers each.

@@ -1057,7 +1057,7 @@ fn a_lent_value_takes_ref_self_calls() {
 fn nothing_waits_inside_a_lock() {
     let found = |body: &str| -> Vec<String> {
         problems(&format!(
-            "from std.concurrent import Channel, Closed, Timeout\n\n\
+            "from std.concurrent import Channel, Closed, TimedOut\n\n\
              struct Scores:\n    total = 0\n\n\
              interface Napper:\n    def nap(self, clock: Clock)\n\n\
              struct Quick:\n    held = 0\n\n    def nap(self, clock: Clock):\n        pass\n\n\
@@ -1065,10 +1065,10 @@ fn nothing_waits_inside_a_lock() {
              def rest(clock: Clock):\n    clock.sleep(1s)\n\n\
              def deeper(clock: Clock):\n    rest(clock)\n\n\
              def bump(ref scores: Scores):\n    scores.total += 1\n\n\
-             def ask(jobs: Channel[int]) -> int fails Closed | Timeout:\n    jobs.receive() else fail Closed()\n\n\
+             def ask(jobs: Channel[int]) -> int fails Closed | TimedOut:\n    jobs.receive() else fail Closed()\n\n\
              def through[T: Napper](napper: T, clock: Clock, shared_scores: shared Scores):\n    \
              lock shared_scores as held:\n        napper.nap(clock)\n        _ = held\n\n\
-             def serve(stdout: Stdout, clock: Clock, jobs: Channel[int]) fails Closed | Timeout:\n    \
+             def serve(stdout: Stdout, clock: Clock, jobs: Channel[int]) fails Closed | TimedOut:\n    \
              shared scores = Scores()\n    lock scores as ref held:\n{body}"
         ))
         .into_iter()
@@ -1185,19 +1185,19 @@ fn a_type_parameter_s_function_inside_a_lock_counts_if_any_type_s_waits() {
 /// is refused where it's called.
 #[test]
 fn a_function_value_called_inside_a_lock_is_followed_to_what_it_holds() {
-    let declared = "from std.concurrent import Closed, Sender, Timeout\n\n\
+    let declared = "from std.concurrent import Closed, Sender, TimedOut\n\n\
         struct Scores:\n    total = 0\n\n\
-        def locked(scores: shared Scores, work: () -> nothing fails Closed | Timeout) fails Closed | Timeout:\n    \
+        def locked(scores: shared Scores, work: () -> nothing fails Closed | TimedOut) fails Closed | TimedOut:\n    \
         lock scores as held:\n        work()?\n        _ = held\n\n\
         def calls(work: () -> nothing):\n    work()\n\n\
         def handed(scores: shared Scores, work: () -> nothing):\n    lock scores as held:\n        calls(work)\n        _ = held\n\n\
         def quiet():\n    pass\n\n\
         def twice(run: (() -> nothing) -> nothing):\n    run(quiet)\n\n\
-        def kept() fails Closed | Timeout:\n    pass\n\n\
+        def kept() fails Closed | TimedOut:\n    pass\n\n\
         def nap(clock: Clock):\n    clock.sleep(1s)\n\n";
     let found = |body: &str| -> Vec<String> {
         problems(&format!(
-            "{declared}def serve(stdout: Stdout, clock: Clock, sender: Sender[int]) fails Closed | Timeout:\n    shared scores = Scores()\n{body}"
+            "{declared}def serve(stdout: Stdout, clock: Clock, sender: Sender[int]) fails Closed | TimedOut:\n    shared scores = Scores()\n{body}"
         ))
     };
     let empty: [&str; 0] = [];

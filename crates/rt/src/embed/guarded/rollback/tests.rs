@@ -25,6 +25,7 @@ fn tables() -> Tables {
             (Rc::from("lines"), Element::List(Rc::clone(&strings))),
             (Rc::from("count"), Element::Int),
         ],
+        tuple: false,
     };
     Tables {
         shapes: vec![Rc::new(log), Rc::new(Element::Str)],
@@ -765,6 +766,7 @@ fn shelf_tables() -> Tables {
     let bag = Element::Struct {
         name: Rc::from("Bag"),
         fields: vec![(Rc::from("items"), Element::List(Rc::clone(&strings)))],
+        tuple: false,
     };
     let shelf = Element::Struct {
         name: Rc::from("Shelf"),
@@ -772,6 +774,7 @@ fn shelf_tables() -> Tables {
             (Rc::from("rows"), Element::List(Rc::clone(&row))),
             (Rc::from("bags"), Element::List(Rc::new(bag.clone()))),
         ],
+        tuple: false,
     };
     Tables {
         shapes: vec![Rc::new(shelf), Rc::new(Element::Str)],
@@ -1086,10 +1089,12 @@ fn boxed_tables() -> Tables {
     let bag = Element::Struct {
         name: Rc::from("Bag"),
         fields: vec![(Rc::from("items"), Element::List(Rc::clone(&strings)))],
+        tuple: false,
     };
     let holder = Element::Struct {
         name: Rc::from("Holder"),
         fields: vec![(Rc::from("bags"), Element::List(Rc::new(Element::Boxed(1))))],
+        tuple: false,
     };
     Tables {
         shapes: vec![Rc::new(holder), Rc::new(bag), Rc::new(Element::Str)],

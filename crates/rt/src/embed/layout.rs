@@ -216,6 +216,7 @@ mod tests {
         let point = Element::Struct {
             name: "Point".into(),
             fields: vec![("x".into(), Element::Int), ("name".into(), Element::Str)],
+            tuple: false,
         };
         let tables =
             Tables { shapes: vec![Rc::new(point), Rc::new(Element::Str)], str_shape: 1, ..Tables::default() };
@@ -280,7 +281,11 @@ mod tests {
 
     fn generator_shape() -> Element {
         let int = || (Rc::from("word"), Element::Int);
-        Element::Struct { name: Rc::from("gen"), fields: vec![int(), int(), int(), int(), int()] }
+        Element::Struct {
+            name: Rc::from("gen"),
+            fields: vec![int(), int(), int(), int(), int()],
+            tuple: false,
+        }
     }
 
     #[test]
@@ -307,6 +312,7 @@ mod tests {
         let holder = Element::Struct {
             name: Rc::from("holder"),
             fields: vec![(Rc::from("items"), Element::List(Rc::clone(&items)))],
+            tuple: false,
         };
         let shapes = vec![Rc::new(generator_shape()), Rc::new(holder), Rc::new(Element::Str)];
         let tables = Tables { shapes, str_shape: 2, elements: vec![items], ..Tables::default() };
@@ -426,7 +432,11 @@ mod tests {
     #[test]
     fn an_optional_block_reads_and_writes_as_one_word() {
         let maybe = Element::Maybe(Rc::new(Element::Str));
-        let holder = Element::Struct { name: Rc::from("h"), fields: vec![(Rc::from("name"), maybe.clone())] };
+        let holder = Element::Struct {
+            name: Rc::from("h"),
+            fields: vec![(Rc::from("name"), maybe.clone())],
+            tuple: false,
+        };
         let tables = Tables {
             shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
             str_shape: 1,
@@ -613,6 +623,7 @@ mod tests {
         let pair = Element::Struct {
             name: Rc::from("(int, str)"),
             fields: vec![(Rc::from("_0"), Element::Int), (Rc::from("_1"), Element::Str)],
+            tuple: true,
         };
         let tables = Tables {
             shapes: vec![Rc::new(pair.clone()), Rc::new(Element::Str)],

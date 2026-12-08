@@ -2,7 +2,7 @@ from std.math import Vec3
 
 struct Enemy:
     name: str
-    position = Vec3.zero
+    position = Vec3.zero()
     health = 100
 
     def at(name: str, position: Vec3) -> Enemy:

@@ -1842,6 +1842,37 @@ fn a_bench_is_checked_like_a_test() {
     assert!(text(&tested.stderr).starts_with("error: "), "{}", text(&tested.stderr));
 }
 
+/// `fennec bench` refuses what `fennec check` refuses, anywhere in the program, before it builds
+/// a bench: a bare `True` in `main` or in a test, and a copy in a `@hot` `main`. Each bench's own
+/// build leaves out `main` and the tests, so it never saw them.
+#[test]
+fn bench_refuses_what_check_refuses() {
+    let shown = "def shown(n: int, loud: bool) -> str:\n    return f\"{n}{loud}\"\n\n";
+    let positional_in_main = format!("{BENCHED}\n{shown}")
+        .replace("stdout.print(double(2))", "stdout.print(double(2))\n    stdout.print(shown(2, True))");
+    let positional_in_test =
+        format!("{BENCHED}\n{shown}").replace("assert double(1) == 2", "assert shown(1, True) == \"1True\"");
+    let hot_main = BENCHED.replace(
+        "def main(stdout: Stdout):\n    stdout.print(double(2))\n",
+        "@hot\ndef main(stdout: Stdout):\n    xs = [1]\n    mut more = xs\n    more.append(2)\n    \
+         stdout.print(len(more), len(xs))\n",
+    );
+    let positional = "a bare `True` doesn't say what it's for";
+    for (name, source, said) in [
+        ("bench_positional_in_main", positional_in_main, positional),
+        ("bench_positional_in_test", positional_in_test, positional),
+        ("bench_hot_main", hot_main, "in `@hot` `main`"),
+    ] {
+        let checked = fennec_on("check", name, &source).unwrap();
+        assert_eq!(checked.status.code(), Some(1), "{name}: check passed it");
+        assert!(text(&checked.stderr).contains(said), "{name}: {}", text(&checked.stderr));
+        let benched = fennec_on("bench", name, &source).unwrap();
+        assert_eq!(benched.status.code(), Some(1), "{name}: bench ran it: {}", text(&benched.stdout));
+        assert!(text(&benched.stderr).contains(said), "{name}: {}", text(&benched.stderr));
+        assert!(text(&benched.stdout).is_empty(), "{name}: {}", text(&benched.stdout));
+    }
+}
+
 #[test]
 fn a_bench_takes_no_inputs() {
     let source = "bench \"b\" for x: int:\n    assert x == x\n";
@@ -5043,6 +5074,56 @@ fn fix_renames_a_top_level_name_that_starts_with_an_underscore() {
         said.contains("`_helper` is a top-level name") && said.contains("`_shown` is a top-level name"),
         "{said}"
     );
+}
+
+/// `fennec check --json` offers every fix `fennec fix` makes for what the checker refuses: here a
+/// capability a function wasn't given and a local named after a builtin, which once only
+/// `fennec fix` made. Made, the offered fixes give what `fennec fix` writes.
+#[test]
+fn check_offers_the_fixes_fix_makes() {
+    let dir = scratch("offered").unwrap();
+    let program = dir.join("game.fen");
+    let path = program.to_string_lossy().into_owned();
+    let programs = [
+        "def shout(text: str):\n    stdout.print(text)\n\ndef main(out: Stdout):\n    shout(\"hi\")\n",
+        "def main(stdout: Stdout):\n    len = 2\n    stdout.print(len)\n",
+    ];
+    // A line and column, counted from 1, as a byte offset in `text`.
+    let offset = |text: &str, (line, column): (usize, usize)| {
+        text.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>() + column - 1
+    };
+    for source in programs {
+        std::fs::write(&program, source).unwrap();
+        let checked = fennec(&["check", "--json", &path], "").unwrap();
+        let report = fennec_lsp::Json::parse(text(&checked.stdout).trim()).unwrap_or(fennec_lsp::Json::Null);
+        assert_eq!(
+            report.get("fixable").and_then(fennec_lsp::Json::as_usize),
+            Some(1),
+            "{source}: {report:?}"
+        );
+        let found = report.get("diagnostics").and_then(fennec_lsp::Json::as_array).unwrap_or_default();
+        let fixes = found.first().and_then(|item| item.get("fixes")).and_then(fennec_lsp::Json::as_array);
+        let mut edits: Vec<_> = fixes
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|edit| {
+                let at = |key: &str| edit.get(key).and_then(fennec_lsp::Json::as_usize);
+                let text = edit.get("text")?.as_str()?;
+                Some(((at("line")?, at("column")?), (at("end_line")?, at("end_column")?), text))
+            })
+            .collect();
+        // From the end, so each edit's place is still where it was.
+        edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+        let mut offered = source.to_owned();
+        for (start, end, written) in edits {
+            let (start, end) = (offset(&offered, start), offset(&offered, end));
+            offered.replace_range(start..end, written);
+        }
+        let made = fennec(&["fix", &path], "").unwrap();
+        assert!(made.status.success(), "{source}: {}", text(&made.stderr));
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), offered, "{source}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `fennec fix` gives a function that uses a capability it wasn't given the parameter, passes it

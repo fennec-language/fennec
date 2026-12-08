@@ -278,6 +278,26 @@ fn a_diagnostics_fix_is_a_code_action() {
     assert_eq!(edit.at(&["range", "start"]), Some(&position(text, ":\n", 0)));
 }
 
+/// The editor offers the fixes `fennec fix` makes for what the checker refuses: a local named
+/// after a builtin is renamed, where it's declared and where it's read.
+#[test]
+fn a_local_named_after_a_builtin_has_its_rename_as_a_code_action() {
+    let mut editor = Editor::new("reserved").unwrap();
+    let text = "def main(stdout: Stdout):\n    len = 2\n    stdout.print(len)\n";
+    editor.open("src/main.fen", text);
+    let params = Json::object([
+        ("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))])),
+        ("range", Json::object([("start", position(text, "len =", 0)), ("end", position(text, "len =", 3))])),
+        ("context", Json::object([("diagnostics", Json::Array(Vec::new()))])),
+    ]);
+    let actions = editor.request("textDocument/codeAction", params);
+    let [action] = actions.as_array().unwrap() else { panic!("{actions:?}") };
+    let edits =
+        action.at(&["edit", "changes"]).and_then(|changes| changes.get(&editor.uri("src/main.fen"))).unwrap();
+    let written: Vec<_> = edits.as_array().unwrap().iter().map(|edit| edit.get("newText")).collect();
+    assert_eq!(written, [Some(&Json::string("count")), Some(&Json::string("count"))], "{actions:?}");
+}
+
 #[test]
 fn a_fix_to_make_by_hand_is_offered_but_not_preferred() {
     let mut editor = Editor::new("by-hand").unwrap();
@@ -854,16 +874,13 @@ fn an_engine_methods_declaration_is_shown_and_found() {
     let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
     let line = copy.lines().nth(line_of(found)).unwrap();
     assert!(line.starts_with("    def split(self, separator: str)"), "{line}");
-    // A built-in type's method is its own, not one of the same name on another type: a `Buffer`'s
-    // `pop`, which a list and a dict have too.
-    let buffer = "def main(stdout: Stdout):\n    mut squares = Buffer[int]()\n    squares.push(4)\n    stdout.print(squares.pop())\n";
-    editor.change("src/main.fen", buffer);
-    let hover = editor.at("textDocument/hover", "src/main.fen", buffer, "pop()", 0);
+    // A built-in type's method is its own, not one of the same name on another type: a list's
+    // `clear`, which a dict has too, saying keys.
+    let cleared = "def main(stdout: Stdout):\n    mut squares = [4]\n    squares.clear()\n    stdout.print(len(squares))\n";
+    editor.change("src/main.fen", cleared);
+    let hover = editor.at("textDocument/hover", "src/main.fen", cleared, "clear()", 0);
     let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("");
-    assert_eq!(
-        shown,
-        "```fennec\ndef pop(ref self) -> T\n```\n\nTakes out the last item and gives it back. An empty buffer stops the program."
-    );
+    assert_eq!(shown, "```fennec\ndef clear(ref self)\n```\n\nTakes out every item.");
     // An annotation between a declaration and its doc, as a program's `@hot` is, is passed over.
     let hot = "## Twice `n`.\n@hot\ndef twice(n: int) -> int:\n    return n * 2\n\ndef main(stdout: Stdout):\n    stdout.print(twice(2))\n";
     editor.change("src/main.fen", hot);

@@ -1,0 +1,7 @@
+error: a BLAKE3 key is 64 hex digits
+ --> <dir>/crypto_bad_key.fen:5:18
+  |
+5 |     stdout.print(crypto.keyed_blake3("not hex", "message"))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: make one with `derive_key(context, secret)`

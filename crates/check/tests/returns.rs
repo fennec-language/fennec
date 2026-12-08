@@ -304,8 +304,8 @@ fn reserved_renamed(text: &str) -> String {
         let Ok(parsed) = fennec_syntax::parse_at(&source, base) else { return source };
         let mut module = parsed;
         module.files = sources.spans();
-        let mut diagnostics = fennec_check::check(&module).err().unwrap_or_default();
-        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &module, &sources);
+        let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+        let diagnostics = fennec_check::with_fixes(diagnostics, &module, &sources);
         match fennec_syntax::apply_fixes(&source, base, &diagnostics) {
             Some(changed) if changed != source => source = changed,
             _ => return source,

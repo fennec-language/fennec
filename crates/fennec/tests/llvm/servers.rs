@@ -3782,6 +3782,45 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// An answer with no length is read to its end, whatever its status line's reason says: a reason
+/// that reads like a header, as `O-Length: 5`, is still a reason, and the body is what follows the
+/// blank line until the server closes. The fuzzer found it read on the Mac and refused on Linux
+/// (#3258), where the client said only that it failed: here it says why.
+#[test]
+fn an_answer_with_no_length_is_read_to_its_end_whatever_its_reason_says() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let source = format!(
+        r#"def main(net: Net, stdout: Stdout):
+    answer = net.get("http://127.0.0.1:{port}/", timeout=5s) except why:
+        stdout.print("err", why)
+        return
+    stdout.print(answer.status, answer.text(), len(answer.body))
+"#
+    );
+    let dir = folder("http_no_length")?;
+    let program = dir.join("read.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("read"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let mut conn =
+            next_connection(&listener, std::time::Instant::now() + crate::executables::WALL_DEADLINE)?;
+        whole_request(&mut conn)?;
+        std::io::Write::write_all(&mut conn, b"HTTP/1.1 200 O-Length: 5\r\n\r\nh\xc3\xa9\xf0\x9f\xa6\x8aello")
+    });
+    let ours = outcome(&Command::new(&executable).output_within()?);
+    std::fs::remove_dir_all(&dir)?;
+    server.join().map_err(|_| std::io::Error::other("the test's server panicked"))??;
+    assert_eq!(ours.0, "200 h\u{e9}\u{1f98a}ello 11\n", "{}", ours.1);
+    Ok(())
+}
+
 /// TLS costs a program that uses it: its size, and loading what checks certificates on every
 /// run. One that makes no requests has none of it.
 #[test]

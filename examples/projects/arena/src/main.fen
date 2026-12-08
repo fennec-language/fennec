@@ -13,7 +13,7 @@ def main(stdout: Stdout):
     for enemy in enemies:
         stdout.print(enemy.describe())
 
-    mut body = physics.Body(position=Vec3.zero, velocity=Vec3(x=2.0, y=1.0))
+    mut body = physics.Body(position=Vec3.zero(), velocity=Vec3(x=2.0, y=1.0))
     for _ in range(3):
         physics.step(ref body, 0.5)
     stdout.print(body.position)

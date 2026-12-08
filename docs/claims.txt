@@ -525,6 +525,7 @@ fennec-fix-never-adds-return | none yet
 len-builtin-like-sum-sorted | none yet
 len-x-calls-type-def | none yet
 x-len-x-abs-value | none yet
+function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
 value-shown-name-type-written | none yet
 abs-builtin-same-way-abs | none yet
 not-built-yet-abs-x | not built

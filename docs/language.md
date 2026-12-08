@@ -1496,6 +1496,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. <!-- claim: len-builtin-like-sum-sorted -->
   `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. <!-- claim: len-x-calls-type-def -->
   `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`. <!-- claim: x-len-x-abs-value -->
+- A function on a type is called with its brackets, even one that takes nothing: `Vec3.zero` is a compile error whose fix writes `Vec3.zero()`, and a name after a type without them is one of its cases, as `Light.Green`. <!-- claim: function-on-type-called-its-brackets -->
 - A value is shown by the name its type is written with, never with type arguments: a generic struct prints as `Holder(item=3)`, not `Holder[int](item=3)`, and a generic enum's case as `Choice.Picked(value=7)`, in `print`, an f-string, `str()` and a failed `assert`. <!-- claim: value-shown-name-type-written -->
 - `abs` is a builtin the same way: `abs(x)` for the numeric types, and for any type with `def abs(self) -> Self`, which `abs(x)` calls. <!-- claim: abs-builtin-same-way-abs -->
   Not built yet: `abs(x)` on the sized numbers. <!-- claim: not-built-yet-abs-x -->

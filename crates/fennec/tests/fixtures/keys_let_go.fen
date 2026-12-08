@@ -121,8 +121,9 @@ def sets(count: int) -> int:
 def all_of(count: int) -> int:
     return pairs(count) + cells(count) + sets(count)
 
-# Each of these asks for a key that isn't there. A dict's stops the task it's in, and a set's
-# `discard` finds nothing and goes on: either way the key it was handed is let go of.
+# Each of these asks for a key that isn't there. A dict's `[]` stops the task it's in, and a
+# dict's `pop` and a set's `discard` find nothing and go on: either way the key it was handed is
+# let go of.
 def fails(which: int) -> int:
     mut by_pair: dict[(int, str), int] = {}
     by_pair[pair(1)] = 1

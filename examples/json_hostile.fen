@@ -30,7 +30,7 @@ def failure[T](run: () -> T fails ParseError) -> str:
 def box() -> Box:
     return Box(name="crate", corner=Point(x=3, y=-4), pair=(7, "seven"), tags=["a", "b"])
 
-test "nesting past the limit fails, in objects, arrays and both"():
+test "nesting past the limit fails, in objects, arrays and both":
     deep = 501
     assert failure(() => json.loads[list[int]]("[" * deep + "]" * deep)?).startswith(
         "arrays and objects nest more than 500 deep here",
@@ -45,7 +45,7 @@ test "nesting past the limit fails, in objects, arrays and both"():
     )
     assert json.loads[Box](json.dumps(box()))? == box()
 
-test "escapes and surrogate pairs read as the characters they write"():
+test "escapes and surrogate pairs read as the characters they write":
     assert json.loads[str]("\"\\ud83e\\udd8a\"")? == "🦊"
     assert json.loads[str]("\"a\\u00e9\\n\\t\\\"\\\\\\/\"")? == "aé\n\t\"\\/"
     # A surrogate alone, or two of the same half, writes no character.
@@ -56,7 +56,7 @@ test "escapes and surrogate pairs read as the characters they write"():
         assert failure(() => json.loads[str](text)?) != "loaded"
     assert json.loads[Box](json.dumps(box()))? == box()
 
-test "a number too big for what it's read as fails"():
+test "a number too big for what it's read as fails":
     assert json.loads[int]("9223372036854775807")? == 9223372036854775807
     assert json.loads[int]("-9223372036854775808")? == -9223372036854775807 - 1
     for text in ["9223372036854775808", "-9223372036854775809", "1" * 400]:
@@ -66,7 +66,7 @@ test "a number too big for what it's read as fails"():
     assert failure(() => json.loads[Point]("{\"x\": 99999999999999999999, \"y\": 1}")?) != "loaded"
     assert json.loads[Box](json.dumps(box()))? == box()
 
-test "a key given twice fails, at the top and inside"():
+test "a key given twice fails, at the top and inside":
     assert (
         failure(() => json.loads[Point]("{\"x\": 1, \"x\": 2, \"y\": 3}")?)
         == "the text has `x` twice"
@@ -76,7 +76,7 @@ test "a key given twice fails, at the top and inside"():
     assert failure(() => json.loads[dict[str, int]]("{\"a\": 1, \"a\": 2}")?) != "loaded"
     assert json.loads[Box](json.dumps(box()))? == box()
 
-test "a dict with text or int keys reads from an object, never from [key, value] pairs"():
+test "a dict with text or int keys reads from an object, never from [key, value] pairs":
     for text in ["[]", "[[\"a\", \"b\"]]"]:
         assert failure(() => json.loads[dict[str, str]](text)?) != "loaded"
     assert failure(() => json.loads[dict[int, str]]("[[1, \"b\"]]")?) != "loaded"
@@ -86,13 +86,13 @@ test "a dict with text or int keys reads from an object, never from [key, value]
     assert json.dumps(pairs) == "[[[1, 2], \"x\"]]"
     assert json.loads[dict[(int, int), str]](json.dumps(pairs))? == pairs
 
-test "text cut short anywhere fails, and the next read starts fresh"():
+test "text cut short anywhere fails, and the next read starts fresh":
     whole = json.dumps(box())
     for end in range(len(whole)):
         assert failure(() => json.loads[Box](whole[0:end])?) != "loaded"
         assert json.loads[Box](whole)? == box()
 
-test "an enum's object holds its case and nothing after, saying what follows"():
+test "an enum's object holds its case and nothing after, saying what follows":
     said = "after its case, but an enum is written as an object with its case as the only key"
     assert (
         failure(() => json.loads[Shape]("{\"Box\": {\"width\": 1, \"height\": 2}, \"extra\": 1}")?)

@@ -104,15 +104,15 @@ def borrowed_number(links: Pool[Link], wait: Duration) -> int fails PoolError:
     lent.give_back(True)
     return lent.value.number
 
-test "a pool needs at least one value"():
+test "a pool needs at least one value":
     assert sized(0) fails PoolError.Open(reason="a pool needs at least one value, not 0")
     assert sized(-3) fails PoolError.Open(reason="a pool needs at least one value, not -3")
     sized(1)?
 
-test "opening can fail with an error that has no words of its own"():
+test "opening can fail with an error that has no words of its own":
     assert pool_of_down() fails PoolError.Open(reason="Down(host=\"db\")")
 
-test "a pool given its first value opens none up front"():
+test "a pool given its first value opens none up front":
     shared count = Tally()
     given = Link(number=99)
     with pool[Link, Refused](
@@ -127,7 +127,7 @@ test "a pool given its first value opens none up front"():
                 assert second.number == 1
     assert opens(count) == 1
 
-test "a value borrowed by hand is held until it's given back"():
+test "a value borrowed by hand is held until it's given back":
     shared count = Tally()
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
         lent = links.borrowed()?
@@ -137,7 +137,7 @@ test "a value borrowed by hand is held until it's given back"():
         assert borrowed_number(links, wait=5s)? == 1
     assert opens(count) == 1
 
-test "a value given back as failed is reset, or replaced when it can't be"():
+test "a value given back as failed is reset, or replaced when it can't be":
     shared count = Tally()
     with pool[Link, Refused](open=() => opened(count, fragile=True)?, size=1)? as links:
         lent = links.borrowed()?
@@ -145,7 +145,7 @@ test "a value given back as failed is reset, or replaced when it can't be"():
         assert borrowed_number(links, wait=5s)? == 2
     assert opens(count) == 2
 
-test "a value that fails to open later fails its borrower, and opens for the next"():
+test "a value that fails to open later fails its borrower, and opens for the next":
     shared count = Tally(most=1)
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=2)? as links:
         with links.take()? as first:
@@ -154,7 +154,7 @@ test "a value that fails to open later fails its borrower, and opens for the nex
             allow(count, most=2)
             assert borrowed_number(links, wait=5s)? == 2
 
-test "a value whose opening crashes fails its borrower, and opens for the next"():
+test "a value whose opening crashes fails its borrower, and opens for the next":
     shared count = Tally()
     with pool[Link, Refused](open=() => opened_or_crashing(count)?, size=2)? as links:
         with links.take()? as first:
@@ -164,7 +164,7 @@ test "a value whose opening crashes fails its borrower, and opens for the next"(
             )
             assert borrowed_number(links, wait=5s)? == 3
 
-test "a value whose reset crashes is replaced"():
+test "a value whose reset crashes is replaced":
     shared count = Tally()
     with pool[Brittle, Refused](open=() => opened_brittle(count)?, size=1)? as links:
         assert failed_with(links)? == 1

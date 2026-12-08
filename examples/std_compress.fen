@@ -10,26 +10,26 @@ from std import compress
 def packed_save(text: str) -> bytes:
     return compress.gzip(text, level=9)
 
-test "what goes in comes back, at every level"():
+test "what goes in comes back, at every level":
     text = "the quick brown fox jumps over the lazy dog. " * 200
     for level in range(10):
         assert compress.gunzip(compress.gzip(text, level=level))? == text.encode()
         assert compress.unzlib(compress.zlib(text, level=level))? == text.encode()
         assert compress.inflate(compress.deflate(text, level=level))? == text.encode()
 
-test "repeats get small"():
+test "repeats get small":
     text = "fennec " * 1000
     assert len(compress.gzip(text)) < 60
     assert len(compress.deflate(text, level=0)) > len(text)
 
-test "it reads what Python's zlib writes"():
+test "it reads what Python's zlib writes":
     # `zlib.compress(b"hello")`.
     assert (
         compress.unzlib(bytes([120, 156, 203, 72, 205, 201, 201, 7, 0, 6, 44, 2, 21]))?
         == "hello".encode()
     )
 
-test "data that isn't what it says fails"():
+test "data that isn't what it says fails":
     mut problem = failure_of(() => compress.gunzip("not gzip at all".encode())?)
     assert problem is not None
     assert problem.message == "this isn't gzip data: it doesn't start as gzip data does"
@@ -39,7 +39,7 @@ test "data that isn't what it says fails"():
     assert problem is not None
     assert problem.message == "this isn't gzip data: its check doesn't match what it holds"
 
-test "a small file that would give back too much stops at most="():
+test "a small file that would give back too much stops at most=":
     # A megabyte of zeros is about a kilobyte as gzip, and `gunzip` reads members one after
     # another: 12 of them are 12 MB from about 12 KB, past the 10 MB given.
     member = compress.gzip("\x00" * 1_000_000, level=9)

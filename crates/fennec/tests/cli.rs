@@ -1088,17 +1088,8 @@ fn the_whole_usage_starts_with_the_first_hours_commands_one_line_each() {
     for line in start.lines().chain(more.lines()) {
         assert!(line.starts_with("  fennec ") && line.len() <= 100, "not one plain line: {line}");
     }
-    for option in [
-        "--no-test",
-        "--release",
-        "--all",
-        "--real",
-        "--verbose",
-        "--accept",
-        "--migrate",
-        "--hints",
-        "--json",
-    ] {
+    for option in ["--no-test", "--release", "--all", "--real", "--verbose", "--accept", "--hints", "--json"]
+    {
         assert!(!commands.contains(option), "{option} is in the whole usage:\n{commands}");
     }
     assert!(commands.contains("`fennec <command> --help` says more of one command"), "{commands}");
@@ -1471,44 +1462,6 @@ fn a_double_lookup_fixed_prints_the_same() {
     let now = std::fs::read_to_string(&program).unwrap();
     assert_eq!(now.matches(".get(").count(), 3, "{now}");
     assert!(!now.contains("in counts") && !now.contains("in names"), "{now}");
-    let output = fennec(&["run", path], "").unwrap();
-    assert_eq!(text(&output.stdout), expected, "{}", text(&output.stderr));
-    assert_eq!(text(&output.stderr), "", "it ran as asked");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// `fennec fix` writes what used `Ok`, `Err` and `Result`, which are refused now: a `match` on
-/// `Ok` and `Err` with `except`, where a function's last line returns from its failure case, a named
-/// value keeps its name, and a loop's last statement continues; `-> Result[T, E]` as
-/// `-> T fails E`; and `return Err(e)` as `fail e`. The program runs once fixed.
-#[test]
-fn what_used_ok_err_and_result_is_fixed_and_runs() {
-    let dir = scratch("results-fix").unwrap();
-    let program = dir.join("results_fix.fen");
-    let source = "error Bad:\n    why: str\n\ndef lower(n: int) -> Result[int, Bad]:\n    if n < 1:\n        \
-                  return Err(Bad(\"small\"))\n    return n - 1\n\ndef first(n: int) -> int:\n    match lower(n):\n        case Ok(lowered): return lowered\n        case Err(_): return 0\n\ndef main(stdout: Stdout):\n    \
-                  for n in [0, 3]:\n        given = match lower(n):\n            case Ok(lowered): lowered\n            \
-                  case Err(_): 9\n        stdout.print(given, first(n))\n        match lower(n):\n            \
-                  case Ok(lowered):\n                stdout.print(lowered)\n            case Err(problem):\n                \
-                  stdout.print(problem.why)\n";
-    std::fs::write(&program, source).unwrap();
-    let path = program.to_str().unwrap();
-    let expected = "9 0\nsmall\n2 2\n2\n";
-    let refused = fennec(&["run", path], "").unwrap();
-    assert!(text(&refused.stderr).contains("`Ok` and `Err` are gone"), "{}", text(&refused.stderr));
-    let fixed = fennec(&["fix", path], "").unwrap();
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    let now = std::fs::read_to_string(&program).unwrap();
-    assert!(!now.contains("Ok(") && !now.contains("Err(") && !now.contains("Result["), "{now}");
-    for written in [
-        "def lower(n: int) -> int fails Bad:\n",
-        "        fail Bad(\"small\")\n",
-        "lowered = lower(n) except Bad():\n        return 0\n    return lowered\n",
-        "given = lower(n) except Bad():\n            9\n",
-        "lowered = lower(n) except problem:\n            stdout.print(problem.why)\n            continue\n",
-    ] {
-        assert!(now.contains(written), "{now}");
-    }
     let output = fennec(&["run", path], "").unwrap();
     assert_eq!(text(&output.stdout), expected, "{}", text(&output.stderr));
     assert_eq!(text(&output.stderr), "", "it ran as asked");
@@ -5536,164 +5489,6 @@ fn fix_moves_idmap_to_table() {
     );
     assert_eq!(text(&ran.stdout), "1 Id(0)\n", "{}", text(&ran.stderr));
 }
-
-// The migration's own tests, whose programs are in the old forms on purpose.
-// fennec-migrate: off
-/// Every failure form written before 2026-11-11 (`else` on a failure, `else as`, `lend x else:`
-/// and a def's last value as what it returns) is refused, the two that no longer parse where
-/// they're read, and its rewrite is the fix: plain
-/// `fennec fix` and `fennec fix --migrate` both write `except` and `return` for them, a second run
-/// finds nothing more, and the program prints what it did.
-#[test]
-fn fix_migrate_moves_a_program_to_the_failure_forms_and_it_runs_the_same() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let old = std::fs::read_to_string(fixtures.join("old_failure_forms.fen")).unwrap();
-    let migrated = std::fs::read_to_string(fixtures.join("migrated_failure_forms.fen")).unwrap();
-    let dir = scratch("failure-forms").unwrap();
-    let program = dir.join("forms.fen");
-    let path = program.to_string_lossy().into_owned();
-    std::fs::write(&program, &old).unwrap();
-    let refused = fennec(&["run", &path], "").unwrap();
-    let plain = fennec(&["fix", &path], "").unwrap();
-    let plainly = std::fs::read_to_string(&program).unwrap();
-    std::fs::write(&program, &old).unwrap();
-    let fixed = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let written = std::fs::read_to_string(&program).unwrap();
-    let again = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let rewritten = std::fs::read_to_string(&program).unwrap();
-    let after = fennec(&["run", &path], "").unwrap();
-    assert!(!refused.status.success());
-    assert!(text(&refused.stderr).contains("is written `lend x except:`"), "{}", text(&refused.stderr));
-    assert!(plain.status.success(), "{}", text(&plain.stderr));
-    assert_eq!(plainly, migrated);
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert_eq!(written, migrated);
-    assert!(again.status.success(), "{}", text(&again.stderr));
-    assert_eq!(rewritten, migrated);
-    assert!(after.status.success(), "{}", text(&after.stderr));
-    assert_eq!(text(&after.stdout), "0 9 7 -1\nno load\nBad.Empty\nopen t\nclose t\n0 3 t\n");
-}
-
-/// An `else` on a failing call inside a statement gets a line of its own before it only when
-/// nothing before it in the statement can print, fail or crash, so what runs runs in the same
-/// order: each function here prints as it runs, and the migrated program prints what the old one
-/// did. A call or a `?` before it keeps it where it is, for a person to write.
-#[test]
-fn fix_migrate_moves_no_call_past_another() {
-    let dir = scratch("migrate-order").unwrap();
-    let program = dir.join("order.fen");
-    let path = program.to_string_lossy().into_owned();
-    let common = "error Bad:\n    Gone\n\n\
-        def noisy(n: int, stdout: Stdout) -> int:\n    stdout.print(\"noisy\", n)\n    return n\n\n\
-        def risky(n: int, stdout: Stdout) -> int fails Bad:\n    stdout.print(\"risky\", n)\n    if n == 0: fail .Gone\n    return n\n\n";
-    let moved = format!(
-        "{common}def main(stdout: Stdout):\n    \
-         stdout.print(\"first\", risky(1, stdout) else -1, risky(0, stdout) else -2, noisy(3, stdout))\n"
-    );
-    std::fs::write(&program, &moved).unwrap();
-    let fixed = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let written = std::fs::read_to_string(&program).unwrap();
-    let ran = fennec(&["run", &path], "").unwrap();
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert_eq!(
-        written,
-        moved.replace(
-            "    stdout.print(\"first\", risky(1, stdout) else -1, risky(0, stdout) else -2, noisy(3, stdout))\n",
-            "    risky_value = risky(1, stdout) except .Gone: -1\n    risky_value2 = risky(0, stdout) except .Gone: -2\n    \
-             stdout.print(\"first\", risky_value, risky_value2, noisy(3, stdout))\n"
-        )
-    );
-    // The order the old program ran in: each argument left to right, then the print.
-    assert_eq!(text(&ran.stdout), "risky 1\nrisky 0\nnoisy 3\nfirst 1 -2 3\n", "{}", text(&ran.stderr));
-    let kept = format!(
-        "{common}def both(stdout: Stdout) -> int fails Bad:\n    \
-         return risky(6, stdout)? + (risky(7, stdout) else -7)\n\n\
-         def main(stdout: Stdout) fails Bad:\n    stdout.print(noisy(4, stdout), risky(5, stdout) else -5)\n    \
-         stdout.print(both(stdout))\n"
-    );
-    std::fs::write(&program, &kept).unwrap();
-    let _ = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let written = std::fs::read_to_string(&program).unwrap();
-    assert!(written.contains("    stdout.print(noisy(4, stdout), risky(5, stdout) else -5)\n"), "{written}");
-    assert!(written.contains("    return risky(6, stdout)? + (risky(7, stdout) else -7)\n"), "{written}");
-}
-
-/// `--migrate` makes only the migration's rewrites: a function nothing calls keeps its place,
-/// with only its `return` added, and a line the rewrite makes longer than `fennec fmt` keeps
-/// lines is left as it's written, in a file that was formatted before.
-#[test]
-fn fix_migrate_deletes_nothing_and_reflows_nothing() {
-    let dir = scratch("migrate-only").unwrap();
-    let program = dir.join("only.fen");
-    let path = program.to_string_lossy().into_owned();
-    // 96 columns, which `return ` takes past 100.
-    let long = format!(
-        "    {}",
-        ["first_value", "second_value", "third_value", "fourth_value"].join(" + ")
-            + " + 1000000000000000000 + 2000000000000000"
-    );
-    let old = format!(
-        "def unused(n: int) -> int:\n    return n + 1\n\n\
-         def sum(first_value: int, second_value: int, third_value: int, fourth_value: int) -> int:\n{long}\n\n\
-         def main(stdout: Stdout):\n    stdout.print(sum(1, 2, 3, 4))\n"
-    )
-    .replace("    return n + 1", "    n + 1");
-    assert!(long.len() <= 100 && long.len() + "return ".len() > 100, "{}", long.len());
-    std::fs::write(&program, &old).unwrap();
-    let formatted = fennec(&["fmt", "--check", &path], "").unwrap();
-    let fixed = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let written = std::fs::read_to_string(&program).unwrap();
-    assert!(formatted.status.success(), "{}", text(&formatted.stderr));
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert_eq!(
-        written,
-        old.replace("    n + 1", "    return n + 1")
-            .replace(&long, &format!("    return {}", long.trim_start()))
-    );
-}
-
-/// A program that doesn't check, like an example of a mistake, gets the rewrites that need no
-/// types: `return`, `except why:` for `else as why:`, and `len(x)`. The mistake stays.
-#[test]
-fn fix_migrate_rewrites_what_needs_no_types_in_a_program_that_doesnt_check() {
-    let dir = scratch("migrate-unchecked").unwrap();
-    let program = dir.join("mistake.fen");
-    let path = program.to_string_lossy().into_owned();
-    let old = "def size(items: list[int]) -> int:\n    items.len()\n\n\
-        def main(stdout: Stdout):\n    got = int.parse(\"1\") else as why:\n        stdout.print(why)\n        0\n    \
-        stdout.print(size([got]), nowhere)\n";
-    std::fs::write(&program, old).unwrap();
-    let fixed = fennec(&["fix", "--migrate", &path], "").unwrap();
-    let written = std::fs::read_to_string(&program).unwrap();
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert_eq!(
-        written,
-        old.replace("    items.len()", "    return len(items)").replace("else as why:", "except why:")
-    );
-}
-
-/// `--rust-strings` moves the programs in a Rust file's string literals, raw or plain, writing
-/// back only their changed lines in each literal's own quoting and indent.
-#[test]
-fn fix_migrate_rewrites_the_programs_in_rust_strings() {
-    let dir = scratch("migrate-rust-strings").unwrap();
-    let file = dir.join("tests.rs");
-    let path = file.to_string_lossy().into_owned();
-    let old = "fn raw() -> &'static str {\n    r#\"\n        def two() -> int:\n            1 + 1\n\n        \
-        def main(stdout: Stdout):\n            stdout.print(\"two\", two())\n    \"#\n}\n\n\
-        fn plain() -> &'static str {\n    \"def three() -> int:\\n    3\\n\\ndef main(stdout: Stdout):\\n    \
-        stdout.print(three())\\n\"\n}\n";
-    std::fs::write(&file, old).unwrap();
-    let fixed = fennec(&["fix", "--migrate", "--rust-strings", &path], "").unwrap();
-    let written = std::fs::read_to_string(&file).unwrap();
-    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert_eq!(
-        written,
-        old.replace("            1 + 1\n", "            return 1 + 1\n")
-            .replace("\\n    3\\n", "\\n    return 3\\n")
-    );
-}
-// fennec-migrate: on
 
 /// A `shared Name:` declaration and a `with` on its values, written before `shared T` and `lock`:
 /// `fennec fix` makes the type a `struct`, writes `shared` where a value is shared, and `lock`

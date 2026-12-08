@@ -29,10 +29,10 @@ mod effects;
 mod enumerate_lowering;
 mod every;
 mod except;
-mod except_fix;
 mod expect;
 mod expr;
 mod extend;
+mod old_forms;
 pub use extend::method_key;
 pub use shapes::SavedAs;
 mod fields;
@@ -69,7 +69,6 @@ mod program;
 mod protocols;
 mod reach;
 mod ref_lowering;
-mod results_fix;
 mod routes;
 mod rules;
 mod saving;
@@ -85,6 +84,7 @@ pub use threading::add_capability_fixes;
 mod tuple_lowering;
 mod types;
 mod union_sources;
+mod values;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -92,13 +92,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
 pub use builtins::{Builtin, builtin, builtins, engine_methods};
-pub use except_fix::{
-    add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
-};
 pub use messages::missing_method;
 pub use named::add_pattern_fixes;
+pub use old_forms::{add_reserved_rename_fixes, reserved_name};
 pub use privacy::add_rename_fixes;
-pub use results_fix::result_fixes;
 pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
@@ -181,13 +178,13 @@ pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>>
 /// A top-level definition named after a builtin, refused before anything's checked: one like
 /// `interface str` would turn every other message into one about it.
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
-    let mut refused = except_fix::reserved_definitions(module);
+    let mut refused = old_forms::reserved_definitions(module);
     refused.extend(nested_optional::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
 fn refuse_old_forms(module: &Module, checked: &Checked) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::old_forms(module, checked);
+    let refused = old_forms::old_forms(module, checked);
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
@@ -255,7 +252,7 @@ pub fn library_problems() -> Vec<Diagnostic> {
     }
     let mut found =
         checker::Checker::new(&Module::default()).run(checker::Scope::Library).err().unwrap_or_default();
-    found.extend(std_migration_fixes(&Module::default()));
+    found.extend(old_forms::in_library());
     found
 }
 
@@ -386,7 +383,7 @@ fn library_parses() -> Result<(), Vec<Diagnostic>> {
 /// An import can't take one of these names with `as`.
 pub fn provided_everywhere(name: &str) -> bool {
     (builtins::is_builtin(name) && !name.contains('.'))
-        || program::BUILT_IN_TYPES.contains(&name)
+        || program::is_built_in_type(name)
         || program::BUILT_IN_INTERFACES.contains(&name)
 }
 

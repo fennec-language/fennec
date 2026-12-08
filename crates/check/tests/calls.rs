@@ -298,7 +298,10 @@ fn builtin_values_have_their_methods() {
 fn a_dicts_remove_points_at_pop() {
     let program = "def main(stdout: Stdout):\n    mut ages = {\"ana\": 31}\n    _ = ages.remove(\"ana\")\n    mut names = [\"ana\"]\n    _ = names.remove(\"ana\")\n    stdout.print(ages, names)\n";
     assert_eq!(problems(program), ["a dict has no method `remove` @ ages.remove(\"ana\")"]);
-    assert_eq!(helps(program), ["a dict takes a key out with `pop(key)`, which gives `None` when it isn't there"]);
+    assert_eq!(
+        helps(program),
+        ["a dict takes a key out with `pop(key)`, which gives `None` when it isn't there"]
+    );
 }
 
 /// A call given too many or too few arguments says how many its function takes and how it's

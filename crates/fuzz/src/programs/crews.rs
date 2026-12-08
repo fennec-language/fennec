@@ -471,8 +471,8 @@ fn change_written(id: usize, change: &Change, indent: &str) -> String {
         Change::AddTwice(arg) => format!("held.add_twice({})", arg_written(*arg)),
         Change::Bump(at, arg) => format!("held.items[{at}] += {}", arg_written(*arg)),
         Change::SetCount(at, arg) => format!("held.counts[\"{}\"] = {}", key(*at), arg_written(*arg)),
-        Change::Remove(at) => format!("_ = held.counts.pop(\"{}\")", key(*at)),
-        Change::PopCount(at) => format!("_ = held.counts.pop(\"{}\")", key(*at)),
+        // A dict takes a key out with `pop` alone, whichever change asked.
+        Change::Remove(at) | Change::PopCount(at) => format!("_ = held.counts.pop(\"{}\")", key(*at)),
     };
     format!("{indent}{line}\n")
 }

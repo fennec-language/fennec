@@ -3313,7 +3313,8 @@ fn ops_written(ops: &[Op], indent: usize) -> String {
             Op::SetCount(key, value, add) => {
                 format!("held.counts[\"{key}\"] {} {}", if *add { "+=" } else { "=" }, amount(*value))
             }
-            Op::Remove(key) => format!("_ = held.counts.pop(\"{key}\")"),
+            // A dict takes a key out with `pop` alone, whichever op asked.
+            Op::Remove(key) | Op::PopCount(key) => format!("_ = held.counts.pop(\"{key}\")"),
             Op::AddTwice(value) => format!("held.add_twice({})", amount(*value)),
             Op::GrowItems(value) => format!("grow_all(ref held.items, {})", amount(*value)),
             Op::RefItem(at, value) => {
@@ -3327,7 +3328,6 @@ fn ops_written(ops: &[Op], indent: usize) -> String {
                 amount(*value)
             ),
             Op::SelfAssigned => format!("held.items = held.items\n{pad}held.counts = held.counts"),
-            Op::PopCount(key) => format!("_ = held.counts.pop(\"{key}\")"),
         };
         let _ = writeln!(out, "{pad}{line}");
     }

@@ -117,7 +117,7 @@ def main(stdout: Stdout):
     grown.append(Marker())
     grown.extend(three[1:])
     grown.insert(2, Marker())
-    stdout.print(len(five), len(grown), len(sorted(grown, key=mark => 0)), five == grown[:5])
+    stdout.print(len(five), len(grown), len(sorted(grown, key=(mark) => 0)), five == grown[:5])
     mut removing = [Marker(), Marker()]
     stdout.print(
         removing.remove(Marker()) is not None,

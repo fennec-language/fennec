@@ -33,7 +33,7 @@ def main(stdout: Stdout) fails ParseError:
         stdout.print(nan.is_nan(), pack.dumps(nan).hex())
     stdout.print(pack.dumps(1.5).hex())
 
-test "every NaN packs to the bytes of the quiet NaN with no sign"():
+test "every NaN packs to the bytes of the quiet NaN with no sign":
     canonical = float_saved_as(NANS[0])
     for bits in NANS:
         nan = pack.loads[float](float_saved_as(bits))?

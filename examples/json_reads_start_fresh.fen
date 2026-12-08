@@ -37,7 +37,7 @@ def two_units() -> str:
     world.selected = [ash]
     return json.dumps(world)
 
-test "a failure's path doesn't reach the next read"():
+test "a failure's path doesn't reach the next read":
     for _ in range(2):
         assert (
             failure(() => json.loads[Outer]("{\"inner\": {\"n\": \"x\"}}")?)
@@ -47,7 +47,7 @@ test "a failure's path doesn't reach the next read"():
             failure(() => json.loads[int]("\"x\"")?) == "the text should be an int, but it's a str"
         )
 
-test "the Ids and Tables one read saw don't reach the next"():
+test "the Ids and Tables one read saw don't reach the next":
     for _ in range(2):
         loaded = json.loads[World](two_units())?
         assert len(loaded.units) == 2
@@ -56,12 +56,12 @@ test "the Ids and Tables one read saw don't reach the next"():
             == "the text is an Id, but the text has no `Table[Unit]` for it to be in"
         )
 
-test "a tuple left half read doesn't reach the next"():
+test "a tuple left half read doesn't reach the next":
     for _ in range(2):
         assert failure(() => json.loads[Pair]("{\"both\": [1]}")?) != "loaded"
         assert json.loads[Pair]("{\"both\": [3, \"c\"]}")?.both == (3, "c")
 
-test "the Tables one write found don't reach the next"():
+test "the Tables one write found don't reach the next":
     for _ in range(2):
         with_ids = two_units()
         assert with_ids.find("\"target\": 0") is not None
@@ -85,7 +85,7 @@ def read_twice() fails ParseError:
             fail ParseError(message="a read in a task didn't start fresh", line=0, column=0)
     return
 
-test "reads in tasks start fresh too"():
+test "reads in tasks start fresh too":
     for _ in range(2):
         with launch(() => read_twice())?:
             pass

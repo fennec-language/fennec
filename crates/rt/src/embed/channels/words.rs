@@ -1,7 +1,6 @@
 //! Messages sent as their words: a flat message's fields as the compiler laid them out, handed over
 //! through this thread's buffer, with the kind's number saying which words name blocks. The first
-//! step of making messages cheap (the runtime lane's `cheap-messages-plan-2026-11-15-runtime.md`):
-//! these calls only copy, and nothing calls them yet.
+//! step of making messages cheap: these calls only copy, and nothing calls them yet.
 //!
 //! - **Flat** is what [`Element::is_flat_message`] says, the one place it's decided: numbers,
 //!   bools, strings, bytes, optional strings, and structs and enums of those. Each block such a

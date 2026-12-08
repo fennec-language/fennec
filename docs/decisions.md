@@ -28,6 +28,9 @@ The only exceptions are the primitives, `int`, `float`, `bool` and the raw `Buff
 
 ## Values and memory
 
+**A value is plain or a handle (2026-12-07).** From the 2026-12-07 health check: one rule says what a value can do. A plain value, a number, bool, text, bytes, `None`, an `Id`, or a tuple, list, set, dict, struct or enum made only of plain values, copies, compares, keys a dict or set, prints, saves and crosses to a task. A handle, a function, a generator, a capability, an open resource, a channel's end or a `shared` value, and anything holding one, is used through its methods: comparing one, keying by one, printing one or saving one is a compile error that says what to do instead. A type's own `def ==` or `def str` decides those. Printing a `shared` value outside its lock is the one exception. A function crosses to a task when everything it captures does, and an open resource crosses inside the `with` that opened it. The checker asks one table of the standard library's handle types and one walk of what a type holds, where each rule kept its own list. This newly refuses `==` and keys on a function, a generator and a channel's end; printing a generator, a capability, a channel's end and anything holding one; and a `shared` value as a key. Built, but for a task given a function that captures a generator (#3195).
+*Why:* The lists disagreed. A struct holding a `shared` value couldn't be compared, but one holding a capability compared by its other fields; whether a type could be a dict key was asked three ways in the checker; and only a channel's ends, by name, could leave a `with`. The first of the four rules says a name holds its own value, which isn't true of a handle, and with no word for that, each rule that met one kept a list of its own.
+
 **`mut` is a local variable that can change, and `ref` is a link to something else.** `mut` is always your own value, so nothing outside the function sees its changes unless it's returned or handed to a `ref`. `ref` is a loop, a function or a local being handed a place to change, and that includes `ref self`.
 ```fennec
 mut total = 0
@@ -342,7 +345,7 @@ Where a twin's standard library choice measures something Fennec doesn't do, lik
 *Why:* Twice the SIMD throughput for game math, as glam, GLSL and GPUs have it, while `float` stays accurate everywhere else.
 
 **Float functions give the same bits on every platform.** `sin`, `cos`, `tan`, `acos`, `exp`, `log` and `**` are computed by one pure-Rust library, `libm`, in native code and the compiler's constant evaluator, on arm64, x86-64, Windows and WebAssembly alike. Native code calls the runtime for them, never a platform intrinsic, and never fuses `a*b+c`. Built.
-*Why:* Each platform's own C library rounds some results differently in the last bit, as `cos(-0.65)` does in WebAssembly and `cos(-0.1)` on x86-64 macOS, and replays and lockstep multiplayer need every machine to agree. It costs a little speed in a loop of nothing but these functions, mostly in `**`. The coordinator decided this on 2026-11-07.
+*Why:* Each platform's own C library rounds some results differently in the last bit, as `cos(-0.65)` does in WebAssembly and `cos(-0.1)` on x86-64 macOS, and replays and lockstep multiplayer need every machine to agree. It costs a little speed in a loop of nothing but these functions, mostly in `**`. Decided on 2026-11-07.
 
 **The compiler tells LLVM that names don't alias.** Exclusive `ref` access proves no two names point at the same memory, so every function gets that guarantee for free. Fortran's speed comes from the same guarantee.
 
@@ -1765,7 +1768,7 @@ tools = { path = "../tools" }
 *Why:* This is a compiled language written mostly by AI, and it needs to be readable, fast to build and fast to run.
 
 **The interpreter is removed, and the JIT with it.** Before that, each job it does moves somewhere else:
-- **Code LLVM can't build** goes to zero, on the coverage lane's tracked list.
+- **Code LLVM can't build** goes to zero, on a tracked list.
 - **The test fake network** moves into the runtime.
 - **Constants at compile time** are worked out by a small evaluator inside the compiler.
 - **The fuzzing reference** becomes pinned outputs and the native twins.

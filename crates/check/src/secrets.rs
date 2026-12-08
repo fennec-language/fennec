@@ -9,6 +9,7 @@ use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, FStrPart, Span};
 
 use crate::function::FnCx;
 use crate::types::Type;
+use crate::values::Handle;
 
 /// The type that holds secrets.
 const SECRET: &str = "Secret";
@@ -30,13 +31,41 @@ impl FnCx<'_> {
             return;
         }
         self.not_a_secret(ty, how, at);
-        self.no_function_shown(ty, how, at);
+        self.no_handle_shown(ty, how, at);
         let _ = self.shown_in_lock(ty, how, at);
     }
 
+    /// A handle has no text (`values.rs`), and nor has what holds one, so neither is shown, but a
+    /// `shared` value: shown outside its lock, it shows what it holds as it is now, the one
+    /// exception. A type with its own `def str` decides, as one with its own `def ==` does.
+    pub(crate) fn no_handle_shown(&mut self, ty: &Type, how: &str, at: Span) {
+        // A function is said in its own words, with what to show of it.
+        if self.no_function_shown(ty, how, at) {
+            return;
+        }
+        let ty = self.checker.settled(ty);
+        // A type with its own `def str` writes its own text, so its code decides what's shown.
+        if ty.method_owner().is_some_and(|name| self.checker.program.method(name, "str").is_some()) {
+            return;
+        }
+        let Some(kind) = self.checker.handle_where(&ty, &|kind| kind != Handle::Shared) else { return };
+        let (message, help) = if self.checker.handle_of(&ty.without_none()).is_some() {
+            (
+                format!("{how} would show {}, which has no text", kind.said()),
+                "show what it gives or holds instead",
+            )
+        } else {
+            (
+                format!("{how} would show `{ty}`, which holds {}, which has no text", kind.said()),
+                "show its plain fields instead, one at a time",
+            )
+        };
+        self.error(Diagnostic::new(message, at).with_help(help));
+    }
+
     /// A function has no text, as the `Format` bound says, so one isn't shown: alone, as an
-    /// optional, or as what a union might hold.
-    pub(crate) fn no_function_shown(&mut self, ty: &Type, how: &str, at: Span) {
+    /// optional, or as what a union might hold. Whether it said so.
+    pub(crate) fn no_function_shown(&mut self, ty: &Type, how: &str, at: Span) -> bool {
         let ty = self.checker.settled(ty);
         let function = |ty: &Type| matches!(ty, Type::Function(_) | Type::Arrow(..));
         let (message, help) = match &ty {
@@ -51,9 +80,10 @@ impl FnCx<'_> {
             ty if function(ty) => {
                 (format!("{how} would show a function, which has no text"), "call it, and show what it gives")
             }
-            _ => return,
+            _ => return false,
         };
         self.error(Diagnostic::new(message, at).with_help(help));
+        true
     }
 
     pub(crate) fn not_a_secret(&mut self, ty: &Type, how: &str, at: Span) {

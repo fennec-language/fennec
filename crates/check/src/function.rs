@@ -692,7 +692,10 @@ impl<'c> FnCx<'c> {
                 "`main` can't be given `{}`: a program is started with its capabilities, and nothing else",
                 param.name
             );
-            let help = "`main` can take `stdout: Stdout`, `stderr: Stderr`, `stdin: Stdin`, `args: Args`, `fs: Fs`, `clock: Clock`, `process: Process`, `entropy: Entropy`, `net: Net`, `env: Env` and `signals: Signals`, in any order";
+            let help = format!(
+                "`main` can take {}, in any order",
+                crate::values::listed(crate::values::capabilities())
+            );
             self.error(Diagnostic::new(message, written.span).with_help(help));
         }
     }
@@ -702,13 +705,12 @@ impl<'c> FnCx<'c> {
         let mut cx = FnCx::new(checker, &key, "test", true);
         for capability in &test.capabilities {
             let name = capability.ty.as_ref().map_or("", |ty| ty.name.as_str());
-            let fits = matches!(
-                name,
-                "Stdout" | "Stderr" | "Fs" | "Clock" | "Process" | "Entropy" | "Net" | "Env" | "Signals"
-            ) && capability.default.is_none();
+            let fits = crate::values::test_receives(name) && capability.default.is_none();
             if !fits {
                 let message = format!("a test can't receive `{}` this way", capability.name);
-                let help = "a test can receive `stdout: Stdout`, `stderr: Stderr`, `fs: Fs`, `clock: Clock`, `process: Process`, `entropy: Entropy`, `net: Net`, `env: Env` and `signals: Signals`";
+                let receives =
+                    crate::values::capabilities().filter(|name| crate::values::test_receives(name));
+                let help = format!("a test can receive {}", crate::values::listed(receives));
                 cx.error(Diagnostic::new(message, capability.span).with_help(help));
             }
             let ty = if fits { Type::named(name) } else { Type::Unknown };

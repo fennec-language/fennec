@@ -209,7 +209,7 @@ fn a_with_source_s_own_names_mean_its_own_where_it_s_written_in() -> std::io::Re
     prints_in_both_builds("source_names_by_binders", SOURCE_NAMES_BY_BINDERS, "13 5 5 5 5\n")?;
     prints_in_both_builds("source_names_in_cleanups", SOURCE_NAMES_IN_CLEANUPS, "9\nBad()\n[\"cleaned\"]\n")?;
     prints_in_both_builds("source_names_imported", SOURCE_NAMES_IMPORTED, "4 5 5 6\n")?;
-    // The coverage lane's random-program shape, which printed `7 7`.
+    // A random program's shape, which printed `7 7`.
     prints_in_both_builds("source_names_called", SOURCE_NAMES_CALLED, "5 7\n")?;
     // A method and a generator write it in as a function does.
     prints_in_both_builds("source_names_by_callers", SOURCE_NAMES_BY_CALLERS, "15\n5\n7\n")?;

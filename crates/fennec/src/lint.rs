@@ -110,11 +110,9 @@ fn checked(path: &str, json: bool) -> ExitCode {
 fn refused_as_checked(path: &str, program: &fennec_kit::Program, json: bool) -> Option<ExitCode> {
     // As a run checks it: all of the program, and of the standard library just what it reaches,
     // since the library's own tests check the rest.
-    let mut diagnostics = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources)
+    let diagnostics = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources)
         .err()
         .unwrap_or_default();
-    fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
-    fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
     if !diagnostics.is_empty() {
         return Some(rejected(program, &diagnostics, json));
     }

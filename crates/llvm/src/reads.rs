@@ -52,7 +52,7 @@ pub(crate) enum What {
     OwnTexts,
     /// Where what fails in a copy of the standard library's text a `with` wrote in is said to
     /// fail, by the function and the span looked up (see `Reads::failed_at`).
-    StdCall,
+    SourceCopy,
 }
 
 /// One read: of what, and by which name. A name that isn't there is a read too, of nothing.
@@ -221,7 +221,7 @@ impl<'w, 'p> Reads<'w, 'p> {
             return span;
         }
         if self.noting {
-            self.note(What::StdCall, Cow::Owned(format!("{function} {} {}", span.start, span.end)));
+            self.note(What::SourceCopy, Cow::Owned(format!("{function} {} {}", span.start, span.end)));
         }
         span.called_at(self.whole.std_calls)
     }
@@ -318,7 +318,7 @@ impl Reads<'_, '_> {
             What::WaitingClosures => Some(key_of("waiting closures", &self.waiting_closures)),
             What::Abandons => Some(key_of("abandons", &whole.abandons)),
             What::Layout => layouts.layout_fingerprint(name).map(|text| key_of("layout", &text)),
-            What::StdCall => {
+            What::SourceCopy => {
                 // The call's place as the function keeps its own, so text moving above both
                 // leaves it as it was.
                 let mut words = name.rsplitn(3, ' ');

@@ -43,10 +43,6 @@ pub(crate) fn fix(path: &str) -> ExitCode {
             }
             continue;
         };
-        fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
-        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &program.module, &program.sources);
-        fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
-        fennec_check::add_capability_fixes(&mut diagnostics, &program.module, &program.sources);
         // A tool changes only the kit it's run in: a problem in a dependency has no fix here.
         program.no_fixes_in_dependencies(&mut diagnostics);
         let changed = program.own_changes(program.sources.fixed(&diagnostics));

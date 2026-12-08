@@ -87,7 +87,7 @@ pub struct Program {
     /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
     /// for, at the program's text: what fails in the copy is said to fail there
     /// (`fennec_syntax::Span::called_at`).
-    pub std_calls: Vec<fennec_syntax::StdCall>,
+    pub std_calls: Vec<fennec_syntax::SourceCopy>,
 }
 
 /// A struct of the program, with its fields' types in the order they're written.

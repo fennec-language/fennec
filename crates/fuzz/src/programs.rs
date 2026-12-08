@@ -117,6 +117,10 @@ pub(crate) fn oracle_share(inputs: impl IntoIterator<Item = Vec<u8>>) -> OracleS
                 share.broken.push("the oracle itself stopped".to_owned());
                 false
             }
+            fennec_oracle::Ended::OracleLost(what) => {
+                share.broken.push(format!("the oracle itself stopped: {what}"));
+                false
+            }
         };
         share.ran += usize::from(ran);
         for form in forms(&program) {
@@ -289,6 +293,7 @@ fn agrees_with_the_evaluators(
     // generator: neither is a refusal to pass over.
     match &oracle.ended {
         fennec_oracle::Ended::OracleStopped => return Err("the oracle itself stopped".to_owned()),
+        fennec_oracle::Ended::OracleLost(what) => return Err(format!("the oracle itself stopped: {what}")),
         fennec_oracle::Ended::Invalid(why) => return Err(format!("the oracle says it doesn't check: {why}")),
         _ => {}
     }

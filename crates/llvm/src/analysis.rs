@@ -334,6 +334,9 @@ pub(crate) struct Whole<'p> {
     /// inside a `with` source's block: only then does letting go of a value ever run program code,
     /// which can fail. Without one, every free is plain.
     pub(crate) abandons: bool,
+    /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
+    /// for, where what fails in it is said to fail (`Reads::failed_at`).
+    pub(crate) std_calls: &'p [fennec_syntax::StdCall],
 }
 
 /// What a function calls by name, a constant being a call of a function of no arguments, and a
@@ -492,16 +495,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
 
 /// Whether a builtin keeps what it's given after its receiver, so the given value has another owner.
 fn keeps_an_argument(name: &str) -> bool {
-    matches!(
-        name,
-        "list.append"
-            | "list.insert"
-            | "set.add"
-            | "Buffer.push"
-            | "Buffer.insert"
-            | "Table.add"
-            | "dict.setdefault"
-    )
+    matches!(name, "list.append" | "list.insert" | "set.add" | "Table.add" | "dict.setdefault")
 }
 
 /// Each local an instruction may change: what it writes, as [`visit`] sees, and a local it gives
@@ -3790,8 +3784,10 @@ fn copy_read_in(
 /// The builtins on a list or a `Table` that give it no other owner, called on it: what each gives
 /// back, if anything, is an item, a count, a flag, an `Id` or a list of those, never what it's
 /// called on. A builtin added to either has to be added here to keep a loop's values alone.
-const GIVE_NO_OWNER: [&str; 28] = [
+const GIVE_NO_OWNER: [&str; 30] = [
     "list.append",
+    "list.reserve",
+    "list.capacity",
     "list.insert",
     "list.extend",
     "list.pop",
@@ -5120,9 +5116,6 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
         || matches!(
             name,
             "math.sqrt"
-                    | "Buffer.pop"
-                    | "Buffer.insert"
-                    | "Buffer.remove"
                     | "json.dumps"
                     | "intrinsics.text_part"
                     | "json.loads"
@@ -5711,6 +5704,7 @@ pub(crate) fn whole_keeping<'p>(
             runtime_closures: crate::closures::runtime_holds_closures(program),
             tested: program.functions.iter().any(|function| crate::emit::is_test(&function.name)),
             abandons,
+            std_calls: &program.std_calls,
         };
         (made, differ)
     });

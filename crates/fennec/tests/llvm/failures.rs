@@ -3225,23 +3225,6 @@ fn file_chunks_and_lines_fail_rather_than_end_early() -> std::io::Result<()> {
     Ok(())
 }
 
-/// A `Buffer` popped empty, or inserted into past its end, fails with a buffer's own message,
-/// not as a list does.
-#[test]
-fn an_empty_buffer_fails_to_pop_as_pinned() -> std::io::Result<()> {
-    if !ready() {
-        return Ok(());
-    }
-    same_as_pinned(
-        "empty_buffer",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.push(\"fox\")\n    stdout.print(kept.pop())\n    stdout.print(kept.pop())\n",
-    )?;
-    same_as_pinned(
-        "buffer_insert",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.insert(0, \"fox\")\n    kept.insert(1, \"kit\")\n    stdout.print(kept[0], kept[1])\n    kept.insert(5, \"den\")\n    stdout.print(kept[0])\n",
-    )
-}
-
 /// A field grown by a call that fails keeps what it had: the call runs before the field is read,
 /// so a failure out of it leaves the field as the last `+=` that finished left it, and what the
 /// calls print comes out in order.
@@ -3446,6 +3429,44 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
             said.ends_with(&format!("  = called from `main` at {at}bouncing_chain.fen:8:18\n")),
             "{how:?}: {said}"
         );
+    }
+    Ok(())
+}
+
+/// A failure opening a `with` over the standard library's source is said where the program calls
+/// the source, in the function the `with` is in, with that function's chain under it, as a failure
+/// inside any other call into the library is: a check the source's own code runs (`net.udp`), one in
+/// a function of the library it calls (`net.listen`), and a failure it passes up (`fs.open`).
+#[test]
+fn a_failure_opening_a_with_says_the_call_and_its_chain() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    // Each the same lines, so each says the same places.
+    let opening = |(import, param, error): (&str, &str, &str), open: &str| {
+        let arg = param.split(':').next().unwrap_or_default();
+        format!(
+            "{import}\n\ndef bound({param}) -> int fails {error}:\n    with {open}? as _:\n        return 1\n    \
+             return 0\n\ndef main({param}, stdout: Stdout) fails {error}:\n    stdout.print(bound({arg})?)\n"
+        )
+    };
+    let net = ("from std.net import Net, NetError", "net: Net", "NetError");
+    let fs = ("from std.fs import Fs", "fs: Fs", "IoError");
+    for (name, source) in [
+        ("with_udp_chain", opening(net, "net.udp(port=99999)")),
+        ("with_listen_chain", opening(net, "net.listen(port=99999)")),
+        ("with_open_chain", opening(fs, "fs.open(\"missing.txt\")")),
+    ] {
+        for how in [&[][..], &["--release"][..]] {
+            let (_, said, code) = both_built_unpinned(name, &source, how)?;
+            assert_eq!(code, Some(1), "{name} {how:?}: {said}");
+            let at = if how.contains(&"--release") { "" } else { "<dir>/" };
+            assert!(said.contains(&format!(" --> {at}{name}.fen:4:10\n")), "{name} {how:?}: {said}");
+            assert!(
+                said.ends_with(&format!("  = in `bound`\n  = called from `main` at {at}{name}.fen:9:18\n")),
+                "{name} {how:?}: {said}"
+            );
+        }
     }
     Ok(())
 }
@@ -3701,7 +3722,7 @@ def first(items: list[int], at: int) -> int:
 
 def popped(counts: dict[str, int], key: str) -> int:
     mut mine = counts
-    return mine.pop(key)
+    return mine.pop(key) else 0
 
 def by_size(items: list[int]) -> list[int]:
     return sorted(items, key=n => -n)
@@ -4318,7 +4339,7 @@ def main(stdout: Stdout):
 
 /// A function whose only way to fail is one of these still says it can, so it builds.
 #[test]
-fn a_function_failing_only_in_max_min_or_pop_builds() -> std::io::Result<()> {
+fn a_function_failing_only_in_max_min_or_a_key_builds() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
@@ -4337,7 +4358,8 @@ def shortest(words: list[str]) -> str:
     return min(words, key=word => len(word))
 
 def gone(ref ages: dict[str, int]):
-    _ = ages.pop("nine")
+    _ = ages["nine"]
+    ages.discard("nine")
 
 def main(stdout: Stdout):
     values = [1, 9, 2]

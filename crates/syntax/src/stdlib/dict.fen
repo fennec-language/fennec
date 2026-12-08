@@ -25,8 +25,7 @@ extend dict[K: Hashable, V]:
         self[key] = default
         return default
 
-    ## Takes `key` out, giving back its value, or `None` when it isn't there: `pop` for a key that
-    ## may be missing, as `get` is to `self[key]`.
+    ## Takes `key` out, giving back its value, or `None` when it isn't there, as `pop(key)` does.
     ##
     ## ```fennec
     ## mut ages = {"ana": 31}
@@ -34,7 +33,6 @@ extend dict[K: Hashable, V]:
     ## assert ages.remove("ana") is None
     ## ```
     def remove(ref self, key: K) -> V?:
-        if key not in self: return None
         return self.pop(key)
 
     ## Takes out `key`, if it's there, and does nothing if not: `remove` for a line that only takes
@@ -114,10 +112,15 @@ extend dict[K: Hashable, V]:
     @intrinsic
     def len(self) -> int
 
-    ## Takes out `key` and gives back its value. A key that isn't there stops the program, as
-    ## `ages[key]` does: `remove(key)` gives `None` instead.
+    ## Takes out `key` and gives back its value, or `None` when it isn't there.
+    ##
+    ## ```fennec
+    ## mut ages = {"ana": 31}
+    ## assert ages.pop("ana") == 31
+    ## assert ages.pop("ana") is None
+    ## ```
     @intrinsic
-    def pop(ref self, key: K) -> V
+    def pop(ref self, key: K) -> V?
 
     ## The value of `key`, or `None` when it has none: `ages.get(name) else 0`.
     @intrinsic

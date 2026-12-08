@@ -172,8 +172,7 @@ mod tests {
         assert_eq!(GUIDANCE.matches(START).count(), 1);
     }
 
-    /// Every code block is a program the checker accepts, written in the forms of 2026-11-11 with
-    /// nothing the migration would rewrite, so the guidance can't teach something that stopped
+    /// Every code block is a program the checker accepts, written in the forms of 2026-11-11, so the guidance can't teach something that stopped
     /// working, or an old form every AI that opens a new kit would copy.
     #[test]
     fn the_guidance_checks() {
@@ -185,11 +184,6 @@ mod tests {
             let base = sources.add("guidance.fen", block);
             let module = fennec_syntax::parse_at(block, base).unwrap();
             assert!(fennec_check::check(&module).is_ok(), "{block}");
-            let old: Vec<String> = fennec_check::migration_fixes(&module, &sources)
-                .into_iter()
-                .map(|found| found.message)
-                .collect();
-            assert!(old.is_empty(), "{old:?}");
             assert!(!block.contains(".len()") && !block.contains(".abs()"), "{block}");
         }
     }

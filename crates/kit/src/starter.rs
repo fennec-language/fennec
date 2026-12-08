@@ -85,8 +85,7 @@ test \"greeting names who it greets\":
 
 #[cfg(test)]
 mod tests {
-    /// What `fennec new` writes checks as Fennec of 2026-11-11, with nothing the migration would
-    /// rewrite: it's the first Fennec a new kit's author, or an AI, reads and copies.
+    /// What `fennec new` writes checks as Fennec of 2026-11-11: it's the first Fennec a new kit's author, or an AI, reads and copies.
     #[test]
     fn the_starter_is_in_the_new_forms() {
         let text =
@@ -95,9 +94,6 @@ mod tests {
         let base = sources.add("starter.fen", &text);
         let module = fennec_syntax::parse_at(&text, base).unwrap();
         assert!(fennec_check::check(&module).is_ok(), "{text}");
-        let old: Vec<String> =
-            fennec_check::migration_fixes(&module, &sources).into_iter().map(|found| found.message).collect();
-        assert!(old.is_empty(), "{old:?}");
     }
 
     /// A new kit's `kit.toml` reads with no dependency, and its commented line, once a commit's

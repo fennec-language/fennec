@@ -1,0 +1,9 @@
+tree/a.txt False
+tree/b True
+tree/b/c True
+tree/b/c/deep.txt False
+tree/b/up True
+tree/b/z.txt False
+["tree/b/c", "tree/b/c/deep.txt", "tree/b/up", "tree/b/z.txt"]
+refused
+True

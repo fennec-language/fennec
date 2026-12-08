@@ -168,11 +168,12 @@ fn lower_from(
 /// the types found for its own spans (#2056); nothing after this finds anything by span. So is
 /// the call each copy of the standard library's text a `with` wrote in is for.
 fn at_the_text(program: &mut Program, module: &Module) {
+    passed_through_sources(program, &module.own_calls);
     let copied = &module.copied;
     program.std_calls = module
         .std_calls
         .iter()
-        .map(|copy| fennec_syntax::StdCall { call: copy.call.copied_from(copied), ..*copy })
+        .map(|copy| fennec_syntax::SourceCopy { call: copy.call.copied_from(copied), ..*copy })
         .collect();
     if copied.is_empty() {
         return;
@@ -184,6 +185,56 @@ fn at_the_text(program: &mut Program, module: &Module) {
         }
         if let Terminator::NoMatch { span, .. } | Terminator::Stop { span, .. } = &mut block.end {
             *span = span.copied_from(copied);
+        }
+    }
+}
+
+/// What fails in a copy of a `with` source the program writes, and leaves it, passes up through
+/// the `with`'s call, as it would out of the source's own function: each place in the copy an
+/// error is raised or passed at is followed by the call's, and so on out for a copy inside
+/// another. What fails in a function lifted out of the copy, as an arrow written in the source,
+/// leaves only that function, so it takes no call's place: a lifted function, named with a `#`,
+/// with none of the program's text but the copy's.
+fn passed_through_sources(program: &mut Program, calls: &[fennec_syntax::SourceCopy]) {
+    if calls.is_empty() {
+        return;
+    }
+    let inside =
+        |copy: &fennec_syntax::SourceCopy, span: Span| (copy.at..copy.at + copy.len).contains(&span.start);
+    for function in program.functions.iter_mut().chain(&mut program.constants) {
+        let lifted = function.name.contains('#');
+        // The program's own text the function's steps are at: not the library's, nor written in.
+        let own: Vec<Span> = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .map(|inst| inst.span)
+            .filter(|span| *span != Span::default() && span.start < Span::WRITTEN)
+            .collect();
+        for block in &mut function.blocks {
+            let mut insts = Vec::with_capacity(block.insts.len());
+            for inst in std::mem::take(&mut block.insts) {
+                let traced = match &inst.kind {
+                    InstKind::Builtin { name, args, .. }
+                        if name == "error.raised" || name == "error.passed" =>
+                    {
+                        Some((args.clone(), inst.span))
+                    }
+                    _ => None,
+                };
+                insts.push(inst);
+                let Some((args, mut at)) = traced else { continue };
+                while let Some(copy) = at.copy_in(calls) {
+                    if lifted && own.iter().all(|span| inside(copy, *span)) {
+                        break;
+                    }
+                    let name = "error.passed".to_owned();
+                    let kind = InstKind::Builtin { dest: None, name, args: args.clone(), changes: true };
+                    insts.push(Inst { kind, span: copy.call });
+                    at = copy.call;
+                }
+            }
+            block.insts = insts;
         }
     }
 }
@@ -393,7 +444,6 @@ impl Context<'_> {
                 true
             }
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Iterator(item, _)
             | Type::Set(item)
             | Type::Optional(item)
@@ -478,6 +528,9 @@ struct Lowering<'a> {
     written_types: Vec<Type>,
     /// Set while lowering a `list.pop()` whose list is known not to be empty.
     popping: bool,
+    /// The arguments of the builtin call being lowered, already worked out, as a `pop(at)` tested
+    /// before its call has its argument.
+    given_args: Option<Vec<Operand>>,
     /// What the `with` blocks being lowered run when a failure leaves from inside what they
     /// call, innermost last.
     on_failure: Vec<failure::OnFailure<'a>>,
@@ -647,6 +700,7 @@ impl<'a> Lowering<'a> {
             yielded: Vec::new(),
             written_types: Vec::new(),
             popping: false,
+            given_args: None,
             on_failure: Vec::new(),
             plain_rounds: 0,
             retyped: Vec::new(),

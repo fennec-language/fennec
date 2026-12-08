@@ -1,0 +1,29 @@
+# A plain value copies, compares, keys a set, prints, saves and crosses to a task, and a type with
+# its own `def str` decides what it shows.
+from std import json
+from std.concurrent import Crashed
+
+struct Spot:
+    x: int
+    name: str
+
+struct Named:
+    out: Stdout
+    name: str
+
+    def str(self, ref out: StrWriter):
+        out.write(self.name)
+
+def show(spot: Spot, stdout: Stdout):
+    stdout.print(spot.name)
+
+def main(stdout: Stdout) fails Crashed:
+    first = Spot(x=1, name="a")
+    mut moved = first
+    moved.x = 2
+    stdout.print(first == Spot(x=1, name="a"), first == moved, len({first, moved, first}))
+    stdout.print(first)
+    stdout.print(json.dumps(first))
+    with launch(() => show(first, stdout))?:
+        pass
+    stdout.print(Named(out=stdout, name="kit"))

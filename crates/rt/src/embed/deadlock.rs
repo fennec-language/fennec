@@ -9,10 +9,6 @@
 //! the notes they left number the contexts and each still holds, the blocking threads are idle, and
 //! nothing changed while it looked. A count gone wrong costs a late or missed report, never a
 //! stopped program.
-//!
-//! The designs, with the reviews they were built to, in the lanes' notes:
-//! `deadlock-detection-design-2026-11-16-runtime.md`, and for `parallel` joins
-//! `deadlock-phase2-design-2026-11-18-runtime.md`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

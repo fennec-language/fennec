@@ -214,7 +214,7 @@ fn a_lock_s_name_named_again_inside_its_block_is_that_name() -> std::io::Result<
         let source = LOCK_NAMED_AGAIN.replace("TOP\n", top).replace("INSIDE", &inside);
         prints_in_both_builds(name, &source, "3\n1\n")?;
     }
-    // The coverage lane's shape, which checked and then stopped when the arrow ran: a bare
+    // The fuzzer's shape, which checked and then stopped when the arrow ran: a bare
     // parameter, typed by what it's kept in, reading a field of a value of the locked one's type.
     prints_in_both_builds("lock_named_by_a_bare_arrow", LOCK_NAMED_BY_A_BARE_ARROW, "3\n[1, 2, 5]\n")?;
     // A count from `enumerate` named like the lock's name is the loop's: before, each pass wrote

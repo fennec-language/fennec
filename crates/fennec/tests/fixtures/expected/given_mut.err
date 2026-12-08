@@ -1,0 +1,5 @@
+error: division by zero
+   --> <dir>/given_mut.fen:364:34
+    |
+364 |     stdout.print(half, one_half, 1.0 / one_half)
+    |                                  ^^^^^^^^^^^^^^

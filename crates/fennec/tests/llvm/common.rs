@@ -141,6 +141,9 @@ pub(crate) fn apart_from(dir: &Path, (out, err, code): Outcome) -> Outcome {
 /// than `source` is out of date, as is a missing one, and the test says so: what the program should
 /// do is then checked by hand and written there.
 pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result<Outcome> {
+    if let Some(expected) = expected(name)? {
+        return Ok(expected);
+    }
     let file =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind).join(format!("{name}.txt"));
     let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
@@ -152,6 +155,27 @@ pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result
             file.display()
         ))
     })
+}
+
+/// What the program the test names `name` should do, written by hand in `tests/fixtures/expected`
+/// from what the program says, and checked against the reference evaluator: `<name>.out` is what
+/// it prints, and `<name>.err`, there only for a program that fails, what it says on standard
+/// error as it ends with code 1. `None` where there's no `<name>.out`. Nothing writes these files:
+/// a change to what a program should do is an edit to them, made by hand.
+pub(super) fn expected(name: &str) -> std::io::Result<Option<Outcome>> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expected");
+    let out = match std::fs::read_to_string(folder.join(format!("{name}.out"))) {
+        Ok(out) => out,
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    match std::fs::read_to_string(folder.join(format!("{name}.err"))) {
+        Ok(err) => Ok(Some((out, err, Some(1)))),
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Some((out, String::new(), Some(0))))
+        }
+        Err(other) => Err(other),
+    }
 }
 
 /// A pinned file's source hash and outcome.

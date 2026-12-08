@@ -1,0 +1,5 @@
+error: the dict has no key "nine"
+  --> <dir>/fails_only_in_max.fen:14:9
+   |
+14 |     _ = ages.pop("nine")
+   |         ^^^^^^^^^^^^^^^^

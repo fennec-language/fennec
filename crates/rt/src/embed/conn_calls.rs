@@ -1,8 +1,7 @@
 //! A served connection's per-request calls as exports of their own, which take their arguments as
 //! words and give back words or blocks: `fennec_conn_*`, where `fennec_socket_call` hands over a
 //! method's name and its arguments as values, and gives back a value. Each call `std.net` makes for
-//! a request crossed by name at about 2,000 instructions (the runtime lane's
-//! `typed-socket-exports-plan-2026-11-23.md`). The rest of a connection's methods stay on
+//! a request crossed by name at about 2,000 instructions (measured 2026-11-23). The rest of a connection's methods stay on
 //! `fennec_socket_call`.
 //!
 //! - **One body.** Each export runs on a served connection what `served_call` runs, the same

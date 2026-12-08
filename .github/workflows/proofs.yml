@@ -19,7 +19,7 @@ name: Proofs
 # time and memory, and to growing no faster than the program (`fennec-bench big-codebase`; 200,000
 # lines weekly, in `big-codebase-weekly.yml`). The night's
 # report is kept as `nightly-report`, which
-# `.github/scripts/nightly-report.sh` copies into the lanes' notes. No pull request waits on this.
+# `.github/scripts/nightly-report.sh` copies into the maintainers' notes. No pull request waits on this.
 on:
   schedule:
     - cron: "17 3 * * *"

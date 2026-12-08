@@ -6,8 +6,7 @@
 //! failed write and went on, which keeps what landed; and a file of the write's own left beside
 //! its target only where a kill came between making it and putting it in place.
 //!
-//! The model follows the hook's agreement with the runtime lane, in the coverage lane's notes as
-//! `runtime-lane-fault-hook-spec.md`: what each call counts, in order, and what each failure leaves,
+//! The model follows the hook's agreement with the runtime: what each call counts, in order, and what each failure leaves,
 //! with the write-safety change of #2271. A whole write syncs the file before its rename and the
 //! folder after, unless it's `durable=False`; a refusal to make the file beside its target fails
 //! the write, leaving the target as it was; and a run's first write into a folder clears the files
@@ -814,7 +813,7 @@ mod tests {
         }
     }
 
-    /// The model keeps what landed of a write a block caught, as the runtime lane's test does:
+    /// The model keeps what landed of a write a block caught, as the runtime's own test does:
     /// "one\n", then "two\n" cut to "two", then "three\n".
     #[test]
     fn a_caught_write_keeps_what_landed() {

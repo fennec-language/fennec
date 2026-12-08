@@ -788,6 +788,8 @@ jobs:
       # `fennec-fuzz run | tee` hid every failure the nightly runs found from 10-31 to 11-26.
       - name: Every pipe in a workflow runs with pipefail
         run: .github/scripts/check-pipefail.sh
+      - name: No file points at how the work was organized, which a reader can't open
+        run: .github/scripts/process-words.sh
       - name: Finding the pipes with no pipefail, on a throwaway repository
         run: .github/scripts/test-check-pipefail.sh
       - name: CI passed waits on every job
@@ -820,6 +822,8 @@ jobs:
         run: .github/scripts/test-fetch.sh
       - name: One gate a worktree, a second refused at once, on a throwaway repository
         run: .github/scripts/test-gate-lock.sh
+      - name: Refusing words that point at how the work was organized, on a throwaway repository
+        run: .github/scripts/test-process-words.sh
       - name: Runtime libraries from other source, missing a .llvm. name, or missing, refused before the tests, on ones made with cc
         run: .github/scripts/test-runtimes-current.sh
       - name: Telling flakes from failures main fixed, on a throwaway repository

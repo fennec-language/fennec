@@ -45,8 +45,8 @@ def chars(text: str) -> int:
 
 def main(stdout: Stdout):
     stdout.print(
-        pick(True, 5),
-        pick(False, 5),
+        pick(flag=True, n=5),
+        pick(flag=False, n=5),
         both(True, other=False),
         both(False, other=True),
         shadow(True),

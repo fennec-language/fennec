@@ -1431,7 +1431,7 @@ fn asking_for_more_room_than_can_exist_stops_with_a_message() -> std::io::Result
     std::fs::create_dir_all(&dir)?;
     for (name, source) in [
         ("huge_list", include_str!("fixtures/workers/huge_list.fen")),
-        ("huge_buffer", include_str!("fixtures/workers/huge_buffer.fen")),
+        ("huge_reserve", include_str!("fixtures/workers/huge_reserve.fen")),
     ] {
         let built = build_on_threads(&dir, source, name)?;
         let ran = Command::new(&built).output_within()?;

@@ -391,9 +391,9 @@ pub(crate) struct Interp {
     /// it breaks is said there, as compiled code says it.
     /// Rests on: unpromised rule-stop-said-at-return.
     returned_at: Span,
-    /// The local `Buffer` a `reserve(n)` was just called on, by its frame and name, and the room
-    /// it promised: `n` more than it held. Any write anywhere forgets it, so it holds only until
-    /// the buffer, or anything else, changes.
+    /// The local list a `reserve(n)` was just called on, by its frame and name, and the room it
+    /// promised: `n` more than it held. Any write anywhere forgets it, so it holds only until the
+    /// list, or anything else, changes.
     pub(crate) reserved: Option<(usize, String, i64)>,
 }
 

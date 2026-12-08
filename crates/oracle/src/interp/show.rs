@@ -111,7 +111,7 @@ impl Interp {
             return Some(io_words(instance));
         }
         let field = match instance.ty.as_str() {
-            "InvalidValue" | "ParseError" => "message",
+            "InvalidValue" | "ParseError" => "reason",
             _ => return None,
         };
         Some(match instance.field(field) {

@@ -19,7 +19,7 @@ extend i8:
     ## ```
     def from(x: int) -> i8 fails InvalidValue:
         if x < -128 or x > 127:
-            fail InvalidValue(message=f"{x} doesn't fit in i8, which holds -128 to 127")
+            fail InvalidValue(reason=f"{x} doesn't fit in i8, which holds -128 to 127")
         return i8(x)
 
     ## The i8 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
@@ -58,7 +58,7 @@ extend i8:
     def deserialize(ref src: Deserializer) -> i8 fails ParseError:
         read = src.int()?
         return i8.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as an i8's bits do.
     ##
@@ -152,7 +152,7 @@ extend i16:
     ## ```
     def from(x: int) -> i16 fails InvalidValue:
         if x < -32768 or x > 32767:
-            fail InvalidValue(message=f"{x} doesn't fit in i16, which holds -32768 to 32767")
+            fail InvalidValue(reason=f"{x} doesn't fit in i16, which holds -32768 to 32767")
         return i16(x)
 
     ## The i16 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
@@ -191,7 +191,7 @@ extend i16:
     def deserialize(ref src: Deserializer) -> i16 fails ParseError:
         read = src.int()?
         return i16.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as an i16's bits do.
     ##
@@ -286,7 +286,7 @@ extend i32:
     def from(x: int) -> i32 fails InvalidValue:
         if x < -2147483648 or x > 2147483647:
             fail InvalidValue(
-                message=f"{x} doesn't fit in i32, which holds -2147483648 to 2147483647",
+                reason=f"{x} doesn't fit in i32, which holds -2147483648 to 2147483647",
             )
         return i32(x)
 
@@ -326,7 +326,7 @@ extend i32:
     def deserialize(ref src: Deserializer) -> i32 fails ParseError:
         read = src.int()?
         return i32.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as an i32's bits do.
     ##
@@ -420,7 +420,7 @@ extend u8:
     ## ```
     def from(x: int) -> u8 fails InvalidValue:
         if x < 0 or x > 255:
-            fail InvalidValue(message=f"{x} doesn't fit in u8, which holds 0 to 255")
+            fail InvalidValue(reason=f"{x} doesn't fit in u8, which holds 0 to 255")
         return u8(x)
 
     ## The u8 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
@@ -459,7 +459,7 @@ extend u8:
     def deserialize(ref src: Deserializer) -> u8 fails ParseError:
         read = src.int()?
         return u8.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as a u8's bits do.
     ##
@@ -553,7 +553,7 @@ extend u16:
     ## ```
     def from(x: int) -> u16 fails InvalidValue:
         if x < 0 or x > 65535:
-            fail InvalidValue(message=f"{x} doesn't fit in u16, which holds 0 to 65535")
+            fail InvalidValue(reason=f"{x} doesn't fit in u16, which holds 0 to 65535")
         return u16(x)
 
     ## The u16 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
@@ -592,7 +592,7 @@ extend u16:
     def deserialize(ref src: Deserializer) -> u16 fails ParseError:
         read = src.int()?
         return u16.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as a u16's bits do.
     ##
@@ -686,7 +686,7 @@ extend u32:
     ## ```
     def from(x: int) -> u32 fails InvalidValue:
         if x < 0 or x > 4294967295:
-            fail InvalidValue(message=f"{x} doesn't fit in u32, which holds 0 to 4294967295")
+            fail InvalidValue(reason=f"{x} doesn't fit in u32, which holds 0 to 4294967295")
         return u32(x)
 
     ## The u32 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
@@ -725,7 +725,7 @@ extend u32:
     def deserialize(ref src: Deserializer) -> u32 fails ParseError:
         read = src.int()?
         return u32.from(read) except why:
-            fail src.here(why.message)
+            fail src.here(why.message())
 
     ## `self + other`, wrapping round past either end, as a u32's bits do.
     ##
@@ -823,7 +823,7 @@ extend u64:
     def from(x: int) -> u64 fails InvalidValue:
         if x < 0:
             fail InvalidValue(
-                message=f"{x} doesn't fit in u64, which holds 0 to 18446744073709551615",
+                reason=f"{x} doesn't fit in u64, which holds 0 to 18446744073709551615",
             )
         return u64(x)
 
@@ -865,7 +865,7 @@ extend u64:
                 if len(digits) > 40:
                     shown = f"{digits[0:20]}… ({len(digits):,} digits)"
                 fail InvalidValue(
-                    message=f"{shown} doesn't fit in u64, which holds 0 to 18446744073709551615",
+                    reason=f"{shown} doesn't fit in u64, which holds 0 to 18446744073709551615",
                 )
             value = value * 10 + digit
         return value

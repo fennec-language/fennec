@@ -1036,8 +1036,9 @@ import game.world.physics as physics
 
 **JSON and TOML read into a type the call names.** `json.loads[Settings](text)` gives a `Settings`, checked as it loads, and `toml.loads[T]` works the same way. There's no reading into values of unknown type.
 
-**Bad text fails with `ParseError`.** It has the `message`, `line` and `column`, and the message says the line and column too. A value a format can't hold, like a set in JSON or a `None` in a TOML list, is a compile error, and a NaN in JSON stops the program, like overflow.
+**Bad text fails with `ParseError`.** It has the `reason`, `line` and `column`, and the message says the line and column too. A value a format can't hold, like a set in JSON or a `None` in a TOML list, is a compile error, and a NaN in JSON stops the program, like overflow.
 *Why:* Bad input is expected and has to be handled. Writing a set as JSON is a mistake in the program.
+- A failure's words have one spelling: `reason` for the field and `message()` for the method. `InvalidValue`, `ParseError`, `CliError`, `TreeCycle` and `Crashed` hold their words in `reason`, and `why.message()` reads them on every error, which the checker's fix writes for `why.message` on one with no field of that name. Where there's no line and column, as for `request.text()`, bad text fails with `InvalidValue`. Decided 2026-12-07.
 
 **`Path` is a struct written in Fennec.** Its methods only look at its text: `join` (also `/`), `parent`, `name`, `stem`, `extension` and `normalize`. `extension` has no dot: `"png"`, not `".png"`. `fs` methods take a `Path` or a `str`.
 *Why:* Path handling needs nothing the language can't already do, and code written in Fennec is checked and compiled like everyone else's.
@@ -1702,6 +1703,8 @@ Nothing here exists yet. Where `language.md` says what isn't built, it's the aut
 ### Language
 
 **A task given a function that captures a generator is refused (#3195),** as a function crosses to a task only when everything it captures does.
+
+**A generator can `yield` inside a `with launch` block (#3243),** once a task's failure is caught where a generator's block ends. Until then it's a compile error.
 
 **A `for ref` body over your own type with positions reads what it loops over,** and sees each item as it is now, as it does over lists, arrays and `Table`s.
 

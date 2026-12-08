@@ -59,11 +59,12 @@ pub struct Copied {
     pub from: u32,
 }
 
-/// Spans a `with` gave its copy of a source from the standard library, and the call the copy is
-/// written in for. What fails in the copy fails at that call, as it would in the library's own
-/// function called there (`Span::called_at`).
+/// Spans a `with` gave its copy of a source's text, and the call the copy is written in for. What
+/// fails in a copy of the standard library's fails at that call, as it would in the library's own
+/// function called there (`Span::called_at`). What fails in a copy of the program's passes up
+/// through that call, as it would out of the source's own function.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StdCall {
+pub struct SourceCopy {
     /// The first span of the copy.
     pub at: u32,
     /// How many spans the copy takes.
@@ -77,18 +78,22 @@ impl Span {
     /// this span is in one, and so on out while that call is in a copy too. Otherwise this span.
     /// `calls` is in order of `at`.
     #[must_use]
-    pub fn called_at(self, calls: &[StdCall]) -> Span {
+    pub fn called_at(self, calls: &[SourceCopy]) -> Span {
         let mut span = self;
         // A call is outside the copy written in for it, so each step leaves a copy for good.
         for _ in 0..=calls.len() {
-            let after = calls.partition_point(|copy| copy.at <= span.start);
-            let Some(copy) = after.checked_sub(1).and_then(|at| calls.get(at)) else { return span };
-            if span.start - copy.at >= copy.len {
-                return span;
-            }
+            let Some(copy) = span.copy_in(calls) else { return span };
             span = copy.call;
         }
         span
+    }
+
+    /// The copy `calls` lists that this span is in, if any. `calls` is in order of `at`.
+    #[must_use]
+    pub fn copy_in(self, calls: &[SourceCopy]) -> Option<&SourceCopy> {
+        let after = calls.partition_point(|copy| copy.at <= self.start);
+        let copy = after.checked_sub(1).and_then(|at| calls.get(at))?;
+        (self.start - copy.at < copy.len).then_some(copy)
     }
 
     /// Where this span's text is: in the text a copy `copied` lists was made from, when it's in

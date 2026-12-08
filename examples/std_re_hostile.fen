@@ -12,7 +12,7 @@ def refused(pattern: str) -> str:
         return why.message
     return "built"
 
-test "a pattern too big is refused before it's built, saying how big"():
+test "a pattern too big is refused before it's built, saying how big":
     assert (
         refused("(a{1000}){1000}")
         == (
@@ -31,24 +31,24 @@ test "a pattern too big is refused before it's built, saying how big"():
         is not None
     )
 
-test "a repeat over 1000, or groups nested over 250 deep, are refused"():
+test "a repeat over 1000, or groups nested over 250 deep, are refused":
     assert refused("a{1001}").find("repeats are limited to 1000") is not None
     assert refused("a{2,1}").find("in `{m,n}`, m can't be bigger than n") is not None
     assert refused("(" * 251 + "a" + ")" * 251).find("groups nest more than 250 deep") is not None
     assert not is_regex("(" * 100_000)
 
-test "patterns that blow a backtracker up take time that grows with the text alone"():
+test "patterns that blow a backtracker up take time that grows with the text alone":
     text = "a" * 20_000 + "!"
     for pattern in ["(a+)+$", "(a*)*b", "(a|a)*b", "(a|aa)*c", "(?:a?){30}a{30}$"]:
         assert Regex.parse(pattern)?.search(text) is None
     assert Regex(pattern="(a+)+!").search(text) is not None
 
-test "the costliest pattern allowed runs through a long text and finishes"():
+test "the costliest pattern allowed runs through a long text and finishes":
     worst = Regex(pattern="(?:(?:a?){1000}){4}b")
     assert worst.search("a" * 5_000) is None
     assert worst.search("a" * 5_000 + "b") is not None
 
-test "a pattern that isn't one says what's wrong"():
+test "a pattern that isn't one says what's wrong":
     for pattern, said in [
         ("(ab", "this `(` is never closed"),
         ("ab)", "this `)` has no `(` before it"),
@@ -61,7 +61,7 @@ test "a pattern that isn't one says what's wrong"():
     ]:
         assert refused(pattern).find(said) is not None
 
-test "matches over odd text are where the text's characters are"():
+test "matches over odd text are where the text's characters are":
     found = Regex(pattern="é+").search("café éé")
     assert found is not None and found.start == 3 and found.end == 4
     # An empty match moves on a character, so finding all of them ends.

@@ -102,7 +102,6 @@ impl Image {
         tables.cells.encode(&mut to);
         tables.blocks.encode(&mut to);
         tables.str_shape.encode(&mut to);
-        tables.text_headers.encode(&mut to);
         self.literals.encode(&mut to);
         to.into_bytes()
     }
@@ -121,7 +120,6 @@ impl Image {
             cells: Decode::decode(from)?,
             blocks: Decode::decode(from)?,
             str_shape: Decode::decode(from)?,
-            text_headers: Decode::decode(from)?,
             ..Tables::default()
         };
         let literals = Decode::decode(from)?;

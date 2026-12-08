@@ -76,10 +76,14 @@ fuzz-Readers/http-client-splits     325     inputs          # 1.3k
 fuzz-Readers/postgres               5250    inputs          # 21k
 fuzz-Readers/router                 5250    inputs          # 21k
 fuzz-Readers/html                   4250    inputs          # 17k
+fuzz-Readers/numbers                1       inputs          # provisional: no night has run it yet
+fuzz-Readers/time                   1       inputs          # provisional
+fuzz-Readers/base64                 1       inputs          # provisional
 fuzz-Programs/programs              5       inputs          # 21
 fuzz-Replay/replay                  33      inputs          # 132
 fuzz-Replay/killed-writes           133     inputs          # 534
 fuzz-Replay/fault-writes            67      inputs          # 269
+fuzz-Replay/replay-reader           1       inputs          # provisional
 
 # CI's sanitizer jobs (ci.yml), on every run. Nights: CI's scheduled runs of 11-25 to 11-27.
 ci-asan/builds                      53      builds          # 214 a half (the floor was 20)

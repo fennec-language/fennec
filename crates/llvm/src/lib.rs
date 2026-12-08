@@ -239,7 +239,7 @@ fn kept_as_blocks(program: &Program, written: &[(String, Written)]) -> BTreeSet<
     let mut kept: BTreeSet<String> = written
         .iter()
         .filter(|(_, def)| match def {
-            Written::Struct(fields) => notes(fields),
+            Written::Struct(fields) | Written::Tuple(fields) => notes(fields),
             Written::Enum(cases) => cases.iter().any(|(_, fields)| notes(fields)),
             Written::Generator(_) | Written::Cell(_) => false,
         })

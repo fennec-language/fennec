@@ -495,20 +495,12 @@ pub(crate) const EDITS: Target = Target {
     stuck: Duration::from_secs(120),
 };
 
+/// The targets that run only when named, which a run naming none leaves out.
+pub(crate) const NAMED: [&Target; 7] =
+    [&LLVM, &RANDOM_PROGRAMS, &REPLAY, &KILLED_WRITES, &FAULT_WRITES, &EDITS, &HTTP_AUDITED];
+
 pub(crate) fn find(name: &str) -> Option<&'static Target> {
-    TARGETS
-        .iter()
-        .chain([
-            &UTF8,
-            &LLVM,
-            &RANDOM_PROGRAMS,
-            &REPLAY,
-            &KILLED_WRITES,
-            &FAULT_WRITES,
-            &EDITS,
-            &HTTP_AUDITED,
-        ])
-        .find(|target| target.name == name)
+    TARGETS.iter().chain([&UTF8]).chain(NAMED).find(|target| target.name == name)
 }
 
 impl Target {
@@ -716,14 +708,45 @@ fn utf8(input: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HTTP_AUDITED, LLVM, TARGETS, UTF8, find};
+    use super::{NAMED, NATIVE, TARGETS, UTF8, find};
 
     #[test]
     fn every_target_can_be_found_by_name() {
-        for target in TARGETS.iter().chain([&UTF8, &LLVM, &HTTP_AUDITED]) {
+        for target in TARGETS.iter().chain([&UTF8]).chain(NAMED) {
             assert_eq!(find(target.name).map(|found| found.name), Some(target.name));
         }
         assert!(find("no such target").is_none());
+    }
+
+    /// A night's jobs that name no target leave out the ones built natively and the ones that run
+    /// only when named, so each of those is named by a job in the nightly workflow, or it never
+    /// gets a fresh seed. Four went unnamed from the day they were added. Each name a job gives
+    /// is a target, with a floor for that job.
+    #[test]
+    fn every_target_a_plain_night_leaves_out_is_named_by_a_job() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let workflow = std::fs::read_to_string(repo.join(".github/workflows/fuzz.yml")).unwrap();
+        let floors = std::fs::read_to_string(repo.join(".github/floors.txt")).unwrap();
+        let mut job = "";
+        let mut named = Vec::new();
+        for line in workflow.lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix("- name: ") {
+                job = name;
+            }
+            let Some(only) = line.strip_prefix("only: ") else { continue };
+            for name in only.trim_matches('"').split_whitespace() {
+                assert!(find(name).is_some(), "the {job} job names `{name}`, which isn't a target");
+                let key = format!("fuzz-{job}/{name}");
+                assert!(
+                    floors.lines().any(|floor| floor.split_whitespace().next() == Some(key.as_str())),
+                    "the {job} job names `{name}`, and .github/floors.txt has no `{key}`"
+                );
+                named.push(name);
+            }
+        }
+        for name in NATIVE.into_iter().chain(NAMED.map(|target| target.name)) {
+            assert!(named.contains(&name), "no job in fuzz.yml names `{name}`, so no night runs it");
+        }
     }
 
     /// What a `find_all` of `regex` on `subject` may cost, as `std.re`'s bound puts it.

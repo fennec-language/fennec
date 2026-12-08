@@ -25,7 +25,7 @@ def shown(given: CliArgs) -> str:
     loud = "loud" in given.flags
     return f"name={name} loud={loud} rest={given.rest}"
 
-test "a positional that takes many and is required needs one"():
+test "a positional that takes many and is required needs one":
     assert read([]) == "<files> is required"
     assert read(["--loud"]) == "<files> is required"
     assert read(["a"]) == "name=- loud=False rest=[\"a\"]"
@@ -33,7 +33,7 @@ test "a positional that takes many and is required needs one"():
     optional = Cli(name="tool").positional("files", many=True, required=False)
     assert len(optional.parse([])?.rest) == 0
 
-test "options are read as getopt reads them"():
+test "options are read as getopt reads them":
     assert read(["--name", "a", "--name", "b", "x"]) == "name=b loud=False rest=[\"x\"]"
     assert read(["-n", "--loud", "x"]) == "name=--loud loud=False rest=[\"x\"]"
     assert read(["-nl", "x"]) == "name=l loud=False rest=[\"x\"]"
@@ -43,14 +43,14 @@ test "options are read as getopt reads them"():
     assert read(["--loud", "--loud", "x"]) == "name=- loud=True rest=[\"x\"]"
     assert read(["-", "x"]) == "name=- loud=False rest=[\"-\", \"x\"]"
 
-test "-- ends the options, so what follows is never one"():
+test "-- ends the options, so what follows is never one":
     assert (
         read(["--", "--loud", "-n", "--help"])
         == "name=- loud=False rest=[\"--loud\", \"-n\", \"--help\"]"
     )
     assert read(["x", "--", "--"]) == "name=- loud=False rest=[\"x\", \"--\"]"
 
-test "arguments that don't fit say why, quoting what they can"():
+test "arguments that don't fit say why, quoting what they can":
     assert read(["--loud=yes", "x"]) == "`--loud` is a flag, so it takes no value"
     assert read(["--name"]) == "`--name` needs a value"
     assert read(["-n"]) == "`-n` needs a value"
@@ -59,7 +59,7 @@ test "arguments that don't fit say why, quoting what they can"():
     assert read(["-lz", "x"]) == "there's no option `-z`"
     assert read(["---", "x"]) == "there's no option `---`"
 
-test "a long or odd argument is an argument like any other"():
+test "a long or odd argument is an argument like any other":
     long = "x" * 200_000
     assert read([long]) == f"name=- loud=False rest=[\"{long}\"]"
     assert read(["--name", "a\x00b\nc", "é"]) == "name=a\x00b\nc loud=False rest=[\"é\"]"

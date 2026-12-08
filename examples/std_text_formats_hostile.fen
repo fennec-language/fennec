@@ -35,7 +35,7 @@ def streamed(data: bytes) -> str:
             return f"it couldn't be read: {why}"
     return "loaded"
 
-test "a key that comes twice fails, naming it, in JSON, TOML and pack alike"():
+test "a key that comes twice fails, naming it, in JSON, TOML and pack alike":
     assert (
         why_not(() => json.loads[dict[str, int]]("{\"a\": 1, \"a\": 2}")?)
         == "the text has `a` twice"
@@ -84,7 +84,7 @@ test "a key that comes twice fails, naming it, in JSON, TOML and pack alike"():
     twice = saved[0:len(saved) - 2] + "a".encode() + saved[len(saved) - 1:]
     assert why_not(() => pack.loads[dict[str, int]](twice)?) == "the data has `a` twice, at byte 25"
 
-test "a number past an int fails as too big, at either end, and never wraps"():
+test "a number past an int fails as too big, at either end, and never wraps":
     assert json.loads[int]("9223372036854775807")? == 9223372036854775807
     assert json.loads[int]("-9223372036854775808")? == -9223372036854775807 - 1
     assert (
@@ -111,7 +111,7 @@ test "a number past an int fails as too big, at either end, and never wraps"():
         == "`value` should be an int, but it's a float"
     )
 
-test "a float's exponent can be as long as it likes, and too big fails while too small is 0"():
+test "a float's exponent can be as long as it likes, and too big fails while too small is 0":
     assert (
         why_not(() => json.loads[float]("1e99999999999999999999")?)
         == "the text is too big for a float"
@@ -124,14 +124,14 @@ test "a float's exponent can be as long as it likes, and too big fails while too
     )
     assert toml.loads[Ratio]("value = 1e-99999999999")? == Ratio(value=0.0)
 
-test "a long string reads whole, however many escapes it has"():
+test "a long string reads whole, however many escapes it has":
     long = "a" * 2_000_000
     assert json.loads[str](json.dumps(long))? == long
     assert toml.loads[Word](toml.dumps(Word(word=long)))? == Word(word=long)
     escaped = "\\n" * 100_000
     assert json.loads[str]("\"" + escaped + "\"")? == "\n" * 100_000
 
-test "an escape that isn't a character fails, saying where"():
+test "an escape that isn't a character fails, saying where":
     assert (
         why_not(() => json.loads[str]("\"\\ud800\"")?)
         == "this `\\u` escape is half of a pair, so another `\\u` must follow it, at line 1, column 4"
@@ -172,7 +172,7 @@ test "an escape that isn't a character fails, saying where"():
     )
     assert toml.loads[Word]("word = \"\\U0001F600\"")? == Word(word="😀")
 
-test "bytes that aren't UTF-8, an overlong form among them, don't read as JSON"():
+test "bytes that aren't UTF-8, an overlong form among them, don't read as JSON":
     # `/` written in two bytes, as UTF-8 forbids.
     assert (
         streamed(bytes([123, 34, 119, 111, 114, 100, 34, 58, 34, 192, 175, 34, 125]))

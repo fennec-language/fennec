@@ -18,7 +18,7 @@ def respond(request: Request) -> Response:
         return text_response(f"that isn't inside www: {why.message}", status=403)
     return text_response(found.text)
 
-test "a path from outside stays inside"():
+test "a path from outside stays inside":
     assert within_www("index.html") == "www/index.html"
     assert within_www("/css/site.css") == "www/css/site.css"
     assert within_www("a//b/./c") == "www/a/b/c"
@@ -26,7 +26,7 @@ test "a path from outside stays inside"():
     # A drive letter later on is only a name.
     assert within_www("notes/C:") == "www/notes/C:"
 
-test "what could lead out is refused"():
+test "what could lead out is refused":
     for asked in ["..", "../secret", "a/../../secret", "/../secret", "a/b/../../.."]:
         assert within_www(asked) == f"`{asked}` would leave `www`"
     for asked in ["C:/Windows", "c:", "C:secret", "/D:/x"]:

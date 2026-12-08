@@ -1126,7 +1126,7 @@ impl Interp {
             if matches!(self.program.type_at(span), Some(Type::Result(..))) {
                 let message =
                     Value::Str(Text::from(format!("{}.{broken} breaks its `where` rule", instance.ty)));
-                let error = Value::instance("InvalidValue", None, vec![("message".to_owned(), message)]);
+                let error = Value::instance("InvalidValue", None, vec![("reason".to_owned(), message)]);
                 return Err(Flow::Fail(error, span));
             }
             return crash(format!("this breaks the `where` rule on `{}.{broken}`", instance.ty), span);

@@ -292,14 +292,14 @@ impl Interp {
                     _ => unsupported("`round` of something that isn't a float"),
                 }
             }
-            // A core error, its one field its message.
+            // A core error, its one field its reason.
             "InvalidValue" | "ParseError" => {
-                let message = match given.take_named("message") {
+                let message = match given.take_named("reason") {
                     Some(arg) => arg,
                     None => Self::first(&mut given, name)?,
                 };
                 let mut fields = match self.arg_as_value(message)? {
-                    Value::Str(message) => vec![("message".to_owned(), Value::Str(message))],
+                    Value::Str(message) => vec![("reason".to_owned(), Value::Str(message))],
                     other => {
                         return unsupported(format!("`{name}` with a message that's a {}", other.kind()));
                     }
@@ -706,7 +706,7 @@ pub(crate) fn not_a_number(input: &str, what: &str, span: Span) -> Flow {
 /// A failure with an `InvalidValue` saying `message`.
 pub(crate) fn invalid(message: String, span: Span) -> Flow {
     let error =
-        Value::instance("InvalidValue", None, vec![("message".to_owned(), Value::Str(Text::from(message)))]);
+        Value::instance("InvalidValue", None, vec![("reason".to_owned(), Value::Str(Text::from(message)))]);
     Flow::Fail(error, span)
 }
 

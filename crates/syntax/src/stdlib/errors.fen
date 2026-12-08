@@ -39,7 +39,7 @@ export error IoError:
 ## A value that isn't what was asked for, like text that isn't a number, with `message` saying why.
 ## ```fennec
 ## n = int.parse("seven") except why:
-##     stdout.print(why.message)
+##     stdout.print(why.message())
 ##     0
 ## assert n == 0
 ## ```
@@ -47,9 +47,9 @@ export error IoError:
 ## "seven" isn't an int
 ## ```
 export error InvalidValue:
-    message: str
+    reason: str
 
-    ## Its `message`, which printing it prints.
+    ## Its `reason`, which printing it prints.
     ## ```fennec
     ## n = int.parse("seven") except why:
     ##     stdout.print(f"not a number: {why}")
@@ -60,9 +60,9 @@ export error InvalidValue:
     ## not a number: "seven" isn't an int
     ## ```
     def message(self) -> str:
-        return self.message
+        return self.reason
 
-## Text that isn't the format it was read as, with `message` saying why and `line` and `column`
+## Text that isn't the format it was read as, with `reason` saying why and `line` and `column`
 ## saying where.
 ## ```fennec
 ## from std import json
@@ -75,11 +75,11 @@ export error InvalidValue:
 ## line 2, column 2
 ## ```
 export error ParseError:
-    message: str
+    reason: str
     line: int
     column: int
 
-    ## Its `message`, which printing it prints.
+    ## Its `reason`, which printing it prints.
     ## ```fennec
     ## from std import json
     ## items = json.loads[list[int]]("[1, x]") except why:
@@ -91,7 +91,7 @@ export error ParseError:
     ## `x` isn't a JSON value; the words JSON knows are true, false and null, at line 1, column 5
     ## ```
     def message(self) -> str:
-        return self.message
+        return self.reason
 
 ## What `run` fails with, or `None` when it doesn't, for a test that needs the failure as a value:
 ## `problem = failure_of(() => Time.parse(text)?)`. `assert Time.parse(text) fails InvalidValue()` is

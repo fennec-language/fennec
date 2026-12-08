@@ -19,7 +19,7 @@ test "names with letters only are found whole" for word: str:
 ## Why `pattern` can't be a `Regex`, or "built" if it can.
 def refused(pattern: str) -> str:
     _ = Regex.parse(pattern) except why:
-        return why.message
+        return why.message()
     return "built"
 
 test "a pattern from outside nested too deep fails, rather than running the stack out":
@@ -50,7 +50,7 @@ def main(stdout: Stdout):
     # valid, so `Regex.parse` builds it, failing with what's wrong.
     for pattern in ["[0-9]+", "[0-9+"]:
         regex = Regex.parse(pattern) except error:
-            stdout.print(pattern, "->", error.message)
+            stdout.print(pattern, "->", error.message())
             continue
         stdout.print(pattern, "finds", [hit.text for hit in regex.find_all("a1b22")])
 

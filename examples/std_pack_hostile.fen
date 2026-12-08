@@ -56,14 +56,14 @@ struct Everything:
 ## Why loading fails, or "loaded" if it doesn't.
 def why_not[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 ## Why reading the first value of a stream from `data` fails, or "read".
 def stream_failure(data: bytes) -> str:
     mut values = Unpacker.of(data)
     _ = values.next[Point]() except why:
-        return why.message
+        return why.message()
     return "read"
 
 ## Where the value starts in what `dumps` wrote: after `FPK2`, the shape's number, and the

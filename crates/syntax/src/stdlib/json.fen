@@ -581,7 +581,7 @@ JSON_MOST_DEEP = 500
 ## What a read that went wrong gives back, with nothing to say yet: the text is read again to
 ## find what to say, so reading text that's fine pays for none of it.
 def no_reason() -> ParseError:
-    return ParseError(message="", line=0, column=0)
+    return ParseError(reason="", line=0, column=0)
 
 def article(name: str) -> str:
     # Said "eff thirty-two".
@@ -998,7 +998,7 @@ struct JsonReader:
         if not self._explain: return no_reason()
         found = self._found()
         return ParseError(
-            message=f"{self._where()} should be {article(wanted)}, but it's {found}",
+            reason=f"{self._where()} should be {article(wanted)}, but it's {found}",
             line=0,
             column=0,
         )
@@ -1037,7 +1037,7 @@ struct JsonReader:
             n = int(key) except InvalidValue():
                 if not self._explain: fail no_reason()
                 fail ParseError(
-                    message=f"{self._where()} has the key \"{cut_input(key)}\", which isn't an int",
+                    reason=f"{self._where()} has the key \"{cut_input(key)}\", which isn't an int",
                     line=0,
                     column=0,
                 )
@@ -1045,7 +1045,7 @@ struct JsonReader:
             if str(n) == key: return n
             if not self._explain: fail no_reason()
             fail ParseError(
-                message=f"{self._where()} has the key \"{key}\", which isn't how that int is written",
+                reason=f"{self._where()} has the key \"{key}\", which isn't how that int is written",
                 line=0,
                 column=0,
             )
@@ -1132,11 +1132,11 @@ struct JsonReader:
             n = self.int()?
             return u64.from(n) except why:
                 if not self._explain: fail no_reason()
-                fail self.here(why.message)
+                fail self.here(why.message())
         self._at = at
         return u64.parse(text_part(self._source, start, at)) except why:
             if not self._explain: fail no_reason()
-            fail self.here(why.message)
+            fail self.here(why.message())
 
     ## An `f32`: JSON's number, checked as a float's is, then its text read again straight to the
     ## nearest `f32`, so it's rounded once, as `f32.parse` rounds it.
@@ -1155,7 +1155,7 @@ struct JsonReader:
         # A number too big for an f32 comes out as infinity, which isn't what it said.
         if value - value != 0.0:
             if not self._explain: fail no_reason()
-            fail ParseError(message=f"{self._where()} is too big for an f32", line=0, column=0)
+            fail ParseError(reason=f"{self._where()} is too big for an f32", line=0, column=0)
         return value
 
     ## A float the quick way can't be sure of, read by the runtime.
@@ -1169,7 +1169,7 @@ struct JsonReader:
         # A number too big for a float would come out as infinity, which isn't what it said.
         if x == 1e308 * 10.0 or x == -1e308 * 10.0:
             if not self._explain: fail no_reason()
-            fail ParseError(message=f"{self._where()} is too big for a float", line=0, column=0)
+            fail ParseError(reason=f"{self._where()} is too big for a float", line=0, column=0)
         self._at = at
         return x
 
@@ -1225,7 +1225,7 @@ struct JsonReader:
     def _not_base64(self) -> ParseError:
         if not self._explain: return no_reason()
         return ParseError(
-            message=f"{self._where()} should be bytes, written in base64",
+            reason=f"{self._where()} should be bytes, written in base64",
             line=0,
             column=0,
         )
@@ -1426,11 +1426,7 @@ struct JsonReader:
 
     def _not_a_pair(self) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(
-            message=f"{self._where()} should be a [key, value] pair",
-            line=0,
-            column=0,
-        )
+        return ParseError(reason=f"{self._where()} should be a [key, value] pair", line=0, column=0)
 
     def record(ref self, name: str) fails ParseError:
         if self._space() != 123:
@@ -1614,7 +1610,7 @@ struct JsonReader:
     ## The failure for field `at` of a struct coming twice.
     def _twice(self, at: int, fields: list[(str, str)]) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(message=f"{self._where()} has `{fields[at][0]}` twice", line=0, column=0)
+        return ParseError(reason=f"{self._where()} has `{fields[at][0]}` twice", line=0, column=0)
 
     def _named(ref self, key: str, fields: list[(str, str)]) -> bool fails ParseError:
         at = self._place_of(key, fields)
@@ -1683,17 +1679,17 @@ struct JsonReader:
                 if saved == "":
                     why = "is private" if own.startswith("_") else "has `@skip`"
                     return ParseError(
-                        message=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
+                        reason=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
                         line=0,
                         column=0,
                     )
                 return ParseError(
-                    message=f"{owner} saves `{own}` as \"{saved}\", but {where} has \"{key}\"",
+                    reason=f"{owner} saves `{own}` as \"{saved}\", but {where} has \"{key}\"",
                     line=0,
                     column=0,
                 )
         return ParseError(
-            message=f"{owner} has no field \"{key}\", but {where} has one",
+            reason=f"{owner} has no field \"{key}\", but {where} has one",
             line=0,
             column=0,
         )
@@ -1708,14 +1704,14 @@ struct JsonReader:
             if saved == name and saved == own:
                 wire = spelled_as(own, self._names)
         joined = self._joined()
-        if joined == "": return ParseError(message=f"`{wire}` is missing", line=0, column=0)
+        if joined == "": return ParseError(reason=f"`{wire}` is missing", line=0, column=0)
         if text_byte(wire, 0) == 91:
-            return ParseError(message=f"`{joined}{wire}` is missing", line=0, column=0)
-        return ParseError(message=f"`{joined}.{wire}` is missing", line=0, column=0)
+            return ParseError(reason=f"`{joined}{wire}` is missing", line=0, column=0)
+        return ParseError(reason=f"`{joined}.{wire}` is missing", line=0, column=0)
 
     def here(self, message: str) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(message=f"{self._where()} {message}", line=0, column=0)
+        return ParseError(reason=f"{self._where()} {message}", line=0, column=0)
 
     def saw_id(ref self, kind: str, position: int, generation: int):
         at = self._where() if self._explain else ""
@@ -1794,7 +1790,7 @@ struct JsonReader:
 
     def at_item(self, at: int, message: str) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(message=f"`{self._joined()}[{at}]` {message}", line=0, column=0)
+        return ParseError(reason=f"`{self._joined()}[{at}]` {message}", line=0, column=0)
 
     ## A value that breaks its `where` rule, with the line and column of the object it was read
     ## from (fennec#2917).
@@ -1837,7 +1833,7 @@ struct JsonReader:
         if not self._explain: return no_reason()
         key = self.text() except ParseError(): return no_reason()
         return ParseError(
-            message=f"`{owner}` has no field \"{cut_input(key)}\", but {self._where()} has one",
+            reason=f"`{owner}` has no field \"{cut_input(key)}\", but {self._where()} has one",
             line=0,
             column=0,
         )
@@ -1853,7 +1849,7 @@ struct JsonReader:
         if has_data:
             if not self._explain: fail no_reason()
             fail ParseError(
-                message=f"{self._where()} is `{name}.{case_name}`, which needs its fields",
+                reason=f"{self._where()} is `{name}.{case_name}`, which needs its fields",
                 line=0,
                 column=0,
             )
@@ -1878,7 +1874,7 @@ struct JsonReader:
     def _no_case(self, name: str, key: str) -> ParseError:
         if not self._explain: return no_reason()
         return ParseError(
-            message=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+            reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
             line=0,
             column=0,
         )
@@ -1895,12 +1891,12 @@ struct JsonReader:
             self._at += 1
             key = self.text() except ParseError(): return no_reason()
             return ParseError(
-                message=f"{self._where()} has \"{cut_input(key)}\" after its case, but an enum is written as an object with its case as the only key",
+                reason=f"{self._where()} has \"{cut_input(key)}\" after its case, but an enum is written as an object with its case as the only key",
                 line=0,
                 column=0,
             )
         return ParseError(
-            message=f"{self._where()} should end after its case, but it goes on with {self._found()}",
+            reason=f"{self._where()} should end after its case, but it goes on with {self._found()}",
             line=0,
             column=0,
         )
@@ -1927,7 +1923,7 @@ struct JsonReader:
             at += 1
         if not self._explain: fail no_reason()
         fail ParseError(
-            message=f"{self._where()} is \"{key}\", which is none of `{union}`",
+            reason=f"{self._where()} is \"{key}\", which is none of `{union}`",
             line=0,
             column=0,
         )
@@ -1949,12 +1945,12 @@ struct JsonReader:
             self._at += 1
             key = self.text() except ParseError(): return no_reason()
             return ParseError(
-                message=f"{self._where()} has \"{cut_input(key)}\" after its member, but a union is written as an object with its member as the only key",
+                reason=f"{self._where()} has \"{cut_input(key)}\" after its member, but a union is written as an object with its member as the only key",
                 line=0,
                 column=0,
             )
         return ParseError(
-            message=f"{self._where()} should end after its member, but it goes on with {self._found()}",
+            reason=f"{self._where()} should end after its member, but it goes on with {self._found()}",
             line=0,
             column=0,
         )
@@ -1993,7 +1989,7 @@ struct JsonReader:
             elif b < 128 or b >= 192:
                 column += 1
         return ParseError(
-            message=f"{message}, at line {line}, column {column}",
+            reason=f"{message}, at line {line}, column {column}",
             line=line,
             column=column,
         )
@@ -2195,7 +2191,7 @@ def read_value[T: Deserializable](ref src: JsonReader) -> T fails ParseError:
     found = src._seen_rare().ids.problem()
     if found != "":
         if not src._explain: fail no_reason()
-        fail ParseError(message=found, line=0, column=0)
+        fail ParseError(reason=found, line=0, column=0)
     return value
 
 ## Fails with what's wrong with text that failed to read: first anything wrong with it as JSON,
@@ -2249,7 +2245,7 @@ export def load[T: Deserializable, R: Reader](
 ) -> T fails ParseError | IoError:
     data = read_all(ref src)?
     text = data.decode() except InvalidValue(): fail ParseError(
-        message="the JSON isn't UTF-8 text",
+        reason="the JSON isn't UTF-8 text",
         line=1,
         column=1,
     )

@@ -1074,7 +1074,7 @@ impl Interp {
             Err(Flow::Crash(..)) => {
                 let why = Value::Str(Text::from("the task crashed".to_owned()));
                 let nowhere = Span { start: Span::PRELUDE, end: Span::PRELUDE };
-                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), nowhere))
+                Err(Flow::Fail(Value::instance("Crashed", None, vec![("reason".to_owned(), why)]), nowhere))
             }
             Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
                 unsupported("a `return`, `break` or `continue` leaving a launched task")

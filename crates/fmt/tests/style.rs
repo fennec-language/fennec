@@ -423,6 +423,22 @@ fn a_long_except_moves_its_value_under_it_and_an_empty_bracket_never_breaks() {
     check(fits, fits);
 }
 
+/// A one-line body that moves under its `if` is written as it would be on a line of its own, so a
+/// long `except` in it moves its value under it in the same pass. It went down whole, 101
+/// characters wide, and only a second pass broke it.
+#[test]
+fn a_body_moved_under_its_if_breaks_its_long_except_in_one_pass() {
+    check(
+        "def ratio(text: str) -> float:\n    got = 1.0\n    if text == \"\": got = parse(text) except InvalidValue(): the_default_ratio_for_an_empty_text * the_scale_for_the_screen\n    return got\n",
+        "def ratio(text: str) -> float:\n    got = 1.0\n    if text == \"\":\n        got = parse(text) except InvalidValue():\n            the_default_ratio_for_an_empty_text * the_scale_for_the_screen\n    return got\n",
+    );
+    // The case the fuzzer found.
+    check(
+        "def f(t: str) -> int:\n    if t == \"\": r(\"nan\") except Invae(): not not not not not not not not not not not not not not not not 10.0\n    return 0\n",
+        "def f(t: str) -> int:\n    if t == \"\":\n        r(\"nan\") except Invae():\n            not not not not not not not not not not not not not not not not 10.0\n    return 0\n",
+    );
+}
+
 /// Only a declaration with a body gets a blank line each side at the top level. A typed constant
 /// has a `:` too, and was set apart from the constants around it, so a group of them couldn't be
 /// kept together (#3003).

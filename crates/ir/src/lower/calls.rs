@@ -435,6 +435,8 @@ impl Lowering<'_> {
             self.fit_list_item(&name, &mut values, span)?;
             if name == "list.pop" && values.len() == 1 && !self.popping {
                 dest = self.pop_in_block(values, keep.as_ref(), span)?;
+            } else if matches!(name.as_str(), "list.pop" | "dict.pop") && values.len() == 2 {
+                dest = self.pop_if_there(&name, values, keep.as_ref(), span)?;
             } else {
                 // A value nothing keeps from a builtin that changes nothing, like `sorted(scores)`
                 // on a line of its own, is still made and let go of, so a backend that writes it

@@ -296,6 +296,59 @@ impl Lowering<'_> {
         self.popped_into(dest, popped, keep, some, span)
     }
 
+    /// `pop(at)` on a list and `pop(key)` on a dict, which give `None` for a position or a key that
+    /// isn't there: the test comes first, and the pop runs only where it found something, so the
+    /// builtin it runs never misses.
+    pub(super) fn pop_if_there(
+        &mut self,
+        name: &str,
+        values: Vec<Operand>,
+        keep: Option<&Type>,
+        span: Span,
+    ) -> Lowered<Option<LocalId>> {
+        let [held, at] = values.as_slice() else { return Err(format!("`{name}` given other than one")) };
+        let (held, at) = (held.clone(), at.clone());
+        let item = match crate::type_in(&self.locals, &held) {
+            Some(Type::List(item)) => *item,
+            Some(Type::Dict(_, value)) => *value,
+            _ => return Err(format!("`{name}` on something else")),
+        };
+        let dest = keep.map(|ty| self.temporary(ty.clone()));
+        let (none, some, join) = (self.new_block(), self.new_block(), self.new_block());
+        if name == "list.pop" {
+            // There when `-len <= at < len`, as `items[at]` counts.
+            let length = self.temporary(Type::Int);
+            let args = vec![held];
+            self.emit(InstKind::Builtin { dest: Some(length), name: "list.len".to_owned(), args, changes: false }, span);
+            let least = self.temporary(Type::Int);
+            let (lhs, rhs) = (Operand::Int(0), Operand::Local(length));
+            self.emit(InstKind::Binary { dest: least, op: BinOp::Sub, lhs, rhs }, span);
+            let (from_front, checked) = (self.temporary(Type::Bool), self.new_block());
+            let (lhs, rhs) = (at.clone(), Operand::Local(least));
+            self.emit(InstKind::Binary { dest: from_front, op: BinOp::GtEq, lhs, rhs }, span);
+            self.finish(Terminator::Branch { cond: Operand::Local(from_front), then: checked, otherwise: none });
+            self.current = checked;
+            let before_end = self.temporary(Type::Bool);
+            let (lhs, rhs) = (at, Operand::Local(length));
+            self.emit(InstKind::Binary { dest: before_end, op: BinOp::Lt, lhs, rhs }, span);
+            self.finish(Terminator::Branch { cond: Operand::Local(before_end), then: some, otherwise: none });
+        } else {
+            let found = self.temporary(Type::Bool);
+            let args = vec![held, at];
+            self.emit(InstKind::Builtin { dest: Some(found), name: "dict.contains".to_owned(), args, changes: false }, span);
+            self.finish(Terminator::Branch { cond: Operand::Local(found), then: some, otherwise: none });
+        }
+        self.current = none;
+        if let Some(dest) = dest {
+            self.emit(InstKind::Copy { dest, value: Operand::None }, span);
+        }
+        self.finish(Terminator::Jump(join));
+        self.current = some;
+        let popped = dest.map(|_| self.temporary(item));
+        self.emit(InstKind::Builtin { dest: popped, name: name.to_owned(), args: values, changes: true }, span);
+        self.popped_into(dest, popped, keep, join, span)
+    }
+
     /// Tests whether `list` is empty, giving `dest` `None` if it is, and carries on in the block
     /// where it isn't. It gives back the block that the two meet in.
     fn when_not_empty(&mut self, list: Operand, dest: Option<LocalId>, span: Span) -> BlockId {

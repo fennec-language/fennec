@@ -1,0 +1,5 @@
+error: this assertion failed
+  --> <dir>/assert_24.fen:31:12
+   |
+31 |     assert 1 == 1 and 1 == 2
+   |            ^^^^^^^^^^^^^^^^^

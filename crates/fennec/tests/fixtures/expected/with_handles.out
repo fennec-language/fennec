@@ -1,0 +1,7 @@
+1
+["open a", "open b", "use a b", "close b", "close a"]
+-1
+["open a", "undo a"]
+-1
+["open a", "open c", "use a c", "undo c", "undo a"]
+["split", "7 w", "joined"]

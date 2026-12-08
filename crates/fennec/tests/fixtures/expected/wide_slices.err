@@ -1,0 +1,5 @@
+error: index 65 is out of range for length 65
+  --> <dir>/wide_slices.fen:18:18
+   |
+18 |     stdout.print(text[n])
+   |                  ^^^^^^^

@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_18.fen:31:12
+   |
+31 |     assert {"a": 1} == {"a": 2}
+   |            ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is {"a": 1} and the right side is {"a": 2}

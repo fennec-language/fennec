@@ -1,0 +1,7 @@
+error: this calculation overflows an int
+  --> <dir>/proved_steps_then_past.fen:32:5
+   |
+32 |     x += 1
+   |     ^^^^^^
+   |
+   = help: ints are 64-bit; check the values involved, or use floats for very large numbers

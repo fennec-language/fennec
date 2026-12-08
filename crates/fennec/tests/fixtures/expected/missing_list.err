@@ -1,0 +1,7 @@
+error: the dict has no key "b"
+ --> <dir>/missing_list.fen:3:18
+  |
+3 |     stdout.print(held["b"])
+  |                  ^^^^^^^^^
+  |
+  = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`

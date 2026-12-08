@@ -29,11 +29,11 @@ def gather(
     with launch(
         () => crasher(),
     )? as broken, launch(
-        () => worker(links, results.sender())?,
+        () => worker(links, results.sender()),
     )? as one, launch(
-        () => worker(links, results.sender())?,
+        () => worker(links, results.sender()),
     )? as two, launch(
-        () => worker(links, results.sender())?,
+        () => worker(links, results.sender()),
     )? as three:
         for _ in range(61):
             _ = results.receive() else break

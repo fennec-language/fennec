@@ -11,7 +11,7 @@ def client(net: Net, server: Server, stdout: Stdout) fails NetError:
 
 def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
-        with launch(() => client(net, server=server, stdout=stdout)?)?:
+        with launch(() => client(net, server=server, stdout=stdout))?:
             for conn in parallel(server):
                 conn.write("hello\n")?
             stdout.print("the loop ended")

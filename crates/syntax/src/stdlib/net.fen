@@ -572,7 +572,13 @@ export struct Request:
     ## assert request.json[list[int]]()? == [1, 2]
     ## ```
     def json[T: Deserializable](self) -> T fails ParseError:
-        return json.native_loads[T](self.text()?, names=None, extra=None)?
+        # Read as JSON, a body that isn't UTF-8 fails as `json.load` says so: at line 1, column 1.
+        text = self.body.decode() except InvalidValue(): fail ParseError(
+            reason="the body isn't UTF-8 text",
+            line=1,
+            column=1,
+        )
+        return json.native_loads[T](text, names=None, extra=None)?
 
 ## The most parameters a route can have, as `{id}` in `/notes/{id}`.
 MOST_ROUTE_PARAMETERS = 8

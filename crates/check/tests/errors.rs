@@ -131,7 +131,7 @@ fn except_handles_a_failure_in_three_forms() {
     let fine = "def named(n: int) -> int:\n    x = load(n) except why:\n        return len(why.notes())\n    return x\n\n\
         def arms(n: int) -> int fails Bad:\n    x = load(n) except why:\n        case .Long(size):\n            size\n        case _:\n            fail why\n    return x\n\n\
         def one(n: int) -> int:\n    x = only(n) except InvalidValue(): 8080\n    y = only(n) except InvalidValue(): return 0\n    return x + y\n\n\
-        def bare(n: int) -> str:\n    act(n) except why:\n        return why.message\n    return \"\"\n";
+        def bare(n: int) -> str:\n    act(n) except why:\n        return why.message()\n    return \"\"\n";
     assert_eq!(problems(&format!("{declared}{fine}")), Vec::<String>::new());
     let one_of_two = "def f(n: int) -> int:\n    x = load(n) except .Empty: 0\n    return x\n";
     assert_eq!(

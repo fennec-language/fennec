@@ -23,21 +23,23 @@ impl Parser {
         let subject = self.or_expr()?;
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
-        let arms = self.arms()?;
+        let arms = self.arms(false)?;
         let span = start.to(self.prev_span());
         Ok(Expr { kind: ExprKind::Match { subject: Box::new(subject), arms }, span })
     }
 
     /// The `case` arms of an indented block, up to its end: a `match`'s, or those right under
     /// `except why:`.
-    pub(super) fn arms(&mut self) -> Result<Vec<MatchArm>, Diagnostic> {
+    /// A `match`'s `case` arms, or an `except why:`'s when `under_except`, whose cases aren't in
+    /// brackets.
+    pub(super) fn arms(&mut self, under_except: bool) -> Result<Vec<MatchArm>, Diagnostic> {
         let mut arms = Vec::new();
         while !self.eat(&Tok::Dedent) && !self.at(&Tok::Eof) {
             if !self.at_soft("case") {
                 return Err(self.unexpected("`case`"));
             }
             let arm_start = self.advance().span;
-            let pattern = self.pattern()?;
+            let pattern = if under_except { self.failure_cases("case")? } else { self.pattern()? };
             let guard = if self.eat_kw(Kw::If) { Some(self.expr()?) } else { None };
             self.expect_p(Punct::Colon)?;
             let body = self.block()?;
@@ -45,6 +47,43 @@ impl Parser {
         }
         self.block_ended = true;
         Ok(arms)
+    }
+
+    /// The cases a failure is matched against, after `except` or `case` under `except why:`
+    /// (`written`). A failure is never a tuple, so cases in brackets, as `except (Closed() |
+    /// TimedOut()): 0` or Python's `except (Closed(), TimedOut()): 0`, are refused, with the fix
+    /// that takes the brackets off and joins the cases with `|`.
+    pub(super) fn failure_cases(&mut self, written: &str) -> Result<Pattern, Diagnostic> {
+        let first = self.pos;
+        let open = self.at_p(Punct::LParen).then(|| self.span());
+        let pattern = self.pattern()?;
+        let (Some(open), Pattern::Tuple(items)) = (open, &pattern) else { return Ok(pattern) };
+        let close = self.prev_span();
+        // The commas between the cases, not those inside one.
+        let mut depth = 0_usize;
+        let mut commas = Vec::new();
+        for token in self.tokens.get(first..self.pos).unwrap_or_default() {
+            match token.tok {
+                Tok::P(Punct::LParen) => depth += 1,
+                Tok::P(Punct::RParen) => depth = depth.saturating_sub(1),
+                Tok::P(Punct::Comma) if depth == 1 => commas.push(token.span),
+                _ => {}
+            }
+        }
+        let joined = if items.len() > 1 { "Fennec joins cases with `|`, so take" } else { "take" };
+        let example = if written == "case" {
+            "`case Closed() | TimedOut():`"
+        } else {
+            "`except Closed() | TimedOut(): 0`"
+        };
+        let mut refused = Diagnostic::new("the cases after `except` aren't in brackets", open.to(close))
+            .with_help(format!("{joined} the brackets off, as {example}: `fennec fix` makes this change"))
+            .with_fix(open, "")
+            .with_fix(close, "");
+        for comma in commas {
+            refused = refused.with_fix(comma, " |");
+        }
+        Err(refused)
     }
 
     /// A pattern, or several separated by `|`, any of which matches.

@@ -1,0 +1,7 @@
+error: the cases after `except` aren't in brackets
+  --> examples/errors/except_cases_as_a_tuple.fen:12:37
+   |
+12 |     score = load("save.txt") except (.Missing(_), .Damaged(_)): 0
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: Fennec joins cases with `|`, so take the brackets off, as `except Closed() | TimedOut(): 0`: `fennec fix` makes this change

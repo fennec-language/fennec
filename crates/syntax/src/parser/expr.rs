@@ -151,7 +151,7 @@ impl Parser {
             return Err(Diagnostic::new("`except` names the failure it handles", self.span())
                 .with_help("write `except why:` and use `why` in the block, or name one case, as `except InvalidValue(): 8080`"));
         }
-        let pattern = self.pattern()?;
+        let pattern = self.failure_cases("except")?;
         if !self.at_p(Punct::Colon) {
             return Err(Diagnostic::new("`except` and its case need a `:`", self.span())
                 .with_help("write the case, a `:` and what it gives, as `except InvalidValue(): 8080`"));
@@ -181,7 +181,7 @@ impl Parser {
         }
         self.advance();
         self.expect_block_start()?;
-        let arms = self.arms()?;
+        let arms = self.arms(true)?;
         Ok(self.handler_over(start, (failure, at), arms))
     }
 

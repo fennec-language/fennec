@@ -1,0 +1,7 @@
+error: the cases after `except` aren't in brackets
+  --> examples/errors/except_case_arm_as_a_tuple.fen:13:14
+   |
+13 |         case (.Missing(_), .Damaged(_)):
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: Fennec joins cases with `|`, so take the brackets off, as `case Closed() | TimedOut():`: `fennec fix` makes this change

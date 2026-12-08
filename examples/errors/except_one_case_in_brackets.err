@@ -1,0 +1,7 @@
+error: the cases after `except` aren't in brackets
+  --> examples/errors/except_one_case_in_brackets.fen:11:27
+   |
+11 |     part = find(2) except (Lost()): 0
+   |                           ^^^^^^^^
+   |
+   = help: take the brackets off, as `except Closed() | TimedOut(): 0`: `fennec fix` makes this change

@@ -1,0 +1,12 @@
+# One case after `except` isn't in brackets either, as
+#     part = find(2) except Lost(): 0
+error Lost:
+    reason: str
+
+def find(n: int) -> int fails Lost:
+    if n > 1: fail Lost(reason="no such part")
+    return n
+
+def main(stdout: Stdout):
+    part = find(2) except (Lost()): 0
+    stdout.print(part)

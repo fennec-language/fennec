@@ -702,7 +702,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output()?));
-    let pinned_outcome = pinned_outcome("floats_ordered_as_decided", source)?;
+    let pinned_outcome = pinned_outcome("floats_ordered_as_decided")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(
@@ -790,7 +790,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome("floats_as_decided", source)?;
+    let pinned_outcome = pinned_outcome("floats_as_decided")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(

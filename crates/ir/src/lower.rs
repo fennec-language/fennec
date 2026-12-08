@@ -168,7 +168,7 @@ fn lower_from(
 /// the types found for its own spans (#2056); nothing after this finds anything by span. So is
 /// the call each copy of the standard library's text a `with` wrote in is for.
 fn at_the_text(program: &mut Program, module: &Module) {
-    passed_through_sources(program, &module.own_calls);
+    passed_through_sources(program, module);
     let copied = &module.copied;
     program.std_calls = module
         .std_calls
@@ -178,24 +178,31 @@ fn at_the_text(program: &mut Program, module: &Module) {
     if copied.is_empty() {
         return;
     }
+    let at_text = |spans: &mut [Span]| spans.iter_mut().for_each(|span| *span = span.copied_from(copied));
     let functions = program.functions.iter_mut().chain(&mut program.constants);
     for block in functions.flat_map(|function| &mut function.blocks) {
         for inst in &mut block.insts {
             inst.span = inst.span.copied_from(copied);
+            at_text(&mut inst.through);
         }
-        if let Terminator::NoMatch { span, .. } | Terminator::Stop { span, .. } = &mut block.end {
+        if let Terminator::NoMatch { span, through, .. } | Terminator::Stop { span, through, .. } =
+            &mut block.end
+        {
             *span = span.copied_from(copied);
+            at_text(through);
         }
     }
 }
 
 /// What fails in a copy of a `with` source the program writes, and leaves it, passes up through
-/// the `with`'s call, as it would out of the source's own function: each place in the copy an
-/// error is raised or passed at is followed by the call's, and so on out for a copy inside
-/// another. What fails in a function lifted out of the copy, as an arrow written in the source,
-/// leaves only that function, so it takes no call's place: a lifted function, named with a `#`,
-/// with none of the program's text but the copy's.
-fn passed_through_sources(program: &mut Program, calls: &[fennec_syntax::SourceCopy]) {
+/// the `with`'s call, as it would out of the source's own function. Each step in a copy notes the
+/// calls it's in (`Inst::through`), out to the function's own text, for what crashes there; each
+/// place in one an error is raised or passed at is followed by those calls'. A step in a copy of
+/// the standard library's text is where its `with` is. What fails in a function lifted out of the
+/// copy, as an arrow written in the source, leaves only that function, so it takes no call's
+/// place: a lifted function, named with a `#`, with none of the program's text but the copy's.
+fn passed_through_sources(program: &mut Program, module: &Module) {
+    let calls = &module.own_calls;
     if calls.is_empty() {
         return;
     }
@@ -211,30 +218,45 @@ fn passed_through_sources(program: &mut Program, calls: &[fennec_syntax::SourceC
             .map(|inst| inst.span)
             .filter(|span| *span != Span::default() && span.start < Span::WRITTEN)
             .collect();
+        let through_of = |span: Span| -> Box<[Span]> {
+            let mut at = if span.in_std_copy() { span.called_at(&module.std_calls) } else { span };
+            let mut through = Vec::new();
+            while let Some(copy) = at.copy_in(calls) {
+                if lifted && own.iter().all(|span| inside(copy, *span)) {
+                    break;
+                }
+                through.push(copy.call);
+                at = copy.call;
+            }
+            through.into()
+        };
         for block in &mut function.blocks {
             let mut insts = Vec::with_capacity(block.insts.len());
-            for inst in std::mem::take(&mut block.insts) {
-                let traced = match &inst.kind {
+            for mut inst in std::mem::take(&mut block.insts) {
+                inst.through = through_of(inst.span);
+                let passed = match &inst.kind {
                     InstKind::Builtin { name, args, .. }
                         if name == "error.raised" || name == "error.passed" =>
                     {
-                        Some((args.clone(), inst.span))
+                        Some(args.clone())
                     }
                     _ => None,
                 };
+                let through = inst.through.clone();
                 insts.push(inst);
-                let Some((args, mut at)) = traced else { continue };
-                while let Some(copy) = at.copy_in(calls) {
-                    if lifted && own.iter().all(|span| inside(copy, *span)) {
-                        break;
-                    }
+                let Some(args) = passed else { continue };
+                for call in through {
                     let name = "error.passed".to_owned();
                     let kind = InstKind::Builtin { dest: None, name, args: args.clone(), changes: true };
-                    insts.push(Inst { kind, span: copy.call });
-                    at = copy.call;
+                    insts.push(Inst::at(kind, call));
                 }
             }
             block.insts = insts;
+            if let Terminator::NoMatch { span, through, .. } | Terminator::Stop { span, through, .. } =
+                &mut block.end
+            {
+                *through = through_of(*span);
+            }
         }
     }
 }
@@ -838,11 +860,11 @@ impl<'a> Lowering<'a> {
         let Some(block) = self.blocks.get_mut(self.current.0) else { return };
         for handle in &handles {
             let lock = InstKind::Lock { handle: handle.clone(), write: false };
-            block.insts.push(Inst { kind: lock, span });
+            block.insts.push(Inst::at(lock, span));
         }
-        block.insts.push(Inst { kind, span });
+        block.insts.push(Inst::at(kind, span));
         for handle in handles.into_iter().rev() {
-            block.insts.push(Inst { kind: InstKind::Unlock { handle }, span });
+            block.insts.push(Inst::at(InstKind::Unlock { handle }, span));
         }
     }
 

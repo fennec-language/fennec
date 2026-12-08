@@ -7,7 +7,7 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     apart_from, both_built, both_built_unpinned, count, counts_of, fennec, fennec_literal, folder,
-    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    not_native_yet, outcome, pinned_outcome, printed_and_counts, printed_by,
     prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
     prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
@@ -933,7 +933,7 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "own_text_inside")?;
+    let pinned_outcome = pinned_outcome("own_text_inside")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())
@@ -1112,7 +1112,7 @@ fn values_read_from_their_blocks_show_as_pinned() -> std::io::Result<()> {
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "shown_values")?;
+    let pinned_outcome = pinned_outcome("shown_values")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())

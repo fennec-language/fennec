@@ -321,7 +321,11 @@ impl Lowering<'_> {
         let (then, broken) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: cond?, then, otherwise: broken });
         self.current = broken;
-        self.finish(Terminator::Stop { message: broken_rule(owner, field, WRITTEN), span });
+        self.finish(Terminator::Stop {
+            message: broken_rule(owner, field, WRITTEN),
+            span,
+            through: Box::default(),
+        });
         self.current = then;
         Ok(())
     }
@@ -618,7 +622,11 @@ impl Lowering<'_> {
             let name = "assert.sides".to_owned();
             self.emit(InstKind::Builtin { dest: None, name, args: vec![left, right], changes: false }, span);
         }
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = then;
         Ok(())
     }
@@ -652,7 +660,11 @@ impl Lowering<'_> {
             },
             span,
         );
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = failing;
         let why = self.temporary(*error.clone());
         self.emit(InstKind::GetErr { dest: why, value: held }, span);
@@ -672,7 +684,11 @@ impl Lowering<'_> {
             },
             span,
         );
-        self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
+        self.finish(Terminator::Stop {
+            message: "this assertion failed".to_owned(),
+            span,
+            through: Box::default(),
+        });
         self.current = done;
         Ok(())
     }

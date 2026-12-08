@@ -825,6 +825,7 @@ mod tests {
                 (Rc::from("name"), Element::Str),
                 (Rc::from("tags"), Element::List(Rc::new(Element::Str))),
             ],
+            tuple: false,
         });
         let tables = Tables { elements: vec![held, Rc::new(Element::Str)], ..Tables::default() };
         start(tables, crate::Inputs::default());

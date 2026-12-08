@@ -12,7 +12,13 @@ const LONG: &str = "a name long enough for a block of its own";
 
 fn named(name: &str, fields: Vec<(&str, Element)>) -> Element {
     let fields = fields.into_iter().map(|(field, element)| (Rc::from(field), element)).collect();
-    Element::Struct { name: Rc::from(name), fields }
+    Element::Struct { name: Rc::from(name), fields, tuple: false }
+}
+
+/// A tuple of a number and a string's header, laid out as a struct, as a backend lays one out.
+fn int_and_text() -> Element {
+    let fields = vec![(Rc::from("0"), Element::Int), (Rc::from("1"), Element::Text)];
+    Element::Struct { name: Rc::from("(int, str)"), fields, tuple: true }
 }
 
 /// A struct of five words: a number, a string's header and a list.
@@ -39,7 +45,7 @@ fn point_or_text() -> Element {
 /// `Point`, a result of a `Point` or a string, a `Visit` of two numbers, and a string held as its
 /// header: numbers 0 to 5.
 fn elements() -> Vec<Rc<Element>> {
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let none: Vec<(Rc<str>, Element)> = Vec::new();
     let maybe = Element::Enum {
         name: Rc::from("Option[Point]"),
@@ -607,7 +613,7 @@ fn a_call_for_values_in_place_on_a_dict_of_one_word_values_stops_the_program() {
 #[test]
 fn the_buffer_is_made_for_each_run_as_long_as_that_runs_widest_kind() {
     // A first run whose widest kind of item is a tuple of four words.
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let tables = Tables {
         shapes: vec![Rc::new(Element::Str)],
         elements: vec![Rc::new(pair)],

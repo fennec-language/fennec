@@ -873,6 +873,7 @@ mod tests {
                     (Rc::from("hp"), Element::Int),
                     (Rc::from("pet"), Element::Maybe(Rc::new(text.clone()))),
                 ],
+                tuple: false,
             }),
             Rc::new(Element::Enum {
                 name: Rc::from("Order"),

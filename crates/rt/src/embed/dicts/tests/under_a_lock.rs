@@ -31,7 +31,7 @@ fn result_of() -> Element {
 /// and the string's: for a lock's cell. Kinds 0 to 3 are a `Point`, a tuple, an optional `Point`
 /// and a result.
 fn started_holding(element: u32) {
-    let pair = named("(int, str)", vec![("0", Element::Int), ("1", Element::Text)]);
+    let pair = int_and_text();
     let none: Vec<(Rc<str>, Element)> = Vec::new();
     let maybe = Element::Enum {
         name: Rc::from("Option[Point]"),

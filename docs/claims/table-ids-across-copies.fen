@@ -1,0 +1,49 @@
+# An `Id` made before a copy of a `Table` works in both copies, and one made after works only in
+# the copy it was made in. Each `add` gives a tag no other `Id` has, so an `Id` finds its item or
+# nothing however the `Table` was copied: changed after a copy, sent to a task, read out of a
+# lock, or put back by a failed `lock ... as ref`.
+from std.collections import Id, Table
+from std.concurrent import Crashed
+
+error Refused:
+    lost: Id[str]
+
+def found(names: Table[str], name_id: Id[str]) -> str:
+    return names.get(name_id) else "nothing"
+
+def add_then_fail(names: shared Table[str]) fails Refused:
+    lock names as ref held:
+        lost = held.add("lost")
+        fail Refused(lost=lost)
+
+def main(stdout: Stdout) fails Crashed:
+    mut first = Table[str]()
+    ash = first.add("ash")
+    mut second = first
+    vex = second.add("vex")
+    kit = first.add("kit")
+    stdout.print(found(first, ash), found(second, ash), vex, kit)
+    stdout.print(found(first, vex), found(second, vex), found(first, kit), found(second, kit))
+
+    # Changed after a copy: the slot `ash` had is used again in one copy only.
+    _ = second.remove(ash)
+    rex = second.add("rex")
+    stdout.print(rex, found(second, ash), found(first, ash), found(second, rex), found(first, rex))
+
+    # Sent to a task.
+    with launch(() => stdout.print("task", found(second, rex), found(second, ash)))?:
+        pass
+
+    # Put back by a failed `lock ... as ref`, so the next `add` takes the same slot, and read
+    # out of a lock.
+    shared kept = first
+    mut lost = ash
+    add_then_fail(kept) except why:
+        lost = why.lost
+    lock kept as ref held:
+        fresh = held.add("fresh")
+        stdout.print(lost, fresh, found(held, lost), found(held, fresh))
+    mut read = Table[str]()
+    lock kept as held:
+        read = held
+    stdout.print(found(read, ash), found(read, kit), found(read, lost), len(read))

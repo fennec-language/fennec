@@ -673,31 +673,33 @@ fn real_tests_run_through_llvm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A test's fakes are on its own thread, and a task it launched once reached the real disk, clock,
-/// network, environment and programs from its own: it wrote a file the test's fake `Fs` never saw.
-/// Now each is refused there, failing the test with why and what to do, and nothing reaches the
-/// disk. A task that only prints is fine, and its lines are the test's.
+/// A task a test launched uses the test's fakes, on its own thread: the file it writes is in the
+/// test's `Fs`, its request gets what the test scripted, it reads the variable the test set, and
+/// the program it runs is the test's scripted one. Once each was refused, as the fakes were on the
+/// test's thread alone. Only sleeping is refused, as the test's clock is the test's: two tasks
+/// sleeping at once would move it by both. Nothing reaches the real disk.
 #[test]
-fn a_tests_tasks_are_refused_the_real_capabilities() {
+fn a_tests_tasks_use_the_tests_fakes() {
     if !llvm_ready_for_run() {
         return;
     }
-    let dir = scratch("tasks-refused-the-real-ones").unwrap();
+    let dir = scratch("tasks-use-the-fakes").unwrap();
+    // In the scratch folder, which the run is in, so a task reaching the real disk is seen.
     let written = dir.join("written_by_a_task.txt");
     let touched = dir.join("touched_by_a_task.txt");
     let source = r#"from std.concurrent import Crashed
-from std.net import NetError
-from std.process import ProcessError
+from std.net import NetError, Response
+from std.process import Output, ProcessError
 
 def write_one(fs: Fs) fails IoError:
-    fs.write_text(WRITTEN, "from the task\n")?
+    fs.write_text("written_by_a_task.txt", "from the task\n")?
 
 def nap(clock: Clock):
     clock.sleep(2s)
 
-def reach(net: Net) fails NetError:
-    with net.connect("127.0.0.1", 9)? as conn:
-        conn.close()
+def ask(net: Net) fails NetError:
+    answer = net.get("https://example.com/weather")?
+    assert answer.text() == "sunny"
 
 def home(env: Env, stdout: Stdout):
     stdout.print(env.get("HOME") else "none")
@@ -705,49 +707,45 @@ def home(env: Env, stdout: Stdout):
 def run_it(process: Process) fails ProcessError:
     _ = process.run("touch", [TOUCHED])?
 
-def say(stdout: Stdout):
-    stdout.print("from the task")
-
 test "fs"(fs: Fs):
     with launch(() => write_one(fs)?)?:
         pass
+    assert fs.read_text("written_by_a_task.txt")? == "from the task\n"
 
 test "clock"(clock: Clock):
     with launch(() => nap(clock))?:
         pass
 
 test "net"(net: Net):
-    with launch(() => reach(net)?)?:
+    net.script("GET https://example.com/weather", Response(status=200, body="sunny".encode()))
+    with launch(() => ask(net)?)?:
         pass
+    assert net.requests() == ["GET https://example.com/weather"]
 
 test "env"(env: Env, stdout: Stdout):
+    env.set("HOME", "/home/fox")
     with launch(() => home(env, stdout))?:
         pass
+    assert stdout.captured() == "/home/fox\n"
 
 test "process"(process: Process):
+    process.script("touch", Output())
     with launch(() => run_it(process)?)?:
         pass
-
-test "prints"(stdout: Stdout):
-    with launch(() => say(stdout))?:
-        pass
-    assert stdout.captured() == "from the task\n"
+    assert process.ran() == [["touch", TOUCHED]]
 "#
-    .replace("WRITTEN", &format!("{:?}", written.to_str().unwrap()))
     .replace("TOUCHED", &format!("{:?}", touched.to_str().unwrap()));
     let path = dir.join("tasks.fen");
     std::fs::write(&path, source).unwrap();
-    let ran = fennec(&["test", "--all", path.to_str().unwrap()], "").unwrap();
+    let ran = fennec_in(&dir, &["test", "--all", path.to_str().unwrap()], "").unwrap();
     let said = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
-    assert!(said.contains("1 passed, 5 failed"), "{said}");
-    for capability in ["Fs", "Clock", "Net", "Env", "Process"] {
-        assert!(
-            said.contains(&format!(
-                "a task it started crashed: a test's tasks can't use `{capability}` yet: the test's fakes don't reach them, so it would be the real one; give the task what it needs over a channel, or run the test with `fennec test --real`"
-            )),
-            "{capability}: {said}"
-        );
-    }
+    assert!(said.contains("4 passed, 1 failed"), "{said}");
+    assert!(
+        said.contains(
+            "a task it started crashed: a test's tasks can't sleep: the test's clock is fake, and the test's alone; sleep in the test itself, or run the test with `fennec test --real`"
+        ),
+        "{said}"
+    );
     assert!(!written.exists() && !touched.exists(), "a test's task reached the real disk");
     std::fs::remove_dir_all(&dir).unwrap();
 }

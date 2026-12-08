@@ -402,7 +402,10 @@ impl Kept {
             Value::Lent(_) => return None,
             Value::Tuple(items) => Kept::Tuple(all(items)?),
             Value::Dict(pairs) => Kept::Dict(
-                pairs.iter().map(|(key, item)| Some((Kept::of(key)?, Kept::of(item)?))).collect::<Option<_>>()?,
+                pairs
+                    .iter()
+                    .map(|(key, item)| Some((Kept::of(key)?, Kept::of(item)?)))
+                    .collect::<Option<_>>()?,
             ),
             Value::Set(items) => Kept::Set(all(items)?),
             Value::Instance(instance) => Kept::Instance(Box::new(KeptInstance {
@@ -418,7 +421,10 @@ impl Kept {
                     Some(cause) => Some(Kept::of(cause)?),
                     None => None,
                 },
-                notes: instance.notes.as_ref().map(|notes| notes.iter().map(|note| Box::from(note.as_ref())).collect()),
+                notes: instance
+                    .notes
+                    .as_ref()
+                    .map(|notes| notes.iter().map(|note| Box::from(note.as_ref())).collect()),
             })),
             Value::Ok(inner) => Kept::Ok(Box::new(Kept::of(inner)?)),
             Value::Err(inner) => Kept::Err(Box::new(Kept::of(inner)?)),
@@ -464,7 +470,11 @@ impl Kept {
             Kept::Instance(instance) => Value::Instance(Rc::new(Instance {
                 type_name: Rc::from(instance.type_name.as_ref()),
                 case: instance.case.as_deref().map(Rc::from),
-                fields: instance.fields.iter().map(|(name, field)| (Rc::from(name.as_ref()), field.value())).collect(),
+                fields: instance
+                    .fields
+                    .iter()
+                    .map(|(name, field)| (Rc::from(name.as_ref()), field.value()))
+                    .collect(),
                 is_error: instance.is_error,
                 cause: instance.cause.as_ref().map(Kept::value),
                 notes: instance
@@ -475,7 +485,10 @@ impl Kept {
             Kept::Ok(inner) => Value::Ok(Rc::new(inner.value())),
             Kept::Err(inner) => Value::Err(Rc::new(inner.value())),
             Kept::Table(slots) => Value::Table(Rc::new(Table::new(
-                slots.iter().map(|(tag, item)| Slot { tag: *tag, value: item.as_ref().map(Kept::value) }).collect(),
+                slots
+                    .iter()
+                    .map(|(tag, item)| Slot { tag: *tag, value: item.as_ref().map(Kept::value) })
+                    .collect(),
             ))),
             Kept::Id(id) => Value::Id(*id),
             Kept::Capability(capability) => Value::Capability(*capability),
@@ -497,7 +510,12 @@ mod tests {
         let error = Value::made_case("ProcessError", "Failed", vec![("code", Value::Int(2))]);
         let pairs = crate::pairs::Pairs::from(vec![(Value::str("a"), Value::Float(1.5))]);
         let value = Value::tuple(vec![
-            Value::list(vec![Value::Unit, Value::None, Value::Bool(true), Value::Bytes(std::rc::Rc::from(&b"\x00\xff"[..]))]),
+            Value::list(vec![
+                Value::Unit,
+                Value::None,
+                Value::Bool(true),
+                Value::Bytes(std::rc::Rc::from(&b"\x00\xff"[..])),
+            ]),
             Value::Dict(std::rc::Rc::new(pairs)),
             Value::Set(std::rc::Rc::new(vec![Value::Int(-3)])),
             Value::Ok(std::rc::Rc::new(error.clone())),

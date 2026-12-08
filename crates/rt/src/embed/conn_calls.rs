@@ -116,13 +116,13 @@ fn answered<T>(
 
 /// What a test's fake network gives for the call, or `None` outside a test.
 fn faked(handle: i64, call: &Call, given: impl Fn() -> Vec<Value>) -> Option<Result<Value, Diagnostic>> {
-    if !with(|state| state.world().is_some_and(|world| !world.real())) {
+    if !with(|state| state.faked()) {
         return None;
     }
     let mut args = given();
     args.extend(call.timeout.map(duration_value));
     let name = call.name();
-    with(|state| state.world_mut().map(|world| world.net.socket_method(handle, &name, &args, call.at)))
+    with(|state| state.in_world(|world| world.net.socket_method(handle, &name, &args, call.at)))
 }
 
 /// A call's value as its answer: an `Err` as its failure, and anything else as `of_value` reads

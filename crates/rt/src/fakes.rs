@@ -34,9 +34,15 @@ pub(crate) enum TestCapabilities {
 /// test ends: a task still writing then has outlived its test, and what it writes goes to standard
 /// error with a warning, never into another test's. In `fennec test --real`, what's kept goes out
 /// too, as a run's output does.
+///
+/// It holds the test's world too, so the test's tasks and ranges use the test's fakes on their
+/// own threads. Each call into the world takes its lock for that call alone: a fake never waits.
 pub(crate) struct Capture {
     kept: Mutex<Captured>,
     real: bool,
+    /// The test's `TestWorld`, until the test ends. Behind a box whose type is known only where
+    /// one is made, so a program that isn't a test links none of what a test's world does.
+    world: Mutex<Option<Box<dyn std::any::Any + Send>>>,
 }
 
 #[derive(Default)]
@@ -50,12 +56,12 @@ struct Captured {
 
 impl Capture {
     pub(crate) fn new() -> Arc<Capture> {
-        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false })
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false, world: Mutex::new(None) })
     }
 
     /// The capture of a test run with `fennec test --real`, whose output also goes out.
     pub(crate) fn for_real() -> Arc<Capture> {
-        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true })
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true, world: Mutex::new(None) })
     }
 
     /// Whether it's a `fennec test --real` test's: what's kept in it goes out too.
@@ -110,6 +116,22 @@ impl Capture {
     /// Why the first task of the test that crashed did, if one has.
     pub(crate) fn crash(&self) -> Option<String> {
         self.captured().crashed.clone()
+    }
+
+    /// Holds `world` for the test and every task and range it starts.
+    pub(crate) fn hold(&self, world: TestWorld) {
+        *self.world.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(world));
+    }
+
+    /// Takes the test's world out, as the test ends, for it to go.
+    pub(crate) fn take_world(&self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.world.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    /// What `act` gives with the test's world, or `None` once the test has ended.
+    pub(crate) fn in_world<R>(&self, act: impl FnOnce(&mut TestWorld) -> R) -> Option<R> {
+        let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        world.as_mut().and_then(|world| world.downcast_mut()).map(act)
     }
 
     /// The test has ended: anything written from now on is a task's that outlived it.

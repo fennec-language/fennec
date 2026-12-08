@@ -423,8 +423,8 @@ impl Fake {
         let (method, args) = in_order(name, args);
         let found = match (method, args.as_slice()) {
             ("script", [Value::Str(request), response]) => {
-                let response =
-                    Kept::of(response).ok_or_else(|| Diagnostic::new("`script` can't keep what it was given", span))?;
+                let response = Kept::of(response)
+                    .ok_or_else(|| Diagnostic::new("`script` can't keep what it was given", span))?;
                 self.answers.insert(request.to_string(), response);
                 return Ok(Value::Unit);
             }

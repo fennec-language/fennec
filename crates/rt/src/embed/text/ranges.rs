@@ -1,8 +1,7 @@
 //! What a call reads of a slice of a text, read where it is: `text[from:to].split(x)`, `.find(x)`,
 //! `.startswith(x)` and `== x`, with no string made for the slice. A slice of a long text makes a
 //! block and copies its part in, about 540 instructions with the block's making and freeing, for a
-//! string the call reads once and lets go (`runtime-lane-perf/str-slice-options-2026-11-21.md` in
-//! the coordinator's notes). The compiler calls these where a slice's only use is the text the next
+//! string the call reads once and lets go (measured 2026-11-21). The compiler calls these where a slice's only use is the text the next
 //! call reads, so what a program sees is the same: the same answer, and no failure a slice
 //! wouldn't have.
 //!

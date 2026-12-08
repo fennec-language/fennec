@@ -51,6 +51,30 @@ It's checked at compile time and costs nothing at run time. <!-- claim: checked-
 There's no scoped `with units[target_id] as ref target:`: a `with` takes only a source, and given anything else it's a compile error that shows `ref` or a plain change. <!-- claim: there-no-scoped-with-units -->
 The one function that may return a `ref` is a type's `ref` form of `def []`, which gives a place, so `units[i].health -= 1` works on your own types too. <!-- claim: one-function-may-return-ref -->
 
+## Plain values and handles
+
+A plain value is a number, bool, text, bytes, `None`, an `Id`, or a tuple, list, set, dict, struct or enum made only of plain values. <!-- claim: plain-value-number-bool-text -->
+It copies, compares, keys a dict or set, prints, saves and crosses to a task. <!-- claim: copies-compares-keys-dict-set -->
+A handle is a function, a generator, a capability, an open resource, a channel's end or a `shared` value, and a value that holds one is a handle too. <!-- claim: handle-function-generator-capability-open -->
+A handle is passed, held and used through its methods, and nothing else: comparing one, keying a dict or set by one, printing one or saving one is a compile error that says what to do instead. <!-- claim: handle-passed-held-used-through -->
+A type with its own `def ==` or `def str` decides those with its own code. <!-- claim: type-own-def-or-def -->
+The one exception is a `shared` value, which prints outside its lock, showing what it holds as it is now. <!-- claim: one-exception-shared-value-which -->
+
+<!-- claim: what-each-value-can-do -->
+| | `==` and keys | prints | saves | crosses to a task |
+|---|---|---|---|---|
+| a plain value | yes | yes | yes | yes |
+| an `Id` | yes, though not `<` | yes, without its tag | yes | yes |
+| a `Secret` | `==`, in constant time, but not a key | no | no | yes |
+| a function | no | no | no | when everything it captures does |
+| a generator | no | no | no | no |
+| a capability | no | no | no | yes |
+| an open resource: a file, database, transaction, connection, server or socket | no | a connection, server or socket, which write their own text | no | inside the `with` that opened it |
+| a channel's end | no | no | no | yes |
+| a `shared` value | no | outside its lock | no | yes |
+
+**Not built yet:** a task given a function that captures a generator isn't refused yet (#3195). <!-- claim: not-built-yet-task-given -->
+
 ## What you can declare
 
 <!-- checked as:
@@ -1923,7 +1947,7 @@ Nothing printed is dropped: a program that ends, fails, or is asked to stop writ
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
 
 A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
-So `==`, `!=` and `in` on one, or on a struct or tuple holding one with no `def ==` of its own, are compile errors, and so are one, or what holds one, given where `T: Eq` or `T: Hashable` goes or kept as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+So it's a handle, as "Plain values and handles" says: it, and what holds one, isn't compared, a key or printed, but where a type's own `def ==` or `def str` decides. <!-- claim: so-compared-or-key-compile-errors -->
 Asking whether one that might be None is, `out is None`, is fine. <!-- claim: asking-whether-one-might-be -->
 
 ## A whole program

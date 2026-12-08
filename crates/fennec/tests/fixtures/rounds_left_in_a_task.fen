@@ -17,6 +17,6 @@ def asked(net: Net, port: int, line: str) -> str fails NetError:
 
 def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
-        with launch(() => serve(server)?)?:
+        with launch(() => serve(server))?:
             for line in ["a", "b", "c", "d", "e", "stop"]:
                 stdout.print(asked(net, port=server.port, line=line)?)

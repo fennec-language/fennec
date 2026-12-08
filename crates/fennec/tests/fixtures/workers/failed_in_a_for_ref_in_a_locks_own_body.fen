@@ -32,7 +32,7 @@ def looped(shelf: shared Shelf, count: int, limit: int, limits: list[int]) fails
 
 def ran(shelf: shared Shelf, count: int, limit: int) fails Crashed | Tooth:
     limits = [0, 1, 2, 3, 4]
-    with launch(() => looped(shelf, count=count, limit=limit, limits=limits)?) as task:
+    with launch(() => looped(shelf, count=count, limit=limit, limits=limits)) as task:
         pass
     return
 

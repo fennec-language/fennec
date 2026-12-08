@@ -1178,16 +1178,6 @@ pub mod temps {
         });
     }
 
-    /// Drops a returning function's temporaries except the value it returns.
-    pub extern "C" fn keep(mark: i64, value: i64) -> i64 {
-        with(|state| {
-            let value = if value >= mark { state.take_raw(value) } else { state.raw(value) };
-            state.temps.truncate(usize::try_from(mark).unwrap_or(0));
-            state.let_go();
-            state.push(value)
-        })
-    }
-
     pub extern "C" fn int(n: i64) -> i64 {
         with(|state| state.push(Value::Int(n)))
     }
@@ -1200,29 +1190,9 @@ pub mod temps {
         with(|state| state.push(Value::Bool(b != 0)))
     }
 
-    /// A capability as a value, for code that passes one on, like `len(args)`: a block or a
-    /// kind, as for `declare_capability`.
-    pub extern "C" fn capability(kind: i64) -> i64 {
-        with(|state| {
-            let capability = super::capabilities::value_of(state, kind);
-            state.push(capability)
-        })
-    }
-
     /// Nothing: what a function without a value gives back.
     pub extern "C" fn unit() -> i64 {
         with(|state| state.push(Value::Unit))
-    }
-
-    pub extern "C" fn none() -> i64 {
-        with(|state| state.push(Value::None))
-    }
-
-    pub extern "C" fn str(index: i64) -> i64 {
-        with(|state| {
-            let text = usize::try_from(index).ok().and_then(|at| state.tables.strings.get(at)).cloned();
-            state.push(Value::str(text.as_deref().unwrap_or_default()))
-        })
     }
 
     fn mismatch(value: &Value, wanted: &str, start: i64, end: i64) -> Diagnostic {
@@ -1319,38 +1289,6 @@ pub mod temps {
         with(|state| i8::from(matches!(state.raw(value), Value::None)))
     }
 
-    /// The value inside a successful result, or the value itself when it isn't a result.
-    /// The `at`th of `count` names a tuple is unpacked into. Fails when the value can't be
-    /// unpacked into that many names.
-    pub extern "C" fn unpack(value: i64, at: i64, count: i64, for_loop: i8, start: i64, end: i64) -> i64 {
-        attempt(|state: &mut State| {
-            let value = state.temp(value);
-            let Value::Tuple(items) = &value else {
-                let into = if for_loop != 0 { format!(" into {count} names") } else { String::new() };
-                return Err(Diagnostic::new(
-                    format!("can't unpack a {}{into}", value.type_name()),
-                    span(start, end),
-                ));
-            };
-            if super::handle(items.len()) != count {
-                return Err(Diagnostic::new(
-                    format!("can't unpack {} values into {count} names", items.len()),
-                    span(start, end),
-                ));
-            }
-            let item = usize::try_from(at).ok().and_then(|at| items.get(at)).cloned().unwrap_or(Value::Unit);
-            Ok(state.push(item))
-        })
-    }
-
-    /// A copy of a temporary. Copies share memory until one changes.
-    pub extern "C" fn copy(value: i64) -> i64 {
-        with(|state| {
-            let value = state.raw(value);
-            state.push(value)
-        })
-    }
-
     pub extern "C" fn unwrap(value: i64) -> i64 {
         with(|state| {
             let inner = match state.raw(value) {
@@ -1370,42 +1308,6 @@ pub mod temps {
                 other => other,
             };
             state.push(inner)
-        })
-    }
-
-    /// The failed result `fail error` gives back.
-    pub extern "C" fn err(error: i64, start: i64, end: i64) -> i64 {
-        attempt(|state: &mut State| {
-            let error = state.take(error);
-            super::check_error(&error, span(start, end))?;
-            Ok(state.push(Value::Err(std::rc::Rc::new(error))))
-        })
-    }
-
-    /// Whether `?` passes a value up: a failed result, or None.
-    pub extern "C" fn passes(value: i64) -> i8 {
-        with(|state| i8::from(matches!(state.raw(value), Value::Err(_) | Value::None)))
-    }
-
-    /// `value? from wrapper`: the wrapper error, caused by the one passing up.
-    pub extern "C" fn with_cause(wrapper: i64, failed: i64) -> i64 {
-        with(|state| {
-            let mut wrapper = state.take(wrapper);
-            if let (Value::Instance(instance), Value::Err(cause)) = (&mut wrapper, state.temp(failed)) {
-                std::rc::Rc::make_mut(instance).cause = Some(cause.as_ref().clone());
-            }
-            state.push(Value::Err(std::rc::Rc::new(wrapper)))
-        })
-    }
-
-    /// A successful result holding a value, unless it already is a result.
-    pub extern "C" fn ok(value: i64) -> i64 {
-        with(|state| {
-            let wrapped = match state.take_raw(value) {
-                result @ (Value::Ok(_) | Value::Err(_)) => result,
-                other => Value::Ok(std::rc::Rc::new(other)),
-            };
-            state.push(wrapped)
         })
     }
 }
@@ -1636,17 +1538,6 @@ pub mod io {
             _ => 0,
         })
     }
-
-    /// The `at`th item of a list from `items`.
-    pub extern "C" fn item(list: i64, at: i64) -> i64 {
-        with(|state| {
-            let item = match state.temp(list) {
-                Value::List(items) => usize::try_from(at).ok().and_then(|at| items.get(at)).cloned(),
-                _ => None,
-            };
-            state.push(item.unwrap_or(Value::Unit))
-        })
-    }
 }
 
 /// A failure inside the standard library is reported where the program called it.
@@ -1655,15 +1546,4 @@ fn at_failed_call(mut diagnostic: Diagnostic, call: Span) -> Diagnostic {
         diagnostic.span = call;
     }
     diagnostic
-}
-
-/// Checks a value can be failed with: it must be declared with `error`.
-fn check_error(value: &Value, span: Span) -> Result<(), Diagnostic> {
-    match value {
-        Value::Instance(instance) if instance.is_error => Ok(()),
-        other => {
-            Err(Diagnostic::new(format!("`fail` needs an error, but this is a {}", other.type_name()), span)
-                .with_help("declare error types with `error`, like `error NotFound:`"))
-        }
-    }
 }

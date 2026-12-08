@@ -2647,9 +2647,8 @@ def main(net: Net, stdout: Stdout):
 
 /// What a server echoing each request says on a connection of its own to each of `scripts`, sent
 /// whole with the sending side then closed, as `served_on` sends one. It's built on the runtime
-/// with threads, with the calls std.net makes for each request through their typed exports, or
-/// by name when `named`. A reset after what was said shows as `[reset]`.
-fn echoed_on(named: bool, scripts: &[&[u8]]) -> std::io::Result<Vec<String>> {
+/// with threads. A reset after what was said shows as `[reset]`.
+fn echoed_on(scripts: &[&[u8]]) -> std::io::Result<Vec<String>> {
     use std::io::{Read, Write};
     let source = r#"from std.net import Request, Response
 
@@ -2661,7 +2660,7 @@ def main(net: Net, stdout: Stdout):
         stdout.print(server.port)
         server.serve(respond, timeout=10s)
 "#;
-    let dir = folder(&format!("conn_calls_{}", if named { "named" } else { "typed" }))?;
+    let dir = folder("conn_calls")?;
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
@@ -2669,7 +2668,6 @@ def main(net: Net, stdout: Stdout):
         .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", "1")
-        .env("FENNEC_NAMED_CONN_CALLS", if named { "1" } else { "0" })
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
@@ -2689,11 +2687,16 @@ def main(net: Net, stdout: Stdout):
     Ok(said)
 }
 
-/// A server whose per-request calls go through their typed exports, `fennec_conn_*`, answers every
-/// byte as one calling them by name, `FENNEC_NAMED_CONN_CALLS=1`: requests with
-/// and without bodies, one after another on a connection, and each way a head or body goes wrong.
+/// A server answers each script with what its program and the language page say it should:
+/// requests with and without bodies, one after another on a connection, and each way a head or
+/// body goes wrong. The program answers every request 200, naming its method and path, without
+/// the query, in `x-asked` and sending its body back. What's wrong is answered with the status
+/// the page names, without calling the program: a line ended by a bare line feed, and a request
+/// cut short when the client closes, are each a 400, as decisions.md and `serve`'s doc say. A
+/// blank line before a request line is passed over, and nothing's reset after an answer, as the
+/// server reads what the client is still sending before it closes.
 #[test]
-fn typed_connection_calls_answer_every_byte_as_named_ones_do() -> std::io::Result<()> {
+fn a_server_answers_each_request_and_each_way_one_goes_wrong() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
@@ -2713,15 +2716,54 @@ fn typed_connection_calls_answer_every_byte_as_named_ones_do() -> std::io::Resul
         many_headers.as_bytes(),
     ];
     assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
-    let typed = echoed_on(false, &scripts)?;
-    let named = echoed_on(true, &scripts)?;
-    for (at, (typed, named)) in typed.iter().zip(&named).enumerate() {
-        assert_eq!(typed, named, "script {at}");
+    // Each answer: its status, then for the program's own its `x-asked` and body, `None` for an
+    // answer to a `HEAD`, which has no body.
+    let ok = |asked: &'static str, body: Option<&'static str>| (200, Some((asked, body)));
+    let refused = |status: u16| (status, None);
+    let wanted: [Vec<(u16, Option<(&str, Option<&str>)>)>; 10] = [
+        vec![ok("GET /a", Some(""))],
+        vec![
+            ok("GET /a", Some("")),
+            ok("POST /echo", Some("den")),
+            ok("HEAD /h", None),
+            ok("POST /empty", Some("")),
+        ],
+        vec![refused(400)],
+        vec![refused(413)],
+        vec![refused(400)],
+        vec![refused(400)],
+        vec![refused(400)],
+        vec![],
+        vec![refused(414)],
+        vec![refused(431)],
+    ];
+    let said = echoed_on(&scripts)?;
+    for (at, (said, wanted)) in said.iter().zip(&wanted).enumerate() {
+        let mut rest = said.as_str();
+        for (status, program) in wanted {
+            let (head, after) = rest
+                .split_once("\r\n\r\n")
+                .unwrap_or_else(|| panic!("script {at}: no whole answer in {said:?}"));
+            let mut lines = head.split("\r\n");
+            let status_line = lines.next().unwrap_or("");
+            assert!(status_line.starts_with(&format!("HTTP/1.1 {status} ")), "script {at}: {said:?}");
+            let headers: Vec<(String, &str)> = lines
+                .filter_map(|line| line.split_once(": "))
+                .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                .collect();
+            let header = |name: &str| headers.iter().find(|(had, _)| had == name).map(|(_, value)| *value);
+            let length: usize = header("content-length").and_then(|length| length.parse().ok()).unwrap_or(0);
+            let body_length = if matches!(program, Some((_, None))) { 0 } else { length };
+            assert!(after.len() >= body_length, "script {at}: a body cut short in {said:?}");
+            let (body, next) = after.split_at(body_length);
+            if let Some((asked, sent)) = program {
+                assert_eq!(header("x-asked"), Some(*asked), "script {at}: {said:?}");
+                assert_eq!(body, sent.unwrap_or(""), "script {at}");
+            }
+            rest = next;
+        }
+        assert_eq!(rest, "", "script {at}: more than was wanted, or a reset, in {said:?}");
     }
-    // Each script was answered, so there was something to compare: all but the one that sends
-    // only blank lines, which the server closes on with nothing said.
-    let answered = typed.iter().filter(|said| said.starts_with("HTTP/1.1 ")).count();
-    assert_eq!(answered, scripts.len() - 1, "{typed:?}");
     Ok(())
 }
 

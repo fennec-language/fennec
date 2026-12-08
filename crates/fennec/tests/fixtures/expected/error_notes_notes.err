@@ -1,12 +1,3 @@
-source 3924c9e04822564cbe12d607208a0480047e594d1d69007a3ff7296b3aa79569
-code 1
-stdout 219
-[] Missing(path="(none)")
-["first", "second"] ["first"] True Missing(path="(none)")
-Missing(path="(none)") Missing(path="(none)")
-["while loading long name", "second line\nand a third"] Broken(code=9, why="too long")
-2
-stderr 428
 error: `main` failed: Broken(code=10, why="too long")
 note: while loading a long one
 note: second line

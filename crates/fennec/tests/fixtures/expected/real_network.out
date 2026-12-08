@@ -1,6 +1,3 @@
-source 2efb55bf808fecbcace8d71ab261752b89873b9cff50fcd78fcab9dbf6612d8e
-code 0
-stdout 279
 True
 True
 hello
@@ -16,4 +13,3 @@ it worked
 looped
 the socket was closed here, so it can't be used any more
 True
-stderr 0

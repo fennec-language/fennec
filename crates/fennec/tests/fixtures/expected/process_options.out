@@ -1,6 +1,3 @@
-source baa35938cce9faaeb9f54004eebac55db8698a0aad3fae9e717cf1c1b21ab120
-code 0
-stdout 142
 one
 two
 
@@ -12,4 +9,3 @@ there's no folder `no-such-folder` to run it in
 narrowed
 
 this Process can run only `cat`, so it can't run `pwd`
-stderr 0

@@ -39,6 +39,7 @@ pub fn what_main_reaches(module: &Module) -> Module {
         files: module.files.clone(),
         copied: module.copied.clone(),
         std_calls: module.std_calls.clone(),
+        own_calls: module.own_calls.clone(),
     }
 }
 

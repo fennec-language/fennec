@@ -35,7 +35,7 @@ pub use modules::{
 };
 pub use parser::{NESTING_LIMIT, parse, parse_at, parse_prelude, parse_written};
 pub use sources::{Sources, Trace};
-pub use span::{Copied, Span, StdCall};
+pub use span::{Copied, SourceCopy, Span};
 pub use stdlib::{
     EngineDeclaration, KeptPrelude, core_to_run, engine_declarations, given, keep_prelude_in,
     module_providing, module_to_run, prelude, prelude_file_at, prelude_files, prelude_modules,

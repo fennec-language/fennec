@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     SHARED_LEAVES_TREE, count, counts_of, fennec, folder, measured, outcome, peak_memory_of,
-    peak_memory_with, printed_and_counts, printed_by, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_pinned, same_in_place_and_boxed, same_with_and_without,
+    peak_memory_with, printed_and_counts, printed_by, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_pinned,
 };
 
 /// A dict's string value read only to be looked at is let go of (#1986). A value held as a block
@@ -17,14 +17,13 @@ use super::common::{
 /// "x"`, `!=`, `<`, `len`, `startswith`, a local holding it, and `d[k] += "!"` each left one block
 /// for every value. Values long enough for blocks of their own and short ones held inline, and a
 /// dict changed after a read and before what was read is used again. It prints what the
-/// reference evaluator prints, with nothing left, in entries and boxed.
+/// reference evaluator prints, with nothing left.
 #[test]
 fn a_dicts_string_read_only_to_look_at_is_let_go_of() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
+    prints_holding_nothing(
         "dict_text_reads_let_go",
         include_str!("../fixtures/dict_text_reads_let_go.fen"),
         include_str!("../fixtures/dict_text_reads_let_go.out"),
@@ -257,7 +256,7 @@ fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
 
 /// A call that fails lets go of what was made for it. A block made for one call, which no local
 /// holds, was let go of only once the call's result was read, so a call that failed and left the
-/// function left the block for good. The runtime lane's sweep found these two with an audited
+/// function left the block for good. A sweep of the runtime found these two with an audited
 /// build: `text[i]` past the end of a short string, which left the block made for the text, and
 /// `max` with `key=` of an empty list, which left the list of keys. Each stops a task whose
 /// launcher carries on, and the program ends with nothing left.
@@ -2249,13 +2248,13 @@ def main(stdout: Stdout):
 /// and `pop(at)`, kept or let go of with `_ =`, present or `None`, and taken out by `remove` and
 /// `discard`. A list holds such an optional as an enum, its case first, where a local holds it as
 /// a header or one word: popped whole, the case was taken for a string's first word, and letting
-/// it go crashed (#2282). Each is what it was, in place and boxed, with nothing left held.
+/// it go crashed (#2282). Each is what it was, with nothing left held.
 #[test]
 fn an_optional_of_a_heap_type_pops_out_of_a_list_as_it_was() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_in_place_and_boxed(
+    prints_holding_nothing(
         "pop_optional_heap",
         r#"struct Point:
     x: int

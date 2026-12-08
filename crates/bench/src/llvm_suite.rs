@@ -1,5 +1,5 @@
 //! `fennec-bench llvm-suite`: every kernel built by `fennec build --release` beside its
-//! overflow-checked Rust twin, the way the LLVM lane compares them. Each is counted where
+//! overflow-checked Rust twin, the way the code generator's work is compared. Each is counted where
 //! instructions can be counted, and timed on whatever machine this runs on: it and its twin run
 //! ten times each, taking turns and swapping which goes first, and each side's best run counts,
 //! which filters out other work on a shared machine. The medians stay beside them, so noise

@@ -90,7 +90,7 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
 /// None is made where it could change what the function means: where a parameter has the name,
 /// which a call may give by name; where it's called, or written as a named argument or after
 /// a `.`, as a field's or a method's; or where the new name is written in the function already.
-pub fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
+pub(crate) fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     let mut defs = Vec::new();
     fennec_syntax::read::each_function(module, &mut |def| defs.push(def));
     let mut renamed = HashSet::new();

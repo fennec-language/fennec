@@ -280,6 +280,16 @@ export def crash_cleanup(cleanup: () -> str)
 @intrinsic
 export def crash_cleanup_done(cleanup: () -> str)
 
+## Marks `cleanup` as `crash_cleanup` does, in a function that fails with `F`. It takes the
+## failure passing, `None` for a crash, and fails with what passes on: for a crash, what the crash
+## might be caught with, which `said` says for the crash's note when it isn't.
+@intrinsic
+export def crash_cleanup_failing[F](cleanup: (F?) -> str fails F, said: (F) -> str)
+
+## Ends what `crash_cleanup_failing(cleanup, said)` started.
+@intrinsic
+export def crash_cleanup_failing_done[F](cleanup: (F?) -> str fails F)
+
 ## Starts `task` beside the caller, and gives back its handle for `launch_end`. `task` is a
 ## closure taking nothing, which may fail. `inbox` is the channel it reads its inbox from, or 0:
 ## that one is closed when the task ends, however it ends, since nothing reads it after.

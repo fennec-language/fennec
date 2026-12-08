@@ -77,7 +77,12 @@ impl Unlowered {
             .flat_map(|function| &function.blocks)
             .flat_map(|block| &block.insts);
         for inst in insts {
-            if let InstKind::Call { function, .. } | InstKind::MakeClosure { function, .. } = &inst.kind
+            let named = match &inst.kind {
+                InstKind::Call { function, .. } | InstKind::MakeClosure { function, .. } => Some(function),
+                InstKind::CrashCleanup { said, .. } => said.as_ref(),
+                _ => None,
+            };
+            if let Some(function) = named
                 && !self.known.contains(function)
             {
                 self.called.insert(function.clone());
@@ -574,6 +579,24 @@ impl Lowering<'_> {
         made
     }
 
+    /// The function a closure in `local` was made of, where it captures nothing, through the copies
+    /// it was passed on in: what says a crash cleanup's failure, which the backend calls by name.
+    fn closure_function(&self, local: LocalId) -> Lowered<String> {
+        let mut held = local;
+        for _ in 0..self.blocks.iter().map(|block| block.insts.len()).sum::<usize>() {
+            let made =
+                self.blocks.iter().flat_map(|block| &block.insts).find(|inst| inst.kind.dest() == Some(held));
+            match made.map(|inst| &inst.kind) {
+                Some(InstKind::MakeClosure { function, captures, .. }) if captures.is_empty() => {
+                    return Ok(function.clone());
+                }
+                Some(InstKind::Copy { value: Operand::Local(from), .. }) => held = *from,
+                _ => break,
+            }
+        }
+        Err("what says a crash cleanup's failure is a function capturing nothing".to_owned())
+    }
+
     /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
     fn lowered_intrinsic(
         &mut self,
@@ -592,17 +615,22 @@ impl Lowering<'_> {
                 let raw = ("intrinsics.launch_take", 3, 2);
                 self.taken_or_none(dest, values, write_backs, raw, span)
             }
-            "intrinsics.crash_cleanup" | "intrinsics.crash_cleanup_done" => {
+            "intrinsics.crash_cleanup_done" | "intrinsics.crash_cleanup_failing_done" => {
                 let [cleanup] = values.as_slice() else {
                     return Err("a crash's cleanup is one closure".to_owned());
                 };
-                let cleanup = cleanup.clone();
-                let kind = if intrinsic == "intrinsics.crash_cleanup" {
-                    InstKind::CrashCleanup { cleanup }
-                } else {
-                    InstKind::CrashCleanupDone { cleanup }
+                self.emit(InstKind::CrashCleanupDone { cleanup: cleanup.clone() }, span);
+                Ok(None)
+            }
+            // A cleanup, and in a function that fails, what says its failure: a function capturing
+            // nothing, named for the backend to call.
+            "intrinsics.crash_cleanup" | "intrinsics.crash_cleanup_failing" => {
+                let (cleanup, said) = match values.as_slice() {
+                    [cleanup] => (cleanup.clone(), None),
+                    [cleanup, Operand::Local(said)] => (cleanup.clone(), Some(self.closure_function(*said)?)),
+                    _ => return Err("a crash's cleanup is a closure, and what says its failure".to_owned()),
                 };
-                self.emit(kind, span);
+                self.emit(InstKind::CrashCleanup { cleanup, said }, span);
                 Ok(None)
             }
             // A failure noted as raised at the place given, where lend lowering wrote a `fail`
@@ -1247,7 +1275,7 @@ fn gives_a_value(ty: &Type) -> bool {
 }
 
 /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
-const LOWERED: [&str; 7] = [
+const LOWERED: [&str; 9] = [
     "intrinsics.abandoning",
     "intrinsics.raised",
     "intrinsics.channel_receive",
@@ -1255,6 +1283,8 @@ const LOWERED: [&str; 7] = [
     "intrinsics.launch",
     "intrinsics.crash_cleanup",
     "intrinsics.crash_cleanup_done",
+    "intrinsics.crash_cleanup_failing",
+    "intrinsics.crash_cleanup_failing_done",
 ];
 
 /// The local a `ref self` method is called on by its name, and its name.

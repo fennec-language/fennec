@@ -108,7 +108,7 @@ pub(crate) fn operands(inst: &InstKind) -> Vec<&Operand> {
         InstKind::SetSlot { generator, value, .. } => vec![generator, value],
         InstKind::Lock { handle, .. }
         | InstKind::Unlock { handle }
-        | InstKind::CrashCleanup { cleanup: handle }
+        | InstKind::CrashCleanup { cleanup: handle, .. }
         | InstKind::CrashCleanupDone { cleanup: handle } => vec![handle],
         InstKind::LockAll { handles } => handles.iter().map(|(handle, _)| handle).collect(),
         InstKind::UnlockAll { handles } => handles.iter().collect(),

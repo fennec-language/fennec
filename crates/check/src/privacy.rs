@@ -53,7 +53,7 @@ pub(crate) fn named_constructors(def: &TypeDef) -> Vec<&str> {
 /// program means: each place the name is written is a name, not a field or method of that name
 /// or one reached with `.`, the name isn't in an f-string, and the new name isn't written
 /// anywhere already or one the language provides.
-pub fn add_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
+pub(crate) fn add_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     for diagnostic in diagnostics.iter_mut() {
         let Some(fennec_syntax::Kind::TopLevelUnderscore { name }) = diagnostic.kind() else { continue };
         if !diagnostic.fixes.is_empty() {

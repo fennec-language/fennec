@@ -1185,7 +1185,10 @@ impl Lowering<'_> {
             leave_when_abandoned(&mut block, at);
             // A crash runs the `else:` too: it's a function of its own, marked where the block
             // starts and unmarked wherever the block ends or fails, before any cleanup runs.
-            let crash = on_crash(otherwise, at);
+            // With a failure type, a crash's cleanup takes the failure passing, when there is one,
+            // and fails with what passes on.
+            let failure = self.held_failure().map(|held| TypeExpr { optional: false, ..held });
+            let crash = on_crash(otherwise, failure, at);
             let unmarked = unmarked_first(crash.as_ref(), otherwise);
             if self.held_failure().is_none() {
                 cleanup_reads_kept(&mut block, &unmarked, at);
@@ -1197,7 +1200,7 @@ impl Lowering<'_> {
             let mut block = self.on_failure(&unmarked, block, at);
             let mut lent: Vec<Stmt> = binding.into_iter().collect();
             if let Some((made, marked, _)) = &crash {
-                lent.push(made.clone());
+                lent.extend(made.iter().cloned());
                 lent.push(marked.clone());
             }
             if caller.ways.any() {
@@ -2262,11 +2265,14 @@ fn failed_arm(otherwise: &[Stmt], span: Span) -> MatchArm {
 fn failing_with(error: Expr, otherwise: &[Stmt], span: Span) -> Vec<Stmt> {
     if !otherwise.iter().any(cleanup_fails) {
         let mut failed = cleanup_copy(otherwise);
+        passing_noted(&mut failed, &error, (false, &mut 0), span);
         failed.push(stmt(StmtKind::Fail(error), span));
         return failed;
     }
     let held = format!("failed__noted{}", here(span).start);
-    let mut cleanup = noted(&cleanup_copy(otherwise), &held, span);
+    let mut copy = cleanup_copy(otherwise);
+    passing_noted(&mut copy, &name(&held, span), (false, &mut 0), span);
+    let mut cleanup = noted(&copy, &held, span);
     cleanup.push(stmt(StmtKind::Break, span));
     let always = Expr { kind: ExprKind::Bool(true), span: here(span) };
     vec![
@@ -2274,6 +2280,53 @@ fn failing_with(error: Expr, otherwise: &[Stmt], span: Span) -> Vec<Stmt> {
         stmt(StmtKind::While { cond: always, body: cleanup }, span),
         stmt(StmtKind::Fail(name(&held, span)), span),
     ]
+}
+
+/// A cleanup whose `fail`s inside a `match`, which take the place of the failure `passing` rather
+/// than being notes on it, as a `with launch`'s does with its task's failure, each carry `passing`
+/// as a note: nothing passing is dropped. `in_arm` says `body` is a case's. Not in a function or
+/// an arrow function written in it, whose `fail`s are theirs.
+fn passing_noted(body: &mut Vec<Stmt>, passing: &Expr, (in_arm, made): (bool, &mut usize), span: Span) {
+    let mut at = 0;
+    while at < body.len() {
+        let Some(each) = body.get_mut(at) else { return };
+        if let (true, StmtKind::Fail(failure)) = (in_arm, &each.kind) {
+            *made += 1;
+            let replaced = format!("failed__instead{}_{made}", here(span).start);
+            let instead = vec![
+                assign(&replaced, failure.clone(), true, None),
+                note_on(&replaced, passing.clone(), span),
+                stmt(StmtKind::Fail(name(&replaced, span)), each.span),
+            ];
+            let count = instead.len();
+            body.splice(at..=at, instead);
+            at += count;
+            continue;
+        }
+        if !matches!(each.kind, StmtKind::Def(_)) {
+            for block in blocks_in(each) {
+                passing_noted(block, passing, (in_arm, made), span);
+            }
+            if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind {
+                arms_noted(value, passing, made, span);
+            }
+        }
+        at += 1;
+    }
+}
+
+/// The cases of a `match` that is `value`, or the leaving default of an `else` it is, with their
+/// `fail`s carrying `passing` as a note (see `passing_noted`).
+fn arms_noted(value: &mut Expr, passing: &Expr, made: &mut usize, span: Span) {
+    match &mut value.kind {
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                passing_noted(&mut arm.body, passing, (true, made), span);
+            }
+        }
+        ExprKind::Else { default, .. } => arms_noted(default, passing, made, span),
+        _ => {}
+    }
 }
 
 /// A `lend`'s `else:` written in once more, as before each way the block fails, on spans of its
@@ -2641,7 +2694,7 @@ fn cleanup_reads_kept(block: &mut [Stmt], cleanup: &[Stmt], at: Span) {
 }
 
 /// A cleanup that unmarks what a crash runs before it runs, when there's one.
-fn unmarked_first(crash: Option<&(Stmt, Stmt, Stmt)>, otherwise: &[Stmt]) -> Vec<Stmt> {
+fn unmarked_first(crash: Option<&(Vec<Stmt>, Stmt, Stmt)>, otherwise: &[Stmt]) -> Vec<Stmt> {
     match crash {
         Some((_, _, done)) => std::iter::once(done.clone()).chain(otherwise.iter().cloned()).collect(),
         None => otherwise.to_vec(),
@@ -2727,32 +2780,114 @@ fn instead_of_fails(body: &mut [Stmt], instead: &Expr) {
 /// What starts the name of the function a crash in a `with` block runs.
 pub(crate) const ON_CRASH: &str = "crash__cleanup";
 
-/// What a crash in a `with` block runs: the source's `except:` cleanup as a function taking
-/// nothing and giving back how it failed, as text, or nothing, the call that marks it to run, and
-/// the call that unmarks it. `None` with no cleanup.
-fn on_crash(otherwise: &[Stmt], at: Span) -> Option<(Stmt, Stmt, Stmt)> {
+/// What starts the name of the function that says how a crash's cleanup failed.
+pub(crate) const CRASH_SAID: &str = "crash__said";
+
+/// What a crash in a `with` block runs, the call that marks it to run, and the call that unmarks
+/// it. `None` with no cleanup.
+///
+/// In a function with no failure type, it's the source's `except:` cleanup as a function taking
+/// nothing and giving back how it failed, as text, or nothing.
+///
+/// In one that fails with `failure`, F, it's `crash__cleanupN(passing: F?) -> str fails F`, with
+/// `crash__saidN(failure: F) -> str` beside it, which the marking call names too:
+/// - given `None`, it runs the cleanup as a crash runs it: what it fails with is what the crash
+///   might be caught with, and `crash__saidN` says it for a note when it isn't; it gives back `""`;
+/// - given the failure passing, it runs the cleanup as a failure's cleanup, as the block's own
+///   failure path does: a failure of the cleanup's own is a note on the one passing, a task's that
+///   takes its place carries it as a note, and it fails with what passes on.
+fn on_crash(otherwise: &[Stmt], failure: Option<TypeExpr>, at: Span) -> Option<(Vec<Stmt>, Stmt, Stmt)> {
     if otherwise.is_empty() {
         return None;
     }
-    let held = format!("{ON_CRASH}{}", here(at).start);
-    let body = as_written(otherwise, &held, at);
+    let start = here(at).start;
+    let held = format!("{ON_CRASH}{start}");
+    let text =
+        || Some(TypeExpr { name: "str".to_owned(), args: Vec::new(), optional: false, span: here(at) });
+    let call = |intrinsic: &str, given: &[&str]| {
+        let callee = Box::new(name(&format!("intrinsics.{intrinsic}"), at));
+        let args = given
+            .iter()
+            .map(|each| fennec_syntax::Arg { name: None, is_mut: false, value: name(each, at) })
+            .collect();
+        stmt_value(Expr { kind: ExprKind::Call { callee, args }, span: here(at) })
+    };
+    let param = |named: &str, ty: TypeExpr| fennec_syntax::Param {
+        name: named.to_owned(),
+        ty: Some(ty),
+        is_mut: false,
+        is_self: false,
+        default: None,
+        span: here(at),
+    };
+    let def =
+        |named: &str, params: Vec<fennec_syntax::Param>, fails: Option<TypeExpr>, body: Vec<Stmt>| FnDef {
+            name: named.to_owned(),
+            generics: Vec::new(),
+            params,
+            ret: text(),
+            arrow: None,
+            fails,
+            body,
+            annotations: Vec::new(),
+            span: here(at),
+        };
+    let Some(failure) = failure else {
+        let made = def(&held, Vec::new(), None, as_written(otherwise, &held, at));
+        let made = vec![stmt(StmtKind::Def(Box::new(made)), at)];
+        return Some((made, call("crash_cleanup", &[&held]), call("crash_cleanup_done", &[&held])));
+    };
+    let said_as = format!("{CRASH_SAID}{start}");
+    let said_of = format!("failure__said{start}");
+    let says = vec![stmt(StmtKind::Return(Some(said(name(&said_of, at), at))), at)];
+    let says = def(&said_as, vec![param(&said_of, failure.clone())], None, says);
+    let passing = format!("passing__crash{start}");
+    let mut body = vec![stmt(
+        StmtKind::If {
+            branches: vec![(is_held(&passing, at), failing_with(name(&passing, at), otherwise, at))],
+            otherwise: None,
+        },
+        at,
+    )];
+    body.extend(as_failing(otherwise, &held, at));
+    let held_as = TypeExpr { optional: true, ..failure.clone() };
+    let made = def(&held, vec![param(&passing, held_as)], Some(failure), body);
+    let made = vec![stmt(StmtKind::Def(Box::new(says)), at), stmt(StmtKind::Def(Box::new(made)), at)];
+    Some((
+        made,
+        call("crash_cleanup_failing", &[&held, &said_as]),
+        call("crash_cleanup_failing_done", &[&held]),
+    ))
+}
+
+/// A cleanup as a crash runs it where the function fails: a function of its own, written as it is,
+/// and called, a failure passing up out of it passing on as the crash's cleanup's own, then `""`.
+fn as_failing(cleanup: &[Stmt], held: &str, at: Span) -> Vec<Stmt> {
+    let inner = format!("{held}_body");
     let def = FnDef {
-        name: held.clone(),
+        name: inner.clone(),
         generics: Vec::new(),
         params: Vec::new(),
-        ret: Some(TypeExpr { name: "str".to_owned(), args: Vec::new(), optional: false, span: here(at) }),
+        ret: None,
         arrow: None,
         fails: None,
-        body,
+        body: cleanup_copy(cleanup),
         annotations: Vec::new(),
         span: here(at),
     };
-    let call = |intrinsic: &str| {
-        let callee = Box::new(name(&format!("intrinsics.{intrinsic}"), at));
-        let given = fennec_syntax::Arg { name: None, is_mut: false, value: name(&held, at) };
-        stmt_value(Expr { kind: ExprKind::Call { callee, args: vec![given] }, span: here(at) })
+    let call = Expr {
+        kind: ExprKind::Call { callee: Box::new(name(&inner, at)), args: Vec::new() },
+        span: here(at),
     };
-    Some((stmt(StmtKind::Def(Box::new(def)), at), call("crash_cleanup"), call("crash_cleanup_done")))
+    // A cleanup with no `?` or `fail` of its own can't fail, and a `?` on its call would be refused
+    // as passing up nothing.
+    let ran = if can_fail(cleanup) {
+        Expr { kind: ExprKind::Try { value: Box::new(call), context: None }, span: here(at) }
+    } else {
+        call
+    };
+    let nothing = Expr { kind: ExprKind::Str(String::new()), span: here(at) };
+    vec![stmt(StmtKind::Def(Box::new(def)), at), stmt_value(ran), stmt(StmtKind::Return(Some(nothing)), at)]
 }
 
 /// A cleanup as a crash runs it, giving back how it failed, as text, for the runtime to note on

@@ -1,4 +1,4 @@
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 def build(base: str, count: int) -> str:
     return f"{base}{base}{count}"
@@ -26,7 +26,7 @@ def second_task(inbox: Inbox[int], base: str, stdout: Stdout):
             stdout.print("B same:", held == build(base, 2))
             stdout.print(held)
 
-def main(clock: Clock, stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(clock: Clock, stdout: Stdout) fails Closed | Crashed | TimedOut:
     base = "the same long text for both tasks, more than twenty three bytes in all"
     with launch((inbox) => second_task(inbox, base, stdout), inbox_size=4)? as to_second:
         with launch((inbox) => first_task(inbox, base, stdout), inbox_size=4)? as to_first:

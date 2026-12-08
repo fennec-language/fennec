@@ -71,7 +71,11 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
                     format!("`{name}` is {what}, so a local can't take its name: try `{instead}`"),
                     span,
                 )
-                .with_help(format!("name it for what it holds, so `{name}` stays the language's")),
+                .with_help(format!("name it for what it holds, so `{name}` stays the language's"))
+                .with_kind(fennec_syntax::Kind::ReservedLocal {
+                    name: name.to_owned(),
+                    instead: instead.to_owned(),
+                }),
             );
         }
     }
@@ -79,9 +83,6 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
     found.dedup_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     found
 }
-
-/// The words that end a local's refusal and say the name it could take instead.
-const TRY_INSTEAD: &str = ", so a local can't take its name: try `";
 
 /// Gives each refusal of a local named after a builtin its fix, which renames it to the name
 /// the refusal says, everywhere it's written in its function: a method's, a top-level
@@ -94,11 +95,12 @@ pub fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module
     fennec_syntax::read::each_function(module, &mut |def| defs.push(def));
     let mut renamed = HashSet::new();
     for diagnostic in diagnostics.iter_mut() {
+        let Some(fennec_syntax::Kind::ReservedLocal { name, instead }) = diagnostic.kind() else { continue };
         if !diagnostic.fixes.is_empty() {
             continue;
         }
-        let Some((said, instead)) = diagnostic.message.split_once(TRY_INSTEAD) else { continue };
-        let (Some(old), Some(new)) = (said.split('`').nth(1), instead.strip_suffix('`')) else { continue };
+        let (old, new) = (name.clone(), instead.clone());
+        let (old, new) = (old.as_str(), new.as_str());
         let at = diagnostic.span.start;
         let Some(def) = defs.iter().filter(|def| def.span.start <= at).max_by_key(|def| def.span.start)
         else {

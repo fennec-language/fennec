@@ -3,7 +3,7 @@
 # Each stops listening as it leaves, so the channel keeps nothing for a loop that's over (#2920).
 # So does each inbox, copied into a task of its own, once that copy, its last, goes: what
 # `FENNEC_COUNTS` says was listened to is all unlistened.
-from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 from std.time import Duration
 
 error Boom:
@@ -25,14 +25,14 @@ def listens(hits: Channel[int], ready: Sender[int], how: int) -> int fails Boom 
     return 0
 
 # Pings until the listener answers that it's listening, then sends what has it leave.
-def started(hits: Channel[int], ready: Channel[int]) fails Closed | Timeout:
+def started(hits: Channel[int], ready: Channel[int]) fails Closed | TimedOut:
     while True:
         hits.send(-1)?
-        heard = ready.receive_within(Duration(nanos=50_000_000)) except Timeout(): continue
+        heard = ready.receive_within(Duration(nanos=50_000_000)) except TimedOut(): continue
         if heard is not None: break
     hits.send(1)?
 
-def round(hits: Channel[int], how: int) fails Boom | Closed | Crashed | Timeout:
+def round(hits: Channel[int], how: int) fails Boom | Closed | Crashed | TimedOut:
     with channel[int](size=4) as ready:
         back = ready.sender()
         if how == 3:
@@ -47,7 +47,7 @@ def drains(inbox: Inbox[int]) -> int:
     got = inbox.receive() else 0
     return got
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     with channel[int](size=64, to=.Every) as hits:
         for how in range(4):
             mut left = 0

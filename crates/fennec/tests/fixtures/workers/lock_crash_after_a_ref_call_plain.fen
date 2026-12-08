@@ -2,7 +2,7 @@
 # a plain argument, then crashes under the next lock, whose rollback puts the
 # bag back as the last lock left it. Its owner then locks the bag again and prints it (#2516).
 
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 struct Bag:
     items: list[int]
@@ -20,7 +20,7 @@ def changes(inbox: Inbox[int], bag: shared Bag):
             held.counts.discard("a")
             held.add_twice(number)
 
-def handed(bag: shared Bag, numbers: list[int]) fails Crashed | Closed | Timeout:
+def handed(bag: shared Bag, numbers: list[int]) fails Crashed | Closed | TimedOut:
     with launch((inbox) => changes(inbox, bag))? as sends:
         for number in numbers:
             sends.send(number)?
@@ -32,7 +32,7 @@ def main(stdout: Stdout):
             stdout.print("crashed")
         case Closed():
             stdout.print("closed")
-        case Timeout():
+        case TimedOut():
             stdout.print("timed out")
     lock bag as held:
         stdout.print(held)

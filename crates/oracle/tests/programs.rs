@@ -4863,7 +4863,7 @@ const READ_THEN_SENT_ON_A_GATE: &str = "
         ";
 
 const READ_THEN_SENT_AFTER_A_TIMEOUT: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Inbox, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Inbox, TimedOut, channel
 
         def took(hits: Inbox[int], stdout: Stdout):
             got = hits.receive() else -1
@@ -4875,7 +4875,7 @@ const READ_THEN_SENT_AFTER_A_TIMEOUT: &str = "
                     inbox = hits.inbox()
                     hits.send(1)?
                     with launch(() => took(inbox, stdout=stdout))?:
-                        _ = quiet.receive_within(2ms) except Timeout(): -1
+                        _ = quiet.receive_within(2ms) except TimedOut(): -1
                         hits.send(2)?
         ";
 
@@ -4889,10 +4889,10 @@ fn a_loop_polling_with_waits_of_no_time_beside_a_waiting_task_runs() {
 }
 
 const POLLING_WITH_NO_TIME: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def waiting(quiet: Inbox[int], done: Sender[int]) fails Closed:
-            _ = quiet.receive_within(10s) except Timeout(): -1
+            _ = quiet.receive_within(10s) except TimedOut(): -1
             done.send(0)?
 
         def main(stdout: Stdout) fails Closed | Crashed:
@@ -4903,7 +4903,7 @@ const POLLING_WITH_NO_TIME: &str = "
                         for at in range(2000):
                             if at % 100 == 0:
                                 box.send(at)?
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             if got is not None and got >= 0:
                                 found += 1
                         stdout.print('found', found)
@@ -4968,7 +4968,7 @@ const LISTENER_STARTED_FIRST: &str = "
         ";
 
 const LISTENER_STARTED_BESIDE_SENDS: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Sender, TimedOut, channel
 
         def listening(hits: Channel[int], replies: Sender[int], stdout: Stdout) fails Closed:
             mut got: list[int] = []
@@ -4979,14 +4979,14 @@ const LISTENER_STARTED_BESIDE_SENDS: &str = "
                 got.append(hit)
             stdout.print('heard', got)
 
-        def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
             with channel[int](size=8, to=.Every) as hits, channel[int](size=1) as replies:
                 with launch(() => listening(hits, replies=replies.sender(), stdout=stdout)?)?:
                     hits.send(1)?
                     hits.send(2)?
                     while True:
                         hits.send(-1)?
-                        heard = replies.receive_within(2ms) except Timeout(): continue
+                        heard = replies.receive_within(2ms) except TimedOut(): continue
                         if heard is not None:
                             break
         ";
@@ -5053,18 +5053,18 @@ fn a_wait_of_no_time_or_a_listener_read_by_two_tasks_is_refused_where_it_hangs_o
 }
 
 const WAITS_OF_NO_TIME: &str = "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def main(stdout: Stdout) fails Closed:
             with channel[int](size=1) as box:
                 box.send(5)?
-                got = box.receive_within(0ms) except Timeout(): -1
+                got = box.receive_within(0ms) except TimedOut(): -1
                 stdout.print('got', got)
-                again = box.receive_within(0ms) except Timeout(): -1
+                again = box.receive_within(0ms) except TimedOut(): -1
                 stdout.print('again', again)
                 box.send(6)?
                 box.send_within(7, 0ms) except why:
-                    case Timeout():
+                    case TimedOut():
                         stdout.print('full')
                         return
                     case _:
@@ -5074,7 +5074,7 @@ const WAITS_OF_NO_TIME: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BESIDE_A_SENDER: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def sending(box: Sender[int]) fails Closed:
             box.send(5)?
@@ -5082,12 +5082,12 @@ const RECEIVE_OF_NO_TIME_BESIDE_A_SENDER: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box:
                 with launch(() => sending(box.sender())?)?:
-                    got = box.receive_within(0ms) except Timeout(): -1
+                    got = box.receive_within(0ms) except TimedOut(): -1
                     stdout.print('got', got)
         ";
 
 const SEND_OF_NO_TIME_BESIDE_A_TAKER: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut, channel
 
         def taking(box: Inbox[int]):
             _ = box.receive() else -1
@@ -5097,7 +5097,7 @@ const SEND_OF_NO_TIME_BESIDE_A_TAKER: &str = "
                 box.send(5)?
                 with launch(() => taking(box.inbox())):
                     box.send_within(6, 0ms) except why:
-                        case Timeout():
+                        case TimedOut():
                             stdout.print('full')
                             return
                         case _:
@@ -5124,7 +5124,7 @@ const ONE_LISTENER_TWO_READERS: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def holder(pipe: Inbox[Sender[int]], ack: Sender[int], wake: Inbox[int], done: Sender[int]) fails Closed:
             out = pipe.receive() else return
@@ -5134,7 +5134,7 @@ const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
             done.send(0)?
 
         def waker(quiet: Inbox[int], wake: Sender[int]) fails Closed:
-            _ = quiet.receive_within(1ns) except Timeout(): -1
+            _ = quiet.receive_within(1ns) except TimedOut(): -1
             wake.send(0)?
 
         def main(stdout: Stdout) fails Closed | Crashed:
@@ -5145,13 +5145,13 @@ const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
                             with channel[int](size=1) as box:
                                 pipe.send(box.sender())?
                                 _ = ack.receive() else -1
-                                got = box.receive_within(0ms) except Timeout(): -1
+                                got = box.receive_within(0ms) except TimedOut(): -1
                                 stdout.print('got', got)
                                 _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_A_HANDED_ROUND_TOOK: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def take(pipe: Inbox[Sender[int]], ack: Sender[int], go: Inbox[int], at: int) -> list[Sender[int]] fails Closed:
             if at == 0:
@@ -5176,13 +5176,13 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_HANDED_ROUND_TOOK: &str = "
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_A_ROUND_TOOK: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def relay(pipe: Inbox[Sender[int]], ack: Sender[int], gate: Inbox[int], done: Sender[int], at: int) -> int fails Closed:
             out = pipe.receive() else return -1
@@ -5203,13 +5203,13 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_ROUND_TOOK: &str = "
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const RECEIVE_OF_NO_TIME_ON_AN_END_HANDED_TWICE: &str = "
-        from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def relay(first: Inbox[Inbox[Sender[int]]], done: Sender[int]) fails Closed:
             second = first.receive() else return
@@ -5224,13 +5224,13 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_HANDED_TWICE: &str = "
                         first.send(second.inbox())?
                         with channel[int](size=1) as box:
                             second.send(box.sender())?
-                            got = box.receive_within(0ms) except Timeout(): -1
+                            got = box.receive_within(0ms) except TimedOut(): -1
                             stdout.print('got', got)
                             _ = done.receive() else -1
         ";
 
 const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def filling(box: Sender[int]) fails Closed:
             box.send(5)?
@@ -5244,7 +5244,7 @@ const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
                     with launch(() => signalling(ready.sender())?)?:
                         _ = ready.receive() else -1
                         box.send_within(6, 0ms) except why:
-                            case Timeout():
+                            case TimedOut():
                                 stdout.print('full')
                                 return
                             case _:
@@ -5254,12 +5254,12 @@ const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
         ";
 
 const SEND_OF_NO_TIME_IN_A_ROUND: &str = "
-        from std.concurrent import Channel, Closed, Timeout, channel
+        from std.concurrent import Channel, Closed, TimedOut, channel
 
         def turn(box: Channel[int], at: int) -> int fails Closed:
             if at == 0:
                 box.send_within(6, 0ms) except why:
-                    case Timeout():
+                    case TimedOut():
                         return -1
                     case _:
                         fail why
@@ -5276,7 +5276,7 @@ const SEND_OF_NO_TIME_IN_A_ROUND: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def first_in(ready: Sender[int], spot: Sender[int]) fails Closed:
             ready.send(0)?
@@ -5291,7 +5291,7 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
                 with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
                     with launch(() => second_in(spot.sender(), box=box.sender())?)?:
                         _ = ready.receive() else -1
-                        got = box.receive_within(0ms) except Timeout(): -1
+                        got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
                         _ = spot.receive() else -1
                         _ = spot.receive() else -1
@@ -5299,7 +5299,7 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
         ";
 
 const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
-        from std.concurrent import Closed, Crashed, Sender, Timeout, channel
+        from std.concurrent import Closed, Crashed, Sender, TimedOut, channel
 
         def first_in(ready: Sender[int], spot: Sender[int]) fails Closed:
             ready.send(0)?
@@ -5318,7 +5318,7 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
                 with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
                     with launch(() => second_in(spot.sender(), box=box.sender())?)?:
                         _ = ready.receive() else -1
-                        got = box.receive_within(0ms) except Timeout(): -1
+                        got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
                         _ = spot.receive() else -1
                         _ = spot.receive() else -1
@@ -5326,13 +5326,13 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
         ";
 
 const WAITS_OF_NO_TIME_ON_A_ROUND_S_OWN_CHANNEL: &str = "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def own(at: int) -> int fails Closed:
             with channel[int](size=1) as box:
                 box.send(at)?
-                got = box.receive_within(0ms) except Timeout(): -1
-                again = box.receive_within(0ms) except Timeout(): -1
+                got = box.receive_within(0ms) except TimedOut(): -1
+                again = box.receive_within(0ms) except TimedOut(): -1
                 return (got else -2) * 10 + (again else -2)
 
         def rounds() -> list[int] fails Closed:
@@ -5343,7 +5343,7 @@ const WAITS_OF_NO_TIME_ON_A_ROUND_S_OWN_CHANNEL: &str = "
         ";
 
 const BEHIND: &str = "
-        from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 
         def took(hits: Inbox[int], count: int, stdout: Stdout):
             mut got: list[int] = []
@@ -5371,10 +5371,10 @@ const BEHIND: &str = "
             stdout.print('skipped to', got)
             replies.send(0)?
 
-        def until_heard(hits: Channel[int], replies: Channel[int]) fails Closed | Timeout:
+        def until_heard(hits: Channel[int], replies: Channel[int]) fails Closed | TimedOut:
             while True:
                 hits.send(-1)?
-                heard = replies.receive_within(2ms) except Timeout(): continue
+                heard = replies.receive_within(2ms) except TimedOut(): continue
                 if heard is not None:
                     return
 
@@ -5391,7 +5391,7 @@ const BEHIND: &str = "
                 reading(late, count=2, stdout=stdout) except Crashed():
                     stdout.print('late fell behind')
 
-        def dropping(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def dropping(stdout: Stdout) fails Closed | Crashed | TimedOut:
             with channel[int](size=2, to=.Every) as hits:
                 with channel[int](size=4) as replies:
                     with channel[int](size=1) as gate:
@@ -5402,7 +5402,7 @@ const BEHIND: &str = "
                             gate.send(1)?
                             _ = replies.receive() else fail Closed()
 
-        def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+        def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
             inboxes(stdout)?
             dropping(stdout)?
         ";
@@ -6005,14 +6005,14 @@ fn a_deadlock_the_runtime_finds_stops_the_program_after_what_it_printed() {
     let stuck = |body: &str| {
         let text = format!(
             "
-        from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+        from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
         def drained(jobs: Channel[int], stdout: Stdout):
             stdout.print('task waits')
             number = jobs.receive() else return
             stdout.print('never', number)
 
-        def stuck(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def stuck(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with channel[int](size=1) as jobs:
 {body}
 
@@ -6061,11 +6061,11 @@ fn a_deadlock_the_runtime_finds_stops_the_program_after_what_it_printed() {
 fn a_wait_times_out_when_nothing_can_answer_it() {
     prints(
         "
-        from std.concurrent import Closed, Timeout, channel
+        from std.concurrent import Closed, TimedOut, channel
 
         def main(stdout: Stdout) fails Closed:
             with channel[int](size=1) as quiet:
-                got = quiet.receive_within(10ms) except Timeout():
+                got = quiet.receive_within(10ms) except TimedOut():
                     stdout.print('timed out')
                     return
                 stdout.print(got)
@@ -7400,7 +7400,7 @@ fn a_sum_over_parallel_adds_in_the_runtimes_tree_where_its_lifted_and_in_order_w
 fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     prints(
         "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         error Refused:
             code: int
@@ -7415,7 +7415,7 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
                     held.y += 1
                     held.x += 100 // number
 
-        def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | Timeout:
+        def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | TimedOut:
             with launch((inbox) => tallying(inbox, totals))? as sends:
                 for item in items:
                     sends.send(item)?
@@ -7426,7 +7426,7 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
                 if number == 7:
                     fail Refused(code=number)
 
-        def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | Timeout | Refused:
+        def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
             with launch((inbox) => guarding(inbox, stdout)?)? as sends:
                 for item in items:
                     sends.send(item)?
@@ -7436,19 +7436,19 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
             tally(totals, [1, 2, 5]) except why:
                 case Crashed(why=reason):
                     stdout.print('crashed', reason)
-                case Closed() | Timeout():
+                case Closed() | TimedOut():
                     stdout.print('other')
             tally(totals, [4, 2, 0]) except why:
                 case Crashed(why=reason):
                     stdout.print('crashed', reason)
-                case Closed() | Timeout():
+                case Closed() | TimedOut():
                     stdout.print('other')
             lock totals as held:
                 stdout.print(held)
             guard_all([1, 3, 7], stdout) except why:
                 case Refused(code):
                     stdout.print('refused', code)
-                case Crashed() | Closed() | Timeout():
+                case Crashed() | Closed() | TimedOut():
                     stdout.print('other')
         ",
         "crashed the task crashed\nPoint(x=245, y=5)\ntask 1\ntask 3\ntask 7\nrefused 7\n",
@@ -7457,13 +7457,13 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     // promised.
     prints(
         "
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         def echoing(inbox: Inbox[int], stdout: Stdout):
             for number in inbox:
                 stdout.print('task', number)
 
-        def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def main(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with launch((inbox) => echoing(inbox, stdout))? as sends:
                 stdout.print('block')
                 sends.send(1)?
@@ -7472,14 +7472,14 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
     );
     // Here nothing orders the task's first print and the block's.
     let (_, ended) = ran("
-        from std.concurrent import Closed, Crashed, Inbox, Timeout
+        from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
         def echoing(inbox: Inbox[int], stdout: Stdout):
             stdout.print('task')
             for number in inbox:
                 stdout.print('task', number)
 
-        def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+        def main(stdout: Stdout) fails Crashed | Closed | TimedOut:
             with launch((inbox) => echoing(inbox, stdout))? as sends:
                 stdout.print('block')
                 sends.send(1)?

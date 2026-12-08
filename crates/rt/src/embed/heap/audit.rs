@@ -292,7 +292,7 @@ fn named(state: &State, element: &Element) -> String {
         Element::F32 => "f32".to_owned(),
         Element::Str | Element::Text => "str".to_owned(),
         Element::Object => "value".to_owned(),
-        Element::Struct { name, fields } => match fields.first() {
+        Element::Struct { name, fields, .. } => match fields.first() {
             Some((field, _)) if &**field == "\0code" => "closure".to_owned(),
             _ => name.to_string(),
         },

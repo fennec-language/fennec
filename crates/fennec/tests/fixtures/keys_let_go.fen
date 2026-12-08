@@ -2,7 +2,7 @@
 # takes one, to look something up by, and is let go of after: for a key that's there and one that
 # isn't, on the main thread, in a launched task and in `parallel`. `pop`, `remove` and `discard`
 # each used to leave the key they were given.
-from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 
 struct Cell:
     x: int
@@ -174,7 +174,7 @@ def in_task(count: int, out: Channel[int]):
         return
     return
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     stdout.print(all_of(20))
     with channel[int](size=1) as out:
         with launch(() => in_task(20, out=out))?:

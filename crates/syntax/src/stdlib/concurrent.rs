@@ -5,7 +5,7 @@ use super::Module;
 
 pub(crate) const MODULE: Module = Module {
     name: "concurrent",
-    names: &["channel", "Channel", "Inbox", "Sender", "Closed", "Timeout", "Crashed", "Delivery", "Behind", "pool", "Pool", "Pooled", "PoolError", "Borrowed", "Worded"],
+    names: &["channel", "Channel", "Inbox", "Sender", "Closed", "TimedOut", "Crashed", "Delivery", "Behind", "pool", "Pool", "Pooled", "PoolError", "Borrowed", "Worded"],
     source: include_str!("concurrent.fen"),
     gives: &[],
 };

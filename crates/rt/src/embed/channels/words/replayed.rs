@@ -40,6 +40,7 @@ fn tables() -> Tables {
     let message = Element::Struct {
         name: Rc::from("Message"),
         fields: vec![(Rc::from("user"), Element::Int), (Rc::from("text"), Element::Str)],
+        tuple: false,
     };
     let elements = vec![Rc::new(Element::Str), Rc::new(message)];
     Tables { shapes: vec![Rc::new(Element::Str)], elements, str_shape: 0, ..Tables::default() }

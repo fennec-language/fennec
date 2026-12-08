@@ -1346,7 +1346,7 @@ pub(crate) const GENERIC_STEPS: [GenericStep; 11] = [
 ];
 
 /// A `Stuck` statement: `stuck{id}(stdout)`, a channel of room for one, then a wait on it that
-/// nothing will end. A wait given a time limit fails with `Timeout` once it's up, and the program
+/// nothing will end. A wait given a time limit fails with `TimedOut` once it's up, and the program
 /// goes on. One without, `main` receiving or sending, at a `with launch` block's end for a task
 /// receiving, or in a `parallel` call's rounds each receiving, is a deadlock: the program stops,
 /// with exit code 1, after what it printed, as `docs/language.md` says. One that hung instead

@@ -1,4 +1,4 @@
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 def sleeper(clock: Clock, fs: Fs, stdout: Stdout):
     clock.sleep(5s)
@@ -23,7 +23,7 @@ def pair(clock: Clock, fs: Fs, stdout: Stdout) fails Crashed:
         pass
     stdout.print("the stopped one is over")
 
-def main(clock: Clock, fs: Fs, stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(clock: Clock, fs: Fs, stdout: Stdout) fails Closed | Crashed | TimedOut:
     with launch((inbox) => other(inbox, stdout))? as told:
         pair(clock, fs, stdout)?
         told.send(10000)?

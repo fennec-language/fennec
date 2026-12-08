@@ -5,11 +5,9 @@ liftoff
 ["one", "uno", "after 1", "even 2", "after 2", "odd 3", "after 3"]
 0
 1
-<Iterator[int]>
 counting
 liftoff
 1
-<Iterator[int]>
 [3, 9]
 100 []
 3

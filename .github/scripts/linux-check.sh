@@ -44,7 +44,7 @@ if [ -z "${FENNEC_LINUX_CHECK_HELD:-}" ]; then
 fi
 # However it ends, the VM is stopped once 30 minutes pass with no check after this one: a stopper
 # of its own sleeps that long, and stops it only if no check has run since, none holds the lock,
-# and no container is running in it, as another lane's profiling or TSan build may be, which a
+# and no container is running in it, as another worktree's profiling or TSan build may be, which a
 # stop killed on 2026-11-16. Run through `eval` by the stopper below.
 # shellcheck disable=SC2016,SC2034
 stop_when_idle='
@@ -86,7 +86,7 @@ if ! docker --context "$context" run --rm "$image" getent hosts index.crates.io 
   echo "warning: the Linux VM can't resolve index.crates.io: its /etc/resolv.conf should name 192.168.5.2, the gateway of Lima's user-v2 network, as \`dns: [192.168.5.2]\` in ~/.colima/fennec/colima.yaml has it (docs/landing.md); the check goes on with the crates it has" >&2
 fi
 # Past 75% of the VM's disk, the fennec- volumes no container uses go: this check's own, which
-# the lock keeps for it, and other lanes' left behind. A volume a container uses, as a run of
+# the lock keeps for it, and other worktrees' left behind. A volume a container uses, as a run of
 # Miri hours long does, stays, and one that won't go is said and left: cleaning up never fails
 # the check.
 full=$(docker --context "$context" run --rm --volume fennec-linux-check-target:/target "$image" \

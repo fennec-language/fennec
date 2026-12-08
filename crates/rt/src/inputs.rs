@@ -79,7 +79,7 @@ fn read_in(into: &mut Vec<u8>, take: impl Fn(&[u8]) -> (usize, bool)) -> std::io
 /// Waits until standard input has something to read, or has ended. In a task that can park, it
 /// parks on a copy of it in its worker's poll, so a stop cuts the wait short, as
 /// `docs/language.md` says a stop cuts a stdin read: it waited on a blocking thread, which a stop
-/// can't cut, so a stopped task's block waited until there was input (reviewer round 3,
+/// can't cut, so a stopped task's block waited until there was input (found
 /// 2026-12-04). Anywhere else, the read that follows waits.
 #[cfg_attr(
     not(all(unix, any(test, feature = "threads"))),

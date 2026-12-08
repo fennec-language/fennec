@@ -53,9 +53,9 @@ clear_incremental() {
 clear_incremental
 # How much the disk it builds on has free, said loudly first when it's under 40 GB, and again by
 # its summary: a gate builds 7 to 13 GB in its worktree, and a build that runs out of room part way
-# leaves broken objects behind, as one lane's did with 12 GB free on 2026-11-17. It still runs.
+# leaves broken objects behind, as one gate's did with 12 GB free on 2026-11-17. It still runs.
 # Under the mark, it first deletes the builds of the worktrees nothing has built in for two hours,
-# as the lanes' two-hourly sweep does, since the warning alone left the disk to fill on 2026-11-18.
+# as the two-hourly sweep does, since the warning alone left the disk to fill on 2026-11-18.
 # GATE_LEAST_FREE_GB sets the mark.
 least_free=${GATE_LEAST_FREE_GB:-40}
 # The GB free, or a failure. Through a pipe, a `df` that failed was lost, and nothing was swept or
@@ -422,6 +422,8 @@ oracle_agrees() {
 #   why: the test fixtures, selfhost and the scripts' programs too, so a change to the formatter
 #   can't leave one behind.
 # - The examples pass the linter.
+# - No file git tracks points at how the work was organized, which a reader can't open
+#   (`process-words.sh`).
 # - The uses of `unsafe` are what `.github/unsafe-allowed.txt` lists.
 # - No list `.github/shrink-only.txt` names grew from main's, but where a commit names the issue.
 # - The ratchet of unchecked runtime calls, `crates/llvm/unchecked_runtime_calls.txt`, holds.
@@ -433,8 +435,8 @@ oracle_agrees() {
 # - The Rust docs build as CI's lint job builds them, with any warning an error: a public item's
 #   doc that links to a private one fails there.
 # - The workflows pass actionlint and zizmor, where they're installed.
-# - The landing scripts' own tests pass on their throwaway repositories, with no git settings but
-#   git's own, as on CI's runners.
+# - The gate's and sweeps' scripts pass their own tests on throwaway repositories, with no git
+#   settings but git's own, as on CI's runners.
 quick() {
   local failed=0 program said="$logs/quick.txt"
   if ! .github/scripts/fmt-check-all.sh ./target/debug/fennec; then
@@ -458,6 +460,7 @@ quick() {
     echo "the uses of unsafe" >> "$names"
     failed=1
   fi
+  .github/scripts/process-words.sh || { echo "process-words" >> "$names"; failed=1; }
   # Each run on its own, so one failing doesn't leave the other unrun, and each held to run at
   # least one test: a filter a rename leaves matching nothing passes with none.
   local filtered
@@ -483,7 +486,7 @@ quick() {
   # With no git settings but git's own, as CI's runners have: this Mac's git names a new
   # repository's first branch `main`, which hid two tests that needed it, and CI found them.
   local script
-  for script in test-fetch test-open-pr test-shrink-only test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
+  for script in test-fetch test-open-pr test-shrink-only test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ".github/scripts/$script.sh" > "$said" 2>&1; then
       cat "$said"
       echo "$script" >> "$names"

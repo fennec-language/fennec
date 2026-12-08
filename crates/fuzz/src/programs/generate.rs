@@ -183,7 +183,7 @@ const OWN_INDEXES: bool = true;
 
 /// Whether random programs make copies of collections and their parts, change each through every
 /// way of writing in place, and print them all: the shape that shows an in-place write reaching a
-/// second holder. On since the LLVM lane's in-place writes and their fixes (#1543, #1558).
+/// second holder. On since the code generator's in-place writes and their fixes (#1543, #1558).
 const ALIASING: bool = true;
 
 /// Whether random programs read module constants of lists, dicts and structs on the main thread,

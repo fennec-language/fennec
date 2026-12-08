@@ -197,7 +197,7 @@ def main(args: Args, stdout: Stdout):
     )
 }
 
-/// The coverage lane's repro: a struct whose fields default to a list, a dict and a list of
+/// The fuzzer's repro: a struct whose fields default to a list, a dict and a list of
 /// pairs that are module constants, changed on the main thread, in `parallel` and in a task.
 const CONSTANT_DEFAULTS: &str = r#"from std.concurrent import Crashed
 
@@ -343,7 +343,7 @@ after {"a": [1, 3], "b": [3]} a text longer than any header holds! [3] [13] {"a"
 /// freed and is shared by every reader, so it's never taken as made alone: changing the field
 /// copies it. A list, a dict, a long text and a nested struct's list, on the main thread, in
 /// `parallel` and in a launched task, in both builds, checking proofs and not. The constants
-/// stay as written. The coverage lane's fuzz found a false proof here, before #1531.
+/// stay as written. The fuzzer found a false proof here, before #1531.
 #[test]
 fn a_field_defaulting_to_a_constant_is_shared_however_it_is_changed() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {

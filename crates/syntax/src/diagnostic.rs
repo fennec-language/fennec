@@ -42,6 +42,10 @@ pub enum Kind {
     NoMethod { who: String, method: String },
     /// A capability read by its usual name, as `stdout`, in a function that wasn't given it.
     NotGiven { name: String },
+    /// A top-level name that starts with `_`, as the message says it.
+    TopLevelUnderscore { name: String },
+    /// A local named after a builtin, and the name the message says to try instead.
+    ReservedLocal { name: String, instead: String },
 }
 
 /// A fix to make by hand: what it says, and the change it is, for an editor to offer.

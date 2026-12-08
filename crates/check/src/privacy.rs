@@ -29,7 +29,10 @@ pub(crate) fn top_level_underscores(module: &Module) -> Vec<Diagnostic> {
         let own = name.rsplit('.').next().unwrap_or(name);
         if own.len() > 1 && own.starts_with('_') {
             let message = format!("`{name}` is a top-level name, so it doesn't start with `_`");
-            found.push(Diagnostic::new(message, span).with_help(TOP_LEVEL_HELP));
+            // As the message says it, a name from another kit dotted.
+            let kind =
+                fennec_syntax::Kind::TopLevelUnderscore { name: name.replace(fennec_syntax::KIT_MARK, ".") };
+            found.push(Diagnostic::new(message, span).with_help(TOP_LEVEL_HELP).with_kind(kind));
         }
     }
     found
@@ -52,10 +55,12 @@ pub(crate) fn named_constructors(def: &TypeDef) -> Vec<&str> {
 /// anywhere already or one the language provides.
 pub fn add_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     for diagnostic in diagnostics.iter_mut() {
-        if diagnostic.help.as_deref() != Some(TOP_LEVEL_HELP) || !diagnostic.fixes.is_empty() {
+        let Some(fennec_syntax::Kind::TopLevelUnderscore { name }) = diagnostic.kind() else { continue };
+        if !diagnostic.fixes.is_empty() {
             continue;
         }
-        let Some(old) = diagnostic.message.split('`').nth(1) else { continue };
+        let old = name.clone();
+        let old = old.as_str();
         let new = old.trim_start_matches('_');
         if new.is_empty() || new.starts_with(|c: char| c.is_ascii_digit()) || crate::provided_everywhere(new)
         {

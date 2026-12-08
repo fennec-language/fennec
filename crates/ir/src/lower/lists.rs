@@ -296,6 +296,81 @@ impl Lowering<'_> {
         self.popped_into(dest, popped, keep, some, span)
     }
 
+    /// `pop(at)` or `pop(key)` on a place that can be read twice: its argument worked out once,
+    /// then the test on what the place holds, then, where it found something, the pop itself,
+    /// which takes the place out, pops and puts it back with nothing between, so it isn't copied.
+    pub(super) fn pop_at_or_none(
+        &mut self,
+        callee: &Expr,
+        (object, at): (&Expr, &Expr),
+        keep: Option<&Type>,
+        span: Span,
+    ) -> Lowered<Option<LocalId>> {
+        let held = self.expr(object)?;
+        let (item, at) = match crate::type_in(&self.locals, &held) {
+            Some(Type::List(item)) => (*item, self.expr(at)?),
+            Some(Type::Dict(key, value)) => {
+                let given = self.expr(at)?;
+                (*value, self.coerce(given, &key, at.span)?)
+            }
+            _ => return Err("`pop` on something else".to_owned()),
+        };
+        let dest = keep.map(|ty| self.temporary(ty.clone()));
+        let (none, some, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.test_there(held, at.clone(), (some, none), span);
+        self.current = none;
+        if let Some(dest) = dest {
+            self.emit(InstKind::Copy { dest, value: Operand::None }, span);
+        }
+        self.finish(Terminator::Jump(join));
+        self.current = some;
+        self.popping = true;
+        self.given_args = Some(vec![at]);
+        let popped = self.call(callee, &[], keep.map(|_| item), span);
+        self.popping = false;
+        self.given_args = None;
+        self.popped_into(dest, popped?, keep, join, span)
+    }
+
+    /// Branches to `then` when `held`, a list or a dict, holds what `at` asks for, and to
+    /// `otherwise` when it doesn't: a position with `-len <= at < len`, as `items[at]` counts, or
+    /// a key.
+    fn test_there(&mut self, held: Operand, at: Operand, (then, otherwise): (BlockId, BlockId), span: Span) {
+        if matches!(crate::type_in(&self.locals, &held), Some(Type::List(_))) {
+            let length = self.temporary(Type::Int);
+            let args = vec![held];
+            self.emit(
+                InstKind::Builtin { dest: Some(length), name: "list.len".to_owned(), args, changes: false },
+                span,
+            );
+            let least = self.temporary(Type::Int);
+            let (lhs, rhs) = (Operand::Int(0), Operand::Local(length));
+            self.emit(InstKind::Binary { dest: least, op: BinOp::Sub, lhs, rhs }, span);
+            let (from_front, checked) = (self.temporary(Type::Bool), self.new_block());
+            let (lhs, rhs) = (at.clone(), Operand::Local(least));
+            self.emit(InstKind::Binary { dest: from_front, op: BinOp::GtEq, lhs, rhs }, span);
+            self.finish(Terminator::Branch { cond: Operand::Local(from_front), then: checked, otherwise });
+            self.current = checked;
+            let before_end = self.temporary(Type::Bool);
+            let (lhs, rhs) = (at, Operand::Local(length));
+            self.emit(InstKind::Binary { dest: before_end, op: BinOp::Lt, lhs, rhs }, span);
+            self.finish(Terminator::Branch { cond: Operand::Local(before_end), then, otherwise });
+        } else {
+            let found = self.temporary(Type::Bool);
+            let args = vec![held, at];
+            self.emit(
+                InstKind::Builtin {
+                    dest: Some(found),
+                    name: "dict.contains".to_owned(),
+                    args,
+                    changes: false,
+                },
+                span,
+            );
+            self.finish(Terminator::Branch { cond: Operand::Local(found), then, otherwise });
+        }
+    }
+
     /// `pop(at)` on a list and `pop(key)` on a dict, which give `None` for a position or a key that
     /// isn't there: the test comes first, and the pop runs only where it found something, so the
     /// builtin it runs never misses.
@@ -315,29 +390,7 @@ impl Lowering<'_> {
         };
         let dest = keep.map(|ty| self.temporary(ty.clone()));
         let (none, some, join) = (self.new_block(), self.new_block(), self.new_block());
-        if name == "list.pop" {
-            // There when `-len <= at < len`, as `items[at]` counts.
-            let length = self.temporary(Type::Int);
-            let args = vec![held];
-            self.emit(InstKind::Builtin { dest: Some(length), name: "list.len".to_owned(), args, changes: false }, span);
-            let least = self.temporary(Type::Int);
-            let (lhs, rhs) = (Operand::Int(0), Operand::Local(length));
-            self.emit(InstKind::Binary { dest: least, op: BinOp::Sub, lhs, rhs }, span);
-            let (from_front, checked) = (self.temporary(Type::Bool), self.new_block());
-            let (lhs, rhs) = (at.clone(), Operand::Local(least));
-            self.emit(InstKind::Binary { dest: from_front, op: BinOp::GtEq, lhs, rhs }, span);
-            self.finish(Terminator::Branch { cond: Operand::Local(from_front), then: checked, otherwise: none });
-            self.current = checked;
-            let before_end = self.temporary(Type::Bool);
-            let (lhs, rhs) = (at, Operand::Local(length));
-            self.emit(InstKind::Binary { dest: before_end, op: BinOp::Lt, lhs, rhs }, span);
-            self.finish(Terminator::Branch { cond: Operand::Local(before_end), then: some, otherwise: none });
-        } else {
-            let found = self.temporary(Type::Bool);
-            let args = vec![held, at];
-            self.emit(InstKind::Builtin { dest: Some(found), name: "dict.contains".to_owned(), args, changes: false }, span);
-            self.finish(Terminator::Branch { cond: Operand::Local(found), then: some, otherwise: none });
-        }
+        self.test_there(held, at, (some, none), span);
         self.current = none;
         if let Some(dest) = dest {
             self.emit(InstKind::Copy { dest, value: Operand::None }, span);
@@ -345,7 +398,10 @@ impl Lowering<'_> {
         self.finish(Terminator::Jump(join));
         self.current = some;
         let popped = dest.map(|_| self.temporary(item));
-        self.emit(InstKind::Builtin { dest: popped, name: name.to_owned(), args: values, changes: true }, span);
+        self.emit(
+            InstKind::Builtin { dest: popped, name: name.to_owned(), args: values, changes: true },
+            span,
+        );
         self.popped_into(dest, popped, keep, join, span)
     }
 

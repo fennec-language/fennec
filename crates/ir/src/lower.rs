@@ -471,6 +471,9 @@ struct Lowering<'a> {
     written_types: Vec<Type>,
     /// Set while lowering a `list.pop()` whose list is known not to be empty.
     popping: bool,
+    /// The arguments of the builtin call being lowered, already worked out, as a `pop(at)` tested
+    /// before its call has its argument.
+    given_args: Option<Vec<Operand>>,
     /// What the `with` blocks being lowered run when a failure leaves from inside what they
     /// call, innermost last.
     on_failure: Vec<failure::OnFailure<'a>>,
@@ -640,6 +643,7 @@ impl<'a> Lowering<'a> {
             yielded: Vec::new(),
             written_types: Vec::new(),
             popping: false,
+            given_args: None,
             on_failure: Vec::new(),
             plain_rounds: 0,
             retyped: Vec::new(),

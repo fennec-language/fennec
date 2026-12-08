@@ -157,6 +157,12 @@ impl Lowering<'_> {
             .map(|param| matches!(param, Type::Union(_)).then_some(param))
             .collect();
         let mut written = Vec::with_capacity(args.len());
+        let given = self.given_args.take();
+        for value in given.iter().flatten() {
+            reads.add(self, value.clone());
+            written.push(None);
+        }
+        let args = if given.is_some() { &[] } else { args };
         for (position, arg) in args.iter().enumerate() {
             if arg.is_mut {
                 return Err(format!("its call to `{name}` has a `ref` argument"));
@@ -374,6 +380,12 @@ impl Lowering<'_> {
         {
             return Some(self.pop_or_none(callee, object, keep, span));
         }
+        if !self.popping
+            && let Some((object, at)) = popped_at_place(callee, args)
+            && matches!(self.type_at(object.span), Some(Type::List(_) | Type::Dict(..)))
+        {
+            return Some(self.pop_at_or_none(callee, (object, at), keep, span));
+        }
         let (object, members) = self.union_receiver(callee)?;
         Some(self.union_method(callee, (object, &members), args, keep, span))
     }
@@ -435,7 +447,7 @@ impl Lowering<'_> {
             self.fit_list_item(&name, &mut values, span)?;
             if name == "list.pop" && values.len() == 1 && !self.popping {
                 dest = self.pop_in_block(values, keep.as_ref(), span)?;
-            } else if matches!(name.as_str(), "list.pop" | "dict.pop") && values.len() == 2 {
+            } else if matches!(name.as_str(), "list.pop" | "dict.pop") && values.len() == 2 && !self.popping {
                 dest = self.pop_if_there(&name, values, keep.as_ref(), span)?;
             } else {
                 // A value nothing keeps from a builtin that changes nothing, like `sorted(scores)`
@@ -1199,6 +1211,14 @@ fn shape_hash(shape: &str) -> i64 {
 fn popped_place<'e>(callee: &'e Expr, args: &[Arg]) -> Option<&'e Expr> {
     let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
     (name == "pop" && args.is_empty() && read_twice(object)).then_some(&**object)
+}
+
+/// The place a `pop(at)` or `pop(key)` takes from, and what it's given, when the place can be
+/// read twice: once to test whether it holds what's asked for, and again to take it out.
+fn popped_at_place<'e>(callee: &'e Expr, args: &'e [Arg]) -> Option<(&'e Expr, &'e Expr)> {
+    let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
+    let [Arg { name: None, value, is_mut: false, .. }] = args else { return None };
+    (name == "pop" && read_twice(object)).then_some((&**object, value))
 }
 
 fn read_twice(expr: &Expr) -> bool {

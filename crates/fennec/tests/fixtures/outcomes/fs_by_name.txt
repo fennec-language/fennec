@@ -1,8 +1,0 @@
-source 93e6da3116e4e095daa3fa319641375587a753343a377b4e5bb54bba7d435ac6
-code 0
-stdout 23
-fox fox
-den
-True
-False
-stderr 0

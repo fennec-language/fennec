@@ -136,7 +136,6 @@ fn mentions(program: &Program, ty: &Type, target: &str, seen: &mut HashSet<Strin
         | Type::LiteralStr
         | Type::Bytes => false,
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Array(item, _)
         | Type::Set(item)
         | Type::Iterator(item, _)

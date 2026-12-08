@@ -31,7 +31,7 @@ impl FnCx<'_> {
             ExprKind::Index { object, .. } => {
                 let held = self.stored_type(object)?;
                 match self.checker.settled(&held) {
-                    Type::List(item) | Type::Buffer(item) | Type::Array(item, _) => Some(*item),
+                    Type::List(item) | Type::Array(item, _) => Some(*item),
                     Type::Dict(_, value) => Some(*value),
                     _ => None,
                 }
@@ -52,7 +52,7 @@ impl FnCx<'_> {
         let stored = self.stored_type(items).map(|ty| self.checker.settled(&ty));
         matches!(
             stored,
-            Some(Type::List(item) | Type::Buffer(item) | Type::Array(item, _)) if *item == Type::LiteralStr
+            Some(Type::List(item) | Type::Array(item, _)) if *item == Type::LiteralStr
         )
     }
 

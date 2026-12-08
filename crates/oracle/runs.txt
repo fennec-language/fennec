@@ -8,7 +8,6 @@ assignment_order.fen
 baked_constants.fen
 bench_blocks.fen
 bits.fen
-buffer.fen
 builtins.fen
 bytes.fen
 calculator.fen
@@ -92,6 +91,7 @@ json_u64.fen
 json_unions.fen
 list_building.fen
 list_loops.fen
+list_room.fen
 list_values.fen
 lists.fen
 lists_of_strings.fen

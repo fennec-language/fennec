@@ -1,9 +1,0 @@
-source 32c00b2318af6fc6d1f6b22f5c48ffa415ba1cd372d2e28288f19270bca56734
-code 1
-stdout 0
-stderr 137
-error: index 7 is out of range for length 3
- --> <dir>/std_failure_at_the_call.fen:3:5
-  |
-3 |     out.swap(0, 7)
-  |     ^^^^^^^^^^^^^^

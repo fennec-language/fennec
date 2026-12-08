@@ -1,0 +1,7 @@
+error: this calculation overflows an int
+  --> <dir>/product_too_big.fen:11:18
+   |
+11 |     stdout.print(big * 3037000500)
+   |                  ^^^^^^^^^^^^^^^^
+   |
+   = help: ints are 64-bit; check the values involved, or use floats for very large numbers

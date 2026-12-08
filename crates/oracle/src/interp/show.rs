@@ -10,8 +10,8 @@ use super::{Binding, Interp, Place, Run, unsupported};
 use crate::text;
 use crate::value::{Cell, Func, Held, Instance, Value};
 
-/// Why a `Buffer`'s room, beyond what's promised of it, is refused.
-pub(crate) const ROOM_UNPROMISED: &str = "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, and n more right after `reserve(n)`";
+/// Why a list's room, beyond what's promised of it, is refused.
+pub(crate) const ROOM_UNPROMISED: &str = "a list's exact room, which `docs/language.md` promises only to be at least what it holds, and n more right after `reserve(n)`";
 
 /// What a stop says of a failure, `said`, with each of the failure's notes on a line of its own
 /// after, as compiled code says them.

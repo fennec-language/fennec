@@ -6,8 +6,8 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both, both_built, count, counts_of, fennec, folder, next_connection, outcome, printed_and_counts,
-    printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned, whole_request,
+    both_built, count, counts_of, fennec, folder, next_connection, outcome, printed_and_counts, printed_by,
+    prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned, whole_request,
 };
 
 /// Writes under a lock that nothing after them can undo go unsaved, and the rest are saved: kept,
@@ -1151,17 +1151,16 @@ def main(stdout: Stdout):
     )
 }
 
-/// Two known differences between native JSON and what was pinned for it, both only in what a
-/// failed read says: a key given twice whose first value doesn't fit fails natively, where the
-/// pinned outcome keeps the last value; and with two fields of the wrong type, native code names
-/// the first in the text, where the pinned outcome names the first the type declares.
+/// What a failed JSON read says: a key given twice whose first value doesn't fit fails there,
+/// rather than reading the last value, and with two fields of the wrong type, the first in the
+/// text is named, not the first the type declares. The reference evaluator says the same.
 #[test]
 fn json_fails_on_a_repeated_key_that_misfits_and_names_the_first_wrong_field_in_the_text()
 -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let ((ours, _, _), (wanted, _, _)) = both(
+    prints_in_both_builds(
         "native_json_differences",
         r#"from std import json
 
@@ -1178,20 +1177,17 @@ def main(stdout: Stdout):
     stdout.print(said(() => json.loads[Spot]("{\"x\": \"one\", \"x\": 2}")?))
     stdout.print(said(() => json.loads[Spot]("{\"y\": \"no\", \"x\": \"one\"}")?))
 "#,
-    )?;
-    assert_eq!(ours, "`x` should be an int, but it's a str\n`y` should be a float, but it's a str\n");
-    assert_eq!(wanted, "read\n`x` should be an int, but it's a str\n");
-    Ok(())
+        "`x` should be an int, but it's a str\n`y` should be a float, but it's a str\n",
+    )
 }
 
-/// A known difference: native code writes a field holding a union tagged with its member, as
-/// the language says, where the pinned outcome left the tag out.
+/// A field holding a union is written tagged with its member, as the language says.
 #[test]
 fn json_tags_a_field_holding_a_union_with_its_member() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let ((ours, _, _), (wanted, _, _)) = both(
+    prints_in_both_builds(
         "native_json_union_tags",
         r"from std import json
 
@@ -1204,10 +1200,8 @@ struct Scene:
 def main(stdout: Stdout):
     stdout.print(json.dumps(Scene(main=Circle(radius=1.5))))
 ",
-    )?;
-    assert_eq!(ours, "{\"main\": {\"Circle\": {\"radius\": 1.5}}}\n");
-    assert_eq!(wanted, "{\"main\": {\"radius\": 1.5}}\n");
-    Ok(())
+        "{\"main\": {\"Circle\": {\"radius\": 1.5}}}\n",
+    )
 }
 
 /// TOML writes a struct with an optional or an enum field, as `toml.loads` reads one (std audit,

@@ -70,11 +70,12 @@ pub(crate) enum Target {
         case: Option<String>,
     },
     Builtin(String),
-    /// A built-in method, of a `Buffer` when `buffer` says, which is held as a list.
+    /// A built-in method. `room` says it's a list's `capacity()` or `reserve(n)`, which the oracle
+    /// knows only as far as what's promised of a list's room.
     Method {
         receiver: Receiver,
         name: String,
-        buffer: bool,
+        room: bool,
     },
     /// A function of a built-in type, as `int.parse`.
     Static {
@@ -308,7 +309,7 @@ impl Interp {
             *receiver = Some(Receiver::Value(read));
         }
         // So does a built-in method that only reads what it's called on.
-        if let Target::Method { receiver, name, buffer: false } = &mut target
+        if let Target::Method { receiver, name, room: false } = &mut target
             && let Receiver::Place(place) = receiver
             && self.peek_place(place, callee.span, |held| super::methods::only_reads(held, name))?
         {
@@ -376,14 +377,6 @@ impl Interp {
                     && !self.is_bound(name) =>
             {
                 self.named_target(name, object.span)?
-            }
-            // A `Buffer` is held as the list it prints as, and its room as `methods.rs` says.
-            ExprKind::Name(name)
-                if name == "Buffer"
-                    && args.iter().all(|arg| arg.name.as_deref() == Some("capacity"))
-                    && !self.program.types.contains_key("Buffer") =>
-            {
-                Target::Given(Value::List(Held::new(Vec::new())))
             }
             // `std.layout`'s `SoaList[T]()`, which the checker types as a `list[T]`: its items are
             // laid out field by field, which nothing a program does can see.
@@ -718,8 +711,9 @@ impl Interp {
                 captured: Vec::new(),
             }));
         }
-        let buffer = matches!(self.program.type_at(object_span), Some(Type::Buffer(_)));
-        Ok(Some(Target::Method { receiver, name: name.to_owned(), buffer }))
+        let room = matches!(name, "capacity" | "reserve")
+            && matches!(self.program.type_at(object_span), Some(Type::List(_)));
+        Ok(Some(Target::Method { receiver, name: name.to_owned(), room }))
     }
 
     /// `call().expect("reason")`: the call's value, or a stop with the reason if it fails.
@@ -796,9 +790,9 @@ impl Interp {
             Target::Lambda { params, body, captured } => self.call_lambda(&params, body, captured, given),
             Target::Construct { ty, case } => self.construct(&ty, case.as_deref(), given, expr.span),
             Target::Builtin(name) => self.builtin(&name, given, expr),
-            Target::Method { receiver, name, buffer: false } => self.method(receiver, &name, given, expr),
-            Target::Method { receiver, name, buffer: true } => {
-                self.buffer_method(receiver, &name, given, expr.span)
+            Target::Method { receiver, name, room: false } => self.method(receiver, &name, given, expr),
+            Target::Method { receiver, name, room: true } => {
+                self.list_room(receiver, &name, given, expr.span)
             }
             Target::Static { ty, name } => self.static_call(&ty, &name, given, expr.span),
             Target::Given(value) => Ok(value),

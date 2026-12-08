@@ -1,8 +1,0 @@
-source 6d6bef9836b9f0ee206302ec029015664fa61ab4ca1de338f9d1cdc0ee0329d3
-code 0
-stdout 96
-ash ash ash 1 ["ash", 1]
-ash ash ash 3
-3 1.5 True no [1, 2] [True, "no"]
-3|1.5|no|[1, 2] [1, 2]
-stderr 0

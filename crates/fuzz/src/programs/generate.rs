@@ -288,7 +288,7 @@ fn seeded(bytes: &[u8]) -> u64 {
 const MOST_DEPTH: usize = 3;
 /// How deep blocks nest.
 const MOST_BLOCKS: usize = 3;
-/// What prints a value: a buffer, which can't be printed whole, by its items, a deep tree by how
+/// What prints a value: a list with room reserved by its items, a deep tree by how
 /// deep it is, and where the program never prints a tree, as the native-blocks work needs some
 /// programs to, a tree by its digest.
 fn printable(value: Expr, ty: Ty, digest_only: bool) -> Expr {
@@ -2120,7 +2120,7 @@ impl Writer<'_> {
         self.read_back(body, &counts);
     }
 
-    /// A change to a `Buffer[int]`, kept from failing unless the program is risky.
+    /// A change to a list with room reserved, kept from failing unless the program is risky.
     fn change_buffer(&mut self, body: &mut Vec<Stmt>) {
         let Some(buffer) = self.name_of(Ty::Buf, true) else { return self.print(body) };
         let length = Expr::BufLen(Box::new(Expr::Name(buffer.clone())));
@@ -2162,7 +2162,7 @@ impl Writer<'_> {
                 match others.get(self.choice(others.len().max(1))) {
                     Some(other) => Stmt::Buffered(buffer.clone(), BufOp::Extend(other.clone())),
                     None => {
-                        Stmt::Buffered(buffer.clone(), BufOp::Truncate(Expr::Int(i64::from(self.byte() % 4))))
+                        Stmt::Buffered(buffer.clone(), BufOp::Reserve(Expr::Int(i64::from(self.byte() % 4))))
                     }
                 }
             }

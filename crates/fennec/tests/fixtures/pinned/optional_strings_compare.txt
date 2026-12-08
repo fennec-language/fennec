@@ -1,8 +1,0 @@
-source 09d00e3a5e294daada50ad7010e30181e40cbb372a474bd273b28a079de22c9f
-code 0
-stdout 94
-True False False False
-False True False True False
-True False False True
-True True True False
-stderr 0

@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_8.fen:31:12
+   |
+31 |     assert Point(x=1, label="p") == Point(x=2, label="q")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is Point(x=1, label="p") and the right side is Point(x=2, label="q")

@@ -1,0 +1,8 @@
+error: `main` failed: Short(why="the end")
+  --> <dir>/undeclared.fen:24:15
+   |
+24 |     if n > 3: fail Short(why="the end")
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = in `check`
+   = called from `main` at <dir>/undeclared.fen:28:5

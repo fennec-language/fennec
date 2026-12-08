@@ -28,7 +28,7 @@ pub(crate) enum Ty {
     Float,
     /// `dict[str, int]`.
     Counts,
-    /// `Buffer[int]`.
+    /// `list[int]` with room reserved, changed by its own operations.
     Buf,
     /// `shared Outer`: a number and a `shared Bag`.
     Outer,
@@ -211,7 +211,7 @@ pub(crate) enum Expr {
     CountOf(Box<Expr>, &'static str),
     /// `key in counts`.
     Has(Box<Expr>, &'static str),
-    /// `Buffer[int]()`, or with `capacity=`, then each item pushed.
+    /// `with_room(room, [items])`: a list that reserved `room`, or none, then had each item appended.
     Buffer(Option<i64>, Vec<Expr>),
     /// `[item for item in buffer]`.
     BufItems(Box<Expr>),
@@ -296,7 +296,7 @@ pub(crate) enum Op {
     CountsCopied(&'static str, Amount),
     /// `held.items = held.items` and `held.counts = held.counts`, which change nothing.
     SelfAssigned,
-    /// `_ = held.counts.pop(key)`, which crashes on a key that isn't there.
+    /// `_ = held.counts.pop(key)`, which gives `None` for a key that isn't there.
     PopCount(&'static str),
 }
 
@@ -2416,21 +2416,21 @@ pub(crate) enum RefPlace {
     NodeItem(String, Expr),
 }
 
-/// A change to a `Buffer[int]`. Each fails where a list's would, and `pop` on an empty one.
+/// A change to a list with room reserved. Each fails where a list's would.
 #[derive(Clone, Debug)]
 pub(crate) enum BufOp {
     Push(Expr),
-    /// `_ = buffer.pop()`.
+    /// `_ = buffer.pop()`, which gives `None` when it's empty.
     Pop,
     /// `buffer[at] = value`.
     Set(Expr, Expr),
     /// `buffer.insert(at, value)`, which fails past the end.
     Insert(Expr, Expr),
-    /// `_ = buffer.remove(at)`.
+    /// `_ = buffer.pop(at)`, which fails outside it.
     Remove(Expr),
-    /// `buffer.truncate(count)`.
-    Truncate(Expr),
-    /// `buffer.extend(other)`, another buffer.
+    /// `buffer.reserve(more)`, which changes no item.
+    Reserve(Expr),
+    /// `buffer.extend(other)`, another of these lists.
     Extend(String),
 }
 
@@ -2672,7 +2672,7 @@ pub(crate) enum Stmt {
     SetKey(String, &'static str, Expr, bool),
     /// `_ = counts.remove(key)`.
     RemoveKey(String, &'static str),
-    /// A change to a `Buffer[int]`.
+    /// A change to a list with room reserved.
     Buffered(String, BufOp),
     /// A change to a `list[Node]`: an append, a pop, or an item set where it's kept in the list.
     NodesAppend(String, Expr),

@@ -141,6 +141,9 @@ pub(crate) fn apart_from(dir: &Path, (out, err, code): Outcome) -> Outcome {
 /// than `source` is out of date, as is a missing one, and the test says so: what the program should
 /// do is then checked by hand and written there.
 pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result<Outcome> {
+    if let Some(expected) = expected(name)? {
+        return Ok(expected);
+    }
     let file =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind).join(format!("{name}.txt"));
     let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
@@ -152,6 +155,27 @@ pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result
             file.display()
         ))
     })
+}
+
+/// What the program the test names `name` should do, written by hand in `tests/fixtures/expected`
+/// from what the program says, and checked against the reference evaluator: `<name>.out` is what
+/// it prints, and `<name>.err`, there only for a program that fails, what it says on standard
+/// error as it ends with code 1. `None` where there's no `<name>.out`. Nothing writes these files:
+/// a change to what a program should do is an edit to them, made by hand.
+pub(super) fn expected(name: &str) -> std::io::Result<Option<Outcome>> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expected");
+    let out = match std::fs::read_to_string(folder.join(format!("{name}.out"))) {
+        Ok(out) => out,
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    match std::fs::read_to_string(folder.join(format!("{name}.err"))) {
+        Ok(err) => Ok(Some((out, err, Some(1)))),
+        Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Some((out, String::new(), Some(0))))
+        }
+        Err(other) => Err(other),
+    }
 }
 
 /// A pinned file's source hash and outcome.
@@ -179,8 +203,8 @@ pub(crate) fn outcome(output: &Output) -> Outcome {
 
 /// `units[at].tags.append(x)` with the list in a local: the inner list goes on growing in place,
 /// and what's shared with it, at any level, doesn't change.
-/// What a program printed, how it ended and its first error line, built with LLVM and in dev
-/// and `--release` both, is as pinned. What the backend remembers about a local
+/// What a program printed, how it ended and all it said on standard error, built with LLVM and
+/// in dev and `--release` both, is what's expected. What the backend remembers about a local
 /// has to end when something changes it, and only optimizing shows some of that.
 pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::io::Result<()> {
     let dir = folder(name)?;
@@ -199,7 +223,10 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let (out, err, code) = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
         assert_eq!((&out, code), (&wanted_out, wanted_code), "{how:?}");
-        assert_eq!(err.lines().next(), wanted_err.lines().next(), "{how:?}");
+        // A release build names the files a failure shows from where it was given them, never
+        // from the folder it was built in, so it says `x.fen` where a dev build says `<dir>/x.fen`.
+        let wanted_err = if how.is_empty() { wanted_err.clone() } else { wanted_err.replace("<dir>/", "") };
+        assert_eq!(err, wanted_err, "{how:?}");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

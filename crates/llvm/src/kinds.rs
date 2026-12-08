@@ -49,10 +49,7 @@ pub(crate) fn canon_in(layouts: Option<&Layouts>, ty: &Type) -> Type {
 
 /// Whether a value of this type is held by a block whatever the layouts say.
 fn always_a_block(ty: &Type) -> bool {
-    matches!(
-        canon(ty),
-        Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes | Type::Buffer(_)
-    )
+    matches!(canon(ty), Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes)
 }
 
 /// Whether an optional of `inner` is one word, the address of the block `inner` is held by or null

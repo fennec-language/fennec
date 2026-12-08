@@ -76,7 +76,6 @@ impl Sizes {
                 }
             }
             Type::List(item) => Type::List(inner(item)),
-            Type::Buffer(item) => Type::Buffer(inner(item)),
             Type::Set(item) => Type::Set(inner(item)),
             Type::Iterator(item, failure) => {
                 Type::Iterator(inner(item), failure.as_ref().map(|failure| inner(failure)))

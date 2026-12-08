@@ -1,0 +1,5 @@
+error: division by zero
+   --> <dir>/replacing_its_source.fen:111:16
+    |
+111 |     failing = [10 // number for number in failing]
+    |                ^^^^^^^^^^^^

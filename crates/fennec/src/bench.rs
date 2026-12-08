@@ -56,11 +56,13 @@ pub(crate) fn bench(path: &str) -> ExitCode {
     let Some(mut program) = crate::load(path, fennec_kit::Entry::Everything) else {
         return ExitCode::FAILURE;
     };
-    keep_benches(&mut program.module, None);
-    if let Err(diagnostics) = fennec_check::check_and_resolve(&mut program.module) {
-        eprint!("{}", program.render(&diagnostics));
-        return ExitCode::FAILURE;
+    // What `fennec check` refuses, checked as it checks: all of the program, its tests and `main`
+    // too, with the rules for positional arguments and `@hot` code. Each bench's build checks only
+    // the bench and what it calls.
+    if let Err(diagnostics) = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources) {
+        return crate::run::reject(&program, &diagnostics);
     }
+    keep_benches(&mut program.module, None);
     let names = bench_names(&program.module);
     if names.is_empty() {
         println!("no benches in {path}");

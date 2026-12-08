@@ -140,10 +140,9 @@ impl Interp {
         }
     }
 
-    /// A `Buffer`'s methods, on the list it's held as. Its room is known only as far as
-    /// `docs/language.md` promises it: at least what it holds, and right after `reserve(n)`, at
-    /// least `n` more.
-    pub(crate) fn buffer_method(
+    /// A list's `capacity()` and `reserve(n)`. Its room is known only as far as `docs/language.md`
+    /// promises it: at least what it holds, and right after `reserve(n)`, at least `n` more.
+    pub(crate) fn list_room(
         &mut self,
         receiver: Receiver,
         name: &str,
@@ -153,73 +152,41 @@ impl Interp {
         let mut args = Vec::with_capacity(given.len());
         for arg in given {
             if arg.name().is_some() {
-                return unsupported(format!("the Buffer method `{name}` with a named argument"));
+                return unsupported(format!("a list's `{name}` with a named argument"));
             }
             args.push(self.arg_as_value(arg)?);
         }
         let Receiver::Place(place) = receiver else {
-            return unsupported(format!("the Buffer method `{name}` on a value that isn't a place"));
+            return unsupported(format!("a list's `{name}` on a value that isn't a place"));
         };
-        if name == "capacity" && args.is_empty() {
-            let held = match self.read_place(&place, span)? {
-                Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
-                _ => return unsupported("a Buffer that isn't a list"),
-            };
-            let promised = match &self.reserved {
-                Some((frame, local, room))
-                    if place.path.is_empty() && *frame == place.frame && *local == place.name =>
-                {
-                    *room
-                }
-                _ => 0,
-            };
-            return Ok(Value::Room(held.max(promised)));
-        }
-        if let ("reserve", [Value::Int(more)]) = (name, args.as_slice()) {
-            let more = *more;
-            let held = match self.read_place(&place, span)? {
-                Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
-                _ => return unsupported("a Buffer that isn't a list"),
-            };
-            if more < 0 {
-                return unsupported("`reserve` of fewer than none");
-            }
-            self.reserved =
-                place.path.is_empty().then(|| (place.frame, place.name.clone(), held.saturating_add(more)));
-            return Ok(Value::Unit);
-        }
-        self.change_place(&place, span, false, |value| {
-            let Value::List(items) = value else { return unsupported("a Buffer that isn't a list") };
-            match (name, args.as_mut_slice()) {
-                ("push", [item]) => {
-                    items.push(std::mem::replace(item, Value::Unit));
-                    Ok(Value::Unit)
-                }
-                ("pop", []) => match items.pop() {
-                    Some(item) => Ok(item),
-                    None => crash("can't pop from an empty Buffer", span),
-                },
-                ("remove", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-                ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
-                    Some(at) => {
-                        items.insert(at, std::mem::replace(item, Value::Unit));
-                        Ok(Value::Unit)
+        let held = match self.read_place(&place, span)? {
+            Value::List(items) => i64::try_from(items.len()).unwrap_or(i64::MAX),
+            _ => return unsupported("a list's room on a value that isn't a list"),
+        };
+        match (name, args.as_slice()) {
+            ("capacity", []) => {
+                let promised = match &self.reserved {
+                    Some((frame, local, room))
+                        if place.path.is_empty() && *frame == place.frame && *local == place.name =>
+                    {
+                        *room
                     }
-                    None => {
-                        crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
-                    }
-                },
-                ("extend", [Value::List(more)]) => {
-                    items.append(more);
-                    Ok(Value::Unit)
-                }
-                ("truncate", [Value::Int(keep)]) => {
-                    items.truncate(usize::try_from(*keep).unwrap_or(0));
-                    Ok(Value::Unit)
-                }
-                _ => unsupported(format!("the Buffer method `{name}`")),
+                    _ => 0,
+                };
+                Ok(Value::Room(held.max(promised)))
             }
-        })
+            ("reserve", [Value::Int(more)]) => {
+                if *more < 0 {
+                    return unsupported("`reserve` of fewer than none");
+                }
+                self.reserved = place
+                    .path
+                    .is_empty()
+                    .then(|| (place.frame, place.name.clone(), held.saturating_add(*more)));
+                Ok(Value::Unit)
+            }
+            _ => unsupported(format!("a list's `{name}` given these")),
+        }
     }
 
     /// `int.parse(text)`, `float.parse(text)`, `f32.parse(text)` and `str.from_code(n)`.
@@ -912,7 +879,7 @@ fn changed_in_place(
     }
     match value {
         Value::List(items) => list_change(items, name, args, span),
-        Value::Dict(pairs) => dict_change(pairs, name, args, span),
+        Value::Dict(pairs) => dict_change(pairs, name, args),
         Value::Set(items) => set_change(items, name, args),
         _ => None,
     }
@@ -935,10 +902,15 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
             items.push(std::mem::replace(item, Value::Unit));
             grown(items)
         }
-        // `pop()` gives a `T?`, which for a `list[int?]` is an `int??`: a `None` popped is kept
-        // apart from the list being empty.
+        // `pop()` and `pop(at)` give a `T?`, which for a `list[int?]` is an `int??`: a `None` popped
+        // is kept apart from nothing being there. `at` counts from the end when it's negative.
         ("pop", []) => Ok(Value::found_or_none(items.pop())),
-        ("pop", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
+        ("pop", [Value::Int(at)]) => {
+            let length = i64::try_from(items.len()).unwrap_or(i64::MAX);
+            let place = if *at < 0 { at.saturating_add(length) } else { *at };
+            let there = usize::try_from(place).ok().filter(|place| *place < items.len());
+            Ok(Value::found_or_none(there.map(|place| items.remove(place))))
+        }
         ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
             Some(at) => {
                 items.insert(at, std::mem::replace(item, Value::Unit));
@@ -970,20 +942,10 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
     })
 }
 
-fn dict_change(
-    pairs: &mut Vec<(Value, Value)>,
-    name: &str,
-    args: &mut [Value],
-    span: Span,
-) -> Option<Run<Value>> {
+fn dict_change(pairs: &mut Vec<(Value, Value)>, name: &str, args: &mut [Value]) -> Option<Run<Value>> {
     let found = |pairs: &Vec<(Value, Value)>, key: &Value| super::find_key(pairs, key);
     Some(match (name, &mut *args) {
-        ("pop", [key]) => match found(pairs, key) {
-            Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => super::show::missing_key(key, span),
-            Err(flow) => Err(flow),
-        },
-        ("remove", [key]) => match found(pairs, key) {
+        ("pop" | "remove", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(Value::found(pairs.remove(at).1)),
             Ok(None) => Ok(Value::None),
             Err(flow) => Err(flow),

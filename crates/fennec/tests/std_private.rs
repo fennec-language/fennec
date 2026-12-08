@@ -87,13 +87,18 @@ fn the_fennec_command_never_imports_what_std_keeps_for_itself() -> std::io::Resu
     Ok(())
 }
 
-/// `fennec-std-tests` works in its own process, with the build daemon allowed: it never starts one.
-/// One it started would share `fennec`'s, keyed by the same build, and what a daemon keeps from
-/// one command to the next would then reach `fennec`. `fennec` itself, run the same way, does start
-/// one, so a start would be seen.
+/// `fennec-std-tests` works in its own process, with the build daemon allowed: it neither asks
+/// `fennec`'s daemon, which shares its build, nor starts one, which would be `fennec`'s, so what a
+/// daemon keeps from one command to the next never reaches `fennec`. `fennec`'s daemon is running
+/// throughout, started first, and `fennec` itself, run the same way, is served by it, so a use
+/// would be seen in its count.
+///
+/// The test starts the daemon, rather than leaving that to `fennec run`: a command waits only 2
+/// seconds for a daemon it starts, and on a loaded machine builds in its own process and goes on
+/// while the daemon is still starting, so a `daemon status` right after could find none yet.
 #[cfg(unix)]
 #[test]
-fn fennec_std_tests_starts_no_daemon() -> std::io::Result<()> {
+fn fennec_std_tests_leaves_the_daemon_alone() -> std::io::Result<()> {
     if !crate::llvm::ready() {
         return Ok(());
     }
@@ -116,30 +121,35 @@ fn fennec_std_tests_starts_no_daemon() -> std::io::Result<()> {
             .env_remove("CI");
         command
     };
-    let status = || -> std::io::Result<String> {
-        let said =
-            allowed(crate::executables::fennec_command()).args(["daemon", "status"]).output_within()?;
-        Ok(String::from_utf8_lossy(&said.stdout).into_owned())
+    let status_output =
+        || allowed(crate::executables::fennec_command()).args(["daemon", "status"]).output_within();
+    // The daemon's first line, as "running: Fennec …, process …, up … s, 2 requests served".
+    let served = || -> std::io::Result<String> {
+        let said = String::from_utf8_lossy(&status_output()?.stdout).into_owned();
+        Ok(said.lines().next().unwrap_or_default().to_owned())
     };
-    let ran = allowed(crate::executables::fennec_command())
-        .args(["run", "--no-test", &shown])
-        .output_before(FENNEC_DEADLINE)?;
-    assert!(ran.status.success() && ran.stdout == b"hi\n", "{}", String::from_utf8_lossy(&ran.stderr));
-    let running = status()?;
-    assert!(running.starts_with("running:"), "fennec started no daemon, so none would be seen: {running}");
-    allowed(crate::executables::fennec_command()).args(["daemon", "stop"]).output_within()?;
-    let mut stopped = status()?;
-    for _ in 0..50 {
-        if stopped == "not running\n" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        stopped = status()?;
-    }
-    assert_eq!(stopped, "not running\n", "fennec's daemon didn't stop");
-    let ran =
-        allowed(std_tests_command()).args(["run", "--no-test", &shown]).output_before(FENNEC_DEADLINE)?;
-    assert!(ran.status.success() && ran.stdout == b"hi\n", "{}", String::from_utf8_lossy(&ran.stderr));
-    assert_eq!(status()?, "not running\n", "fennec-std-tests started a daemon");
+    let run = |command: Command, which: &str| -> std::io::Result<()> {
+        let ran = allowed(command).args(["run", "--no-test", &shown]).output_before(FENNEC_DEADLINE)?;
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success() && ran.stdout == b"hi\n", "{which} didn't run the program: {said}");
+        Ok(())
+    };
+    let mut serve = allowed(crate::executables::fennec_command());
+    serve.args(["daemon", "serve"]);
+    crate::executables::daemon_started(serve, &status_output)?;
+    // Served twice: a daemon that has served only one request goes after a minute with nothing to
+    // do, `FENNEC_DAEMON_IDLE` only from the second, and `fennec-std-tests` builds in its own
+    // process meanwhile, which a loaded machine can make longer than that.
+    run(crate::executables::fennec_command(), "fennec")?;
+    run(crate::executables::fennec_command(), "fennec")?;
+    let before = served()?;
+    assert!(before.ends_with(", 2 requests served"), "fennec's runs weren't served by its daemon: {before}");
+    run(std_tests_command(), "fennec-std-tests")?;
+    let after = served()?;
+    let process = |line: &str| line.split(", ").find(|part| part.starts_with("process ")).map(str::to_owned);
+    assert!(
+        after.ends_with(", 2 requests served") && process(&after) == process(&before),
+        "fennec-std-tests used the build daemon: {before}, then {after}"
+    );
     Ok(())
 }

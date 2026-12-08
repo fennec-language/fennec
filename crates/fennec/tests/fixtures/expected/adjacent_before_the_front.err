@@ -1,0 +1,8 @@
+error: index -5 is out of range for length 4
+ --> <dir>/adjacent_before_the_front.fen:4:18
+  |
+4 |         total += starts[near] * 100 + starts[near + 1]
+  |                  ^^^^^^^^^^^^
+  |
+  = in `ends`
+  = called from `main` at <dir>/adjacent_before_the_front.fen:9:18

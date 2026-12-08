@@ -1,0 +1,5 @@
+error: this was expected to succeed (three is even), but it failed: Fault(reason="odd")
+  --> <dir>/expect.fen:10:18
+   |
+10 |     stdout.print(half(3).expect("three is even"))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

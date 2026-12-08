@@ -149,7 +149,7 @@ impl Interp {
 fn bound_by_owner(owner: &[String], ty: &Type, bound: &mut Bound) {
     let given: Vec<Type> = match ty {
         Type::Generic(_, args) => args.clone(),
-        Type::List(item) | Type::Set(item) | Type::Optional(item) | Type::Buffer(item) => {
+        Type::List(item) | Type::Set(item) | Type::Optional(item) => {
             vec![(**item).clone()]
         }
         Type::Dict(key, value) => vec![(**key).clone(), (**value).clone()],
@@ -186,7 +186,6 @@ fn unify(written: &TypeExpr, ty: &Type, generics: &[&str], bound: &mut Bound) {
     match (written.name.as_str(), written.args.as_slice(), ty) {
         ("list", [item], Type::List(inner))
         | ("set", [item], Type::Set(inner))
-        | ("Buffer", [item], Type::Buffer(inner))
         | ("Table", [item], Type::Table(inner))
         | ("Id", [item], Type::Id(inner))
         | ("Optional", [item], Type::Optional(inner)) => unify(item, inner, generics, bound),
@@ -242,7 +241,6 @@ pub(crate) fn settled(ty: &Type) -> bool {
         Type::List(inner)
         | Type::Set(inner)
         | Type::Optional(inner)
-        | Type::Buffer(inner)
         | Type::Table(inner)
         | Type::Id(inner)
         | Type::Iterator(inner, _)

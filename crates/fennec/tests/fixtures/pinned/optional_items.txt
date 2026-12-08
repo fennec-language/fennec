@@ -1,9 +1,0 @@
-source 45c007d8c81732d95ecf85ed08be41c74da2c297475e59b99dcfbeaaaac42177
-code 0
-stdout 143
-[4, 5, 2, 3, None] 14 13 17
-[2, None, None] 2
-["a", "a word too long to fit in a header", "é", "b"] ["given back", None]
-[1.5, 2.5]
-[8, None]
-stderr 0

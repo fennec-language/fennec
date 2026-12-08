@@ -854,16 +854,13 @@ fn an_engine_methods_declaration_is_shown_and_found() {
     let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
     let line = copy.lines().nth(line_of(found)).unwrap();
     assert!(line.starts_with("    def split(self, separator: str)"), "{line}");
-    // A built-in type's method is its own, not one of the same name on another type: a `Buffer`'s
-    // `pop`, which a list and a dict have too.
-    let buffer = "def main(stdout: Stdout):\n    mut squares = Buffer[int]()\n    squares.push(4)\n    stdout.print(squares.pop())\n";
-    editor.change("src/main.fen", buffer);
-    let hover = editor.at("textDocument/hover", "src/main.fen", buffer, "pop()", 0);
+    // A built-in type's method is its own, not one of the same name on another type: a list's
+    // `clear`, which a dict has too, saying keys.
+    let cleared = "def main(stdout: Stdout):\n    mut squares = [4]\n    squares.clear()\n    stdout.print(len(squares))\n";
+    editor.change("src/main.fen", cleared);
+    let hover = editor.at("textDocument/hover", "src/main.fen", cleared, "clear()", 0);
     let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("");
-    assert_eq!(
-        shown,
-        "```fennec\ndef pop(ref self) -> T\n```\n\nTakes out the last item and gives it back. An empty buffer stops the program."
-    );
+    assert_eq!(shown, "```fennec\ndef clear(ref self)\n```\n\nTakes out every item.");
     // An annotation between a declaration and its doc, as a program's `@hot` is, is passed over.
     let hot = "## Twice `n`.\n@hot\ndef twice(n: int) -> int:\n    return n * 2\n\ndef main(stdout: Stdout):\n    stdout.print(twice(2))\n";
     editor.change("src/main.fen", hot);

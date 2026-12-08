@@ -666,7 +666,7 @@ impl FnCx<'_> {
             ExprKind::Index { object, .. } => {
                 let held = self.declared_place(object)?;
                 match self.checker.settled(&held) {
-                    Type::List(item) | Type::Buffer(item) | Type::Array(item, _) => Some(*item),
+                    Type::List(item) | Type::Array(item, _) => Some(*item),
                     Type::Dict(_, value) => Some(*value),
                     _ => None,
                 }
@@ -1726,20 +1726,11 @@ impl FnCx<'_> {
         match (type_name, types.as_slice()) {
             ("Table", []) if has_item => Type::Table(Box::new(item)),
             ("SoaList", []) if has_item => Type::list(item),
-            ("Buffer", []) if has_item => Type::Buffer(Box::new(item)),
-            ("Buffer", [Type::Int])
-                if has_item && args.first().is_some_and(|arg| arg.name.as_deref() == Some("capacity")) =>
-            {
-                Type::Buffer(Box::new(item))
-            }
             _ => {
                 let (message, help) = match type_name {
-                    "Table" | "SoaList" | "Buffer" => (
+                    "Table" | "SoaList" => (
                         format!("`{type_name}` is made with its item's type and nothing else"),
-                        match type_name {
-                            "Buffer" => "it's written `Buffer[T]()`, or `Buffer[T](capacity=n)`".to_owned(),
-                            _ => format!("it's written `{type_name}[T]()`"),
-                        },
+                        format!("it's written `{type_name}[T]()`"),
                     ),
                     _ => (
                         format!("`{type_name}` isn't made by calling it"),

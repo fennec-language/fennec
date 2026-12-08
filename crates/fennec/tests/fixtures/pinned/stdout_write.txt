@@ -1,7 +1,0 @@
-source 2ab0c687baa0530385fb9ce7f9ca09e1de115fdf6d35fe2ce87041ed6175abdf
-code 0
-stdout 95
-no newline, then one
-1 2.5 True words [1, 2] Point(x=1, label="p") here None and print after
-2
-stderr 0

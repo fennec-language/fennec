@@ -16,7 +16,8 @@ def changes(inbox: Inbox[int], bag: shared Bag):
     for number in inbox:
         lock bag as ref held:
             # The second message finds no "a" and crashes the task.
-            _ = held.counts.pop("a")
+            _ = held.counts["a"]
+            held.counts.discard("a")
             held.add_twice((number * 1))
 
 def handed(bag: shared Bag, numbers: list[int]) fails Crashed | Closed | TimedOut:

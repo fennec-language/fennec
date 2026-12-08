@@ -1,0 +1,8 @@
+error: index 4 is out of range for length 4
+ --> <dir>/adjacent_first_outside.fen:4:18
+  |
+4 |         total += starts[near] * 10 + starts[near + 1]
+  |                  ^^^^^^^^^^^^
+  |
+  = in `spans`
+  = called from `main` at <dir>/adjacent_first_outside.fen:9:18

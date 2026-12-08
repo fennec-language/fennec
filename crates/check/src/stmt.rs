@@ -237,10 +237,8 @@ impl FnCx<'_> {
         let written = fennec_syntax::short_text(value)?;
         let name = &self.name;
         Some(
-            Diagnostic::new(
-                format!("this can fail, but `{name}{}", crate::messages::RETURNED_WITHOUT_FAILS),
-                value.span,
-            )
+            Diagnostic::new(format!("this can fail, but `{name}` doesn't say it `fails`"), value.span)
+                .with_kind(fennec_syntax::Kind::UnhandledFailure)
             .with_help(
                 format!(
                     "`{written}` can fail with `{error}`: write `{written}?` and add `fails {error}` after `{name}`'s return type, or handle it with `except`"

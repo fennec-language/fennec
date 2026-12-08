@@ -105,7 +105,6 @@ impl Checker {
             (Type::Errors(names), Type::Named(name)) => names.contains(name),
             (Type::Errors(names), Type::Errors(others)) => others.iter().all(|name| names.contains(name)),
             (Type::List(a), Type::List(b))
-            | (Type::Buffer(a), Type::Buffer(b))
             | (Type::Set(a), Type::Set(b))
             | (Type::Id(a), Type::Id(b))
             | (Type::Table(a), Type::Table(b)) => self.fits(a, b),
@@ -166,7 +165,6 @@ impl Checker {
                 self.fits(&expected, &actual) && self.fits(&actual, &expected)
             }
             (Type::List(a), Type::List(b))
-            | (Type::Buffer(a), Type::Buffer(b))
             | (Type::Set(a), Type::Set(b))
             | (Type::Id(a), Type::Id(b))
             | (Type::Table(a), Type::Table(b))
@@ -195,7 +193,6 @@ impl Checker {
                 matches!(wanted, Type::Result(..)) && !matches!(given, Type::Result(..))
             }
             (Type::List(a), Type::List(b))
-            | (Type::Buffer(a), Type::Buffer(b))
             | (Type::Set(a), Type::Set(b))
             | (Type::Optional(a), Type::Optional(b))
             | (Type::Array(a, _), Type::Array(b, _)) => self.takes_a_failing_function(a, b),

@@ -23,7 +23,7 @@ Decisions made while designing Fennec, with the reason for each. The [roadmap](.
 | `xs[i]`, and writes through it | `def []`, and its `ref` form |
 | `for ref x in xs`, `parallel(xs)` | positions: `def len` plus the `ref` form of `def []` |
 
-The only exceptions are the primitives, `int`, `float`, `bool` and the raw `Buffer`; literal syntax, `[...]`, `{...}` and `"..."`; and `std.intrinsics`, which only the standard library can import. Today `list`, `dict` and `str` are still built into the compiler, and making them ordinary `std` structs (#104) is how main gets there.
+The only exceptions are the primitives, `int`, `float` and `bool`; literal syntax, `[...]`, `{...}` and `"..."`; and `std.intrinsics`, which only the standard library can import. Today `list`, `dict` and `str` are still built into the compiler, and making them ordinary `std` structs (#104) is how main gets there.
 *Why:* It's the language from first principles. A reader can learn the whole language from its protocols, and anything `std` does, a user type can do.
 
 ## Values and memory
@@ -129,8 +129,8 @@ def heal(hero: Hero):
 **`for ref` over a user type writes back through positions.** A type supports it by defining `def len(self) -> int` and the `ref` form of `def []` taking an `int`, which returns the element as a place. It's the one function that may return a `ref`, since indexing, `for ref` and `parallel` all rest on it. A type whose positions can be empty, like a pool with free slots, also defines `def is_live(self, i: int) -> bool`, and empty positions are skipped.
 ```fennec
 struct Units:
-    _items = Buffer[Unit]()
-    _live = Buffer[bool]()
+    _items: list[Unit] = []
+    _live: list[bool] = []
 
     def len(self) -> int:
         return len(self._items)
@@ -212,7 +212,7 @@ Neither fix is applied by `fennec fix`, since each changes what the program does
 
 **Collections are values.** `b = a` or passing a `list`, `dict`, `set` or `str` gives a value that never changes under you, like every other value. `mut b = a` gives one that can change separately.
 
-**A `list`, `dict` or `Buffer` is one word: the address of a reference-counted block.** The block holds the length, the capacity and the elements together. Copying bumps the count. The block is copied only on the first write while it's shared, which last-use moves make rare. Elements are stored inline, so a `list[Vec3]` is one contiguous run of floats.
+**A `list` or `dict` is one word: the address of a reference-counted block.** The block holds the length, the capacity and the elements together. Copying bumps the count. The block is copied only on the first write while it's shared, which last-use moves make rare. Elements are stored inline, so a `list[Vec3]` is one contiguous run of floats.
 
 **A `str` is a 24-byte header held inline.** The header points at a reference-counted block, or holds a short string itself.
 
@@ -594,14 +594,12 @@ This replaces the earlier rules that return types are inferred, and that recursi
 **Built-in types are ordinary structs in the standard library.** `int`, `float`, `str`, `list` and `dict` are structs in `std`, with methods and the interfaces they satisfy written like any other type's. Only machine-level operations, such as adding two machine integers or loading from memory, are intrinsics the compiler provides.
 *Why:* There's no second kind of type that only the compiler can make. A user type does everything a built-in one does, by the same means.
 
-**`Buffer[T]` is the one public building block for memory.** It's safe, bounds-checked, growable and reference-counted: the same block as a `list`, with public methods. `push` fills the next slot, growing if it's full, `b[i]` reads and writes a filled slot, and `reserve`, `capacity`, `pop`, `truncate` and `is_unique` do the rest, the last being what copy-on-write needs. A buffer tracks how many slots are filled, so reading a slot nothing wrote is an ordinary out-of-bounds failure, and freeing it knows what to release. It's designed with the runtime work now, and `list`, `dict` and `str` move onto it once benchmarks show no slowdown. Written in Fennec on top of it, they use it the same way any program can.
+**`list[T]` is the one public building block for memory.** It's safe, bounds-checked, growable and reference-counted. `append` fills the next slot, growing if it's full, `items[i]` reads and writes a filled slot, and `reserve(n)` and `capacity()` say how much room it has. Reading a slot nothing wrote is an ordinary out-of-bounds failure.
+- From the 2026-12-07 health check, `Buffer[T]` is cut. It was the same block as a `list` under a second name, with `push`, `truncate` and `is_unique` of its own, and `list` gained `reserve` and `capacity`. Nothing was built on it: the compiler laid a `Buffer` out as a list, so a second public type for one block was a duplicate.
 *Why:* The built-in collections need no machinery a program can't use, so a game's own pool or ring buffer is built from the same safe piece.
 
-**A buffer's room is promised only as far as a program needs it.** `capacity()` is always at least what the buffer holds, and `reserve(n)` makes room for at least `n` more than it holds, as `Vec::reserve` does, so adding `n` items after it never grows. Beyond that the room is the runtime's to tune. Today a new buffer has room for 4 items, or for its `capacity=` if that's more, a full one gets room for twice what it held, or for what it needs if that's more, and `pop` and `truncate` keep the room, but none of that is promised. Changed 2026-11-15; until then the doubling rule was pinned.
+**A list's room is promised only as far as a program needs it.** `capacity()` is always at least what the list holds, and `reserve(n)` makes room for at least `n` more than it holds, as `Vec::reserve` does, so adding `n` items after it never grows. Beyond that the room is the runtime's to tune. Today a new list has room for 4 items, a full one gets room for twice what it held, or for what it needs if that's more, and `pop` keeps the room, but none of that is promised. Changed 2026-11-15; until then the doubling rule was pinned.
 *Why:* What a caller relies on is room for what it holds and for what it reserved, so that's promised. A program printing the exact room would tie every version of the runtime to one growth rule, and the rule is where speed is tuned.
-
-**`is_unique()` is true only when nothing else holds the buffer, and may be false when unsure.** Use it to choose a faster path, like changing a buffer in place rather than copying it, never to change what a program does or prints.
-*Why:* How many things hold a value isn't the same in every way of running a program: an interpreter keeps temporaries a compiled program doesn't. A promise that's only ever true when it's safe lets each one answer from what it knows, and keeps output the same.
 
 **Intrinsics are bodiless functions in `std.intrinsics`, marked `@intrinsic`, and the compiler supplies each body.** Only the standard library can import `std.intrinsics`. A program that tries gets an error saying the module is the standard library's own.
 *Why:* The machine-level operations the built-in types stand on look like any other function to the code that calls them, so the checker and every tool treat them the same way. Keeping them inside `std` means a program's safety never rests on how one is used.
@@ -880,7 +878,7 @@ def transaction(self) -> with Transaction fails DbError:
 - One pair serves every format, JSON, TOML and `std.pack` alike, so there are still no per-format overrides.
 ```fennec
 struct Ring[T]:
-    _items = Buffer[T]()
+    _items: list[T] = []
     _start = 0
 
     def serialize(self, ref out: Serializer):
@@ -1314,7 +1312,7 @@ def step(ref units: Table[Unit], dt: float):
 ```
 - A reduction combines in a tree whose leaves are ranges of at most 1,024 positions, set by the length alone, as under Determinism. How work is scheduled for a `for` loop or a comprehension may still use the element size, since their order doesn't show in results: the work-stealing pool halves a range when a thread runs out of work, down to a smallest chunk the runtime picks.
 - `for ref x in parallel(xs)` gives each task a disjoint range. That's safe only if writing position `i` touches nothing but element `i`, so the compiler checks that the `ref` form of `def []` returns a place rooted in one field of `self` and indexed by `i` itself, like `return self._items[i]`. If it doesn't, `for ref` over `parallel(...)` is a compile error naming that method, and a plain `for ref` still works.
-- `list` and `Buffer` split into contiguous ranges, which also vectorize. `Table` is cut at its chunk boundaries, so a task's writes touch only its own chunks. `Grid` is cut at rows. `Packed` gives each task whole lists to read. `dict`, `set`, `SortedMap` and `SortedSet` are read-only in parallel, split by their own internal ranges.
+- `list` splits into contiguous ranges, which also vectorize. `Table` is cut at its chunk boundaries, so a task's writes touch only its own chunks. `Grid` is cut at rows. `Packed` gives each task whole lists to read. `dict`, `set`, `SortedMap` and `SortedSet` are read-only in parallel, split by their own internal ranges.
 - A type with only `def iter(self)` and `yield` can't be split, since each item depends on the last. It works as a source, as below, and `for ref` over it in parallel is a compile error that says to add positions.
 
 *Why:* The positions a type already has for `def []` and `for ref` are exactly what splitting needs, and a fixed combine order falls out of splitting by length. Work-stealing libraries elsewhere have each type implement a splittable producer instead: a second interface every collection writes, whose writes the compiler can't check without lifetimes. Here a user type gets real parallelism for free, and one that can't prove separate writes still runs, in order.
@@ -1445,7 +1443,7 @@ struct Ring:
         for at in range(len(self.slots)):
             yield self.slots[(self.start + at) % len(self.slots)]
 ```
-- `for ref` over a type with only `iter` is a compile error that says to add positions, since the items it makes are copies and a change to one would be lost. `list`, `Buffer` and `Table` keep `for ref`.
+- `for ref` over a type with only `iter` is a compile error that says to add positions, since the items it makes are copies and a change to one would be lost. `list` and `Table` keep `for ref`.
 - A loop over `iter` fuses into a plain loop where it can, as any stage does.
 
 *Why:* A loop shouldn't copy a collection before it starts, and a `break` should stop the work. A `for` that quietly lost its changes was the bug this replaces.
@@ -1492,7 +1490,8 @@ match tok:
 **Failures inside the standard library point at the program's call.** When a standard library function written in Fennec fails, the error shows the line in the program that called it.
 *Why:* The library's own source isn't something the reader can fix, or even see.
 
-**Taking from an empty `list`, `Deque`, `Heap` or `PriorityQueue` gives `None`.** `pop`, `popleft` and `peek` return optionals, so the checker makes the empty case visible: `next = todo.pop() else break`. A list's `pop(at)` still fails on a position that isn't there, as `items[at]` does. Built.
+**Taking from an empty `list`, `Deque`, `Heap` or `PriorityQueue` gives `None`.** `pop`, `popleft` and `peek` return optionals, so the checker makes the empty case visible: `next = todo.pop() else break`. Built.
+- From the 2026-12-07 health check, `items[at]` stops on a miss and every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and `remove` do. Before, both stopped the program. `discard` stays, for a line that only takes something out.
 *Why:* Draining a list or a queue until it's empty is the normal way to use one, so the empty case is expected, not a mistake.
 
 **Regular expressions take linear time.** `std.re` runs patterns on a Pike VM, which follows every way a pattern could match at once, so no pattern can make matching blow up. There are no backreferences or lookarounds, which need backtracking. A pattern written in the program is checked before it runs. `Regex.parse(text)` builds one from a pattern from outside, failing with `InvalidValue` that says what's wrong, as `int.parse` does.
@@ -1870,7 +1869,7 @@ total = sum(d)                             # a Simd is a sequence
 **`f16` and `bf16` are number types.** Arithmetic uses the hardware where it exists, and otherwise widens to `f32` and narrows back, with the same results. 8-bit quantization already works with `i8` and `u8`.
 *Why:* ML inference is mostly limited by memory, and 16-bit weights halve it.
 
-**`.lanes[N]()` walks a buffer `N` elements at a time.** It's a method on `Buffer[T]`, `list[T]` and `GpuBuffer[T]`, giving `Simd[T, N]` values and a final partial chunk with a mask. `for ref` writes back. Bounds are checked once per chunk, and the tail mask means nothing reads past the end.
+**`.lanes[N]()` walks a buffer `N` elements at a time.** It's a method on `list[T]` and `GpuBuffer[T]`, giving `Simd[T, N]` values and a final partial chunk with a mask. `for ref` writes back. Bounds are checked once per chunk, and the tail mask means nothing reads past the end.
 ```fennec
 def scale(ref xs: list[f32], factor: f32):
     k = Simd[f32, 8].splat(factor)

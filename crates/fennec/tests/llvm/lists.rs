@@ -1482,8 +1482,7 @@ fn a_list_insert_matches_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
-/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]`, `get`, `pop(at)`
-/// and `swap` do: `-1` goes before the last item. One before the front still fails, saying the
+/// `list.insert` counts a negative place from the end, as `[]`, `get`, `pop(at)` and `swap` do: `-1` goes before the last item. One before the front still fails, saying the
 /// place it was asked for (#2825). The oracle runs it the same, in
 /// `programs.rs`'s `a_negative_insert_counts_from_the_end`.
 #[test]
@@ -1495,7 +1494,7 @@ fn a_negative_insert_counts_from_the_end() -> std::io::Result<()> {
         let (out, err, code) = both_built_unpinned("insert_from_end", INSERT_FROM_END, how)?;
         assert_eq!(
             (out.as_str(), code),
-            ("[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", Some(1)),
+            ("[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"]\n", Some(1)),
             "{how:?}: {err}"
         );
         assert!(err.contains("can't insert at -7 in a list of length 5"), "{how:?}: {err}");
@@ -1511,12 +1510,7 @@ const INSERT_FROM_END: &str = r#"def main(stdout: Stdout):
     mut words = ["b", "d"]
     words.insert(-1, "c")
     words.insert(-3, "a")
-    mut buffer = Buffer[int](capacity=2)
-    buffer.push(7)
-    buffer.push(9)
-    buffer.insert(-1, 8)
-    buffer.insert(-3, 6)
-    stdout.print(ns, words, buffer)
+    stdout.print(ns, words)
     ns.insert(-7, 0)
     stdout.print(ns)
 "#;
@@ -2105,24 +2099,26 @@ def main(stdout: Stdout):
     stdout.print(total, size(kept))
 "#;
 
-/// A generic function holding a `Buffer[T]` or an `array[T, N]`, or giving one back, has its copy
-/// made with `T` filled in. It kept `T` in them, so the copy wasn't lowered and the program didn't
-/// build, though `fennec check` passed and the reference evaluator ran it (#1897).
+/// A generic function holding a `list[T]` it reserves room in or an `array[T, N]`, or giving one
+/// back, has its copy made with `T` filled in. It kept `T` in them, so the copy wasn't lowered and
+/// the program didn't build, though `fennec check` passed and the reference evaluator ran it
+/// (#1897).
 #[test]
-fn a_generic_holding_a_buffer_or_an_array_builds_natively() -> std::io::Result<()> {
+fn a_generic_holding_a_reserved_list_or_an_array_builds_natively() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
     prints_in_both_builds(
-        "generic_buffers_and_arrays",
+        "generic_reserved_lists_and_arrays",
         r#"def first_two[T](items: list[T]) -> array[T, 2]:
     held: array[T, 2] = [items[0], items[1]]
     return held
 
 def gathered[T](items: list[T]) -> int:
-    mut held = Buffer[T]()
+    mut held: list[T] = []
+    held.reserve(len(items))
     for item in items:
-        held.push(item)
+        held.append(item)
     return len(held)
 
 def main(stdout: Stdout):

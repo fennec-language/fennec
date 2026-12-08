@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_4.fen:31:12
+   |
+31 |     assert "a\nb" == "c\"d"
+   |            ^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is "a\nb" and the right side is "c\"d"

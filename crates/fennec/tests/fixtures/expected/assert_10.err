@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_10.fen:31:12
+   |
+31 |     assert Light.Red == .Green
+   |            ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is Light.Red and the right side is Light.Green

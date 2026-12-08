@@ -1,0 +1,5 @@
+["z", "b", "c"] ["z", "b", "c"] ["a", "b"]
+{"a": 1, "b": 1, "new": 3} {"a": 1, "b": 1}
+Point(x=5, tags=["start", "moved"]) Point(x=0, tags=["start"])
+1
+Shape.Named(words=["n"]) a and a long tail of text 25

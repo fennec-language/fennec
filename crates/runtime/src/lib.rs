@@ -340,6 +340,7 @@ export! {
     fennec_listener_flag(a0: i64, a1: i64) => channels::listener_flag(a0, a1);
     fennec_crash_hold() -> i64 => cleanup::crash_hold();
     fennec_crash_resume(a0: i64) => cleanup::crash_resume(a0);
+    fennec_crash_caught(a0: i64, a1: i64, a2: &mut i64) -> i64 => cleanup::crash_caught(a0, a1, a2);
     fennec_crash_note(a0: i64, a1: i64) => cleanup::crash_note(a0, a1);
     fennec_channel_send(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => channels::channel_send(a0, a1, a2, a3);
     fennec_channel_receive(a0: i64, a1: i64, a2: &mut i64) -> i64 => channels::channel_receive(a0, a1, a2);
@@ -387,11 +388,9 @@ export! {
     fennec_list_unshare(a0: i64) -> i64 => lists::unshare(a0);
     fennec_list_clear(a0: i64) => lists::clear(a0);
     fennec_list_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert(a0, a1, a2, a3);
-    fennec_buffer_insert(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::insert_buffer(a0, a1, a2, a3);
     fennec_list_extend(a0: i64, a1: i64) -> i64 => lists::extend(a0, a1);
     fennec_list_contains(a0: i64, a1: i64) -> i8 => lists::contains(a0, a1);
     fennec_pop_empty(a0: i64, a1: i64) => lists::pop_empty(a0, a1);
-    fennec_buffer_pop_empty(a0: i64, a1: i64) => lists::pop_empty_buffer(a0, a1);
     fennec_parse_int(a0: i64, a1: &mut i64) -> i64 => numbers::parse_int(a0, a1);
     fennec_parse_float(a0: i64, a1: &mut i64) -> i64 => numbers::parse_float(a0, a1);
     fennec_parse_float_header(a0: u64, a1: u64, a2: u64, a3: &mut i64) -> i64 => numbers::parse_float_header(a0, a1, a2, a3);

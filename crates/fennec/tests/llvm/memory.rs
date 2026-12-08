@@ -344,21 +344,21 @@ def main(stdout: Stdout):
 /// then each works on a key that's there. The counts are pinned: nothing left, and no copy for a
 /// take that fails or a `remove` or `discard` that finds nothing.
 #[test]
-fn a_pop_that_fails_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io::Result<()> {
+fn a_pop_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
     prints_in_both_builds("failed_takes", FAILED_TAKES, FAILED_TAKES_PRINTS)?;
     assert_eq!(
         counts_of("failed_takes_counts", FAILED_TAKES)?,
-        "copies 20 copied_bytes 1136 largest_copy 80 allocations 76 allocated_bytes 10664 live 0"
+        "copies 20 copied_bytes 1136 largest_copy 80 allocations 70 allocated_bytes 10144 live 0"
     );
     Ok(())
 }
 
-const FAILED_TAKES: &str = r#"# A `pop` of a key that isn't there fails and changes nothing: the dict is as it was, alone or
-# with another owner, and a task that crashes on one leaves nothing behind. A `remove` of an item
-# that isn't there gives `None` and changes nothing. Each then works on a key that is there.
+const FAILED_TAKES: &str = r#"# A `pop` of a key that isn't there gives `None` and changes nothing: the dict is as it was, alone
+# or with another owner, and a task that does it leaves nothing behind. A `remove` of an item that
+# isn't there does the same. Each then works on a key that is there.
 
 from std.concurrent import Crashed
 
@@ -414,11 +414,9 @@ def main(stdout: Stdout):
     return
 "#;
 
-const FAILED_TAKES_PRINTS: &str = r"pop(5) crashed, two owners: False
-21 11
-pop(5) crashed, two owners: True
+const FAILED_TAKES_PRINTS: &str = r"21 11
 22 12
-[11, 21, 11, 12, 22, 12]
+[21, 11, 21, 11, 22, 12, 22, 12]
 ";
 
 /// A closure that captures a struct holding blocks lets go of them when it's let go of: an arrow
@@ -1299,7 +1297,7 @@ fn a_key_given_to_a_dict_or_a_set_is_let_go_of_whatever_comes_of_it() -> std::io
     let dir = folder("keys_let_go")?;
     let program = dir.join("keys_let_go.fen");
     std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/keys_let_go.fen"), &program)?;
-    prints_with_nothing_left(&dir, &program, "3065\n3065\n4400\n6\n", &["1", "4"])
+    prints_with_nothing_left(&dir, &program, "3065\n3065\n4400\n3\n", &["1", "4"])
 }
 
 /// A task stopped while it waits in a call to the runtime leaves nothing behind. The call here is a
@@ -1570,7 +1568,7 @@ def main(stdout: Stdout):
             seed = next(seed)
             if seed % 3 == 0:
                 got = heap.pop() else -1
-                expected = model.pop(0) if len(model) > 0 else -1
+                expected = model.pop(0) else -1
                 if got != expected:
                     wrong += 1
                 popped += 1
@@ -1583,7 +1581,7 @@ def main(stdout: Stdout):
                 wrong += 1
         # What's left comes out in order.
         while len(model) > 0:
-            if (heap.pop() else -1) != model.pop(0):
+            if (heap.pop() else -1) != (model.pop(0) else -2):
                 wrong += 1
         if heap.pop() is not None:
             wrong += 1
@@ -2282,7 +2280,7 @@ def main(stdout: Stdout):
     rows.append([1, 2])
     rows.append(None)
     rows.append([3])
-    stdout.print(len((rows.pop() else None) else [9, 9, 9]), len((rows.pop() else None) else [9, 9, 9]), len(rows.pop(0) else [9]), len(rows))
+    stdout.print(len((rows.pop() else None) else [9, 9, 9]), len((rows.pop() else None) else [9, 9, 9]), len((rows.pop(0) else None) else [9]), len(rows))
     rows.append([4, 5])
     _ = rows.pop(0)
     stdout.print(len(rows))
@@ -2290,7 +2288,7 @@ def main(stdout: Stdout):
     points.append(Point(x=5))
     points.append(None)
     points.append(Point(x=7))
-    stdout.print(((points.pop() else None) else Point(x=0)).x, ((points.pop() else None) else Point(x=-1)).x, (points.pop(0) else Point(x=0)).x, len(points))
+    stdout.print(((points.pop() else None) else Point(x=0)).x, ((points.pop() else None) else Point(x=-1)).x, ((points.pop(0) else None) else Point(x=0)).x, len(points))
     points.append(Point(x=8))
     _ = points.pop()
     stdout.print(len(points))

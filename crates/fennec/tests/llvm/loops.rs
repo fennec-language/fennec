@@ -6,9 +6,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left,
-    read_until_its_last_use, ready, same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
+    both_built, counts_of, fennec, folder, printed_by, prints_built_checking_proofs_too,
+    prints_in_both_builds, prints_with_nothing_left, read_until_its_last_use, ready, same_as_expected,
+    same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// Lists and `Table`s a loop changes are made alone once, on the way into the loop, when nothing in
@@ -820,26 +820,26 @@ def main(stdout: Stdout):
     Ok(())
 }
 
-/// `reserve(n)` makes room for `n` more than a buffer holds, as Rust's `Vec::reserve` does, so
-/// adding `n` items after it never grows. It once made room for `n` in all: a buffer holding 4
-/// that reserved 20 had room for 20, not 24, and one holding 20 that reserved 20 got none.
+/// `reserve(n)` makes room for `n` more than a list holds, as Rust's `Vec::reserve` does, so
+/// adding `n` items after it never grows. It once made room for `n` in all: one holding 4 that
+/// reserved 20 had room for 20, not 24, and one holding 20 that reserved 20 got none.
 #[test]
-fn a_buffer_reserves_room_for_that_many_more() -> std::io::Result<()> {
+fn a_list_reserves_room_for_that_many_more() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
     let printed = printed_by(
-        "buffer_reserve",
+        "list_reserve",
         "def main(stdout: Stdout):
-    mut squares = Buffer[int]()
+    mut squares: list[int] = []
     for i in range(4):
-        squares.push(i * i)
+        squares.append(i * i)
     squares.reserve(20)
     stdout.print(squares.capacity() >= len(squares) + 20, squares.capacity())
     # Adding the 20 leaves its room as it was.
     mut room = squares.capacity()
     for i in range(20):
-        squares.push(i)
+        squares.append(i)
     stdout.print(len(squares), squares.capacity() == room)
     # It holds 24 now, and reserving 20 more makes room for 44, where it once made none.
     squares.reserve(20)
@@ -917,11 +917,7 @@ def main(stdout: Stdout):
         nested = a
     stdout.print(nested)
 "#;
-    let (ours, wanted) = both("a_loop_tests_what_its_body_gave_a_name", source)?;
-    let held = pinned_outcome("a_loop_tests_what_its_body_gave_a_name", source)?;
-    assert_eq!(ours, held);
-    assert_eq!(wanted, held);
-    Ok(())
+    same_as_pinned("a_loop_tests_what_its_body_gave_a_name", source)
 }
 
 /// The same when the body gives it a value only some of the time, or leaves early.
@@ -979,16 +975,10 @@ def main(stdout: Stdout):
         stdout.print(shown is None)
         shown = at
 "#;
-    let (ours, wanted) = both("a_loop_tests_what_a_path_through_its_body_gave_a_name", source)?;
-    let held = pinned_outcome("a_loop_tests_what_a_path_through_its_body_gave_a_name", source)?;
-    assert_eq!(ours, held);
-    assert_eq!(wanted, held);
-    Ok(())
+    same_as_pinned("a_loop_tests_what_a_path_through_its_body_gave_a_name", source)
 }
 
-/// The other way round, a name that starts with a value and is given None. Held only to its
-/// outcome in `tests/fixtures/outcomes`, as the one in `tests/fixtures/pinned` stops when it's
-/// given None: #572.
+/// The other way round, a name that starts with a value and is given None.
 #[test]
 fn a_loop_tests_a_name_its_body_gave_none() -> std::io::Result<()> {
     if !ready() {
@@ -1064,7 +1054,5 @@ def main(stdout: Stdout):
         stdout.print(method.x is None, at)
         method.clear()
 "#;
-    let (ours, _) = both("a_loop_tests_a_name_its_body_gave_none", source)?;
-    assert_eq!(ours, pinned_outcome("a_loop_tests_a_name_its_body_gave_none", source)?);
-    Ok(())
+    same_as_pinned("a_loop_tests_a_name_its_body_gave_none", source)
 }

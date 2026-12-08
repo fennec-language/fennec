@@ -1,0 +1,9 @@
+ab 39 7
+kit [1, 2]
+[Pair(name="kit", count=2), Pair(name="kit", count=2)] [[1, 2], [1, 2]] [True, True]
+[7, 7] [1.5, 1.5] kitkit
+xyxyxyxy ababab
+abab abab
+[["ab", "z"], ["ab", "z"]] ["", "ab", "abab"]
+ab 21
+abab abab

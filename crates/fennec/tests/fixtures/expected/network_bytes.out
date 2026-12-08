@@ -1,0 +1,10 @@
+bytes([0, 255, 10, 65]) 4 255
+x
+0
+0
+ping True
+bytes([1, 2, 3]) 1
+gave up after 0.02s
+there's no host called `no-such-host.invalid`
+last
+done

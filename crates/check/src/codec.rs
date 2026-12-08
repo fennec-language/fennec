@@ -35,7 +35,6 @@ impl Encode for Type {
             | Type::Bytes => {}
             Type::Sized(num) => num.encode(to),
             Type::List(held)
-            | Type::Buffer(held)
             | Type::Set(held)
             | Type::Optional(held)
             | Type::Id(held)
@@ -67,7 +66,7 @@ fn tag_of(ty: &Type) -> u8 {
         Type::LiteralStr => 8,
         Type::Bytes => 9,
         Type::List(_) => 10,
-        Type::Buffer(_) => 11,
+        // 11 was `Buffer[T]`, cut 2026-12-08.
         Type::Array(..) => 12,
         Type::Set(_) => 13,
         Type::Dict(..) => 14,
@@ -102,7 +101,6 @@ impl Decode for Type {
             8 => Type::LiteralStr,
             9 => Type::Bytes,
             10 => Type::List(Decode::decode(from)?),
-            11 => Type::Buffer(Decode::decode(from)?),
             12 => Type::Array(Decode::decode(from)?, Decode::decode(from)?),
             13 => Type::Set(Decode::decode(from)?),
             14 => Type::Dict(Decode::decode(from)?, Decode::decode(from)?),

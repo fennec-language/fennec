@@ -1,0 +1,6 @@
+error: `main` failed: "x" isn't an int
+  InvalidValue(message="\"x\" isn't an int")
+ --> <dir>/parallel_tries.fen:7:19
+  |
+7 |     stdout.print([int.parse(t)? for t in parallel(["4", "x"])])
+  |                   ^^^^^^^^^^^^^

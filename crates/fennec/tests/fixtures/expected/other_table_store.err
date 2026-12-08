@@ -1,0 +1,5 @@
+error: this Id finds nothing in this Table: its item was taken out, or it's from another Table
+ --> <dir>/other_table_store.fen:8:5
+  |
+8 |     ours[kit] = "den"
+  |     ^^^^^^^^^

@@ -61,7 +61,6 @@ pub(super) fn mentions_param(ty: &Type) -> bool {
     match ty {
         Type::Param(_) | Type::Generic(..) => true,
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Array(item, _)
         | Type::Iterator(item, _)
         | Type::Set(item)
@@ -94,7 +93,6 @@ impl Context<'_> {
         match ty {
             Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Type::List(item) => Type::List(inner(item)),
-            Type::Buffer(item) => Type::Buffer(inner(item)),
             Type::Array(item, size) => Type::Array(inner(item), *size),
             Type::Iterator(item, failure) => {
                 Type::Iterator(inner(item), failure.as_ref().map(|failure| inner(failure)))
@@ -252,7 +250,6 @@ impl Context<'_> {
             (Type::List(first), Type::List(second))
             | (Type::Set(first), Type::Set(second))
             | (Type::Iterator(first, _), Type::Iterator(second, _))
-            | (Type::Buffer(first), Type::Buffer(second))
             | (Type::Array(first, _), Type::Array(second, _))
             | (Type::Table(first), Type::Table(second))
             | (Type::Id(first), Type::Id(second)) => self.unify_as(first, second, subst, nothing),

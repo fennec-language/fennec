@@ -1,0 +1,13 @@
+[] [] [] 0
+[] [] [] 0
+[x] [x] [x] 1
+[x] [x] [ x] 1
+[x] [x ] [x] 1
+[a b] [a b 
+] [	 a b] 3
+[q] [q] [q] 1
+[héllo] [héllo  ] [héllo] 5
+[ünï] [ünï  ] [  ünï] 3
+[abc] [abc] [abc] 3
+[long text with spaces inside] [long text with spaces inside   ] [  long text with spaces inside] 28
+2890

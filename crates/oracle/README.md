@@ -85,8 +85,7 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   the runtime gives, which are Rust's for bytes that aren't UTF-8, and `hex` and `fromhex` read and
   write two hex digits a byte.
 - A function the program declares is equal only to itself.
-- A `Buffer` is the list it prints as. Its room is known only as far as `docs/language.md` promises
-  it: `capacity()` is at least what it holds, and right after `reserve(n)`, with nothing written
+- A list's room is known only as far as `docs/language.md` promises it: `capacity()` is at least what it holds, and right after `reserve(n)`, with nothing written
   since, at least `n` more. A comparison that settles, as `capacity() >= len(b)`, answers. The
   number itself, or a comparison past what's promised, is refused, as its answer would hang on how
   the runtime grows a buffer.

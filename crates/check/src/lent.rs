@@ -240,7 +240,6 @@ impl FnCx<'_> {
         }
         match ty {
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Array(item, _)
             | Type::Set(item)
             | Type::Optional(item)
@@ -286,7 +285,6 @@ fn has_own_type(ty: &Type) -> bool {
     match ty {
         Type::Named(_) | Type::Generic(..) => true,
         Type::List(item)
-        | Type::Buffer(item)
         | Type::Array(item, _)
         | Type::Set(item)
         | Type::Optional(item)

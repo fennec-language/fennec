@@ -97,10 +97,10 @@ enum Stopped {
 /// The capability an error says a function wasn't given, by its name and its type, when it's one
 /// with no fix of its own.
 fn not_given(diagnostic: &Diagnostic) -> Option<(String, String)> {
-    if !diagnostic.fixes.is_empty() || !diagnostic.help.as_deref()?.starts_with(NOT_GIVEN) {
+    let fennec_syntax::Kind::NotGiven { name } = diagnostic.kind()? else { return None };
+    if !diagnostic.fixes.is_empty() {
         return None;
     }
-    let name = diagnostic.message.strip_prefix('`')?.strip_suffix("` doesn't exist")?;
     let mut letters = name.chars();
     let ty: String = letters.next()?.to_uppercase().chain(letters).collect();
     Some((name.to_owned(), ty))

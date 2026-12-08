@@ -1,0 +1,5 @@
+error: this `lock` takes the same `shared` value twice
+  --> <dir>/named.fen:19:10
+   |
+19 |     lock one, other as ref x, y:
+   |          ^^^^^^^^^^

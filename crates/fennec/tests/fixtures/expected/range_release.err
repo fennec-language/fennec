@@ -1,0 +1,5 @@
+error: index 2 is out of range for length 2
+  --> range_release.fen:27:18
+   |
+27 |     stdout.print(bag.items[at])
+   |                  ^^^^^^^^^^^^^

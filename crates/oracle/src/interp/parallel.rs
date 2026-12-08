@@ -480,7 +480,7 @@ impl Interp {
     pub(crate) fn ref_loop_is_plain(&self, name: &str, call: Written, body: &[Stmt]) -> bool {
         let by_position = matches!(
             self.program.type_at(call.source.span),
-            Some(Type::List(_) | Type::Array(..) | Type::Buffer(_) | Type::Table(_))
+            Some(Type::List(_) | Type::Array(..) | Type::Table(_))
         ) && reads_its_list(body, name, call.source);
         by_position || returns_in(body)
     }

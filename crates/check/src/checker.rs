@@ -1674,7 +1674,7 @@ impl Checker {
         for at in 0..self.diagnostics.len() {
             let Some(diagnostic) = self.diagnostics.get(at) else { continue };
             let span = diagnostic.span;
-            if !crate::messages::unhandled_failure(&diagnostic.message)
+            if !crate::messages::unhandled_failure(diagnostic)
                 || !diagnostic.fixes.is_empty()
                 || span.in_prelude()
             {
@@ -1759,13 +1759,13 @@ impl Checker {
         let wrong: Vec<Span> = self
             .diagnostics
             .iter()
-            .filter(|diagnostic| !unhandled_failure(&diagnostic.message))
+            .filter(|diagnostic| !unhandled_failure(diagnostic))
             .map(|diagnostic| diagnostic.span)
             .collect();
         let wrong_in = |ret: Span| wrong.iter().any(|error| ret.start <= error.start && error.end <= ret.end);
         self.diagnostics
             .iter()
-            .filter(|diagnostic| unhandled_failure(&diagnostic.message))
+            .filter(|diagnostic| unhandled_failure(diagnostic))
             .filter_map(|diagnostic| {
                 let (key, _, _) = self.failure_at(diagnostic.span)?;
                 let ret = self.program.functions.get(&key).and_then(|entry| entry.def.ret.as_ref());

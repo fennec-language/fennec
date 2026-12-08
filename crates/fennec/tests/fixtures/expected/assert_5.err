@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_5.fen:31:12
+   |
+31 |     assert len([1]) >= 2
+   |            ^^^^^^^^^^^^^
+   |
+   = help: the left side is 1 and the right side is 2

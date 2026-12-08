@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_11.fen:31:12
+   |
+31 |     assert seen(True) is None
+   |            ^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is 3 and the right side is None

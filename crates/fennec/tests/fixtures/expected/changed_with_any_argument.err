@@ -1,0 +1,5 @@
+error: division by zero
+  --> <dir>/changed_with_any_argument.fen:40:25
+   |
+40 |     holder.items.append(10 // zero)
+   |                         ^^^^^^^^^^

@@ -20,6 +20,13 @@ pub struct Module {
     /// body is at each `with`, in order of where it was moved. Whatever says where something in a
     /// copy is says where its text is (`Span::copied_from`).
     pub copied: Vec<crate::Copied>,
+    /// Where each copy of the standard library's text a `with` writes in went, with the call it's
+    /// written in for, in order of where it went (`Span::called_at`).
+    pub std_calls: Vec<crate::SourceCopy>,
+    /// Where each copy of the text of a `with` source the program writes went, with the call it's
+    /// written in for, in order of where it went. A failure leaving a copy passes up through its
+    /// call, as it would out of the source's own function.
+    pub own_calls: Vec<crate::SourceCopy>,
 }
 
 /// The capabilities a dependency can be handed, by their type in code: the program's ways to reach

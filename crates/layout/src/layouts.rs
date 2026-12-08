@@ -62,8 +62,8 @@ pub struct Layouts {
     /// Whether an optional of something held by a block is that block's address, or 0, and a
     /// list can hold lists, dicts and those optionals.
     one_word_optionals: bool,
-    /// Whether a `Buffer[T]` is laid out as a list's block, for a backend that does its
-    /// methods. Otherwise it's an object the runtime holds.
+    /// Whether bytes, generators, closures, capabilities and dict values are laid out as a native
+    /// backend holds them. Otherwise each is an object the runtime holds.
     native_buffers: bool,
     /// What's held in place rather than by a block's address.
     in_place: InPlace,
@@ -847,10 +847,6 @@ impl Layouts {
             Type::Dict(key, value) => dict_ty(self, key, value, &|value| self.ty(value)),
             Type::Set(item) => set_ty(self, item),
             Type::List(item) => self.list_item(self.ty(item)).map_or(Ty::Obj, Ty::List),
-            // A buffer is a list's block.
-            Type::Buffer(item) if self.native_buffers => {
-                self.list_item(self.ty(item)).map_or(Ty::Obj, Ty::List)
-            }
             Type::Optional(inner) if self.one_word_optionals => {
                 Block::of(self.ty(inner)).map_or(Ty::Obj, Ty::Maybe)
             }
@@ -976,9 +972,6 @@ fn boxed_field_ty(layouts: &Layouts, reserved: &HashMap<String, u32>, ty: &Type)
         Type::List(item) => {
             layouts.list_item(boxed_field_ty(layouts, reserved, item)).map_or(Ty::Obj, Ty::List)
         }
-        Type::Buffer(item) if layouts.native_buffers => {
-            layouts.list_item(boxed_field_ty(layouts, reserved, item)).map_or(Ty::Obj, Ty::List)
-        }
         Type::Dict(key, value) => {
             dict_ty(layouts, key, value, &|value| boxed_field_ty(layouts, reserved, value))
         }
@@ -1016,7 +1009,7 @@ fn in_place_field_ty(
             (None, None, Some(id)) => Ty::Struct(id),
             (None, None, None) => Ty::Obj,
         },
-        Type::List(item) | Type::Buffer(item) => layouts.list_item(held(item)).map_or(Ty::Obj, Ty::List),
+        Type::List(item) => layouts.list_item(held(item)).map_or(Ty::Obj, Ty::List),
         Type::Dict(key_ty, value) => {
             let word = match value.as_ref() {
                 Type::Int => Some(Word::Int),
@@ -1107,7 +1100,7 @@ fn natively_held(ty: &Type, defined: &BTreeMap<&str, &Written>, boxed: &BTreeSet
         | Type::Iterator(..)
         | Type::Arrow(..) => true,
         Type::Named(name) => Cap::named(name).is_some() || defined.contains_key(name.as_str()),
-        Type::List(item) | Type::Buffer(item) | Type::Optional(item) => natively_held(item, defined, boxed),
+        Type::List(item) | Type::Optional(item) => natively_held(item, defined, boxed),
         Type::Set(item) => keyed(item),
         Type::Dict(key, value) => keyed(key) && natively_held(value, defined, boxed),
         _ => false,
@@ -1153,7 +1146,6 @@ fn named_inside(ty: &Type, found: &mut dyn FnMut(&str)) {
     match ty {
         Type::Named(name) => found(name),
         Type::List(inner)
-        | Type::Buffer(inner)
         | Type::Set(inner)
         | Type::Optional(inner)
         | Type::Iterator(inner, None)

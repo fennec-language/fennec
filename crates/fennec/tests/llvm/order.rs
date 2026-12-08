@@ -292,7 +292,7 @@ def main(stdout: Stdout):
     mut o = [1, 2]
     stdout.print(through((a, b) => show(a, b), ref o), o)
     mut t = {1: 1, 2: 2}
-    stdout.print(t.get(t.pop(2) - 1), t.get(t.pop(1)), t)
+    stdout.print(t.get((t.pop(2) else 0) - 1), t.get(t.pop(1) else 0), t)
     mut aa = "a"
     mut ab = [aa]
     stdout.print(ab, ab.pop(), aa)

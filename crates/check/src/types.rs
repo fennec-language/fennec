@@ -32,9 +32,6 @@ pub enum Type {
     /// Binary data: a run of bytes, each an int from 0 to 255.
     Bytes,
     List(Box<Type>),
-    /// `Buffer[T]`: the growable, counted run of slots `list` is built on, with public
-    /// methods. Its block is a list's.
-    Buffer(Box<Type>),
     /// `array[T, N]`: exactly `N` items, held where the array is, with no block of their own.
     Array(Box<Type>, u64),
     Set(Box<Type>),
@@ -206,7 +203,6 @@ impl Type {
                 vec![item]
             }
             Type::List(inner)
-            | Type::Buffer(inner)
             | Type::Array(inner, _)
             | Type::Set(inner)
             | Type::Optional(inner)
@@ -303,7 +299,6 @@ impl Type {
             Type::LiteralStr => "LiteralStr".to_owned(),
             Type::Bytes => "bytes".to_owned(),
             Type::List(_) => "list".to_owned(),
-            Type::Buffer(_) => "Buffer".to_owned(),
             Type::Array(..) => "array".to_owned(),
             Type::Set(_) => "set".to_owned(),
             Type::Iterator(..) => "Iterator".to_owned(),
@@ -339,7 +334,6 @@ impl Type {
         matches!(
             self,
             Type::List(_)
-                | Type::Buffer(_)
                 | Type::Array(..)
                 | Type::Str
                 | Type::LiteralStr
@@ -369,7 +363,6 @@ impl Type {
     pub(crate) fn children(&self) -> Vec<&Type> {
         match self {
             Type::List(inner)
-            | Type::Buffer(inner)
             | Type::Array(inner, _)
             | Type::Set(inner)
             | Type::Iterator(inner, None)
@@ -400,7 +393,6 @@ impl Type {
         let mut inner = |ty: &Type| Box::new(ty.map(change));
         let mapped = match self {
             Type::List(item) => Type::List(inner(item)),
-            Type::Buffer(item) => Type::Buffer(inner(item)),
             Type::Array(item, size) => Type::Array(inner(item), *size),
             Type::Set(item) => Type::Set(inner(item)),
             Type::Iterator(item, failure) => {
@@ -438,7 +430,6 @@ impl Type {
             Type::Bytes => Some("bytes"),
             Type::Str | Type::LiteralStr => Some("str"),
             Type::List(_) => Some("list"),
-            Type::Buffer(_) => Some("Buffer"),
             Type::Array(..) => Some("array"),
             Type::Dict(..) => Some("dict"),
             Type::Set(_) => Some("set"),
@@ -454,7 +445,6 @@ impl Type {
     pub(crate) fn built_in_generic(name: &str, args: &[Type]) -> Option<Type> {
         match (name, args) {
             ("list", [item]) => Some(Type::list(item.clone())),
-            ("Buffer", [item]) => Some(Type::Buffer(Box::new(item.clone()))),
             ("dict", [key, value]) => Some(Type::Dict(Box::new(key.clone()), Box::new(value.clone()))),
             ("set", [item]) => Some(Type::Set(Box::new(item.clone()))),
             ("Optional", [item]) => Some(Type::optional(item.clone())),
@@ -469,7 +459,6 @@ impl Type {
         match self {
             Type::Generic(_, args) => args.clone(),
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Set(item)
             | Type::Optional(item)
             | Type::Id(item)
@@ -537,7 +526,6 @@ impl Type {
             Type::Unit => plain("nothing", Vec::new()),
             Type::None => plain("None", Vec::new()),
             Type::List(item) => plain("list", vec![item.written(span)?]),
-            Type::Buffer(item) => plain("Buffer", vec![item.written(span)?]),
             Type::Array(item, size) => {
                 plain("array", vec![item.written(span)?, plain(&size.to_string(), Vec::new())])
             }
@@ -591,7 +579,6 @@ impl Type {
             | Type::Bytes => self.kind(),
             Type::None => "None".to_owned(),
             Type::List(item) => format!("list[{}]", item.source()?),
-            Type::Buffer(item) => format!("Buffer[{}]", item.source()?),
             Type::Array(item, size) => format!("array[{}, {size}]", item.source()?),
             Type::Set(item) => format!("set[{}]", item.source()?),
             Type::Iterator(item, None) => format!("Iterator[{}]", item.source()?),
@@ -647,7 +634,6 @@ impl fmt::Display for Type {
         match self {
             Type::Sized(num) => f.write_str(num.name()),
             Type::List(item) => write!(f, "list[{item}]"),
-            Type::Buffer(item) => write!(f, "Buffer[{item}]"),
             Type::Array(item, size) => write!(f, "array[{item}, {size}]"),
             Type::Set(item) => write!(f, "set[{item}]"),
             Type::Iterator(item, None) => write!(f, "Iterator[{item}]"),

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use fennec_syntax::{Diagnostic, Edit, ExprKind, Module, Pattern, Sources, Span, TokenKind};
+use fennec_syntax::{Diagnostic, Edit, ExprKind, Kind, Module, Pattern, Sources, Span, TokenKind};
 
 /// What a pattern matching another kit's type by position is told, after the type's name.
 pub(crate) const POSITIONAL: &str = "comes from another kit, so this pattern names the fields it reads";
@@ -19,13 +19,6 @@ pub(crate) fn help(variant: &str, names: &[String]) -> String {
         "write `{variant}({})`, or `{variant}()` to read none, and a field added to it never breaks this; `fennec fix` adds the names",
         each.join(", ")
     )
-}
-
-/// The fields of a positional pattern that `help` was given, back from what it says.
-fn names_in(help: &str) -> Option<Vec<String>> {
-    let written = help.strip_prefix("write `")?.split('`').next()?;
-    let inside = written.split_once('(')?.1.strip_suffix(')')?;
-    Some(inside.split(", ").filter_map(|each| each.strip_suffix("=...")).map(str::to_owned).collect())
 }
 
 /// Puts each named pattern in its fields' order, as `fields` says it is for the variant a case's
@@ -89,27 +82,16 @@ pub fn add_pattern_fixes(diagnostics: &mut [Diagnostic], sources: &Sources) {
         if !diagnostic.fixes.is_empty() {
             continue;
         }
-        if let Some(case) = diagnostic.message.strip_prefix(UNDOTTED).and_then(|rest| rest.strip_suffix('`'))
-        {
-            if let Some(edit) = dotted_fix(sources, diagnostic.span, case) {
-                diagnostic.fixes.push(edit);
+        let edit = match diagnostic.kind() {
+            Some(Kind::Undotted { case }) => dotted_fix(sources, diagnostic.span, case),
+            Some(Kind::Positional { variant, fields }) => {
+                named_fix(sources, diagnostic.span, variant, fields)
             }
-            continue;
-        }
-        if !diagnostic.message.ends_with(POSITIONAL) {
-            continue;
-        }
-        let Some(variant) = diagnostic.message.split('`').nth(1) else { continue };
-        let Some(names) = diagnostic.help.as_deref().and_then(names_in) else { continue };
-        if let Some(edit) = named_fix(sources, diagnostic.span, variant, &names) {
-            diagnostic.fixes.push(edit);
-        }
+            _ => continue,
+        };
+        diagnostic.fixes.extend(edit);
     }
 }
-
-/// How the checker starts what it says of a case written without its dot where the type is
-/// known, as one alternative of an or-pattern, which it can't place: `case` followed by the case.
-const UNDOTTED: &str = "the type here is known, so write this case as `.";
 
 /// The edit that dots `case` in the pattern of the `case` at `span`: a `.` before it, or in place
 /// of the type's name before it, as `Door.Shut` is written `.Shut`. Only the pattern is looked

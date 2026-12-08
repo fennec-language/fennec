@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_22.fen:31:12
+   |
+31 |     assert "z" in "abc"
+   |            ^^^^^^^^^^^^
+   |
+   = help: the left side is "z" and the right side is "abc"

@@ -55,6 +55,7 @@
 //! and it can wait for them.
 //! What a task's block and the task itself reach, printing, the file system and `shared` values,
 //! is held to what `tasks.rs` says, each seeing the launch from its own side.
+//! Rests on: unpromised parallel-rounds-run-beside-each-other.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -85,6 +86,7 @@ const MOST_TASKS: usize = 1_000;
 // The runtime reports a deadlock through at most 1,024 stuck ranges on one thread (`MOST_RANGES`
 // in `crates/rt/src/embed/serve.rs`), and past that the program hangs. A run with more tasks
 // than that could be said to stop where compiled code hangs, so the oracle refuses first.
+// Rests on: harness.
 const _: () = assert!(MOST_TASKS <= 1024);
 
 /// Who runs, and the channels they share.
@@ -205,6 +207,7 @@ impl Actor {
 /// how far `sleep`s have moved the system's clock on, in nanoseconds, without waiting: an
 /// actor's own and those of whatever happened before what it does now, which is as long as the
 /// compiled program would have waited by then, since what runs side by side sleeps at once.
+/// Rests on: unpromised parallel-rounds-run-beside-each-other.
 #[derive(Clone, Default)]
 struct Clock {
     steps: Vec<u64>,
@@ -718,6 +721,7 @@ impl Interp {
     /// is there before a receive takes the next message, and a round can wait on one after it.
     /// The thread is given a copy of the names the call's rounds read and of what they run
     /// inside, and runs them from the call's `Work`.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn hand_on_rounds(&mut self, channel: i64) -> Run<()> {
         for at in 0..self.handing.len() {
             let Some(handing) = self.handing.get(at) else { break };
@@ -1063,9 +1067,11 @@ impl Interp {
             Ok(()) => pending.map_or(Ok(()), Err),
             // A failure out of the task keeps the place it was made, which is where a stop names
             // it, as compiled code's does.
+            // Rests on: points-where-failure-started-fail.
             Err(Flow::Fail(error, at)) => Err(Flow::Fail(error, at)),
             // A crash becomes a failure made by no line of the program, so a stop names no place,
             // as compiled code's doesn't: the crash itself was said where it happened.
+            // Rests on: unpromised task-crash-stop-names-no-place.
             Err(Flow::Crash(..)) => {
                 let why = Value::Str(Text::from("the task crashed".to_owned()));
                 let nowhere = Span { start: Span::PRELUDE, end: Span::PRELUDE };

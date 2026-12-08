@@ -21,6 +21,7 @@ struct Given {
     spans: Vec<Span>,
     /// Where the argument [`Interp::first`] took last is written: a generator's second use stops
     /// there, as compiled code's does.
+    /// Rests on: unpromised generator-second-use-stops-at-argument.
     taken: Span,
 }
 
@@ -117,6 +118,7 @@ impl Interp {
                 Value::Sized(_, n) => match i64::try_from(n) {
                     Ok(n) => Ok(Value::Int(n)),
                     // In compiled code's words, which say what an int holds.
+                    // Rests on: unpromised runtime-stop-words.
                     Err(_) => crash(
                         format!("it doesn't fit in int, which holds {} to {}: {n}", i64::MIN, i64::MAX),
                         span,
@@ -200,6 +202,7 @@ impl Interp {
                 let left_at = given.taken;
                 let right = Self::first(&mut given, name)?;
                 // Compiled code starts `zip`'s second at the call, and its first where it's written.
+                // Rests on: unpromised zip-and-enumerate-start-at-call.
                 if left.is_lazy() || right.is_lazy() {
                     let left = self.source_of_arg(left, left_at)?;
                     let right = self.source_of_arg(right, span)?;
@@ -645,6 +648,7 @@ fn fitting(num: Num, n: i128, span: Span) -> Run<Value> {
         Ok(Value::Sized(num, n))
     } else {
         // In compiled code's words, which say what the size holds.
+        // Rests on: unpromised runtime-stop-words.
         crash(format!("it doesn't fit in {}, which holds {least} to {most}: {n}", num.name()), span)
     }
 }

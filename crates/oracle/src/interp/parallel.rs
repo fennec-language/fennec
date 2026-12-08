@@ -18,6 +18,7 @@
 //! tree where compiled code lifts it into ranges, and in order, as a plain `sum` does, where it
 //! doesn't, so a float `sum` gives the same bits and an int `sum` overflows where compiled code's
 //! does.
+//! Rests on: unpromised parallel-results-in-order-first-failure-first.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -80,6 +81,7 @@ pub(crate) struct Call {
     round: usize,
     /// Whether the round running now may not run at all in the compiled program: one after a
     /// round that failed or broke out, which another thread may have started anyway.
+    /// Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
     maybe: bool,
     /// Whether its rounds run alongside whoever reads what they make, as a stream's do.
     streamed: bool,
@@ -181,6 +183,7 @@ impl Written {
 /// it: in its blocks, a `match`'s cases and an `except` block included. Compiled code never lifts
 /// such a body into ranges (`liftable` in the IR's lowering, which this walks as it does), and
 /// runs it as a plain loop.
+/// Rests on: parallel-body-server-round-with, return-in-round-written-as.
 pub(crate) fn returns_in(body: &[Stmt]) -> bool {
     let mut written = body.to_vec();
     without_functions(&mut written);
@@ -404,6 +407,7 @@ fn tree_sum(parts: &[Value], (from, to): (usize, usize), span: Span) -> Result<V
 }
 
 /// Two parts of a sum added, as compiled code adds them: ints checked, floats as they are.
+/// Rests on: every-check-stays-unless-compiler.
 fn added(left: Value, right: &Value, span: Span) -> Run<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => match a.checked_add(*b) {
@@ -472,6 +476,7 @@ impl Interp {
     /// Whether `for ref name in parallel(...)` runs as a plain loop, as compiled code runs it: one
     /// with a `return`, which isn't lifted into ranges, and one that reads what it goes over, which
     /// the checker writes in to go by position.
+    /// Rests on: for-ref-over-parallel-xs.
     pub(crate) fn ref_loop_is_plain(&self, name: &str, call: Written, body: &[Stmt]) -> bool {
         let by_position = matches!(
             self.program.type_at(call.source.span),
@@ -531,6 +536,7 @@ impl Interp {
     /// all in a round that may not run, or in a stream's item, which runs alongside its reader; a
     /// receive while rounds after it haven't run here, whose messages could be the next; and a
     /// close, which other rounds' sends could come before or after.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn channel_in_rounds(&self, channel: i64, used: ChannelUse) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
             return unsupported("a `parallel` call was lost");
@@ -665,6 +671,7 @@ impl Interp {
     /// rest run as rounds that may not run: their failures are passed over, since the first
     /// round's is the one passed up, and refused after a `break`, which would pass up a failure
     /// or not.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     fn rounds(&mut self, count: usize, work: Option<Arc<Work>>, each: &mut Each<'_>) -> Run<Ran> {
         let scope = self.shared.scopes.lock().map_or(0, |scopes| scopes.len());
         self.push_call(false, count)?;
@@ -735,6 +742,7 @@ impl Interp {
         if let Some(handed) = self.handing.last_mut().and_then(|handing| handing.handed.take()) {
             // The round that handed the rest on stopped the call, but the rounds after it ran
             // beside it, where in the compiled program they may not have run at all.
+            // Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
             if stop.is_some() {
                 self.give_up();
                 return unsupported(
@@ -947,6 +955,7 @@ impl Interp {
     /// runtime's fixed tree (`tree_sum`), and the start is added to what that comes to. Any other
     /// runs in order, as a plain `sum` adds, up to the round that stopped the call, whose failure
     /// is passed up unless an add before it overflowed first.
+    /// Rests on: unpromised parallel-sum-tree-or-order.
     pub(crate) fn parallel_sum(
         &mut self,
         generator: &'static Expr,

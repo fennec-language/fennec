@@ -16,6 +16,7 @@
 //! random and time functions; a database through an `Fs` narrowed with `only` or `read_only`;
 //! and a query that waits on another writer while something else runs beside it, which may
 //! finish in time, or not.
+//! Rests on: harness.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

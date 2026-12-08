@@ -810,6 +810,7 @@ impl Interp {
     /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
     /// matches. One that gives a value, or fails with something else, stops the program as the
     /// compiled program does, at the asserted expression.
+    /// Rests on: unpromised assertion-stops-at-condition.
     pub(crate) fn assert_fails(
         &mut self,
         value: &'static Expr,
@@ -851,6 +852,7 @@ impl Interp {
     /// An arm whose pattern fits: its value, or `None` when its guard doesn't hold. A name a
     /// `ref` binds holds a copy of its part, which is put back where it was however the case
     /// ends, a failure or a crash included, as the checker writes it in for the compiled program.
+    /// Rests on: case-put-back-however-body.
     fn arm(&mut self, bound: Vec<Caught>, arm: &'static MatchArm) -> Run<Option<Value>> {
         let mut put_back = Vec::new();
         for (name, value, place) in bound {
@@ -1009,6 +1011,7 @@ pub(crate) fn sized(num: Num, n: i128, span: Span) -> Run<Value> {
         Ok(Value::Sized(num, n))
     } else {
         // In compiled code's words, which name the size and what it holds.
+        // Rests on: unpromised runtime-stop-words.
         let article = if num.is_unsigned() { "a" } else { "an" };
         crash(
             format!("this calculation overflows {article} {}, which holds {least} to {most}", num.name()),
@@ -1065,6 +1068,7 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Run<Value> {
         }
         // Anything `% -1` is 0, the smallest int's too, as Python's and the compiled program's
         // (#2823): only its quotient overflows.
+        // Rests on: unpromised int-mod-minus-one-is-zero.
         BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b < 0 && r != 0 { r + b } else { r }),
         BinOp::Pow => {
@@ -1117,6 +1121,7 @@ fn sized_arithmetic(op: BinOp, num: Num, a: i128, b: i128, span: Span) -> Run<Va
             let count = u32::try_from(b).ok().filter(|count| *count < bits);
             let Some(count) = count else {
                 // In compiled code's words: a `u64` is checked as an int's shift is.
+                // Rests on: unpromised runtime-stop-words.
                 if num == Num::U64 {
                     return crash("can't shift by a count outside 0 to 63", span);
                 }
@@ -1170,6 +1175,7 @@ fn f32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> Run<Value> {
 
 /// `a % b` on floats: exact, with the sign of `b`, and 0.0 when nothing's left, as the compiled
 /// program works it. Worked out from `a // b` it lost what's left: `1.0 % 0.1` was 0.0 (#2826).
+/// Rests on: unpromised float-mod-sign-of-divisor.
 fn float_remainder(a: f64, b: f64) -> f64 {
     let left = a % b;
     if left == 0.0 {

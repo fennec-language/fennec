@@ -352,8 +352,8 @@ fn a_stop_passing_an_inner_block_carries_its_task_s_failure_as_a_plain_note() {
     assert_eq!(launch_end(outer, -1, 1, &mut value), 1);
     let said = with(|state| super::super::heap::text_address(state, "the outer task crashed"));
     assert_eq!(crash_caught(held, said, &mut notes), 1, "caught at the outer block");
-    let noted =
+    let text =
         with(|state| state.heap.block(u64::try_from(notes).unwrap_or(0)).map(super::super::heap::block_text));
-    assert_eq!(noted.as_deref(), Some("the inner task crashed"));
+    assert_eq!(text.as_deref(), Some("the inner task crashed"));
     finish();
 }

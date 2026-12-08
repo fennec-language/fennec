@@ -87,9 +87,9 @@ pub extern "C" fn crash_resume(number: i64) {
 pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
     *notes = 0;
     #[cfg(any(test, feature = "threads"))]
-    let noted = threads::catch_noted_here();
+    let catch_noted = threads::catch_noted_here();
     #[cfg(not(any(test, feature = "threads")))]
-    let noted = false;
+    let catch_noted = false;
     let is_the_stop = held(|held| {
         held.get(&number)
             .and_then(|(crash, _)| crash.as_ref())
@@ -98,7 +98,7 @@ pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
     let caught = if crate::replay::replaying() {
         crate::replay::caught_as_recorded(is_the_stop && !super::failed())
     } else {
-        noted && is_the_stop && !super::failed()
+        catch_noted && is_the_stop && !super::failed()
     };
     if !caught {
         // The stop passing a block whose task failed carries that failure as a note of its own, as

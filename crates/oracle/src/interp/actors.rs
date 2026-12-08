@@ -1802,43 +1802,21 @@ fn task_thread(
         actor.ended = Some(ended);
         launcher = actor.launcher;
     }
-    // A task that fails or crashes stops its block's code: its launcher, and the threads running
-    // rounds it handed on, which are in the block too. Another task of the block still at work is
-    // stopped as well, which the oracle doesn't model: what it does before it's stopped hangs on
-    // time, so that's refused.
-    if stopped && let Some(launcher) = launcher {
-        let mut block = vec![launcher];
-        while let Some(more) = state.actors.iter().enumerate().position(|(at, actor)| {
-            !block.contains(&at)
-                && !matches!(actor.state, Doing::Ended)
-                && actor.beside.is_some_and(|beside| block.contains(&beside))
-        }) {
-            block.push(more);
+    if stopped
+        && let Some(launcher) = launcher
+        && !stop_block(&mut state, number, launcher)
+    {
+        if let Ok(mut refused) = shared.refused.lock() {
+            refused.get_or_insert_with(|| {
+                super::Refusal::NotModeled(
+                    "a task's failure stopping another task still at work beside it".to_owned(),
+                )
+            });
         }
-        let beside_at_work = (0..state.actors.len()).any(|other| {
-            other != number
-                && !block.contains(&other)
-                && block.iter().any(|&top| state.is_under(other, top))
-                && !matches!(state.actors.get(other).map(|actor| &actor.state), Some(Doing::Ended))
-        });
-        if beside_at_work {
-            if let Ok(mut refused) = shared.refused.lock() {
-                refused.get_or_insert_with(|| {
-                    super::Refusal::NotModeled(
-                        "a task's failure stopping another task still at work beside it".to_owned(),
-                    )
-                });
-            }
-            state.given_up = true;
-            drop(state);
-            sched.turn.notify_all();
-            return;
-        }
-        for at in block {
-            if let Some(actor) = state.actors.get_mut(at) {
-                actor.cut_short.push(number);
-            }
-        }
+        state.given_up = true;
+        drop(state);
+        sched.turn.notify_all();
+        return;
     }
     // Its inbox closes as it ends: a send after that fails.
     if let Some(chan) = inbox.and_then(|inbox| state.channels.get_mut(&inbox)) {
@@ -1857,6 +1835,36 @@ fn task_thread(
     }
     drop(state);
     sched.turn.notify_all();
+}
+
+/// A task that fails or crashes stops its block's code: its launcher, and the threads running rounds
+/// it handed on, which are in the block too. Gives back false, stopping nothing, when another task
+/// of the block is still at work: it would be stopped as well, which the oracle doesn't model, as
+/// what it does before it's stopped hangs on time.
+fn stop_block(state: &mut State, number: usize, launcher: usize) -> bool {
+    let mut block = vec![launcher];
+    while let Some(more) = state.actors.iter().enumerate().position(|(at, actor)| {
+        !block.contains(&at)
+            && !matches!(actor.state, Doing::Ended)
+            && actor.beside.is_some_and(|beside| block.contains(&beside))
+    }) {
+        block.push(more);
+    }
+    let beside_at_work = (0..state.actors.len()).any(|other| {
+        other != number
+            && !block.contains(&other)
+            && block.iter().any(|&top| state.is_under(other, top))
+            && !matches!(state.actors.get(other).map(|actor| &actor.state), Some(Doing::Ended))
+    });
+    if beside_at_work {
+        return false;
+    }
+    for at in block {
+        if let Some(actor) = state.actors.get_mut(at) {
+            actor.cut_short.push(number);
+        }
+    }
+    true
 }
 
 /// Whether a failure is a `Closed`, as a send to a closed channel fails with.

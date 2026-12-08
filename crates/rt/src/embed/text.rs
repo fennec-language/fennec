@@ -144,10 +144,10 @@ pub(super) fn text_of(state: &State, words: &[u64; 3]) -> String {
     block.filter(|block| super::heap::is_text(state, block)).map_or_else(String::new, block_text)
 }
 
-/// The kind of item a list of strings the runtime makes holds: headers, when native code holds
-/// strings as headers, and blocks' addresses otherwise.
-pub(super) fn string_element(state: &State) -> Rc<Element> {
-    Rc::new(if state.tables.text_headers { Element::Text } else { Element::Str })
+/// The kind of item a list of strings the runtime makes holds: each string's header, as native
+/// code holds strings.
+pub(super) fn string_element() -> Rc<Element> {
+    Rc::new(Element::Text)
 }
 
 /// Whether the string held as `words`, a header, is the one in the block at `wanted`, with nothing
@@ -603,7 +603,6 @@ mod tests {
         let tables = Tables {
             shapes: vec![Rc::new(Element::Str)],
             elements: vec![text, optional],
-            text_headers: true,
             ..Tables::default()
         };
         start(tables, crate::Inputs::default());
@@ -884,7 +883,7 @@ mod tests {
             }),
             Rc::new(Element::Str),
         ];
-        let tables = Tables { shapes, str_shape: 2, text_headers: true, ..Tables::default() };
+        let tables = Tables { shapes, str_shape: 2, ..Tables::default() };
         start(tables, crate::Inputs::default());
         let before = live();
         let long = "a name too long for any header";

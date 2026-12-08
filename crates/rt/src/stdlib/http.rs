@@ -1043,10 +1043,6 @@ pub(crate) mod tls {
             &self.0.get_ref().sock
         }
 
-        fn holds_unread(&self) -> bool {
-            !self.0.buffer().is_empty()
-        }
-
         fn say_closing(&mut self) {
             let StreamOwned { conn, sock } = self.0.get_mut();
             say_closing(conn, sock);

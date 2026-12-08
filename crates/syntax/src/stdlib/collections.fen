@@ -727,7 +727,7 @@ export struct Counter[T: Hashable]:
     def most_common(self, n: int) -> list[(T, int)]:
         pairs = self._counts.items()
         counts = self._counts.values()
-        ranked = sorted(range(len(pairs)), key=at => -counts[at])
+        ranked = sorted(range(len(pairs)), key=(at) => -counts[at])
         return [pairs[at] for at in ranked[:n]]
 
     ## Each item and its count, in the order they were first counted.

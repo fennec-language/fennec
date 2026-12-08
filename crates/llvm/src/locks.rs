@@ -460,14 +460,13 @@ impl Emit<'_, '_, '_> {
             Kind::Int | Kind::Float | Kind::Bool | Kind::U64 | Kind::F32 | Kind::Unit | Kind::Cap => {
                 Ok(value.to_owned())
             }
-            Kind::Str | Kind::MaybeText if self.headers() => Ok(self.crossed_text(value, way)),
+            Kind::Str | Kind::MaybeText => Ok(self.crossed_text(value, way)),
             Kind::Boxed(_) if self.is_cell(kind) => {
                 self.retain(value);
                 Ok(value.to_owned())
             }
             // Any other block is copied by the runtime, by its shape, as a boxed value's is.
-            Kind::Str
-            | Kind::TextBlock
+            Kind::TextBlock
             | Kind::List(_)
             | Kind::Dict(..)
             | Kind::Boxed(_)

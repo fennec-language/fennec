@@ -1116,7 +1116,7 @@ impl FnCx<'_> {
         }
         if gives == Type::Unit {
             let message = format!("`{name}` compares what `key=` gives with `<`, but it gives nothing");
-            let help = "give back what to compare, as `key=item => item.name`";
+            let help = "give back what to compare, as `key=(item) => item.name`";
             self.error(Diagnostic::new(message, at).with_help(help));
             return;
         }

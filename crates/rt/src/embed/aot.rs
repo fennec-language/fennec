@@ -408,6 +408,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
 /// `failure` as the end of a run says it, where it is in the program's source and the calls that
 /// led there, on a thread that has the program, as `main`'s and every worker do: a launched task's
 /// crash said on its worker. `None` on any other, as in a test.
+#[cfg(any(test, feature = "threads"))]
 pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<String> {
     SOURCES.with_borrow(|sources| sources.as_ref().map(|sources| rendered(sources, failure)))
 }
@@ -419,10 +420,10 @@ fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
 
 /// The line under a crashed task's report that says which task it was: where `launch` started
 /// it, or that a server started it for a connection.
+#[cfg(any(test, feature = "threads"))]
 pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
     match crashed {
         super::Crashed::Serving => "  = in a task serving a connection\n".to_owned(),
-        #[cfg(any(test, feature = "threads"))]
         super::Crashed::Launched(site) => launched_at(site),
     }
 }

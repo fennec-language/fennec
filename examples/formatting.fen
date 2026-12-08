@@ -17,4 +17,4 @@ def main(stdout: Stdout):
     stdout.print(f"{big - big:.2f} {-(big - big):.2f} {big:,.1f} {-big:.3f}")
 
     # Brackets and colons inside `{}` belong to the expression, not the spec.
-    stdout.print(f"{ {1: 2}[1] } {len({3: 4, 5: 6}):d} {max([1, 5], key=n => -n)}")
+    stdout.print(f"{ {1: 2}[1] } {len({3: 4, 5: 6}):d} {max([1, 5], key=(n) => -n)}")

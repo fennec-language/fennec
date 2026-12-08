@@ -6,9 +6,9 @@ def scan(starts: list[int], order: list[int]) -> int:
     mut total = 0
     for at in range(starts[0], starts[1]):
         value = order[at]
-        total += applied(more => value + more + at, value=1)
+        total += applied((more) => value + more + at, value=1)
         double = () => value * 2
-        ranked = sorted(order, key=item => abs(item - value))
+        ranked = sorted(order, key=(item) => abs(item - value))
         total += ranked[0] + ranked[1] + double()
     return total
 

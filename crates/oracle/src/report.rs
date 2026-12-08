@@ -65,6 +65,9 @@ pub fn judge(example: &Example) -> Verdict {
         Ended::OracleStopped => {
             Verdict::Differs("the oracle itself stopped, which is a bug in the oracle\n".to_owned())
         }
+        Ended::OracleLost(what) => {
+            Verdict::Differs(format!("the oracle itself stopped, which is a bug in the oracle: {what}\n"))
+        }
         Ended::Exited(0) if outcome.stdout == expected => Verdict::Matches,
         ended => {
             let mut said =
@@ -74,7 +77,8 @@ pub fn judge(example: &Example) -> Verdict {
                 | Ended::Unsupported(_)
                 | Ended::PastBudget(_)
                 | Ended::Invalid(_)
-                | Ended::OracleStopped => {}
+                | Ended::OracleStopped
+                | Ended::OracleLost(_) => {}
                 Ended::Exited(code) => {
                     let _ = writeln!(said, "it exited with {code}");
                 }

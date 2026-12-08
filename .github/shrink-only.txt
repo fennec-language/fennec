@@ -15,3 +15,4 @@ crates/fennec/tests/fixtures/std_without_examples.txt	lines
 crates/lint/tests/std_findings.txt	lines
 crates/llvm/unchecked_runtime_calls.txt	lines,sum
 crates/oracle/gaps.txt	lines
+crates/oracle/lost.txt	lines,sum

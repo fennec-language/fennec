@@ -293,7 +293,7 @@ impl Emit<'_, '_, '_> {
             Kind::Struct(id) => {
                 let layouts = self.module.layouts;
                 let layout = layouts.get(*id).ok_or("no such layout")?;
-                let tuple = layout.name.starts_with('(');
+                let tuple = layout.tuple;
                 let mut text = self.literal(if tuple { "(" } else { "" });
                 self.retain(&text);
                 if !tuple {

@@ -48,6 +48,9 @@ pub struct Layout {
     /// Whether it's a `shared` type: every copy of a value is a name for one block, which changes
     /// in place however many names it has.
     pub cell: bool,
+    /// Whether it's a tuple's: its fields are its items, `_0` and on, shown in parentheses and
+    /// ordered item by item.
+    pub tuple: bool,
 }
 
 #[derive(Default)]
@@ -91,10 +94,11 @@ pub struct Layouts {
 
 /// One layout as a line of [`Layouts::fingerprint`]: its name, size, whether it's boxed or a cell,
 /// and each field's name, kind (as `kind` writes it) and place, then each case's. A field's
-/// default isn't in it: native code never reads one.
+/// default isn't in it: native code never reads one, nor is whether it's a tuple's, which its name
+/// says.
 fn layout_line(out: &mut String, layout: &Layout, kind: &dyn Fn(Ty) -> String) {
     use std::fmt::Write as _;
-    let Layout { name, fields: own, size, cases, boxed, cell } = layout;
+    let Layout { name, fields: own, size, cases, boxed, cell, tuple: _ } = layout;
     let fields = |out: &mut String, fields: &[Field]| {
         for Field { name, ty, offset, default: _ } in fields {
             let _ = write!(out, " {name}:{}@{offset}", kind(*ty));
@@ -314,7 +318,7 @@ impl Layouts {
             self.place_fields(typed, start).ok_or(None)
         };
         match def {
-            Written::Struct(written) => {
+            Written::Struct(written) | Written::Tuple(written) => {
                 let (placed, size) = fields(written, 0)?;
                 Ok(Layout {
                     name: name.to_owned(),
@@ -323,6 +327,7 @@ impl Layouts {
                     cases: None,
                     boxed: false,
                     cell: false,
+                    tuple: matches!(def, Written::Tuple(_)),
                 })
             }
             Written::Enum(cases) => {
@@ -356,7 +361,7 @@ impl Layouts {
         };
         match def {
             Written::Generator(_) | Written::Cell(_) => None,
-            Written::Struct(fields) => {
+            Written::Struct(fields) | Written::Tuple(fields) => {
                 // A `Table` is a block of its own, shared until it changes, like a list.
                 let (fields, size) = place(fields, 0, !name.starts_with("Table["))?;
                 Some(Layout {
@@ -366,6 +371,7 @@ impl Layouts {
                     cases: None,
                     boxed: false,
                     cell: false,
+                    tuple: matches!(def, Written::Tuple(_)),
                 })
             }
             Written::Enum(cases) => {
@@ -418,17 +424,6 @@ impl Layouts {
                 layouts.place_fields(typed, start)
             };
             let layout = match written {
-                Written::Struct(fields) | Written::Generator(fields) | Written::Cell(fields) => {
-                    place(self, fields, 0).map(|(fields, size)| Layout {
-                        name: name.clone(),
-                        fields,
-                        // A cell's lock is one more word, after its fields.
-                        size: size.max(WORD) + if matches!(written, Written::Cell(_)) { WORD } else { 0 },
-                        cases: None,
-                        boxed: true,
-                        cell: matches!(written, Written::Cell(_)),
-                    })
-                }
                 Written::Enum(cases) => {
                     let mut placed = Vec::with_capacity(cases.len());
                     let mut size = WORD;
@@ -438,6 +433,18 @@ impl Layouts {
                         placed.push(Case { name: case.clone(), fields });
                     }
                     (placed.len() == cases.len()).then(|| enum_of(name, placed, size, true))
+                }
+                plain => {
+                    plain.fields().and_then(|fields| place(self, fields, 0)).map(|(fields, size)| Layout {
+                        name: name.clone(),
+                        fields,
+                        // A cell's lock is one more word, after its fields.
+                        size: size.max(WORD) + if matches!(written, Written::Cell(_)) { WORD } else { 0 },
+                        cases: None,
+                        boxed: true,
+                        cell: matches!(written, Written::Cell(_)),
+                        tuple: matches!(written, Written::Tuple(_)),
+                    })
                 }
             };
             // Every candidate's fields fit, so each lays out; a gap would shift the ids.
@@ -515,6 +522,7 @@ impl Layouts {
                     cases: None,
                     boxed: false,
                     cell: false,
+                    tuple: false,
                 }
             }
             Some(_) => return None,
@@ -983,7 +991,7 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
             .iter()
             .filter(|(name, def)| {
                 !found.contains(name)
-                    && matches!(def, Written::Struct(fields)
+                    && matches!(def, Written::Struct(fields) | Written::Tuple(fields)
                         if fields.iter().all(|(_, ty, _)| has_no_words(ty, &found)))
             })
             .map(|(name, _)| name.clone())
@@ -998,10 +1006,8 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
 /// Every field of a type, in every case of an enum.
 fn written_fields(def: &Written) -> Box<dyn Iterator<Item = &WrittenField> + '_> {
     match def {
-        Written::Struct(fields) | Written::Generator(fields) | Written::Cell(fields) => {
-            Box::new(fields.iter())
-        }
         Written::Enum(cases) => Box::new(cases.iter().flat_map(|(_, fields)| fields)),
+        plain => Box::new(plain.fields().unwrap_or_default().iter()),
     }
 }
 
@@ -1473,7 +1479,7 @@ fn enum_of(name: &str, cases: Vec<Case>, size: u32, boxed: bool) -> Layout {
     let fields = (0..words)
         .map(|word| Field { name: format!("\0{word}"), ty: Ty::Int, offset: word * WORD, default: None })
         .collect();
-    Layout { name: name.to_owned(), fields, size, cases: Some(cases), boxed, cell: false }
+    Layout { name: name.to_owned(), fields, size, cases: Some(cases), boxed, cell: false, tuple: false }
 }
 
 /// A field as written: its name, type and default.
@@ -1485,9 +1491,24 @@ pub enum Written {
     /// A `shared` type's fields: a block however it could be held, one for all its copies.
     Cell(Vec<WrittenField>),
     Struct(Vec<WrittenField>),
+    /// A tuple's items, `_0` and on: laid out as a struct's fields are, and marked a tuple's.
+    Tuple(Vec<WrittenField>),
     /// A generator's block: always boxed, with the fields every generator has first.
     Generator(Vec<WrittenField>),
     Enum(Vec<(String, Vec<WrittenField>)>),
+}
+
+impl Written {
+    /// The fields of anything but an enum, whose fields are each case's.
+    fn fields(&self) -> Option<&[WrittenField]> {
+        match self {
+            Written::Struct(fields)
+            | Written::Tuple(fields)
+            | Written::Generator(fields)
+            | Written::Cell(fields) => Some(fields),
+            Written::Enum(_) => None,
+        }
+    }
 }
 
 /// A struct's or enum's fields as written, when none has a `where` rule.

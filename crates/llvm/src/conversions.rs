@@ -1025,10 +1025,7 @@ impl Emit<'_, '_, '_> {
             Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32 | Kind::Str => true,
             Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.orders_plainly(&held)),
             Kind::Struct(id) | Kind::Boxed(id) => {
-                self.module
-                    .layouts
-                    .get(*id)
-                    .is_some_and(|layout| layout.name.starts_with('(') && layout.cases.is_none())
+                self.module.layouts.get(*id).is_some_and(|layout| layout.tuple)
                     && self
                         .struct_fields(*id)
                         .is_ok_and(|fields| fields.iter().all(|(_, field)| self.orders_plainly(field)))
@@ -1041,7 +1038,7 @@ impl Emit<'_, '_, '_> {
     /// plainly, is of a type with its own `<`, or is a tuple that orders this way.
     fn orders_by_own(&self, id: u32) -> bool {
         let layouts = self.module.layouts;
-        layouts.get(id).is_some_and(|layout| layout.name.starts_with('('))
+        layouts.get(id).is_some_and(|layout| layout.tuple)
             && self.struct_fields(id).is_ok_and(|fields| {
                 fields.iter().all(|(_, field)| {
                     self.orders_plainly(field)

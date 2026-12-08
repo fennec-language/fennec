@@ -71,7 +71,7 @@ pub(crate) fn define_named(ty: &Type, layouts: Option<&Layouts>, out: &mut BTree
                 define_named(item, layouts, out);
             }
             let fields = items.iter().enumerate().map(|(at, item)| field(&format!("_{at}"), item)).collect();
-            out.insert(ty.to_string(), Written::Struct(fields));
+            out.insert(ty.to_string(), Written::Tuple(fields));
         }
         Type::Optional(inner) => {
             define_named(inner, layouts, out);

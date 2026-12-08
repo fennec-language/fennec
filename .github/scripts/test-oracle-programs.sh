@@ -104,6 +104,13 @@ grep -q '^::error::fixtures/network.fen: the oracle itself stopped' "$work/said"
 grep -q '^- fixtures/network.fen: the oracle itself stopped' "$work/out/oracle-programs.md" \
   || fail "the report doesn't say what failed: $(cat "$work/out/oracle-programs.md")"
 
+# The oracle losing track of its own is a bug in it, never a refusal passed over.
+want network.fen "the oracle stopped: a task was lost"
+compare
+[ $? -eq 1 ] || fail "the oracle losing track passed"
+grep -q '^::error::fixtures/network.fen: the oracle itself stopped, which is a bug in the oracle (the oracle stopped: a task was lost)' "$work/said" \
+  || fail "what it lost wasn't named: $(cat "$work/said")"
+
 want network.fen "none"
 compare
 [ $? -eq 1 ] || fail "a program with no verdict passed"

@@ -1704,6 +1704,8 @@ Nothing here exists yet. Where `language.md` says what isn't built, it's the aut
 
 **A task given a function that captures a generator is refused (#3195),** as a function crosses to a task only when everything it captures does.
 
+**A generator can `yield` inside a `with launch` block (#3243),** once a task's failure is caught where a generator's block ends. Until then it's a compile error.
+
 **A `for ref` body over your own type with positions reads what it loops over,** and sees each item as it is now, as it does over lists, arrays and `Table`s.
 
 **`items()` works on your own type that gives `len`, `[]` and `key(i)`.**

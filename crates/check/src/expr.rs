@@ -335,7 +335,7 @@ impl FnCx<'_> {
         let mut letters = name.chars();
         let first = letters.next()?;
         let ty: String = first.to_uppercase().chain(letters).collect();
-        if !first.is_lowercase() || !crate::shared::is_capability(&ty) && ty != "Net" {
+        if !first.is_lowercase() || !crate::shared::is_capability(&ty) {
             return None;
         }
         let diagnostic = Diagnostic::new(format!("`{name}` doesn't exist"), span);
@@ -663,9 +663,7 @@ impl FnCx<'_> {
         (left, right): (&Type, &Type),
         (span, spans): (Span, (Span, Span)),
     ) -> Type {
-        if self.compares_shared(op, (left, right), spans)
-            || self.compares_capability(op, (left, right), spans)
-        {
+        if self.compares_handle(&format!("`{}`", op.symbol()), (left, right), spans) {
             return Type::Bool;
         }
         self.equality(left, right, op, (span, spans.1))
@@ -882,12 +880,7 @@ impl FnCx<'_> {
             }
         };
         let settled = self.checker.settled(&held);
-        if self.checker.holds_capability(&settled, &mut Vec::new()) {
-            self.error(crate::messages::capability_compared("`in`", span));
-            return;
-        }
-        if self.checker.shows_shared(&settled, &mut Vec::new()) {
-            self.error(crate::messages::shared_compared("`in`", span));
+        if self.compares_handle("`in`", (&settled, &settled), (span, span)) {
             return;
         }
         if !self.checker.fits(&held, item) {

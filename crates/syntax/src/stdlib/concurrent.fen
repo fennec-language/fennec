@@ -214,21 +214,21 @@ export struct Channel[T]:
     def send(self, message: T) fails Closed:
         sent_while_open(channel_send[T](self._channel, message, -1))?
 
-    ## Sends `message`, waiting while the channel is full for at most `wait`.
+    ## Sends `message`, waiting while the channel is full for at most `timeout`.
     ##
     ## ```fennec
     ## from std.concurrent import channel
     ##
     ## with channel[int](size=1) as numbers:
-    ##     numbers.send_within(1, wait=10ms)?
-    ##     numbers.send_within(2, wait=10ms) except why:
+    ##     numbers.send_within(1, timeout=10ms)?
+    ##     numbers.send_within(2, timeout=10ms) except why:
     ##         stdout.print(why)
     ## ```
     ## ```output
     ## gave up after 10ms
     ## ```
-    def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
-        sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
+    def send_within(self, message: T, timeout: Duration) fails Closed | Timeout:
+        sent(channel_send[T](self._channel, message, nanos_of(timeout)), timeout=timeout)?
 
     ## Closes it before its `with` block ends, as that end would: a send after it fails with
     ## `Closed`, and receivers take what's left, then `None`, so a loop over it ends. Workers
@@ -274,7 +274,7 @@ export struct Channel[T]:
             stop(NO_ONE_MESSAGE)
         return next_message[T](self._channel)
 
-    ## The next message, waiting while the channel is empty for at most `wait`, or `None` once
+    ## The next message, waiting while the channel is empty for at most `timeout`, or `None` once
     ## it's closed and nothing's left in it. On a channel to `.Every` it stops the program, as
     ## `receive` does.
     ##
@@ -293,10 +293,10 @@ export struct Channel[T]:
     ## 5
     ## gave up after 10ms
     ## ```
-    def receive_within(self, wait: Duration) -> T? fails Timeout:
+    def receive_within(self, timeout: Duration) -> T? fails Timeout:
         if self._every:
             stop(NO_ONE_MESSAGE)
-        return message_within[T](self._channel, wait)?
+        return message_within[T](self._channel, timeout)?
 
     ## Each message until the channel is closed and empty, as `for message in channel`. On a
     ## channel to `.Every`, each loop is a listener of its own, from the next message sent. It's in
@@ -426,7 +426,7 @@ export struct Inbox[T]:
     def receive(self) -> T?:
         return next_message[T](self._channel)
 
-    ## The next message, waiting while there's none for at most `wait`, or `None` once the
+    ## The next message, waiting while there's none for at most `timeout`, or `None` once the
     ## channel is closed and nothing's left in it.
     ##
     ## ```fennec
@@ -445,8 +445,8 @@ export struct Inbox[T]:
     ## 9
     ## gave up after 10ms
     ## ```
-    def receive_within(self, wait: Duration) -> T? fails Timeout:
-        return message_within[T](self._channel, wait)?
+    def receive_within(self, timeout: Duration) -> T? fails Timeout:
+        return message_within[T](self._channel, timeout)?
 
     ## Each message until the channel is closed and empty, as `for message in inbox`.
     ##
@@ -508,22 +508,22 @@ export struct Sender[T]:
     def send(self, message: T) fails Closed:
         sent_while_open(channel_send[T](self._channel, message, -1))?
 
-    ## Sends `message`, waiting while the channel is full for at most `wait`.
+    ## Sends `message`, waiting while the channel is full for at most `timeout`.
     ##
     ## ```fennec
     ## from std.concurrent import channel
     ##
     ## with channel[int](size=1) as numbers:
     ##     sender = numbers.sender()
-    ##     sender.send_within(1, wait=10ms)?
-    ##     sender.send_within(2, wait=10ms) except why:
+    ##     sender.send_within(1, timeout=10ms)?
+    ##     sender.send_within(2, timeout=10ms) except why:
     ##         stdout.print(why)
     ## ```
     ## ```output
     ## gave up after 10ms
     ## ```
-    def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
-        sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
+    def send_within(self, message: T, timeout: Duration) fails Closed | Timeout:
+        sent(channel_send[T](self._channel, message, nanos_of(timeout)), timeout=timeout)?
 
     ## Closes the channel it sends on, as `Channel`'s `close()` does: how a producer says it's
     ## done, so a loop over the other end ends once it's read what's left.
@@ -552,11 +552,11 @@ def nanos_of(timeout: Duration?) -> int:
     if timeout is None: return -1
     return max(timeout.nanos, 0)
 
-## What a send's answer means: 0 sent, 1 closed, 2 gave up after `wait`, which only a send given
+## What a send's answer means: 0 sent, 1 closed, 2 gave up after `timeout`, which only a send given
 ## one can.
-def sent(answer: int, wait: Duration?) fails Closed | Timeout:
+def sent(answer: int, timeout: Duration?) fails Closed | Timeout:
     if answer == 1: fail Closed()
-    if answer == 2: fail Timeout(waited=wait else Duration())
+    if answer == 2: fail Timeout(waited=timeout else Duration())
 
 ## What a send that waits as long as it takes answers: 0 sent, 1 closed.
 def sent_while_open(answer: int) fails Closed:
@@ -589,12 +589,12 @@ def next_message[T](channel: int) -> T?:
 ## with nothing said.
 NO_ONE_MESSAGE = "this channel is to every listener, so it has no one next message to take: loop over it with `for message in channel`, or take an `inbox()` and receive from that"
 
-## The next message on channel `channel`, waiting for at most `wait`, or `None` once it's closed
+## The next message on channel `channel`, waiting for at most `timeout`, or `None` once it's closed
 ## and empty.
-def message_within[T](channel: int, wait: Duration) -> T? fails Timeout:
+def message_within[T](channel: int, timeout: Duration) -> T? fails Timeout:
     mut why = 0
-    got = channel_receive[T](channel, nanos_of(wait), ref why)
-    if why == 2: fail Timeout(waited=wait)
+    got = channel_receive[T](channel, nanos_of(timeout), ref why)
+    if why == 2: fail Timeout(waited=timeout)
     return got
 
 ## A value a pool keeps: one it can put back as it was after a block that failed with it, and
@@ -700,7 +700,7 @@ interface Worded:
 ##         pass
 ##
 ## def seat_for(seats: Pool[Seat]) -> int fails PoolError:
-##     with seats.take(wait=1s)? as seat:
+##     with seats.take(timeout=1s)? as seat:
 ##         return seat.number
 ##     return 0
 ##
@@ -721,7 +721,7 @@ interface Worded:
 ##         assert asked(seats) == "none came free in 1s"
 ## ```
 export error PoolError:
-    ## None came free within the pool's `wait`.
+    ## None came free within the pool's `timeout`.
     Timeout(waited: Duration)
     ## Opening one failed, saying why.
     Open(reason: str)
@@ -755,7 +755,7 @@ export error PoolError:
 ## time by `take()`: `with pool[Db](size=10, open=() => connected(net))? as dbs:`. One value is
 ## opened now, so a pool that can't open any fails here, and the rest when they're first needed.
 ## Given `first`, an open value, the pool starts with it rather than opening one. A borrower
-## waits up to `wait` for one to come free, first come first served, and only time a value could
+## waits up to `timeout` for one to come free, first come first served, and only time a value could
 ## come free counts: the pool's tasks have all started before it's lent, and a value that came
 ## free in time is the borrower's, however slowly it's handed over. A block that
 ## fails or crashes hands its value back to be `reset()`, and one that can't be reset is closed
@@ -782,7 +782,7 @@ export error PoolError:
 export def pool[T: Pooled, E: Worded](
     open: () -> T fails E,
     size = 10,
-    wait = 30s,
+    timeout = 30s,
     first: T? = None,
 ) -> with Pool[T] fails PoolError | Crashed:
     if size < 1: fail PoolError.Open(reason=f"a pool needs at least one value, not {size}")
@@ -797,7 +797,7 @@ export def pool[T: Pooled, E: Worded](
             # Lent once every keeper has said hello, so no borrower asks before the pool can answer.
             told(sender, PoolNote[T](kind=STARTED, reply=all_started.sender()))
             _ = all_started.receive()
-            made = Pool[T](_notes=sender, _wait=wait)
+            made = Pool[T](_notes=sender, _timeout=timeout)
             lend made except:
                 told(sender, PoolNote[T](kind=STOP))
             told(sender, PoolNote[T](kind=STOP))
@@ -827,9 +827,9 @@ export def pool[T: Pooled, E: Worded](
 ## ```
 export struct Pool[T]:
     _notes: Sender[PoolNote[T]]
-    _wait: Duration
+    _timeout: Duration
 
-    ## A value from the pool for a `with` block, waiting up to `wait`, or the pool's `wait` when
+    ## A value from the pool for a `with` block, waiting up to `timeout`, or the pool's `timeout` when
     ## it isn't given, for one to come free. It goes back when the block ends; after a block that
     ## failed or crashed, it's reset first, or replaced.
     ##
@@ -846,7 +846,7 @@ export struct Pool[T]:
     ##         pass
     ##
     ## def rings(phones: Pool[Phone]) -> bool fails PoolError:
-    ##     with phones.take(wait=1s)? as phone:
+    ##     with phones.take(timeout=1s)? as phone:
     ##         return phone.number > 0
     ##     return False
     ##
@@ -856,8 +856,8 @@ export struct Pool[T]:
     ##         assert rings(phones) fails PoolError.Timeout()
     ##     assert rings(phones)?
     ## ```
-    def take(self, wait: Duration? = None) -> with T fails PoolError:
-        borrowed = self.borrowed(wait=wait)?
+    def take(self, timeout: Duration? = None) -> with T fails PoolError:
+        borrowed = self.borrowed(timeout=timeout)?
         lend borrowed.value except:
             borrowed.give_back(False)
         borrowed.give_back(True)
@@ -884,8 +884,8 @@ export struct Pool[T]:
     ##     with tools.take()? as again:
     ##         assert again.number == 1
     ## ```
-    def borrowed(self, wait: Duration? = None) -> Borrowed[T] fails PoolError:
-        waiting = wait else self._wait
+    def borrowed(self, timeout: Duration? = None) -> Borrowed[T] fails PoolError:
+        waiting = timeout else self._timeout
         with channel[Lent[T]](size=1) as reply:
             wanted = PoolNote[T](kind=WANT, reply=reply.sender())
             self._notes.send(wanted) except Closed(): fail .Closed
@@ -897,14 +897,14 @@ export struct Pool[T]:
             return Borrowed[T](value=value, _back=back, _notes=self._notes, _keeper=lent.keeper)
         fail .Closed
 
-    ## What a borrower is lent on `reply` within `wait`, or `None` once `reply` is closed. One that
+    ## What a borrower is lent on `reply` within `timeout`, or `None` once `reply` is closed. One that
     ## gets nothing in time gives up, and fails with `Timeout` only when no value came free in
     ## time. A value that came free in time is its own, however slowly it's handed over: a
-    ## `take(wait=10ms)` just after one was given back timed out on a busy Windows runner, as the
+    ## `take(timeout=10ms)` just after one was given back timed out on a busy Windows runner, as the
     ## ask went from the borrower to the dispatcher to the keeper and back (main's Windows run,
     ## 2026-12-02).
-    def _lent_within(self, reply: Channel[Lent[T]], wait: Duration) -> Lent[T]? fails PoolError:
-        answered = reply.receive_within(wait) except why:
+    def _lent_within(self, reply: Channel[Lent[T]], timeout: Duration) -> Lent[T]? fails PoolError:
+        answered = reply.receive_within(timeout) except why:
             late = gave_up[T](self._notes, reply) else fail .Timeout(waited=why.waited)
             return late
         return answered

@@ -62,9 +62,8 @@ impl Lint {
     }
 }
 
-/// Each call whose positional arguments are easy to get backwards, which is a compile error
-/// rather than a lint: a bare `True` or `False`, or neighbors of one type. Each says which names
-/// to write, and its fix writes them.
+/// Each call with a bare `True` or `False` among two or more arguments passed by position, which
+/// is a compile error rather than a lint. Each says which name to write, and its fix writes it.
 #[must_use]
 pub fn positional_arguments(module: &Module, sources: &Sources) -> Vec<Lint> {
     calls::of(module, sources)
@@ -128,11 +127,13 @@ pub fn within_files(
     found
 }
 
-/// What the lints that look across a program's files find: `unused-param`, which looks at every
-/// call, and `unused-item`, which looks at every name written.
+/// What the lints that look across a program's files find: `unused-param` and the hint
+/// `same-typed-arguments`, which look at every call, and `unused-item`, which looks at every name
+/// written.
 #[must_use]
 pub fn across_files(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = params::of(module, sources);
+    found.extend(calls::hints(module));
     found.extend(items::of(module, sources));
     found
 }

@@ -72,9 +72,8 @@ impl FnCx<'_> {
             }
             return;
         }
-        // A `match name:` under it is the form `fennec fix` writes `else as name:` in first, refused
-        // with the old forms (see `except_fix::nested_matches`), so a fix can type it: its ways
-        // out are looked at once its arms are right under the `except`.
+        // A `match name:` right under it is refused with the old forms (`old_forms::nested_matches`),
+        // which say to write its arms under the `except`: its ways out are looked at then.
         if nested_match(name, body).is_some() {
             return;
         }

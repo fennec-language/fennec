@@ -20,6 +20,7 @@ proofs/oracle-share                 150     programs        # 200, 200, 199 of 2
 proofs/timing                       2       tests           # the two tests it names, each run whole or failed; 1 on 11-24 to 11-26, with one
 proofs/editor-sweeps                2       tests           # the two tests it names, each run whole or failed: new, its count is fixed
 proofs-llvm/llvm                    105     inputs          # 581, 421, 601
+proofs-llvm/llvm/built              105     programs        # provisional: 20 of 20 inputs built on the Mac, 12-07, so its inputs' floor until two nights are read
 proofs-programs/programs            79      inputs          # 324, 370, 317
 proofs-audited/programs             20      inputs          # 83, 95, 82
 proofs-audited-replay/replay        1       inputs          # provisional: new with #2611
@@ -45,8 +46,6 @@ fuzz-checked/lexer                  600000  inputs          # 2.4M
 fuzz-checked/parser                 450000  inputs          # 1.8M
 fuzz-checked/formatter              207500  inputs          # 0.83M
 fuzz-checked/checker                5500    inputs          # 22k
-fuzz-checked/lengths                350     inputs          # 1.4k
-fuzz-checked/ranges                 350     inputs          # 1.4k
 fuzz-checked/regex                  157500  inputs          # 0.63M
 fuzz-checked/runtime                187500  inputs          # 0.75M
 fuzz-checked/parked                 192500  inputs          # 0.77M
@@ -54,8 +53,6 @@ fuzz-AddressSanitizer/lexer         1       inputs          # provisional: 0 a n
 fuzz-AddressSanitizer/parser        1       inputs          # provisional
 fuzz-AddressSanitizer/formatter     1       inputs          # provisional
 fuzz-AddressSanitizer/checker       1       inputs          # provisional
-fuzz-AddressSanitizer/lengths       1       inputs          # provisional
-fuzz-AddressSanitizer/ranges        1       inputs          # provisional
 fuzz-AddressSanitizer/regex         1       inputs          # provisional
 fuzz-AddressSanitizer/runtime       1       inputs          # provisional
 fuzz-AddressSanitizer/parked        1       inputs          # provisional
@@ -87,6 +84,7 @@ fuzz-Replay/fault-writes            67      inputs          # 269
 # CI's sanitizer jobs (ci.yml), on every run. Nights: CI's scheduled runs of 11-25 to 11-27.
 ci-asan/builds                      53      builds          # 214 a half (the floor was 20)
 ci-asan-llvm/llvm                   23      inputs          # 93 to 140 of 150
+ci-asan-llvm/llvm/built             23      programs        # provisional: 20 of 20 inputs built on the Mac, 12-07, so its inputs' floor until two nights are read
 ci-asan-programs/programs           3       inputs          # 14
 ci-workers/runs                     51      runs            # 204 (the floor was 40)
 ci-tsan/runs                        60      runs            # 231 (the floor tsan-programs.sh had)

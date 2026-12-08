@@ -1,0 +1,11 @@
+# Named, the same call checks. A call that passes one argument by position passes a bare `True` as
+# it is, as its function's name says what it's for.
+def shout(text: str, loud: bool) -> str:
+    if loud: return text.upper()
+    return text
+
+def main(stdout: Stdout):
+    stdout.print(shout("hi", loud=True))
+    mut flags = list[bool]()
+    flags.append(True)
+    stdout.print(flags)

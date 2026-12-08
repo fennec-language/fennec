@@ -382,6 +382,40 @@ def main(stdout: Stdout):
     )
 }
 
+/// Flat tuples sort by the same comparison `<` gives them, as lists and nested tuples do: a NaN
+/// last whatever its sign, `-0.0` tying with `0.0` so the next item decides, a `u64` past `int`'s
+/// top above it, an `f32`, and strings long enough for blocks of their own, in `sorted`, `max`
+/// and `min`. They had a comparison of their own, written apart from `<`'s. Nothing left over.
+#[test]
+fn flat_tuples_sort_as_less_than_orders_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("flat_tuples_sorted", FLAT_TUPLES_SORTED);
+    let wanted = "[(-1.5, 3), (-0.0, 1), (0.0, 2), (nan, 0), (nan, 1)]\nTrue True\n[(1, 2.5), (9223372036854775817, -1.0), (9223372036854775817, 1.5)]\n[\"y\", \"x\"] x y\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const FLAT_TUPLES_SORTED: &str = r#"from std.math import NAN
+
+def main(stdout: Stdout):
+    floats = [(NAN, 1), (0.0, 2), (-0.0, 1), (-1.5, 3), (NAN, 0)]
+    stdout.print(sorted(floats))
+    stdout.print(
+        sorted(floats) == sorted(floats, key=(pair) => (pair[0], pair[1])),
+        floats[1] < floats[0],
+    )
+    top = u64(9_223_372_036_854_775_807) + u64(10)
+    stdout.print(sorted([(top, f32(1.5)), (u64(1), f32(2.5)), (top, f32(-1.0))]))
+    words = [
+        ("a title long enough to need a block of its own, b", "x"),
+        ("a title long enough to need a block of its own, a", "y"),
+    ]
+    stdout.print([second for _, second in sorted(words)], max(words)[1], min(words)[1])
+"#;
+
 /// Lists, lists of lists, tuples holding tuples, and tuples holding lists sort natively as `<`
 /// orders them, by the first items that differ, then by length: a copy and in place, either way,
 /// with floats, bools, `u64`s and strings held in blocks inside, a sorted copy leaving the list
@@ -510,7 +544,8 @@ def main(stdout: Stdout):
 /// Tuples holding a type with its own `<` order item by item through it: `<`, `>`, `<=` and `>=`,
 /// with the type first, in the middle, and beside a text in a block; sorted, as a list of them is
 /// by the merge sort written in Fennec; `min` and `max` of a list of them and of several given,
-/// one tuple inside another; and a `PriorityQueue` with such a type for its priority.
+/// one tuple inside another; a `PriorityQueue` with such a type for its priority; and `max` and
+/// `min` of tuples holding such a type and a list, which the backend refused.
 /// Each checked, and stopped the build: "it uses `<` in a way that isn't lowered yet" (#2922).
 /// It prints what the reference evaluator prints, with nothing left.
 #[test]
@@ -519,7 +554,7 @@ fn tuples_holding_a_types_own_order_are_ordered_by_it() -> std::io::Result<()> {
         return Ok(());
     }
     let (name, source) = ("tuples_by_own_order", TUPLES_BY_OWN_ORDER);
-    let wanted = "True False False True False False False True\nTrue False False\n[\"a\", \"b\", \"c\"] 3\na c 5 1 7\ny x\nold mid new None\n";
+    let wanted = "True False False True False False False True\nTrue False False\n[\"a\", \"b\", \"c\"] 3\na c 5 1 7\ny x\nold mid new None\n[1] [2]\n";
     prints_in_both_builds(name, source, wanted)?;
     assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
     Ok(())
@@ -538,13 +573,36 @@ def main(stdout: Stdout):
     old = (Version(major=1, minor=0), 5)
     new = (Version(major=2, minor=0), 1)
     same = (Version(major=1, minor=0), 7)
-    stdout.print(old < new, new < old, old > new, old <= same, same <= old, old >= same, old < old, old <= old)
+    stdout.print(
+        old < new,
+        new < old,
+        old > new,
+        old <= same,
+        same <= old,
+        old >= same,
+        old < old,
+        old <= old,
+    )
     named = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own")
-    other = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own, and more")
+    other = (
+        "b",
+        Version(major=1, minor=2),
+        "a title long enough to need a block of its own, and more",
+    )
     stdout.print(named < other, other < named, named >= other)
-    versions = [(Version(major=3, minor=1), "c"), (Version(major=1, minor=9), "a"), (Version(major=1, minor=9), "b")]
+    versions = [
+        (Version(major=3, minor=1), "c"),
+        (Version(major=1, minor=9), "a"),
+        (Version(major=1, minor=9), "b"),
+    ]
     stdout.print([name for _, name in sorted(versions)], sorted(versions)[2][0].major)
-    stdout.print(min(versions)[1], max(versions)[1], min(old, new)[1], max(old, new, same)[1], max(same, old)[1])
+    stdout.print(
+        min(versions)[1],
+        max(versions)[1],
+        min(old, new)[1],
+        max(old, new, same)[1],
+        max(same, old)[1],
+    )
     nested = [((Version(major=1, minor=0), 2), "x"), ((Version(major=1, minor=0), 1), "y")]
     stdout.print(min(nested)[1], max(nested)[1])
     mut queue = PriorityQueue[str, Version]()
@@ -552,6 +610,12 @@ def main(stdout: Stdout):
     queue.push("old", priority=Version(major=1, minor=0))
     queue.push("mid", priority=Version(major=1, minor=5))
     stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
+    held = [
+        (Version(major=1, minor=0), [2, 1]),
+        (Version(major=2, minor=0), [1]),
+        (Version(major=1, minor=0), [2]),
+    ]
+    stdout.print(max(held)[1], min(held)[1])
 "#;
 
 /// Lists holding a type with its own `<` order item by item through it, as tuples do: the first

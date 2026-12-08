@@ -67,36 +67,12 @@ fn a_list_of_structs_holding_strings_owns_them() {
     assert_eq!(heap::equal(tail, again), 1);
     let other = numbered(&["medic two", "soldier four"], 2);
     assert_eq!(heap::equal(tail, other), 0);
-    // Taking an item out lets go of its name, and clearing lets go of the rest.
-    super::remove_at(tail, tail + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
-    assert_eq!(read(tail), Value::list(vec![unit("soldier three", 3)]));
+    // Clearing lets go of the names.
     super::clear(tail);
     assert_eq!(read(tail), Value::list(Vec::new()));
     for done in [tail, again, other] {
         heap::free(done);
     }
-    assert_eq!(live(), before);
-    finish();
-}
-
-/// What the `runtime` fuzz target found, cut down: an item's address before the list's own, as a
-/// made-up one is, took the header for an item, moved its words down and took 1 from a length of
-/// 0. A place partway into an item, or past the last, is no item either: each changes nothing.
-#[test]
-fn an_item_taken_out_of_a_list_at_a_place_no_item_starts_changes_nothing() {
-    begin();
-    let before = live();
-    let all = list(&["archer one", "medic two"]);
-    let word = 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap();
-    for item in [all - 8, all, all + 8, all + word + 8, all + word + 32, all + word + 40] {
-        super::remove_at(all, item);
-        let both = Value::list(vec![unit("archer one", 1), unit("medic two", 2)]);
-        assert_eq!(read(all), both, "at {}", item - all);
-    }
-    // The second item starts two words past the first, and taking it out still works.
-    super::remove_at(all, all + word + 16);
-    assert_eq!(read(all), Value::list(vec![unit("archer one", 1)]));
-    heap::free(all);
     assert_eq!(live(), before);
     finish();
 }
@@ -308,8 +284,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     assert_eq!(count(cut), Some(6));
     let sorted = super::sorted_with(cut, alike);
     assert_eq!(count(sorted), Some(6));
-    // As a crash puts a list back: shortened to before two appends, an insert taken out again,
-    // and an item taken out where native code says it starts, the header's end.
+    // As a crash puts a list back: shortened to before two appends, and an insert taken out again.
     with(|state| {
         super::shorten_to(state, address(cut), 4);
         Some(())
@@ -320,8 +295,6 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
         Some(())
     });
     assert_eq!(count(cut), Some(3));
-    super::remove_at(cut, cut + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
-    assert_eq!(count(cut), Some(2));
     for list in [made, five, last_two, none, cut, sorted] {
         heap::free(list);
     }

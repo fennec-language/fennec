@@ -1,4 +1,4 @@
-# The coverage lane's put-back loop shapes main got wrong: a list item, a dict value and a `Table`
+# The put-back loop shapes the fuzzer found main got wrong: a list item, a dict value and a `Table`
 # item read once before a `while True:` loop that puts it back each turn, with its way out after
 # the put-back. Between the turns the item is changed in place, the list holding it is popped
 # and appended to, or the dict's key is removed. Each put-back puts back what was read: a change

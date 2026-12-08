@@ -51,6 +51,30 @@ It's checked at compile time and costs nothing at run time. <!-- claim: checked-
 There's no scoped `with units[target_id] as ref target:`: a `with` takes only a source, and given anything else it's a compile error that shows `ref` or a plain change. <!-- claim: there-no-scoped-with-units -->
 The one function that may return a `ref` is a type's `ref` form of `def []`, which gives a place, so `units[i].health -= 1` works on your own types too. <!-- claim: one-function-may-return-ref -->
 
+## Plain values and handles
+
+A plain value is a number, bool, text, bytes, `None`, an `Id`, or a tuple, list, set, dict, struct or enum made only of plain values. <!-- claim: plain-value-number-bool-text -->
+It copies, compares, keys a dict or set, prints, saves and crosses to a task. <!-- claim: copies-compares-keys-dict-set -->
+A handle is a function, a generator, a capability, an open resource, a channel's end or a `shared` value, and a value that holds one is a handle too. <!-- claim: handle-function-generator-capability-open -->
+A handle is passed, held and used through its methods, and nothing else: comparing one, keying a dict or set by one, printing one or saving one is a compile error that says what to do instead. <!-- claim: handle-passed-held-used-through -->
+A type with its own `def ==` or `def str` decides those with its own code. <!-- claim: type-own-def-or-def -->
+The one exception is a `shared` value, which prints outside its lock, showing what it holds as it is now. <!-- claim: one-exception-shared-value-which -->
+
+<!-- claim: what-each-value-can-do -->
+| | `==` and keys | prints | saves | crosses to a task |
+|---|---|---|---|---|
+| a plain value | yes | yes | yes | yes |
+| an `Id` | yes, though not `<` | yes, without its tag | yes | yes |
+| a `Secret` | `==`, in constant time, but not a key | no | no | yes |
+| a function | no | no | no | when everything it captures does |
+| a generator | no | no | no | no |
+| a capability | no | no | no | yes |
+| an open resource: a file, database, transaction, connection, server or socket | no | a connection, server or socket, which write their own text | no | inside the `with` that opened it |
+| a channel's end | no | no | no | yes |
+| a `shared` value | no | outside its lock | no | yes |
+
+**Not built yet:** a task given a function that captures a generator isn't refused yet (#3195). <!-- claim: not-built-yet-task-given -->
+
 ## What you can declare
 
 <!-- checked as:
@@ -912,13 +936,13 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
 ```
 
 - `postgres.connect` always lends a pool. <!-- claim: postgres-connect-always-lends-pool -->
-  `pool_size=10` and `wait=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
+  `pool_size=10` and `timeout=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
 - `with db.transaction()? as tx:` takes a connection for a transaction, and `with db.borrow()? as conn:` takes one for a block of statements. <!-- claim: with-db-transaction-as-tx -->
-  When every connection is in use, the block waits up to `wait` for one. <!-- claim: when-every-connection-in-use -->
+  When every connection is in use, the block waits up to `timeout` for one. <!-- claim: when-every-connection-in-use -->
 - Each connection lives inside one keeper task's `with`, and the keeper lends it to one block at a time, so nothing can leak or be used twice. <!-- claim: each-connection-lives-inside-one -->
   The block uses the connection itself: nothing is sent to the keeper to run. <!-- claim: block-uses-connection-itself-nothing -->
 - A block that fails or crashes has its connection reset before the next block gets it, and replaced if the keeper can't prove it clean, so the pool heals itself and never shrinks. <!-- claim: block-fails-crashes-connection-reset -->
-- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, wait=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
+- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, timeout=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
 
 ### When tasks stop or crash
 
@@ -1020,7 +1044,7 @@ def main(stdout: Stdout):
     source = "a.txt"
     backup = "b.txt"
     found = scan(rows, limit=100)
-    copy_file(source, destination=backup, overwrite=True)
+    copy_file(source, backup, overwrite=True)
     stdout.print(found)
 -->
 ```fennec fragment
@@ -1028,13 +1052,13 @@ def scan(rows: list[Row], limit=8) -> list[Row]:
     ...
 
 found = scan(rows, limit=100)
-copy_file(source, destination=backup, overwrite=True)
+copy_file(source, backup, overwrite=True)
 ```
 
 - A parameter with a default is passed by name only, and a literal default gives it its type. <!-- claim: parameter-with-default-passed-name -->
   An empty collection's default is its constructor: `items = list[str]()`. <!-- claim: empty-collection-default-constructor-items -->
-- Some positional arguments are a compile error whose fix names them: a bare `True` or `False`, and neighboring arguments of the same type. <!-- claim: some-positional-arguments-compile-error -->
-  The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, as in `dot(a, b)`, and neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. <!-- claim: first-argument-self-exempt-parameters -->
+- When a call passes two or more arguments by position, a bare `True` or `False` among them is passed by name: it's a compile error whose fix writes the name. <!-- claim: some-positional-arguments-compile-error -->
+  A call through a function value is left as it is, as a function value has no parameter names to write. <!-- claim: call-through-function-value-left -->
 
 ## Operators
 
@@ -1754,13 +1778,13 @@ result = process.run(t"git log --author={author}")?
   A plain `VACUUM` still works. <!-- claim: plain-vacuum-still-works -->
 - `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. <!-- claim: std-postgres-speaks-postgres-protocol -->
   `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of `pool_size=` connections through `std.net`. <!-- claim: with-postgres-connect-net-entropy -->
-  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `wait=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
-  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&wait=5s`. <!-- claim: their-defaults-under-pools-either -->
+  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `timeout=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
+  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&timeout=5s`. <!-- claim: their-defaults-under-pools-either -->
   A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. <!-- claim: url-with-password-in-secret -->
   A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. <!-- claim: plain-str-url-with-password -->
   A failure shows the URL with its password as `****`. <!-- claim: failure-shows-url-with-password -->
   Its connections are TLS unless `tls=False` says otherwise, and a server that won't take TLS is refused rather than spoken to in the clear. <!-- claim: connections-tls-unless-tls-false -->
-  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `wait`. <!-- claim: not-built-yet-tls-picked -->
+  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `timeout`. <!-- claim: not-built-yet-tls-picked -->
 - `t"..."` makes a `std` `Template`, as Python 3.14's t-strings do. <!-- claim: t-makes-std-template-as -->
   It holds the literal pieces and the values separately, and the values' type comes from where it goes, as in `Template[SqlValue]`. <!-- claim: holds-literal-pieces-values-separately -->
   A `Template[T]` has `strings`, one more than its `values`, plus each value's `expressions` as written and its `format_specs`, and `interpolations()` gives each value with both. <!-- claim: template-t-strings-one-more -->
@@ -1925,7 +1949,7 @@ Nothing printed is dropped: a program that ends, fails, or is asked to stop writ
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
 
 A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
-So `==`, `!=` and `in` on one, or on a struct or tuple holding one with no `def ==` of its own, are compile errors, and so are one, or what holds one, given where `T: Eq` or `T: Hashable` goes or kept as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+So it's a handle, as "Plain values and handles" says: it, and what holds one, isn't compared, a key or printed, but where a type's own `def ==` or `def str` decides. <!-- claim: so-compared-or-key-compile-errors -->
 Asking whether one that might be None is, `out is None`, is fine. <!-- claim: asking-whether-one-might-be -->
 
 ## A whole program

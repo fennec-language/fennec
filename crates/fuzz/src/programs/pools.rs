@@ -269,7 +269,7 @@ fn steps_written(
                 let _ = write!(
                     helpers,
                     "def waited{id}_{at}(links: Pool[Link{id}], stdout: Stdout) fails PoolError:\n    with \
-                     links.take(wait=5ms)? as held:\n        stdout.print(\"took\", held.number)\n\n"
+                     links.take(timeout=5ms)? as held:\n        stdout.print(\"took\", held.number)\n\n"
                 );
                 let _ = writeln!(body, "{indent}waited{id}_{at}(links, stdout) except why:");
                 pool_cases(body, &format!("{indent}    "), true);

@@ -979,6 +979,68 @@ fn a_rename_changes_every_use_and_refuses_what_it_cant_do_safely() {
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"), "with mistakes");
 }
 
+/// `text` with a rename's edits to it made. Its lines are ASCII, so a character is a byte.
+fn applied(text: &str, edits: &[Json]) -> String {
+    let offset = |place: &Json| {
+        let number = |key: &str| place.get(key).and_then(Json::as_usize).unwrap_or(0);
+        let line_start: usize = text.split_inclusive('\n').take(number("line")).map(str::len).sum();
+        line_start + number("character")
+    };
+    let mut made: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .filter_map(|edit| {
+            let range = edit.get("range")?;
+            Some((offset(range.get("start")?), offset(range.get("end")?), edit.get("newText")?.as_str()?))
+        })
+        .collect();
+    made.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut changed = text.to_owned();
+    for (start, end, new) in made {
+        changed.replace_range(start..end, new);
+    }
+    changed
+}
+
+/// The program after renaming what's at `needle` to `size`, when it's renamed to one that checks,
+/// and what came back otherwise.
+fn renamed_to_size(editor: &mut Editor, text: &str, needle: &str) -> Result<String, String> {
+    editor.change("src/main.fen", text);
+    let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string("size"))]);
+    let edit = editor.request("textDocument/rename", params);
+    let edits = edit.at(&["changes", editor.uri("src/main.fen").as_str()]).and_then(Json::as_array);
+    let changed = applied(text, edits.ok_or_else(|| format!("no edit: {edit:?}"))?);
+    let checks = fennec_syntax::parse(&changed)
+        .is_ok_and(|module| fennec_check::check_typed_refusing(&module).is_ok());
+    if checks { Ok(changed) } else { Err(format!("this doesn't check:\n{changed}")) }
+}
+
+/// A method an interface declares is renamed with the interface's and each other type's that meets
+/// the interface, and one reached through a union with each of the union's types' (#3002). Each was
+/// refused: renaming one type's left the others, and the interface's own line had no name to rename.
+#[test]
+fn a_method_an_interface_or_a_union_reaches_renames_everywhere_it_must() {
+    let mut editor = Editor::new("rename-families").unwrap();
+    editor.open("src/main.fen", MAIN);
+    let shapes = "struct Circle:\n    radius: float\n\n    def area(self) -> float:\n        return 3.0 * self.radius * self.radius\n\nstruct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\ninterface Shape:\n    def area(self) -> float\n\ndef total[T: Shape](shapes: list[T]) -> float:\n    return sum(shape.area() for shape in shapes)\n\ndef either(shape: Circle | Square) -> float:\n    return shape.area()\n\ndef main(stdout: Stdout):\n    stdout.print(total([Circle(radius=1.0)]), total([Square(side=2.0)]), either(Square(side=1.0)))\n";
+    // From a type's method, the interface's line, a call through a bound, and a call on a union.
+    for needle in [
+        "area(self) -> float:\n        return 3.0",
+        "area(self) -> float\n\ndef",
+        "area() for",
+        "area()\n\ndef main",
+    ] {
+        let changed = renamed_to_size(&mut editor, shapes, needle);
+        assert!(
+            changed.as_ref().is_ok_and(|changed| !changed.contains("area")),
+            "from `{needle}`: {changed:?}"
+        );
+    }
+    // A type whose methods don't meet the interface keeps its own method's name.
+    let plot = "struct Circle:\n    radius: float\n\n    def area(self) -> float:\n        return 3.0 * self.radius\n\nstruct Plot:\n    acres: float\n\n    def area(self, scale: float) -> float:\n        return self.acres * scale\n\ninterface Shape:\n    def area(self) -> float\n\ndef total[T: Shape](shapes: list[T]) -> float:\n    return sum(shape.area() for shape in shapes)\n\ndef main(stdout: Stdout):\n    stdout.print(total([Circle(radius=1.0)]), Plot(acres=2.0).area(3.0))\n";
+    let changed = renamed_to_size(&mut editor, plot, "area() for").unwrap();
+    assert_eq!(changed.matches("area").count(), 2, "Plot's own, and its call:\n{changed}");
+}
+
 /// A rename never leaves a program that doesn't check, nor merges what it renames with something
 /// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
 /// field's `where` rule, is said rather than left with the old name. A new name something in the

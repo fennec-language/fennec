@@ -16,7 +16,7 @@ def waited(clock: Clock, stdout: Stdout) fails Closed | Crashed:
         with launch(
             () => crasher(),
         )? as broken, launch(
-            () => sleepy(clock, results.sender())?,
+            () => sleepy(clock, results.sender()),
         )? as sleeper:
             heard = results.receive()
             stdout.print("heard", heard is not None)

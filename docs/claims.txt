@@ -147,8 +147,7 @@ indexes-loops-with-for-for | runs | docs/claims/array-reads-loops-and-copies.fen
 plain-copies | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
 size-never-changes-doesnt-go | refused | docs/claims/array-isnt-a-list-refused.fen docs/claims/array-reads-loops-and-copies.fen crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position
 wrong-count-position-known-outside | refused | crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position crates/fennec/tests/examples.rs::error_examples_the_checker_catches_fail_with_their_expected_message
-buffer-t-growable-run-slots | runs | examples/buffer.fen
-room-capacity-always-least-what | runs | examples/buffer.fen crates/fennec/tests/llvm/loops.rs::a_buffer_reserves_room_for_that_many_more crates/oracle/tests/programs.rs::a_buffers_room_is_known_only_as_far_as_its_promised
+room-capacity-always-least-what | runs | examples/list_room.fen crates/fennec/tests/llvm/loops.rs::a_list_reserves_room_for_that_many_more crates/oracle/tests/programs.rs::a_lists_room_is_known_only_as_far_as_its_promised
 how-much-room-beyond-how | explains | read
 units-update-unit-id-value | runs | docs/claims/table-update-and-reused-slots.fen crates/oracle/tests/programs.rs::a_table_gives_each_item_an_id_that_finds_it_or_nothing
 tables-for-large-flat-data | explains | read

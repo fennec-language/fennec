@@ -1842,6 +1842,37 @@ fn a_bench_is_checked_like_a_test() {
     assert!(text(&tested.stderr).starts_with("error: "), "{}", text(&tested.stderr));
 }
 
+/// `fennec bench` refuses what `fennec check` refuses, anywhere in the program, before it builds
+/// a bench: a bare `True` in `main` or in a test, and a copy in a `@hot` `main`. Each bench's own
+/// build leaves out `main` and the tests, so it never saw them.
+#[test]
+fn bench_refuses_what_check_refuses() {
+    let shown = "def shown(n: int, loud: bool) -> str:\n    return f\"{n}{loud}\"\n\n";
+    let positional_in_main = format!("{BENCHED}\n{shown}")
+        .replace("stdout.print(double(2))", "stdout.print(double(2))\n    stdout.print(shown(2, True))");
+    let positional_in_test =
+        format!("{BENCHED}\n{shown}").replace("assert double(1) == 2", "assert shown(1, True) == \"1True\"");
+    let hot_main = BENCHED.replace(
+        "def main(stdout: Stdout):\n    stdout.print(double(2))\n",
+        "@hot\ndef main(stdout: Stdout):\n    xs = [1]\n    mut more = xs\n    more.append(2)\n    \
+         stdout.print(len(more), len(xs))\n",
+    );
+    let positional = "a bare `True` doesn't say what it's for";
+    for (name, source, said) in [
+        ("bench_positional_in_main", positional_in_main, positional),
+        ("bench_positional_in_test", positional_in_test, positional),
+        ("bench_hot_main", hot_main, "in `@hot` `main`"),
+    ] {
+        let checked = fennec_on("check", name, &source).unwrap();
+        assert_eq!(checked.status.code(), Some(1), "{name}: check passed it");
+        assert!(text(&checked.stderr).contains(said), "{name}: {}", text(&checked.stderr));
+        let benched = fennec_on("bench", name, &source).unwrap();
+        assert_eq!(benched.status.code(), Some(1), "{name}: bench ran it: {}", text(&benched.stdout));
+        assert!(text(&benched.stderr).contains(said), "{name}: {}", text(&benched.stderr));
+        assert!(text(&benched.stdout).is_empty(), "{name}: {}", text(&benched.stdout));
+    }
+}
+
 #[test]
 fn a_bench_takes_no_inputs() {
     let source = "bench \"b\" for x: int:\n    assert x == x\n";

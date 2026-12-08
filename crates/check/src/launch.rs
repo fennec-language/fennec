@@ -168,7 +168,6 @@ impl FnCx<'_> {
         match ty {
             Type::Iterator(..) => true,
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Array(item, _)
             | Type::Set(item)
             | Type::Optional(item)

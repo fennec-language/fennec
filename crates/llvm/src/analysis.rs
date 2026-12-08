@@ -495,16 +495,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
 
 /// Whether a builtin keeps what it's given after its receiver, so the given value has another owner.
 fn keeps_an_argument(name: &str) -> bool {
-    matches!(
-        name,
-        "list.append"
-            | "list.insert"
-            | "set.add"
-            | "Buffer.push"
-            | "Buffer.insert"
-            | "Table.add"
-            | "dict.setdefault"
-    )
+    matches!(name, "list.append" | "list.insert" | "set.add" | "Table.add" | "dict.setdefault")
 }
 
 /// Each local an instruction may change: what it writes, as [`visit`] sees, and a local it gives
@@ -3793,8 +3784,10 @@ fn copy_read_in(
 /// The builtins on a list or a `Table` that give it no other owner, called on it: what each gives
 /// back, if anything, is an item, a count, a flag, an `Id` or a list of those, never what it's
 /// called on. A builtin added to either has to be added here to keep a loop's values alone.
-const GIVE_NO_OWNER: [&str; 28] = [
+const GIVE_NO_OWNER: [&str; 30] = [
     "list.append",
+    "list.reserve",
+    "list.capacity",
     "list.insert",
     "list.extend",
     "list.pop",
@@ -5123,9 +5116,6 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
         || matches!(
             name,
             "math.sqrt"
-                    | "Buffer.pop"
-                    | "Buffer.insert"
-                    | "Buffer.remove"
                     | "json.dumps"
                     | "intrinsics.text_part"
                     | "json.loads"

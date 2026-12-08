@@ -393,7 +393,6 @@ impl Context<'_> {
                 true
             }
             Type::List(item)
-            | Type::Buffer(item)
             | Type::Iterator(item, _)
             | Type::Set(item)
             | Type::Optional(item)

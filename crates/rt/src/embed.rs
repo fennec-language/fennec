@@ -875,7 +875,22 @@ pub fn finish() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
     // What every thread's queued comes out before what `main` kept, which the exit writes at once.
     writer::finish();
-    finish_run(true)
+    let (output, failure, leftovers) = finish_run(true);
+    (output, failure.map(said_of_an_uncaught_stop), leftovers)
+}
+
+/// A code that ends failing as stopped, though nothing told it to stop, was stopped by a failure of
+/// a task it launched, which that task's `with launch` block should have taken in the stop's place:
+/// that's a bug in Fennec, and says so, with what was noted on the way. A launched task told to
+/// stop ends quietly, and never comes here.
+fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
+    if let Some(notes) = failure.message.strip_prefix(STOPPED_FAILURE) {
+        failure.message = format!(
+            "a task this code launched failed or crashed, and its `with launch` block didn't take its \
+             failure: this is a bug in Fennec, please report it{notes}"
+        );
+    }
+    failure
 }
 
 fn finish_run(leave: bool) -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
@@ -1020,7 +1035,7 @@ fn report_failure(crashed: Crashed) {
     // A replay that couldn't follow its recording says where it first couldn't, once, as it ends:
     // a task's failure after that comes of it, as another task's patience running out with its own.
     let followed = crate::replay::divergence().is_none();
-    if let Some(mut failure) = failure.filter(|_| followed) {
+    if let Some(mut failure) = failure.filter(|_| followed).map(said_of_an_uncaught_stop) {
         write_kept_output();
         // A test's task: its test's failure says why, as no one reads where this report goes.
         if let Some(capture) = capture_given() {

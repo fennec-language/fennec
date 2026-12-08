@@ -51,12 +51,72 @@ pub extern "C" fn crash_resume(number: i64) {
     // A replay that couldn't follow its recording says where, as it ends: a cleanup after that
     // doesn't follow either, and saying so here named the cleanup's call, not the cause.
     let followed = crate::replay::divergence().is_none();
-    if let Some(again) = again.filter(|again| again.message != super::STOPPED_FAILURE && followed) {
+    let stop = crash.0.as_ref().is_some_and(|crash| crash.message.starts_with(super::STOPPED_FAILURE));
+    if let Some(mut again) = again.filter(|again| again.message != super::STOPPED_FAILURE && followed) {
+        // A cleanup that really crashed while a stop unwound takes the stop's place: a crash ends
+        // its task, and no block's end takes a crash for its task's failure.
+        if stop {
+            if let Some(notes) =
+                crash.0.as_ref().and_then(|crash| crash.message.strip_prefix(super::STOPPED_FAILURE))
+            {
+                again.message.push_str(notes);
+            }
+            with(|state| state.failure = Some(again));
+            set_failed(1);
+            return;
+        }
         super::write_kept_output();
         let _ = writeln!(std::io::stderr(), "error: {} (while cleaning up after a crash)", again.message);
     }
     super::put_failure(crash);
     set_failed(1);
+}
+
+/// `fennec_crash_caught(held, notes)`: a `with launch` block's crash cleanup has ended. Gives back 1
+/// when the crash ends at that block, and 0 when it goes on, as `fennec_crash_resume` has it.
+///
+/// It ends there when it's the stop a failure of the block's task caused, and the block's end found
+/// nothing else holds it (`serve::launch_end`), and the cleanup ended without crashing itself: the
+/// failure comes out of the line instead. The crash's notes come back in `notes`, as a string, one
+/// to a line, without `note: `, or 0 with none. A replay ends it where its recording does, and
+/// nowhere else.
+pub extern "C" fn crash_caught(number: i64, notes: &mut i64) -> i64 {
+    *notes = 0;
+    #[cfg(any(test, feature = "threads"))]
+    let noted = threads::catch_noted_here();
+    #[cfg(not(any(test, feature = "threads")))]
+    let noted = false;
+    let is_the_stop = held(|held| {
+        held.get(&number)
+            .and_then(|(crash, _)| crash.as_ref())
+            .is_some_and(|crash| crash.message.starts_with(super::STOPPED_FAILURE))
+    });
+    let caught = if crate::replay::replaying() {
+        crate::replay::caught_as_recorded(is_the_stop && !super::failed())
+    } else {
+        noted && is_the_stop && !super::failed()
+    };
+    if !caught {
+        crash_resume(number);
+        return 0;
+    }
+    crate::replay::caught_here();
+    let crash = held(|held| held.remove(&number)).and_then(|(crash, _)| crash);
+    threads::cleaning(false);
+    let said = crash.map(|crash| {
+        crash
+            .message
+            .strip_prefix(super::STOPPED_FAILURE)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_prefix("note: "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    if let Some(said) = said.filter(|said| !said.is_empty()) {
+        *notes = with(|state| super::heap::text_address(state, &said));
+    }
+    1
 }
 
 /// `fennec_crash_note(held, text)`: the cleanup of the crash `fennec_crash_hold` gave back `held`

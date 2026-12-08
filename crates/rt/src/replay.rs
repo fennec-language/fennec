@@ -805,7 +805,7 @@ pub(crate) fn stopped_as_recorded() {
 /// `stopped_as_recorded`, by a failure of a task the code launched when `by_failure`: the code fails
 /// as stopped, and goes on to that task's block, where the failure comes out, so neither its task's
 /// stop nor its name is marked, which would end it quietly.
-fn stopped_as_recorded_by(by_failure: bool) {
+pub(crate) fn stopped_as_recorded_by(by_failure: bool) {
     // What it printed goes out first, under its own name, as it did in the run when it parked in
     // the wait the stop cut short: a replay doesn't park there, and a round's output written later,
     // by its worker, didn't line up with its recording (#1918).
@@ -866,13 +866,46 @@ pub(crate) fn if_cut_by_a_failure() {
     }
 }
 
+/// The entry that says a crash in flight, the stop a task's failure caused, ended at that task's
+/// block, in the code's own stream: where a replay ends it, and nowhere else, as whether it ends
+/// there turns on when the code's other tasks fail.
+const CAUGHT: &str = "caught at its block";
+
+/// In a recording, the crash in flight in the running code has ended at a block, for a replay to
+/// end it there.
+pub(crate) fn caught_here() {
+    if let Mode::Record(file) = mode() {
+        log(file, &running(), CAUGHT, &[]);
+    }
+}
+
+/// In a replay, whether the crash in flight in the running code ends at the block whose cleanup
+/// just ended, as its recording says. One its recording ends here that isn't the stop a task's
+/// failure caused, `stands` false, means the replay has diverged: it goes on, and says so.
+pub(crate) fn caught_as_recorded(stands: bool) -> bool {
+    if !next_is(CAUGHT) {
+        return false;
+    }
+    if !stands && DIVERGED.get().is_none() {
+        let _ = diverged(format!(
+            "this replay's crash{} went on past a `with launch` block where its recording's ended, so \
+             it isn't the run that was recorded: something it depends on wasn't recorded, or the \
+             program has changed",
+            in_task(&running())
+        ));
+    }
+    stands
+}
+
 /// In a replay, a task the running code launched failed or crashed: a recording from before such a
 /// failure stopped the code says so, once, as the code then went on where its replay stops.
 #[cfg_attr(not(any(test, feature = "threads")), expect(dead_code, reason = "only launched tasks fail"))]
 pub(crate) fn a_task_failed() {
     static SAID: AtomicBool = AtomicBool::new(false);
     let Mode::Replay(player) = mode() else { return };
-    if player.lock().unwrap_or_else(PoisonError::into_inner).before_cuts && !SAID.swap(true, Ordering::Relaxed) {
+    if player.lock().unwrap_or_else(PoisonError::into_inner).before_cuts
+        && !SAID.swap(true, Ordering::Relaxed)
+    {
         let _ = writeln!(
             std::io::stderr(),
             "warning: this recording was made by an older Fennec, under which a task that failed or \

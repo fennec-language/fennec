@@ -1952,14 +1952,15 @@ impl Io {
     /// for a stuck one, its note.
     fn parked(&mut self, task: TaskId, token: u64) {
         let token = usize::try_from(token).unwrap_or(usize::MAX);
-        let Parking { interest, deadline, stuck, said, idle, answers_over } = PARKING.take().unwrap_or(Parking {
-            interest: Interest::READABLE,
-            deadline: None,
-            stuck: None,
-            said: None,
-            idle: None,
-            answers_over: 0,
-        });
+        let Parking { interest, deadline, stuck, said, idle, answers_over } =
+            PARKING.take().unwrap_or(Parking {
+                interest: Interest::READABLE,
+                deadline: None,
+                stuck: None,
+                said: None,
+                idle: None,
+                answers_over: 0,
+            });
         let idle = idle.map(|(idle, peer)| {
             self.idle_parks += 1;
             (self.idle_parks, idle, peer)
@@ -2855,7 +2856,11 @@ fn parking(interest: Interest, deadline: Option<Instant>, stuck: Option<super::d
 /// this: gives back true, with nothing said, when it's stopped now. A failure that came between
 /// that look and this woke no one, so without a second look the wait would go on for as long as
 /// what it waits for takes.
-fn parking_unless_stopped(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) -> bool {
+fn parking_unless_stopped(
+    interest: Interest,
+    deadline: Option<Instant>,
+    stuck: Option<super::deadlock::Note>,
+) -> bool {
     parking(interest, deadline, stuck);
     if super::threads::stopped() {
         drop(PARKING.take());

@@ -149,7 +149,14 @@ impl Awaited for Launched {
 /// channel or 0, and gives back the number `fennec_launch_end` takes. Its `stop_after`, in nanos or
 /// -1, is the block end's to use, which is given it again. Fails only when there's no pool to run
 /// it on.
-pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64, _stop_after: i64) -> i64 {
+pub extern "C" fn launch(
+    body: TaskBody,
+    env: i64,
+    start: i64,
+    end: i64,
+    inbox: i64,
+    _stop_after: i64,
+) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
@@ -171,12 +178,7 @@ struct Started {
 }
 
 /// `launch`, on `pool` unless this is a task on a worker, which launches beside itself.
-fn launch_at(
-    pool: &'static Pool,
-    body: TaskBody,
-    env: i64,
-    Started { site, inbox }: Started,
-) -> i64 {
+fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, Started { site, inbox }: Started) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -280,6 +282,9 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
     // code comes to the task's block's end, where the failure comes out. The tasks that code
     // launched after this one, in blocks inside this one's, are stopped now: they're the block's
     // other tasks, and the code may be computing, not waiting, so it would stop them only later.
+    // Every block in it has ended, so each of its own tasks' failures has been said there: one
+    // that hasn't is a block's end that was never reached.
+    debug_assert!(launched.under.all_said(), "a task ended with a failure of a task it launched unsaid");
     let failed = how == CRASHED || how == FAILED;
     launched.under.ended(failed);
     if failed && !crate::replay::replaying() {
@@ -397,14 +402,42 @@ pub extern "C" fn launch_end(task: i64, stop_after_ns: i64, failed: i64, failure
     let outcome = wait_for(&launched, deadline);
     // Its failure is said here, so the code that launched it is stopped by it no longer: it goes on
     // past the block with the failure, rather than being cut short at the block's end.
-    if outcome.how == CRASHED || outcome.how == FAILED {
+    let gave_failure = outcome.how == CRASHED || outcome.how == FAILED;
+    if gave_failure {
         launched.launcher.failure_said();
         if replaying {
             crate::replay::a_task_failed();
         }
+        // In the cleanup of a block a crash ended, the crash may end here: the stop this failure
+        // caused. The cleanup's end says whether it does (`cleanup::crash_caught`).
+        if failed != 0 && !replaying && threads::cleaning_up() && threads::may_catch_here() {
+            launched.launcher.catch_noted();
+        }
     }
+    let mut how = outcome.how;
+    let mut failure_value = outcome.failure;
+    let mut let_go = 0;
     match held {
-        Some(held) => super::super::fail_with(held),
+        // A crash in flight as the block ended goes on. A failure the task gave back can't go with
+        // it, so it's a note on the crash, and its value is let go of.
+        Some(mut held) => {
+            if gave_failure {
+                let said = if how == CRASHED {
+                    "a task launched in it crashed too"
+                } else {
+                    "a task launched in it failed too"
+                };
+                held.message.push_str("\nnote: ");
+                held.message.push_str(said);
+                how = ENDED;
+                let_go = std::mem::take(&mut failure_value);
+            }
+            super::super::fail_with(held);
+        }
+        // A failure given back is never cut short here as well: the failure would be lost, with its
+        // value and the block's channel. Nor is the end of a block that failed, by a stop that came
+        // from a failure: what's in flight goes on to the next block out.
+        None if gave_failure || (failed != 0 && threads::stopped_by_a_failure()) => {}
         // Stopped or cancelled while it waited, as its recording says.
         None if replaying => {
             if !crate::replay::stopped_in_as_recorded(crate::replay::StoppedIn::BlockEnd) {
@@ -435,8 +468,15 @@ pub extern "C" fn launch_end(task: i64, stop_after_ns: i64, failed: i64, failure
             }
         }
     });
-    *failure = i64::try_from(outcome.failure).unwrap_or(0);
-    outcome.how
+    // Taken as this code's own above, the value's let go of now.
+    if let_go != 0 {
+        attempt(|state: &mut State| {
+            heap::release(state, let_go);
+            Ok(())
+        });
+    }
+    *failure = i64::try_from(failure_value).unwrap_or(0);
+    how
 }
 
 /// Cuts short every wait the task's in, and each it comes to: at `threads::STOPPING`, unless it's

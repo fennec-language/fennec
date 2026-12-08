@@ -149,7 +149,11 @@ impl Drop for Waiting {
     fn drop(&mut self) {
         let number = self.number;
         for launcher in self.said_to.iter().flatten() {
-            launcher.waking.lock().unwrap_or_else(PoisonError::into_inner).retain(|(said, _)| *said != number);
+            launcher
+                .waking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(said, _)| *said != number);
         }
     }
 }
@@ -189,6 +193,9 @@ pub(in crate::embed) struct Launcher {
     above: Option<std::sync::Weak<Launcher>>,
     /// How to wake each wait its code is in, by the number the wait was said with.
     waking: Mutex<Vec<(u64, Waking)>>,
+    /// Whether a block's end in its code's crash cleanup found the crash may end there: the stop a
+    /// failure of its task caused, with no other failure left to say. The cleanup's end takes it.
+    catching: AtomicBool,
     /// For tests: how many waits it's woken.
     #[cfg(test)]
     woke: AtomicU64,
@@ -343,9 +350,32 @@ impl Launcher {
             waking();
         });
         for launcher in said_to.iter().flatten() {
-            launcher.waking.lock().unwrap_or_else(PoisonError::into_inner).push((number, Arc::clone(&waking)));
+            launcher
+                .waking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((number, Arc::clone(&waking)));
         }
         Waiting { number, said_to, woken: Some(woken) }
+    }
+
+    /// Whether every failure of its tasks has been said by its block's end: so where its code ends,
+    /// as every block in it has.
+    pub(in crate::embed) fn all_said(&self) -> bool {
+        self.failed.load(Ordering::SeqCst) == 0
+    }
+
+    /// A block's end in its code's crash cleanup found the crash in flight may end there.
+    pub(in crate::embed) fn catch_noted(&self) {
+        self.catching.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether no failure of a task is still to be said, by this code's launchers: its own, and its
+    /// call's caller's for a range. Counted, not by the clock, so a replay counts the same.
+    fn none_unsaid_here() -> bool {
+        let mut none = true;
+        Launcher::each_here(|launcher| none &= launcher.failed.load(Ordering::SeqCst) == 0);
+        none
     }
 
     /// How many waits it's woken: for tests.
@@ -393,7 +423,8 @@ fn keep_graces() {
     let mut graces = GRACES.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
         let now = Instant::now();
-        let (up, running): (Vec<_>, Vec<_>) = std::mem::take(&mut *graces).into_iter().partition(|(ends, _)| *ends <= now);
+        let (up, running): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *graces).into_iter().partition(|(ends, _)| *ends <= now);
         *graces = running;
         if !up.is_empty() {
             // Ended with the list let go, as ending one wakes waits.
@@ -431,6 +462,23 @@ pub(crate) fn stopped() -> bool {
     let own = STOP.with_borrow(|stop| stop.as_ref().map_or(0, |stop| stop.load(Ordering::Acquire)));
     let level = own.max(Launcher::level_here());
     level >= STOPPED_HARD || (level >= STOPPING && CLEANING.get() == 0)
+}
+
+/// Whether a crash in flight in the code running here may end at the block of a task that failed:
+/// the code wasn't told to stop itself, nor is it a round its server cancelled, and no other
+/// failure of its tasks is still to be said. A range has its task's stop, and both its launchers.
+#[cfg(any(test, feature = "threads"))]
+pub(crate) fn may_catch_here() -> bool {
+    let own = STOP.with_borrow(|stop| stop.as_ref().map_or(0, |stop| stop.load(Ordering::Acquire)));
+    own == 0 && !fennec_parked::is_cancelled() && Launcher::none_unsaid_here()
+}
+
+/// Takes whether a block's end in the crash cleanup that just ended found the crash may end there.
+#[cfg(any(test, feature = "threads"))]
+pub(crate) fn catch_noted_here() -> bool {
+    LAUNCHER.with_borrow(|launcher| {
+        launcher.as_ref().is_some_and(|launcher| launcher.catching.swap(false, Ordering::SeqCst))
+    })
 }
 
 /// Whether the code running here is stopped by a failure of a task it launched, and not told to

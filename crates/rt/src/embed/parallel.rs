@@ -125,9 +125,12 @@ struct Run {
     /// says. Which had begun when the failure was noted depends on timing, so a replay skips
     /// exactly those its recording did, whatever its own timing, and runs every other (#1804).
     skipped: Skipped,
-    /// Which ranges a stop of the launched task making the call kept from beginning, as `skipped`
-    /// has a failure's.
+    /// Which ranges a stop of the code making the call kept from beginning, as `skipped` has a
+    /// failure's.
     not_begun: Skipped,
+    /// Which of those that stop came from a failure of a task the code launched: a replay then
+    /// fails the code as stopped without ending it quietly, as it goes on to that task's block.
+    not_begun_by_a_failure: Skipped,
     /// The failure from the lowest range that failed, by where it starts.
     failure: Mutex<Option<(usize, Failure)>>,
     /// The values of failures a lower range's beat, to let go of once they're the caller's.
@@ -173,9 +176,13 @@ enum Skipped {
 /// as where it starts and ends.
 const SKIPPED: &str = "skipped";
 
-/// What a recording logs under a `parallel` call: the ranges a stop of the launched task making it
-/// kept from beginning, each as where it starts and ends.
+/// What a recording logs under a `parallel` call: the ranges a stop of the code making it kept from
+/// beginning, each as where it starts and ends.
 const NOT_BEGUN: &str = "not begun";
+
+/// The same, for each of those kept from beginning by a stop that came from a failure of a task the
+/// code launched.
+const NOT_BEGUN_BY_A_FAILURE: &str = "not begun by a failure";
 
 impl Skipped {
     /// For the call named `call`, in a recording or a replay, as logged under `entry`. A replay of a
@@ -299,9 +306,11 @@ impl Run {
         let task = crate::replay::child();
         let skipped = Skipped::for_call(task.as_ref(), SKIPPED);
         let not_begun = Skipped::for_call(task.as_ref(), NOT_BEGUN);
+        let not_begun_by_a_failure = Skipped::for_call(task.as_ref(), NOT_BEGUN_BY_A_FAILURE);
         Run {
             skipped,
             not_begun,
+            not_begun_by_a_failure,
             chunk,
             caller: Some(super::threads::index()),
             calling: pool::Calling::here(),
@@ -372,13 +381,20 @@ impl Run {
                 let cut = pool::cut_short();
                 if cut {
                     self.not_begun.note(self.task.as_ref(), NOT_BEGUN, range);
+                    if pool::stopped_by_a_failure() {
+                        self.not_begun_by_a_failure.note(self.task.as_ref(), NOT_BEGUN_BY_A_FAILURE, range);
+                    }
                 }
                 cut
             }
             Skipped::Replayed(recorded) => {
                 let cut = recorded.contains(&range);
                 if cut {
-                    crate::replay::stopped_as_recorded();
+                    let by_a_failure = matches!(
+                        &self.not_begun_by_a_failure,
+                        Skipped::Replayed(by_a_failure) if by_a_failure.contains(&range)
+                    );
+                    crate::replay::stopped_as_recorded_by(by_a_failure);
                 }
                 cut
             }
@@ -1206,7 +1222,6 @@ mod pool {
         pub(super) fn is_task_s(self) -> bool {
             false
         }
-
     }
 
     pub(super) struct BeforeRange;
@@ -1220,6 +1235,11 @@ mod pool {
 
     /// Without threads, there are no launched tasks, so no range is a stopped one's.
     pub(super) fn cut_short() -> bool {
+        false
+    }
+
+    /// Without threads, no task fails to stop the code that launched it.
+    pub(super) fn stopped_by_a_failure() -> bool {
         false
     }
 

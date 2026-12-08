@@ -911,6 +911,12 @@ pub(super) fn cut_short() -> bool {
     super::super::serve::cut_short()
 }
 
+/// Whether the code running here is stopped by a failure of a task it launched, rather than told
+/// to stop.
+pub(super) fn stopped_by_a_failure() -> bool {
+    super::super::threads::stopped_by_a_failure()
+}
+
 /// Starts a range on a worker, with the blocks lent for the call to read.
 pub(super) fn range_starts(lent: Option<Arc<crate::embed::table::Table>>) {
     super::super::threads::range_starts(lent);

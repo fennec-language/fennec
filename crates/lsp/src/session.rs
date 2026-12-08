@@ -12,7 +12,7 @@ use crate::declaration::{declarations, hover_text};
 use crate::definition::{Target, target};
 use crate::inlay;
 use crate::json::Json;
-use crate::references::{enums_with_case, import_at, own, references, taken, valid_name};
+use crate::references::{enums_with_case, import_at, own, references, renamed, taken, valid_name};
 use crate::signature;
 use crate::symbols::outline;
 use crate::text;
@@ -448,7 +448,7 @@ impl Session {
                 found.name()
             ));
         }
-        let spans = references(analysis, &found);
+        let spans = renamed(analysis, &found)?;
         let program = params
             .at(&["textDocument", "uri"])
             .and_then(Json::as_str)

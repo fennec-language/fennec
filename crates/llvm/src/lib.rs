@@ -31,6 +31,8 @@
 // what's proven: each loop over one says why its order can't matter, or goes over a sorted copy.
 #![deny(clippy::iter_over_hash_type)]
 
+#[cfg(test)]
+mod absent;
 mod analysis;
 mod arrays;
 mod build;

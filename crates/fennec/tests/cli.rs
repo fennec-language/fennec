@@ -2875,9 +2875,10 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
         "not built" if !sentence.contains("Not built yet") => {
             Err("it's marked `not built`, and its sentence doesn't say **Not built yet**".to_owned())
         }
-        "explains" if row.what.is_empty() => {
-            Err("an `explains` row names who read the sentence and found nothing to show".to_owned())
-        }
+        "explains" if row.what != ["read"] => Err(
+            "an `explains` row says `read`: someone read the sentence and found nothing of its own to show"
+                .to_owned(),
+        ),
         "none yet" | "not built" | "explains" => Ok(()),
         _ if row.what.is_empty() => Err(format!("a `{}` row names what shows it", row.kind)),
         "runs" => {

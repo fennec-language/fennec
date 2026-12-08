@@ -85,7 +85,7 @@ fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> St
 impl Emit<'_, '_, '_> {
     fn word_kind(&self, word: Word) -> Option<Kind> {
         // A dict holds a string as its block, where strings are otherwise headers.
-        if word == Word::Str && self.headers() {
+        if word == Word::Str {
             return Some(Kind::TextBlock);
         }
         // A value held in the entry is the plain type its number names, or a string's header.
@@ -236,7 +236,7 @@ impl Emit<'_, '_, '_> {
             // An inline key's header is copied whole where `header_bytes` puts it.
             return self.find_text_key(dict, (&bytes, KeyBytes::Header), &length, width);
         }
-        if word == Word::Str && self.headers() {
+        if word == Word::Str {
             debug_assert_eq!(width, usual, "a dict of block keys holds one-word values");
             self.string_slice_helpers();
             let (bytes, length) = (self.header_bytes(key), self.header_byte_length(key));
@@ -420,14 +420,14 @@ impl Emit<'_, '_, '_> {
             Kind::Float | Kind::F32 => self.line(&format!("{word} = bitcast double {value} to i64")),
             Kind::Bool => self.line(&format!("{word} = zext i1 {value} to i64")),
             // A header becomes a block of its own, the dict's.
-            Kind::Str | Kind::TextBlock if self.headers() => {
+            Kind::Str | Kind::TextBlock => {
                 let block = self.owned_text_block(value);
                 if !retain {
                     self.release_text(value);
                 }
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
             }
-            Kind::Str | Kind::Boxed(_) | Kind::List(_) | Kind::Dict(..) | Kind::Bytes => {
+            Kind::Boxed(_) | Kind::List(_) | Kind::Dict(..) | Kind::Bytes => {
                 if retain {
                     self.retain(value);
                 }
@@ -448,9 +448,8 @@ impl Emit<'_, '_, '_> {
                 self.retain_inline(kind, &fields);
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
             }
-            // A text's block where texts aren't headers isn't made, and an optional text is a
-            // header no word holds: a dict holds no optional values.
-            Kind::TextBlock | Kind::MaybeText => {
+            // An optional text is a header no word holds: a dict holds no optional values.
+            Kind::MaybeText => {
                 return Err(format!("a dict's value is a {kind:?}, which isn't held as a word"));
             }
         }
@@ -1665,20 +1664,13 @@ found:
     fn ascii_slice_bytes(&mut self, [text, from, to]: &[String; 3]) -> (String, String, String) {
         self.string_slice_helpers();
         let (block_path, joined) = (self.label("slice_bytes"), self.label("slice_bytes_done"));
-        let mut inline = self.headers().then(|| self.inline_slice_bytes([text, from, to], &joined));
-        let text = if let Some(inline) = inline.as_mut() {
-            let in_block = self.header_in_block(text);
-            self.line(&format!("br i1 {in_block}, label %{block_path}, label %{}", inline.label));
-            self.emit_inline_slice(inline);
-            self.start_block(&block_path);
-            let (first, block) = (self.header_word(text, 0), self.temp());
-            self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
-            block
-        } else {
-            self.line(&format!("br label %{block_path}"));
-            self.start_block(&block_path);
-            text.clone()
-        };
+        let mut inline = self.inline_slice_bytes([text, from, to], &joined);
+        let in_block = self.header_in_block(text);
+        self.line(&format!("br i1 {in_block}, label %{block_path}, label %{}", inline.label));
+        self.emit_inline_slice(&mut inline);
+        self.start_block(&block_path);
+        let (first_word, text) = (self.header_word(text, 0), self.temp());
+        self.line(&format!("{text} = inttoptr i64 {first_word} to ptr"));
         let (bytes_at, chars_at) =
             (self.offset(&text, TEXT_BYTES.unsigned_abs()), self.offset(&text, TEXT_CHARS.unsigned_abs()));
         let (length, chars, ascii) = (self.temp(), self.temp(), self.temp());
@@ -1695,7 +1687,6 @@ found:
         let block_end = self.current.clone();
         self.line(&format!("br label %{joined}"));
         self.start_block(&joined);
-        let Some(inline) = inline else { return (ascii, first, size) };
         let (ok, bytes, count) = (self.temp(), self.temp(), self.temp());
         let from_inline = &inline.end;
         self.line(&format!("{ok} = phi i1 [ {}, %{from_inline} ], [ {ascii}, %{block_end} ]", inline.ascii));

@@ -1,6 +1,7 @@
 # A sized integer saves as the number it is, through JSON, `std.pack` and TOML, on its own, as a
 # field, in a list or as a dict's key, and loads back only when the number fits its size: one that
-# doesn't fails to load, naming the field, the number and what the size holds.
+# doesn't fails to load, naming the field, the number and what the size holds, a number past the
+# largest `int` too.
 from std import json, pack, toml
 
 struct Pixel:
@@ -99,6 +100,19 @@ def out_of_range(stdout: Stdout):
     )
     json_load(
         "{\"red\": 1.5, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
+        stdout,
+    )
+    json_load(
+        "{\"red\": 99999999999999999999, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
+        stdout,
+    )
+    json_load(
+        "{\"red\": 0, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": -99999999999999999999, \"many\": 0}",
+        stdout,
+    )
+    long = "1" * 45
+    json_load(
+        f"{{\"red\": 0, \"tiny\": 0, \"wide\": 0, \"count\": {long}, \"big\": 0, \"many\": 0}}",
         stdout,
     )
     toml_load("red = 300\n", stdout)

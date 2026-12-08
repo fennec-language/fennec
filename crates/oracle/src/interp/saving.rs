@@ -465,10 +465,18 @@ impl Interp {
         self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
     }
 
-    /// A sized integer, as std's `deserialize` for one reads it: an `int`, which fails to load
-    /// with `src.here` when it doesn't fit, saying what it was and what the size holds.
+    /// A sized integer, as std's `deserialize` for one reads it: through `sized_int`, given the
+    /// size's name and range, and then it has to fit, failing to load with `src.here` when it
+    /// doesn't, saying what it was and what the size holds.
     fn sized_from(&mut self, num: fennec_check::Num, src: &Place, span: Span) -> Run<Value> {
-        let read = match self.ask(src, "int", Vec::new(), Vec::new(), span)? {
+        let Some((least, most)) = num
+            .range()
+            .and_then(|(least, most)| Some((i64::try_from(least).ok()?, i64::try_from(most).ok()?)))
+        else {
+            return unsupported(format!("loading a {} through `sized_int`", num.name()));
+        };
+        let given = vec![Value::Str(Text::from(num.name())), Value::Int(least), Value::Int(most)];
+        let read = match self.ask(src, "sized_int", given, Vec::new(), span)? {
             Value::Int(n) => i128::from(n),
             other => return unsupported(format!("an `int` that gives a {}", other.kind())),
         };

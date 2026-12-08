@@ -734,6 +734,17 @@ export interface Deserializer:
     ## assert json.loads[u64]("-1") fails ParseError()
     ## ```
     def u64(ref self) -> u64 fails ParseError
+    ## An int for a sized type, `name`, which holds `least` to `most`: how an `i8`, `i16`, `i32`,
+    ## `u8`, `u16` or `u32` reads itself. Anything else fails to load, saying what it was and what
+    ## `name` holds, a number past the largest `int` too.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u8]("255")? == u8(255)
+    ## assert json.loads[u8]("256") fails ParseError()
+    ## assert json.loads[u8]("99999999999999999999") fails ParseError()
+    ## ```
+    def sized_int(ref self, name: str, least: int, most: int) -> int fails ParseError
     ## Reads a `bool`.
     ##
     ## ```fennec

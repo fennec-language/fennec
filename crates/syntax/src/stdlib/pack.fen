@@ -952,6 +952,13 @@ struct PackReader:
     def u64(ref self) -> u64 fails ParseError:
         return u64_of_bits(self._varint()?)
 
+    ## An int for a sized type, `name`: an `int`, which fails to load when `name` doesn't hold it.
+    def sized_int(ref self, name: str, least: int, most: int) -> int fails ParseError:
+        n = self.int()?
+        if n < least or n > most:
+            fail self.here(f"{n} doesn't fit in {name}, which holds {least} to {most}")
+        return n
+
     def float(ref self) -> float fails ParseError:
         return float_of_bits(self._word()?)
 
@@ -1396,6 +1403,13 @@ struct PackByName:
         # An int field that's a u64 now reads as one, when it isn't negative.
         n = self._raw.int()?
         return u64.from(n) except why: fail self.here(why.message())
+
+    ## An int for a sized type, `name`: an `int`, which fails to load when `name` doesn't hold it.
+    def sized_int(ref self, name: str, least: int, most: int) -> int fails ParseError:
+        n = self.int()?
+        if n < least or n > most:
+            fail self.here(f"{n} doesn't fit in {name}, which holds {least} to {most}")
+        return n
 
     def float(ref self) -> float fails ParseError:
         kind = self._kind()

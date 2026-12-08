@@ -178,12 +178,7 @@ impl Interp {
             }
             (Type::Sized(fennec_check::Num::F32), _) => Err(reading.misfit("f32", node)),
             (Type::Sized(fennec_check::Num::U64), _) => read_u64(node, reading, in_key),
-            // Read as an `int`, as std's `deserialize` for one does, and then it has to fit.
-            (Type::Sized(num), _) => {
-                let read = read_int(node, reading, in_key)?;
-                crate::interp::saving::sized_fits(*num, i128::from(read))
-                    .map_err(|message| says(format!("{} {message}", reading.here())))
-            }
+            (Type::Sized(num), _) => read_sized(*num, node, reading, in_key),
             (Type::Bool, Node::Bool(truth)) => Ok(Value::Bool(*truth)),
             (Type::Bool, _) => Err(reading.misfit("bool", node)),
             (Type::Str | Type::LiteralStr, Node::Str(text)) => Ok(Value::Str(Text::from(text.clone()))),
@@ -714,6 +709,35 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
         return Err(doesnt_fit(&n.to_string()));
     }
     Ok(Value::Sized(fennec_check::Num::U64, i128::from(n)))
+}
+
+/// Another sized int, as std's `JsonReader.sized_int` reads one: plain digits, 19 or more of them
+/// and not starting with 0, past the largest `int` don't fit, said with the size's range; anything
+/// else is read as an `int`, which says what's wrong with it, and then it has to fit.
+fn read_sized(num: fennec_check::Num, node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
+    let says_so = |message: String| says(format!("{} {message}", reading.here()));
+    if let Node::Number(number, _) = node {
+        let digits = number.strip_prefix('-').unwrap_or(number);
+        if digits.len() >= 19
+            && !digits.starts_with('0')
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && number.parse::<i64>().is_err()
+            && let Some((least, most)) = num.range()
+        {
+            // Past 40 digits, its first 20 characters and how many digits it has.
+            let shown = if digits.len() > 40 {
+                format!("{}… ({} digits)", number.chars().take(20).collect::<String>(), grouped(digits.len()))
+            } else {
+                number.clone()
+            };
+            return Err(says_so(format!(
+                "{shown} doesn't fit in {}, which holds {least} to {most}",
+                num.name()
+            )));
+        }
+    }
+    let read = read_int(node, reading, in_key)?;
+    crate::interp::saving::sized_fits(num, i128::from(read)).map_err(says_so)
 }
 
 fn read_int(node: &Node, reading: &Reading, in_key: bool) -> Run<i64> {

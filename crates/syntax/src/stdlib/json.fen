@@ -919,7 +919,8 @@ struct JsonReader:
     ## Whether a value passed over is only checked to be JSON: over the whole text, before a read
     ## says what doesn't fit the type, and over an object's keys, before its fields are read. An
     ## int too big for an int is left to what reads it then: a float or a u64 may hold it, a u64
-    ## past its largest says it doesn't fit, naming its field, and an int says it's too big.
+    ## past its largest, or another sized int past an `int`'s, says it doesn't fit, naming its
+    ## field, and an int says it's too big.
     _checking = False
 
     def _space(ref self) -> int:
@@ -1137,6 +1138,40 @@ struct JsonReader:
         return u64.parse(text_part(self._source, start, at)) except why:
             if not self._explain: fail no_reason()
             fail self.here(why.message())
+
+    ## An int for a sized type: JSON's whole number, its digits read past the largest `int` too, so
+    ## one that's too big says it doesn't fit in `name`, naming its field, as one in an `int`'s
+    ## range does. What isn't plain digits is read as an `int`, which says what's wrong with it.
+    def sized_int(ref self, name: str, least: int, most: int) -> int fails ParseError:
+        mut start = self._at
+        mut byte = text_byte(self._source, start)
+        while byte == 32 or byte == 10 or byte == 13 or byte == 9:
+            start += 1
+            byte = text_byte(self._source, start)
+        digits = start + 1 if byte == 45 else start
+        mut at = digits
+        while text_byte(self._source, at) >= 48 and text_byte(self._source, at) <= 57:
+            at += 1
+        after = text_byte(self._source, at)
+        plain = (
+            after != 46 and after != 101 and after != 69 and text_byte(self._source, digits) != 48
+        )
+        if plain and at - digits >= 19:
+            number = text_part(self._source, start, at)
+            wide = int(number) except InvalidValue():
+                if not self._explain: fail no_reason()
+                shown = number if at - digits <= 40 else f"{number[0:20]}… ({at - digits:,} digits)"
+                fail self.here(f"{shown} doesn't fit in {name}, which holds {least} to {most}")
+            self._at = at
+            return self._fitting(wide, name, least, most)?
+        self._at = start
+        return self._fitting(self.int()?, name, least, most)?
+
+    ## `n`, when a sized type `name` holds it, or the failure that says what it holds.
+    def _fitting(self, n: int, name: str, least: int, most: int) -> int fails ParseError:
+        if n >= least and n <= most: return n
+        if not self._explain: fail no_reason()
+        fail self.here(f"{n} doesn't fit in {name}, which holds {least} to {most}")
 
     ## An `f32`: JSON's number, checked as a float's is, then its text read again straight to the
     ## nearest `f32`, so it's rounded once, as `f32.parse` rounds it.
@@ -2196,8 +2231,9 @@ def read_value[T: Deserializable](ref src: JsonReader) -> T fails ParseError:
 
 ## Fails with what's wrong with text that failed to read: first anything wrong with it as JSON,
 ## then what doesn't fit the type, found by reading it again keeping track of where it is. An int
-## too big for an int is what doesn't fit, where it's read: a `u64` field past the largest u64
-## says so, as a negative one does, and a fine one isn't blamed for what failed after it.
+## too big for an int is what doesn't fit, where it's read: a `u64` field past the largest u64,
+## or another sized int's past the largest `int`, says so, as a negative one does, and a fine one
+## isn't blamed for what failed after it.
 def explained[T: Deserializable](
     text: str,
     names: JsonNames,

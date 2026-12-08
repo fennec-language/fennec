@@ -19,6 +19,9 @@ refused `red` 256 doesn't fit in u8, which holds 0 to 255
 refused `tiny` -129 doesn't fit in i8, which holds -128 to 127
 refused `many` -1 doesn't fit in u32, which holds 0 to 4294967295
 refused `red` should be an int, but it's a float
+refused `red` 99999999999999999999 doesn't fit in u8, which holds 0 to 255
+refused `big` -99999999999999999999 doesn't fit in i32, which holds -2147483648 to 2147483647
+refused `count` 11111111111111111111… (45 digits) doesn't fit in u16, which holds 0 to 65535
 refused `red` 300 doesn't fit in u8, which holds 0 to 255
 refused `red` -1 doesn't fit in u8, which holds 0 to 255
 refused `red` 300 doesn't fit in u8, which holds 0 to 255, at byte 24

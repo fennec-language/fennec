@@ -2743,6 +2743,12 @@ struct Words:
             fail ParseError(reason=f"`{word}` should be a u64", line=0, column=self.at)
         return n
 
+    ## An int for a sized type, `name`: an `int`, which fails to load when `name` doesn't hold it.
+    def sized_int(ref self, name: str, least: int, most: int) -> int fails ParseError:
+        n = self.int()?
+        if n < least or n > most: fail self.here(f"{n} doesn't fit in {name}, which holds {least} to {most}")
+        return n
+
     def bool(ref self) -> bool fails ParseError:
         return self.next()? == "yes"
 

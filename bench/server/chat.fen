@@ -45,7 +45,7 @@ def attend(conn: Connection, to_hub: Sender[Note]) fails NetError | Closed | Cra
     if len(parts) != 3 or parts[0] != "JOIN": return
     room = parts[1]
     name = parts[2]
-    with launch((inbox) => deliver(inbox, conn)?, inbox_size=64)? as mailbox:
+    with launch((inbox) => deliver(inbox, conn), inbox_size=64)? as mailbox:
         to_hub.send(.Joined(name=name, room=room, mailbox=mailbox))?
         for line in conn.lines()?:
             to_hub.send(.Said(room=room, line=f"{name} {line}\n"))?

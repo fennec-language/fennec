@@ -133,11 +133,7 @@ pub(crate) fn edited_bodies(clean: &Clean, program: &Path, overlay: &Overlay) ->
     let diagnostics = match fennec_check::check_to_run(&mut loaded.module) {
         // What `fennec check` refuses once the checker passes, as the full check does.
         Ok(_) => fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources),
-        Err(mut diagnostics) => {
-            fennec_check::add_rename_fixes(&mut diagnostics, &written, &loaded.sources);
-            fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
-            diagnostics
-        }
+        Err(diagnostics) => fennec_check::with_fixes(diagnostics, &written, &loaded.sources),
     };
     // A file that hasn't changed keeps what it had. One that has gets the linter's findings
     // afresh, and what may copy waits for the whole program to be checked again.
@@ -189,10 +185,8 @@ pub(crate) fn analyze(program: &Path, overlay: &Overlay) -> Analysis {
                 Ok(checked) => {
                     (fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources), Some(checked))
                 }
-                Err(mut diagnostics) => {
-                    fennec_check::add_rename_fixes(&mut diagnostics, &loaded.module, &loaded.sources);
-                    fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
-                    (diagnostics, None)
+                Err(diagnostics) => {
+                    (fennec_check::with_fixes(diagnostics, &loaded.module, &loaded.sources), None)
                 }
             };
             let pending = checked.is_some() && diagnostics.is_empty();

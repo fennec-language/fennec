@@ -21,7 +21,7 @@ pub(crate) const NOT_GIVEN: &str = "a function reaches outside itself only throu
 /// Gives the errors about a capability a function wasn't given the fix that threads it through.
 /// The errors about one capability get one fix between them, on the first, so a caller two of
 /// them share is given it once.
-pub fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
+pub(crate) fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
     let kit = Kit::of(module);
     let mut asked: Asked<'_> = Vec::new();
     for (at, diagnostic) in diagnostics.iter().enumerate() {

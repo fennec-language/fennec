@@ -1324,8 +1324,8 @@ def fill(fs: Fs, side: str, folders: int) fails IoError:
 
 def main(fs: Fs, stdout: Stdout) fails IoError | Crashed:
     folders = 300
-    with launch(() => fill(fs, \"first\", folders)?)?:
-        with launch(() => fill(fs, \"second\", folders)?)?:
+    with launch(() => fill(fs, \"first\", folders))?:
+        with launch(() => fill(fs, \"second\", folders))?:
             pass
     mut whole = 0
     mut left = 0

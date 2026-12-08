@@ -674,7 +674,7 @@ fn a_failure_out_of_a_task_names_where_it_was_made() {
             fail Late(by=1)
 
         def main(stdout: Stdout) fails Late | Crashed:
-            with launch(() => slow()?)?:
+            with launch(() => slow())?:
                 stdout.print('launched')
         ");
     assert_eq!(printed, "launched\n");
@@ -2961,12 +2961,12 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
         )
     };
     let one = program(
-        "        with launch(() => told(answers.sender(), what=1)?)?:\n            \
+        "        with launch(() => told(answers.sender(), what=1))?:\n            \
          total += answers.receive() else 0",
     );
     let two = program(
-        "        with launch(() => told(answers.sender(), what=1)?)?:\n            \
-         with launch(() => told(answers.sender(), what=2)?)?:\n                \
+        "        with launch(() => told(answers.sender(), what=1))?:\n            \
+         with launch(() => told(answers.sender(), what=2))?:\n                \
          total += answers.receive() else 0\n                total += answers.receive() else 0",
     );
     let ran_within =
@@ -4777,15 +4777,15 @@ fn tasks_talk_through_channels_and_listeners() {
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=2) as jobs, channel[int](size=4) as answers:
-                with launch(() => doubled(jobs.inbox(), back=answers.sender(), count=5)?)?:
+                with launch(() => doubled(jobs.inbox(), back=answers.sender(), count=5))?:
                     for job in range(1, 6):
                         jobs.send(job)?
                         stdout.print(answers.receive() else -1)
             with channel[int](size=8, to=.Every) as news, channel[int](size=2) as totals:
                 first = news.inbox()
                 second = news.inbox()
-                with launch(() => summed(first, back=totals.sender(), count=3)?)?:
-                    with launch(() => summed(second, back=totals.sender(), count=3)?)?:
+                with launch(() => summed(first, back=totals.sender(), count=3))?:
+                    with launch(() => summed(second, back=totals.sender(), count=3))?:
                         for item in [3, 4, 5]:
                             news.send(item)?
                 stdout.print(totals.receive() else -1, totals.receive() else -1)
@@ -4838,7 +4838,7 @@ const READ_THEN_SENT_ON_A_GATE: &str = "
                     inbox = hits.inbox()
                     hits.send(1)?
                     with launch(() => took(inbox, stdout=stdout))?:
-                        with launch(() => later(hits, gate=gate)?)?:
+                        with launch(() => later(hits, gate=gate))?:
                             gate.send(0)?
         ";
 
@@ -4877,7 +4877,7 @@ const POLLING_WITH_NO_TIME: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as quiet, channel[int](size=1) as done:
-                with launch(() => waiting(quiet.inbox(), done=done.sender())?)?:
+                with launch(() => waiting(quiet.inbox(), done=done.sender()))?:
                     with channel[int](size=4) as box:
                         mut found = 0
                         for at in range(2000):
@@ -4923,7 +4923,7 @@ const LISTENER_STARTED_BESIDE_SENDS_AFTER_AN_UNTIMED_WAIT: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as ready:
                 with launch(() => listening(hits, stdout=stdout))?:
-                    with launch(() => signalling(ready.sender())?)?:
+                    with launch(() => signalling(ready.sender()))?:
                         _ = ready.receive() else -1
                         hits.send(1)?
                         hits.send(2)?
@@ -4941,7 +4941,7 @@ const LISTENER_STARTED_FIRST: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as ready:
-                with launch(() => listening(hits, ready=ready.sender(), stdout=stdout)?)?:
+                with launch(() => listening(hits, ready=ready.sender(), stdout=stdout))?:
                     _ = ready.receive() else -1
                     hits.send(1)?
                     hits.send(2)?
@@ -4961,7 +4961,7 @@ const LISTENER_STARTED_BESIDE_SENDS: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
             with channel[int](size=8, to=.Every) as hits, channel[int](size=1) as replies:
-                with launch(() => listening(hits, replies=replies.sender(), stdout=stdout)?)?:
+                with launch(() => listening(hits, replies=replies.sender(), stdout=stdout))?:
                     hits.send(1)?
                     hits.send(2)?
                     while True:
@@ -5061,7 +5061,7 @@ const RECEIVE_OF_NO_TIME_BESIDE_A_SENDER: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box:
-                with launch(() => sending(box.sender())?)?:
+                with launch(() => sending(box.sender()))?:
                     got = box.receive_within(0ms) except TimedOut(): -1
                     stdout.print('got', got)
         ";
@@ -5096,8 +5096,8 @@ const ONE_LISTENER_TWO_READERS: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4, to=.Every) as hits, channel[int](size=1) as first, channel[int](size=1) as second:
                 inbox = hits.inbox()
-                with launch(() => reading(inbox, back=first.sender())?)?:
-                    with launch(() => reading(inbox, back=second.sender())?)?:
+                with launch(() => reading(inbox, back=first.sender()))?:
+                    with launch(() => reading(inbox, back=second.sender()))?:
                         hits.send(1)?
                         hits.send(2)?
                 stdout.print('a', first.receive() else -1, 'b', second.receive() else -1)
@@ -5120,8 +5120,8 @@ const RECEIVE_OF_NO_TIME_WHILE_A_HOLDER_COULD_BE_WOKEN: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack, channel[int](size=1) as wake:
                 with channel[int](size=1) as quiet, channel[int](size=1) as done:
-                    with launch(() => waker(quiet.inbox(), wake=wake.sender())?)?:
-                        with launch(() => holder(pipe.inbox(), ack=ack.sender(), wake=wake.inbox(), done=done.sender())?)?:
+                    with launch(() => waker(quiet.inbox(), wake=wake.sender()))?:
+                        with launch(() => holder(pipe.inbox(), ack=ack.sender(), wake=wake.inbox(), done=done.sender()))?:
                             with channel[int](size=1) as box:
                                 pipe.send(box.sender())?
                                 _ = ack.receive() else -1
@@ -5152,7 +5152,7 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_HANDED_ROUND_TOOK: &str = "
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack, channel[int](size=1) as go:
                 with channel[int](size=1) as done:
                     go.send(0)?
-                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), go=go.inbox(), done=done.sender())?)?:
+                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), go=go.inbox(), done=done.sender()))?:
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
@@ -5179,7 +5179,7 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_A_ROUND_TOOK: &str = "
             with channel[Sender[int]](size=1) as pipe, channel[int](size=1) as ack:
                 with channel[int](size=1) as gate, channel[int](size=1) as done:
                     gate.send(0)?
-                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), gate=gate.inbox(), done=done.sender())?)?:
+                    with launch(() => worker(pipe.inbox(), ack=ack.sender(), gate=gate.inbox(), done=done.sender()))?:
                         with channel[int](size=1) as box:
                             pipe.send(box.sender())?
                             _ = ack.receive() else -1
@@ -5199,7 +5199,7 @@ const RECEIVE_OF_NO_TIME_ON_AN_END_HANDED_TWICE: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[Inbox[Sender[int]]](size=1) as first, channel[int](size=1) as done:
-                with launch(() => relay(first.inbox(), done=done.sender())?)?:
+                with launch(() => relay(first.inbox(), done=done.sender()))?:
                     with channel[Sender[int]](size=1) as second:
                         first.send(second.inbox())?
                         with channel[int](size=1) as box:
@@ -5220,8 +5220,8 @@ const SEND_OF_NO_TIME_TO_ONE_FILLED_BESIDE: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box, channel[int](size=1) as ready:
-                with launch(() => filling(box.sender())?)?:
-                    with launch(() => signalling(ready.sender())?)?:
+                with launch(() => filling(box.sender()))?:
+                    with launch(() => signalling(ready.sender()))?:
                         _ = ready.receive() else -1
                         box.send_within(6, 0ms) except why:
                             case TimedOut():
@@ -5268,8 +5268,8 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as ready, channel[int](size=1) as spot, channel[int](size=1) as box:
-                with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
-                    with launch(() => second_in(spot.sender(), box=box.sender())?)?:
+                with launch(() => first_in(ready.sender(), spot=spot.sender()))?:
+                    with launch(() => second_in(spot.sender(), box=box.sender()))?:
                         _ = ready.receive() else -1
                         got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
@@ -5295,8 +5295,8 @@ const RECEIVE_OF_NO_TIME_BEHIND_A_RACING_SEND_IN_A_ROUND: &str = "
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as ready, channel[int](size=1) as spot, channel[int](size=1) as box:
-                with launch(() => first_in(ready.sender(), spot=spot.sender())?)?:
-                    with launch(() => second_in(spot.sender(), box=box.sender())?)?:
+                with launch(() => first_in(ready.sender(), spot=spot.sender()))?:
+                    with launch(() => second_in(spot.sender(), box=box.sender()))?:
                         _ = ready.receive() else -1
                         got = box.receive_within(0ms) except TimedOut(): -1
                         stdout.print('got', got)
@@ -5375,7 +5375,7 @@ const BEHIND: &str = "
             with channel[int](size=2, to=.Every) as hits:
                 with channel[int](size=4) as replies:
                     with channel[int](size=1) as gate:
-                        with launch(() => skipping(hits, replies=replies.sender(), gate=gate, stdout=stdout)?)?:
+                        with launch(() => skipping(hits, replies=replies.sender(), gate=gate, stdout=stdout))?:
                             until_heard(hits, replies=replies)?
                             for hit in range(1, 6):
                                 hits.send(hit)?
@@ -5530,7 +5530,7 @@ fn a_task_ending_with_messages_left_runs_where_every_order_ends_the_same() {
                     fail Refused(code=number)
 
         def guard_all(items: list[int], stdout: Stdout) fails Closed | Crashed | Refused:
-            with launch((inbox) => guarding(inbox)?)? as sends:
+            with launch((inbox) => guarding(inbox))? as sends:
                 for item in items:
                     sends.send(item)?
                     stdout.print('sent', item)
@@ -5555,8 +5555,8 @@ fn messages_whose_order_changes_what_prints_are_refused() {
 
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=4) as answers:
-                with launch(() => told(answers.sender(), what=1)?)?:
-                    with launch(() => told(answers.sender(), what=2)?)?:
+                with launch(() => told(answers.sender(), what=1))?:
+                    with launch(() => told(answers.sender(), what=2))?:
                         stdout.print(answers.receive() else -1)
                         stdout.print(answers.receive() else -1)
             return
@@ -6119,7 +6119,7 @@ fn what_runs_side_by_side_sleeps_at_once() {
             stdout.print(not both < 300ms, both < 500ms)
             with channel[int](size=1) as done:
                 fourth = clock.now()
-                with launch(() => late(clock, done.sender())?)?:
+                with launch(() => late(clock, done.sender()))?:
                     stdout.print(done.receive() else -1, not clock.now() - fourth < 300ms)
         ",
         "[0, 1, 2, 3] True True\nTrue\nTrue True\n1 True\n",
@@ -7260,7 +7260,7 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
                     fail Refused(code=number)
 
         def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
-            with launch((inbox) => guarding(inbox, stdout)?)? as sends:
+            with launch((inbox) => guarding(inbox, stdout))? as sends:
                 for item in items:
                     sends.send(item)?
 

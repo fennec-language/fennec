@@ -167,7 +167,7 @@ def computes(size: int) -> int:
     return sum(k * k % 7 for k in range(size))
 
 def waited(answer: Channel[int], ref said: str) fails Closed | Crashed:
-    with launch(() => answers(answer.sender())?)? as broken:
+    with launch(() => answers(answer.sender()))? as broken:
         got = answer.receive()
         said = f"heard {got is not None}"
 
@@ -238,7 +238,7 @@ def computes(size: int) -> int:
 
 def waited(net: Net, port: int, answer: Channel[int], ref said: str) fails Closed | Crashed | NetError:
     with launch(() => crasher())? as broken, launch(
-        () => reads(net, port)?,
+        () => reads(net, port),
         stop_after=200ms,
     )? as reader:
         got = answer.receive()
@@ -4154,7 +4154,7 @@ def late(conn: Connection, clock: Clock) fails NetError:
 
 def serve_one(conn: Connection, clock: Clock, stdout: Stdout) fails Crashed | NetError:
     started = clock.now()
-    with launch(() => late(conn, clock)?, stop_after=100ms)?:
+    with launch(() => late(conn, clock), stop_after=100ms)?:
         stdout.print(\"the block's code is done\")
     took = clock.now() - started
     stdout.print(\"the block ended within six seconds:\", took.nanos < 6_000_000_000)
@@ -4996,7 +4996,7 @@ def deliver(inbox: Inbox[str], conn: Connection) fails NetError:
 
 ## A round: each line its client sends goes back through the round's writer task.
 def attend(conn: Connection) fails NetError | Closed | Crashed:
-    with launch((inbox) => deliver(inbox, conn)?, inbox_size=64)? as mailbox:
+    with launch((inbox) => deliver(inbox, conn), inbox_size=64)? as mailbox:
         for line in conn.lines()?:
             mailbox.send(f"{line}\n")?
     return

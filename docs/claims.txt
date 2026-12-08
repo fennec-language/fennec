@@ -429,6 +429,7 @@ failure-passes-up-only-with | none yet
 arrow-function-held-too-failure | none yet
 arrow-can-fail-refused-where | none yet
 one-builtin-keeps-as-value | none yet
+parallel-call-runs-rounds-same | runs | docs/claims/parallel-rounds-run-at-once.fen
 means-same-everywhere-parallel-included | none yet
 let-one-piece-fail-alone | none yet
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there

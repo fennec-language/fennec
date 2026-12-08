@@ -1,8 +1,8 @@
 # Each kind of flat message, sent to a task: a string, short, long and empty; a struct of numbers,
 # bools and a narrow number; one holding strings, an optional string and bytes; and a struct of
 # those inside another. Each arrives as it was sent, and the sender keeps its own and changes it
-# after. A message that isn't flat, holding a list, still goes as a block. It prints the same with
-# flat messages sent as their words and with FENNEC_BLOCK_MESSAGES=1, and ends with nothing held.
+# after. A message that isn't flat, holding a list, still goes as a block. It ends with nothing
+# held.
 from std.concurrent import Closed, Crashed, Inbox
 
 struct Point:

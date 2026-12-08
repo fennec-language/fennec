@@ -28,7 +28,7 @@ def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crash
         with launch(
             () => crasher(),
         )? as broken, launch(
-            () => computes(clock, stop, results.sender())?,
+            () => computes(clock, stop, results.sender()),
             stop_after=1s,
         )? as computing:
             mut heard = []

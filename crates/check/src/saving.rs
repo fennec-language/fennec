@@ -51,23 +51,6 @@ pub(crate) fn loaded_only(name: &str) -> bool {
     LOADED_ONLY.contains(&name)
 }
 
-/// The capabilities, through which all I/O goes, each named as a message says it. A capability is
-/// handed down from `main`, never made: loading one from text would make one nobody handed over,
-/// and saving one means nothing.
-const CAPABILITIES: [(&str, &str); 11] = [
-    ("Stdout", "a `Stdout`"),
-    ("Stderr", "a `Stderr`"),
-    ("Stdin", "a `Stdin`"),
-    ("Fs", "an `Fs`"),
-    ("Net", "a `Net`"),
-    ("Clock", "a `Clock`"),
-    ("Args", "an `Args`"),
-    ("Process", "a `Process`"),
-    ("Entropy", "an `Entropy`"),
-    ("Env", "an `Env`"),
-    ("Signals", "a `Signals`"),
-];
-
 /// What to do instead of saving what holds a handle.
 pub(crate) const HANDLE_INSTEAD: &str = "what the runtime keeps open for this run, as a file, a channel's end or a database, means nothing \
      saved and can't be made from text: save what it's made from, like a path, and open it again";
@@ -99,14 +82,11 @@ const CAPABILITY_INSTEAD: &str =
 /// How a message names a standard library type that's never saved, if it's one, and what to save
 /// instead.
 pub(crate) fn never_saved(name: &str) -> Option<(&'static str, &'static str)> {
-    NEVER_SAVED.iter().find(|(never, ..)| *never == name).map(|(_, what, instead)| (*what, *instead)).or_else(
-        || {
-            CAPABILITIES
-                .iter()
-                .find(|(capability, _)| *capability == name)
-                .map(|(_, what)| (*what, CAPABILITY_INSTEAD))
-        },
-    )
+    NEVER_SAVED
+        .iter()
+        .find(|(never, ..)| *never == name)
+        .map(|(_, what, instead)| (*what, *instead))
+        .or_else(|| crate::values::capability_named(name).map(|what| (what, CAPABILITY_INSTEAD)))
 }
 
 /// The names that show a program uses saving.

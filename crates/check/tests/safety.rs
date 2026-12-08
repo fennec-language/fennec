@@ -112,6 +112,90 @@ fn a_value_holding_a_capability_isnt_compared_or_a_key() {
     assert_eq!(problems(own), Vec::<String>::new());
 }
 
+/// A handle is used through its methods, and nothing else (`docs/language.md`, "Plain values and
+/// handles"): a function, a generator, a capability, a channel's end, and a `shared` value, and
+/// what holds one, isn't compared, a key, or printed. Each compared, keyed or printed on main
+/// before the 2026-12-07 health check. A `shared` value printed outside its lock is the one
+/// exception, a type's own `def str` decides what it shows, and an `Id` and a `Secret` are plain
+/// values with rules of their own.
+#[test]
+fn a_handle_is_used_through_its_methods_and_nothing_else() {
+    let program = "
+        from std.concurrent import Channel, channel
+
+        struct Box:
+            n: int
+
+        struct Holder:
+            out: Stdout
+            size: int
+
+        def count() -> Iterator[int]:
+            yield 1
+
+        def main(stdout: Stdout):
+            add: (int) -> int = (n) => n + 1
+            gen = count()
+            stdout.print(add == add, gen == gen)
+            steps = {add}
+            stdout.print(len(steps), gen, stdout, Holder(out=stdout, size=2))
+            shared total = Box(n=1)
+            stdout.print(len({total}))
+            with channel[int](size=1) as jobs:
+                stdout.print(jobs == jobs, jobs)
+    ";
+    let compared = |what: &str, at: &str| {
+        format!("`==` can't compare {what}: a handle is used through its methods, not compared @ {at}")
+    };
+    let keyed = |key: &str, what: &str, at: &str| {
+        format!(
+            "`{key}` can't be a dict key or set item, because {what} is a handle, used through its methods, not a value to find again @ {at}"
+        )
+    };
+    let shown = |what: &str, at: &str| format!("printing this would show {what}, which has no text @ {at}");
+    assert_eq!(
+        problems(program),
+        [
+            compared("a function", "add"),
+            compared("a generator", "gen"),
+            keyed("(int) -> int", "a function", "steps"),
+            shown("a generator", "gen"),
+            shown("a capability", "stdout"),
+            shown("`Holder`, which holds a capability", "Holder(out=stdout, size=2)"),
+            keyed("shared Box", "a `shared` value", "{total}"),
+            compared("a channel's end", "jobs"),
+            shown("a channel's end", "jobs"),
+        ]
+    );
+    let fine = "
+        from std.collections import Id, Table
+        from std.crypto import Secret
+
+        struct Box:
+            n: int
+
+        struct Item:
+            name = 'rope'
+
+        struct Named:
+            out: Stdout
+            name: str
+
+            def str(self, ref out: StrWriter):
+                out.write(self.name)
+
+        def main(stdout: Stdout):
+            shared total = Box(n=1)
+            stdout.print(total)
+            stdout.print(Named(out=stdout, name='kit'))
+            mut items = Table[Item]()
+            first = items.add(Item())
+            stdout.print(first == first, len({first}))
+            stdout.print(Secret.of('a') == Secret.of('a'))
+    ";
+    assert_eq!(problems(&fine.replace('\'', "\"")), Vec::<String>::new());
+}
+
 /// `ref` over a generator is a compile error: its items are made one at a time and aren't
 /// anywhere to change (`docs/language.md`, Loops).
 #[test]

@@ -51,7 +51,7 @@ export error NetError:
                 return f"gave up after {after.as_seconds()}s"
             case .Closed:
                 return "the other side closed the connection"
-            case Denied(reason) | Tls(reason) | Other(reason):
+            case .Denied(reason) | .Tls(reason) | .Other(reason):
                 return reason
             case .Status(code):
                 return f"the response's status was {code}"

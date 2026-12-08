@@ -5399,6 +5399,31 @@ fn fix_writes_leading_dots_where_the_type_is_known() {
     assert_eq!(text(&native.stdout), CASES_PRINTED, "{}", text(&native.stderr));
 }
 
+/// Each alternative of an or-pattern written without its dot is refused, and `fennec fix` dots
+/// each where it is in the text, the type's name before one too.
+#[test]
+fn fix_dots_each_alternative_of_an_or_pattern() {
+    let dir = scratch("or_pattern_dots").unwrap();
+    let program = dir.join("door.fen");
+    let path = program.to_string_lossy().into_owned();
+    let source = |arm: &str| {
+        format!(
+            "enum Door:\n    Open(reason: str)\n    Shut(reason: str)\n    Gone\n\n\
+             def said(door: Door) -> str:\n    match door:\n        case {arm}:\n            return reason\n        \
+             case .Gone:\n            return \"gone\"\n\ndef main(stdout: Stdout):\n    stdout.print(said(.Shut(reason=\"wind\")))\n"
+        )
+    };
+    std::fs::write(&program, source("Open(reason) | Door.Shut(reason)")).unwrap();
+    let before = fennec(&["check", &path], "").unwrap();
+    assert_eq!(before.status.code(), Some(1));
+    assert!(text(&before.stderr).contains("write this case as `.Shut`"), "{}", text(&before.stderr));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), source(".Open(reason) | .Shut(reason)"));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "wind\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A constant worked out while compiling is written back as a literal, with its enum values named
 /// in full. That's nothing to fix, even where one sits in a field whose type is known, as in a
 /// constant list of an enum that holds itself, with a declared type or without.

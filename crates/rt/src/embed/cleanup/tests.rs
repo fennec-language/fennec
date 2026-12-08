@@ -225,7 +225,7 @@ fn a_stop_from_a_task_s_crash_ends_at_its_block() {
     let mut value = 0;
     assert_eq!(launch_end(task, -1, 1, &mut value), 1, "it crashed");
     let mut notes = -1;
-    assert_eq!(crash_caught(held, &mut notes), 1, "caught at the block");
+    assert_eq!(crash_caught(held, 0, &mut notes), 1, "caught at the block");
     assert_eq!(notes, 0, "nothing noted");
     assert!(!failed());
     assert_eq!(failure(), None);
@@ -246,7 +246,7 @@ fn a_cleanup_that_crashes_while_a_stop_unwinds_is_not_caught() {
     assert_eq!(launch_end(task, -1, 1, &mut value), 1);
     crash("the cleanup crashed");
     let mut notes = -1;
-    assert_eq!(crash_caught(held, &mut notes), 0, "not caught");
+    assert_eq!(crash_caught(held, 0, &mut notes), 0, "not caught");
     assert_eq!(notes, 0);
     assert!(failed());
     assert_eq!(failure().as_deref(), Some("the cleanup crashed"));
@@ -268,8 +268,34 @@ fn a_real_crash_in_a_block_whose_task_crashed_goes_on() {
     let mut value = 0;
     assert_eq!(launch_end(task, -1, 1, &mut value), 1);
     let mut notes = -1;
-    assert_eq!(crash_caught(held, &mut notes), 0);
+    assert_eq!(crash_caught(held, 0, &mut notes), 0);
     assert!(failed());
     assert_eq!(failure().as_deref(), Some("the block crashed"));
+    finish();
+}
+
+/// What a cleanup said is a note on a crash nothing catches, as `fennec_crash_note` makes it, and
+/// let go of, with nothing noted, on one caught at the block.
+#[test]
+fn what_a_cleanup_said_is_noted_only_on_a_crash_that_goes_on() {
+    begin();
+    crash("the block crashed");
+    let held = crash_hold();
+    let said = with(|state| super::super::heap::text_address(state, "the well is dry"));
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, said, &mut notes), 0);
+    assert_eq!(failure().as_deref(), Some("the block crashed\nnote: the cleanup failed: the well is dry"));
+    finish();
+
+    begin();
+    let task = launch_on(pool(), crashes_at_once, 0);
+    clock_sleep(10 * SECONDS);
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(task, -1, 1, &mut value), 1);
+    let said = with(|state| super::super::heap::text_address(state, "the task crashed"));
+    assert_eq!(crash_caught(held, said, &mut notes), 1);
+    assert_eq!(notes, 0, "what it said isn't a note on itself");
+    assert_eq!(failure(), None);
     finish();
 }

@@ -80,7 +80,11 @@ pub extern "C" fn crash_resume(number: i64) {
 /// failure comes out of the line instead. The crash's notes come back in `notes`, as a string, one
 /// to a line, without `note: `, or 0 with none. A replay ends it where its recording does, and
 /// nowhere else.
-pub extern "C" fn crash_caught(number: i64, notes: &mut i64) -> i64 {
+///
+/// `said` is the cleanup's text, a string's block or 0, which it takes over: noted on the crash as
+/// `fennec_crash_note` notes it when the crash goes on, and let go of when it ends here, so a caught
+/// line's failure is never a note on itself.
+pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
     *notes = 0;
     #[cfg(any(test, feature = "threads"))]
     let noted = threads::catch_noted_here();
@@ -97,8 +101,16 @@ pub extern "C" fn crash_caught(number: i64, notes: &mut i64) -> i64 {
         noted && is_the_stop && !super::failed()
     };
     if !caught {
+        if said != 0 {
+            crash_note(number, said);
+        }
         crash_resume(number);
         return 0;
+    }
+    if let Ok(said) = u64::try_from(said)
+        && said != 0
+    {
+        with(|state| super::heap::release(state, said));
     }
     crate::replay::caught_here();
     let crash = held(|held| held.remove(&number)).and_then(|(crash, _)| crash);

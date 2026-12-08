@@ -1406,7 +1406,8 @@ kind = match tok:
 *Why:* The library's own source isn't something the reader can fix, or even see.
 
 **Taking from an empty `list`, `Deque`, `Heap` or `PriorityQueue` gives `None`.** `pop`, `popleft` and `peek` return optionals, so the checker makes the empty case visible: `next = todo.pop() else break`.
-- Every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and `remove` do, while `items[at]` stops on a miss. `discard` stays, for a line that only takes something out. Decided 2026-12-07.
+- Every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and a list's and a set's `remove(item)` do, while `items[at]` stops on a miss. `discard` stays, for a line that only takes something out. Decided 2026-12-07.
+- A dict takes a key out with `pop(key)` alone, since `remove(key)` would be the same method: `d.remove(k)` is refused with a help line that points at `pop(key)`. `pop` is Python's name, and the repo used it 43 times to `remove`'s 13. A list's and a set's `remove(item)` take an item, not a key, so they stay. Decided 2026-12-08.
 *Why:* Draining a list or a queue until it's empty is the normal way to use one, so the empty case is expected, not a mistake.
 
 **Regular expressions take linear time.** `std.re` runs patterns on a Pike VM, which follows every way a pattern could match at once, so no pattern can make matching blow up. There are no backreferences or lookarounds, which need backtracking. A pattern written in the program is checked before it runs. `Regex.parse(text)` builds one from a pattern from outside, failing with `InvalidValue` that says what's wrong, as `int.parse` does.

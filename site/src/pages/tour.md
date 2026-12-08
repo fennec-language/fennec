@@ -669,7 +669,7 @@ def main(stdout: Stdout):
     stdout.print(top, words["fox"])
 ```
 
-- `d.pop(key)` and `d.remove(key)` take a key out and give back its value, or `None` when it isn't there, where `d[key]` stops the program. `d.discard(key)` takes it out if it's there.
+- `d.pop(key)` takes a key out and gives back its value, or `None` when it isn't there, where `d[key]` stops the program. `d.discard(key)` takes it out if it's there.
 - `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec

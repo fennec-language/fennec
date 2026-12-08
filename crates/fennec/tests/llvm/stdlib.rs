@@ -161,7 +161,7 @@ def main(args: Args, stdout: Stdout):
     stdout.print("héllo".codes(), "".codes(), "€".code())
     for code in [65, 233, 8364, -1, 55296, 1114112]:
         text = str.from_code(code) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print(text, len(text))
     mut numbers = {1: 2, 3: 4}
@@ -3285,7 +3285,7 @@ def outer(n: int) -> int fails Wrapped:
 ## What `run` read, or what its failure says.
 def shown(run: () -> Tool fails ParseError) -> str:
     read = run() except error:
-        return error.message
+        return error.message()
     return f"{read}"
 
 def main(stdout: Stdout):

@@ -32,10 +32,10 @@ test "the URL-safe alphabet has no + / or =":
 test "text that isn't base64 says why":
     mut problem = failure_of(() => base64.decode("Zm9v!A==")?)
     assert problem is not None
-    assert problem.message == "`Zm9v!A==` isn't base64: character 5 isn't a base64 digit"
+    assert problem.message() == "`Zm9v!A==` isn't base64: character 5 isn't a base64 digit"
     problem = failure_of(() => base64.decode("Zg")?)
     assert problem is not None
-    assert problem.message == "`Zg` isn't base64: its length with `=` isn't a multiple of 4"
+    assert problem.message() == "`Zg` isn't base64: its length with `=` isn't a multiple of 4"
 
 test "any bytes come back as they were" for numbers: list[int]:
     data = bytes([n % 256 for n in numbers])

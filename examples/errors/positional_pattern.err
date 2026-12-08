@@ -4,4 +4,4 @@ error: `ParseError` comes from another kit, so this pattern names the fields it 
 6 |         case ParseError(why):
   |         ^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: write `ParseError(message=..., line=..., column=...)`, or `ParseError()` to read none, and a field added to it never breaks this; `fennec fix` adds the names
+  = help: write `ParseError(reason=..., line=..., column=...)`, or `ParseError()` to read none, and a field added to it never breaks this; `fennec fix` adds the names

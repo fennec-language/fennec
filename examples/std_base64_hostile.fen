@@ -7,13 +7,13 @@ from std import base64
 ## Why `text` isn't standard base64, or "read".
 def why_not(text: str) -> str:
     _ = base64.decode(text) except why:
-        return why.message
+        return why.message()
     return "read"
 
 ## Why `text` isn't URL-safe base64, or "read".
 def why_not_url(text: str) -> str:
     _ = base64.url_decode(text) except why:
-        return why.message
+        return why.message()
     return "read"
 
 test "padding is = at the end, as many as the length needs":

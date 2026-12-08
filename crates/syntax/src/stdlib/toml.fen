@@ -132,7 +132,7 @@ struct TomlParser:
             elif b < 128 or b >= 192:
                 column += 1
         return ParseError(
-            message=f"{message}, at line {line}, column {column}",
+            reason=f"{message}, at line {line}, column {column}",
             line=line,
             column=column,
         )
@@ -879,7 +879,7 @@ struct TomlReader:
 
     def _misfit(self, wanted: str) -> ParseError:
         return ParseError(
-            message=f"{self._where()} should be {article(wanted)}, but it's {self._found()}",
+            reason=f"{self._where()} should be {article(wanted)}, but it's {self._found()}",
             line=0,
             column=0,
         )
@@ -891,7 +891,7 @@ struct TomlReader:
             case .Text(text):
                 if self._in_key:
                     return int(text) except InvalidValue(): fail ParseError(
-                        message=f"{self._where()} has the key \"{cut_input(text)}\", which isn't an int",
+                        reason=f"{self._where()} has the key \"{cut_input(text)}\", which isn't an int",
                         line=0,
                         column=0,
                     )
@@ -904,10 +904,10 @@ struct TomlReader:
     def u64(ref self) -> u64 fails ParseError:
         match self._here:
             case .Int(n):
-                return u64.from(n) except why: fail self.here(why.message)
+                return u64.from(n) except why: fail self.here(why.message())
             case .Text(text):
                 if text != "" and text.isdigit():
-                    return u64.parse(text) except why: fail self.here(why.message)
+                    return u64.parse(text) except why: fail self.here(why.message())
                 fail self._misfit("u64")
             case _:
                 fail self._misfit("u64")
@@ -930,7 +930,7 @@ struct TomlReader:
                 # own `inf` and `nan` are what they say.
                 if x - x == 0.0 and (x >= PAST_F32 or x <= -PAST_F32):
                     fail ParseError(
-                        message=f"{self._where()} is too big for an f32",
+                        reason=f"{self._where()} is too big for an f32",
                         line=0,
                         column=0,
                     )
@@ -958,7 +958,7 @@ struct TomlReader:
         match self._here:
             case .Text(text):
                 return base64.decode(text) except InvalidValue(): fail ParseError(
-                    message=f"{self._where()} should be bytes, written in base64",
+                    reason=f"{self._where()} should be bytes, written in base64",
                     line=0,
                     column=0,
                 )
@@ -1050,17 +1050,17 @@ struct TomlReader:
                 if saved == "":
                     why = "is private" if own.startswith("_") else "has `@skip`"
                     fail ParseError(
-                        message=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
+                        reason=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
                         line=0,
                         column=0,
                     )
                 fail ParseError(
-                    message=f"{owner} saves `{own}` as \"{saved}\", but {where} has \"{key}\"",
+                    reason=f"{owner} saves `{own}` as \"{saved}\", but {where} has \"{key}\"",
                     line=0,
                     column=0,
                 )
         fail ParseError(
-            message=f"{owner} has no field \"{key}\", but {where} has one",
+            reason=f"{owner} has no field \"{key}\", but {where} has one",
             line=0,
             column=0,
         )
@@ -1070,14 +1070,14 @@ struct TomlReader:
 
     def missing(self, name: str) -> ParseError:
         joined = self._dotted()
-        if joined == "": return ParseError(message=f"`{name}` is missing", line=0, column=0)
-        return ParseError(message=f"`{joined}.{name}` is missing", line=0, column=0)
+        if joined == "": return ParseError(reason=f"`{name}` is missing", line=0, column=0)
+        return ParseError(reason=f"`{joined}.{name}` is missing", line=0, column=0)
 
     def rule(self, message: str) -> ParseError:
-        return ParseError(message=f"in {self._where()}, {message}", line=0, column=0)
+        return ParseError(reason=f"in {self._where()}, {message}", line=0, column=0)
 
     def here(self, message: str) -> ParseError:
-        return ParseError(message=f"{self._where()} {message}", line=0, column=0)
+        return ParseError(reason=f"{self._where()} {message}", line=0, column=0)
 
     def saw_id(ref self, kind: str, position: int, generation: int):
         self._ids.id(kind, self._where(), position, generation)
@@ -1131,7 +1131,7 @@ struct TomlReader:
         _ = self._tuples.pop()
 
     def at_item(self, at: int, message: str) -> ParseError:
-        return ParseError(message=f"`{self._dotted()}[{at}]` {message}", line=0, column=0)
+        return ParseError(reason=f"`{self._dotted()}[{at}]` {message}", line=0, column=0)
 
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError:
         match self._here:
@@ -1141,14 +1141,14 @@ struct TomlReader:
                     if case_name == key:
                         if has_data:
                             fail ParseError(
-                                message=f"{self._where()} is `{name}.{case_name}`, which needs its fields",
+                                reason=f"{self._where()} is `{name}.{case_name}`, which needs its fields",
                                 line=0,
                                 column=0,
                             )
                         return at
                     at += 1
                 fail ParseError(
-                    message=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                    reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
                     line=0,
                     column=0,
                 )
@@ -1163,7 +1163,7 @@ struct TomlReader:
                             if case_name == key:
                                 if not has_data and len(fields.keys) > 0:
                                     fail ParseError(
-                                        message=f"`{name}.{case_name}` has no field \"{cut_input(fields.keys[0])}\", but {self._where()} has one",
+                                        reason=f"`{name}.{case_name}` has no field \"{cut_input(fields.keys[0])}\", but {self._where()} has one",
                                         line=0,
                                         column=0,
                                     )
@@ -1171,7 +1171,7 @@ struct TomlReader:
                                 return at
                             at += 1
                         fail ParseError(
-                            message=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                            reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
                             line=0,
                             column=0,
                         )
@@ -1197,7 +1197,7 @@ struct TomlReader:
                         return at
                     at += 1
                 fail ParseError(
-                    message=f"{self._where()} is \"{key}\", which is none of `{union}`",
+                    reason=f"{self._where()} is \"{key}\", which is none of `{union}`",
                     line=0,
                     column=0,
                 )
@@ -1214,7 +1214,7 @@ def native_loads[T: Deserializable](text: str) -> T fails ParseError:
     mut src = TomlReader(_here=.Table(table=root))
     value = T.deserialize(ref src)?
     found = src._ids.problem()
-    if found != "": fail ParseError(message=found, line=0, column=0)
+    if found != "": fail ParseError(reason=found, line=0, column=0)
     return value
 
 ## Builds what's being written as a document's values, then writes them out.

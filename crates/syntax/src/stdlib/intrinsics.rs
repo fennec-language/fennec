@@ -77,6 +77,8 @@ pub(crate) const MODULE: Module = Module {
         "launch_end",
         "crash_cleanup",
         "crash_cleanup_done",
+        "crash_cleanup_failing",
+        "crash_cleanup_failing_done",
         "abandoning",
     ],
     source: include_str!("intrinsics.fen"),

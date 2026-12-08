@@ -24,7 +24,12 @@ examples/errors/else_if.fen	# an example of the syntax error "Fennec writes `els
 examples/errors/empty_fstring_braces.fen	# an example of the syntax error "this f-string has an empty `{}`", pinned in its .err
 examples/errors/except_as.fen	# an example of the syntax error "Fennec doesn't name a failure with `as`", pinned in its .err
 examples/errors/except_bare.fen	# an example of the syntax error "`except` names the failure it handles", pinned in its .err
+examples/errors/except_case_arm_as_a_tuple.fen	# an example of the syntax error "the cases after `except` aren't in brackets", pinned in its .err
+examples/errors/except_case_arm_in_brackets.fen	# an example of the syntax error "the cases after `except` aren't in brackets", pinned in its .err
+examples/errors/except_cases_as_a_tuple.fen	# an example of the syntax error "the cases after `except` aren't in brackets", pinned in its .err
+examples/errors/except_cases_in_brackets.fen	# an example of the syntax error "the cases after `except` aren't in brackets", pinned in its .err
 examples/errors/except_inside_an_expression.fen	# an example of the syntax error "`except` goes after a whole right side, a bare call or `return`", pinned in its .err
+examples/errors/except_one_case_in_brackets.fen	# an example of the syntax error "the cases after `except` aren't in brackets", pinned in its .err
 examples/errors/except_type_without_brackets.fen	# an example of the syntax error "`InvalidValue` after `except` would name any failure", pinned in its .err
 examples/errors/export_field.fen	# an example of the syntax error "a field or method has no `export` of its own", pinned in its .err
 examples/errors/extend_field.fen	# an example of the syntax error "an extension adds methods only", pinned in its .err

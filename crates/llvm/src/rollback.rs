@@ -93,7 +93,7 @@ pub(crate) fn given_back_on_crash(function: &Function) -> Vec<usize> {
         match &inst.kind {
             InstKind::Lock { handle, write } => add(handle, *write),
             InstKind::LockAll { handles } => handles.iter().for_each(|(handle, write)| add(handle, *write)),
-            InstKind::CrashCleanup { cleanup } => add(cleanup, false),
+            InstKind::CrashCleanup { cleanup, .. } => add(cleanup, false),
             _ => {}
         }
     }
@@ -723,19 +723,26 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// Runs `cleanup`, a closure that takes nothing, on the way out after a crash, when the block
-    /// it's for hasn't ended. The crash is held aside meanwhile, so the cleanup's own calls run as
-    /// normal, and goes on after; a failure or crash of the cleanup's own doesn't replace it. The
-    /// cleanup gives back how it failed, as text, or nothing, which the runtime notes on the crash.
+    /// Runs `cleanup` on the way out after a crash, when the block it's for hasn't ended. The crash
+    /// is held aside meanwhile, so the cleanup's own calls run as normal, and goes on after; a
+    /// failure or crash of the cleanup's own doesn't replace it. The cleanup gives back how it
+    /// failed, as text, or nothing, which the runtime notes on the crash.
+    ///
+    /// In a function that fails, it takes the failure passing, `None` here, and gives back a result:
+    /// the text, or the failure the crash would be caught with, which the function that says it,
+    /// named where it was marked, says for the note.
     fn run_crash_cleanup(&mut self, cleanup: &Operand) -> Result<(), String> {
         let Some(flag) = self.held_flag(cleanup) else { return Ok(()) };
+        let said_by = self.said_by(cleanup);
         let (closure, kind) = self.operand(cleanup)?;
         let Kind::Closure(params, returns) = kind else {
             return Err("a crash's cleanup that isn't a closure".to_owned());
         };
-        if !params.is_empty() || !matches!(*returns, Kind::Str) {
-            return Err("a crash's cleanup that takes something, or gives back other than text".to_owned());
-        }
+        let args: Vec<String> = match (params.as_slice(), &said_by, returns.as_ref()) {
+            ([], None, Kind::Str) => Vec::new(),
+            ([Kind::Maybe(_)], Some(_), Kind::Enum(_) | Kind::Boxed(_)) => vec!["ptr null".to_owned()],
+            _ => return Err("a crash's cleanup of a shape the compiler doesn't make".to_owned()),
+        };
         self.declare("declare i64 @fennec_crash_hold() nounwind");
         self.declare("declare void @fennec_crash_resume(i64) nounwind");
         self.declare("declare void @fennec_crash_note(i64, i64) nounwind");
@@ -747,7 +754,7 @@ impl Emit<'_, '_, '_> {
         let number = self.temp();
         self.line(&format!("{number} = call i64 @fennec_crash_hold()"));
         self.line("store ptr null, ptr %err");
-        let (said, failed) = self.call_closure_unchecked(&closure, &returns, &[]);
+        let (said, failed) = self.call_closure_unchecked(&closure, &returns, &args);
         // A cleanup that crashed too, or failed some way it can't, gave back nothing to read: the
         // runtime says its crash on resuming.
         let flag_at = self.failure_flag();
@@ -758,24 +765,155 @@ impl Emit<'_, '_, '_> {
         let (noted, resume) = (self.label("crash_noted"), self.label("crash_resume"));
         self.line(&format!("br i1 {broke}, label %{resume}, label %{noted}"));
         self.start_block(&noted);
-        let said = if returns.in_memory() {
-            let header = self.temp();
-            self.line(&format!("{header} = load {}, ptr {said}", self.text_of(&returns)));
-            header
+        if let Some(said_by) = &said_by {
+            self.note_crash_result(&number, (&said, &returns), said_by, &resume)?;
         } else {
-            said
-        };
-        let block = self.owned_text_block(&said);
-        self.release_kind(&said, &returns);
-        let address = self.temp();
-        self.line(&format!("{address} = ptrtoint ptr {block} to i64"));
-        self.line(&format!("call void @fennec_crash_note(i64 {number}, i64 {address})"));
-        self.line(&format!("br label %{resume}"));
+            let said = if returns.in_memory() {
+                let header = self.temp();
+                self.line(&format!("{header} = load {}, ptr {said}", self.text_of(&returns)));
+                header
+            } else {
+                said
+            };
+            let block = self.owned_text_block(&said);
+            self.release_kind(&said, &returns);
+            self.note_crash_block(&number, &block);
+            self.line(&format!("br label %{resume}"));
+        }
         self.start_block(&resume);
         self.line(&format!("call void @fennec_crash_resume(i64 {number})"));
         self.line(&format!("br label %{next}"));
         self.start_block(&next);
         Ok(())
+    }
+
+    /// What says the failure of the crash cleanup in `cleanup`, as it was marked, if anything.
+    fn said_by(&self, cleanup: &Operand) -> Option<String> {
+        self.function.blocks.iter().flat_map(|block| &block.insts).find_map(|inst| match &inst.kind {
+            InstKind::CrashCleanup { cleanup: marked, said } if marked == cleanup => said.clone(),
+            _ => None,
+        })
+    }
+
+    /// Notes what a crash's cleanup gave back, a result in `result` of kind `kind`, on the crash held
+    /// as `number`, then lets go of it and goes on to `after`: its text, or its failure as `said_by`
+    /// says it.
+    fn note_crash_result(
+        &mut self,
+        number: &str,
+        (result, kind): (&str, &Kind),
+        said_by: &str,
+        after: &str,
+    ) -> Result<(), String> {
+        let (ok, ok_fields) = self.case_of(kind, "Ok")?;
+        let (_, err_fields) = self.case_of(kind, "Err")?;
+        let field = |fields: Vec<(String, u32, Option<Kind>)>, name: &str| {
+            fields
+                .into_iter()
+                .find(|(named, _, _)| named == name)
+                .and_then(|(_, offset, held)| Some((offset, held?)))
+                .ok_or_else(|| "a crash cleanup's result the compiler can't read".to_owned())
+        };
+        let (text_at, text) = field(ok_fields, "value")?;
+        let (failure_at, failure) = field(err_fields, "error")?;
+        if text != Kind::Str || failure.in_memory() || self.text_of(&failure) != "ptr" {
+            return Err("a crash cleanup's result the compiler can't read".to_owned());
+        }
+        let fields = self.fields_at(result, kind);
+        let (word, gave) = (self.temp(), self.temp());
+        self.line(&format!("{word} = load i64, ptr {fields}"));
+        self.line(&format!("{gave} = icmp eq i64 {word}, {ok}"));
+        let (said_text, said_failure) = (self.label("crash_said_text"), self.label("crash_said_failure"));
+        self.line(&format!("br i1 {gave}, label %{said_text}, label %{said_failure}"));
+        // What it gave back is read where it's held, and copied for the note.
+        self.start_block(&said_text);
+        let at = self.offset(&fields, text_at);
+        let said = self.temp();
+        self.line(&format!("{said} = load {}, ptr {at}", self.text_of(&text)));
+        let block = self.owned_text_block(&said);
+        self.note_crash_block(number, &block);
+        self.release_crash_result(result, kind);
+        self.line(&format!("br label %{after}"));
+        // What it failed with is said, and the text noted.
+        self.start_block(&said_failure);
+        let at = self.offset(&fields, failure_at);
+        let held = self.temp();
+        self.line(&format!("{held} = load ptr, ptr {at}"));
+        let said = self.crash_failure_said(said_by, &held)?;
+        let block = self.owned_text_block(&said);
+        self.release_kind(&said, &Kind::Str);
+        self.note_crash_block(number, &block);
+        self.release_crash_result(result, kind);
+        self.line(&format!("br label %{after}"));
+        Ok(())
+    }
+
+    /// Lets go of the result a crash's cleanup gave back, and what's in it.
+    fn release_crash_result(&mut self, result: &str, kind: &Kind) {
+        if kind.in_memory() {
+            self.release_inline(kind, result);
+        } else {
+            self.release_kind(result, kind);
+        }
+    }
+
+    /// The text `said_by`, a function taking a failure by its address, gives for `failure`, which
+    /// it borrows.
+    fn crash_failure_said(&mut self, said_by: &str, failure: &str) -> Result<String, String> {
+        let callee = self
+            .module
+            .reads
+            .function(said_by)
+            .ok_or_else(|| format!("a crash's cleanup is said by `{said_by}`, which isn't lowered"))?;
+        let param = callee.locals.first().ok_or("what says a crash cleanup's failure takes it")?;
+        let taken = self.module.kind(&param.ty)?;
+        let returns = self.module.kind(&callee.returns)?;
+        if taken.in_memory() || self.text_of(&taken) != "ptr" || returns != Kind::Str {
+            return Err(
+                "what says a crash cleanup's failure is of a shape the compiler doesn't make".to_owned()
+            );
+        }
+        let ret = self.module.ret_text(callee)?;
+        if !self.module.defined.contains(said_by) {
+            let params = self.module.params(callee, false)?;
+            self.declare(&format!("declare swiftcc {ret} {}({params}) #0", crate::emit::symbol(said_by)));
+        }
+        let mut shown = Vec::new();
+        let place = if returns.in_memory() {
+            self.module.define_types(&returns);
+            let at = self.label("%ret");
+            let text = self.text_of(&returns);
+            let _ = writeln!(self.allocas, "  {at} = alloca {text}");
+            shown.push(format!("ptr {at}"));
+            Some(at)
+        } else {
+            None
+        };
+        shown.push(format!("ptr {failure}"));
+        if self.module.flagged(said_by) {
+            shown.push("ptr swifterror %err".to_owned());
+        }
+        let (target, result) = (crate::emit::symbol(said_by), self.temp());
+        if ret == "void" {
+            self.line(&format!("call swiftcc void {target}({})", shown.join(", ")));
+        } else {
+            self.line(&format!("{result} = call swiftcc {ret} {target}({})", shown.join(", ")));
+        }
+        Ok(match place {
+            Some(at) => {
+                let header = self.temp();
+                self.line(&format!("{header} = load {}, ptr {at}", self.text_of(&returns)));
+                header
+            }
+            None => result,
+        })
+    }
+
+    /// Notes the text in `block`, which the runtime takes over, on the crash held as `number`.
+    fn note_crash_block(&mut self, number: &str, block: &str) {
+        let address = self.temp();
+        self.line(&format!("{address} = ptrtoint ptr {block} to i64"));
+        self.line(&format!("call void @fennec_crash_note(i64 {number}, i64 {address})"));
     }
 
     /// Puts back the word at `offset` in the lock's own cell, as the runtime says it was.

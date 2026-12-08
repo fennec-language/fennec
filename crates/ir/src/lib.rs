@@ -330,10 +330,14 @@ pub enum InstKind {
         dest: LocalId,
         items: Vec<Operand>,
     },
-    /// From here, a crash runs `cleanup`, a closure taking nothing, on its way out of this
-    /// function, innermost first among what's to undo: a `with` source's `else:`, for its block.
+    /// From here, a crash runs `cleanup` on its way out of this function, innermost first among
+    /// what's to undo: a `with` source's `else:`, for its block. In a function with no failure type
+    /// it's a closure taking nothing and giving back text. In one that fails with F, it takes `F?`,
+    /// the failure passing or `None` for a crash, gives back text and fails with F, and `said` is
+    /// the function that says an F as text, for a crash's note.
     CrashCleanup {
         cleanup: Operand,
+        said: Option<String>,
     },
     /// From here, a crash no longer runs `cleanup`: its block ended, or failed another way.
     CrashCleanupDone {

@@ -351,7 +351,8 @@ fn a_pop_or_a_remove_of_nothing_changes_nothing_and_leaves_nothing() -> std::io:
     prints_in_both_builds("failed_takes", FAILED_TAKES, FAILED_TAKES_PRINTS)?;
     assert_eq!(
         counts_of("failed_takes_counts", FAILED_TAKES)?,
-        "copies 20 copied_bytes 1136 largest_copy 80 allocations 70 allocated_bytes 10144 live 0"
+        // Eight blocks are the results the crashes' cleanups give back, one each.
+        "copies 20 copied_bytes 1136 largest_copy 80 allocations 78 allocated_bytes 10400 live 0"
     );
     Ok(())
 }
@@ -555,7 +556,8 @@ fn a_generator_that_fails_lets_go_of_its_failure_wherever_its_stopped() -> std::
     prints_in_both_builds("failed_generators", FAILED_GENERATORS, FAILED_GENERATORS_PRINTS)?;
     assert_eq!(
         counts_of("failed_generators_counts", FAILED_GENERATORS)?,
-        "copies 2 copied_bytes 80 largest_copy 40 allocations 12044 allocated_bytes 1147456 live 0"
+        // One block, the result its crash's cleanup gives back, is for the crash in a task.
+        "copies 2 copied_bytes 80 largest_copy 40 allocations 12045 allocated_bytes 1147488 live 0"
     );
     Ok(())
 }

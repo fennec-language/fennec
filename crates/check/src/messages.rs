@@ -261,6 +261,9 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "push" | "add" => diagnostic.with_help("use `append`"),
         "trim" => diagnostic.with_help("use `strip()`"),
+        "remove" if matches!(ty, Type::Dict(..)) => {
+            diagnostic.with_help("a dict takes a key out with `pop(key)`, which gives `None` when it isn't there")
+        }
         "is_alpha" | "is_alphabetic" | "is_letter" | "isletter" if is_text(ty) => diagnostic.with_help("use `isalpha()`"),
         "is_alnum" | "is_alphanumeric" | "isalphanumeric" if is_text(ty) => diagnostic.with_help("use `isalnum()`"),
         "is_space" | "is_whitespace" | "iswhitespace" if is_text(ty) => diagnostic.with_help("use `isspace()`"),

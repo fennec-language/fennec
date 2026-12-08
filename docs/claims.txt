@@ -493,7 +493,7 @@ one-line-x-if-condition | none yet
 fennec-fix-writes-parentheses-way | none yet
 taking-from-empty-collection-gives | none yet
 pop-at-gives-none-position | none yet
-dict-pop-key-remove-key | none yet
+dict-pop-key-gives-v | none yet
 list-set-remove-item-give | none yet
 discard-x-takes-out-if | none yet
 items-get-at-gives-t | none yet

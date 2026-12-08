@@ -282,7 +282,7 @@ pub(crate) enum Op {
     SetItem(i64, Amount, bool),
     /// `held.counts[key] = amount`, or `+=` with `add`: a key that isn't there crashes then.
     SetCount(&'static str, Amount, bool),
-    /// `_ = held.counts.remove(key)`.
+    /// `_ = held.counts.pop(key)`.
     Remove(&'static str),
     /// `held.add_twice(amount)`, a `ref self` method appending it twice.
     AddTwice(Amount),
@@ -644,7 +644,7 @@ pub(crate) enum Writing {
     Summed,
     /// `to += piece`, a piece past 23 bytes with letters past ASCII.
     Long,
-    /// `_ = to.remove(key)`, a walk of what's left, then the key put back with a new value.
+    /// `_ = to.pop(key)`, a walk of what's left, then the key put back with a new value.
     Removed,
 }
 
@@ -2670,7 +2670,7 @@ pub(crate) enum Stmt {
     Indexed(String, String, Vec<Stmt>),
     /// `counts[key] = value`, or `+=` with `add`, which fails for a key that isn't there.
     SetKey(String, &'static str, Expr, bool),
-    /// `_ = counts.remove(key)`.
+    /// `_ = counts.pop(key)`.
     RemoveKey(String, &'static str),
     /// A change to a list with room reserved.
     Buffered(String, BufOp),

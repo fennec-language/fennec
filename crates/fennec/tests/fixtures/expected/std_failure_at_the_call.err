@@ -3,3 +3,6 @@ error: index 7 is out of range for length 3
   |
 3 |     out.swap(0, 7)
   |     ^^^^^^^^^^^^^^
+  |
+  = in `shuffled`
+  = called from `main` at <dir>/std_failure_at_the_call.fen:7:18

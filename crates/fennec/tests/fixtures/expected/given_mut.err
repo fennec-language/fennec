@@ -3,3 +3,6 @@ error: division by zero
     |
 364 |     stdout.print(half, one_half, 1.0 / one_half)
     |                                  ^^^^^^^^^^^^^^
+    |
+    = in `more_facts`
+    = called from `main` at <dir>/given_mut.fen:236:5

@@ -3,3 +3,6 @@ error: the dict has no key "nine"
    |
 14 |     _ = ages.pop("nine")
    |         ^^^^^^^^^^^^^^^^
+   |
+   = in `gone`
+   = called from `main` at <dir>/fails_only_in_max.fen:23:5

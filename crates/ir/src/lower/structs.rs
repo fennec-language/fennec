@@ -227,7 +227,7 @@ impl Lowering<'_> {
             self.finish(Terminator::Jump(join));
         } else {
             let message = super::places::broken_rule(type_name, field, MADE);
-            self.finish(Terminator::Stop { message, span });
+            self.finish(Terminator::Stop { message, span, through: Box::default() });
         }
         self.current = then;
         Ok(())

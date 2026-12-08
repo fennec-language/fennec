@@ -324,7 +324,7 @@ impl Emit<'_, '_, '_> {
                     format!("  call void @fennec_free(ptr %h{at})\n")
                 };
                 // A header holds a block only when byte 23's top bit is clear, and may hold none.
-                let block = if *kind == Kind::Str && layouts.text_headers() {
+                let block = if *kind == Kind::Str {
                     format!(
                         "  %l{at}_at = getelementptr inbounds i64, ptr %c{at}_at, i64 2\n  %l{at} = load i64, ptr %l{at}_at\n  %b{at} = icmp sgt i64 %l{at}, -1\n  %a{at} = load i64, ptr %c{at}_at\n  %p{at} = select i1 %b{at}, i64 %a{at}, i64 0\n  %h{at} = inttoptr i64 %p{at} to ptr\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept{at}, label %held{at}\nheld{at}:\n"
                     )

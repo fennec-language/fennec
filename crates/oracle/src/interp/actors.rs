@@ -981,24 +981,7 @@ impl Interp {
         let ran = self.lend_names(names, lent).and_then(|()| self.stmts(body));
         self.restore(mark);
         self.pop_scope();
-        let pending = match ran {
-            Ok(()) => None,
-            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Some(flow),
-            // A send to the inbox of a task that's failed or crashed fails with `Closed`, and the
-            // block ends with the task's failure in its place (#1724).
-            Err(flow @ Flow::Fail(..)) if is_closed(&flow) && self.task_stopped(number)? => Some(flow),
-            // Stopped by this block's task failing, the code ends here, and the task's failure comes
-            // out of the line, as the runtime's catch has it.
-            Err(Flow::Crash(why, _)) if why == STOPPED && self.task_stopped(number)? => None,
-            Err(Flow::Fail(..) | Flow::Crash(..)) => {
-                self.give_up();
-                return unsupported("a `with launch` block that fails, which cuts its task short at once");
-            }
-            Err(other) => {
-                self.give_up();
-                return Err(other);
-            }
-        };
+        let pending = self.block_left(ran, number)?;
         if let Some(channel) = channel {
             let mut state = self.sched_state()?;
             if let Some(chan) = state.channels.get_mut(&channel) {
@@ -1056,6 +1039,34 @@ impl Interp {
             }
             Err(other) => Err(other),
         }
+    }
+
+    /// What a `with launch` block's leaving leaves to come out once its task has ended, for a block
+    /// that ran as `ran` with task `number`, or the run given up for one that isn't modeled.
+    fn block_left(&self, ran: Run<()>, number: usize) -> Run<Option<Flow>> {
+        Ok(match ran {
+            Ok(()) => None,
+            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Some(flow),
+            // A send to the inbox of a task that's failed or crashed fails with `Closed`, and the
+            // block ends with the task's failure in its place (#1724).
+            Err(flow @ Flow::Fail(..)) if is_closed(&flow) && self.task_stopped(number)? => Some(flow),
+            // Stopped by this block's task failing, the code ends here, and the task's failure comes
+            // out of the line, as the runtime's catch has it.
+            Err(Flow::Crash(why, _)) if why == STOPPED && self.task_stopped(number)? => None,
+            // Stopped by a task outside this block failing, the stop passes this block's end, once
+            // its task, launched inside the failed task's block and so stopped too, has ended.
+            Err(flow @ Flow::Crash(..)) if matches!(&flow, Flow::Crash(why, _) if why == STOPPED) => {
+                Some(flow)
+            }
+            Err(Flow::Fail(..) | Flow::Crash(..)) => {
+                self.give_up();
+                return unsupported("a `with launch` block that fails, which cuts its task short at once");
+            }
+            Err(other) => {
+                self.give_up();
+                return Err(other);
+            }
+        })
     }
 
     /// Whether the task numbered `number` has ended by failing or crashing.
@@ -1455,23 +1466,23 @@ impl Interp {
 /// at the block of the task whose failure stopped it.
 pub(crate) const STOPPED: &str = "this task was stopped";
 
-/// Whether `me` is stopped, by a task it launched failing or crashing while it's in that task's
-/// block, as `docs/language.md` says: its wait is cut short, after the task's end, so `who`, `me`
-/// or the round it runs, takes in what the task had done. Refused where where it's stopped hangs on
-/// time: `me` slept since it launched the task, and could have been stopped in that sleep or
-/// anywhere after it; or two of its tasks have failed, whose failures come out in an order that
-/// hangs on time too.
+/// Whether `me` is stopped, by a task failing or crashing while `me` is in that task's block, or
+/// was launched inside it, as `docs/language.md` says: its wait is cut short, after the task's end,
+/// so `who`, `me` or the round it runs, takes in what the task had done. Refused where where it's
+/// stopped hangs on time: `me` slept since the task was launched, and could have been stopped in
+/// that sleep or anywhere after it; or two tasks have failed, whose failures come out in an order
+/// that hangs on time too.
 fn cut_short(state: &mut State, me: usize, who: usize) -> Run<bool> {
     let stopped: Vec<usize> = state.actors.get(me).map(|actor| actor.cut_short.clone()).unwrap_or_default();
     if stopped.is_empty() {
         return Ok(false);
     }
     if stopped.len() > 1 {
-        return unsupported("two failed tasks stopping the code that launched them");
+        return unsupported("two failed tasks stopping the same code");
     }
     let slept = state.actors.get(me).map_or(0, |actor| actor.clock.slept);
     if stopped.iter().any(|&task| state.actors.get(task).is_some_and(|task| slept > task.launched_slept)) {
-        return unsupported("a task's failure stopping code that slept since it launched the task");
+        return unsupported("a task's failure stopping code that slept since the task was launched");
     }
     let clocks: Vec<Clock> =
         stopped.iter().filter_map(|&task| state.actors.get(task).map(|task| task.clock.clone())).collect();
@@ -1795,23 +1806,35 @@ fn task_thread(
     // The runtime cuts the block's waits short when its task fails as when it crashes, so its
     // launcher waiting on a reply that will never come reaches the block's end, and the failure
     // comes out there.
+    // A task stopped by another's failure ends quietly, as one stopped by its `stop_after` does,
+    // since its stop was another's doing: nothing comes of it out of its own block.
+    let ended = match ended {
+        Err(Flow::Crash(why, _)) if why == STOPPED => Ok(()),
+        ended => ended,
+    };
     let stopped = matches!(ended, Err(Flow::Crash(..) | Flow::Fail(..)));
     let mut launcher = None;
+    // One stopped that fails or crashes on its own before a wait cuts it short ends quietly if it
+    // crashed, and with its failure a note on the first if it failed, which isn't modeled.
+    let was_stopped = state.actors.get(number).is_some_and(|actor| !actor.cut_short.is_empty());
+    let why = if stopped && was_stopped {
+        Some("a task stopped by another's failure failing or crashing itself")
+    } else {
+        None
+    };
     if let Some(actor) = state.actors.get_mut(number) {
         actor.state = Doing::Ended;
         actor.ended = Some(ended);
         launcher = actor.launcher;
     }
-    if stopped
-        && let Some(launcher) = launcher
-        && !stop_block(&mut state, number, launcher)
-    {
+    let refused = match (why, launcher) {
+        (Some(why), _) => Err(why),
+        (None, Some(launcher)) if stopped => stop_block(&mut state, number, launcher),
+        _ => Ok(()),
+    };
+    if let Err(why) = refused {
         if let Ok(mut refused) = shared.refused.lock() {
-            refused.get_or_insert_with(|| {
-                super::Refusal::NotModeled(
-                    "a task's failure stopping another task still at work beside it".to_owned(),
-                )
-            });
+            refused.get_or_insert_with(|| super::Refusal::NotModeled(why.to_owned()));
         }
         state.given_up = true;
         drop(state);
@@ -1838,10 +1861,12 @@ fn task_thread(
 }
 
 /// A task that fails or crashes stops its block's code: its launcher, and the threads running rounds
-/// it handed on, which are in the block too. Gives back false, stopping nothing, when another task
-/// of the block is still at work: it would be stopped as well, which the oracle doesn't model, as
-/// what it does before it's stopped hangs on time.
-fn stop_block(state: &mut State, number: usize, launcher: usize) -> bool {
+/// it handed on, which are in the block too. It stops the block's other tasks launched inside the
+/// block, after it, at once: each wait they're in or come to is cut short, as the code's are.
+/// Refused, stopping nothing, where the block has a task launched before it still at work, which
+/// is stopped only as the failure passes its own block's end, or a task to stop has tasks or
+/// rounds of its own still at work, which its stop would reach in turn.
+fn stop_block(state: &mut State, number: usize, launcher: usize) -> Result<(), &'static str> {
     let mut block = vec![launcher];
     while let Some(more) = state.actors.iter().enumerate().position(|(at, actor)| {
         !block.contains(&at)
@@ -1850,21 +1875,36 @@ fn stop_block(state: &mut State, number: usize, launcher: usize) -> bool {
     }) {
         block.push(more);
     }
-    let beside_at_work = (0..state.actors.len()).any(|other| {
-        other != number
-            && !block.contains(&other)
-            && block.iter().any(|&top| state.is_under(other, top))
-            && !matches!(state.actors.get(other).map(|actor| &actor.state), Some(Doing::Ended))
-    });
-    if beside_at_work {
-        return false;
+    let at_work = |state: &State, other: usize| {
+        !matches!(state.actors.get(other).map(|actor| &actor.state), Some(Doing::Ended))
+    };
+    let mut inside = Vec::new();
+    for other in 0..state.actors.len() {
+        if other == number
+            || block.contains(&other)
+            || !block.iter().any(|&top| state.is_under(other, top))
+            || !at_work(state, other)
+        {
+            continue;
+        }
+        // The code can't have left this task's block while it ran, so one launched after it, from
+        // the block or from a task launched there, was launched inside it.
+        if other < number {
+            return Err("a task's failure stopping a task launched before it");
+        }
+        let has_own = (0..state.actors.len())
+            .any(|under| under != other && state.is_under(under, other) && at_work(state, under));
+        if has_own {
+            return Err("a task's failure stopping a task with tasks or rounds of its own at work");
+        }
+        inside.push(other);
     }
-    for at in block {
+    for at in block.into_iter().chain(inside) {
         if let Some(actor) = state.actors.get_mut(at) {
             actor.cut_short.push(number);
         }
     }
-    true
+    Ok(())
 }
 
 /// Whether a failure is a `Closed`, as a send to a closed channel fails with.

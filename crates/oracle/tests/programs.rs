@@ -5483,6 +5483,63 @@ fn a_failing_task_stops_its_block_s_code() {
     );
 }
 
+/// A task that fails or crashes stops the block's other tasks launched inside it, after it, at once,
+/// as `docs/language.md` says: a reader waiting on a channel nothing sends to is cut short, ending
+/// quietly, what it printed before its wait stays printed, and the crash comes out of the outer
+/// `with launch` line, past the reader's own block's end (#3273). A task launched before the one
+/// that failed is stopped only as the failure passes its own block's end, which is refused.
+#[test]
+fn a_task_s_failure_stops_the_tasks_launched_inside_its_block() {
+    prints(
+        "
+        from std.concurrent import Channel, Closed, Crashed, channel
+
+        def crasher():
+            short = [1, 2]
+            _ = short[5]
+
+        def reads(silent: Channel[int], stdout: Stdout):
+            stdout.print('reader up')
+            _ = silent.receive()
+            stdout.print('reader heard')
+
+        def waited(answer: Channel[int], silent: Channel[int], stdout: Stdout) fails Closed | Crashed:
+            with launch(() => crasher())?:
+                with launch(() => reads(silent, stdout))?:
+                    got = answer.receive()
+                    stdout.print(f'heard {got is not None}')
+
+        def main(stdout: Stdout):
+            with channel[int](size=1) as answer, channel[int](size=1) as silent:
+                waited(answer, silent, stdout) except why:
+                    stdout.print(f'then {why}')
+            stdout.print('done')
+        ",
+        "reader up\nthen the task crashed\ndone\n",
+    );
+    let (_, ended) = ran("
+        from std.concurrent import Channel, Closed, Crashed, channel
+
+        def crasher():
+            short = [1, 2]
+            _ = short[5]
+
+        def reads(silent: Channel[int]):
+            _ = silent.receive()
+
+        def waited(answer: Channel[int], silent: Channel[int]) fails Closed | Crashed:
+            with launch(() => reads(silent))?:
+                with launch(() => crasher())?:
+                    _ = answer.receive()
+
+        def main(stdout: Stdout):
+            with channel[int](size=1) as answer, channel[int](size=1) as silent:
+                waited(answer, silent) except why:
+                    stdout.print(f'then {why}')
+        ");
+    assert_eq!(ended, Ended::Unsupported("a task's failure stopping a task launched before it".to_owned()));
+}
+
 /// A task that ends with messages left in its inbox: whether its launcher's sends of them came
 /// before it ended, and were left, or after, and failed with `Closed`, hangs on time, so each is
 /// tried, on a run of its own, and the runs have to end the same. A task failing on the first of

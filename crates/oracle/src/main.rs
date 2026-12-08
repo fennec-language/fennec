@@ -123,8 +123,9 @@ fn say_err(text: &str) {
 }
 
 /// Runs the program at `path` given `args`, and what this was given on standard input, read
-/// whole first. Standard input that's a terminal gives it nothing, as the oracle isn't
-/// interactive: the program reads none.
+/// whole the first time the program reads it, so a program that never reads it doesn't wait for it
+/// to end. Standard input that's a terminal gives it nothing, as the oracle isn't interactive: the
+/// program reads none.
 ///
 /// Given `verdict`, how the run ended is written to that file, as `--verdict` says in `USAGE`.
 /// Exit code 3 alone can't say it, as a program's `main` may return 3, nor can a line of
@@ -132,20 +133,11 @@ fn say_err(text: &str) {
 /// writes is held in memory. The file mustn't be there before, so one left from another run
 /// can't say it either.
 fn run(path: &str, args: &[&str], verdict: Option<&str>) -> ExitCode {
-    use std::io::{IsTerminal as _, Read as _};
     if let Err(code) = fresh_verdict(verdict) {
         return code;
     }
-    let mut stdin = Vec::new();
-    let input = std::io::stdin();
-    if !input.is_terminal()
-        && let Err(err) = input.lock().read_to_end(&mut stdin)
-    {
-        say_err(&format!("couldn't read standard input: {err}"));
-        return ExitCode::from(2);
-    }
     let args = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::current().given(args, stdin));
+    let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::current().given_own_input(args));
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&outcome.stdout);
     let _ = out.flush();

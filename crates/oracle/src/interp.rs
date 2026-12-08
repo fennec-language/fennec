@@ -216,7 +216,7 @@ pub(crate) struct Shared {
     /// The arguments the program was given, without its own name.
     pub(crate) args: Arc<[String]>,
     /// Its standard input, and how much of it has been read.
-    pub(crate) stdin: Mutex<(Arc<[u8]>, usize)>,
+    pub(crate) stdin: Mutex<(disk::Input, usize)>,
 }
 
 impl Shared {
@@ -244,7 +244,7 @@ impl Shared {
             sched: actors::Sched::default(),
             quiet: std::sync::atomic::AtomicBool::new(false),
             args: Arc::clone(&workdir.args),
-            stdin: Mutex::new((Arc::clone(&workdir.stdin), 0)),
+            stdin: Mutex::new((workdir.stdin.clone(), 0)),
         }
     }
 

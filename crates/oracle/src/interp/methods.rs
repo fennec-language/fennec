@@ -295,7 +295,7 @@ impl Interp {
                 _ => unsupported("`stdout.write` of several values"),
             },
             (Cap::Stdin, "lines") => self.stdin_lines(span),
-            (Cap::Stdin, "read_line") => Ok(self.stdin_line()),
+            (Cap::Stdin, "read_line") => self.stdin_line(span),
             (Cap::Stdin, "read_chunk") => match args {
                 [Value::Int(size)] => self.stdin_chunk(*size, span),
                 _ => unsupported("`stdin.read_chunk` with these arguments"),
@@ -1220,20 +1220,31 @@ impl Interp {
 /// was given, read from where the last read stopped.
 /// Rests on: harness.
 impl Interp {
-    /// What's left of standard input, taken off it.
-    fn stdin_taken(&self, most: usize) -> Run<Vec<u8>> {
+    /// `take` given what's left of standard input, read first if it hasn't been, giving back what
+    /// it took off it and what it made of that.
+    fn stdin_with<T>(&self, span: Span, take: impl FnOnce(&[u8]) -> (usize, T)) -> Run<T> {
         let Ok(mut held) = self.shared.stdin.lock() else { return lost("standard input was lost") };
-        let (bytes, at) = &mut *held;
-        let rest = bytes.get(*at..).unwrap_or_default();
-        let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();
-        *at += taken.len();
-        Ok(taken)
+        let bytes = match held.0.bytes() {
+            Ok(bytes) => bytes,
+            Err(why) => return crash(format!("couldn't read input: {why}"), span),
+        };
+        let (taken, made) = take(bytes.get(held.1..).unwrap_or_default());
+        held.1 += taken;
+        Ok(made)
+    }
+
+    /// What's left of standard input, up to `most` bytes, taken off it.
+    fn stdin_taken(&self, most: usize, span: Span) -> Run<Vec<u8>> {
+        self.stdin_with(span, |rest| {
+            let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();
+            (taken.len(), taken)
+        })
     }
 
     /// `stdin.lines()`: every line left, each without its `\n` and a `\r` before it. Text that
     /// isn't UTF-8 stops the program.
     fn stdin_lines(&self, span: Span) -> Run<Value> {
-        let rest = self.stdin_taken(usize::MAX)?;
+        let rest = self.stdin_taken(usize::MAX, span)?;
         let Ok(text) = String::from_utf8(rest) else {
             return crash("couldn't read input: stream did not contain valid UTF-8", span);
         };
@@ -1252,19 +1263,17 @@ impl Interp {
 
     /// `stdin.read_line()`: the next line, without its `\n` and a `\r` before it, any bytes that
     /// aren't UTF-8 replaced, or `None` at the end.
-    fn stdin_line(&self) -> Value {
-        let Ok(mut held) = self.shared.stdin.lock() else { return Value::None };
-        let (bytes, at) = &mut *held;
-        let rest = bytes.get(*at..).unwrap_or_default();
-        if rest.is_empty() {
-            return Value::None;
-        }
-        let end = rest.iter().position(|byte| *byte == b'\n').map_or(rest.len(), |newline| newline + 1);
-        let mut line = rest.get(..end).unwrap_or_default();
-        *at += end;
-        line = line.strip_suffix(b"\n").unwrap_or(line);
-        line = line.strip_suffix(b"\r").unwrap_or(line);
-        Value::Str(Text::from(String::from_utf8_lossy(line).into_owned()))
+    fn stdin_line(&self, span: Span) -> Run<Value> {
+        self.stdin_with(span, |rest| {
+            if rest.is_empty() {
+                return (0, Value::None);
+            }
+            let end = rest.iter().position(|byte| *byte == b'\n').map_or(rest.len(), |newline| newline + 1);
+            let mut line = rest.get(..end).unwrap_or_default();
+            line = line.strip_suffix(b"\n").unwrap_or(line);
+            line = line.strip_suffix(b"\r").unwrap_or(line);
+            (end, Value::Str(Text::from(String::from_utf8_lossy(line).into_owned())))
+        })
     }
 
     /// `stdin.read_chunk(size)`: up to `size` bytes of what's left, empty at the end.
@@ -1272,6 +1281,6 @@ impl Interp {
         let Ok(size) = usize::try_from(size) else {
             return crash(format!("`read_chunk` can't give {size} bytes"), span);
         };
-        Ok(Value::Bytes(self.stdin_taken(size)?))
+        Ok(Value::Bytes(self.stdin_taken(size, span)?))
     }
 }

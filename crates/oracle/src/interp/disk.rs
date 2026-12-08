@@ -39,21 +39,56 @@ pub struct Workdir {
     home: Option<Home>,
     /// The arguments the program is given, without its own name.
     pub(crate) args: std::sync::Arc<[String]>,
-    /// What it's given on standard input, all of it.
-    pub(crate) stdin: std::sync::Arc<[u8]>,
+    /// What it reads on standard input.
+    pub(crate) stdin: Input,
+}
+
+/// What a program reads on standard input: given whole, or the oracle's own, read whole the first
+/// time the program reads any of it. A program that never reads it doesn't wait for it to end, as
+/// a compiled one doesn't, and every order of its tasks' messages reads the same bytes.
+/// Rests on: harness.
+#[derive(Clone, Debug)]
+pub(crate) enum Input {
+    Given(std::sync::Arc<[u8]>),
+    Own(std::sync::Arc<std::sync::OnceLock<Result<std::sync::Arc<[u8]>, String>>>),
+}
+
+impl Input {
+    /// All of it, or why it couldn't be read. A terminal gives nothing, as the oracle isn't
+    /// interactive.
+    pub(crate) fn bytes(&self) -> Result<std::sync::Arc<[u8]>, String> {
+        match self {
+            Input::Given(bytes) => Ok(std::sync::Arc::clone(bytes)),
+            Input::Own(read) => read
+                .get_or_init(|| {
+                    use std::io::{IsTerminal as _, Read as _};
+                    let input = std::io::stdin();
+                    let mut bytes = Vec::new();
+                    if !input.is_terminal() {
+                        input.lock().read_to_end(&mut bytes).map_err(|err| err.to_string())?;
+                    }
+                    Ok(std::sync::Arc::from(bytes))
+                })
+                .clone(),
+        }
+    }
 }
 
 impl Workdir {
     /// The folder the oracle runs in, as it is: what's in it is looked at, never changed.
     pub fn current() -> Workdir {
         let home = std::env::current_dir().ok().and_then(|folder| home_of(&folder, false));
-        Workdir { home, args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
+        Workdir { home, args: std::sync::Arc::from([]), stdin: Input::Given(std::sync::Arc::from([])) }
     }
 
     /// A folder at `path`, which has to be absolute, that's empty when the program starts, as a
     /// fresh temporary one is. The disk is never looked at for what's in it.
     pub fn empty(path: &Path) -> Workdir {
-        Workdir { home: home_of(path, true), args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
+        Workdir {
+            home: home_of(path, true),
+            args: std::sync::Arc::from([]),
+            stdin: Input::Given(std::sync::Arc::from([])),
+        }
     }
 
     /// The same, with the program given `args`, without its own name, and `stdin` on standard
@@ -62,7 +97,16 @@ impl Workdir {
     #[must_use]
     pub fn given(mut self, args: Vec<String>, stdin: Vec<u8>) -> Workdir {
         self.args = std::sync::Arc::from(args);
-        self.stdin = std::sync::Arc::from(stdin);
+        self.stdin = Input::Given(std::sync::Arc::from(stdin));
+        self
+    }
+
+    /// The same, with the program given `args`, without its own name, and the oracle's own
+    /// standard input, read the first time the program reads it.
+    #[must_use]
+    pub fn given_own_input(mut self, args: Vec<String>) -> Workdir {
+        self.args = std::sync::Arc::from(args);
+        self.stdin = Input::Own(std::sync::Arc::default());
         self
     }
 }

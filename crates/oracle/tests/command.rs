@@ -131,6 +131,69 @@ fn a_file_left_from_another_run_is_refused_before_this_one_runs() {
     assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
 }
 
+/// Waits for `child` to end, killing it past 30 seconds, and gives back its exit code and what it
+/// printed, or `None` for one still going then.
+fn ended_within(mut child: std::process::Child) -> std::io::Result<Option<(Option<i32>, String)>> {
+    let started = std::time::Instant::now();
+    while child.try_wait()?.is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ran = child.wait_with_output()?;
+    Ok(Some((ran.status.code(), String::from_utf8_lossy(&ran.stdout).into_owned())))
+}
+
+/// `fennec-oracle run` on `program`, written to `test.fen` in `folder`, with its standard input a
+/// pipe this holds.
+fn run_piped(folder: &Folder, program: &str) -> std::io::Result<std::process::Child> {
+    let path = folder.0.join("test.fen");
+    std::fs::write(&path, program)?;
+    Command::new(env!("CARGO_BIN_EXE_fennec-oracle"))
+        .args(["run", "--verdict"])
+        .arg(folder.verdict())
+        .arg(&path)
+        .current_dir(&folder.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Standard input is read the first time the program reads it, as a compiled program's is, so a
+/// program that never reads it ends while what gave it input keeps it open (#3274).
+#[test]
+fn a_program_that_never_reads_its_input_doesnt_wait_for_it_to_end() {
+    let folder = Folder::new("open-input").unwrap();
+    let mut child =
+        run_piped(&folder, "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n    return\n").unwrap();
+    // Held open until the run has ended.
+    let input = child.stdin.take();
+    let ended = ended_within(child).unwrap();
+    drop(input);
+    assert_eq!(ended, Some((Some(0), "hi\n".to_owned())), "it waited for its input to end");
+    assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
+}
+
+/// A program that reads its input gets all of it, once what gave it closes it.
+#[test]
+fn a_program_that_reads_its_input_gets_it() {
+    use std::io::Write as _;
+    let folder = Folder::new("read-input").unwrap();
+    let mut child = run_piped(
+        &folder,
+        "def main(stdout: Stdout, stdin: Stdin):\n    for line in stdin.lines():\n        stdout.print(f\"got {line}\")\n    return\n",
+    )
+    .unwrap();
+    child.stdin.take().unwrap().write_all(b"one\ntwo\n").unwrap();
+    let ended = ended_within(child).unwrap();
+    assert_eq!(ended, Some((Some(0), "got one\ngot two\n".to_owned())));
+    assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
+}
+
 /// Runs `fennec-oracle compare --verdict <verdict.txt> --fennec <fennec> test.fen` on `program`,
 /// in a folder of its own, giving its exit code and its verdict.
 fn compared(name: &str, program: &str, fennec: &str) -> std::io::Result<(Option<i32>, String)> {

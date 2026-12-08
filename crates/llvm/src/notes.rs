@@ -26,7 +26,7 @@ impl Emit<'_, '_, '_> {
                 let at = self.notes_in(&slot, &kind, true)?.ok_or("a note on something without notes")?;
                 let (value, text_kind) = self.operand(text)?;
                 // The runtime takes over the text's block.
-                let block = if text_kind == Kind::Str && self.headers() {
+                let block = if text_kind == Kind::Str {
                     self.owned_text_block(&value)
                 } else {
                     self.retain(&value);

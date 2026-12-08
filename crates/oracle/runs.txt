@@ -121,6 +121,7 @@ parallel_loops.fen
 parallel_put_back.fen
 parallel_streams.fen
 particles.fen
+parts_at_once.fen
 path.fen
 path_inside.fen
 path_inside_windows.fen

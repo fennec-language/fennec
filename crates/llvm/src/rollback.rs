@@ -765,13 +765,8 @@ impl Emit<'_, '_, '_> {
         } else {
             said
         };
-        let block = if self.headers() {
-            let block = self.owned_text_block(&said);
-            self.release_kind(&said, &returns);
-            block
-        } else {
-            said
-        };
+        let block = self.owned_text_block(&said);
+        self.release_kind(&said, &returns);
         let address = self.temp();
         self.line(&format!("{address} = ptrtoint ptr {block} to i64"));
         self.line(&format!("call void @fennec_crash_note(i64 {number}, i64 {address})"));
@@ -819,7 +814,7 @@ impl Emit<'_, '_, '_> {
     fn words_of(&self, kind: &Kind, at: u32, words: &mut Vec<(u32, Word)>) -> Result<(), String> {
         match kind {
             Kind::Int | Kind::Float | Kind::Bool | Kind::U64 | Kind::F32 => words.push((at, Word::Plain)),
-            Kind::Str | Kind::MaybeText if self.headers() => words.push((at, Word::Header)),
+            Kind::Str | Kind::MaybeText => words.push((at, Word::Header)),
             // An enum holding nothing counted is only words.
             Kind::Enum(_) if !self.holds_inline(kind) => {
                 let size = kind.size(self.module.layouts);
@@ -998,7 +993,7 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn save_before_store(&mut self, block: &str, place: &str, kind: &Kind) -> bool {
         // An optional string is a header too, all zero for `None`: saved as one word, its other
         // two stayed as the failed write left them, and what came back was a mix of the two.
-        if matches!(kind, Kind::Str | Kind::MaybeText) && self.headers() {
+        if matches!(kind, Kind::Str | Kind::MaybeText) {
             self.declare("declare void @fennec_lock_save_text(i64, i64, i64, i64, i64) nounwind");
             let (block, word) = self.word_in(block, place);
             let mut words = Vec::with_capacity(3);

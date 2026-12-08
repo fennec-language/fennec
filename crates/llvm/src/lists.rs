@@ -316,17 +316,12 @@ impl Emit<'_, '_, '_> {
                 let place = self.offset(at, offset);
                 let block = match &held {
                     // A string's block, when its header holds one: null when it's inline or `None`.
-                    Kind::Str | Kind::MaybeText if self.headers() => {
+                    Kind::Str | Kind::MaybeText => {
                         let header = self.temp();
                         self.line(&format!("{header} = load {}, ptr {place}", crate::headers::HEADER));
                         self.header_block(&header)
                     }
-                    Kind::Str
-                    | Kind::List(_)
-                    | Kind::Dict(..)
-                    | Kind::Boxed(_)
-                    | Kind::Bytes
-                    | Kind::Maybe(_) => {
+                    Kind::List(_) | Kind::Dict(..) | Kind::Boxed(_) | Kind::Bytes | Kind::Maybe(_) => {
                         let block = self.temp();
                         self.line(&format!("{block} = load ptr, ptr {place}"));
                         block
@@ -1318,9 +1313,8 @@ impl Emit<'_, '_, '_> {
                         }
                         // An `f32` is held as the `double` that's exactly its value.
                         Kind::Float | Kind::F32 => self.float_compare(BinOp::Eq, (&x, &y)),
-                        Kind::Str if self.headers() => self.same_headers(&x, &y),
+                        Kind::Str => self.same_headers(&x, &y),
                         Kind::MaybeText => self.same_maybe_headers(&x, &y),
-                        Kind::Str => self.string_binary(BinOp::Eq, (&x, &y))?,
                         // A block of any kind goes to the runtime, which compares it by its shape,
                         // as it does a boxed value's.
                         Kind::Boxed(_)
@@ -2007,10 +2001,7 @@ impl Emit<'_, '_, '_> {
             return self.dict_read(dest, &list, (key, value), index, span);
         }
         if kind == Kind::Str {
-            if self.headers() {
-                return self.header_index(dest, &list, index, span);
-            }
-            return self.on_blocks([&list], |emit, [block]| emit.string_index(dest, &block, index, span));
+            return self.header_index(dest, &list, index, span);
         }
         if kind == Kind::Bytes {
             return self.bytes_index(dest, &list, index, span);
@@ -2603,18 +2594,8 @@ impl Emit<'_, '_, '_> {
                 ));
                 return self.assign(dest, &part);
             }
-            Kind::Str if self.headers() => {
-                let part = self.header_slice(&object, (&start, &end), span);
-                return self.assign(dest, &part);
-            }
             Kind::Str => {
-                self.declare("declare ptr @fennec_str_slice(ptr, i64, i64, i64, i64) nounwind");
-                let (from, to) = self.place_in_source(span);
-                self.on_blocks([&object], |emit, [block]| {
-                    emit.line(&format!("{part} = call ptr @fennec_str_slice(ptr {block}, i64 {start}, i64 {end}, i64 {from}, i64 {to})"));
-                });
-                self.leave_if_failed();
-                let part = self.text_value(&part);
+                let part = self.header_slice(&object, (&start, &end), span);
                 return self.assign(dest, &part);
             }
             Kind::List(_) => {

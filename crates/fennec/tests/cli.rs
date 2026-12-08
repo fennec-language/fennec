@@ -4593,8 +4593,8 @@ def main(net: Net, stdout: Stdout) -> int:
     assert_eq!(hints, said, "{shown}");
 }
 
-/// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
-/// side among them, so the program it leaves checks and prints what it did.
+/// `fennec fix` makes the fixes of what `fennec check` refuses, a bare `True` among positional
+/// arguments among them, so the program it leaves checks and prints what it did.
 #[test]
 fn fix_names_an_argument_beside_one_of_its_type() {
     let dir = scratch("fix_positional").unwrap();
@@ -4602,24 +4602,25 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     let path = program.to_string_lossy().into_owned();
     std::fs::write(
         &program,
-        "def area(width: int, height: int) -> int:\n    return width * height\n\ndef main(stdout: Stdout):\n    \
-         stdout.print(area(3, 4))\n",
+        "def shout(text: str, loud: bool) -> str:\n    if loud:\n        return text.upper()\n    return text\n\n\
+         def main(stdout: Stdout):\n    stdout.print(shout(\"hi\", True))\n",
     )
     .unwrap();
     assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
     let fixed = fennec(&["fix", &path], "").unwrap();
     assert!(fixed.status.success(), "{}", text(&fixed.stderr));
     let after = std::fs::read_to_string(&program).unwrap();
-    assert!(after.contains("area(3, height=4)"), "{after}");
+    assert!(after.contains("shout(\"hi\", loud=True)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
-    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "HI\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// An argument written as its parameter's name needn't be named however the name was bound, as
-/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
-/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
-/// to name `line=`, though `name` was a plain local's.
+/// by `with ... as name`. Checking a program to run gives a `with`'s name one of the compiler's
+/// own, and the rule was asked after that, so `act(name, line)` was told to name `line=`, though
+/// `name` was a plain local's. Since 2026-12-07 a swap of two of one type is a hint, which `check`
+/// doesn't refuse.
 #[test]
 fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
     let dir = scratch("with_named_argument").unwrap();
@@ -4639,13 +4640,12 @@ fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
     std::fs::write(&program, greet("act(line, name)")).unwrap();
     let swapped = fennec(&["check", &path], "").unwrap();
-    assert_eq!(swapped.status.code(), Some(1));
-    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    assert!(swapped.status.success(), "{}", text(&swapped.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
-/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// A source called in a `with` is a call like any other, so a bare `True` among its positional
+/// arguments is refused there too. Asked of the program after it was lowered, the rule never saw
 /// the source's own call.
 #[test]
 fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
@@ -4654,19 +4654,19 @@ fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
     let path = program.to_string_lossy().into_owned();
     let joined = |call: &str| {
         format!(
-            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
-             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+            "def joined(first: str, loud: bool) -> with str:\n    lend f\"{{first}}{{loud}}\"\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    \
              with {call} as both:\n        stdout.print(both)\n"
         )
     };
-    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    std::fs::write(&program, joined("joined(left, True)")).unwrap();
     let unnamed = fennec(&["check", &path], "").unwrap();
     assert_eq!(unnamed.status.code(), Some(1));
-    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
-    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    assert!(text(&unnamed.stderr).contains("a bare `True` doesn't say what it's for: name it, as `loud=`"));
+    std::fs::write(&program, joined("joined(left, loud=True)")).unwrap();
     let checked = fennec(&["check", &path], "").unwrap();
     assert!(checked.status.success(), "{}", text(&checked.stderr));
-    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "aTrue\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

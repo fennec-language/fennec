@@ -1,5 +1,6 @@
-def area(width: int, height: int) -> int:
-    return width * height
+def shout(text: str, loud: bool) -> str:
+    if loud: return text.upper()
+    return text
 
 def main(stdout: Stdout):
-    stdout.print(area(3, 4))
+    stdout.print(shout("hi", True))

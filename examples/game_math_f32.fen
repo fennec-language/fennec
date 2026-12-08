@@ -143,12 +143,12 @@ def matrices(stdout: Stdout, turn: Quat, other: Quat, point: Vec3, arrow: Vec3, 
     flat_matrix = Mat4.scaling(Vec3(x=1.0, y=0.0, z=1.0))
     stdout.print("mat4 inverse flat:", flat_matrix.inverse() is None)
 
-test "a rotation and its inverse undo each other"():
+test "a rotation and its inverse undo each other":
     turn = Quat.from_axis_angle(Vec3(x=0.0, y=1.0, z=0.0), 1.2)
     back = turn.inverse().rotate(turn.rotate(Vec3(x=1.0, y=2.0, z=3.0)))
     assert (back - Vec3(x=1.0, y=2.0, z=3.0)).length() < 1e-5
 
-test "a matrix times its inverse is the identity"():
+test "a matrix times its inverse is the identity":
     place = Mat4.from_scale_rotation_translation(
         scale=Vec3(x=2.0, y=3.0, z=0.5),
         rotation=Quat.from_rotation_x(0.7),

@@ -35,7 +35,7 @@ def word_of(text: str) -> str:
 def server() -> Server:
     return Server(name="den", port=8080, tags=["a", "b"], limits={"cpu": 2, "memory": 512})
 
-test "a key or a table given twice fails, however it's spelled"():
+test "a key or a table given twice fails, however it's spelled":
     for text in ["a = 1\n\"a\" = 2", "a = 1\n'a' = 2", "a = 1\n\"\\u0061\" = 2"]:
         assert why_not(text) == "`a` is defined twice, at line 2, column 1"
     assert (
@@ -60,7 +60,7 @@ test "a key or a table given twice fails, however it's spelled"():
     )
     assert toml.loads[Server](toml.dumps(server()))? == server()
 
-test "a number past an int, or in a form TOML doesn't have, fails"():
+test "a number past an int, or in a form TOML doesn't have, fails":
     assert toml.loads[Count]("a = 0x7FFFFFFFFFFFFFFF")? == Count(amount=9_223_372_036_854_775_807)
     for number in ["0x8000000000000000", "0o1777777777777777777777"]:
         assert why_not(f"a = {number}") == f"`{number}` is too big for an int, at line 1, column 5"
@@ -72,7 +72,7 @@ test "a number past an int, or in a form TOML doesn't have, fails"():
     assert toml.loads[Count]("a = -0")? == Count(amount=0)
     assert toml.loads[Server](toml.dumps(server()))? == server()
 
-test "a control character in a string or a comment fails, named by its code"():
+test "a control character in a string or a comment fails, named by its code":
     said = "a string can't hold a control character; write an escape like `\\u0007`"
     for text in ["a = \"x\x00y\"", "a = 'x\x7fy'", "a = \"\"\"x\x01y\"\"\"", "a = '''x\x1by'''"]:
         assert word_of(text).startswith(said)
@@ -87,7 +87,7 @@ test "a control character in a string or a comment fails, named by its code"():
     assert word_of("a = \"\\u0000\"") == "\x00"
     assert toml.loads[Server](toml.dumps(server()))? == server()
 
-test "a carriage return is only ever before a line feed"():
+test "a carriage return is only ever before a line feed":
     for text in ["a = 1\r", "a = 1\rb = 2"]:
         assert why_not(text).startswith(
             "expected the end of the line, but found the control character U+000D",
@@ -101,13 +101,13 @@ test "a carriage return is only ever before a line feed"():
         assert why_not(text) != "loaded"
     assert toml.loads[Server](toml.dumps(server()))? == server()
 
-test "a byte order mark is named, not read as a key"():
+test "a byte order mark is named, not read as a key":
     assert (
         why_not("\ufeffa = 1")
         == "expected a key, but found a byte order mark, U+FEFF, at line 1, column 1"
     )
 
-test "a string's quotes and escapes are read as TOML has them"():
+test "a string's quotes and escapes are read as TOML has them":
     assert word_of("a = \"\"\"a\"\"\"\"\"") == "a\"\""
     assert (
         word_of("a = \"\"\"a\"\"\"\"\"\"")
@@ -121,14 +121,14 @@ test "a string's quotes and escapes are read as TOML has them"():
     for text in ["a = \"x", "a = 'x", "a = \"x\ny\"", "a = \"\\"]:
         assert word_of(text).startswith("this string never ends")
 
-test "nesting past the limit fails, in arrays and inline tables"():
+test "nesting past the limit fails, in arrays and inline tables":
     deep = 501
     arrays = "a = " + "[" * deep + "]" * deep
     assert why_not(arrays).startswith("arrays and tables nest more than 500 deep here")
     tables = "a = " + "{b = " * deep + "1" + "}" * deep
     assert why_not(tables).startswith("arrays and tables nest more than 500 deep here")
 
-test "a document cut short anywhere fails, and the next read starts fresh"():
+test "a document cut short anywhere fails, and the next read starts fresh":
     whole = toml.dumps(server())
     for end in range(len(whole)):
         part = whole[0:end]

@@ -94,4 +94,4 @@ def main(net: Net, fs: Fs, args: Args, stdout: Stdout) fails NetError | SqlError
         _ = db.execute(t"create table if not exists notes (id integer primary key, body text)")?
         with net.listen(0)? as server:
             stdout.print(server.port)
-            server.serve(request => respond(stats, db, fs, dir, request))
+            server.serve((request) => respond(stats, db, fs, dir, request))

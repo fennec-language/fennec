@@ -24,7 +24,6 @@ notes-never-in-failure-text | an error's notes are never part of how it prints |
 ordering-through-def-lt | values order through a type's own `def <` | 1
 parallel-results-in-order-first-failure-first | a `parallel` call gives its results in the list's order, and passes up the first round's failure by position | 1
 parallel-rounds-after-a-stop-may-not-run | rounds after one that failed or broke out may run or not | 2
-parallel-rounds-run-beside-each-other | a `parallel` call's rounds run beside each other, so their sends, sleeps and waits overlap | 6
 parallel-sum-tree-or-order | which `sum` over `parallel` adds in the runtime's fixed tree and which in order | 1
 rule-runs-before-def-set-write-back | a struct's `where` rules run on a part lent from it before a type's own `def []=` writes it back | 1
 rule-stop-said-at-return | a `where` rule broken by an item a `return` leaves a `for ref` with stops at the `return` | 1

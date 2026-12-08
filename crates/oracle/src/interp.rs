@@ -378,7 +378,7 @@ pub(crate) struct Interp {
     /// The `parallel` rounds this thread runs inside, the innermost last. Each round is one of
     /// its own to the channels it uses, as it runs on a thread of its own in the compiled
     /// program, and gets the number they know it by the first time it uses one.
-    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
+    /// Rests on: parallel-call-runs-rounds-same.
     pub(crate) rounds_as: Vec<Option<usize>>,
     /// The `parallel` calls whose rounds this thread runs, the innermost last, each with whether
     /// the rounds after the one running now were handed to a thread of their own.

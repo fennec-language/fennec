@@ -55,7 +55,7 @@
 //! and it can wait for them.
 //! What a task's block and the task itself reach, printing, the file system and `shared` values,
 //! is held to what `tasks.rs` says, each seeing the launch from its own side.
-//! Rests on: unpromised parallel-rounds-run-beside-each-other.
+//! Rests on: parallel-call-runs-rounds-same.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -207,7 +207,7 @@ impl Actor {
 /// how far `sleep`s have moved the system's clock on, in nanoseconds, without waiting: an
 /// actor's own and those of whatever happened before what it does now, which is as long as the
 /// compiled program would have waited by then, since what runs side by side sleeps at once.
-/// Rests on: unpromised parallel-rounds-run-beside-each-other.
+/// Rests on: parallel-call-runs-rounds-same.
 #[derive(Clone, Default)]
 struct Clock {
     steps: Vec<u64>,
@@ -721,7 +721,7 @@ impl Interp {
     /// is there before a receive takes the next message, and a round can wait on one after it.
     /// The thread is given a copy of the names the call's rounds read and of what they run
     /// inside, and runs them from the call's `Work`.
-    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
+    /// Rests on: parallel-call-runs-rounds-same.
     pub(crate) fn hand_on_rounds(&mut self, channel: i64) -> Run<()> {
         for at in 0..self.handing.len() {
             let Some(handing) = self.handing.get(at) else { break };

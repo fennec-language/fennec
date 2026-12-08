@@ -332,7 +332,7 @@ impl Interp {
     /// all in a round that may not run, or in a stream's item, which runs alongside its reader; a
     /// receive while rounds after it haven't run here, whose messages could be the next; and a
     /// close, which other rounds' sends could come before or after.
-    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
+    /// Rests on: parallel-call-runs-rounds-same.
     pub(crate) fn channel_in_rounds(&self, channel: i64, used: ChannelUse) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
             return lost("a `parallel` call was lost");
@@ -467,7 +467,7 @@ impl Interp {
     /// rest run as rounds that may not run: their failures are passed over, since the first
     /// round's is the one passed up, and refused after a `break`, which would pass up a failure
     /// or not.
-    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
+    /// Rests on: parallel-call-runs-rounds-same.
     fn rounds(&mut self, count: usize, work: Option<Arc<Work>>, each: &mut Each<'_>) -> Run<Ran> {
         let scope = self.shared.scopes.lock().map_or(0, |scopes| scopes.len());
         self.push_call(false, count)?;

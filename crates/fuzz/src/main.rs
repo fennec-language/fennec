@@ -294,17 +294,7 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         options.names.iter().map(|name| target_named(name)).collect::<Result<_, _>>()?
     };
     let native = |target: &&Target| {
-        [
-            targets::LLVM.name,
-            targets::RANDOM_PROGRAMS.name,
-            targets::REPLAY.name,
-            targets::KILLED_WRITES.name,
-            targets::FAULT_WRITES.name,
-            targets::EDITS.name,
-            targets::HTTP_AUDITED.name,
-        ]
-        .contains(&target.name)
-            || targets::NATIVE.contains(&target.name)
+        targets::NAMED.iter().any(|named| named.name == target.name) || targets::NATIVE.contains(&target.name)
     };
     if chosen.iter().any(native) {
         llvm::ready()?;

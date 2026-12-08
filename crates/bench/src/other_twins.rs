@@ -1,7 +1,7 @@
 //! A kernel's Go and Java twins, beside its Rust one: `name.go` and `name.java` next to
 //! `name.fen`, each built the way someone using the language would build it, with nothing
 //! tuned, so the suite can say where Fennec stands against them too. Rust stays the twin the
-//! LLVM lane is held to; these are for showing. A Java run includes the JVM starting and its
+//! code generator is held to; these are for showing. A Java run includes the JVM starting and its
 //! JIT warming up, as it does for anyone running the program.
 
 use std::path::Path;

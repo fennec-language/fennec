@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The flake ledger. A check that fails and then passes on the same code is a flake, and every one
-# is written down, so nothing is ever "just rerun": the coverage lane reads the ledger nightly, and
+# is written down, so nothing is ever "just rerun": a maintainer reads the ledger each day, and
 # `fennec-flakes` lists it by test.
 #
 #   flakes.sh failed STEP LOG    a gate step failed, printing LOG: it's kept, pending, under the

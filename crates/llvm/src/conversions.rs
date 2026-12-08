@@ -963,7 +963,7 @@ impl Emit<'_, '_, '_> {
                     self.line(&format!("{both} = and i1 {not_less}, {more}"));
                     return Ok(both);
                 }
-                if !self.orders_by_fields(*id) {
+                if !self.orders_plainly(kind) {
                     // A tuple holding a type with its own `<` orders by it, item by item (#2922).
                     if self.orders_by_own(*id) {
                         let fields = |emit: &mut Self, at: &str| match kind {
@@ -1014,42 +1014,39 @@ impl Emit<'_, '_, '_> {
         key
     }
 
-    /// Whether only a tuple's own items order it, all the way down, with no type's own `<` in it.
-    fn orders_by_fields(&self, id: u32) -> bool {
-        let layouts = self.module.layouts;
-        let Some(layout) = layouts.get(id) else { return false };
-        layout.name.starts_with('(')
-            && layout.fields.iter().all(|field| {
-                Kind::from_ty(layouts, field.ty).is_some_and(|kind| self.item_orders_by_fields(&kind))
-            })
-    }
-
-    /// Whether a tuple's item orders with no type's own `<` in it: a number, a bool or a text, a
-    /// tuple that does, or a list of any of those, which orders by its items, then its length.
-    fn item_orders_by_fields(&self, kind: &Kind) -> bool {
+    /// Whether values of this kind order by `<` as numbers, bools, strings, lists and tuples do,
+    /// all the way down, with no type's own `<` anywhere in them: the one test of that, for `<`,
+    /// `max`, `min` and the sorts alike.
+    pub(crate) fn orders_plainly(&self, kind: &Kind) -> bool {
         match kind {
-            Kind::Int | Kind::Float | Kind::Bool | Kind::Str => true,
-            Kind::Struct(inner) | Kind::Boxed(inner) => self.orders_by_fields(*inner),
-            Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.item_orders_by_fields(&held)),
+            Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32 | Kind::Str => true,
+            Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.orders_plainly(&held)),
+            Kind::Struct(id) | Kind::Boxed(id) => {
+                self.module
+                    .layouts
+                    .get(*id)
+                    .is_some_and(|layout| layout.name.starts_with('(') && layout.cases.is_none())
+                    && self
+                        .struct_fields(*id)
+                        .is_ok_and(|fields| fields.iter().all(|(_, field)| self.orders_plainly(field)))
+            }
             _ => false,
         }
     }
 
-    /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item is a
-    /// number, a bool or a text, a type with its own `<`, or a tuple that orders either way.
+    /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item orders
+    /// plainly, is of a type with its own `<`, or is a tuple that orders this way.
     fn orders_by_own(&self, id: u32) -> bool {
         let layouts = self.module.layouts;
-        let Some(layout) = layouts.get(id) else { return false };
-        layout.name.starts_with('(')
-            && layout.fields.iter().all(|field| match Kind::from_ty(layouts, field.ty) {
-                Some(Kind::Int | Kind::U64 | Kind::Float | Kind::F32 | Kind::Bool | Kind::Str) => true,
-                Some(Kind::Struct(inner) | Kind::Boxed(inner)) => {
-                    layouts.get(inner).is_some_and(|inner_layout| {
-                        self.module.reads.function(format!("{}.<", inner_layout.name).as_str()).is_some()
-                    }) || self.orders_by_fields(inner)
-                        || self.orders_by_own(inner)
-                }
-                _ => false,
+        layouts.get(id).is_some_and(|layout| layout.name.starts_with('('))
+            && self.struct_fields(id).is_ok_and(|fields| {
+                fields.iter().all(|(_, field)| {
+                    self.orders_plainly(field)
+                        || matches!(field, Kind::Struct(inner) | Kind::Boxed(inner)
+                            if layouts.get(*inner).is_some_and(|inner_layout| {
+                                self.module.reads.function(format!("{}.<", inner_layout.name).as_str()).is_some()
+                            }) || self.orders_by_own(*inner))
+                })
             })
     }
 

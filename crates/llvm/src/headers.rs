@@ -447,33 +447,6 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// A helper ordering two headers in memory, by their texts, as -1, 0 or 1.
-    pub(crate) fn header_order_helper(&mut self) {
-        self.declare("declare ptr @fennec_text_block(i64, i64, i64) nounwind");
-        self.declare("declare i64 @fennec_str_compare(ptr, ptr) nounwind");
-        self.declare("declare void @fennec_free_plain(ptr) nounwind");
-        let mut text = "define internal i64 @fen_header_order(ptr %x, ptr %y) #0 {\nentry:\n".to_owned();
-        for side in ["x", "y"] {
-            for at in 0..3 {
-                text += &format!(
-                    "  %{side}p{at} = getelementptr inbounds i64, ptr %{side}, i64 {at}\n  %{side}w{at} = load i64, ptr %{side}p{at}\n"
-                );
-            }
-            text += &format!(
-                "  %{side}b = call ptr @fennec_text_block(i64 %{side}w0, i64 %{side}w1, i64 %{side}w2)\n"
-            );
-        }
-        text += "  %o = call i64 @fennec_str_compare(ptr %xb, ptr %yb)\n";
-        for side in ["x", "y"] {
-            text += &format!(
-                "  %{side}z = call i1 @fen_owner_gone(ptr %{side}b)\n  br i1 %{side}z, label %{side}free, label %{side}kept\n{side}free:\n  call void @fennec_free_plain(ptr %{side}b)\n  br label %{side}kept\n{side}kept:\n"
-            );
-        }
-        text += "  ret i64 %o\n}\n\n";
-        self.owner_gone_helper();
-        self.module.add_helper("fen_header_order", text);
-    }
-
     /// A value from where something holds a string as a block, as a string value: a header
     /// with an owner of its own (the third half says it has one), or the value as it is.
     pub(crate) fn as_header(&mut self, kind: &Kind, value: &str) -> (Kind, String, bool) {

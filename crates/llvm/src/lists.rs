@@ -1366,14 +1366,16 @@ impl Emit<'_, '_, '_> {
         result
     }
 
-    /// -1, 0 or 1, by the first field that differs. A list field orders as `<` orders lists.
+    /// -1, 0 or 1, by the first field that differs, and no field after it is read. A list field
+    /// orders as `<` orders lists.
     pub(crate) fn struct_order(
         &mut self,
         id: u32,
         (a, b): (&str, &str),
         span: Span,
     ) -> Result<String, String> {
-        let mut ordering = "0".to_owned();
+        let done = self.label("fields_ordered");
+        let mut settled = Vec::new();
         for (offset, kind) in self.struct_fields(id)? {
             let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));
             let this = if let Kind::Struct(inner) = &kind {
@@ -1433,11 +1435,19 @@ impl Emit<'_, '_, '_> {
                 }
             };
             // The first field that differs decides.
-            let (decided, next) = (self.temp(), self.temp());
-            self.line(&format!("{decided} = icmp ne i64 {ordering}, 0"));
-            self.line(&format!("{next} = select i1 {decided}, i64 {ordering}, i64 {this}"));
-            ordering = next;
+            let (differs, next) = (self.temp(), self.label("field_next"));
+            self.line(&format!("{differs} = icmp ne i64 {this}, 0"));
+            settled.push((this, self.current.clone()));
+            self.line(&format!("br i1 {differs}, label %{done}, label %{next}"));
+            self.start_block(&next);
         }
+        settled.push(("0".to_owned(), self.current.clone()));
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        let arms: Vec<String> =
+            settled.iter().map(|(order, block)| format!("[ {order}, %{block} ]")).collect();
+        let ordering = self.temp();
+        self.line(&format!("{ordering} = phi i64 {}", arms.join(", ")));
         Ok(ordering)
     }
 

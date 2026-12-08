@@ -1507,7 +1507,7 @@ fn an_item_put_back_twice_from_one_read_looks_it_up_each_time() -> std::io::Resu
     let source = include_str!("../fixtures/put_back_twice.fen");
     prints_in_both_builds("put_back_twice", source, include_str!("../fixtures/put_back_twice.out"))?;
     assert!(counts_of("put_back_twice_counts", source)?.ends_with(" live 0"));
-    // The coverage lane's loop shapes: list items and dict values as well, changed in place, their
+    // The fuzzer's loop shapes: list items and dict values as well, changed in place, their
     // list popped and appended to, or their dict's key removed between the turns.
     let loops = include_str!("../fixtures/put_back_loops.fen");
     prints_in_both_builds("put_back_loops", loops, include_str!("../fixtures/put_back_loops.out"))?;

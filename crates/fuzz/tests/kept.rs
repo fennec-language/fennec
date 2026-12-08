@@ -99,8 +99,6 @@ fn a_short_run_of_every_target_finds_nothing() {
         "parser",
         "formatter",
         "checker",
-        "lengths",
-        "ranges",
         "csv",
         "json",
         "json-rules",

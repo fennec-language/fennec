@@ -5,7 +5,7 @@
 
 use fennec_syntax::{Diagnostic, Extension, FnDef, Generic};
 
-use crate::program::{BUILT_IN_TYPES, FnEntry, Program, unknown_type};
+use crate::program::{FnEntry, Program, unknown_type};
 use crate::types::Type;
 
 impl Program {
@@ -23,7 +23,7 @@ impl Program {
                 Some(not_own(name, "is from the standard library", extension))
             }
             Some(_) => None,
-            None if BUILT_IN_TYPES.contains(&name.as_str()) && !prelude => {
+            None if crate::program::is_built_in_type(name) && !prelude => {
                 Some(not_own(name, "is built in", extension))
             }
             None if Type::built_in(name).is_some() || built_in_params(name).is_some() => None,

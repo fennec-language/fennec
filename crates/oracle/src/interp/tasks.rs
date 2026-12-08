@@ -12,7 +12,7 @@
 //! short every wait its block is in, as a closed channel's, once nothing else under the block can
 //! go on, until the block ends (`actors.rs`). What the task ends with is
 //! what the `with` ends with, once the block has ended: the task's failure, or
-//! `Crashed(why="the task crashed")` for a crash.
+//! `Crashed(reason="the task crashed")` for a crash.
 
 use std::sync::{Arc, Mutex};
 

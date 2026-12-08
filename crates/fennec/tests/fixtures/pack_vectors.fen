@@ -48,7 +48,7 @@ struct Money:
 ## byte first, and its layout.
 def header(data: bytes) -> str:
     magic = data[0:4].decode() except why:
-        return why.message
+        return why.message()
     mut length = 0
     mut shift = 0
     mut at = 12
@@ -59,7 +59,7 @@ def header(data: bytes) -> str:
         if byte < 128: break
         shift += 7
     layout = data[at:at + length].decode() except why:
-        return why.message
+        return why.message()
     return f"{magic} {data[4:12].hex()} {layout}"
 
 def main(stdout: Stdout):

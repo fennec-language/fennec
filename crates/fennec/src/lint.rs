@@ -293,7 +293,7 @@ fn errors_remembered_with(
     lent: &std::sync::mpsc::Receiver<std::sync::Arc<fennec_kit::Program>>,
 ) -> String {
     let Some(cache) = crate::run::cache() else { return errors_shown(path) };
-    let files = crate::image::files_now(path, &cache);
+    let files = crate::image::kit_files_now(path, &cache);
     // A single file's lint goes by its text, read once here.
     let single = match &files {
         Some(_) => None,

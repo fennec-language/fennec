@@ -26,7 +26,7 @@ struct Level:
 
 def failure[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 test "cases are their names, or objects of their fields":

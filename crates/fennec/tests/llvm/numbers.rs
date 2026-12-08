@@ -512,7 +512,7 @@ fn a_u64_too_big_is_quoted_by_its_start_and_its_length() -> std::io::Result<()> 
         "u64_too_big_quoted",
         r#"def said(run: () -> u64 fails InvalidValue) -> str:
     n = run() except why:
-        return why.message
+        return why.message()
     return f"{n}"
 
 def main(stdout: Stdout):
@@ -560,7 +560,7 @@ fn a_u64_from_outside_and_its_wrapping_and_saturating_methods() -> std::io::Resu
         "u64_from_outside",
         "def said(run: () -> u64 fails InvalidValue) -> str:
     n = run() except why:
-        return f\"[{why.message}]\"
+        return f\"[{why.message()}]\"
     return f\"{n}\"
 
 def main(stdout: Stdout):
@@ -702,7 +702,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output()?));
-    let pinned_outcome = pinned_outcome("floats_ordered_as_decided", source)?;
+    let pinned_outcome = pinned_outcome("floats_ordered_as_decided")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(
@@ -790,7 +790,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome("floats_as_decided", source)?;
+    let pinned_outcome = pinned_outcome("floats_as_decided")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(

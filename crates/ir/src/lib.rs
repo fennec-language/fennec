@@ -249,6 +249,17 @@ pub struct Block {
 pub struct Inst {
     pub kind: InstKind,
     pub span: Span,
+    /// The `with` calls of the program's own sources the step was written in a copy of, innermost
+    /// first: what crashes here leaves each on its way out, as it would leave a call of the source.
+    pub through: Box<[Span]>,
+}
+
+impl Inst {
+    /// A step at `span`, in no copy of a source.
+    #[must_use]
+    pub fn at(kind: InstKind, span: Span) -> Self {
+        Self { kind, span, through: Box::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -319,10 +330,14 @@ pub enum InstKind {
         dest: LocalId,
         items: Vec<Operand>,
     },
-    /// From here, a crash runs `cleanup`, a closure taking nothing, on its way out of this
-    /// function, innermost first among what's to undo: a `with` source's `else:`, for its block.
+    /// From here, a crash runs `cleanup` on its way out of this function, innermost first among
+    /// what's to undo: a `with` source's `else:`, for its block. In a function with no failure type
+    /// it's a closure taking nothing and giving back text. In one that fails with F, it takes `F?`,
+    /// the failure passing or `None` for a crash, gives back text and fails with F, and `said` is
+    /// the function that says an F as text, for a crash's note.
     CrashCleanup {
         cleanup: Operand,
+        said: Option<String>,
     },
     /// From here, a crash no longer runs `cleanup`: its block ended, or failed another way.
     CrashCleanupDone {
@@ -578,15 +593,31 @@ pub enum Terminator {
     NoMatch {
         value: Operand,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// Ends the program: an `assert` that failed, or a `where` rule that a value written
     /// out breaks.
     Stop {
         message: String,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// The checker has shown control never gets here.
     Unreachable,
+}
+
+impl Terminator {
+    /// The `with` calls of the program's own sources an end that crashes is in a copy of, as
+    /// [`Inst::through`].
+    #[must_use]
+    pub fn through(&self) -> &[Span] {
+        match self {
+            Self::NoMatch { through, .. } | Self::Stop { through, .. } => through,
+            _ => &[],
+        }
+    }
 }
 
 impl InstKind {

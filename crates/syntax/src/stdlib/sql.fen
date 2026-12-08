@@ -234,8 +234,8 @@ export def rows_as[T: Deserializable](rows: SqlRows) -> list[T] fails SqlError:
         value = T.deserialize(ref src) except err:
             # A field with no column says so with no line, and its name as the message.
             if err.line < 0:
-                fail .Column(name=err.message, reason="the query gives no column for this field")
-            fail .Column(name=src._column(), reason=err.message)
+                fail .Column(name=err.message(), reason="the query gives no column for this field")
+            fail .Column(name=src._column(), reason=err.message())
         found.append(value)
     return found
 
@@ -257,7 +257,7 @@ struct SqlRowReader:
         return self._rows.columns[self._cell] if self._cell < self._width else ""
 
     def _bad(self, message: str) -> ParseError:
-        return ParseError(message=message, line=self._row + 1, column=self._cell + 1)
+        return ParseError(reason=message, line=self._row + 1, column=self._cell + 1)
 
     ## Where the cell being read is, in the lists of `SqlRows`, after checking there's one.
     def _here(self) -> int fails ParseError:
@@ -281,7 +281,7 @@ struct SqlRowReader:
 
     def u64(ref self) -> u64 fails ParseError:
         n = self.int()?
-        return u64.from(n) except why: fail self.here(why.message)
+        return u64.from(n) except why: fail self.here(why.message())
 
     def float(ref self) -> float fails ParseError:
         kind = self._kind()?
@@ -362,7 +362,7 @@ struct SqlRowReader:
         return self._field
 
     def missing(self, name: str) -> ParseError:
-        return ParseError(message=name, line=-1, column=0)
+        return ParseError(reason=name, line=-1, column=0)
 
     def rule(self, message: str) -> ParseError:
         return self._bad(message)

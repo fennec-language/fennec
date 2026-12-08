@@ -7,7 +7,7 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     apart_from, both_built, both_built_unpinned, count, counts_of, fennec, fennec_literal, folder,
-    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    not_native_yet, outcome, pinned_outcome, printed_and_counts, printed_by,
     prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
     prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
@@ -83,15 +83,15 @@ def main(stdout: Stdout):
     encoded = text.encode()
     stdout.print(encoded, len(encoded), len(text))
     back = encoded.decode() except error:
-        stdout.print(error.message)
+        stdout.print(error.message())
         return
     stdout.print(back, back == text)
     bad = bytes([255, 254]).decode() except error:
-        error.message
+        error.message()
     stdout.print(bad)
     for hex in ["00ff", "00 FF", "", "abc", "zz", "a é"]:
         made = bytes.fromhex(hex) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print(made)
     packet = Packet(id=1, data=data[:2])
@@ -639,7 +639,7 @@ fn an_int_read_from_text_is_read_the_same_however_its_written() -> std::io::Resu
     ]
     for text in texts:
         n = int.parse(text) except problem:
-            stdout.print(\"failed:\", problem.message)
+            stdout.print(\"failed:\", problem.message())
             continue
         stdout.print(n)
 ",
@@ -933,7 +933,7 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "own_text_inside")?;
+    let pinned_outcome = pinned_outcome("own_text_inside")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())
@@ -1112,7 +1112,7 @@ fn values_read_from_their_blocks_show_as_pinned() -> std::io::Result<()> {
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "shown_values")?;
+    let pinned_outcome = pinned_outcome("shown_values")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())
@@ -1285,7 +1285,7 @@ fn a_url_prints_as_written_and_a_host_stays_a_host() -> std::io::Result<()> {
 def main(stdout: Stdout):
     for text in ["mailto:a@b", "/a%2Fb", "/%ff", "http://x/a%20b", "file:///x", "https://me@example.com:8/a?b=1#c"]:
         found = url.parse(text) except error:
-            stdout.print("refused", text, error.message)
+            stdout.print("refused", text, error.message())
             continue
         stdout.print(str(found) == text, str(found))
     for text in ["http://a@b@c/", "http://good.com%2f.evil.com/", "http://a%40b/"]:
@@ -1867,7 +1867,7 @@ def main(stdout: Stdout):
     wanted = [{}]
     for at in range(len(texts)):
         read = float.parse(texts[at]) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print("same" if same(read, kind=kinds[at], wanted=wanted[at]) else f"differs: {{read}}")
     return

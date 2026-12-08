@@ -329,11 +329,11 @@ def label(point: Point) -> str:
         case Point(x, y): return y
 
 def checked(text: str) -> str fails InvalidValue:
-    fail InvalidValue(message=text)
+    fail InvalidValue(reason=text)
 
 def read() -> str:
     text = checked(\"a\") except why:
-        case InvalidValue(message=why):
+        case InvalidValue(reason=why):
             return why
     return text
 ";
@@ -349,7 +349,7 @@ def f(point: Point) -> int:
     assert_eq!(fields(unknown), ["`Point` has no field `z`: it has `x`"]);
     let positional = "
 def checked(text: str) -> str fails InvalidValue:
-    fail InvalidValue(message=text)
+    fail InvalidValue(reason=text)
 
 def read() -> str:
     text = checked(\"a\") except why:
@@ -364,12 +364,12 @@ def read() -> str:
     assert_eq!(
         helps(positional),
         [
-            "write `InvalidValue(message=...)`, or `InvalidValue()` to read none, and a field added to it never breaks this; `fennec fix` adds the names"
+            "write `InvalidValue(reason=...)`, or `InvalidValue()` to read none, and a field added to it never breaks this; `fennec fix` adds the names"
         ]
     );
     let none_read = "
 def checked(text: str) -> str fails InvalidValue:
-    fail InvalidValue(message=text)
+    fail InvalidValue(reason=text)
 
 def read() -> str:
     text = checked(\"a\") except why:

@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
     apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
-    pinned_outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
-    prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
+    pinned_outcome, printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds,
+    read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The same message, at the same place, with the same part underlined as pinned: all of standard
@@ -105,7 +105,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome("two_loops", nested)?;
+    let pinned_outcome = pinned_outcome("two_loops")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(ours.0, "-3 [[2, 3], [5, 7], [9]]\n");
@@ -1069,7 +1069,7 @@ fn sized_integers_from_outside_fail_cleanly() -> std::io::Result<()> {
     stdout.print(from_value, parse_value, from_value2, parse_value2)
     for text in [\"300\", \"-1\", \"seven\"]:
         n = u8.parse(text) except problem:
-            stdout.print(\"failed:\", problem.message)
+            stdout.print(\"failed:\", problem.message())
             continue
         stdout.print(\"fit\", n)
     small = u8.parse(\"250\") except InvalidValue(): u8(0)
@@ -3533,6 +3533,84 @@ fn a_failure_leaving_a_with_source_of_the_programs_passes_up_through_its_call() 
     Ok(())
 }
 
+/// A program, where it crashed, the function it crashed in, and the calls it says it left.
+type SourceCrash<'a> = (String, &'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+/// A crash leaving a `with` source the program writes says the `with`'s call on its way out, as it
+/// would leave a call of the source, so its chain names the function the `with` is in: one in the
+/// source's own text, one in a function it calls, one in an arrow in it, which says the arrow's
+/// call and not the `with`'s twice, one from a source inside another, and one in a standard
+/// library source the source opens. Each skipped the function holding the `with`. So did an error
+/// a standard library source inside it raises, which passes up the same way.
+#[test]
+fn a_crash_leaving_a_with_source_of_the_programs_says_its_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let program = |which: usize| {
+        format!(
+            "def nth(items: list[int], n: int) -> int:\n    return items[n]\n\n\
+             def apply(n: int, step: (int) -> int) -> int:\n    return step(n)\n\n\
+             def picked(items: list[int], n: int) -> with int:\n    got = items[n]\n    lend got\n\n\
+             def via(items: list[int], n: int) -> with int:\n    got = nth(items, n)\n    lend got\n\n\
+             def arrowed(items: list[int], n: int) -> with int:\n    got = apply(n, x => items[x])\n    \
+             lend got\n\n\
+             def inner(items: list[int], n: int) -> with int:\n    with picked(items, n) as got:\n        \
+             lend got\n\n\
+             def run(which: int, items: list[int]) -> int:\n    if which == 0:\n        \
+             with picked(items, 9) as got:\n            return got\n    if which == 1:\n        \
+             with via(items, 9) as got:\n            return got\n    if which == 2:\n        \
+             with arrowed(items, 9) as got:\n            return got\n    with inner(items, 9) as got:\n        \
+             return got\n\n\
+             def main(stdout: Stdout):\n    stdout.print(run({which}, [1, 2, 3]))\n"
+        )
+    };
+    let net = "from std.net import Net, NetError, UdpSocket\n\n\
+               def socket(net: Net, port: int) -> with UdpSocket fails NetError:\n    \
+               with net.udp(port=port)? as held:\n        lend held\n\n\
+               def bound(net: Net) -> int fails NetError:\n    with socket(net, 99999)? as _:\n        \
+               return 1\n    return 0\n\n\
+               def main(net: Net, stdout: Stdout) fails NetError:\n    stdout.print(bound(net)?)\n";
+    let opened = "from std.fs import Fs, File\n\ndef opened(fs: Fs, path: str) -> with File fails IoError:\n    \
+                  with fs.open(path)? as file:\n        lend file\n\n\
+                  def counted(fs: Fs) -> int fails IoError:\n    with opened(fs, \"missing.txt\")? as _:\n        \
+                  return 1\n    return 0\n\n\
+                  def main(fs: Fs, stdout: Stdout) fails IoError:\n    stdout.print(counted(fs)?)\n";
+    let cases: [SourceCrash<'_>; 6] = [
+        (program(0), "8:11", "picked", &[("run", "25:14"), ("main", "37:18")]),
+        (program(1), "2:12", "nth", &[("via", "12:11"), ("run", "28:14"), ("main", "37:18")]),
+        (
+            program(2),
+            "16:25",
+            "arrowed",
+            &[("apply", "5:12"), ("arrowed", "16:11"), ("run", "31:14"), ("main", "37:18")],
+        ),
+        (program(3), "8:11", "picked", &[("inner", "20:10"), ("run", "33:10"), ("main", "37:18")]),
+        (net.to_owned(), "4:10", "socket", &[("bound", "8:10"), ("main", "13:18")]),
+        (opened.to_owned(), "4:10", "opened", &[("counted", "8:10"), ("main", "13:18")]),
+    ];
+    for (which, (source, place, crashed_in, chain)) in cases.into_iter().enumerate() {
+        let name = format!("source_crash_{which}");
+        for how in [&[][..], &["--release"][..]] {
+            let (_, said, code) = both_built_unpinned(&name, &source, how)?;
+            assert_eq!(code, Some(1), "{name} {how:?}: {said}");
+            let at = if how.contains(&"--release") { "" } else { "<dir>/" };
+            assert!(said.contains(&format!("> {at}{name}.fen:{place}\n")), "{name} {how:?}: {said}");
+            // The notes are indented by the gutter, which is wider for a two-digit line.
+            let mut wanted = vec![format!("= in `{crashed_in}`")];
+            wanted.extend(
+                chain
+                    .iter()
+                    .map(|(function, line)| format!("= called from `{function}` at {at}{name}.fen:{line}")),
+            );
+            let notes: Vec<&str> =
+                said.lines().map(str::trim).skip_while(|line| !line.starts_with("= in ")).collect();
+            assert_eq!(notes, wanted, "{name} {how:?}: {said}");
+        }
+    }
+    Ok(())
+}
+
 /// A crash in a range of a `parallel` call says the calls it left in the range, then the caller's:
 /// the function it crashed in, the one that called that, the function the call is written in, and
 /// `main`. A comprehension's and a `sum`'s, on one thread and on four, where most ranges run on
@@ -3946,7 +4024,7 @@ fn a_failing_main_ends_as_pinned() -> std::io::Result<()> {
         let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
-        let pinned_outcome = pinned_outcome_of(&program, &format!("failing_main_{name}"))?;
+        let pinned_outcome = pinned_outcome(&format!("failing_main_{name}"))?;
         assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome, "{name}");
         assert_eq!(ran.status.code(), Some(1), "{name}");
     }
@@ -3996,7 +4074,7 @@ fn notes_go_with_errors_as_pinned() -> std::io::Result<()> {
         let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
-        let pinned_outcome = pinned_outcome_of(&program, &format!("error_notes_{name}"))?;
+        let pinned_outcome = pinned_outcome(&format!("error_notes_{name}"))?;
         assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome, "{name}");
         let said = String::from_utf8_lossy(&ran.stderr);
         assert!(said.contains(note), "{name}: {said}");

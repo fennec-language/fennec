@@ -1003,18 +1003,18 @@ export struct Packed[T]:
 ## 1
 ## ```
 export error TreeCycle:
-    message: str
+    reason: str
 
-    ## Its `message`, which printing it prints.
+    ## Its `reason`, which printing it prints.
     ## ```fennec
     ## from std.collections import TreeCycle
-    ## stdout.print(TreeCycle(message="a node can't move under itself"))
+    ## stdout.print(TreeCycle(reason="a node can't move under itself"))
     ## ```
     ## ```output
     ## a node can't move under itself
     ## ```
     def message(self) -> str:
-        return self.message
+        return self.reason
 
 ## A node of a `Tree`: its value and its links. `tree[id]` gives the value, so programs only
 ## name this type to write the type of an ID: `type NodeId = Id[TreeNode[Node]]`.
@@ -1285,7 +1285,7 @@ export struct Tree[T]:
     ## ```
     def move(ref self, id: Id[TreeNode[T]], parent: Id[TreeNode[T]]) fails TreeCycle:
         if id == parent or id in self.ancestors(parent):
-            fail TreeCycle(message="a node can't move under itself or its descendants")
+            fail TreeCycle(reason="a node can't move under itself or its descendants")
         self._unlink(id)
         self._nodes[id].parent = parent
         self._nodes[parent].children.append(id)

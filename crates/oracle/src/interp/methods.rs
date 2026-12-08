@@ -945,7 +945,7 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
 fn dict_change(pairs: &mut Vec<(Value, Value)>, name: &str, args: &mut [Value]) -> Option<Run<Value>> {
     let found = |pairs: &Vec<(Value, Value)>, key: &Value| super::find_key(pairs, key);
     Some(match (name, &mut *args) {
-        ("pop" | "remove", [key]) => match found(pairs, key) {
+        ("pop", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(Value::found(pairs.remove(at).1)),
             Ok(None) => Ok(Value::None),
             Err(flow) => Err(flow),

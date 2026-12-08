@@ -1,0 +1,23 @@
+# The block's end still waits for its task: a task that's computing isn't stopped until it waits,
+# so it finishes, and only then does the failure come out.
+from std.concurrent import Crashed
+
+error Refused:
+    code: int
+
+def refusing(clock: Clock) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=5)
+
+def computing(stdout: Stdout):
+    total = sum(k % 3 for k in range(30_000_000))
+    stdout.print("computed", total)
+
+def both(clock: Clock, stdout: Stdout) fails Crashed | Refused:
+    with launch(() => refusing(clock)?)?:
+        with launch(() => computing(stdout))?:
+            clock.sleep(10s)
+
+def main(clock: Clock, stdout: Stdout):
+    both(clock, stdout) except why:
+        stdout.print(f"failed: {why}")

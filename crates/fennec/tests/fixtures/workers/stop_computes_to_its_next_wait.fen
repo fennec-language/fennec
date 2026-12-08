@@ -1,0 +1,20 @@
+# Code that's computing when its task fails runs on until it next waits, and is stopped there.
+from std.concurrent import Channel, Crashed, channel
+
+error Refused:
+    code: int
+
+def refuses_now() fails Refused:
+    fail Refused(code=2)
+
+def computes(between: Channel[int], stdout: Stdout) fails Crashed | Refused:
+    with launch(() => refuses_now()?)?:
+        total = sum(k % 7 for k in range(3_000_000))
+        stdout.print("computed", total)
+        got = between.receive() else 0
+        stdout.print("never", got)
+
+def main(stdout: Stdout):
+    with channel[int](size=1) as between:
+        computes(between, stdout) except why:
+            stdout.print(f"failed: {why}")

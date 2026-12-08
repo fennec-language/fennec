@@ -329,20 +329,23 @@ fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std:
     Ok(())
 }
 
-/// A crash's block that goes on hearing from its other tasks, and whose waits end once none of them
-/// is at work, replays as it ran: whose answers came before the cut, and the cut itself, are the
-/// recording's. A recording keeps a cut wait as a channel found closed, as it did when the crash
-/// cut it at once, so its format is the same.
+/// Code stopped by a failure of a task it launched replays as it ran: each wait the failure cut
+/// short is the recording's, and the stop ends at the same `with launch` line, so the replay prints
+/// what the run printed and comes out with the same failure. A sleep, a channel's wait, code that
+/// computed to its next wait, an outer task stopped as the failure passes its block, and a
+/// cleanup's grace.
 #[test]
-fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Result<()> {
+fn code_stopped_by_its_task_s_failure_replays_as_it_ran() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }
-    let dir = folder("crash_hears")?;
+    let dir = folder("stopped_by_failure")?;
     let programs = [
-        ("jobs", include_str!("fixtures/workers/crash_in_a_job_runner.fen")),
-        ("room", include_str!("fixtures/workers/crash_with_senders_waiting_for_room.fen")),
-        ("borrows", include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.fen")),
+        ("sleep", include_str!("fixtures/workers/stop_cuts_a_sleep.fen")),
+        ("computes", include_str!("fixtures/workers/stop_computes_to_its_next_wait.fen")),
+        ("outer", include_str!("fixtures/workers/stop_passes_an_outer_task.fen")),
+        ("grace", include_str!("fixtures/workers/stop_gives_cleanups_a_grace.fen")),
+        ("waits", include_str!("fixtures/workers/failed_while_its_launcher_waits.fen")),
     ];
     for (name, source) in programs {
         for threads in ["1", "4"] {
@@ -363,39 +366,6 @@ fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Re
             let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
             assert_eq!(replayed, recorded, "{name} on {threads} threads");
         }
-    }
-    std::fs::remove_dir_all(&dir)?;
-    Ok(())
-}
-
-/// A crash's block whose wait ended once a task's `stop_after` was up replays as it ran: the
-/// recording keeps the cut as a channel found closed, and the replay gives that back where the run
-/// waited, with no clock to wait on, so no bound is ever up in one.
-#[test]
-fn a_crash_s_block_cut_at_a_task_s_stop_after_replays_as_it_ran() -> std::io::Result<()> {
-    if !ready() || !threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = folder("crash_bounded")?;
-    let program = dir.join("bounded.fen");
-    std::fs::write(&program, include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.fen"))?;
-    for threads in ["1", "4"] {
-        let log = dir.join(format!("bounded-{threads}.log"));
-        let mut record = fennec_command();
-        record.env("FENNEC_THREADS", threads);
-        record.args(["run", "--no-test", "--record", &log.to_string_lossy()]).arg(&program).current_dir(&dir);
-        let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
-        assert_eq!(recorded.2, Some(0), "on {threads} threads: {}", recorded.1);
-        assert_eq!(
-            recorded.0,
-            include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.out"),
-            "on {threads} threads"
-        );
-        let mut replay = fennec_command();
-        replay.env("FENNEC_THREADS", threads);
-        replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
-        let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
-        assert_eq!(replayed, recorded, "on {threads} threads");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

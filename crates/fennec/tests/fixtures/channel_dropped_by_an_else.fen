@@ -1,7 +1,7 @@
 ## A channel whose `with` block ends by an `else return` or an `else fail` is closed and freed as
 ## at any other end, so a task still holding a Sender for it is told `Closed` when it sends, rather
 ## than its message going nowhere.
-from std.concurrent import Crashed, Inbox, Sender, Timeout, channel
+from std.concurrent import Crashed, Inbox, Sender, TimedOut, channel
 
 ## Hands a task its reply channel's sender, waits a moment for an answer, and gives up by
 ## `else return`.
@@ -10,18 +10,18 @@ def gives_up(helper: Sender[Sender[int]]) -> int:
         helper.send(reply.sender()) except Closed(): return -1
         # A plain block. The one-line case and a `case` arm are in channel_dropped_by_an_except_*.
         answered = reply.receive_within(10ms) except why:
-            if why.waited > 0ms: return -2
+            if why.after > 0ms: return -2
             return -3
         got = answered else return -2
         return got
     return -3
 
 ## The same, giving up by `else fail`.
-def fails_out(helper: Sender[Sender[int]]) -> int fails Timeout:
+def fails_out(helper: Sender[Sender[int]]) -> int fails TimedOut:
     with channel[int](size=1) as reply:
         helper.send(reply.sender()) except Closed(): return -1
         answered = reply.receive_within(10ms)?
-        got = answered else fail Timeout(waited=10ms)
+        got = answered else fail TimedOut(after=10ms)
         return got
     return -3
 
@@ -42,7 +42,7 @@ def main(stdout: Stdout) fails Crashed:
             stdout.print("gave up", gives_up(helper))
             helper.send(go.sender()) except Closed():
                 stdout.print("no helper")
-            _ = fails_out(helper) except Timeout():
+            _ = fails_out(helper) except TimedOut():
                 stdout.print("failed out")
                 0
             helper.send(go.sender()) except Closed():

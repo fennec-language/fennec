@@ -1354,7 +1354,7 @@ fn heading(plan: &Plan) -> String {
         imported.push("Inbox");
     }
     if plan.any_timed() {
-        imported.extend(["Sender", "Timeout"]);
+        imported.extend(["Sender", "TimedOut"]);
     }
     if plan.queue.is_some() || plan.gather.is_some() || plan.deadlocks() {
         imported.push("channel");
@@ -1407,10 +1407,10 @@ fn heading(plan: &Plan) -> String {
             out,
             "\n# The next number, if it comes within `wait`: -1 when it doesn't, -2 when the inbox closed.\n\
              def got_within(inbox: Inbox[{message}], wait: Duration) -> {message}:\n    \
-             got = inbox.receive_within(wait) except Timeout(): return {timed_out}\n    return got else {closed}\n\
+             got = inbox.receive_within(wait) except TimedOut(): return {timed_out}\n    return got else {closed}\n\
              \n# Sends `sent` within `wait`, or gives up, when the task has ended or its inbox stays full.\n\
              def handed(to: Sender[{message}], sent: {message}, wait: Duration):\n    \
-             to.send_within(sent, wait) except Closed() | Timeout(): return\n",
+             to.send_within(sent, wait) except Closed() | TimedOut(): return\n",
         );
     }
     if plan.outside != 0 {

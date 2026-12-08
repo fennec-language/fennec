@@ -1,6 +1,6 @@
 # After a crash, a timed receive shorter than a task's `stop_after` times out by its own limit,
 # and a longer one gives `None` once the bound is up, well before its own limit.
-from std.concurrent import Closed, Crashed, Timeout, channel
+from std.concurrent import Closed, Crashed, TimedOut, channel
 from std.net import NetError
 
 def crasher():
@@ -21,11 +21,11 @@ def waited(net: Net, stdout: Stdout) fails Closed | Crashed | NetError:
             () => reads(net, port),
             stop_after=1s,
         )? as reader:
-            short = results.receive_within(50ms) except Timeout():
+            short = results.receive_within(50ms) except TimedOut():
                 stdout.print("the short one timed out")
                 -1
             stdout.print("short", short)
-            long = results.receive_within(10s) except Timeout():
+            long = results.receive_within(10s) except TimedOut():
                 stdout.print("the long one timed out")
                 -1
             stdout.print("long", long)

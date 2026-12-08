@@ -1,8 +1,8 @@
-from std.concurrent import Behind, Channel, Closed, Crashed, Sender, Timeout, channel
+from std.concurrent import Behind, Channel, Closed, Crashed, Sender, TimedOut, channel
 from std.time import Duration
 
 # Adds up what it hears until a 0. It answers the first -1, which says it's listening.
-def adds(hits: Channel[int], replies: Sender[int]) fails Closed | Timeout:
+def adds(hits: Channel[int], replies: Sender[int]) fails Closed | TimedOut:
     mut heard = False
     mut total = 0
     for hit in hits:
@@ -21,7 +21,7 @@ def lags(
     replies: Sender[int],
     gate: Channel[int],
     when_behind: Behind,
-) fails Closed | Timeout:
+) fails Closed | TimedOut:
     mut heard = False
     mut total = 0
     for hit in hits.listen(when_behind=when_behind):
@@ -39,15 +39,15 @@ def lags(
 # say it's listening before it hears something. Each ping waits a while for an answer: a listener
 # that's started but not read yet falls behind only if it misses as many pings as the channel holds,
 # which a quick ping would make happen whenever its thread waits a few milliseconds.
-def until_heard(hits: Channel[int], replies: Channel[int], listeners: int) fails Closed | Timeout:
+def until_heard(hits: Channel[int], replies: Channel[int], listeners: int) fails Closed | TimedOut:
     mut answered = 0
     while answered < listeners:
         hits.send(-1)?
-        heard = replies.receive_within(Duration(nanos=250_000_000)) except Timeout(): continue
+        heard = replies.receive_within(Duration(nanos=250_000_000)) except TimedOut(): continue
         if heard is None: continue
         answered += 1
 
-def fan_out(stdout: Stdout) fails Closed | Crashed | Timeout:
+def fan_out(stdout: Stdout) fails Closed | Crashed | TimedOut:
     with channel[int](size=1024, to=.Every) as hits:
         with channel[int](size=8) as replies:
             # Made outside the arrows, which take what they call as written.
@@ -65,7 +65,7 @@ def fan_out(stdout: Stdout) fails Closed | Crashed | Timeout:
                 ]),
             )
 
-def behind(when_behind: Behind) -> int fails Closed | Crashed | Timeout:
+def behind(when_behind: Behind) -> int fails Closed | Crashed | TimedOut:
     mut total = 0
     with channel[int](size=4, to=.Every) as hits:
         with channel[int](size=8) as replies:
@@ -80,7 +80,7 @@ def behind(when_behind: Behind) -> int fails Closed | Crashed | Timeout:
             total = replies.receive() else fail Closed()
     return total
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     fan_out(stdout)?
     stdout.print(behind(.DropOldest)?)
     total = behind(.Fail) except problem:

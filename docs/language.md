@@ -881,14 +881,14 @@ def play(speakers: Speakers, input: Input) fails Closed | Crashed:
   A task runs on the runtime's threads, with what it captured copied for it. <!-- claim: task-runs-runtime-threads-with -->
 - Channels are always bounded, and `send` waits when one is full. <!-- claim: channels-always-bounded-send-waits -->
   Both ends are plain values, so there can be many senders and receivers. <!-- claim: both-ends-plain-values-there -->
-  `send(message)` fails with `Closed`, and `send_within(message, d)` with `Closed` or `Timeout`. <!-- claim: send-message-fails-with-closed -->
+  `send(message)` fails with `Closed`, and `send_within(message, d)` with `Closed` or `TimedOut`. <!-- claim: send-message-fails-with-closed -->
   `receive()` gives `T?`: the next message, or `None` once the channel is closed and empty. <!-- claim: receive-gives-t-next-message -->
-  `receive_within(d)` gives `T? fails Timeout`. <!-- claim: receive-within-d-gives-t -->
+  `receive_within(d)` gives `T? fails TimedOut`. <!-- claim: receive-within-d-gives-t -->
   This holds for `Channel`, `Inbox` and `Sender`. <!-- claim: holds-for-channel-inbox-sender -->
   A channel closes when its `with` block ends, or before, with `close()` on the `Channel` or a `Sender`: a send after it fails with `Closed`, and receivers take what's left, then `None`. <!-- claim: channel-closes-when-with-block -->
   So workers reading one queue end once its producer closes it and they've drained it, with no stop message for each. <!-- claim: workers-reading-one-queue-end -->
   A channel you set up yourself opens with a plain function, `with channel[Job](size=64) as jobs:`, as Python's `open()` is, not by calling the type: `channel[T](size)` is the only way to make one. <!-- claim: channel-you-set-up-yourself -->
-  `std.concurrent` has `Channel[T]`, its ends `Inbox[T]` and `Sender[T]`, and the errors `Closed`, `Timeout` and `Crashed`. <!-- claim: std-concurrent-channel-t-ends -->
+  `std.concurrent` has `Channel[T]`, its ends `Inbox[T]` and `Sender[T]`, and the errors `Closed`, `TimedOut` and `Crashed`. <!-- claim: std-concurrent-channel-t-ends -->
   Each message is copied across as it's sent. <!-- claim: each-message-copied-across-as -->
 - A channel's message may be optional, as `channel[int?]` or a task's `Inbox[str?]`. <!-- claim: channel-message-may-optional-as -->
   `receive()` then gives an `int??`: `None` once the channel is closed and empty, kept apart from a `None` that was sent, and `for message in inbox` goes through every message, `None`s among them. <!-- claim: receive-then-gives-int-none -->
@@ -912,11 +912,11 @@ def play(speakers: Speakers, input: Input) fails Closed | Crashed:
 
 <!-- checked as:
 from std import postgres
-from std.concurrent import Timeout
+from std.concurrent import TimedOut
 from std.net import NetError
 from std.sql import SqlError
 
-def take_orders(net: Net, entropy: Entropy) fails NetError | SqlError | Timeout:
+def take_orders(net: Net, entropy: Entropy) fails NetError | SqlError | TimedOut:
     with net.listen(9000)? as server:
         with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=20")? as db:
             for conn in parallel(server):
@@ -924,7 +924,7 @@ def take_orders(net: Net, entropy: Entropy) fails NetError | SqlError | Timeout:
                 with db.transaction()? as tx:
                     _ = tx.execute(t"insert into orders (item) values ({item})")?
 
-def main(net: Net, entropy: Entropy) fails NetError | SqlError | Timeout:
+def main(net: Net, entropy: Entropy) fails NetError | SqlError | TimedOut:
     take_orders(net, entropy)?
 -->
 ```fennec fragment
@@ -1256,7 +1256,7 @@ score = load_score(fs, path) except why:
   There's no `Ok`, `Err` or `Result`: writing one is a compile error that says what to write instead, and `fennec fix` rewrites most of them. <!-- claim: there-no-ok-err-result -->
 - `except` covers only the call it follows, which has a line of its own, below: `x = f() except ...`, `f() except ...` or `return f() except ...`. <!-- claim: except-covers-only-call-follows -->
 - **One case on the line**, `except InvalidValue(): 8080`, gives a value or leaves, as `except .Gone(): return` does. <!-- claim: one-case-line-except-invalidvalue -->
-  It must cover everything the call fails with, and an or-pattern can, as `except Closed() | Timeout(): 0`. <!-- claim: must-cover-everything-call-fails -->
+  It must cover everything the call fails with, and an or-pattern can, as `except Closed() | TimedOut(): 0`. <!-- claim: must-cover-everything-call-fails -->
   When it leaves a case out, it's a compile error that names it and shows `except why:` with arms. <!-- claim: when-leaves-case-out-compile -->
 - **Any failure**, `x = f() except why:`, names it. <!-- claim: any-failure-x-f-except -->
   The block gives `x` a value, or leaves with `return`, `fail`, `break` or `continue`, each checked against the function's signature. <!-- claim: block-gives-x-value-leaves -->
@@ -1267,7 +1267,7 @@ score = load_score(fs, path) except why:
   A `fail` of a new error inside the block carries `why` along as a note, so it counts. <!-- claim: fail-new-error-inside-block -->
   Arms that name every case needn't read it. <!-- claim: arms-name-every-case-neednt -->
 - **The name after `except` is lowercase.** <!-- claim: name-after-except-lowercase -->
-  `except Timeout:` reads as Python's "catch `Timeout`", but here it would name any failure, so a capitalized name there is a compile error: "write `except Timeout():` to handle only `Timeout`, or a lowercase name to handle any failure". <!-- claim: except-timeout-reads-as-python -->
+  `except TimedOut:` reads as Python's "catch `TimedOut`", but here it would name any failure, so a capitalized name there is a compile error: "write `except TimedOut():` to handle only `TimedOut`, or a lowercase name to handle any failure". <!-- claim: except-timedout-reads-as-python -->
   A second `except` line under the first is refused too, and points at `case` arms. <!-- claim: second-except-line-under-first -->
 - **Several cases** are `case` arms directly under `except why:`, with no `match` inside. <!-- claim: several-cases-case-arms-directly -->
   The arms cover every case. <!-- claim: arms-cover-every-case -->
@@ -1779,7 +1779,7 @@ result = process.run(t"git log --author={author}")?
   A plain `VACUUM` still works. <!-- claim: plain-vacuum-still-works -->
 - `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. <!-- claim: std-postgres-speaks-postgres-protocol -->
   `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of `pool_size=` connections through `std.net`. <!-- claim: with-postgres-connect-net-entropy -->
-  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `timeout=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
+  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `timeout=`, then fail with `TimedOut`. <!-- claim: with-db-transaction-as-tx-2 -->
   Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&timeout=5s`. <!-- claim: their-defaults-under-pools-either -->
   A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. <!-- claim: url-with-password-in-secret -->
   A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. <!-- claim: plain-str-url-with-password -->

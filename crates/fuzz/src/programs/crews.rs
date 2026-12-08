@@ -529,7 +529,7 @@ pub(crate) fn written(crew: &Crew) -> String {
     }
     let _ = write!(
         out,
-        "\ndef crew_sent{id}(box: shared Racked{id}, items: list[int]) fails Crashed | Closed | Timeout{turned}:\n    \
+        "\ndef crew_sent{id}(box: shared Racked{id}, items: list[int]) fails Crashed | Closed | TimedOut{turned}:\n    \
          with launch((inbox) => crew_worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
          sends.send(item)?\n\n"
     );
@@ -551,7 +551,7 @@ pub(crate) fn written(crew: &Crew) -> String {
         let _ = write!(
             out,
             "    crew_sent{id}(box, items={}) except why:\n        case Crashed():\n            stdout.print(\"crashed\")\n        \
-             case Closed():\n            stdout.print(\"closed\")\n        case Timeout():\n            \
+             case Closed():\n            stdout.print(\"closed\")\n        case TimedOut():\n            \
              stdout.print(\"timeout\")\n{turned_case}    lock box as ref held:\n        held.add_twice((len(held.items) * {}))\n        \
              stdout.print(len(held.items), held.counts)\n    lock box as held:\n        stdout.print(held)\n",
             ints_written(numbers),

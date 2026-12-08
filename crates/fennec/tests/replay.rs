@@ -1022,7 +1022,7 @@ fn a_replay_hands_on_a_locks_turn_when_its_given_back() -> std::io::Result<()> {
 /// The replay fuzz target's program that hung after #2283: `t1` takes `b`, then `t0` takes `a` and
 /// `b` at once, recorded on one worker. A replay took `a`, then waited for its turn at `b`, which
 /// was `t1`'s. Holding `a`, `t0` couldn't make way on its worker, and `t1` was behind it there.
-const TURNS_AT_TWO_LOCKS: &str = "from std.concurrent import Closed, Crashed, Inbox, Sender, Timeout
+const TURNS_AT_TWO_LOCKS: &str = "from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut
 from std.net import Connection, NetError, Server
 from std.time import Duration
 
@@ -1039,12 +1039,12 @@ def counted(turns: int) -> int:
 
 # The next number, if it comes within `wait`: -1 when it doesn't, -2 when the inbox closed.
 def got_within(inbox: Inbox[int], wait: Duration) -> int:
-    got = inbox.receive_within(wait) except Timeout(): return -1
+    got = inbox.receive_within(wait) except TimedOut(): return -1
     return got else -2
 
 # Sends `number` within `wait`, or gives up, when the task has ended or its inbox stays full.
 def handed(to: Sender[int], number: int, wait: Duration):
-    to.send_within(number, wait) except Closed() | Timeout(): return
+    to.send_within(number, wait) except Closed() | TimedOut(): return
 
 def task_0(a: shared Account, b: shared Account, inbox: Inbox[int], stdout: Stdout):
     got_0 = inbox.receive() else -1
@@ -1337,7 +1337,7 @@ fn readers_of_two_values_at_once_replay_however_their_entries_crossed() -> std::
     Ok(())
 }
 
-const FLAT_NOTES: &str = "from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+const FLAT_NOTES: &str = "from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
 from std.time import Duration
 
 struct Note:
@@ -1359,7 +1359,7 @@ def long_text(user: int) -> str:
 # Whether a note came within a millisecond, which none does: `main` sends nothing until it hears
 # that this one gave up.
 def waited(inbox: Inbox[Note]) -> str:
-    _ = inbox.receive_within(1ms) except Timeout(): return \"nothing came in time\"
+    _ = inbox.receive_within(1ms) except TimedOut(): return \"nothing came in time\"
     return \"a note came early\"
 
 # Takes notes once `main` says to, which it does once its offers are done, so they find the inbox
@@ -1373,7 +1373,7 @@ def reader(inbox: Inbox[Note], heard: Sender[str], go: Channel[int], stdout: Std
 
 # Sends a note from `user` if there's room for it within `wait`, saying whether it went.
 def offered(to: Sender[Note], user: int, wait: Duration) -> str:
-    to.send_within(Note(user=user, room=\"lobby\", text=long_text(user)), wait) except Closed() | Timeout(): return \"full\"
+    to.send_within(Note(user=user, room=\"lobby\", text=long_text(user)), wait) except Closed() | TimedOut(): return \"full\"
     return \"sent\"
 
 def main(stdout: Stdout) fails Closed | Crashed:
@@ -1528,29 +1528,29 @@ fn copied_tables_replay_as_they_ran_on_four_threads_and_one() -> std::io::Result
 
 /// `main` printing before and after receives that time out, which a recording waits out and a
 /// replay doesn't.
-const KEPT_TO_THE_END: &str = "from std.concurrent import Closed, Timeout, channel
+const KEPT_TO_THE_END: &str = "from std.concurrent import Closed, TimedOut, channel
 
 def main(stdout: Stdout) fails Closed:
     with channel[int](size=1) as jobs:
         stdout.print(\"before the wait\")
-        first = jobs.receive_within(1ms) except Timeout(): -1
+        first = jobs.receive_within(1ms) except TimedOut(): -1
         stdout.print(\"after the wait\", first)
-        second = jobs.receive_within(1ms) except Timeout(): -2
+        second = jobs.receive_within(1ms) except TimedOut(): -2
         stdout.print(\"at the end\", second)
 ";
 
 /// The same, with a `parallel` loop printing from its pieces between, run on `main`'s thread.
-const KEPT_BEFORE_A_RANGE: &str = "from std.concurrent import Closed, Timeout, channel
+const KEPT_BEFORE_A_RANGE: &str = "from std.concurrent import Closed, TimedOut, channel
 
 def main(stdout: Stdout) fails Closed:
     with channel[int](size=1) as jobs:
         stdout.print(\"before the wait\")
-        first = jobs.receive_within(1ms) except Timeout(): -1
+        first = jobs.receive_within(1ms) except TimedOut(): -1
         stdout.print(\"after the wait\", first)
         for item in parallel([1, 2, 3]):
             stdout.print(\"piece\", item)
         stdout.print(\"after the pieces\")
-        second = jobs.receive_within(1ms) except Timeout(): -2
+        second = jobs.receive_within(1ms) except TimedOut(): -2
         stdout.print(\"at the end\", second)
 ";
 
@@ -2294,7 +2294,7 @@ fn tasks_contending_for_a_lock_replay_the_order_they_took_it() -> std::io::Resul
 
 /// The main thread and a task trading messages through two channels with waits of 5 µs, so how
 /// many sends and receives time out, and what's received, are the machine's to say.
-const WAITS_TIMED_OUT_OR_NOT: &str = "from std.concurrent import Channel, Closed, Crashed, Timeout, channel
+const WAITS_TIMED_OUT_OR_NOT: &str = "from std.concurrent import Channel, Closed, Crashed, TimedOut, channel
 from std.time import Duration
 
 def echo(to: Channel[int], back: Channel[int]):
@@ -2308,16 +2308,16 @@ def trade(stdout: Stdout, to: Channel[int], back: Channel[int]):
     mut waited = 0
     mut total = 0
     for n in range(3000):
-        to.send_within(n, Duration(nanos=5_000)) except Timeout() | Closed():
+        to.send_within(n, Duration(nanos=5_000)) except TimedOut() | Closed():
             waited += 1
-        got: int? = back.receive_within(Duration(nanos=5_000)) except Timeout():
+        got: int? = back.receive_within(Duration(nanos=5_000)) except TimedOut():
             waited += 1
             None
         if got is not None:
             total += got
     stdout.print(waited, total)
 
-def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | TimedOut:
     with channel[int](size=1) as to:
         with channel[int](size=4096) as back:
             with launch(() => echo(to, back=back))?:

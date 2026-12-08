@@ -5404,17 +5404,20 @@ const RACING: &str = "
                     hits.send(2)?
         ";
 
-/// A task that crashes cuts short every wait its block is in, as a closed channel does, so a
-/// receive in the block, itself or in each of its `parallel` pieces, gives `None` and the block
-/// reaches its end, where the crash comes out. A wait the block starts after the crash is cut
-/// short too. The same from main and from a task. What it prints is what the compiled program
-/// printed (`workers/crash_while_pieces_wait.fen`).
+/// A task that crashes stops its block's code: the wait it's in is cut short, failing as stopped,
+/// and the crash comes out of the `with launch` line. A wait the block starts after the crash is cut
+/// short too. With the code waiting in a `parallel` call's pieces, each piece is cut short, which
+/// the oracle refuses: a round that crashes after the rounds after it ran beside it
+/// (`workers/crash_while_pieces_wait.fen`).
 #[test]
-fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
-    let (printed, ended) =
-        ran(include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.fen"));
-    assert_eq!(ended, Ended::Exited(0), "{printed}");
-    assert_eq!(printed, include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.out"));
+fn a_crashing_task_stops_its_block_s_code() {
+    let (_, ended) = ran(include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.fen"));
+    assert_eq!(
+        ended,
+        Ended::Unsupported(
+            "a `parallel` round that stops the call after the rounds after it ran beside it".to_owned()
+        )
+    );
     prints(
         "
         from std.concurrent import Channel, Crashed, channel
@@ -5434,9 +5437,9 @@ fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
                     stdout.print(f'{why}')
             stdout.print('done')
         ",
-        "block gave -1\nthe task crashed\ndone\n",
+        "the task crashed\ndone\n",
     );
-    // A send waiting for room is cut short as a closed channel's: it fails with `Closed`.
+    // A send waiting for room is cut short as any wait is: the code ends at the block.
     prints(
         "
         from std.concurrent import Channel, Closed, Crashed, channel
@@ -5460,18 +5463,17 @@ fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
                     stdout.print(f'{why}')
             stdout.print('done')
         ",
-        "second send closed\nblock ends\nthe task crashed\ndone\n",
+        "the task crashed\ndone\n",
     );
 }
 
-/// A task that fails cuts short every wait its block is in, as a crash does, as the runtime has
-/// it: its launcher, waiting for a reply it will never send while still holding a sender of the
-/// replies itself, takes `None`, and the failure comes out where the block ends. A send waiting
-/// for room fails with `Closed`. The oracle cut short waits only for a crash, and refused these as
-/// hangs, as it refused 2 of 200 random programs from `fennec-fuzz`. What it prints is what the compiled
-/// program printed (`workers/failed_while_its_launcher_waits.fen`).
+/// A task that fails stops its block's code, as a crash does, as the runtime has it: its launcher,
+/// waiting for a reply it will never get though it holds a sender of the replies itself, is cut
+/// short there, and so is a send waiting for room, and the failure comes out of the `with launch`
+/// line. What it prints is what the program prints by `docs/language.md`
+/// (`workers/failed_while_its_launcher_waits.fen`).
 #[test]
-fn a_failing_task_cuts_short_every_wait_its_block_is_in() {
+fn a_failing_task_stops_its_block_s_code() {
     let (printed, ended) =
         ran(include_str!("../../fennec/tests/fixtures/workers/failed_while_its_launcher_waits.fen"));
     assert_eq!(ended, Ended::Exited(0), "{printed}");

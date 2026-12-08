@@ -9,9 +9,9 @@ def answering(inbox: Inbox[int], back: Sender[int], refused: int) fails Closed |
         if number == refused: fail Refused(code=number)
         back.send(number * 2)?
 
-# Sends 0, 1 and 2 in turn and waits for each answer. A task that fails cuts that wait short, as a
-# crash does, though this side still holds a sender of the replies, so the failure comes out where
-# the block ends.
+# Sends 0, 1 and 2 in turn and waits for each answer. A task that fails stops this code: that wait
+# is cut short, though this side still holds a sender of the replies, and the failure comes out of
+# the `with launch` line.
 def asked(refused: int, stdout: Stdout) fails Closed | Crashed | Refused:
     with channel[int](size=1) as replies:
         back = replies.sender()
@@ -28,8 +28,8 @@ def refusing(clock: Clock) fails Refused:
     clock.sleep(20ms)
     fail Refused(code=7)
 
-# Fills a channel no one reads, so the second send waits for room, until the task's failure cuts it
-# short and it fails with `Closed`.
+# Fills a channel no one reads, so the second send waits for room, until the task's failure stops
+# this code there, and the failure comes out of the `with launch` line.
 def filled(between: Channel[int], clock: Clock, stdout: Stdout) fails Crashed | Refused:
     with launch(() => refusing(clock)?)?:
         between.send(1) except Closed():

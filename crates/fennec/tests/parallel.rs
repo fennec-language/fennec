@@ -1736,13 +1736,11 @@ fn a_stop_reaches_the_pieces_a_task_s_comprehension_waits_for() -> std::io::Resu
     Ok(())
 }
 
-/// A crash of a task cuts short the waits of the code that launched it, once nothing else under
-/// that code is at work, so that code reaches its block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
-/// its pieces', on other threads: they're cut short the same way, from `main` and from a task.
-/// From `main` they never were, and the program hung: the pieces waited for good on a channel while
-/// `main` waited for them.
+/// A launched task that crashes stops the code that launched it, where that code is waiting in a
+/// comprehension: the waits are its pieces', on other threads, and each is cut short, so the code
+/// ends at the `with launch` line, where the crash comes out. The same from `main` and from a task.
 #[test]
-fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> std::io::Result<()> {
+fn a_crash_of_a_launched_task_stops_the_pieces_its_launcher_waits_for() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }
@@ -1752,8 +1750,7 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     std::fs::create_dir_all(&dir)?;
     let source = include_str!("fixtures/workers/crash_while_pieces_wait.fen");
     let built = build_on_threads(&dir, source, "crash_while_pieces_wait")?;
-    let wanted = "pieces gave [-1, -2]\nmain: the task crashed\n\
-                  pieces gave [-1, -2]\ntask: the task crashed\ndone\n";
+    let wanted = include_str!("fixtures/workers/crash_while_pieces_wait.out");
     for threads in ["1", "4", "16"] {
         let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
         assert_eq!(
@@ -1768,12 +1765,12 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     Ok(())
 }
 
-/// A launched task that fails cuts short every wait its block is in, as a crash does, once nothing
-/// else under the block is at work: its launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
-/// takes `None`, and the failure comes out where the block ends. A send waiting for room fails
-/// with `Closed`. `docs/language.md` says so, and the oracle holds the fixture to the same output.
+/// A launched task that fails stops the code that launched it, as a crash does: its launcher,
+/// waiting for a reply it will never get though it holds a sender of the replies itself, is cut
+/// short there, as is a send waiting for room, and the failure comes out of the `with launch` line.
+/// `docs/language.md` says so, and the oracle holds the fixture to the same output.
 #[test]
-fn a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in() -> std::io::Result<()> {
+fn a_failure_of_a_launched_task_stops_the_code_that_launched_it() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }

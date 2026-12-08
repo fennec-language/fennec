@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    apart_from, both_built, count, counts_of, fennec, fennec_literal, folder, outcome, pinned_outcome_of,
+    apart_from, both_built, count, counts_of, fennec, fennec_literal, folder, outcome, pinned_outcome,
     printed_and_counts, printed_by, prints_holding_nothing, prints_in_both_builds, prints_with_nothing_left,
     read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
@@ -1137,7 +1137,7 @@ def main(stdout: Stdout, args: Args, clock: Clock):
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).args(["one", "two"]).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "arguments_and_clock")?;
+    let pinned_outcome = pinned_outcome("arguments_and_clock")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 True\none\ntwo\none two\nTrue\n");
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
@@ -1235,7 +1235,7 @@ fn capabilities_called_natively_match_what_was_pinned() -> std::io::Result<()> {
         command.current_dir(&dir).output_given(b"first\r\nsecond\n", FENNEC_DEADLINE)
     };
     let ran = with_lines(&mut Command::new(&executable))?;
-    let pinned_outcome = pinned_outcome_of(&program, "stdin_lines")?;
+    let pinned_outcome = pinned_outcome("stdin_lines")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())
@@ -1298,7 +1298,7 @@ fn fs_declared_in_std_is_found_by_name_natively() -> std::io::Result<()> {
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "fs_by_name")?;
+    let pinned_outcome = pinned_outcome("fs_by_name")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
@@ -1781,7 +1781,7 @@ fn process_options_called_natively_match_what_was_pinned() -> std::io::Result<()
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "process_options")?;
+    let pinned_outcome = pinned_outcome("process_options")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),
@@ -1928,7 +1928,7 @@ fn walking_a_folder_natively_matches_what_was_pinned() -> std::io::Result<()> {
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "walked")?;
+    let pinned_outcome = pinned_outcome("walked")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(
         String::from_utf8_lossy(&ran.stdout),

@@ -11,10 +11,10 @@ fn fennec(args: &[&str], home: &Path) -> std::io::Result<Output> {
     crate::executables::fennec_command().args(args).env("FENNEC_HOME", home).output_before(FENNEC_DEADLINE)
 }
 
-/// The outcome pinned for the program `{name}.fen` in `dir` before the engines were removed
-/// (see `crate::llvm::pinned_outcome_of`).
-fn pinned_outcome(dir: &Path, name: &str) -> std::io::Result<crate::llvm::Outcome> {
-    crate::llvm::pinned_outcome_of(&dir.join(format!("{name}.fen")), &format!("parallel_{name}"))
+/// What the program `{name}.fen` should do, as `parallel_{name}` in `tests/fixtures/expected`
+/// (see `crate::llvm::pinned_outcome`).
+fn pinned_outcome(name: &str) -> std::io::Result<crate::llvm::Outcome> {
+    crate::llvm::pinned_outcome(&format!("parallel_{name}"))
 }
 
 /// What a native run printed, said and gave back, with `dir` written as `<dir>`.
@@ -87,7 +87,7 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
-    let pinned_outcome = pinned_outcome(&dir, "ticks")?;
+    let pinned_outcome = pinned_outcome("ticks")?;
     // `fennec run` takes LLVM's dev build where it can, so it runs the same calls.
     let run = fennec(&["run", &source], &dir)?;
     std::fs::remove_dir_all(&dir)?;
@@ -423,7 +423,7 @@ fn a_range_that_fails_stops_the_program_natively_as_pinned() -> std::io::Result<
     let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome(&dir, "fails")?;
+    let pinned_outcome = pinned_outcome("fails")?;
     let ran = ran_in(&dir, &ran);
     std::fs::remove_dir_all(&dir)?;
     assert_ne!(ran.2, Some(0));
@@ -448,7 +448,7 @@ fn items_put_back_unchanged_stay_whole() -> std::io::Result<()> {
     let program = dir.join("words.fen");
     std::fs::write(&program, PUT_BACK)?;
     let source = program.to_string_lossy().into_owned();
-    let pinned_outcome = pinned_outcome(&dir, "words")?;
+    let pinned_outcome = pinned_outcome("words")?;
     let executable = dir.join("words");
     let built = crate::executables::fennec_command()
         .args(["build", &source, "-o"])
@@ -579,8 +579,7 @@ fn ranges_run_on_the_runtime_s_workers_each_with_its_own_stack_limit_and_failure
         (build_on_threads(&dir, ON_WORKERS, "workers")?, build_on_threads(&dir, TOO_DEEP, "deep")?);
     let on = |executable: &Path| Command::new(executable).env("FENNEC_THREADS", "4").output_within();
     let (ran, too_deep) = (on(&workers)?, on(&deep)?);
-    let (pinned_outcome, interpreted_deep) =
-        (pinned_outcome(&dir, "workers")?, pinned_outcome(&dir, "deep")?);
+    let (pinned_outcome, interpreted_deep) = (pinned_outcome("workers")?, pinned_outcome("deep")?);
     let too_deep = ran_in(&dir, &too_deep);
     std::fs::remove_dir_all(&dir)?;
     assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
@@ -691,7 +690,7 @@ fn bodies_on_workers_use_the_calling_thread_s_blocks_as_pinned() -> std::io::Res
     );
     std::fs::create_dir_all(&dir)?;
     let lent = build_on_threads(&dir, LENT_BLOCKS, "lent")?;
-    let pinned_outcome = pinned_outcome(&dir, "lent")?;
+    let pinned_outcome = pinned_outcome("lent")?;
     for threads in ["1", "2", "4", "8"] {
         let ran = Command::new(&lent).env("FENNEC_THREADS", threads).output_within()?;
         assert!(ran.status.success(), "{threads} threads: {}", String::from_utf8_lossy(&ran.stderr));
@@ -877,7 +876,7 @@ fn sorted_lines(text: &[u8]) -> Vec<String> {
 /// count, each item on a worker in a range of its own.
 fn matches_what_was_pinned_on_workers(dir: &Path, name: &str, source: &str) -> std::io::Result<()> {
     let built = build_on_threads(dir, source, name)?;
-    let (wanted, _, code) = pinned_outcome(dir, name)?;
+    let (wanted, _, code) = pinned_outcome(name)?;
     matches_on_workers(&built, name, code, &wanted)
 }
 
@@ -2623,7 +2622,7 @@ fn workers_read_a_constant_the_calling_thread_worked_out() -> std::io::Result<()
     let executable = build_on_threads(&dir, source, "constants")?;
     let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
     assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
-    let pinned_outcome = pinned_outcome(&dir, "constants")?;
+    let pinned_outcome = pinned_outcome("constants")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), pinned_outcome.0);
     assert!(ran.stdout.starts_with(b"1"), "{}", String::from_utf8_lossy(&ran.stdout));

@@ -32,17 +32,19 @@ fn run_tests(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
         .output()
 }
 
-/// What one of these programs' tests printed and said, pinned before the engines were removed,
-/// with their folder written as `<dir>`.
-fn pinned(name: &str) -> (String, String) {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pinned");
+/// What one of these programs' tests should print and say, written by hand in
+/// `tests/fixtures/expected` as `<name>.out` and `<name>.err`, with their folder written as `<dir>`.
+fn pinned(name: &str) -> std::io::Result<(String, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/expected");
     let read = |extension: &str| {
-        std::fs::read_to_string(folder.join(format!("{name}.{extension}"))).unwrap_or_default()
+        let file = folder.join(format!("{name}.{extension}"));
+        std::fs::read_to_string(&file)
+            .map_err(|why| std::io::Error::other(format!("{}: {why}", file.display())))
     };
-    (read("out"), read("err"))
+    Ok((read("out")?, read("err")?))
 }
 
-/// Text a run in `dir` wrote, with `dir` written as `<dir>`, as the pins have it. A diagnostic
+/// Text a run in `dir` wrote, with `dir` written as `<dir>`, as the expected files have it. A diagnostic
 /// gives a file's path as it was given, which on Windows goes on with `\`, so the separator after
 /// `<dir>` is written as `/` there too.
 fn apart_from(dir: &Path, text: &str) -> String {
@@ -557,7 +559,7 @@ fn tests_through_llvm_pass_and_fail_as_pinned() {
 
     std::fs::write(&game, source("5")).unwrap();
     let llvm = run_tests(&dir, &["--all"]).unwrap();
-    let (out, err) = pinned("tests-pass-and-fail");
+    let (out, err) = pinned("tests-pass-and-fail").unwrap();
     assert_eq!(stdout(&llvm), out);
     assert_eq!(apart_from(&dir, &String::from_utf8_lossy(&llvm.stderr)), err);
     assert!(!llvm.status.success());
@@ -584,7 +586,7 @@ fn failing_tests_say_why_through_llvm_and_run_once() {
     let llvm = run_tests(&dir, &["--all", "--verbose"]).unwrap();
     let said = String::from_utf8_lossy(&llvm.stderr);
     assert!(!said.contains("LLVM can't build"), "{said}");
-    let (out, err) = pinned("tests-say-why");
+    let (out, err) = pinned("tests-say-why").unwrap();
     let shown: String = said.split_inclusive('\n').filter(|line| !line.starts_with("note: ")).collect();
     assert_eq!(apart_from(&dir, &shown), err);
     // `--verbose` lists what passed too, and nothing did.
@@ -617,7 +619,7 @@ fn failing_property_tests_shrink_through_llvm() {
     let said = String::from_utf8_lossy(&llvm.stderr);
     assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(said.contains("it failed for a = 0, b = 50"), "{said}");
-    let (out, err) = pinned("tests-shrink");
+    let (out, err) = pinned("tests-shrink").unwrap();
     let shown: String = said.split_inclusive('\n').filter(|line| !line.starts_with("note: ")).collect();
     assert_eq!(apart_from(&dir, &shown), err);
     let printed = stdout(&llvm);

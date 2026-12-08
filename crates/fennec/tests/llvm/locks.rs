@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome, printed_and_counts, printed_by,
     prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
     same_as_expected_in_both_builds, same_as_pinned,
 };
@@ -1865,7 +1865,7 @@ fn a_lock_taking_one_value_twice_ends_the_program() -> std::io::Result<()> {
         let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = outcome(&Command::new(&executable).output_within()?);
-        let pinned_outcome = pinned_outcome_of(&program, &format!("taken_twice_{name}"))?;
+        let pinned_outcome = pinned_outcome(&format!("taken_twice_{name}"))?;
         assert_eq!(apart_from(&dir, ran.clone()), pinned_outcome, "{name}");
         assert_eq!(ran.2, Some(1), "{name}");
         assert_eq!(ran.0, "before 21\n", "{name}");
@@ -1948,7 +1948,7 @@ fn every_name_for_a_shared_value_sees_it_change() -> std::io::Result<()> {
     let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let pinned_outcome = pinned_outcome_of(&program, "shared_names")?;
+    let pinned_outcome = pinned_outcome("shared_names")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())

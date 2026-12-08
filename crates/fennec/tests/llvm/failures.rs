@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
     apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
-    pinned_outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
-    prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
+    pinned_outcome, printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds,
+    read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The same message, at the same place, with the same part underlined as pinned: all of standard
@@ -105,7 +105,7 @@ def main(stdout: Stdout):
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome("two_loops", nested)?;
+    let pinned_outcome = pinned_outcome("two_loops")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     assert_eq!(ours.0, "-3 [[2, 3], [5, 7], [9]]\n");
@@ -3884,7 +3884,7 @@ fn a_failing_main_ends_as_pinned() -> std::io::Result<()> {
         let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
-        let pinned_outcome = pinned_outcome_of(&program, &format!("failing_main_{name}"))?;
+        let pinned_outcome = pinned_outcome(&format!("failing_main_{name}"))?;
         assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome, "{name}");
         assert_eq!(ran.status.code(), Some(1), "{name}");
     }
@@ -3934,7 +3934,7 @@ fn notes_go_with_errors_as_pinned() -> std::io::Result<()> {
         let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
-        let pinned_outcome = pinned_outcome_of(&program, &format!("error_notes_{name}"))?;
+        let pinned_outcome = pinned_outcome(&format!("error_notes_{name}"))?;
         assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome, "{name}");
         let said = String::from_utf8_lossy(&ran.stderr);
         assert!(said.contains(note), "{name}: {said}");

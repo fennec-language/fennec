@@ -67,8 +67,8 @@ pub(crate) const CLIENT: &str = "\
 from std import json
 
 def main(net: Net, args: Args, stdout: Stdout):
-    response = net.get(f\"http://127.0.0.1:{args[0]}/\", timeout=5s) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
-        stdout.print(\"err\")
+    response = net.get(f\"http://127.0.0.1:{args[0]}/\", timeout=5s) except why:
+        stdout.print(\"err\", why)
         return
     stdout.print(\"ok\", response.status, json.dumps([b for b in response.body]))
 ";
@@ -773,10 +773,10 @@ mod tests {
     fn the_client_targets_server_waits_only_while_the_client_runs() {
         let ran = std::sync::atomic::AtomicBool::new(true);
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        assert!(super::accepted_before(&listener, &ran).is_none());
+        assert!(super::accepted_before(&listener, &ran).unwrap().is_none());
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        assert!(super::accepted_before(&listener, &ran).is_some());
+        assert!(super::accepted_before(&listener, &ran).unwrap().is_some());
     }
 
     /// Before the input's end, the server answers only what's whole: a request cut short anywhere
@@ -1091,32 +1091,37 @@ fn chunked(input: &[u8], mut at: usize) -> Result<Vec<u8>, Answer> {
     }
 }
 
-/// The target: what the client reads from a server answering with the input.
 /// The connection a client makes to `listener`, or none once `ran` says the client has ended without
 /// making one. A plain `accept` waited for good after a client that never connected, and the input
-/// with it, using no CPU time.
+/// with it, using no CPU time. The server failing to take the connection is the harness's own
+/// failure, said as such: it used to give up quietly, leaving the client to wait out its time and
+/// fail with no word of why (#3258).
 fn accepted_before(
     listener: &std::net::TcpListener,
     ran: &std::sync::atomic::AtomicBool,
-) -> Option<TcpStream> {
-    listener.set_nonblocking(true).ok()?;
+) -> Result<Option<TcpStream>, String> {
+    let said = |what: &str, err: std::io::Error| format!("the test's server couldn't {what}: {err}");
+    listener.set_nonblocking(true).map_err(|err| said("stop its accept from waiting", err))?;
     loop {
         match listener.accept() {
             Ok((stream, _)) => {
-                stream.set_nonblocking(false).ok()?;
-                return Some(stream);
+                stream
+                    .set_nonblocking(false)
+                    .map_err(|err| said("make the connection wait for reads", err))?;
+                return Ok(Some(stream));
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                 if ran.load(std::sync::atomic::Ordering::Acquire) {
-                    return None;
+                    return Ok(None);
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
-            Err(_) => return None,
+            Err(err) => return Err(said("accept the client's connection", err)),
         }
     }
 }
 
+/// The target: what the client reads from a server answering with the input.
 pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     if crate::llvm::built_reader("http-client")?.is_none() {
         return Ok(());
@@ -1126,8 +1131,8 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let answer_with = input.to_vec();
     let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let client_ran = std::sync::Arc::clone(&ran);
-    let serving = std::thread::spawn(move || {
-        let Some(mut stream) = accepted_before(&listener, &client_ran) else { return };
+    let serving = std::thread::spawn(move || -> Result<(), String> {
+        let Some(mut stream) = accepted_before(&listener, &client_ran)? else { return Ok(()) };
         let _ = stream.set_read_timeout(Some(ANSWERED_WITHIN));
         // The request, up to the empty line that ends it.
         let mut asked = Vec::new();
@@ -1136,16 +1141,20 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
             asked.extend_from_slice(&byte);
         }
         let _ = stream.write_all(&answer_with);
+        Ok(())
     });
     let printed = crate::llvm::run_reader("http-client", &[std::ffi::OsStr::new(&port.to_string())]);
     // A client that ended without connecting leaves the server nothing to wait for.
     ran.store(true, std::sync::atomic::Ordering::Release);
-    let _ = serving.join();
+    // The server's own failure comes first: it left the client nothing to read.
+    serving.join().map_err(|_| "the test's server panicked".to_owned())??;
     let printed = printed?;
     let Some(printed) = printed else { return Ok(()) };
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let said = printed.trim_end();
-    let got = if said == "err" {
+    // A failure says what it was after `err`, so a wrong one shows why the client gave up.
+    let failed = said == "err" || said.starts_with("err ");
+    let got = if failed {
         Answer::Fails
     } else {
         let parts: Vec<&str> = said.splitn(3, ' ').collect();
@@ -1163,8 +1172,9 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let wanted = answer(input).unwrap_or_else(|stop| stop);
     if wanted != Answer::Unpromised && got != wanted {
         return Err(format!(
-            "answered {:?}, the client read {got:?}, not {wanted:?}",
-            String::from_utf8_lossy(input)
+            "answered {:?}, the client read {got:?}, not {wanted:?}{}",
+            String::from_utf8_lossy(input),
+            if failed { format!(", saying {said:?}") } else { String::new() }
         ));
     }
     Ok(())

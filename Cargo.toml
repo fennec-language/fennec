@@ -56,7 +56,7 @@ getrandom = { version = "=0.4.3", default-features = false }
 # and pinned exactly, as every dependency here is. `ring` is its crypto provider, since the other
 # needs CMake to build. The platform verifier checks certificates against what the operating
 # system trusts, so there's no list of roots to ship and keep up to date.
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "=0.7.1"
 # Checking a release's Ed25519 signatures and hashing what they sign, for `fennec-dist`: the same
 # `ring` rustls uses above, so it adds no code to the tree. Only checking, never signing: the keys

@@ -51,7 +51,7 @@ mimalloc = { version = "=0.1.52", default-features = false }
 cap = { version = "=0.1.2", default-features = false }
 # Secure random bytes from the operating system, for `Entropy`, on every platform Fennec runs on.
 # Reading them on Windows takes FFI, which Fennec's own crates forbid. Under MIT or Apache-2.0.
-getrandom = { version = "=0.4.3", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }
 # `std.net`'s HTTP client needs TLS, which isn't something to write by hand. rustls is memory-safe
 # and pinned exactly, as every dependency here is. `ring` is its crypto provider, since the other
 # needs CMake to build. The platform verifier checks certificates against what the operating

@@ -380,3 +380,35 @@ fn each_thread_s_run_of_tags_has_a_place_of_its_own_that_stays_put() {
     assert_ne!(there, 0);
     assert_ne!(there, here);
 }
+
+/// A freed block past the small sizes is given to the next list of its size, whose items are written
+/// and whose room may hold what the block did; a block asked for as zeros is all zeros. Only so many
+/// words are kept, and what nothing takes between two looks goes back.
+#[test]
+fn big_freed_blocks_are_reused_and_given_back() {
+    let mut heap = super::Heap::default();
+    let size = super::SPARE_WORDS + 44;
+    let used = |fill: u64| vec![fill; size].into_boxed_slice();
+
+    heap.recycle(used(7));
+    assert_eq!(heap.spare_words(), size);
+    let block = heap.fresh_with_room(size, &[1, 2, 3, 4], &[5, 6]);
+    assert_eq!((block.len(), block.get(..6)), (size, Some(&[1, 2, 3, 4, 5, 6][..])));
+    assert_eq!(heap.spare_words(), 0);
+
+    heap.recycle(used(7));
+    assert!(heap.fresh_with_room(size + 1, &[1], &[]).iter().skip(1).all(|word| *word == 0));
+    assert_eq!(heap.spare_words(), size, "a block of another size isn't taken");
+    assert!(heap.fresh_written(size, 0).iter().all(|word| *word == 0));
+
+    for _ in 0..super::BIG_BLOCKS + 5 {
+        heap.recycle(used(7));
+    }
+    assert_eq!(heap.spare_words(), super::BIG_BLOCKS * size);
+    heap.big.give_back_unused();
+    assert!(heap.reused(size).is_some(), "one look isn't long enough to be unused");
+    heap.big.give_back_unused();
+    assert_eq!(heap.spare_words(), 0);
+    heap.recycle(vec![7; super::BIG_TOTAL_WORDS + 1].into_boxed_slice());
+    assert_eq!(heap.spare_words(), 0, "too big to keep at all");
+}

@@ -78,6 +78,8 @@ pub(crate) struct Heap {
     spare: Vec<Spare>,
     /// How many words `spare`'s blocks hold.
     spare_words: usize,
+    /// Freed blocks too big for `spare`, kept for reuse, the last freed at the end.
+    big: Big,
     /// How many words of blocks it's freed since it last gave back what was kept and unused
     /// (`give_back_unused`).
     freed_since: usize,
@@ -195,6 +197,42 @@ impl Spare {
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.blocks.len()
+    }
+}
+
+/// Freed blocks past `SPARE_WORDS` kept for reuse, up to `BIG_TOTAL_WORDS` words in all, each with
+/// whether it's been kept since before the heap last looked: one still here at the next look has
+/// been taken by nothing since, and goes back to the allocator. A list a program grows, lets go of
+/// and grows again, each frame or request, asks for the same few sizes every time.
+#[derive(Default)]
+struct Big {
+    blocks: Vec<(Box<[u64]>, bool)>,
+    words: usize,
+}
+
+impl Big {
+    /// The last one freed of exactly this size. There are never more than a few to look through.
+    fn take(&mut self, words: usize) -> Option<Box<[u64]>> {
+        let at = self.blocks.iter().rposition(|(block, _)| block.len() == words)?;
+        self.words -= words;
+        Some(self.blocks.remove(at).0)
+    }
+
+    /// Keeps a freed block if there's room for it, or else gives it back.
+    fn keep(&mut self, block: Box<[u64]>) {
+        if self.words + block.len() <= BIG_TOTAL_WORDS && self.blocks.len() < BIG_BLOCKS {
+            self.words += block.len();
+            self.blocks.push((block, false));
+        }
+    }
+
+    /// Gives back the blocks nothing has taken since the last look.
+    fn give_back_unused(&mut self) {
+        self.blocks.retain(|(_, seen)| !seen);
+        self.words = self.blocks.iter().map(|(block, _)| block.len()).sum();
+        for (_, seen) in &mut self.blocks {
+            *seen = true;
+        }
     }
 }
 
@@ -784,8 +822,15 @@ const LOOK_AFTER_WORDS: usize = 4 * SPARE_TOTAL_WORDS;
 /// How many words of freed blocks of any one size a heap keeps: 1 MB.
 const SPARE_SIZE_WORDS: usize = 1 << 17;
 
-/// The biggest block, in words, kept for reuse.
+/// The biggest block, in words, kept for reuse with the others of its size. A few bigger ones are
+/// kept apart (`Big`).
 const SPARE_WORDS: usize = 256;
+
+/// How many words of big freed blocks a heap keeps for reuse: 4 MB.
+const BIG_TOTAL_WORDS: usize = 1 << 19;
+
+/// How many big freed blocks a heap keeps for reuse, so finding one of a size reads little.
+const BIG_BLOCKS: usize = 32;
 
 /// Zeroes a block, with plain stores for the small blocks most are, up to 16 words, which costs
 /// less than calling `memset`.
@@ -938,10 +983,9 @@ impl Heap {
     /// freed one reused are left as they were, and the rest are zero.
     #[inline]
     pub(super) fn fresh_written(&mut self, words: usize, written: usize) -> Box<[u64]> {
-        let Some(mut block) = self.spare.get_mut(words).and_then(Spare::take) else {
+        let Some(mut block) = self.reused(words) else {
             return vec![0; words].into_boxed_slice();
         };
-        self.spare_words -= words;
         match block.get_mut(written..) {
             // What's left after what's written is a few words, mostly, for plain stores.
             Some(rest) => zero(rest),
@@ -950,6 +994,34 @@ impl Heap {
             None => zero(&mut block),
         }
         block
+    }
+
+    /// A block of `words` words starting with these, a header and what comes after it, for a list
+    /// with room past its items. A freed one reused has whatever it held in that room, which nothing
+    /// reads: an item added there is written whole. Zeroing it would touch all of a big list's
+    /// memory once more each time it grew.
+    #[inline]
+    pub(super) fn fresh_with_room(&mut self, words: usize, header: &[u64], items: &[u64]) -> Box<[u64]> {
+        // A new one is asked for as zeros, which the allocator has at hand for a big one: writing
+        // them here would touch memory the list may never use.
+        let mut block = self.reused(words).unwrap_or_else(|| vec![0; words].into_boxed_slice());
+        for (at, part) in [(0, header), (header.len(), items)] {
+            if let Some(to) = block.get_mut(at..at + part.len()) {
+                to.copy_from_slice(part);
+            }
+        }
+        block
+    }
+
+    /// A freed block of exactly `words` words, if one's kept, holding whatever it held.
+    #[inline]
+    fn reused(&mut self, words: usize) -> Option<Box<[u64]>> {
+        if words > SPARE_WORDS {
+            return self.big.take(words);
+        }
+        let block = self.spare.get_mut(words)?.take()?;
+        self.spare_words -= words;
+        Some(block)
     }
 
     /// Says where blocks freed from now on go, giving back where they went before. They should go
@@ -964,8 +1036,8 @@ impl Heap {
         std::mem::replace(&mut self.freed, freed)
     }
 
-    /// Keeps a freed block for reuse, when it's small: big ones, like a long list's, are
-    /// rare enough to give back.
+    /// Keeps a freed block for reuse: a small one with the others of its size, and a few of the
+    /// big ones, like a long list's.
     ///
     /// Once `LOOK_AFTER_WORDS` have been freed, what it's kept and not reused since it last looked
     /// goes back (`give_back_unused`). A heap frees blocks of sizes it seldom
@@ -998,6 +1070,7 @@ impl Heap {
                 self.spare_words += words;
             }
             Some(_) => {}
+            None if words > SPARE_WORDS => self.big.keep(block),
             None => self.recycle_first(block),
         }
     }
@@ -1033,6 +1106,7 @@ impl Heap {
             }
             spare.fewest = spare.blocks.len();
         }
+        self.big.give_back_unused();
         self.freed_since = 0;
     }
 
@@ -1410,7 +1484,7 @@ impl Heap {
     /// How many words of freed blocks it's keeping for reuse.
     #[cfg(any(test, feature = "threads"))]
     pub(crate) fn spare_words(&self) -> usize {
-        self.spare_words
+        self.spare_words + self.big.words
     }
 
     pub(crate) fn adopt_made(&mut self, blocks: impl IntoIterator<Item = Box<[u64]>>) {

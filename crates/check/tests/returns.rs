@@ -622,3 +622,46 @@ fn a_forever_loop_left_from_inside_a_line_has_an_end() {
         0
     );
 }
+
+/// An `except why:` or `else:` block can end in a `with` whose own block always leaves, by any way
+/// out, and still needs no value once the source is written in. It was refused then as a mistake in
+/// the compiler: the way out taken again after the source's cleanup asked which it was, and so
+/// could seem to go on, or not to use `why`.
+#[test]
+fn a_block_that_ends_in_a_with_that_leaves_still_leaves_once_written_in() {
+    let written_in = |source: &str| -> Vec<String> {
+        let mut module = fennec_syntax::parse(source).unwrap();
+        let checked = fennec_check::check_and_resolve(&mut module);
+        let mut found: Vec<String> =
+            checked.err().unwrap_or_default().iter().map(|problem| problem.message.clone()).collect();
+        if found.is_empty() {
+            let emitted = fennec_check::check_to_emit(&module);
+            found.extend(emitted.err().unwrap_or_default().iter().map(|problem| problem.message.clone()));
+        }
+        found
+    };
+    let program = |block: &str, in_loop: bool| {
+        let (pad, start) = if in_loop { ("        ", "    for _ in range(2):\n") } else { ("    ", "") };
+        let block: String = block.lines().map(|line| format!("{pad}        {line}\n")).collect();
+        format!(
+            "error Lost:\n    name: str\n\ndef find(n: int) -> int fails Lost:\n    if n > 2: fail Lost(\"big\")\n    return n\n\n\
+            def ward(name: str) -> with str:\n    lend name\n\n\
+            def tried(n: int) -> int fails Lost:\n    mut total = 0\n{start}{pad}size = find(n) except why:\n{pad}    with ward(why.name) as held:\n{block}{pad}total += size\n    return total\n\n\
+            def main(stdout: Stdout) fails Lost:\n    stdout.print(tried(1)?)\n"
+        )
+    };
+    let empty: [&str; 0] = [];
+    let returns = "return len(held)\n";
+    let either = "if held == \"\": return 1\nelse: fail Lost(held)\n";
+    let forever = "while True:\n    if len(held) < 9: return 2\n";
+    let within = "with ward(held) as deeper:\n    return len(deeper)\n";
+    for block in [returns, either, forever, within, "fail Lost(held)\n"] {
+        assert_eq!(written_in(&program(block, false)), empty, "{block}");
+        assert_eq!(written_in(&program(block, true)), empty, "{block}");
+    }
+    let four = "match len(held):\n    case 1: break\n    case 2: return 2\n    case 3: fail Lost(held)\n    case _: continue\n";
+    let nested = "with ward(held) as deeper:\n    if deeper == \"\": break\n    continue\n";
+    for block in ["break\n", "continue\n", "if held == \"\": break\nelse: return 1\n", four, nested] {
+        assert_eq!(written_in(&program(block, true)), empty, "{block}");
+    }
+}

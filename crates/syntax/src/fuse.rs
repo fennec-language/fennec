@@ -11,7 +11,7 @@ pub use stored::stored_stages;
 
 use crate::Span;
 use crate::ast::{Arg, BinOp, CompKind, Expr, ExprKind, FnDef, Stmt, StmtKind};
-use crate::visit;
+use crate::{read, visit};
 
 /// Copies of a yield function's body this big or bigger stay generators.
 const MOST_COPIED: usize = 400;
@@ -39,20 +39,20 @@ fn binding(name: &str, value: Expr, declare_mut: bool) -> Stmt {
 
 /// Whether a function is a generator: it has a `yield` of its own.
 pub fn has_yield(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Yield(_) => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| has_yield(body)) || otherwise.as_deref().is_some_and(has_yield)
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => has_yield(body),
-        StmtKind::Expr(value) | StmtKind::Assign { value, .. } => match &value.kind {
-            ExprKind::Match { arms, .. } => arms.iter().any(|arm| has_yield(&arm.body)),
-            _ => false,
-        },
-        _ => false,
+    body.iter().any(|stmt| {
+        read::line_cases(stmt).into_iter().any(has_yield)
+            || match &stmt.kind {
+                StmtKind::Yield(_) => true,
+                StmtKind::If { branches, otherwise } => {
+                    branches.iter().any(|(_, body)| has_yield(body))
+                        || otherwise.as_deref().is_some_and(has_yield)
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::With { body, .. }
+                | StmtKind::OnFailure { body, .. } => has_yield(body),
+                _ => false,
+            }
     })
 }
 
@@ -403,9 +403,7 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
     while at < body.len() {
         let Some(stmt) = body.get_mut(at) else { return };
         let span = stmt.span;
-        for value in visit::stmt_exprs(stmt) {
-            visit::outer_cases(value, &mut |cases| rewrite_exits(cases, stop));
-        }
+        visit::line_cases(stmt, &mut |cases| rewrite_exits(cases, stop));
         match &mut stmt.kind {
             StmtKind::Continue => stmt.kind = StmtKind::Break,
             StmtKind::Break => {
@@ -604,24 +602,15 @@ fn size(body: &[Stmt]) -> usize {
 /// `item = first(items) else continue`. Copied inside the yield function's loops, those would mean
 /// something else.
 fn exits_loop(body: &[Stmt]) -> bool {
-    exits_in(&mut body.to_vec())
-}
-
-/// [`exits_loop`], over a copy: it's only read, though the walk takes it to change.
-fn exits_in(body: &mut [Stmt]) -> bool {
-    body.iter_mut().any(|stmt| {
-        let mut found = false;
-        for value in visit::stmt_exprs(stmt) {
-            visit::outer_cases(value, &mut |cases| found = found || exits_in(cases));
-        }
-        found
-            || match &mut stmt.kind {
+    body.iter().any(|stmt| {
+        read::line_cases(stmt).into_iter().any(exits_loop)
+            || match &stmt.kind {
                 StmtKind::Break | StmtKind::Continue => true,
                 StmtKind::If { branches, otherwise } => {
-                    branches.iter_mut().any(|(_, body)| exits_in(body))
-                        || otherwise.as_deref_mut().is_some_and(exits_in)
+                    branches.iter().any(|(_, body)| exits_loop(body))
+                        || otherwise.as_deref().is_some_and(exits_loop)
                 }
-                StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => exits_in(body),
+                StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => exits_loop(body),
                 _ => false,
             }
     })

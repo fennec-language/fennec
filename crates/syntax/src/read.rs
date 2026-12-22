@@ -47,6 +47,99 @@ pub fn in_stmts<'a>(body: &'a [Stmt], look: &mut dyn FnMut(&'a Expr)) {
     stmts(body, look);
 }
 
+/// The expressions directly inside an expression, except an arrow function's body and a
+/// match's arms (which are statements).
+pub fn children(expr: &Expr) -> Vec<&Expr> {
+    match &expr.kind {
+        ExprKind::FStr(parts) => parts
+            .iter()
+            .filter_map(|part| match part {
+                FStrPart::Expr { expr, .. } => Some(expr),
+                FStrPart::Text(_) => None,
+            })
+            .collect(),
+        ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => items.iter().collect(),
+        ExprKind::Dict(pairs) => pairs.iter().flat_map(|(key, value)| [key, value]).collect(),
+        ExprKind::Comprehension { elem, value, iter, cond, .. } => {
+            [Some(elem.as_ref()), value.as_deref(), Some(iter.as_ref()), cond.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        ExprKind::Unary { expr: inner, .. } | ExprKind::Attr { object: inner, .. } => vec![inner],
+        ExprKind::Binary { lhs: a, rhs: b, .. }
+        | ExprKind::Else { value: a, default: b, .. }
+        | ExprKind::Index { object: a, index: b } => vec![a, b],
+        ExprKind::Cond { then, cond, otherwise } => vec![then, cond, otherwise],
+        ExprKind::Try { value, context } => {
+            [Some(value.as_ref()), context.as_deref()].into_iter().flatten().collect()
+        }
+        ExprKind::Call { callee, args } => {
+            std::iter::once(callee.as_ref()).chain(args.iter().map(|arg| &arg.value)).collect()
+        }
+        ExprKind::Slice { object, start, end } => {
+            [Some(object.as_ref()), start.as_deref(), end.as_deref()].into_iter().flatten().collect()
+        }
+        ExprKind::Match { subject, .. } => vec![subject],
+        ExprKind::Int(_)
+        | ExprKind::Bytes(_)
+        | ExprKind::Folder(_)
+        | ExprKind::Duration(_)
+        | ExprKind::Float(_)
+        | ExprKind::Str(_)
+        | ExprKind::Bool(_)
+        | ExprKind::None
+        | ExprKind::Name(_)
+        | ExprKind::Variant(_)
+        | ExprKind::Lambda { .. } => Vec::new(),
+    }
+}
+
+/// The expressions written directly in a statement.
+pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
+    match &stmt.kind {
+        StmtKind::Expr(value)
+        | StmtKind::Fail(value)
+        | StmtKind::Yield(value)
+        | StmtKind::Assert(value)
+        | StmtKind::Lend { value, .. }
+        | StmtKind::Return(Some(value)) => vec![value],
+        StmtKind::Assign { target, value, .. } => vec![target, value],
+        StmtKind::If { branches, .. } => branches.iter().map(|(cond, _)| cond).collect(),
+        StmtKind::While { cond: value, .. }
+        | StmtKind::For { iter: value, .. }
+        | StmtKind::With { value, .. } => {
+            vec![value]
+        }
+        StmtKind::OnFailure { .. }
+        | StmtKind::Return(None)
+        | StmtKind::Def(_)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass => Vec::new(),
+    }
+}
+
+/// The statements of each case of every `match` in an expression, an `else`'s or an `except`'s block
+/// among them, but not of one inside another's case, which is reached through that case, nor one in
+/// an arrow function, which runs when it's called.
+pub fn cases(value: &Expr) -> Vec<&[Stmt]> {
+    let mut found = Vec::new();
+    if let ExprKind::Match { arms, .. } = &value.kind {
+        found.extend(arms.iter().map(|arm| arm.body.as_slice()));
+    }
+    for inner in children(value) {
+        found.extend(cases(inner));
+    }
+    found
+}
+
+/// The blocks written in a statement's own line, as `why`'s in `line = read() except why:`, rather
+/// than under it, as an `if`'s are: what a walk over a body's statements has to look in as well.
+pub fn line_cases(stmt: &Stmt) -> Vec<&[Stmt]> {
+    stmt_exprs(stmt).into_iter().flat_map(cases).collect()
+}
+
 fn type_def<'a>(def: &'a TypeDef, change: &mut dyn FnMut(&'a Expr)) {
     let fields = def.fields.iter().chain(def.cases.iter().flat_map(|case| case.fields.iter()));
     for field in fields {
@@ -249,5 +342,41 @@ mod tests {
             assert_eq!(read, changed);
         }
         assert!(reached > 1000, "{reached}");
+    }
+
+    /// The blocks in a statement's own line are the `match` cases of what it's written with, at any
+    /// depth but not twice, an `else`'s and an `except`'s among them. An arrow function's are its
+    /// own, and those under the statement aren't in its line.
+    #[test]
+    fn a_line_has_the_blocks_written_in_it() {
+        let found = |line: &str| {
+            let source = format!("def f():\n    {line}\n");
+            let module = crate::parse(&source).unwrap();
+            let mut module = module;
+            let Some(crate::Item::Function(def)) = module.items.first_mut() else { panic!("{source}") };
+            let stmt = def.body.first_mut().unwrap();
+            let read: Vec<usize> = super::line_cases(stmt).iter().map(|block| block.len()).collect();
+            let mut changed = Vec::new();
+            crate::visit::line_cases(stmt, &mut |block| changed.push(block.len()));
+            changed.sort_unstable();
+            let mut sorted = read.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, changed, "both walks find the same: {line}");
+            read.len()
+        };
+        assert_eq!(found("x = a() else break"), found("return a() else break"));
+        assert!(found("x = a() else break") > 0);
+        assert!(found("x = a() except why:\n        b(why)\n        return") > 0);
+        assert!(found("print((a() else break) + 1)") > 0);
+        assert!(found("while (a() else break) > 1:\n        pass") > 0);
+        assert!(found("for x in range(a() else break):\n        pass") > 0);
+        assert!(found("if (a() else break) > 1:\n        pass") > 0);
+        assert_eq!(
+            found("match a:\n        case 1:\n            x = b() else break\n        case _: pass"),
+            2
+        );
+        assert_eq!(found("x = a() else 1"), 0);
+        assert_eq!(found("if a:\n        x = b() else break"), 0);
+        assert_eq!(found("for x in a:\n        break"), 0);
     }
 }

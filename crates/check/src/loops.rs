@@ -17,6 +17,8 @@ use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
 use crate::types::Type;
+use fennec_syntax::read::line_cases;
+pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
 
 /// A step along a place: a field, or an index, which could be any item.
 type Step = Option<String>;
@@ -318,7 +320,7 @@ impl Loops<'_, '_> {
             {
                 self.changed_after(def, stmts.get(at + 1..).unwrap_or_default(), body);
             }
-            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.nested_reads_in(block, body);
             }
@@ -349,7 +351,7 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.ref_cases_in(block, body);
             }
@@ -957,49 +959,12 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
     }
 }
 
-/// The expressions written directly in a statement.
-pub(crate) fn exprs(stmt: &Stmt) -> Vec<&Expr> {
-    match &stmt.kind {
-        StmtKind::Expr(value)
-        | StmtKind::Fail(value)
-        | StmtKind::Yield(value)
-        | StmtKind::Assert(value)
-        | StmtKind::Lend { value, .. }
-        | StmtKind::Return(Some(value)) => vec![value],
-        StmtKind::Assign { target, value, .. } => vec![target, value],
-        StmtKind::If { branches, .. } => branches.iter().map(|(cond, _)| cond).collect(),
-        StmtKind::While { cond: value, .. }
-        | StmtKind::For { iter: value, .. }
-        | StmtKind::With { value, .. } => {
-            vec![value]
-        }
-        StmtKind::OnFailure { .. }
-        | StmtKind::Return(None)
-        | StmtKind::Def(_)
-        | StmtKind::Break
-        | StmtKind::Continue
-        | StmtKind::Pass => Vec::new(),
-    }
-}
-
 /// Whether a statement uses a name anywhere in it.
 fn mentions(stmt: &Stmt, name: &str) -> bool {
     let mut found = false;
     fennec_syntax::read::in_stmts(std::slice::from_ref(stmt), &mut |expr| {
         found |= matches!(&expr.kind, ExprKind::Name(named) if named == name);
     });
-    found
-}
-
-/// The statements of each `match` arm written in an expression.
-pub(crate) fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
-    let mut found = Vec::new();
-    if let ExprKind::Match { arms, .. } = &expr.kind {
-        found.extend(arms.iter().map(|arm| arm.body.as_slice()));
-    }
-    for inner in crate::effects::children(expr) {
-        found.extend(arm_bodies(inner));
-    }
     found
 }
 
@@ -1020,7 +985,7 @@ fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
                 }
             }
         }
-        let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+        let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
         for block in inner.collect::<Vec<_>>() {
             given_new_values(block, found);
         }

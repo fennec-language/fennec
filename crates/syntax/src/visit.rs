@@ -250,6 +250,13 @@ pub fn stmt_exprs(each: &mut Stmt) -> Vec<&mut Expr> {
     }
 }
 
+/// Calls `each` on the blocks written in a statement's own line, as `read::line_cases` finds them.
+pub fn line_cases(stmt: &mut Stmt, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    for value in stmt_exprs(stmt) {
+        outer_cases(value, each);
+    }
+}
+
 /// Calls `each` on the cases of every `match` in `value`, an `else`'s block among them, but not of
 /// one inside another's case, which `each` reaches through that case, nor one in a lambda, which
 /// leaves only the lambda.

@@ -571,6 +571,9 @@ mod tests {
     /// Chains of every shape: one place, one left over and over, two taking turns far past what's
     /// kept, a long run of different ones, a long one ending in one repeated.
     fn chains() -> Vec<Vec<(u32, u64)>> {
+        // Under Miri, one place left 50 times, and long chains of 50 and 60, still past twice the
+        // places kept: 500, 100 and 200 took past its time.
+        let (repeated, run, taking_turns) = if cfg!(miri) { (50, 50, 60) } else { (500, 100, 200) };
         let different = |count: u32| (0..count).map(|at| (10 * at, 1)).collect::<Vec<_>>();
         let turns = |count: u32| (0..count).map(|at| (10 * (at % 2), 1)).collect::<Vec<_>>();
         let mut ending = different(40);
@@ -579,15 +582,15 @@ mod tests {
         counted.extend([(1, 3), (2, 1), (2, 4), (3, 2)]);
         vec![
             vec![(1, 1)],
-            vec![(1, 500)],
+            vec![(1, repeated)],
             vec![(1, 2), (2, 1), (1, 3)],
             different(16),
             different(32),
             different(33),
             different(34),
             different(35),
-            different(100),
-            turns(200),
+            different(run),
+            turns(taking_turns),
             ending,
             counted,
         ]

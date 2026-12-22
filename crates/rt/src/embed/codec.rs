@@ -153,7 +153,10 @@ mod tests {
                 sources.push(std::fs::read_to_string(path).unwrap());
             }
         }
-        for source in &sources {
+        sources.sort();
+        // Under Miri, every 20th source in that order: all 1.5 MB of them took past its time.
+        let step = if cfg!(miri) { 20 } else { 1 };
+        for source in sources.iter().step_by(step) {
             if let Ok(module) = fennec_syntax::parse(source) {
                 round_trip(&module);
             }

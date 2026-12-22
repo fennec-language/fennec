@@ -491,14 +491,17 @@ fn room() -> usize {
     LOGS.with_borrow(|logs| logs.buffer.room())
 }
 
-/// A million writes of one word, each saved as native code saves it, without asking the runtime,
-/// hold a few entries at most: each time the buffer's full, the runtime drops the saves of places
-/// saved already before it makes room. A crash puts back the first, and a normal end keeps the last.
+/// A million writes of one word, 2,000 under Miri, each saved as native code saves it, without
+/// asking the runtime, hold a few entries at most: each time the buffer's full, the runtime drops the
+/// saves of places saved already before it makes room. A crash puts back the first, and a normal end
+/// keeps the last.
 #[test]
 fn a_million_writes_of_one_word_saved_without_the_runtime_hold_a_few_entries() {
+    // Under Miri, 2,000 writes, still many times what the buffer holds: a million took past its time.
+    const TURNS: i64 = if cfg!(miri) { 2_000 } else { 1_000_000 };
     begin_run();
     let cell = locked(&["one"]);
-    for turn in 0..1_000_000 {
+    for turn in 0..TURNS {
         save_as_native_code(cell, COUNT_AT, turn + 10);
         set_word(cell, COUNT_AT, turn);
     }
@@ -509,13 +512,13 @@ fn a_million_writes_of_one_word_saved_without_the_runtime_hold_a_few_entries() {
     shared_leave(cell, 1);
     shared_enter(cell, 1);
     begin(cell);
-    for turn in 0..1_000_000 {
+    for turn in 0..TURNS {
         save_as_native_code(cell, COUNT_AT, word(cell, COUNT_AT));
         set_word(cell, COUNT_AT, turn);
     }
     kept();
     assert_eq!(saved_entries(), 0);
-    assert_eq!(word(cell, COUNT_AT), 999_999);
+    assert_eq!(word(cell, COUNT_AT), TURNS - 1);
     shared_leave(cell, 1);
     finish();
 }

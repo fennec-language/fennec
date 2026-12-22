@@ -1,6 +1,7 @@
 //! Dicts whose values are held in place, built straight in the heap: nothing native code makes
 //! holds one yet, so these are the only ones there are.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::super::{Tables, finish, heap, start, with};
@@ -1131,18 +1132,21 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
     let shape = shape(0, Word::Str, Word::Int).unwrap();
     let mut dict = super::new(i64::try_from(shape).unwrap(), 4);
     let string = |text: &str| with(|state| Some(heap::text_address(state, text))).unwrap();
-    let long = "a text too long for the stack, ".repeat(6);
+    // Under Miri, 155 bytes, still past the 128 a key on the stack holds: 186 took past its time.
+    let long = "a text too long for the stack, ".repeat(if cfg!(miri) { 5 } else { 6 });
     let texts = ["ggtacgtacgt", "aé€😀bé€😀c", long.as_str()];
     let slice =
         |text: &str, from: usize, to: usize| -> String { text.chars().skip(from).take(to - from).collect() };
     // The keys: each text's slices of a few sizes, each numbered.
     let mut keys: Vec<String> = Vec::new();
+    let mut numbers: HashMap<String, u64> = HashMap::new();
     for text in texts {
         let count = text.chars().count();
         for from in 0..=count {
             for size in [0, 1, 2, 3, 7, 20, count] {
                 let key = slice(text, from, (from + size).min(count));
-                if !keys.contains(&key) {
+                if !numbers.contains_key(&key) {
+                    numbers.insert(key.clone(), u64::try_from(keys.len()).unwrap());
                     keys.push(key);
                 }
             }
@@ -1151,7 +1155,7 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
     for (number, key) in keys.iter().enumerate() {
         dict = super::set(dict, string(key), i64::try_from(number).unwrap());
     }
-    let wanted = |key: &str| keys.iter().position(|other| other == key).and_then(|at| u64::try_from(at).ok());
+    let wanted = |key: &str| numbers.get(key).copied();
     for text in texts {
         let address = string(text);
         let count = i64::try_from(text.chars().count()).unwrap();
@@ -1162,8 +1166,12 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
             usize::try_from(at.clamp(0, count)).unwrap()
         };
         let places: Vec<i64> = (-count - 2..=count + 2).chain([i64::MIN]).collect();
-        for &from in &places {
-            for &to in places.iter().step_by(3) {
+        // Under Miri, every fifth start and seventh end, with one past the end and one left out
+        // always among them: every start and every third end took past its time.
+        let (starts, ends) = if cfg!(miri) { (5, 7) } else { (1, 3) };
+        let edges: &[i64] = if cfg!(miri) { &[count + 2, i64::MIN] } else { &[] };
+        for &from in places.iter().step_by(starts).chain(edges) {
+            for &to in places.iter().step_by(ends).chain(edges) {
                 let (start, end) = (bound(from, 0), bound(to, count));
                 let key = slice(text, start, end.max(start));
                 let found = found_value(dict, super::find_slice(dict, address, from, to));

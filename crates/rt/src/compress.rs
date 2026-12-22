@@ -872,9 +872,13 @@ mod tests {
     use super::{MOST_READ, PAST_MOST, crc32, deflate, gunzip, gzip, inflate, unzlib, zlib};
 
     fn samples() -> Vec<Vec<u8>> {
+        // Under Miri, smaller samples, as these took past its time. The random bytes still fill more
+        // than one block, and the zeros more than one stored chunk and the window.
+        let (random_size, texts, zeros, cycled) =
+            if cfg!(miri) { (20_000, 50, 70_000, 20_000) } else { (70_000, 500, 100_000, 300_000) };
         let mut seed = 0x2545_f491_u64;
         let mut random = Vec::new();
-        for _ in 0..70_000 {
+        for _ in 0..random_size {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
@@ -884,17 +888,19 @@ mod tests {
             Vec::new(),
             b"a".to_vec(),
             b"abcabcabcabcabcabcabcabc".to_vec(),
-            "the quick brown fox jumps over the lazy dog. ".repeat(500).into_bytes(),
-            vec![0; 100_000],
+            "the quick brown fox jumps over the lazy dog. ".repeat(texts).into_bytes(),
+            vec![0; zeros],
             random,
-            (0..=255).cycle().take(300_000).collect(),
+            (0..=255).cycle().take(cycled).collect(),
         ]
     }
 
     #[test]
     fn what_goes_in_comes_back_at_every_level() {
+        // Under Miri, stored, the fastest, the default and the most: all ten levels took past its time.
+        let levels: &[u8] = if cfg!(miri) { &[0, 1, 6, 9] } else { &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] };
         for data in samples() {
-            for level in 0..=9 {
+            for &level in levels {
                 let packed = deflate(&data, level);
                 assert_eq!(
                     inflate(&packed, MOST_READ).map(|(out, _)| out).as_deref(),
@@ -912,7 +918,9 @@ mod tests {
     fn broken_data_fails_and_never_panics() {
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let good = gzip(&"fennec fox den ".repeat(300).into_bytes(), 6);
-        for round in 0..20_000_usize {
+        // Under Miri, 1,000 rounds: its 20,000 took past Miri's time.
+        let rounds: usize = if cfg!(miri) { 1_000 } else { 20_000 };
+        for round in 0..rounds {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
@@ -937,14 +945,17 @@ mod tests {
 
     /// A gzip bomb: a megabyte of zeros is a kilobyte or so, and `gunzip` reads members one after
     /// another, so 65 of them give back 65 MiB from about 65 KiB, past the most unless told
-    /// otherwise.
+    /// otherwise. Under Miri, nine members of 128 KiB of zeros pass a most of 1 MiB.
     #[test]
     fn a_bomb_stops_at_the_most_it_was_given() {
-        let zeros = vec![0; 1 << 20];
+        // Under Miri, a smaller most and smaller members: reading 64 MiB twice took past its time.
+        let (big, zeros_size) = if cfg!(miri) { (1 << 20, 1 << 17) } else { (MOST_READ, 1 << 20) };
+        let members = big / zeros_size;
+        let zeros = vec![0; zeros_size];
         let member = gzip(&zeros, 9);
         assert!(member.len() < 4096, "{}", member.len());
-        assert_eq!(gunzip(&member.repeat(65), MOST_READ), Err(PAST_MOST.to_owned()));
-        assert_eq!(gunzip(&member.repeat(64), MOST_READ).map(|out| out.len()), Ok(64 << 20));
+        assert_eq!(gunzip(&member.repeat(members + 1), big), Err(PAST_MOST.to_owned()));
+        assert_eq!(gunzip(&member.repeat(members), big).map(|out| out.len()), Ok(big));
         // One stream past the most it's given, however it's wrapped.
         let most = 64 * 1024;
         assert_eq!(inflate(&deflate(&zeros, 9), most).err(), Some(PAST_MOST.to_owned()));
@@ -1018,7 +1029,9 @@ mod tests {
     /// was packed: the checks catch the rest, and nothing panics or runs away.
     #[test]
     fn a_cut_or_changed_byte_fails_or_reads_the_same() {
-        let data = b"the quick brown fox jumps over the lazy dog, again and again and again".repeat(20);
+        // Under Miri, 3 repeats: every cut and change of 20 took past its time.
+        let data = b"the quick brown fox jumps over the lazy dog, again and again and again"
+            .repeat(if cfg!(miri) { 3 } else { 20 });
         for (packed, read) in [
             (zlib(&data, 6), unzlib as fn(&[u8], usize) -> Result<Vec<u8>, String>),
             (gzip(&data, 6), gunzip),

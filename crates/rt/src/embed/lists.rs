@@ -1528,7 +1528,9 @@ static PROGRAMS_KINDS: std::sync::Mutex<Vec<(Vec<u8>, std::sync::Weak<Kinds>)>> 
     std::sync::Mutex::new(Vec::new());
 
 /// How many kinds the runtime numbers itself for a program at most: far past the few one needs.
-const MOST_ADDED_KINDS: usize = 4096;
+/// Under Miri, 256, still far past them: with 4096, the test that numbers more than the most
+/// across runs took past its time.
+const MOST_ADDED_KINDS: usize = if cfg!(miri) { 256 } else { 4096 };
 
 /// A thread's hold on its program's `Kinds`, and its copies of them, by number past those the
 /// program described, each read the first time this thread meets it. Each is written once and

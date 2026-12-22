@@ -545,18 +545,21 @@ fn every_listener_gets_every_message_sent_after_it_started_listening() {
 /// holding nothing: a server's channel that every connection listened to kept two entries for each
 /// connection it had ever served, for as long as the channel lived, which grew a churning server's
 /// memory in steps, past 100 MB in 40 minutes, with nothing live (#2920). Ten thousand listeners,
-/// each sent messages holding blocks past the channel's size and receiving one, are let go of: the
-/// channel then has none, nothing's live but what it keeps, and a listener still listening gets
-/// what's sent. Letting go of one twice, of the channel's own number, of a number never given and
-/// of a listener of a freed channel changes nothing, and the totals `FENNEC_COUNTS` gives say so.
+/// 200 under Miri, each sent messages holding blocks past the channel's size and receiving one, are
+/// let go of: the channel then has none, nothing's live but what it keeps, and a listener still
+/// listening gets what's sent. Letting go of one twice, of the channel's own number, of a number
+/// never given and of a listener of a freed channel changes nothing, and the totals
+/// `FENNEC_COUNTS` gives say so.
 #[test]
 fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
+    // Under Miri, 200 rounds: its 10,000 took past Miri's time.
+    const ROUNDS: u64 = if cfg!(miri) { 200 } else { 10_000 };
     begin();
     let before = blocks();
     let (given_before, let_go_before) = every::listens();
     let channel = channel_new_every(4);
     let staying = channel_listen(channel, 1);
-    for round in 0..10_000 {
+    for round in 0..ROUNDS {
         let listener = channel_listen(channel, 1);
         assert_eq!(every::listeners_of(channel), (2, 2));
         for _ in 0..3 {
@@ -596,18 +599,20 @@ fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
     // one its channel's end forgot, nor any let go of twice or never given. Other tests listen and
     // let go at the same time, so the totals are at least these.
     let (given, let_go) = every::listens();
-    assert!(given - given_before >= 10_001, "{given} given, from {given_before}");
-    assert!(let_go - let_go_before >= 10_000, "{let_go} let go of, from {let_go_before}");
+    assert!(given - given_before > ROUNDS, "{given} given, from {given_before}");
+    assert!(let_go - let_go_before >= ROUNDS, "{let_go} let go of, from {let_go_before}");
     finish();
 }
 
-/// A million listeners of one long-lived channel, each let go of when done, as a server's
-/// connections are: the channel ends with none, and nothing names one (#2920).
+/// A million listeners of one long-lived channel, 2,000 under Miri, each let go of when done, as a
+/// server's connections are: the channel ends with none, and nothing names one (#2920).
 #[test]
 fn a_million_listeners_let_go_of_leave_their_channel_with_none() {
+    // Under Miri, 2,000: a million took past its time.
+    let listeners = if cfg!(miri) { 2_000 } else { 1_000_000 };
     begin();
     let channel = channel_new_every(4);
-    for _ in 0..1_000_000 {
+    for _ in 0..listeners {
         let listener = channel_listen(channel, 1);
         channel_unlisten(listener);
     }

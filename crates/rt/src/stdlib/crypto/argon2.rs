@@ -523,18 +523,20 @@ mod tests {
     }
 
     /// The same tags as `RustCrypto`'s `argon2`, a dev-dependency only, over settings and inputs
-    /// from a fixed generator: memory from 8 to 263 KiB, 1 to 4 passes and lanes, tags of 4 to 99
-    /// bytes, and passwords and salts of every length up to 63 bytes.
+    /// from a fixed generator: memory from 8 to 263 KiB, or to 39 KiB under Miri, 1 to 4 passes and
+    /// lanes, tags of 4 to 99 bytes, and passwords and salts of every length up to 63 bytes.
     #[test]
     fn tags_match_rustcrypto_argon2() {
+        // Under Miri, 12 cases with less memory: 60 of up to 263 KiB took past its time.
+        let (cases, top) = if cfg!(miri) { (12, 32) } else { (60, 256) };
         let mut state = 2026u64;
         let mut next = |top: u64| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             u32::try_from((state >> 33) % top).unwrap_or(0)
         };
-        for _ in 0..60 {
+        for _ in 0..cases {
             let lanes = 1 + next(4);
-            let memory = (8 * lanes).max(8 + next(256));
+            let memory = (8 * lanes).max(8 + next(top));
             let passes = 1 + next(4);
             let tag_length = 4 + usize::try_from(next(96)).unwrap_or(0);
             let password: Vec<u8> = (0..next(64)).map(|_| u8::try_from(next(256)).unwrap_or(0)).collect();
@@ -558,6 +560,10 @@ mod tests {
     /// a real sign-in spends its time in, with 38 address blocks to a segment, where the other tests
     /// use small memory.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "the shipped settings are its point, three 19 MiB hashes past Miri's time; the same code runs under Miri at small settings in `tags_match_rustcrypto_argon2` and `edge_shapes_match_rustcrypto`"
+    )]
     fn the_shipped_settings_match_rustcrypto_and_a_known_answer() {
         let (password, salt) = (b"password".as_slice(), b"somesaltsomesalt".as_slice());
         let ours = tag(Kind::Id, DEFAULT, (password, salt), (&[], &[]));
@@ -577,21 +583,40 @@ mod tests {
     /// a `BLAKE2b` digest's edges, an empty password and a long one.
     #[test]
     fn edge_shapes_match_rustcrypto() {
-        let cases: [(u32, u32, u32, usize, usize); 12] = [
-            (516, 1, 1, 32, 8),
-            (520, 2, 1, 32, 8),
-            (1032, 1, 2, 32, 8),
-            (512, 1, 4, 32, 8),
-            (1024, 1, 16, 16, 8),
-            (64, 8, 1, 32, 8),
-            (64, 16, 1, 32, 8),
-            (64, 1, 1, 64, 8),
-            (64, 1, 1, 65, 8),
-            (64, 1, 1, 96, 0),
-            (64, 1, 1, 97, 300),
-            (528, 3, 1, 128, 16),
-        ];
-        for (memory, passes, lanes, tag_length, password_length) in cases {
+        // Under Miri, the shapes that make a second address block stay as they are, and the rest
+        // take the least memory their lanes allow: at full size they took past its time.
+        let cases: &[(u32, u32, u32, usize, usize)] = if cfg!(miri) {
+            &[
+                (516, 1, 1, 32, 8),
+                (520, 2, 1, 32, 8),
+                (1032, 1, 2, 32, 8),
+                (32, 1, 4, 32, 8),
+                (128, 1, 16, 16, 8),
+                (8, 8, 1, 32, 8),
+                (8, 16, 1, 32, 8),
+                (8, 1, 1, 64, 8),
+                (8, 1, 1, 65, 8),
+                (8, 1, 1, 96, 0),
+                (8, 1, 1, 97, 300),
+                (8, 3, 1, 128, 16),
+            ]
+        } else {
+            &[
+                (516, 1, 1, 32, 8),
+                (520, 2, 1, 32, 8),
+                (1032, 1, 2, 32, 8),
+                (512, 1, 4, 32, 8),
+                (1024, 1, 16, 16, 8),
+                (64, 8, 1, 32, 8),
+                (64, 16, 1, 32, 8),
+                (64, 1, 1, 64, 8),
+                (64, 1, 1, 65, 8),
+                (64, 1, 1, 96, 0),
+                (64, 1, 1, 97, 300),
+                (528, 3, 1, 128, 16),
+            ]
+        };
+        for &(memory, passes, lanes, tag_length, password_length) in cases {
             let password: Vec<u8> =
                 (0..password_length).map(|at| u8::try_from(at % 251).unwrap_or(0)).collect();
             let salt = [9u8; 16];
@@ -609,6 +634,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "the shipped settings are its point, as a password is hashed only at them: four 19 MiB hashes past Miri's time; the same code runs under Miri at small settings in `tags_match_rustcrypto_argon2` and `edge_shapes_match_rustcrypto`"
+    )]
     fn a_hash_checks_its_own_password_and_no_other() {
         let stored = hash_password(b"correct horse battery staple", &[7; 16]);
         assert!(stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$BwcHBwcHBwcHBwcHBwcHBw$"), "{stored}");
@@ -635,7 +664,8 @@ mod tests {
     /// A malformed or weak stored hash fails to be read, saying why, before anything's hashed.
     #[test]
     fn a_stored_hash_is_read_strictly() {
-        let good = hash_password(b"pw", &[1; 16]);
+        // A salt and hash of the right lengths: what they hold isn't read, so nothing is hashed.
+        let good = format!("$argon2id$v=19$m=19456,t=2,p=1${}${}", base64(&[1; 16]), base64(&[0; 32]));
         let salt_and_hash = good.splitn(5, '$').nth(4).expect("its salt and hash");
         let with = |head: &str| format!("{head}${salt_and_hash}");
         let refused = |text: &str| read(text).expect_err(text);

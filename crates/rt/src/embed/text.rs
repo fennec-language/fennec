@@ -660,7 +660,9 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             seed ^ (seed >> 29)
         };
-        for round in 0..20_000 {
+        // Under Miri, 600 rounds, every mix of count and bytes still met: 20,000 took past its time.
+        let rounds = if cfg!(miri) { 600 } else { 20_000 };
+        for round in 0..rounds {
             let count = round % 6;
             let words: Vec<u64> = (0..count)
                 .map(|_| match round % 4 {
@@ -823,7 +825,9 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        for _ in 0..200_000 {
+        // Under Miri, 2,000 rounds: its 200,000 took past Miri's time.
+        let rounds = if cfg!(miri) { 2_000 } else { 200_000 };
+        for _ in 0..rounds {
             let bits = next();
             let spread = f64::from_bits(bits);
             let decimal = f64::from(u32::try_from(bits % 100_000_000).unwrap())

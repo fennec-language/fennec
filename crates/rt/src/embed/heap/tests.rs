@@ -123,7 +123,8 @@ fn a_list_of_tuples_reads_back_as_tuples() {
 
 /// A copy of a block that holds many others lets go of the room it listed them in once it's
 /// done, where a short one's is kept for the next: kept, one copy of a list of 20,000 strings
-/// held 160 KB of it on its thread for the rest of the run.
+/// held 160 KB of it on its thread for the rest of the run. Under Miri the list is 8,256 strings,
+/// still past what's kept.
 #[test]
 fn copying_a_big_list_lets_its_scratch_room_go() {
     let str = Rc::new(Element::Str);
@@ -140,14 +141,16 @@ fn copying_a_big_list_lets_its_scratch_room_go() {
         with(|state| state.heap.scratch.capacity())
     };
     assert!(room_after_copying(100) >= 100, "a short list's room is kept");
-    let room = room_after_copying(20_000);
-    assert!(room <= super::SCRATCH_KEPT_WORDS, "{room} words kept after copying 20,000");
+    // Under Miri, a list just past what's kept: 20,000 strings took past its time.
+    let count = if cfg!(miri) { super::SCRATCH_KEPT_WORDS + 64 } else { 20_000 };
+    let room = room_after_copying(count);
+    assert!(room <= super::SCRATCH_KEPT_WORDS, "{room} words kept after copying {count}");
     finish();
 }
 
 /// Freeing a block that holds many others lets go of the room it listed them in, where a short
 /// one's is kept for the next: kept, one list of 20,000 strings freed held 160 KB of it on its
-/// thread for the rest of the run.
+/// thread for the rest of the run. Under Miri the list is 8,256 strings, still past what's kept.
 #[test]
 fn freeing_a_big_list_lets_its_room_for_children_go() {
     let str = Rc::new(Element::Str);
@@ -162,8 +165,10 @@ fn freeing_a_big_list_lets_its_room_for_children_go() {
         with(|state| state.heap.found.capacity())
     };
     assert!(room_after_freeing(100) >= 100, "a short list's room is kept");
-    let room = room_after_freeing(20_000);
-    assert!(room <= super::SCRATCH_KEPT_WORDS, "{room} words kept after freeing 20,000");
+    // Under Miri, a list just past what's kept: 20,000 strings took past its time.
+    let count = if cfg!(miri) { super::SCRATCH_KEPT_WORDS + 64 } else { 20_000 };
+    let room = room_after_freeing(count);
+    assert!(room <= super::SCRATCH_KEPT_WORDS, "{room} words kept after freeing {count}");
     let (_, failure, _) = finish();
     assert!(failure.is_none(), "{failure:?}");
 }

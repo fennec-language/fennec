@@ -233,10 +233,14 @@ mod tests {
         for (data, expected) in cases {
             assert_eq!(hex(&digest(data)), expected);
         }
-        assert_eq!(
-            hex(&digest(&vec![b'a'; 1_000_000])),
-            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
-        );
+        // Under Miri, 10,000 bytes, checked against `shasum`: the standard's million took past its
+        // time.
+        let (count, wanted) = if cfg!(miri) {
+            (10_000, "27dd1f61b867b6a0f6e9d8a41c43231de52107e53ae424de8f847b821db4b711")
+        } else {
+            (1_000_000, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+        };
+        assert_eq!(hex(&digest(&vec![b'a'; count])), wanted);
     }
 
     /// Lengths around the 55- and 56-byte edge, where the length no longer fits the last block.

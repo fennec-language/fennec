@@ -41,7 +41,10 @@ const PLACES: usize = 1 << (PAGE_BITS - PLACE_BITS);
 /// it looks once it's made as many as it kept the last time, so looking costs a page's worth
 /// of reading for each page made, and a table holds at most about twice the pages its blocks
 /// are on.
-const PAGES_BEFORE_LOOKING: usize = 64;
+///
+/// Under Miri, 8: the tests' blocks, fewer there to fit in its time, fill fewer than 64 pages, so
+/// no page would be given back under them.
+const PAGES_BEFORE_LOOKING: usize = if cfg!(miri) { 8 } else { 64 };
 
 /// The same, for a worker going to sleep with nothing to do (`look_while_idle`).
 ///
@@ -899,8 +902,10 @@ mod tests {
     /// table's would. Before, the list kept 200,000 entries and the pages stayed, 5.6 MB.
     #[test]
     fn a_quiet_table_lets_its_burst_go_at_its_first_idle_look() {
+        // Under Miri, 50,000 blocks, still more than ten pages' worth: 200,000 took past its time.
+        const BURST: u64 = if cfg!(miri) { 50_000 } else { 200_000 };
         let mut table = Table::default();
-        let burst: Vec<Box<[u64]>> = (0..200_000_u64).map(|n| vec![1, n, 7, 8].into()).collect();
+        let burst: Vec<Box<[u64]>> = (0..BURST).map(|n| vec![1, n, 7, 8].into()).collect();
         let addresses: Vec<usize> = burst.iter().map(|block| at(block)).collect();
         for block in burst {
             table.insert(block);
@@ -918,7 +923,7 @@ mod tests {
         assert!(entries <= 3, "{entries} entries for one block after an idle look");
         assert!(room <= 2 * ENTRIES_KEPT_SPARE, "room for {room} entries for one block");
         assert!(table.pages() <= 2, "{} of {pages} pages kept for one block", table.pages());
-        assert_eq!(table.get(kept).map(|block| block[1]), Some(199_999));
+        assert_eq!(table.get(kept).map(|block| block[1]), Some(BURST - 1));
         // Once the list holds what's live, an idle look doesn't come again for nothing.
         assert!(!table.mostly_holes());
     }
@@ -1040,11 +1045,13 @@ mod tests {
         let mut hashed = Vec::new();
         // The blocks made here and taken out, kept to the end, so each round's land elsewhere.
         let mut kept: Vec<Box<[u64]>> = Vec::new();
-        for round in 0..6_u64 {
+        // Under Miri, 3 rounds of 10,000: 6 of 40,000 took past its time.
+        let (rounds, each) = if cfg!(miri) { (3, 10_000) } else { (6, 40_000) };
+        for round in 0..rounds {
             // Small blocks, so several share each page: every other one is adopted, all of those
             // first, with no page made. The rest are made here after, which makes pages over the
             // adopted ones' addresses.
-            let blocks: Vec<Box<[u64]>> = (0..40_000_u64).map(|n| vec![1, round, n].into()).collect();
+            let blocks: Vec<Box<[u64]>> = (0..each).map(|n| vec![1, round, n].into()).collect();
             let mut here = Vec::new();
             let mut made_here = Vec::new();
             for (n, block) in blocks.into_iter().enumerate() {
@@ -1247,7 +1254,14 @@ mod tests {
     #[test]
     #[expect(clippy::too_many_lines, reason = "one model's steps, each beside the others")]
     fn the_table_agrees_with_a_model_through_random_work() {
-        for seed in [1_u64, 2042, 53, 64, 99_999, 20_261_118] {
+        // Under Miri, one seed of 30,000 steps, still past the first time most of what's live goes,
+        // with every place checked every 2,500: six seeds of 120,000 took past its time.
+        let (seeds, steps, agree_every): (&[u64], u64, u64) = if cfg!(miri) {
+            (&[1], 30_000, 2_500)
+        } else {
+            (&[1, 2042, 53, 64, 99_999, 20_261_118], 120_000, 500)
+        };
+        for &seed in seeds {
             let mut random = Seeded(seed);
             let mut table = Table::default();
             let mut model: HashMap<usize, Known> = HashMap::new();
@@ -1256,7 +1270,7 @@ mod tests {
             let (mut hashed_under_pages, mut misses, mut most_pages) = (0_usize, 0_usize, 0_usize);
             let (mut reused, mut shrank) = (0_usize, 0_usize);
             let page_of = |address: usize| address >> PAGE_BITS;
-            for step in 0..120_000_u64 {
+            for step in 0..steps {
                 let tag = step + 1;
                 let entries = table.entries().0;
                 match random.below(100) {
@@ -1378,7 +1392,7 @@ mod tests {
                     }
                 }
                 // Often, every place against every entry.
-                if step % 500 == 0 {
+                if step % agree_every == 0 {
                     table.agrees().unwrap_or_else(|wrong| panic!("seed {seed}, step {step}: {wrong}"));
                 }
                 // Now and then, everything: each block by its address, and the table's own list.
@@ -1437,8 +1451,9 @@ mod tests {
                 }
             }
             assert!(hashed_under_pages > 0, "no hashed block was ever under a page that was made");
-            assert!(misses > 1_000);
-            assert!(reused > 1_000, "indices were hardly used again");
+            let most_steps = usize::try_from(steps).unwrap();
+            assert!(misses > most_steps / 120);
+            assert!(reused > most_steps / 120, "indices were hardly used again");
             assert!(shrank > 0, "the list was never cut down");
             // What's left comes out through `into_blocks`, each block once.
             let left: std::collections::HashSet<usize> =
@@ -1485,19 +1500,23 @@ mod tests {
     /// long, 3.1 MB, whatever it held.
     #[test]
     fn the_list_comes_down_after_a_burst_wherever_its_blocks_are_left() {
+        // Under Miri, a burst of 20,000 and 40 rounds after: 200,000 and 400 took past its time.
+        const BURST: usize = if cfg!(miri) { 20_000 } else { 200_000 };
+        const ROUNDS: u64 = if cfg!(miri) { 40 } else { 400 };
         for kept_every in [0_usize, 100, usize::MAX] {
             let keep = |n: usize| match kept_every {
-                0 => n == 199_999,
+                0 => n == BURST - 1,
                 usize::MAX => false,
                 every => n.is_multiple_of(every),
             };
             let mut table = Table::default();
-            let burst: Vec<Box<[u64]>> = (0..200_000_u64).map(|n| vec![1, n, 7, 8].into()).collect();
+            let burst: Vec<Box<[u64]>> =
+                (0..BURST).map(|n| vec![1, u64::try_from(n).unwrap(), 7, 8].into()).collect();
             let addresses: Vec<usize> = burst.iter().map(|block| at(block)).collect();
             for block in burst {
                 table.insert(block);
             }
-            assert_eq!(table.entries().0, 200_000);
+            assert_eq!(table.entries().0, BURST);
             let mut elsewhere = Vec::new();
             for (n, address) in addresses.iter().enumerate() {
                 if !keep(n) {
@@ -1508,8 +1527,9 @@ mod tests {
             // Blocks go on being made elsewhere, a few at a time, as a server's do: pages are made
             // and the empty ones given back.
             let mut wandered = Vec::new();
-            for round in 0..400_u64 {
-                let blocks: Vec<Box<[u64]>> = (0..3).map(|n| vec![round + n; 1 << 13].into()).collect();
+            for _ in 0..ROUNDS {
+                // Zeros, as what these hold is never read, and zeros are quicker to make.
+                let blocks: Vec<Box<[u64]>> = (0..3).map(|_| vec![0; 1 << 13].into()).collect();
                 let these: Vec<usize> = blocks.iter().map(|block| at(block)).collect();
                 for block in blocks {
                     table.insert(block);
@@ -1577,8 +1597,11 @@ mod tests {
     /// A lent table's lookups match the owner's, from four threads at once.
     #[test]
     fn a_lent_table_is_read_as_its_owner_reads_it() {
+        // Under Miri, a tenth of the blocks and 2 passes: 23,000 blocks read 20 times by each
+        // thread took past its time.
+        let (first, later, passes) = if cfg!(miri) { (2_000, 300, 2) } else { (20_000, 3_000, 20) };
         let mut table = Table::default();
-        let blocks: Vec<Box<[u64]>> = (0..20_000_u64).map(|n| vec![1, n, 7].into()).collect();
+        let blocks: Vec<Box<[u64]>> = (0..first).map(|n| vec![1, n, 7].into()).collect();
         let addresses: Vec<usize> = blocks.iter().map(|block| at(block)).collect();
         for (n, block) in blocks.into_iter().enumerate() {
             if n % 5 == 0 {
@@ -1592,7 +1615,7 @@ mod tests {
         for address in addresses.iter().step_by(3) {
             gone.push((*address, table.remove(*address).unwrap()));
         }
-        let more: Vec<Box<[u64]>> = (0..3_000_u64).map(|n| vec![1, n + 100_000, 7].into()).collect();
+        let more: Vec<Box<[u64]>> = (0..later).map(|n| vec![1, n + 100_000, 7].into()).collect();
         let more_at: Vec<usize> = more.iter().map(|block| at(block)).collect();
         for block in more {
             table.insert(block);
@@ -1607,7 +1630,7 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    for _ in 0..20 {
+                    for _ in 0..passes {
                         let seen: Vec<Option<u64>> =
                             asked.iter().map(|address| lent.get(*address).map(|block| block[1])).collect();
                         assert_eq!(seen, owner);

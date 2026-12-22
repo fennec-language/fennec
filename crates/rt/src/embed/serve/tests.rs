@@ -1696,9 +1696,11 @@ fn read_by(count: usize, lines: usize) -> (usize, usize, usize, usize) {
 /// of #2081: 0 of 5 rounds right).
 #[test]
 fn two_threads_reading_one_connection_get_every_line_once_whole() {
+    // Under Miri, 2 rounds of 5,000 lines: 5 of 200,000 took past its time.
+    let (rounds, lines) = if cfg!(miri) { (2, 5_000) } else { (5, 200_000) };
     let mut wrong = Vec::new();
-    for round in 0..5 {
-        let (torn, missing, twice, panicked) = read_by(2, 200_000);
+    for round in 0..rounds {
+        let (torn, missing, twice, panicked) = read_by(2, lines);
         if (torn, missing, twice, panicked) != (0, 0, 0, 0) {
             wrong.push((round, torn, missing, twice, panicked));
         }
@@ -1706,11 +1708,13 @@ fn two_threads_reading_one_connection_get_every_line_once_whole() {
     assert!(wrong.is_empty(), "(round, torn, missing, twice, panicked): {wrong:?}");
 }
 
-/// Two threads each write 20,000 lines of 60 bytes to one connection, each line one `write` that
-/// goes out in one piece: every line arrives whole.
+/// Two threads each write 20,000 lines of 60 bytes to one connection, 1,000 under Miri, each line
+/// one `write` that goes out in one piece: every line arrives whole.
 #[test]
 fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
     use std::io::Read as _;
+    // Under Miri, 1,000 lines each: 20,000 took past its time.
+    const LINES: usize = if cfg!(miri) { 1_000 } else { 20_000 };
     let (listener, address) = listener();
     let client = std::thread::spawn(move || {
         let mut stream = std::net::TcpStream::connect(address).unwrap();
@@ -1733,7 +1737,7 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
             std::thread::spawn(move || {
                 let mut message = vec![letter; 59];
                 message.push(b'\n');
-                (0..20_000).filter(|_| conn.write(&message).is_ok()).count()
+                (0..LINES).filter(|_| conn.write(&message).is_ok()).count()
             })
         })
         .collect();
@@ -1745,7 +1749,7 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .iter()
         .filter(|line| line.len() != 59 || line.iter().any(|byte| Some(byte) != line.first()))
         .count();
-    assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
+    assert_eq!((wrote, lines.len(), cut), (vec![LINES, LINES], 2 * LINES, 0));
 }
 
 /// A replayed server's rounds start no more at once than its recording had running, and the next

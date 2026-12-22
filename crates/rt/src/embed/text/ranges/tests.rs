@@ -101,8 +101,10 @@ fn ranges(chars: i64) -> Vec<(i64, i64)> {
         (chars, MISSING),
         (MISSING, chars),
     ];
-    // Each character boundary, as a start and as an end.
-    for at in 0..=chars {
+    // Each character boundary, as a start and as an end. Under Miri, every other one of the first
+    // eight and the last four: every one of a long text's took past its time.
+    let near_an_end = |at: &i64| !cfg!(miri) || *at < 8 || at + 4 > chars;
+    for at in (0..=chars).filter(near_an_end).step_by(if cfg!(miri) { 2 } else { 1 }) {
         ranges.push((at, MISSING));
         ranges.push((MISSING, at));
         ranges.push((at, (at + 2).min(chars)));

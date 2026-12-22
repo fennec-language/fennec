@@ -2550,6 +2550,30 @@ export def builtins_say() -> list[str]:
     ]
 "#;
 
+/// An import can't take a builtin's name with `as`, as a local can't, or `abs(4.0)` after
+/// `from std.math import sqrt as abs` would call the import compiled and the builtin in the
+/// reference (fennec#2832). The names are the ones a local can't take, every one of them.
+#[test]
+fn an_import_cant_take_a_builtins_name_with_as() {
+    let dir = scratch("builtin_aliases").unwrap();
+    for name in ["len", "abs", "sorted", "min", "range", "int", "list", "u8"] {
+        let path = dir.join("main.fen");
+        std::fs::write(
+            &path,
+            format!("from std.math import sqrt as {name}\n\ndef main(stdout: Stdout):\n    stdout.print({name}(4.0))\n"),
+        )
+        .unwrap();
+        let checked = crate::executables::fennec_command().args(["check"]).arg(&path).output().unwrap();
+        assert!(!checked.status.success(), "`as {name}` was accepted");
+        assert!(
+            text(&checked.stderr).contains(&format!("`{name}` is a name the language provides everywhere")),
+            "{}",
+            text(&checked.stderr)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every name a program may define that the language or the standard library also has at the top
 /// level: each builtin function a program can name, and each of std's own functions and constants,
 /// read from std's files, so a name added later is covered too.

@@ -148,9 +148,12 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     /// Notes a name an import binds, reporting one that's bound twice, defined in this file
-    /// too, or one the language provides everywhere taken with `as`.
+    /// too, or one the language provides everywhere taken with `as`: a builtin's, as a local's
+    /// can't be either (fennec#2832), or the two engines would each call a different one.
     fn bind_import(&mut self, bound: &str, original: &str, span: Span) {
-        if bound != original && fennec_check::provided_everywhere(bound) {
+        if bound != original
+            && (fennec_check::provided_everywhere(bound) || fennec_check::reserved_name(bound))
+        {
             self.errors.push(
                 Diagnostic::new(format!("`{bound}` is a name the language provides everywhere"), span)
                     .with_help("pick another name after `as`"),

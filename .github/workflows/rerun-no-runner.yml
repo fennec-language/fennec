@@ -1,15 +1,21 @@
 name: Rerun jobs that got no runner
 
-# When a `CI macOS` run on main, or a pull request's `CI` run, fails only because GitHub never gave
-# some of its jobs a runner, its failed jobs run again, up to twice: GitHub's arm64 Macs run short, and on 2026-11-24 four runs
+# When a `CI macOS` run on main fails only because GitHub never gave some of its jobs a runner, its
+# failed jobs run again, up to twice: GitHub's arm64 Macs run short, and on 2026-11-24 four runs
 # went red that way, each after its job waited up to 40 minutes, until someone ran them again by
 # hand. A run with any other failure is never run again (see `rerun-no-runner.sh`), and "CI passed"
 # still says plainly which jobs never got a runner.
+#
+# A pull request's `CI` run has the same jobs run again every half hour, up to 11 times, as it can't
+# merge without them and GitHub's Macs can run short for hours: on 2026-12-22 one job waited 54
+# minutes and then, run again at once, 15 more, and never got one.
 on:
-  # A push to main's run, or that of a pull request from this repository's own branch. Either way,
-  # what runs here is main's own script, and nothing of the branch's is checked out.
+  # Every half hour, for the pull requests.
+  schedule:
+    - cron: "13,43 * * * *"
+  # Only a push to main's run, which checks out nothing from anyone else's branch.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: ["CI", "CI macOS"]
+    workflows: ["CI macOS"]
     types: [completed]
 
 permissions:
@@ -19,13 +25,10 @@ jobs:
   rerun:
     name: Rerun jobs that never got a runner
     if: >-
-      github.event.workflow_run.conclusion == 'failure'
-      && ((github.event.workflow_run.name == 'CI macOS'
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'failure'
       && github.event.workflow_run.event == 'push'
-      && github.event.workflow_run.head_branch == 'main')
-      || (github.event.workflow_run.name == 'CI'
-      && github.event.workflow_run.event == 'pull_request'
-      && github.event.workflow_run.head_repository.full_name == github.repository))
+      && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # The run's jobs, their checks' notes, which say when GitHub had no runner for one, and
@@ -45,3 +48,38 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: .github/scripts/rerun-no-runner.sh
+
+  # The newest `CI` run of each open pull request from this repository's own branches. What runs is
+  # main's own script, and nothing of a branch's is checked out.
+  pull-requests:
+    name: Rerun pull requests' jobs that never got a runner
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Run again those that failed only for want of a runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTEMPTS: 12
+        run: |
+          heads=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 --json headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .headRefOid')
+          failed=0
+          for head in $heads; do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$head" --limit 1 \
+              --json databaseId,attempt,conclusion --jq '.[] | select(.conclusion == "failure") | "\(.databaseId) \(.attempt)"')
+            [ -n "$run" ] || continue
+            # One that can't be asked about or run again doesn't keep the rest from it.
+            RUN_ID=${run% *} RUN_ATTEMPT=${run#* } .github/scripts/rerun-no-runner.sh || failed=1
+          done
+          exit "$failed"

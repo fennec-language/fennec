@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Runs a failed run's jobs again when every job that failed did so only because GitHub never gave
-# it a runner, as `no-runner.sh` tells, and the run hasn't been run three times already. A run with
-# any other failure is left as it is, and so is the summary job, `CI passed`, which fails because
-# the others did and runs again with them.
+# it a runner, as `no-runner.sh` tells, and the run hasn't been run `ATTEMPTS` times already, 3 if
+# that isn't said. A run with any other failure is left as it is, and so is the summary job,
+# `CI passed`, which fails because the others did and runs again with them.
 #
 #   RUN_ID=... RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name .github/scripts/rerun-no-runner.sh
 #
-# `rerun-no-runner.yml` runs it when a `CI macOS` run on main or a pull request's `CI` run fails. It needs `gh`, with a token
-# that reads the run's jobs and checks and runs jobs again.
+# `rerun-no-runner.yml` runs it when a `CI macOS` run on main fails, and every half hour for each open
+# pull request whose `CI` run did. It needs `gh`, with a token that reads the run's jobs and checks
+# and runs jobs again.
 set -euo pipefail
 : "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GITHUB_REPOSITORY:?}"
-# The first attempt and two more.
-attempts=3
+attempts=${ATTEMPTS:-3}
 
 # shellcheck source=.github/scripts/no-runner.sh
 source "$(dirname "$0")/no-runner.sh"

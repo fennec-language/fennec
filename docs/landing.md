@@ -23,7 +23,7 @@ your branch -> a pull request to main -> CI passed on every system -> merged -> 
   mutation testing every night.
 
 A pull request that changes only documentation skips what builds or tests code. One whose job GitHub
-never gave a runner isn't green: that job runs again by itself, up to twice.
+never gave a runner isn't green: that job runs again by itself every half hour, up to 11 times.
 
 ## The gate on your machine
 

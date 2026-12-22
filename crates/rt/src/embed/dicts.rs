@@ -376,7 +376,7 @@ pub fn capacity(slots: usize) -> usize {
 
 /// An int key's hash. Native code works it out the same way.
 pub fn hash_int(key: u64) -> u64 {
-    finish((key ^ hash_keys().seed).wrapping_mul(MIX))
+    finish(folded(key ^ hash_keys().seed))
 }
 
 /// A string key's hash, from its length in bytes and its words of text: its bytes packed
@@ -384,21 +384,28 @@ pub fn hash_int(key: u64) -> u64 {
 /// as its block holds them. Native code works it out the same way, for a slice of a string too,
 /// so this mustn't change without changing them.
 pub fn hash_text(length: u64, words: &[u64]) -> u64 {
-    finish(words.iter().fold((length ^ hash_keys().seed).wrapping_mul(MIX), |hash, word| {
-        (hash.rotate_left(23) ^ word).wrapping_mul(MIX)
-    }))
+    finish(words.iter().fold(length ^ hash_keys().seed, |hash, word| folded(hash ^ word)))
 }
 
 /// A plain struct key's hash, from its words. Native code works it out the same way.
 pub fn hash_words(words: &[u64]) -> u64 {
-    let count = u64::try_from(words.len()).unwrap_or(0);
-    finish(words.iter().fold((count ^ hash_keys().seed).wrapping_mul(MIX), |hash, word| {
-        (hash.rotate_left(23) ^ word).wrapping_mul(MIX)
-    }))
+    hash_text(u64::try_from(words.len()).unwrap_or(0), words)
 }
 
+/// One step of the fast hash: a product's low half and its high half, one over the other. A bit
+/// of what's hashed changes only bits above it in the low half, and only bits below it in the high
+/// half, so every bit counts in the low ones, which pick a key's slot. With the low half alone,
+/// keys that differ in a word's last bytes, as `key 1` and `key 2` do, or floats, all landed near
+/// each other, and a lookup walked past hundreds.
+pub(crate) fn folded(hash: u64) -> u64 {
+    let product = u128::from(hash) * u128::from(MIX);
+    let half = |bits: u128| u64::try_from(bits & u128::from(u64::MAX)).unwrap_or(0);
+    half(product) ^ half(product >> 64)
+}
+
+/// A hash as an entry holds it: its top bit is clear, which a removed entry's never is.
 fn finish(hash: u64) -> u64 {
-    (hash ^ (hash >> 29)) >> 1
+    hash >> 1
 }
 
 /// Whether a plain key is hashed by what it holds rather than by its words.

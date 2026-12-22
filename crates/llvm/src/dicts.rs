@@ -22,7 +22,7 @@ pub(crate) struct Found {
     pub(crate) sure: bool,
 }
 
-const MIX: i64 = 0x9E37_79B9_7F4A_7C15_u64.cast_signed();
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 /// Where a dict's count of keys, entries used and slots less one are.
 const KEYS: u32 = 16;
 const USED: u32 = 24;
@@ -144,37 +144,24 @@ impl Emit<'_, '_, '_> {
             }
             Word::Plain(id) => {
                 let words = self.module.layouts.words_held(id);
-                let (seeded, started) = (self.temp(), self.temp());
-                let seed = self.hash_seed();
-                self.line(&format!("{seeded} = xor i64 {words}, {seed}"));
-                self.line(&format!("{started} = mul i64 {seeded}, {MIX}"));
-                let mut hash = started;
+                let (seed, mut hash) = (self.hash_seed(), self.temp());
+                self.line(&format!("{hash} = xor i64 {words}, {seed}"));
                 for at in 0..words {
-                    let (place, word_held, turned, mixed, next) =
-                        (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+                    let (place, word_held, mixed) = (self.temp(), self.temp(), self.temp());
                     self.line(&format!("{place} = getelementptr inbounds i64, ptr {key}, i64 {at}"));
                     self.line(&format!("{word_held} = load i64, ptr {place}"));
-                    self.declare("declare i64 @llvm.fshl.i64(i64, i64, i64)");
-                    self.line(&format!("{turned} = call i64 @llvm.fshl.i64(i64 {hash}, i64 {hash}, i64 23)"));
-                    self.line(&format!("{mixed} = xor i64 {turned}, {word_held}"));
-                    self.line(&format!("{next} = mul i64 {mixed}, {MIX}"));
-                    hash = next;
+                    self.line(&format!("{mixed} = xor i64 {hash}, {word_held}"));
+                    hash = self.folded(&mixed);
                 }
                 hash
             }
             _ => {
-                let (seeded, held) = (self.temp(), self.temp());
-                let seed = self.hash_seed();
+                let (seed, seeded) = (self.hash_seed(), self.temp());
                 self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
-                self.line(&format!("{held} = mul i64 {seeded}, {MIX}"));
-                held
+                self.folded(&seeded)
             }
         };
-        let (high, folded, done) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{high} = lshr i64 {mixed}, 29"));
-        self.line(&format!("{folded} = xor i64 {mixed}, {high}"));
-        self.line(&format!("{done} = lshr i64 {folded}, 1"));
-        done
+        self.finished(&mixed)
     }
 
     /// This run's hash seed, as a value.
@@ -183,6 +170,31 @@ impl Emit<'_, '_, '_> {
         let seed = self.temp();
         self.line(&format!("{seed} = load i64, ptr @fennec_hash_seed, !invariant.load !1"));
         seed
+    }
+
+    /// Whatever's been hashed so far mixed, by `@fen_fold`.
+    fn folded(&mut self, hash: &str) -> String {
+        self.fold_helper();
+        let folded = self.temp();
+        self.line(&format!("{folded} = call i64 @fen_fold(i64 {hash})"));
+        folded
+    }
+
+    /// A hash as an entry holds it, its top bit clear, from the last word's mix.
+    fn finished(&mut self, mixed: &str) -> String {
+        let hash = self.temp();
+        self.line(&format!("{hash} = lshr i64 {mixed}, 1"));
+        hash
+    }
+
+    /// Defines `@fen_fold`, the hash's one step: the runtime's `folded`.
+    fn fold_helper(&mut self) {
+        self.module.add_helper(
+            "fen_fold",
+            format!(
+                "define internal i64 @fen_fold(i64 %hash) alwaysinline #0 {{\n  %wide = zext i64 %hash to i128\n  %product = mul nuw i128 %wide, {MIX}\n  %low = trunc i128 %product to i64\n  %above = lshr i128 %product, 64\n  %high = trunc nuw i128 %above to i64\n  %folded = xor i64 %low, %high\n  ret i64 %folded\n}}\n\n"
+            ),
+        );
     }
 
     /// Defines what a find helper calls to hash a key for a dict hashed the strong way: the same
@@ -210,10 +222,10 @@ impl Emit<'_, '_, '_> {
         self.module.add_helper(
             "fen_text_hash",
             format!(
-                "define internal i64 @fen_text_hash(ptr %text) #0 {{\nentry:\n  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n{SEEDED_LENGTH}  %start = mul i64 %seeded, {MIX}\n  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %first = getelementptr inbounds i8, ptr %text, i64 {TEXT}\n  br label %head\nhead:\n  %hash = phi i64 [ %start, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %words\n  br i1 %more, label %body, label %done\nbody:\n  %place = getelementptr inbounds i64, ptr %first, i64 %at\n  %word = load i64, ptr %place\n  %turned = call i64 @llvm.fshl.i64(i64 %hash, i64 %hash, i64 23)\n  %xored = xor i64 %turned, %word\n  %mixed = mul i64 %xored, {MIX}\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  ret i64 %hash\n}}\n\n"
+                "define internal i64 @fen_text_hash(ptr %text) #0 {{\nentry:\n  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n{SEEDED_LENGTH}  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %first = getelementptr inbounds i8, ptr %text, i64 {TEXT}\n  br label %head\nhead:\n  %hash = phi i64 [ %seeded, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %words\n  br i1 %more, label %body, label %done\nbody:\n  %place = getelementptr inbounds i64, ptr %first, i64 %at\n  %word = load i64, ptr %place\n  %xored = xor i64 %hash, %word\n  %mixed = call i64 @fen_fold(i64 %xored)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  ret i64 %hash\n}}\n\n"
             ),
         );
-        self.declare("declare i64 @llvm.fshl.i64(i64, i64, i64)");
+        self.fold_helper();
     }
 
     /// The address of a key's entry, or zero, in a dict of these keys and values. A dict that
@@ -240,12 +252,9 @@ impl Emit<'_, '_, '_> {
             debug_assert_eq!(width, usual, "a dict of block keys holds one-word values");
             self.string_slice_helpers();
             let (bytes, length) = (self.header_bytes(key), self.header_byte_length(key));
-            let (mixed, high, folded, hash, entry) =
-                (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+            let (mixed, entry) = (self.temp(), self.temp());
             self.line(&format!("{mixed} = call i64 @fen_slice_hash(ptr {bytes}, i64 {length})"));
-            self.line(&format!("{high} = lshr i64 {mixed}, 29"));
-            self.line(&format!("{folded} = xor i64 {mixed}, {high}"));
-            self.line(&format!("{hash} = lshr i64 {folded}, 1"));
+            let hash = self.finished(&mixed);
             self.line(&format!(
                 "{entry} = call ptr @fen_find_slice(ptr {dict}, ptr {bytes}, i64 {length}, i64 {hash})"
             ));
@@ -383,12 +392,9 @@ impl Emit<'_, '_, '_> {
             "  %last_at = getelementptr inbounds i8, ptr %entry_at, i64 24\n  %last = load i64, ptr %last_at\n  %inline = icmp slt i64 %last, 0\n  br i1 %inline, label %short, label %long\nshort:\n  %tag = lshr i64 %last, 56\n  %short_length = and i64 %tag, 127\n  %same_short = icmp eq i64 %short_length, %length\n  br i1 %same_short, label %short_bytes, label %next\nshort_bytes:\n  %short_order = call i32 @memcmp(ptr %other_at, ptr %key, i64 %length)\n  %short_equal = icmp eq i32 %short_order, 0\n  br i1 %short_equal, label %found, label %next\nlong:\n  %other = load ptr, ptr %other_at\n  %long_length_at = getelementptr inbounds i8, ptr %other, i64 {TEXT_BYTES}\n  %long_length = load i64, ptr %long_length_at\n  %same_long = icmp eq i64 %long_length, %length\n  br i1 %same_long, label %long_bytes, label %next\nlong_bytes:\n  %their_text = getelementptr inbounds i8, ptr %other, i64 {TEXT}\n  %long_order = call i32 @memcmp(ptr %their_text, ptr %key, i64 %length)\n  %long_equal = icmp eq i32 %long_order, 0\n  br i1 %long_equal, label %found, label %next\n}}\n\n"
         );
         self.module.add_helper(&name, find);
-        let (mixed, high, folded, hash, entry) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        let (mixed, entry) = (self.temp(), self.temp());
         self.line(&format!("{mixed} = call i64 @fen_slice_hash(ptr {bytes}, i64 {length})"));
-        self.line(&format!("{high} = lshr i64 {mixed}, 29"));
-        self.line(&format!("{folded} = xor i64 {mixed}, {high}"));
-        self.line(&format!("{hash} = lshr i64 {folded}, 1"));
+        let hash = self.finished(&mixed);
         self.line(&format!("{entry} = call ptr @{name}(ptr {dict}, ptr {bytes}, i64 {length}, i64 {hash})"));
         entry
     }
@@ -1812,12 +1818,9 @@ found:
             let width = self.stride(key_word, value_word);
             self.find_text_key(dict, (first, KeyBytes::InBlock), size, width)
         } else {
-            let (mixed, high, folded, hash, entry) =
-                (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+            let (mixed, entry) = (self.temp(), self.temp());
             self.line(&format!("{mixed} = call i64 @fen_slice_hash(ptr {first}, i64 {size})"));
-            self.line(&format!("{high} = lshr i64 {mixed}, 29"));
-            self.line(&format!("{folded} = xor i64 {mixed}, {high}"));
-            self.line(&format!("{hash} = lshr i64 {folded}, 1"));
+            let hash = self.finished(&mixed);
             self.line(&format!(
                 "{entry} = call ptr @fen_find_slice(ptr {dict}, ptr {first}, i64 {size}, i64 {hash})"
             ));
@@ -1851,7 +1854,7 @@ found:
     fn string_slice_helpers(&mut self) {
         self.strong_hash_helpers();
         self.declare("@fennec_hash_seed = external dso_local global i64");
-        self.declare("declare i64 @llvm.fshl.i64(i64, i64, i64)");
+        self.fold_helper();
         self.declare("declare i64 @llvm.smax.i64(i64, i64)");
         self.declare("declare i64 @llvm.smin.i64(i64, i64)");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
@@ -1861,7 +1864,7 @@ found:
         self.module.add_helper(
             "fen_slice_hash",
             format!(
-                "define internal i64 @fen_slice_hash(ptr %bytes, i64 %length) #0 {{\nentry:\n  %part = alloca i64\n{SEEDED_LENGTH}  %start = mul i64 %seeded, {MIX}\n  %whole = lshr i64 %length, 3\n  br label %head\nhead:\n  %hash = phi i64 [ %start, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %whole\n  br i1 %more, label %body, label %tail\nbody:\n  %place = getelementptr inbounds i64, ptr %bytes, i64 %at\n  %word = load i64, ptr %place, align 1\n  %turned = call i64 @llvm.fshl.i64(i64 %hash, i64 %hash, i64 23)\n  %xored = xor i64 %turned, %word\n  %mixed = mul i64 %xored, {MIX}\n  %next = add i64 %at, 1\n  br label %head\ntail:\n  %rest = and i64 %length, 7\n  %some = icmp ne i64 %rest, 0\n  br i1 %some, label %last, label %done\nlast:\n  store i64 0, ptr %part\n  %from = getelementptr inbounds i64, ptr %bytes, i64 %whole\n  call void @llvm.memcpy.p0.p0.i64(ptr %part, ptr %from, i64 %rest, i1 false)\n  %last_word = load i64, ptr %part\n  %last_turned = call i64 @llvm.fshl.i64(i64 %hash, i64 %hash, i64 23)\n  %last_xored = xor i64 %last_turned, %last_word\n  %last_mixed = mul i64 %last_xored, {MIX}\n  ret i64 %last_mixed\ndone:\n  ret i64 %hash\n}}\n\n"
+                "define internal i64 @fen_slice_hash(ptr %bytes, i64 %length) #0 {{\nentry:\n  %part = alloca i64\n{SEEDED_LENGTH}  %whole = lshr i64 %length, 3\n  br label %head\nhead:\n  %hash = phi i64 [ %seeded, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %whole\n  br i1 %more, label %body, label %tail\nbody:\n  %place = getelementptr inbounds i64, ptr %bytes, i64 %at\n  %word = load i64, ptr %place, align 1\n  %xored = xor i64 %hash, %word\n  %mixed = call i64 @fen_fold(i64 %xored)\n  %next = add i64 %at, 1\n  br label %head\ntail:\n  %rest = and i64 %length, 7\n  %some = icmp ne i64 %rest, 0\n  br i1 %some, label %last, label %done\nlast:\n  store i64 0, ptr %part\n  %from = getelementptr inbounds i64, ptr %bytes, i64 %whole\n  call void @llvm.memcpy.p0.p0.i64(ptr %part, ptr %from, i64 %rest, i1 false)\n  %last_word = load i64, ptr %part\n  %last_xored = xor i64 %hash, %last_word\n  %last_mixed = call i64 @fen_fold(i64 %last_xored)\n  ret i64 %last_mixed\ndone:\n  ret i64 %hash\n}}\n\n"
             ),
         );
         let mut find = find_start("fen_find_slice", "ptr", STRONG_BYTES)
@@ -2753,7 +2756,7 @@ fn short_key(from: KeyBytes) -> String {
     }
     let _ = write!(
         lines,
-        "{SEEDED_LENGTH}  %h0 = mul i64 %seeded, {MIX}\n  %t0 = call i64 @llvm.fshl.i64(i64 %h0, i64 %h0, i64 23)\n  %x0 = xor i64 %t0, %a\n  %h1 = mul i64 %x0, {MIX}\n  %t1 = call i64 @llvm.fshl.i64(i64 %h1, i64 %h1, i64 23)\n  %x1 = xor i64 %t1, %b\n  %h2 = mul i64 %x1, {MIX}\n  %t2 = call i64 @llvm.fshl.i64(i64 %h2, i64 %h2, i64 23)\n  %x2 = xor i64 %t2, %c_text\n  %h3 = mul i64 %x2, {MIX}\n  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %one = icmp eq i64 %words, 1\n  %two = icmp eq i64 %words, 2\n  %three = icmp eq i64 %words, 3\n  %pick3 = select i1 %three, i64 %h3, i64 %h0\n  %pick2 = select i1 %two, i64 %h2, i64 %pick3\n  %mixed = select i1 %one, i64 %h1, i64 %pick2\n  %high = lshr i64 %mixed, 29\n  %folded = xor i64 %mixed, %high\n  %hash = lshr i64 %folded, 1\n"
+        "{SEEDED_LENGTH}  %x0 = xor i64 %seeded, %a\n  %h1 = call i64 @fen_fold(i64 %x0)\n  %x1 = xor i64 %h1, %b\n  %h2 = call i64 @fen_fold(i64 %x1)\n  %x2 = xor i64 %h2, %c_text\n  %h3 = call i64 @fen_fold(i64 %x2)\n  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %one = icmp eq i64 %words, 1\n  %two = icmp eq i64 %words, 2\n  %three = icmp eq i64 %words, 3\n  %pick3 = select i1 %three, i64 %h3, i64 %seeded\n  %pick2 = select i1 %two, i64 %h2, i64 %pick3\n  %mixed = select i1 %one, i64 %h1, i64 %pick2\n  %hash = lshr i64 %mixed, 1\n"
     );
     lines
 }

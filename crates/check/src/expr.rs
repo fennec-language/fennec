@@ -702,9 +702,6 @@ impl FnCx<'_> {
         if !self.usable_operands(&left, &right, span, spans) {
             return Type::Unknown;
         }
-        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
-            return self.bits(op, &left, &right, span);
-        }
         // A type's own operator, like a struct's `def +` or `str`'s `def *` from std.
         if let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
@@ -716,6 +713,9 @@ impl FnCx<'_> {
             && let Some(result) = self.interface_operator(&left, method, &right, spans.1)
         {
             return result;
+        }
+        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
+            return self.bits(op, &left, &right, span);
         }
         match (&left, &right) {
             (Type::Int, Type::Int) if op == BinOp::Div => {
@@ -825,7 +825,8 @@ impl FnCx<'_> {
         });
     }
 
-    /// `&`, `|`, `^`, `<<` and `>>`, which only work on ints, both sides of one size.
+    /// `&`, `|`, `^`, `<<` and `>>` on a type that doesn't define them, which only work on ints, both
+    /// sides of one size.
     fn bits(&mut self, op: BinOp, left: &Type, right: &Type, span: Span) -> Type {
         if let Type::Sized(num) = left
             && !num.is_float()

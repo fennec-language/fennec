@@ -86,6 +86,12 @@ fn python_dunder(name: &str, span: Span) -> Diagnostic {
         "truediv" => Some(("/", "T")),
         "floordiv" => Some(("//", "T")),
         "mod" => Some(("%", "T")),
+        "pow" => Some(("**", "T")),
+        "and" => Some(("&", "T")),
+        "or" => Some(("|", "T")),
+        "xor" => Some(("^", "T")),
+        "lshift" => Some(("<<", "T")),
+        "rshift" => Some((">>", "T")),
         "eq" => Some(("==", "bool")),
         "lt" => Some(("<", "bool")),
         _ => None,
@@ -842,6 +848,12 @@ impl Parser {
                 | Punct::Slash
                 | Punct::SlashSlash
                 | Punct::Percent
+                | Punct::StarStar
+                | Punct::Amp
+                | Punct::Pipe
+                | Punct::Caret
+                | Punct::ShiftLeft
+                | Punct::ShiftRight
                 | Punct::EqEq
                 | Punct::Lt),
             ) => {

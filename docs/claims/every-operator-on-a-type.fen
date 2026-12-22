@@ -1,0 +1,98 @@
+# A type may define each of the twelve binary operators, once for each right-hand type, with the
+# assigning form of each, on its own or through an interface.
+struct Term:
+    text: str
+
+    def +(self, other: Term) -> Term:
+        return self.joined("+", other)
+
+    def -(self, other: Term) -> Term:
+        return self.joined("-", other)
+
+    def *(self, other: Term) -> Term:
+        return self.joined("*", other)
+
+    def /(self, other: Term) -> Term:
+        return self.joined("/", other)
+
+    def //(self, other: Term) -> Term:
+        return self.joined("//", other)
+
+    def %(self, other: Term) -> Term:
+        return self.joined("%", other)
+
+    def **(self, other: Term) -> Term:
+        return self.joined("**", other)
+
+    def **(self, power: int) -> str:
+        return f"{self.text} to the {power}"
+
+    def &(self, other: Term) -> Term:
+        return self.joined("&", other)
+
+    def |(self, other: Term) -> Term:
+        return self.joined("|", other)
+
+    def ^(self, other: Term) -> Term:
+        return self.joined("^", other)
+
+    def <<(self, other: Term) -> Term:
+        return self.joined("<<", other)
+
+    def <<(self, places: int) -> str:
+        return f"{self.text} moved {places}"
+
+    def >>(self, other: Term) -> Term:
+        return self.joined(">>", other)
+
+    def joined(self, symbol: str, other: Term) -> Term:
+        return Term(text=f"({self.text} {symbol} {other.text})")
+
+interface Flags:
+    def &(self, other: Self) -> Self
+    def |(self, other: Self) -> Self
+
+struct Tiles:
+    held: u8
+
+    def &(self, other: Tiles) -> Tiles:
+        return Tiles(held=self.held & other.held)
+
+    def |(self, other: Tiles) -> Tiles:
+        return Tiles(held=self.held | other.held)
+
+def both_or_either[T: Flags](a: T, b: T) -> (T, T):
+    return (a & b, a | b)
+
+def main(stdout: Stdout):
+    x = Term(text="x")
+    y = Term(text="y")
+    z = Term(text="z")
+    stdout.print(
+        (x + y).text,
+        (x - y).text,
+        (x * y).text,
+        (x / y).text,
+        (x // y).text,
+        (x % y).text,
+    )
+    stdout.print(
+        (x ** y).text,
+        (x & y).text,
+        (x | y).text,
+        (x ^ y).text,
+        (x << y).text,
+        (x >> y).text,
+    )
+    stdout.print(x ** 2, "and", x << 3)
+    # each binds as it does between numbers
+    stdout.print((x | y & z).text, (x ** y ** z).text, (x << y + z).text, (x ^ y | z).text)
+    mut grown = x
+    grown **= y
+    grown &= y
+    grown |= y
+    grown ^= y
+    grown <<= y
+    grown >>= y
+    stdout.print(grown.text)
+    stdout.print(both_or_either(Tiles(held=6), Tiles(held=3)))

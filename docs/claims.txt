@@ -22,7 +22,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 3
+at most | none yet | 2
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -362,7 +362,7 @@ some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-
 call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
 binary-operators | runs | docs/claims/binary-operators.fen
 each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
-type-may-define-each-operator | none yet
+type-may-define-each-operator | runs | docs/claims/operators-by-right-hand-type.fen docs/claims/every-operator-on-a-type.fen
 types-must-match-exactly-with | refused | docs/claims/operator-defined-twice-refused.fen docs/claims/operators-match-exactly-refused.fen
 now-now-compile-error | refused | docs/claims/operators-match-exactly-refused.fen
 for-operators-only | refused | docs/claims/one-meaning-for-a-function-refused.fen docs/claims/one-meaning-for-a-method-refused.fen

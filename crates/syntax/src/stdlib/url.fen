@@ -320,13 +320,13 @@ def host_and_port(authority: str, text: str) -> (str, int) fails InvalidValue:
         refused = host_refused(host)
         if refused != "": fail InvalidValue(reason=f"{quoted_input(text)} isn't a URL: {refused}")
         host = host.lower()
-    if port_text == "": return (host, 0)
+    if port_text == "": return host, 0
     port = int(port_text) except InvalidValue(): 0
     if not port_text.isdigit() or port < 1 or port > 65_535:
         fail InvalidValue(
             reason=f"{quoted_input(text)} isn't a URL: its port `{cut_input(port_text)}` isn't from 1 to 65535",
         )
-    return (host, port)
+    return host, port
 
 ## `text` with each byte URLs can't hold as it is written as `%` and two hex digits, like `%20`
 ## for a space. Letters, digits and `-._~` are left as they are, and so is anything in `keep`.

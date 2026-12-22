@@ -1,7 +1,7 @@
 //! A logical line as a tree of bracket groups, so the layout can break the outermost
 //! group that doesn't fit. Comments inside brackets are kept in the tree where they were.
 
-use crate::spacing::{Bracket, Spacing, Tok, holder};
+use crate::spacing::{Bracket, Spacing, Tok, depths, holder, several_values};
 use fennec_syntax::TokenKind;
 
 pub(crate) enum Node<'a> {
@@ -149,7 +149,7 @@ impl<'t, 'a> Line<'t, 'a> {
         if item.flat.is_none_or(|width| width <= room) {
             return item;
         }
-        if let Some(item) = self.held_a_line_each() {
+        if let Some(item) = self.held_a_line_each().or_else(|| self.given_a_line_each()) {
             return item;
         }
         // Only when what comes before the expression fits on its line with `(`: when that breaks too,
@@ -180,6 +180,30 @@ impl<'t, 'a> Line<'t, 'a> {
         }
         let alike = named == items.len() || named == 0;
         (items.len() > 1 && alike).then(|| self.bracketed(word + 1, last, items, Comma::WhenBroken))
+    }
+
+    /// Several values a `return` gives, or that several names are given, in brackets that give each
+    /// a line.
+    fn given_a_line_each(&self) -> Option<Item<'a>> {
+        let from = several_values(self.toks)?;
+        let to = self.toks.len();
+        let levels = depths(self.toks);
+        let several = (from..to).any(|at| levels.get(at) == Some(&0) && self.text(at) == ",");
+        if !several {
+            return None;
+        }
+        let (mut items, mut at) = (Vec::new(), from);
+        while at < to {
+            let (mut item, stop) = self.item(at, to, true);
+            // A comment before a comma has no line of its own to go on.
+            if stop == at || self.closes(stop) || !item.leading.is_empty() {
+                return None;
+            }
+            item.trailing.extend(self.trailing(stop).filter(|_| stop < to));
+            items.push(item);
+            at = stop + 1;
+        }
+        Some(self.bracketed(from, to, items, Comma::WhenBroken))
     }
 
     /// The expression a too-long statement can wrap in parentheses: an assignment's value,

@@ -524,7 +524,7 @@ def text_mixed(hash: int, text: str) -> int:
 # Where a client heads: a direction that changes every 8 ticks.
 def steer(number: int, turn: int) -> (int, int):
     seed = next(number * 7_919 + turn // 8)
-    return (below(seed, top=3) - 1, below(next(seed), top=3) - 1)
+    return below(seed, top=3) - 1, below(next(seed), top=3) - 1
 
 # What a client says this tick, now and then.
 def chatter(number: int, turn: int) -> str:

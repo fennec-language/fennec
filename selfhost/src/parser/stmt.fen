@@ -67,7 +67,7 @@ extend Parser:
             case "return":
                 if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent): return .Return(None)
                 self.value_at_top = True
-                return .Return(self.expr()?)
+                return .Return(self.values()?)
             case "fail": return .Fail(self.expr()?)
             case "yield": return .Yield(self.expr()?)
             case "assert": return self.asserted()?
@@ -156,12 +156,12 @@ extend Parser:
             case _: return None
         if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
         match self.peek_at(3):
-            case .Name(name): return (held, name)
-            case .Int(value): return (held, str(value))
+            case .Name(name): return held, name
+            case .Int(value): return held, str(value)
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return None
-                return (held, f"\"{text}\"")
+                return held, f"\"{text}\""
             case _: return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
@@ -230,6 +230,7 @@ extend Parser:
             ty = self.type_expr()?
         self.expect_punct("=")?
         value = self.assigned()?
+        self.one_value(value)?
         return .Assign(target, None, value, declare_mut=True, ty=ty)
 
     ## An expression on its own, or an assignment. `a, b = pair` unpacks a tuple.
@@ -240,6 +241,7 @@ extend Parser:
             ty = self.type_expr()?
             self.expect_punct("=")?
             value = self.assigned()?
+            self.one_value(value)?
             return .Assign(target, None, value, declare_mut=False, ty=ty)
         if self.at_punct(","):
             mut items = [target]
@@ -253,7 +255,19 @@ extend Parser:
         op = assignment_op(self.advance().tok)
         if not is_assignable(target, op is None):
             fail Diagnostic(message="this can't be assigned to", span=target.span)
-        value = self.assigned()? if op is None else self.expr()?
+        several = match target.kind:
+            case .Tuple(_): op is None
+            case _: False
+        mut value = target
+        if several and not self.at_lock() and not self.at_keyword("if"):
+            self.value_at_top = True
+            value = self.values()?
+        elif op is None:
+            value = self.assigned()?
+        else:
+            value = self.expr()?
+        if not several:
+            self.one_value(value)?
         # Python's `a = b = 0`, which gives two names one value.
         if op is None and self.at_punct("="):
             first = expr_name(target)
@@ -265,6 +279,63 @@ extend Parser:
                     help=f"give each its own line: `{first} = ...`, then `{second} = ...`",
                 )
         return .Assign(target, op, value, declare_mut=False, ty=None)
+
+    ## The value of a `return`, or of what gives several names one each: `return low, high` and
+    ## `front, back = back, front` make a tuple, as brackets do.
+    def values(ref self) -> Expr fails Diagnostic:
+        first = self.expr()?
+        if not self.at_punct(","): return first
+        mut items = [first]
+        while self.at_punct(","):
+            unclear = self.unclear_comma(items[-1])
+            if unclear is not None: fail unclear
+            comma = self.advance().span
+            if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent):
+                fail Diagnostic(message="a value goes after this `,`", span=comma)
+            items.append(self.expr()?)
+        mut span = self.prev_span()
+        for item in items:
+            span = span.to(item.span)
+        return Expr(kind=.Tuple(items), span=span)
+
+    ## Refuses a `,` after the value one name is given: `point = 3, 4` is easy to write by mistake,
+    ## so a tuple kept under one name has its brackets.
+    def one_value(self, value: Expr) fails Diagnostic:
+        if not self.at_punct(","): return
+        unclear = self.unclear_comma(value)
+        if unclear is not None: fail unclear
+        fail Diagnostic(
+            message="several values for one name go in brackets",
+            span=self.span(),
+            help="write them as `point = (3, 4)`",
+        )
+
+    ## Why the `,` after `value` can't go on: in `low, high = f() else return 0, 1`, what's after
+    ## it reads as what `return` gives or as `high`. Brackets around either say which.
+    def unclear_comma(self, value: Expr) -> Diagnostic?:
+        default = match value.kind:
+            case .Else(_, default, False): default
+            case _: return None
+        arms = match default.kind:
+            case .Match(_, arms): arms
+            case _: return None
+        mut gives = False
+        for arm in arms:
+            for stmt in arm.body:
+                match stmt.kind:
+                    case .Return(given):
+                        if given is not None and stmt.span == default.span:
+                            gives = True
+                    case .Fail(_):
+                        if stmt.span == default.span:
+                            gives = True
+                    case _: pass
+        if not gives or default.span.end != self.prev_span().end: return None
+        return Diagnostic(
+            message="this `,` reads two ways",
+            span=self.span(),
+            help="put brackets around the values that go together, as in `else return (low, high)`",
+        )
 
     ## What `name = ...` is given: a value, or a `lock` block whose last line is the value, written
     ## in as the one case of a `match` over nothing, as an `else:` block is. An `if` over several
@@ -333,7 +404,7 @@ extend Parser:
                 help="to act on a failure, handle it with `except why:`, and tell failures apart with `case` arms under it",
             )
         self.expect_punct(":")?
-        return (cond, self.block()?)
+        return cond, self.block()?
 
     def while_stmt(ref self) -> Stmt fails Diagnostic:
         start = self.advance().span
@@ -442,7 +513,7 @@ extend Parser:
             name = self.name("the name of a `shared` value")?
             items.append(Expr(kind=.Name(name), span=named))
             names.append(WithName(name=name, is_mut=is_mut, span=at.to(named)))
-            if not self.eat_punct(",") or self.peek() == .Punct(")"): return (items, names)
+            if not self.eat_punct(",") or self.peek() == .Punct(")"): return items, names
 
     ## What a `with` or a `lock` holds and what it names them, in brackets of its own or not, where a
     ## comma may end them.
@@ -457,14 +528,14 @@ extend Parser:
         while self.eat_punct(","):
             items.append(self.expr()?)
         mut names = list[WithName]()
-        if not self.eat_keyword("as"): return (items, names)
+        if not self.eat_keyword("as"): return items, names
         while True:
             at = self.span()
             is_mut = self.eat_ref("a `with` name")
             name = self.name("a name after `as`")?
             names.append(WithName(name=name, is_mut=is_mut, span=at.to(self.prev_span())))
             if not self.eat_punct(",") or bracketed and self.peek() == .Punct(")"):
-                return (items, names)
+                return items, names
             # `with a as ref x, b as ref y:`: the next value comes with its own name.
             if len(names) == len(items) and not self.at_with_name():
                 items.append(self.expr()?)
@@ -558,7 +629,7 @@ def assigned(stmt: Stmt) -> (str, str)?:
             if op is not None or ty is not None: return None
             name = short_text(target) else return None
             given = short_text(value) else return None
-            return (name, given)
+            return name, given
         case _: return None
 
 ## What `raise` is in Fennec, said with what was raised: an error declared with `error`, which

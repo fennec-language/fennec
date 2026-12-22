@@ -78,9 +78,9 @@ extend Parser:
     def expr_made(ref self) -> (Expr, Formed) fails Diagnostic:
         at_top = self.value_at_top
         self.value_at_top = False
-        if self.at_match(): return (self.match_expr()?, .Plain)
+        if self.at_match(): return self.match_expr()?, .Plain
         lambda = self.lambda()?
-        if lambda is not None: return (lambda, .Plain)
+        if lambda is not None: return lambda, .Plain
         value = self.or_expr()?
         if self.eat_keyword("if"):
             cond = self.or_expr()?
@@ -137,7 +137,7 @@ extend Parser:
                 ),
                 .Fallback,
             )
-        return (value, .Plain)
+        return value, .Plain
 
     ## What follows `except`, written in as the same one-case `match` an `else` block is: any
     ## failure, `except why:` with a block of statements or of `case` arms, which becomes a
@@ -302,7 +302,7 @@ extend Parser:
             if self.peek_at(at) != .Punct(","): return None
             at += 1
         if self.peek_at(at + 1) != .Punct("=>"): return None
-        return (params, at + 2)
+        return params, at + 2
 
     def or_expr(ref self) -> Expr fails Diagnostic:
         mut lhs = self.and_expr()?

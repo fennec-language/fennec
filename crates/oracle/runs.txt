@@ -207,6 +207,7 @@ strings.fen
 struct_keys_native.fen
 structs.fen
 sum.fen
+swap_and_return.fen
 templates.fen
 test_capabilities.fen
 testing.fen

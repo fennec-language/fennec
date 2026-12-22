@@ -1369,7 +1369,7 @@ user = found else return f"Nobody here is called {name}."
   Each is written in as `router.handle("GET /notes/{id}", ...)`, which reads the parameters by place. <!-- claim: each-written-in-as-router -->
   `server.serve` takes one handler type, `(Request) -> Response fails E`, so a router is served as `server.serve((request) => router.respond(request))`. <!-- claim: server-serve-takes-one-handler -->
 - Ignoring a returned value is an error when giving it is all the call does, as `sorted(scores)` or `len(scores)` on a line of its own, with `_ = call()` to throw one away on purpose. <!-- claim: ignoring-returned-value-error-with -->
-  A call that may have done something else too can drop its value: one given something as `ref`, one of a method that takes `ref self`, one given a capability, a connection, a channel's end or a `shared` value, or something holding one, and one of a function value. <!-- claim: call-that-may-have-done -->
+  A call that may have done something else too can drop its value: one given something as `ref`, one of a method that takes `ref self`, one given a capability, a connection, a channel's end or a `shared` value, or something holding one, one of a function value, and one of a method on a type parameter's value, which may be any of those. <!-- claim: call-that-may-have-done -->
   So `names.pop()` takes the last name out, and `db.execute(t"...")?` runs its statement, each on a line of its own. <!-- claim: so-names-pop-takes-last -->
   A failure is never dropped with it: the call still takes a `?`, an `except` or `.expect`. <!-- claim: failure-never-dropped-with-it -->
 - `.Case` is required when the type is known, in values and in `case` patterns; `fennec fix` writes it. <!-- claim: case-required-when-type-known -->
@@ -1413,6 +1413,9 @@ user = found else return f"Nobody here is called {name}."
   It's only for tests: anywhere else, a helper a test calls included, it's a compile error that points at `except why:`, which names a failure where it happens. <!-- claim: only-for-tests-anywhere-else -->
 - A one-line `x if condition else y` and a missing value's `else` can't share an expression without parentheses, since `ports.get(name) else 80 if given else 8080` reads two ways: write `ports.get(name) else (80 if given else 8080)`, or give one of them its own line. <!-- claim: one-line-x-if-condition -->
   `fennec fix` writes the parentheses the way it's read. <!-- claim: fennec-fix-writes-parentheses-way -->
+- Several values with commas between them are a tuple after `return`, and where several names are given one each: `return low, high` gives two values, and `front, back = back, front` swaps two. <!-- claim: several-values-with-commas-between -->
+  Brackets around them say the same, and `fennec fmt` takes them out, but it keeps them around a choice or a fallback, and writes them around values too long for one line. <!-- claim: brackets-around-them-say-same -->
+  A tuple kept under one name has its brackets, `point = (3, 4)`, since `point = 3, 4` is easy to write by mistake. <!-- claim: tuple-kept-under-one-name -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
   A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->

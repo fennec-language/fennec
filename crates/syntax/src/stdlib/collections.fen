@@ -1653,7 +1653,7 @@ export struct SortedMap[K: Ordered, V]:
         while at >= 0:
             node = self._nodes[at]
             i = SortedMap._position(node.keys, key)
-            if i < len(node.keys) and node.keys[i] == key: return (node.keys[i], node.values[i])
+            if i < len(node.keys) and node.keys[i] == key: return node.keys[i], node.values[i]
             if i > 0:
                 best = [(node.keys[i - 1], node.values[i - 1])]
             if len(node.children) == 0: break
@@ -1679,7 +1679,7 @@ export struct SortedMap[K: Ordered, V]:
             node = self._nodes[at]
             i = SortedMap._position(node.keys, key)
             if i < len(node.keys):
-                if node.keys[i] == key: return (node.keys[i], node.values[i])
+                if node.keys[i] == key: return node.keys[i], node.values[i]
                 best = [(node.keys[i], node.values[i])]
             if len(node.children) == 0: break
             at = node.children[i]
@@ -1825,10 +1825,10 @@ export struct SortedMap[K: Ordered, V]:
         while at >= 0:
             node = self._nodes[at]
             i = SortedMap._position(node.keys, key)
-            if i < len(node.keys) and node.keys[i] == key: return (at, i)
+            if i < len(node.keys) and node.keys[i] == key: return at, i
             if len(node.children) == 0: break
             at = node.children[i]
-        return (-1, -1)
+        return -1, -1
 
     def _new_node(ref self, node: SortedNode[K, V]) -> int:
         at = self._free.pop() else:
@@ -1928,13 +1928,13 @@ export struct SortedMap[K: Ordered, V]:
         mut node = self._nodes[at]
         while len(node.children) > 0:
             node = self._nodes[node.children[0]]
-        return (node.keys[0], node.values[0])
+        return node.keys[0], node.values[0]
 
     def _last_of(self, at: int) -> (K, V):
         mut node = self._nodes[at]
         while len(node.children) > 0:
             node = self._nodes[node.children[-1]]
-        return (node.keys[-1], node.values[-1])
+        return node.keys[-1], node.values[-1]
 
     ## Goes down the first children from `at` to a leaf, adding each node to `trail`.
     def _descend(self, start: int, ref trail: list[(int, int)]):

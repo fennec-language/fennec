@@ -59,7 +59,7 @@ impl Parser {
                 self.advance();
                 let at_end = matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent);
                 self.value_at_top = !at_end;
-                StmtKind::Return(if at_end { None } else { Some(self.expr()?) })
+                StmtKind::Return(if at_end { None } else { Some(self.values()?) })
             }
             Tok::Kw(Kw::Fail) => self.keyword_with_expr(StmtKind::Fail)?,
             Tok::Kw(Kw::Yield) => self.keyword_with_expr(StmtKind::Yield)?,
@@ -250,6 +250,7 @@ impl Parser {
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         self.expect_p(Punct::Assign)?;
         let value = self.assigned()?;
+        self.one_value(&value)?;
         Ok(StmtKind::Assign { target, op: None, value, declare_mut: true, ty })
     }
 
@@ -261,6 +262,7 @@ impl Parser {
             let ty = Some(self.type_expr()?);
             self.expect_p(Punct::Assign)?;
             let value = self.assigned()?;
+            self.one_value(&value)?;
             return Ok(StmtKind::Assign { target, op: None, value, declare_mut: false, ty });
         }
         if self.at_p(Punct::Comma) {
@@ -298,7 +300,17 @@ impl Parser {
         if !assignable {
             return Err(Diagnostic::new("this can't be assigned to", target.span));
         }
-        let value = if op.is_none() { self.assigned()? } else { self.expr()? };
+        let value = match (&op, &target.kind) {
+            (None, ExprKind::Tuple(_)) if !self.at_lock() && !self.at(&Tok::Kw(Kw::If)) => {
+                self.value_at_top = true;
+                self.values()?
+            }
+            (None, _) => self.assigned()?,
+            _ => self.expr()?,
+        };
+        if !matches!(target.kind, ExprKind::Tuple(_)) {
+            self.one_value(&value)?;
+        }
         // Python's `a = b = 0`, which gives two names one value.
         if op.is_none()
             && self.at_p(Punct::Assign)
@@ -308,6 +320,58 @@ impl Parser {
                 .with_help(format!("give each its own line: `{first} = ...`, then `{second} = ...`")));
         }
         Ok(StmtKind::Assign { target, op, value, declare_mut: false, ty: None })
+    }
+
+    /// The value of a `return`, or of what gives several names one each: `return low, high` and
+    /// `front, back = back, front` make a tuple, as brackets do.
+    fn values(&mut self) -> Result<Expr, Diagnostic> {
+        let first = self.expr()?;
+        if !self.at_p(Punct::Comma) {
+            return Ok(first);
+        }
+        let mut items = vec![first];
+        while self.at_p(Punct::Comma) {
+            if let Some(unclear) = self.unclear_comma(items.last()) {
+                return Err(unclear);
+            }
+            let comma = self.advance().span;
+            if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
+                return Err(Diagnostic::new("a value goes after this `,`", comma).with_hint(
+                    "take out the `,`",
+                    comma,
+                    "",
+                ));
+            }
+            items.push(self.expr()?);
+        }
+        let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
+        Ok(Expr { kind: ExprKind::Tuple(items), span })
+    }
+
+    /// Refuses a `,` after the value one name is given: `point = 3, 4` is easy to write by
+    /// mistake, so a tuple kept under one name has its brackets.
+    fn one_value(&self, value: &Expr) -> Result<(), Diagnostic> {
+        if !self.at_p(Punct::Comma) {
+            return Ok(());
+        }
+        Err(self.unclear_comma(Some(value)).unwrap_or_else(|| {
+            Diagnostic::new("several values for one name go in brackets", self.span())
+                .with_help("write them as `point = (3, 4)`")
+        }))
+    }
+
+    /// Why the `,` after `value` can't go on: in `low, high = f() else return 0, 1`, what's after it
+    /// reads as what `return` gives or as `high`. Brackets around either say which.
+    fn unclear_comma(&self, value: Option<&Expr>) -> Option<Diagnostic> {
+        let ExprKind::Else { default, except: false, .. } = &value?.kind else { return None };
+        let ExprKind::Match { arms, .. } = &default.kind else { return None };
+        let gives = arms.iter().flat_map(|arm| &arm.body).any(|stmt| {
+            matches!(&stmt.kind, StmtKind::Return(Some(_)) | StmtKind::Fail(_)) && stmt.span == default.span
+        });
+        (gives && default.span.end == self.prev_span().end).then(|| {
+            Diagnostic::new("this `,` reads two ways", self.span())
+                .with_help("put brackets around the values that go together, as in `else return (low, high)`")
+        })
     }
 
     /// What `name = ...` is given: a value, or a `lock` block whose last line is the value, as in

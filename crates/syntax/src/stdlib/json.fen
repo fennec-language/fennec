@@ -1033,7 +1033,7 @@ def ended_by(what: str) -> str:
 ## saved slot for slot, given each slot's tag as `table_slot_tags` gives them: so it can be saved
 ## as its slot, and finds the same item after the load.
 def saved_exactly(slot_tags: dict[str, list[int]], id: (str, int, int)) -> bool:
-    (kind, key, tag) = id
+    kind, key, tag = id
     slot = key >> 32
     tags = slot_tags.get(kind) else list[int]()
     return slot < len(tags) and tag != 0 and tags[slot] == tag

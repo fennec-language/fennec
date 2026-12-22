@@ -343,6 +343,60 @@ pub(crate) fn holder(toks: &[Tok<'_>]) -> Option<usize> {
     toks.get(given).is_some_and(is_lock).then_some(given)
 }
 
+/// Where the values start that a line's `return` gives, or that several names are given, one each, as
+/// in `front, back = back, front`: right after the `return` or the `=`.
+pub(crate) fn several_values(toks: &[Tok<'_>]) -> Option<usize> {
+    let levels = depths(toks);
+    let is_punct = |at: usize, text: &str| {
+        toks.get(at).is_some_and(|tok| tok.kind == TokenKind::Punct && tok.text == text)
+    };
+    let at_top = || levels.iter().enumerate().filter(|(_, depth)| **depth == 0).map(|(at, _)| at);
+    let returns = at_top().find(|&at| {
+        toks.get(at).is_some_and(|tok| tok.kind == TokenKind::Keyword && tok.text == "return")
+            && (at == 0 || is_punct(at - 1, ":"))
+    });
+    let given = || {
+        let at = at_top().find(|&at| is_punct(at, "="))?;
+        let several =
+            names_brackets(toks).is_some() || at_top().any(|comma| comma < at && is_punct(comma, ","));
+        several.then_some(at)
+    };
+    Some(returns.or_else(given)? + 1)
+}
+
+/// Where the brackets open and close that hold the names in `(front, back) = ends`.
+pub(crate) fn names_brackets(toks: &[Tok<'_>]) -> Option<(usize, usize)> {
+    let is_punct = |at: usize, text: &str| {
+        toks.get(at).is_some_and(|tok| tok.kind == TokenKind::Punct && tok.text == text)
+    };
+    let close = depths(toks).iter().position(|depth| *depth == 0)?;
+    let several = (1..close).any(|at| is_punct(at, ",") && at + 1 < close);
+    (is_punct(0, "(") && is_punct(close + 1, "=") && several).then_some((0, close))
+}
+
+/// Where the brackets open and close that hold all the values of a `return`, or that several names
+/// are given, which it reads as well without: none of them is a choice, a fallback, a function or a
+/// comprehension, whose end the brackets help show.
+pub(crate) fn values_brackets(toks: &[Tok<'_>]) -> Option<(usize, usize)> {
+    let open = several_values(toks)?;
+    let levels = depths(toks);
+    let close = levels.iter().skip(open).position(|depth| *depth == 0)? + open;
+    let first = toks.get(open)?;
+    if first.kind != TokenKind::Punct || first.text != "(" || close + 1 != toks.len() {
+        return None;
+    }
+    let inside = || {
+        (open + 1..close).filter(|&at| levels.get(at) == Some(&1)).filter_map(|at| Some((at, toks.get(at)?)))
+    };
+    let several = inside().any(|(at, tok)| tok.kind == TokenKind::Punct && tok.text == "," && at + 1 < close);
+    let unclear = inside().any(|(_, tok)| match tok.kind {
+        TokenKind::Keyword => matches!(tok.text, "if" | "else" | "for" | "match"),
+        TokenKind::Punct => tok.text == "=>",
+        _ => false,
+    });
+    (several && !unclear).then_some((open, close))
+}
+
 /// Where the brackets open and close that hold all of a `with`'s or a `lock`'s values, as in
 /// `with (a as x, b as y):`. None for one value in brackets, or a tuple of one.
 pub(crate) fn holder_brackets(toks: &[Tok<'_>]) -> Option<(usize, usize)> {

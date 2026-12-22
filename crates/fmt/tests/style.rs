@@ -506,3 +506,22 @@ fn typed_constants_stay_with_the_constants_around_them() {
         "LIMIT: int = 3\n\nexport struct Point:\n    x = 0\n\nSCALE: float = 2.0\n",
     );
 }
+
+/// The brackets around what a `return` gives, or what several names are given, come off, and go
+/// around values too long for one line. They stay where they show where a value ends, around a
+/// tuple of one, under one name, and where a comment is in them.
+#[test]
+fn values_a_return_or_several_names_are_given_need_no_brackets() {
+    check(
+        "def f():\n    # Swapped.\n    (front, back) = (back, front)\n    low, high = (\n        1,\n        2,\n    )\n    if a: return (1, (2, 3))\n    return (min(xs), {1: 2},)\n",
+        "def f():\n    # Swapped.\n    front, back = back, front\n    low, high = 1, 2\n    if a: return 1, (2, 3)\n    return min(xs), {1: 2}\n",
+    );
+    let broken = "def f():\n    first, second = (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n    return (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n";
+    check(broken, broken);
+    check(
+        "def f():\n    return something_long_to_call(with_its, several, arguments), something_long_to_call(with_its, other, arguments)\n",
+        "def f():\n    return (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n",
+    );
+    let kept = "def f():\n    point = (3, 4)\n    (one,) = (1,)\n    a, b = (1 if c else 2, 3)\n    a, b = (g() else 1, 2)\n    a, b = f(1, 2)\n    x = g() else return (1, 2)\n    lines = (word for a, b in pairs)\n    a, b = (\n        1,  # the first\n        2,\n    )\n    return (1, 2)[0]\n";
+    check(kept, kept);
+}

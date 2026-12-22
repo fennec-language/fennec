@@ -409,7 +409,7 @@ _ = sorted(scores)   # fine
 ```
 *Why:* A function that returns something usually returns the point of calling it.
 
-**A call that may have done something can drop its value.** `names.pop()`, `db.execute(...)?` and `enemies.add(Enemy())` are lines of their own, without `_ =`. That's a call given something as `ref`, a method that takes `ref self`, a call given a capability, a resource, a channel's end or a `shared` value, or something holding one, and a call of a function value. A failure still has to be handled. This narrows the rule above. Decided 2026-12-22.
+**A call that may have done something can drop its value.** `names.pop()`, `db.execute(...)?` and `enemies.add(Enemy())` are lines of their own, without `_ =`. That's a call given something as `ref`, a method that takes `ref self`, a call given a capability, a resource, a channel's end or a `shared` value, or something holding one, a call of a function value, and a call of a method on a type parameter's value, which may be any of those. A failure still has to be handled. This narrows the rule above. Decided 2026-12-22.
 - It's read from the call and its types alone, so what a function's body does never changes whether its callers compile.
 - A builtin or a type given a capability only holds or reads it, so its value still counts as unused.
 *Why:* Of about 420 `_ =` lines in this repository, about 330 were a call made for what it does, and the `_ =` there told a reader nothing. The mistake the rule is for, `sorted(scores)` for `scores.sort()`, is a call that can't have done anything else, and stays an error.
@@ -1276,6 +1276,11 @@ Tests comparing against pinned outputs sort output from parallel bodies, and hea
 *Why:* Biased counts make it safe, so the restriction no longer buys anything.
 
 ## Syntax
+
+**Several values need no brackets after `return` or beside several names (2026-12-22):** `return low, high` and `front, back = back, front`, as in Python, and `fennec fmt` writes them so. A tuple kept under one name keeps its brackets, `point = (3, 4)`, and so does one after `yield`, as an argument or in a collection.
+- `low, high = f() else return 0, 1` is refused, since what's after the comma could be `return`'s or `high`'s, and brackets say which.
+- A comma with nothing after it is refused, where Python makes a tuple of one value.
+*Why:* Reading two values, `low, high = bounds(scores)`, never needed brackets, so the other side matches. Python's `x = 1,` and `x = 1, 2` are typing mistakes far more often than tuples, so one name doesn't get the short form.
 
 **A `with` or a `lock` of several things can go in brackets (2026-12-22):** `with (a as x, b as y):`, over several lines with a comma after the last, as in Python. They change nothing: it's the same statement as one without them. `fennec fmt` writes them when the statement is too long for a line and takes them off when it isn't, so there's one way it looks.
 *Why:* A long `with` broke inside its calls, and read as `)? as left, launch(` down the page, with what each part was called hard to find.

@@ -1113,7 +1113,10 @@ impl FnCx<'_> {
         };
         match named {
             ExprKind::Attr { object, .. } => {
-                if self.changed_places.contains(&(object.span.start, object.span.end))
+                // A type parameter's value may be a connection, as a `D: Sql` is, or hold one.
+                let any = self.recorded(object.span);
+                if any.is_some_and(|ty| matches!(self.checker.settled(&ty), Type::Param(_)))
+                    || self.changed_places.contains(&(object.span.start, object.span.end))
                     || self.reaches_outside(object)
                 {
                     return true;

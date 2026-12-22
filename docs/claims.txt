@@ -504,6 +504,9 @@ failure-of-load-text-gives | refused | crates/check/tests/errors.rs::failure_of_
 only-for-tests-anywhere-else | refused | crates/check/tests/errors.rs::failure_of_is_only_for_tests
 one-line-x-if-condition | refused | docs/claims/one-line-if-beside-else-refused.fen docs/claims/one-line-if-beside-else.fen
 fennec-fix-writes-parentheses-way | refused | crates/check/tests/errors.rs::a_one_line_if_and_a_fallback_else_need_parentheses_to_mix
+several-values-with-commas-between | runs | docs/claims/values-with-commas.fen
+brackets-around-them-say-same | runs | crates/fmt/tests/style.rs::values_a_return_or_several_names_are_given_need_no_brackets
+tuple-kept-under-one-name | refused | docs/claims/values-for-one-name-refused.fen docs/claims/values-with-commas.fen
 taking-from-empty-collection-gives | runs | docs/claims/taking-from-a-collection.fen
 pop-at-gives-none-position | runs | docs/claims/taking-from-a-collection.fen
 dict-pop-key-gives-v | runs | docs/claims/taking-from-a-collection.fen

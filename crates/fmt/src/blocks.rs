@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::comments::{Comments, text};
 use crate::layout::Writer;
-use crate::spacing::{BlockKind, Tok, analyze, holder_brackets};
+use crate::spacing::{BlockKind, Tok, analyze, holder_brackets, names_brackets, values_brackets};
 use crate::tree::{Item, Line};
 use crate::{INDENT, WIDTH};
 use fennec_syntax::{SourceToken, TokenKind};
@@ -167,7 +167,9 @@ impl<'s, 't> Driver<'s, 't> {
         only_if_fits: bool,
     ) -> bool {
         let mut indexes: Vec<usize> = ranges.iter().flat_map(|&(start, end)| start..end).collect();
-        self.drop_with_brackets(&mut indexes);
+        for brackets in [holder_brackets, names_brackets, values_brackets] {
+            self.drop_brackets(&mut indexes, brackets);
+        }
         let toks: Vec<Tok<'_>> = indexes.iter().filter_map(|&at| self.all.get(at).copied()).collect();
         let spacing = analyze(&toks, kind);
         let leading: Vec<&[&str]> = indexes.iter().map(|&at| self.comments.leading(at)).collect();
@@ -204,19 +206,19 @@ impl<'s, 't> Driver<'s, 't> {
         true
     }
 
-    /// Leaves out the brackets around all that a `with` or a `lock` holds, and a comma before the last,
-    /// so it's written as one without them, which gets them back when it's too long for its line.
-    /// Comments in them keep them, as they need the lines.
-    fn drop_with_brackets(&self, indexes: &mut Vec<usize>) {
+    /// Leaves out the brackets `find` finds, around all that a `with` or a `lock` holds, or that a
+    /// `return` or several names are given, and a comma before the last. So it's written as one
+    /// without them, which gets them back when it's too long for its line. Comments in them keep
+    /// them, as they need the lines.
+    fn drop_brackets(&self, indexes: &mut Vec<usize>, find: fn(&[Tok<'_>]) -> Option<(usize, usize)>) {
         let toks: Vec<Tok<'_>> = indexes.iter().filter_map(|&at| self.all.get(at).copied()).collect();
-        let Some((open, close)) = holder_brackets(&toks) else {
+        let Some((open, close)) = find(&toks) else {
             return;
         };
-        let commented = indexes
-            .iter()
-            .take(close + 1)
-            .skip(open)
-            .any(|&at| self.comments.trailing(at).is_some() || !self.comments.leading(at).is_empty());
+        // One before the line's first token is on a line of its own above it, not in the brackets.
+        let commented = indexes.iter().enumerate().take(close + 1).skip(open).any(|(place, &at)| {
+            self.comments.trailing(at).is_some() || place > 0 && !self.comments.leading(at).is_empty()
+        });
         if commented {
             return;
         }

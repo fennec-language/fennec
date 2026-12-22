@@ -25,6 +25,17 @@ def note(log: Log, text: str) -> int:
     log.stdout.print("log:", text)
     return len(text)
 
+interface Told:
+    def tell(self) -> int
+
+extend Log:
+    def tell(self) -> int:
+        self.stdout.print("told")
+        return 1
+
+def told[T: Told](what: T):
+    what.tell()
+
 def main(stdout: Stdout) fails Full:
     mut line = [1]
     push(ref line, 2)?
@@ -46,5 +57,6 @@ def main(stdout: Stdout) fails Full:
     note(Log(stdout), "hello")
     twice: (int) -> int = (n) => say(stdout, str(n * 2))
     twice(4)
+    told(Log(stdout))
 
     _ = sorted(line)

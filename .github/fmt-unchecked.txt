@@ -92,3 +92,4 @@ examples/errors/value_expected.fen	# an example of the syntax error "expected a 
 examples/errors/walrus.fen	# an example of the syntax error "Fennec doesn't have `:=`", pinned in its .err
 examples/errors/with_names_count.fen	# an example of the syntax error "this `with` holds 2 values but names 1", pinned in its .err
 docs/claims/lock-of-a-path-refused.fen	# a `lock` with no name for a path is refused as it is parsed
+docs/claims/values-for-one-name-refused.fen	# several values for one name are refused as they are parsed

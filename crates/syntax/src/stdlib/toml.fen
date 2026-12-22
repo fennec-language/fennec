@@ -1552,7 +1552,8 @@ def write_table(ref out: TomlOut, ref path: list[str], table: TomlTable, array: 
 ## about 4,000 levels stop the program at the call, saying calls nested too deeply, as `json.dumps`
 ## does deeper: a value that deep, made in the program's own memory, is a bug in the program.
 def native_dumps[T: Serializable](value: T) -> str:
-    if saves_by_hand[T](): check_written(value, False)
+    if saves_by_hand[T]():
+        check_written(value, False)
     mut out = TomlWriter()
     value.serialize(ref out)
     if out._wants_tables:

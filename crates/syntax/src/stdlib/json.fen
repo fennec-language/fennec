@@ -539,7 +539,8 @@ struct JsonWriter:
 ## Native code runs `json.dumps` through this. Its options' defaults are `None` and `-1`, since the
 ## default a call leaves out is written into the program calling it, which may not import `JsonNames`.
 def native_dumps[T: Serializable](value: T, names: JsonNames? = None, indent = -1) -> str:
-    if saves_by_hand[T](): check_written(value, False)
+    if saves_by_hand[T]():
+        check_written(value, False)
     spelled = names else JsonNames.SnakeCase
     mut out = JsonWriter(_names=spelled, _indent=indent)
     value.serialize(ref out)
@@ -904,7 +905,9 @@ struct WrittenChecker:
         if inside == "items":
             self._wrong("writes a value among a tuple's items on its own: write it with `item`")
         if inside == "case":
-            self._wrong("writes past the end of a case's fields: `end` goes twice after `case_record`")
+            self._wrong(
+                "writes past the end of a case's fields: `end` goes twice after `case_record`",
+            )
         if self._values[-1] == 1:
             self._wrong("writes a second value where one goes")
         self._values[-1] += 1

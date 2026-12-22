@@ -81,7 +81,8 @@ export struct Limits:
 ## 3 dune True
 ## ```
 export def dumps[T: Serializable](value: T, exact = False) -> bytes:
-    if saves_by_hand[T](): check_written(value, exact)
+    if saves_by_hand[T]():
+        check_written(value, exact)
     mut out = PackWriter(_exact=exact)
     out._header(shape_hash[T](), layout_unless_locked[T]())
     value.serialize(ref out)
@@ -491,7 +492,8 @@ export struct Unpacker:
 
 ## `value` with no header, as a `Packer` writes it after its layout.
 def packed[T: Serializable](value: T, exact: bool) -> bytes:
-    if saves_by_hand[T](): check_written(value, exact)
+    if saves_by_hand[T]():
+        check_written(value, exact)
     mut out = PackWriter(_exact=exact)
     value.serialize(ref out)
     if not out._wants_tables: return out._done()

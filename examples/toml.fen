@@ -84,8 +84,7 @@ def kit_toml() -> str:
 
 def describe(text: str) -> str:
     sample = toml.loads[Sample](text) except why:
-        case ParseError(reason=message):
-            return f"couldn't read it: {message}"
+        case ParseError(reason=message): return f"couldn't read it: {message}"
     return f"read {sample}"
 
 def main(stdout: Stdout):
@@ -116,8 +115,7 @@ def main(stdout: Stdout):
 ## Why `text` can't be read as a `Sample`, or "" if it can.
 def why_not(text: str) -> str:
     _ = toml.loads[Sample](text) except why:
-        case ParseError(reason=message):
-            return message
+        case ParseError(reason=message): return message
     return ""
 
 test "tables a header or a dotted key names count toward how deep TOML may nest":

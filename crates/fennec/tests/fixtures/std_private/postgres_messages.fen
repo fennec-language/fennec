@@ -25,27 +25,20 @@ def text(value: str) -> list[int]:
 
 def shown(message: PgMessage) -> str:
     match message:
-        case .AuthOk:
-            return "signed in"
-        case .AuthCleartext:
-            return "wants the password"
-        case .Setting(name=name, value=value):
-            return f"setting {name} = {value}"
-        case .Ready(status=status):
-            return f"ready, {status}"
-        case .Columns(names=names, types=types):
-            return f"columns {names} of types {types}"
+        case .AuthOk: return "signed in"
+        case .AuthCleartext: return "wants the password"
+        case .Setting(name=name, value=value): return f"setting {name} = {value}"
+        case .Ready(status=status): return f"ready, {status}"
+        case .Columns(names=names, types=types): return f"columns {names} of types {types}"
         case .Row(cells=cells, present=present):
             texts = [text_of(cell) for cell in cells]
             return f"row {texts}, there: {present}"
-        case .Done(tag=tag):
-            return f"done: {tag}"
+        case .Done(tag=tag): return f"done: {tag}"
         case .Failed(fields=fields):
             state = fields.get("C") else ""
             why = fields.get("M") else ""
             return f"failed: {state} {why}"
-        case _:
-            return "something else"
+        case _: return "something else"
 
 def main(stdout: Stdout):
     hello = startup("hoard", database="index")

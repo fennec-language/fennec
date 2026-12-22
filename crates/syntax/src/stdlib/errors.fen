@@ -27,14 +27,11 @@ export error IoError:
     ## ```
     def message(self) -> str:
         return match self:
-            case .NotFound(path):
-                f"nothing is at \"{path}\"" if path != "" else "nothing is there"
-            case .PermissionDenied(path, reason):
-                f"\"{path}\": {reason}" if path != "" else reason
+            case .NotFound(path): f"nothing is at \"{path}\"" if path != "" else "nothing is there"
+            case .PermissionDenied(path, reason): f"\"{path}\": {reason}" if path != "" else reason
             case .AlreadyExists(path):
                 f"something is at \"{path}\" already" if path != "" else "something is there already"
-            case .Other(reason):
-                reason
+            case .Other(reason): reason
 
 ## A value that isn't what was asked for, like text that isn't a number, with `message` saying why.
 ## ```fennec

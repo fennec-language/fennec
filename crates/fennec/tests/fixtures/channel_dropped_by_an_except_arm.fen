@@ -9,8 +9,7 @@ def gives_up(helper: Sender[Sender[int]]) -> int:
     with channel[int](size=1) as reply:
         helper.send(reply.sender()) except Closed(): return -1
         answered = reply.receive_within(10ms) except why:
-            case TimedOut():
-                return -2
+            case TimedOut(): return -2
         got = answered else return -2
         return got
     return -3

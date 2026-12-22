@@ -4,10 +4,8 @@ enum Slot:
 
 def bump(ref slot: Slot):
     match slot:
-        case .Held(ref count, (0, 0)):
-            count += 1
-        case _:
-            pass
+        case .Held(ref count, (0, 0)): count += 1
+        case _: pass
 
 def main(stdout: Stdout):
     mut slot = Slot.Held(count=1, at=(0, 0))

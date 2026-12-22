@@ -10,10 +10,8 @@ export enum Rank:
     ## The rank's name, as a message shows it.
     def label(self) -> str:
         match self:
-            case .Grunt:
-                return "grunt"
-            case .Boss:
-                return "boss"
+            case .Grunt: return "grunt"
+            case .Boss: return "boss"
 
 ## One enemy in the arena.
 export struct Enemy:

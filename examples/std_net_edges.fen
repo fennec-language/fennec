@@ -14,8 +14,7 @@ def why[T](run: () -> T fails NetError) -> str:
 ## Whether `run` fails with `Closed`.
 def closes[T](run: () -> T fails NetError) -> bool:
     _ = run() except error:
-        case .Closed:
-            return True
+        case .Closed: return True
         case .NotFound() | .Refused() | .TimedOut() | .Denied() | .Tls() | .Status() | .Other():
             return False
     return False

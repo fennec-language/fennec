@@ -149,7 +149,7 @@ fn expression_names(def: &FnDef, found: &mut Vec<(String, Span)>) {
             for arm in arms {
                 let mut names = Vec::new();
                 pattern_names(&arm.pattern, &mut names);
-                found.extend(names.into_iter().map(|name| (name.to_owned(), arm.span)));
+                found.extend(names.into_iter().map(|name| (name.to_owned(), arm.header())));
             }
         }
         _ => {}

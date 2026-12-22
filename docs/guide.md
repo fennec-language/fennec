@@ -235,10 +235,8 @@ error StoreError:
     ## What went wrong, in words for whoever ran Hoard.
     def message(self) -> str:
         match self:
-            case .Missing(hash):
-                return f"nothing is saved under {hash}"
-            case .Unreadable(path):
-                return f"can't read {path}"
+            case .Missing(hash): return f"nothing is saved under {hash}"
+            case .Unreadable(path): return f"can't read {path}"
 
 ## The hash that names `data`: the same bytes always give the same name.
 def name_of(data: bytes) -> str:
@@ -473,10 +471,8 @@ def respond(fs: Fs, request: Request) -> Response:
         return Response(status=404, body="nothing here".encode())
     hash = request.path[9:]
     data = fs.read_bytes(f".hoard/objects/{hash}") except why:
-        case .NotFound():
-            return Response(status=404, body=f"no object {hash}".encode())
-        case _:
-            return Response(status=500, body=f"couldn't read object {hash}: {why}".encode())
+        case .NotFound(): return Response(status=404, body=f"no object {hash}".encode())
+        case _: return Response(status=500, body=f"couldn't read object {hash}: {why}".encode())
     return Response(status=200, headers={"content-type": "application/octet-stream"}, body=data)
 
 test "a saved object is served"(fs: Fs):
@@ -765,7 +761,7 @@ The fixed `Clock` stands still but for the test's own sleeps, which move it on a
 
 `fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
-`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. A bracketed list breaks across lines at 100 characters, while a long string or a long import runs past them. Imports are sorted in two groups, `std` first and then the rest, each alphabetically.
+`fennec fmt` has no settings either. Every body goes on its own lines, but for two that go on one line when they fit: a guard clause, as `if hp <= 0: return`, which is an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`, and a `case` with one statement, as `case .Red: "stop"`. A bracketed list breaks across lines at 100 characters, while a long string or a long import runs past them. Imports are sorted in two groups, `std` first and then the rest, each alphabetically.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

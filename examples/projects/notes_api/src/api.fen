@@ -76,8 +76,7 @@ export def respond(
         found = current.get(id)
     if found is None: return problem(request, status=404, message=f"there's no note {id}")
     match request.method:
-        case "GET":
-            return answer(request, status=200, text=json.dumps(found))
+        case "GET": return answer(request, status=200, text=json.dumps(found))
         case "PUT":
             body = request.body.decode() except InvalidValue(): ""
             draft = json.loads[Draft](body) except why:

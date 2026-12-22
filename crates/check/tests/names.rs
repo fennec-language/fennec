@@ -504,7 +504,7 @@ fn no_other_file_reaches_a_types_underscore_names() {
     );
     assert_eq!(
         in_main("    match account:\n        case Account(owner, balance): stdout.print(owner, balance)\n"),
-        [format!("{private} @ case Account(owner, balance): stdout.print(owner, balance)\n")]
+        [format!("{private} @ case Account(owner, balance):")]
     );
     let peek = "extend Account:\n    def peek(self) -> int:\n        return self._balance\n";
     assert_eq!(

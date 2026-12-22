@@ -25,14 +25,10 @@ export enum LogLevel:
     ## ```
     def rank(self) -> int:
         match self:
-            case .Debug:
-                return 0
-            case .Info:
-                return 1
-            case .Warn:
-                return 2
-            case .Error:
-                return 3
+            case .Debug: return 0
+            case .Info: return 1
+            case .Warn: return 2
+            case .Error: return 3
 
     ## How an entry of this level starts, like `WARN`.
     ## ```fennec
@@ -41,14 +37,10 @@ export enum LogLevel:
     ## ```
     def label(self) -> str:
         match self:
-            case .Debug:
-                return "DEBUG"
-            case .Info:
-                return "INFO"
-            case .Warn:
-                return "WARN"
-            case .Error:
-                return "ERROR"
+            case .Debug: return "DEBUG"
+            case .Info: return "INFO"
+            case .Warn: return "WARN"
+            case .Error: return "ERROR"
 
 ## How each entry is written.
 ##
@@ -174,10 +166,8 @@ export struct Log:
         if self.clock is not None:
             seconds = f"{float(self.clock.now().nanos) / 1_000_000_000.0:.3f}"
         line = match self.format:
-            case .Text:
-                Log._text(level, message, all_fields, seconds)
-            case .Json:
-                Log._json(level, message, all_fields, seconds)
+            case .Text: Log._text(level, message, all_fields, seconds)
+            case .Json: Log._json(level, message, all_fields, seconds)
         self.out.print(line)
 
     def _text(level: LogLevel, message: str, fields: dict[str, str], seconds: str) -> str:

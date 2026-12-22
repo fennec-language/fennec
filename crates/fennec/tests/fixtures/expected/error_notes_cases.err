@@ -10,4 +10,4 @@ note: second line
    = in `connect`
    = called from `both` at <dir>/cases.fen:18:18
    = called from `noted` at <dir>/cases.fen:25:9
-   = called from `main` at <dir>/cases.fen:59:18
+   = called from `main` at <dir>/cases.fen:57:18

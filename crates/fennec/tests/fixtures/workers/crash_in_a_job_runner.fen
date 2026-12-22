@@ -13,10 +13,8 @@ def worked(size: int) -> int:
 def worker(work: Channel[Work], results: Channel[int]) fails Closed:
     for item in work:
         match item:
-            case .Stop:
-                return
-            case .Run(size):
-                results.send(worked(size))?
+            case .Stop: return
+            case .Run(size): results.send(worked(size))?
 
 def feed(work: Channel[Work], sizes: list[int]) fails Closed:
     for size in sizes:

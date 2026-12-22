@@ -173,7 +173,5 @@ test "a value whose reset crashes is replaced":
 
 def main(stdout: Stdout):
     sized(0) except why:
-        case PoolError.Open(reason=reason):
-            stdout.print(reason)
-        case Crashed() | .TimedOut() | .Closed:
-            stdout.print("it failed another way")
+        case PoolError.Open(reason=reason): stdout.print(reason)
+        case Crashed() | .TimedOut() | .Closed: stdout.print("it failed another way")

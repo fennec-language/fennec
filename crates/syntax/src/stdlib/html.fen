@@ -75,8 +75,7 @@ export error HtmlError:
                 return f"`{{{expression}}}` can't go there: {reason}"
             case .Formatted(expression):
                 return f"`{{{expression}}}` has a format spec, which a page doesn't apply yet: format it first"
-            case .Unfinished(reason):
-                return reason
+            case .Unfinished(reason): return reason
 
 ## A page from a template string: `html.render(t"<p>Hello, {name}</p>")`. Each value is put in
 ## for where it is in the page, found from the text written around it:
@@ -136,18 +135,12 @@ export def escape(text: str) -> str:
     mut out = ""
     for c in text:
         match c:
-            case "&":
-                out += "&amp;"
-            case "<":
-                out += "&lt;"
-            case ">":
-                out += "&gt;"
-            case "\"":
-                out += "&quot;"
-            case "'":
-                out += "&#39;"
-            case _:
-                out += c
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            case "'": out += "&#39;"
+            case _: out += c
     return out
 
 ## Where in a page the text written so far has reached, as a browser reads it.
@@ -176,18 +169,13 @@ enum PageSpot:
 ## Where `spot` is, in words.
 def where(spot: PageSpot) -> str:
     match spot:
-        case .Text:
-            return "between tags"
-        case .TagOpen | .EndTagOpen | .TagName:
-            return "in a tag's name"
+        case .Text: return "between tags"
+        case .TagOpen | .EndTagOpen | .TagName: return "in a tag's name"
         case .BeforeAttribute | .AttributeName | .AfterAttributeName | .BeforeValue:
             return "inside a tag"
-        case .DoubleQuoted | .SingleQuoted | .Unquoted:
-            return "inside an attribute"
-        case .MarkupOpen | .Comment | .Declaration:
-            return "inside a comment"
-        case .RawText:
-            return "inside a `<script>` or `<style>`"
+        case .DoubleQuoted | .SingleQuoted | .Unquoted: return "inside an attribute"
+        case .MarkupOpen | .Comment | .Declaration: return "inside a comment"
+        case .RawText: return "inside a `<script>` or `<style>`"
 
 ## The attributes whose value is a URL that a browser follows or loads.
 LINKS = [
@@ -350,8 +338,7 @@ struct PageScan:
             case .Declaration:
                 if c == ">":
                     self.spot = .Text
-            case .RawText:
-                self.read_raw(c)
+            case .RawText: self.read_raw(c)
 
     def start_tag(ref self, c: str, closing: bool):
         self.spot = .TagName

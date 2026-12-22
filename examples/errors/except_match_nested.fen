@@ -9,8 +9,6 @@ def load(path: str) -> int fails LoadError:
 def main(stdout: Stdout):
     score = load("save.txt") except why:
         match why:
-            case .Missing(path):
-                0
-            case .Damaged(line):
-                line
+            case .Missing(path): 0
+            case .Damaged(line): line
     stdout.print(score)

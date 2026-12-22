@@ -1,7 +1,7 @@
 error: this pattern has 2 parts, but the value has 1 fields
  --> examples/errors/pattern_too_long.fen:7:9
   |
-7 |         case .Circle(radius, color):
+7 |         case .Circle(radius, color): stdout.print(radius, color)
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = help: write one part for each field, by name, as `Circle(radius=_)`

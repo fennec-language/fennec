@@ -230,18 +230,12 @@ def route(ref service: Service, request: Request) -> Response:
 
 def reason(status: int) -> str:
     match status:
-        case 200:
-            return "OK"
-        case 201:
-            return "Created"
-        case 400:
-            return "Bad Request"
-        case 404:
-            return "Not Found"
-        case 405:
-            return "Method Not Allowed"
-        case _:
-            return "Unsupported Media Type"
+        case 200: return "OK"
+        case 201: return "Created"
+        case 400: return "Bad Request"
+        case 404: return "Not Found"
+        case 405: return "Method Not Allowed"
+        case _: return "Unsupported Media Type"
 
 # Handles one request's text, giving the response's text.
 def handle(ref service: Service, text: str) -> (int, str):

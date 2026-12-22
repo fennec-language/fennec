@@ -377,8 +377,7 @@ def ticker(inbox: Inbox[Note], lobby: shared Lobby, saves: Sender[Save], party: 
                     world = started(sorted(replies.keys()))
                     for avatar in world.avatars:
                         tell(replies[avatar.name], what=.Welcome(spot=avatar.spot))
-            case .Ready:
-                ready += 1
+            case .Ready: ready += 1
         if len(world.avatars) == 0 or ready < len(world.avatars): continue
         ready = 0
         taken = lock lobby as ref current:
@@ -453,8 +452,7 @@ def playing(
                 bye = replies.receive() else return None
                 told(conn, bye)?
                 return bye
-            case .Join(_):
-                continue
+            case .Join(_): continue
     return None
 
 # One connection's session, from joining to leaving. Gives whether it was the last to leave.
@@ -465,10 +463,8 @@ def attend(
 ) -> bool fails NetError | ParseError | Closed:
     first = conn.read_line()? else return False
     name = match json.loads[Ask](first)?:
-        case .Join(joining):
-            joining
-        case _:
-            return False
+        case .Join(joining): joining
+        case _: return False
     joined = lock lobby as ref current:
         current.join(name)
     if not joined: return False
@@ -486,10 +482,8 @@ def attend(
             bye = replies.receive()
         ended = bye else return False
         match ended:
-            case .Bye(_, last):
-                return last
-            case _:
-                return False
+            case .Bye(_, last): return last
+            case _: return False
     return False
 
 # Takes each connection as it comes, until the last player has left.
@@ -565,34 +559,26 @@ def play(net: Net, port: int, number: int) -> Played fails NetError | ParseError
     with net.connect("127.0.0.1", port)? as conn:
         ask(conn, .Join(name=played.name))?
         match answer(conn)?:
-            case .Welcome(spot):
-                played.trail = mixed(spot.x, value=spot.y)
-            case _:
-                return played
+            case .Welcome(spot): played.trail = mixed(spot.x, value=spot.y)
+            case _: return played
         for turn in range(1, stay(number) + 1):
             if (number + turn) % 50 == 0:
                 ask(conn, .Who)?
                 match answer(conn)?:
-                    case .Online(names):
-                        played.online += len(names)
-                    case _:
-                        return played
+                    case .Online(names): played.online += len(names)
+                    case _: return played
             east, south = steer(number, turn=turn)
             ask(conn, .Act(east=east, south=south, say=chatter(number, turn=turn)))?
             match answer(conn)?:
-                case .Saw(view):
-                    played = watched(played, view=view)
-                case _:
-                    return played
+                case .Saw(view): played = watched(played, view=view)
+                case _: return played
         if number % 16 == 5:
             # Hangs up without a word.
             return played
         ask(conn, .Leave)?
         match answer(conn)?:
-            case .Bye(score, _):
-                played.score = score
-            case _:
-                return played
+            case .Bye(score, _): played.score = score
+            case _: return played
     return played
 
 def client(net: Net, port: int, number: int) -> Played:

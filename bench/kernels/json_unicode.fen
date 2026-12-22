@@ -82,14 +82,10 @@ struct Reader:
 
 def printed(value: Json, ref out: list[str]):
     match value:
-        case .Null:
-            out.append("null")
-        case .Flag(flag):
-            out.append("true" if flag else "false")
-        case .Number(number):
-            out.append(str(number))
-        case .Text(text):
-            out.append(f"\"{text}\"")
+        case .Null: out.append("null")
+        case .Flag(flag): out.append("true" if flag else "false")
+        case .Number(number): out.append(str(number))
+        case .Text(text): out.append(f"\"{text}\"")
         case .Items(values):
             out.append("[")
             for at, item in enumerate(values):

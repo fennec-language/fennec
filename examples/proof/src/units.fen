@@ -12,17 +12,13 @@ enum Team:
 
     def other(self) -> Team:
         match self:
-            case .Red:
-                return .Blue
-            case .Blue:
-                return .Red
+            case .Red: return .Blue
+            case .Blue: return .Red
 
     def name(self) -> str:
         match self:
-            case .Red:
-                return "red"
-            case .Blue:
-                return "blue"
+            case .Red: return "red"
+            case .Blue: return "blue"
 
 enum Kind:
     Soldier
@@ -32,39 +28,27 @@ enum Kind:
     ## How far it can hit or heal, in steps across and down.
     def reach(self) -> int:
         match self:
-            case .Soldier:
-                return 1
-            case .Archer:
-                return 4
-            case .Medic:
-                return 1
+            case .Soldier: return 1
+            case .Archer: return 4
+            case .Medic: return 1
 
     def power(self) -> int:
         match self:
-            case .Soldier:
-                return 12
-            case .Archer:
-                return 7
-            case .Medic:
-                return 9
+            case .Soldier: return 12
+            case .Archer: return 7
+            case .Medic: return 9
 
     def most_health(self) -> int:
         match self:
-            case .Soldier:
-                return 60
-            case .Archer:
-                return 35
-            case .Medic:
-                return 40
+            case .Soldier: return 60
+            case .Archer: return 35
+            case .Medic: return 40
 
     def name(self) -> str:
         match self:
-            case .Soldier:
-                return "soldier"
-            case .Archer:
-                return "archer"
-            case .Medic:
-                return "medic"
+            case .Soldier: return "soldier"
+            case .Archer: return "archer"
+            case .Medic: return "medic"
 
 struct Item:
     name: str

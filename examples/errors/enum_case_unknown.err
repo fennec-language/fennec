@@ -1,7 +1,7 @@
 error: `Light` has no case called `Gren`
  --> examples/errors/enum_case_unknown.fen:7:9
   |
-7 |         case .Gren:
+7 |         case .Gren: return "go"
   |         ^^^^^^^^^^^
   |
   = help: did you mean `.Green`?

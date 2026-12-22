@@ -538,8 +538,7 @@ def rows_of(names: list[str], types: list[int], rows: list[PgMessage]) -> SqlRow
                     )
                 for at, cell in enumerate(cells):
                     add_cell(ref found, types[at] if at < len(types) else 25, cell, present[at])?
-            case _:
-                pass
+            case _: pass
     return found
 
 def add_cell(ref rows: SqlRows, kind: int, cell: bytes, there: bool) fails SqlError:
@@ -886,10 +885,8 @@ export struct PgPool:
     ## ```
     def borrow(self) -> with PgDatabase fails SqlError | TimedOut:
         borrowed = self._pool.borrowed() except failure:
-            case .TimedOut(after):
-                fail TimedOut(after=after)
-            case _:
-                fail SqlError.Failed(reason=failure.message())
+            case .TimedOut(after): fail TimedOut(after=after)
+            case _: fail SqlError.Failed(reason=failure.message())
         lend borrowed.value except:
             borrowed.give_back(False)
         borrowed.give_back(True)
@@ -996,18 +993,15 @@ export struct PgDatabase:
                 case .Columns(names=names, types=types):
                     found.names = names
                     found.types = types
-                case .Row(cells=_, present=_):
-                    found.rows.append(message)
-                case .Done(tag=tag):
-                    found.tag = tag
+                case .Row(cells=_, present=_): found.rows.append(message)
+                case .Done(tag=tag): found.tag = tag
                 case .Failed(fields=fields):
                     failed = True
                     failure = failure_from_fields(fields)
                 case .Ready(status=_):
                     if failed: fail failure
                     return found
-                case _:
-                    pass
+                case _: pass
         return found
 
     ## Says who's signing in, and answers whatever the server asks until it's ready. After SCRAM
@@ -1075,13 +1069,11 @@ export struct PgDatabase:
                     fail .Failed(
                         reason=f"the server signs in a way this doesn't speak, number {code}: use SCRAM-SHA-256 or a password",
                     )
-                case .Failed(fields=fields):
-                    fail failure_from_fields(fields)
+                case .Failed(fields=fields): fail failure_from_fields(fields)
                 case .Ready(status=_):
                     if not let_in: fail out_of_turn("said it was ready")
                     return
-                case _:
-                    pass
+                case _: pass
 
     ## Asks for TLS, as every Postgres version takes it: the request, then one byte, `S` for yes.
     ## Exactly one byte is read, so nothing the server sent in the clear goes on into TLS.
@@ -1153,8 +1145,7 @@ export struct PgDatabase:
                         marked = True
                 case .Ready(status=status):
                     if marked: return status == "I"
-                case _:
-                    pass
+                case _: pass
         return False
 
     ## Says goodbye to the server and closes the connection, when its pool ends or replaces it.

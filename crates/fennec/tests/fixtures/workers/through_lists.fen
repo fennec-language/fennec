@@ -13,10 +13,8 @@ struct Points:
 
 def total(tree: Tree) -> int:
     match tree:
-        case .Leaf(value):
-            return value
-        case .Named(name, value):
-            return value + len(name)
+        case .Leaf(value): return value
+        case .Named(name, value): return value + len(name)
         case .Many(items):
             mut subtotal = 0
             for item in items:
@@ -35,8 +33,7 @@ def grown(tree: Tree, n: int) -> Tree:
             mut mine = items
             mine.append(Tree.Leaf(value=n))
             return .Many(items=mine)
-        case _:
-            return tree
+        case _: return tree
 
 def main(stdout: Stdout):
     long = "a name long enough to be held in a block of its own, not in place"

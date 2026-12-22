@@ -56,18 +56,18 @@ impl FnCx<'_> {
                 })
         });
         if let Some(arm) = gone {
-            self.error(crate::gone::result_case(arm.span));
+            self.error(crate::gone::result_case(arm.header()));
         }
         for arm in arms {
             self.push(false);
             self.narrow_to_case(subject, &arm.pattern);
-            self.note_undotted_case(&arm.pattern, &ty, arm.span);
+            self.note_undotted_case(&arm.pattern, &ty, arm.header());
             let left = self.without_taken(&ty, &taken);
             // A case naming what an earlier one took is matched against the whole type, as before.
             let names_taken = alternatives(&arm.pattern).iter().any(|pattern| {
                 matches!(pattern, Pattern::Variant { name, dotted: false, .. } if taken.contains(name))
             });
-            self.bind_pattern(&arm.pattern, if names_taken { &ty } else { &left }, arm.span);
+            self.bind_pattern(&arm.pattern, if names_taken { &ty } else { &left }, arm.header());
             self.narrow_to_left(subject, arm, (&ty, &left));
             self.narrow_to_members_left(subject, arm, &ty, &members_taken);
             if arm.guard.is_none() {
@@ -210,7 +210,7 @@ impl FnCx<'_> {
             let Pattern::Variant { name, args, .. } = &arm.pattern else {
                 if arm.pattern.holds_ref() {
                     self.error(
-                        Diagnostic::new("`ref` names a field of the case it's in", arm.span).with_help(
+                        Diagnostic::new("`ref` names a field of the case it's in", arm.header()).with_help(
                             "write it inside a case's parentheses, like `case .Button(ref clicks):`",
                         ),
                     );
@@ -221,7 +221,7 @@ impl FnCx<'_> {
             if !args.iter().any(|arg| matches!(arg, Pattern::RefBind(_))) {
                 if arm.pattern.holds_ref() {
                     self.error(
-                        Diagnostic::new("`ref` names a field of the case it's in", arm.span).with_help(
+                        Diagnostic::new("`ref` names a field of the case it's in", arm.header()).with_help(
                             "write it right inside the case's parentheses, like `case .Button(ref clicks):`",
                         ),
                     );
@@ -238,7 +238,7 @@ impl FnCx<'_> {
                 self.error(
                     Diagnostic::new(
                         "a case with a `ref` matches its other fields by name, `_` or a literal",
-                        arm.span,
+                        arm.header(),
                     )
                     .with_help("name the field, as `ref target`, and match what's inside it in the case's body, as `match target:`"),
                 );
@@ -251,7 +251,7 @@ impl FnCx<'_> {
                     "a `ref` case changes a field of one of an enum's cases, and this `match` is over {}",
                     a(&self.checker.settled(ty))
                 );
-                self.error(Diagnostic::new(message, arm.span).with_help(
+                self.error(Diagnostic::new(message, arm.header()).with_help(
                     "change what it holds through its own fields, or with `ref` on a name, as `ref held = items[at]`",
                 ));
             }
@@ -269,7 +269,7 @@ impl FnCx<'_> {
                 let message = format!(
                     "`{root}` holds what this `match` changes, so a case can't name something else `{root}`"
                 );
-                self.error(Diagnostic::new(message, arm.span).with_help("give it a name of its own"));
+                self.error(Diagnostic::new(message, arm.header()).with_help("give it a name of its own"));
             }
         }
     }

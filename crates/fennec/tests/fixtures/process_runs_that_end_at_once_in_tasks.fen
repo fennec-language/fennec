@@ -9,12 +9,9 @@ RUNS = 400
 # How one run ended.
 def ended(process: Process) -> str:
     done = process.run("true", [], timeout=Duration.seconds(10.0)) except why:
-        case .TimedOut(program=_, after=_):
-            return "timed out"
-        case .TooMuchOutput(program=_, most=most):
-            return f"too much output, past {most}"
-        case .NotRun(program=_, reason=reason):
-            return f"not run: {reason}"
+        case .TimedOut(program=_, after=_): return "timed out"
+        case .TooMuchOutput(program=_, most=most): return f"too much output, past {most}"
+        case .NotRun(program=_, reason=reason): return f"not run: {reason}"
         case .LooksLikeAnOption(program=_, expression=expression):
             return f"looks like an option: {expression}"
     return f"status {done.status}"

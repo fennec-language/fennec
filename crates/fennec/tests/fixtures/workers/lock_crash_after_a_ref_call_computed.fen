@@ -28,12 +28,9 @@ def handed(bag: shared Bag, numbers: list[int]) fails Crashed | Closed | TimedOu
 def main(stdout: Stdout):
     shared bag = Bag(items=[0, 100], counts={"a": 8, "b": 5})
     handed(bag, numbers=[-1, 2, 0]) except why:
-        case Crashed():
-            stdout.print("crashed")
-        case Closed():
-            stdout.print("closed")
-        case TimedOut():
-            stdout.print("timed out")
+        case Crashed(): stdout.print("crashed")
+        case Closed(): stdout.print("closed")
+        case TimedOut(): stdout.print("timed out")
     lock bag as held:
         stdout.print(held)
     stdout.print("done")

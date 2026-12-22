@@ -1,7 +1,7 @@
 error: `case _:` takes every other failure, so it uses `why`
-  --> examples/errors/except_case_wildcard_unused.fen:15:13
+  --> examples/errors/except_case_wildcard_unused.fen:14:17
    |
-15 |             return
-   |             ^^^^^^
+14 |         case _: return
+   |                 ^^^^^^
    |
    = help: use it, as `stdout.print(f"{why}")`, or pass it on with `fail why`

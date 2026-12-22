@@ -251,7 +251,7 @@ fn match_over_an_enum_covers_every_case() {
         [
             "this `match` doesn't handle `Light.Green` or `Light.Blue` @ light",
             "this `match` doesn't handle `Light.Blue` @ light",
-            "`Light` has no case called `Purple` @ case .Purple: 1\n",
+            "`Light` has no case called `Purple` @ case .Purple:",
         ]
     );
     let help = helps("enum L:\n    A\n    B\n    C\n\ndef f(l: L):\n    match l:\n        case .A: 1\n");
@@ -290,8 +290,8 @@ fn match_binds_the_fields_of_each_case() {
         problems(program),
         [
             "can't use `+` on a str and an int @ label + count",
-            "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra): 1\n",
-            "this pattern is a tuple, but the value is an int @ case (a, b): a\n",
+            "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra):",
+            "this pattern is a tuple, but the value is an int @ case (a, b):",
             "can't use `+` on a str and an int @ name + 1",
             "can't mix int and float in `+` @ value + 1.5",
         ]
@@ -560,7 +560,7 @@ fn match_cases_bind_typed_values() {
             "`T` isn't a type @ T",
             "can't mix int and float in `+` @ r + 1",
             "can't mix int and float in `+` @ dotted + 1",
-            "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c): c\n",
+            "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c):",
         ]
     );
 }

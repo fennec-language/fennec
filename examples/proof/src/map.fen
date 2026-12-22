@@ -12,40 +12,28 @@ enum Tile:
     ## How many steps crossing the tile costs. Water can't be crossed.
     def cost(self) -> int:
         match self:
-            case .Floor:
-                return 1
-            case .Forest:
-                return 2
-            case .Wall:
-                return 0
-            case .Water:
-                return 0
+            case .Floor: return 1
+            case .Forest: return 2
+            case .Wall: return 0
+            case .Water: return 0
 
     def walkable(self) -> bool:
         return self.cost() > 0
 
     def symbol(self) -> str:
         match self:
-            case .Floor:
-                return "."
-            case .Wall:
-                return "#"
-            case .Forest:
-                return "^"
-            case .Water:
-                return "~"
+            case .Floor: return "."
+            case .Wall: return "#"
+            case .Forest: return "^"
+            case .Water: return "~"
 
 ## A tile drawn as `symbol` gives back.
 def tile_of(symbol: str) -> Tile:
     match symbol:
-        case "#":
-            return .Wall
-        case "^":
-            return .Forest
-        case "~":
-            return .Water
-        case _:
-            return .Floor
+        case "#": return .Wall
+        case "^": return .Forest
+        case "~": return .Water
+        case _: return .Floor
 
 struct Map:
     tiles: Grid[Tile]

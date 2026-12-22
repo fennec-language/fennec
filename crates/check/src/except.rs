@@ -144,7 +144,7 @@ impl FnCx<'_> {
                     let message =
                         format!("`case {other}:` names the failure again, which `{name}` already names");
                     self.error(
-                        Diagnostic::new(message, arm.span)
+                        Diagnostic::new(message, arm.header())
                             .with_help(format!("write `case _:` and use `{name}` in it")),
                     );
                 }
@@ -162,7 +162,7 @@ impl FnCx<'_> {
                 Pattern::Variant { name: owner, dotted: false, .. } if self.has_cases(owner) => {
                     whole_type = true;
                     let message = format!("`{owner}()` takes every case of `{owner}`, which drops them all");
-                    self.error(Diagnostic::new(message, arm.span).with_help(format!(
+                    self.error(Diagnostic::new(message, arm.header()).with_help(format!(
                         "name the cases it handles, as `case .{}():`, or write `except why:` and use `why`",
                         self.first_case(owner).unwrap_or_else(|| "Other".to_owned())
                     )));

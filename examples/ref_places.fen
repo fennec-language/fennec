@@ -40,8 +40,6 @@ def main(stdout: Stdout):
     mut widgets = [Widget.Button(clicks=0), Widget.Label(text="hi")]
     for _ in range(3):
         match widgets[0]:
-            case .Button(ref clicks):
-                clicks += 1
-            case _:
-                pass
+            case .Button(ref clicks): clicks += 1
+            case _: pass
     stdout.print(widgets)

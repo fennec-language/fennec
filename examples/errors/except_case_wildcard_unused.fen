@@ -11,6 +11,5 @@ def main(stdout: Stdout):
         case .Missing(path):
             stdout.print(f"no save at {path}")
             0
-        case _:
-            return
+        case _: return
     stdout.print(score)

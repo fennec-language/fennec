@@ -12,8 +12,7 @@ def risky(n: int) -> int fails Bad | Lost:
 
 def main(stdout: Stdout):
     value = risky(1) except why:
-        case .Gon:
-            0
+        case .Gon: 0
         case _:
             stdout.print(why)
             1

@@ -431,8 +431,8 @@ pub(crate) struct Checker {
     /// The field each value given by position goes to, by the value's span, where that isn't
     /// the field at its position: from outside a type, the `_` fields are skipped.
     pub(crate) field_args: BTreeMap<(u32, u32), String>,
-    /// The fields, in order, of each pattern written with them by name, by its case's span and
-    /// the variant's name.
+    /// The fields, in order, of each pattern written with them by name, by the span of its case up to
+    /// the `:` and the variant's name.
     pub(crate) named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
     /// What each `shared name = value` holds, by the value's span.
     pub(crate) shared_values: BTreeMap<(u32, u32), Type>,

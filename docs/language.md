@@ -833,10 +833,8 @@ enum Sound:
 def audio(inbox: Inbox[Sound], speakers: Speakers):
     for sound in inbox:
         match sound:
-            case .Play(name, volume):
-                speakers.play(name, volume=volume)
-            case .StopAll:
-                speakers.stop_all()
+            case .Play(name, volume): speakers.play(name, volume=volume)
+            case .StopAll: speakers.stop_all()
 
 def play(speakers: Speakers, input: Input) fails Closed | Crashed:
     with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
@@ -855,10 +853,8 @@ enum Sound:
 def audio(inbox: Inbox[Sound], speakers: Speakers):
     for sound in inbox:
         match sound:
-            case .Play(name, volume):
-                speakers.play(name, volume=volume)
-            case .StopAll:
-                speakers.stop_all()
+            case .Play(name, volume): speakers.play(name, volume=volume)
+            case .StopAll: speakers.stop_all()
 
 def play(speakers: Speakers, input: Input) fails Closed | Crashed:
     with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
@@ -1200,8 +1196,7 @@ def start(fs: Fs, stdout: Stdout, path: str, text: str) fails LoadError:
         case .Missing(missing_path):
             stdout.print(f"no save at {missing_path}, starting from 0")
             0
-        case _:
-            fail why
+        case _: fail why
     stdout.print(value, count, first, port, saved, score)
 
 def main(fs: Fs, stdout: Stdout) fails LoadError | SellError:
@@ -1238,8 +1233,7 @@ score = load_score(fs, path) except why:
     case .Missing(missing_path):
         stdout.print(f"no save at {missing_path}, starting from 0")
         0
-    case _:
-        fail why
+    case _: fail why
 ```
 
 <!-- claim: outcome-you-write-python-missing -->
@@ -1443,12 +1437,9 @@ def total(prices: list[float]) -> float:
 def describe(items: list[str]) -> str:
     # a block after `x =` ends with its value
     size = match len(items):
-        case 0:
-            "empty"
-        case 1:
-            "one"
-        case _:
-            "many"
+        case 0: "empty"
+        case 1: "one"
+        case _: "many"
     return f"{size} ({len(items)})"
 
 def main(stdout: Stdout):
@@ -1850,10 +1841,8 @@ enum SortBy:
 def order_column(sort_by: SortBy) -> LiteralStr:
     # user input picks between literals, so the result is still a LiteralStr
     match sort_by:
-        case .Name:
-            return "name"
-        case .Score:
-            return "score"
+        case .Name: return "name"
+        case .Score: return "score"
 
 def order_from(request: Request) -> LiteralStr:
     # text read while the program runs is a str, never a LiteralStr
@@ -1867,10 +1856,8 @@ def main(stdout: Stdout):
 def order_column(sort_by: SortBy) -> LiteralStr:
     # user input picks between literals, so the result is still a LiteralStr
     match sort_by:
-        case .Name:
-            return "name"
-        case .Score:
-            return "score"
+        case .Name: return "name"
+        case .Score: return "score"
 
 def order_from(request: Request) -> LiteralStr:
     # text read while the program runs is a str, never a LiteralStr

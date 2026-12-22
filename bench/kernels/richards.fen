@@ -78,14 +78,10 @@ struct Scheduler:
             self.tasks[at].suspended = False
             self.tasks[at].runnable = self.tasks[at].queue != NONE
         match self.tasks[at].kind:
-            case .Idle:
-                return self.run_idle(at)
-            case .Worker:
-                return self.run_worker(at, packet=packet)
-            case .Handler:
-                return self.run_handler(at, packet=packet)
-            case .Device:
-                return self.run_device(at, packet=packet)
+            case .Idle: return self.run_idle(at)
+            case .Worker: return self.run_worker(at, packet=packet)
+            case .Handler: return self.run_handler(at, packet=packet)
+            case .Device: return self.run_device(at, packet=packet)
 
     def release(ref self, id: int) -> int:
         self.tasks[id].held = False

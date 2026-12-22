@@ -66,8 +66,7 @@ def respond(stats: shared Stats, db: Database, fs: Fs, dir: str, request: Reques
     n = int.parse(request.query.get("n") else "0") except InvalidValue(): 0
     body = request.body.decode() except InvalidValue(): ""
     match request.path:
-        case "/count":
-            return text_response(f"{hit(stats)}")
+        case "/count": return text_response(f"{hit(stats)}")
         case "/note":
             count = keep_note(db, n, body) except why:
                 noted(stats, kept=False)
@@ -78,12 +77,9 @@ def respond(stats: shared Stats, db: Database, fs: Fs, dir: str, request: Reques
             length = round_trip(fs, dir, n, body) except why:
                 return text_response(f"{why}", status=500)
             return text_response(f"{length}")
-        case "/crash":
-            return text_response(f"{overflowed(n)}")
-        case "/stats":
-            return text_response(shown(stats))
-        case _:
-            return text_response("nothing here", status=404)
+        case "/crash": return text_response(f"{overflowed(n)}")
+        case "/stats": return text_response(shown(stats))
+        case _: return text_response("nothing here", status=404)
 
 def main(net: Net, fs: Fs, args: Args, stdout: Stdout) fails NetError | SqlError | IoError:
     dir = args[0] if len(args) > 0 else "soak-data"

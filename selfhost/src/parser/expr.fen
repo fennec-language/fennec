@@ -27,20 +27,15 @@ def mixed_else(inner: Expr) -> Diagnostic:
 ## indexing and calls, at most 40 characters. Anything else has no short text.
 def short_text(expr: Expr) -> str?:
     text = match expr.kind:
-        case .Name(name):
-            name
+        case .Name(name): name
         case .Attr(object, name, optional):
             if optional: return None
             written = short_text(object) else return None
             f"{written}.{name}"
-        case .Int(value):
-            str(value)
-        case .Float(value):
-            f"{value}"
-        case .Bool(value):
-            "True" if value else "False"
-        case .Nothing:
-            "None"
+        case .Int(value): str(value)
+        case .Float(value): f"{value}"
+        case .Bool(value): "True" if value else "False"
+        case .Nothing: "None"
         case .Str(said):
             for mark in ["\"", "\\", "\n", "{", "}"]:
                 if mark in said: return None
@@ -59,8 +54,7 @@ def short_text(expr: Expr) -> str?:
             written = short_text(callee) else return None
             joined = ", ".join(given)
             f"{written}({joined})"
-        case _:
-            return None
+        case _: return None
     if len(text) > 40: return None
     return text
 
@@ -173,8 +167,7 @@ extend Parser:
                     if name != "_":
                         at = self.advance().span
                         return self.named_handler(start, name, at)?
-                case _:
-                    pass
+                case _: pass
         if self.at_punct(":"):
             fail Diagnostic(
                 message="`except` names the failure it handles",
@@ -240,12 +233,9 @@ extend Parser:
         word = self.peek()
         _ = self.advance()
         kind: StmtKind = match word:
-            case .Keyword("continue"):
-                .Continue
-            case .Keyword("break"):
-                .Break
-            case .Keyword("fail"):
-                .Fail(self.expr()?)
+            case .Keyword("continue"): .Continue
+            case .Keyword("break"): .Break
+            case .Keyword("fail"): .Fail(self.expr()?)
             case _:
                 if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent):
                     .Return(None)
@@ -281,10 +271,8 @@ extend Parser:
             return None
         body = self.expr()?
         match self.peek():
-            case .Punct(punct) if changes_a_name(punct):
-                fail self.arrow_changes_a_name(body, punct)
-            case _:
-                pass
+            case .Punct(punct) if changes_a_name(punct): fail self.arrow_changes_a_name(body, punct)
+            case _: pass
         return Expr(kind=.Lambda(params, body), span=start.to(body.span))
 
     ## `() => count += 1`: an arrow's body is one value, so a `=` or `+=` after it isn't part of
@@ -305,12 +293,9 @@ extend Parser:
         mut at = 1
         while True:
             match self.peek_at(at):
-                case .Name(name):
-                    params.append(name)
-                case .Punct(")"):
-                    break
-                case _:
-                    return None
+                case .Name(name): params.append(name)
+                case .Punct(")"): break
+                case _: return None
             at += 1
             if self.peek_at(at) == .Punct(")"): break
             if self.peek_at(at) != .Punct(","): return None
@@ -419,8 +404,7 @@ extend Parser:
                 match self.peek():
                     case .Int(at):
                         fail tuple_item_by_dot(expr, at, self.prev_span().to(self.span()))
-                    case _:
-                        pass
+                    case _: pass
                 name = self.field_name("a name after `.`")?
                 expr = Expr(
                     kind=.Attr(expr, name, optional=False),
@@ -500,24 +484,17 @@ extend Parser:
         token = self.advance()
         span = token.span
         kind = match token.tok:
-            case .Int(value):
-                ExprKind.Int(value)
-            case .Float(value):
-                ExprKind.Float(value)
-            case .Duration(nanos):
-                ExprKind.Duration(nanos)
-            case .Str(text):
-                ExprKind.Str(text)
-            case .FStr(parts):
-                ExprKind.FStr(fstring_parts(parts)?)
-            case .TStr(parts):
-                return template(parts, span)?
+            case .Int(value): ExprKind.Int(value)
+            case .Float(value): ExprKind.Float(value)
+            case .Duration(nanos): ExprKind.Duration(nanos)
+            case .Str(text): ExprKind.Str(text)
+            case .FStr(parts): ExprKind.FStr(fstring_parts(parts)?)
+            case .TStr(parts): return template(parts, span)?
             case .Name(name):
                 if name == "lambda" and (is_name(self.peek()) or self.peek() == .Punct(":")):
                     fail self.python_lambda(span)
                 ExprKind.Name(name)
-            case .Keyword(word):
-                self.keyword_atom(word, span)?
+            case .Keyword(word): self.keyword_atom(word, span)?
             case .Punct(text):
                 if text == "(": return self.parenthesized(span)?
                 if text == "[": return self.list(span)?
@@ -548,10 +525,8 @@ extend Parser:
     ## The name `ahead` tokens on, if a name is there.
     def name_at(self, ahead: int) -> str?:
         match self.peek_at(ahead):
-            case .Name(name):
-                return name
-            case _:
-                return None
+            case .Name(name): return name
+            case _: return None
 
     ## Python's `lambda x: ...`, after `lambda`, which is at `start`: what the arrow function
     ## with its parameters is.
@@ -562,12 +537,10 @@ extend Parser:
         while at < len(self.tokens):
             token = self.tokens[at]
             match token.tok:
-                case .Name(name):
-                    params.append(name)
+                case .Name(name): params.append(name)
                 case .Punct(text):
                     if text != ",": break
-                case _:
-                    break
+                case _: break
             end = token.span
             at += 1
         joined = ", ".join(params)
@@ -581,12 +554,9 @@ extend Parser:
     ## `True`, `False` or `None`, after the keyword. Any other keyword can't start a value.
     def keyword_atom(ref self, word: str, span: Span) -> ExprKind fails Diagnostic:
         match word:
-            case "True":
-                return .Bool(True)
-            case "False":
-                return .Bool(False)
-            case "None":
-                return .Nothing
+            case "True": return .Bool(True)
+            case "False": return .Bool(False)
+            case "None": return .Nothing
             case _:
                 if is_reserved(word):
                     self.pos -= 1
@@ -649,39 +619,24 @@ extend Parser:
 ## The comparison that `first` (and `second`, for `not in` and `is not`) start, if any.
 def comparison_op(first: Tok, second: Tok) -> BinOp?:
     match first:
-        case .Punct("=="):
-            return .Eq
-        case .Punct("!="):
-            return .NotEq
-        case .Punct("<"):
-            return .Lt
-        case .Punct("<="):
-            return .LtEq
-        case .Punct(">"):
-            return .Gt
-        case .Punct(">="):
-            return .GtEq
-        case .Keyword("in"):
-            return .In
-        case .Keyword("not"):
-            return .NotIn if second == .Keyword("in") else None
-        case .Keyword("is"):
-            return .IsNot if second == .Keyword("not") else .Is
-        case _:
-            return None
+        case .Punct("=="): return .Eq
+        case .Punct("!="): return .NotEq
+        case .Punct("<"): return .Lt
+        case .Punct("<="): return .LtEq
+        case .Punct(">"): return .Gt
+        case .Punct(">="): return .GtEq
+        case .Keyword("in"): return .In
+        case .Keyword("not"): return .NotIn if second == .Keyword("in") else None
+        case .Keyword("is"): return .IsNot if second == .Keyword("not") else .Is
+        case _: return None
 
 def term_op(tok: Tok) -> BinOp?:
     match tok:
-        case .Punct("*"):
-            return .Mul
-        case .Punct("/"):
-            return .Div
-        case .Punct("//"):
-            return .FloorDiv
-        case .Punct("%"):
-            return .Mod
-        case _:
-            return None
+        case .Punct("*"): return .Mul
+        case .Punct("/"): return .Div
+        case .Punct("//"): return .FloorDiv
+        case .Punct("%"): return .Mod
+        case _: return None
 
 def binary(op: BinOp, lhs: Expr, rhs: Expr) -> Expr:
     return Expr(kind=.Binary(op, lhs=lhs, rhs=rhs), span=lhs.span.to(rhs.span))
@@ -691,8 +646,7 @@ def fstring_parts(parts: list[FPart]) -> list[FStrPart] fails Diagnostic:
     mut parsed = []
     for part in parts:
         match part:
-            case .Text(text):
-                parsed.append(FStrPart.Text(text))
+            case .Text(text): parsed.append(FStrPart.Text(text))
             case .Code(source, offset, spec):
                 parsed.append(FStrPart.Code(interpolated(source, offset, "f-string")?, spec))
     return parsed
@@ -722,8 +676,7 @@ def template(parts: list[FPart], span: Span) -> Expr fails Diagnostic:
     mut text = ""
     for part in parts:
         match part:
-            case .Text(more):
-                text += more
+            case .Text(more): text += more
             case .Code(source, offset, spec):
                 strings.append(text)
                 text = ""
@@ -776,10 +729,8 @@ struct Made:
 ## Whether a statement leaves where it is: what an `else:` block has to end with.
 def leaves_by(kind: StmtKind) -> bool:
     match kind:
-        case .Continue | .Break | .Return(_) | .Fail(_):
-            return True
-        case _:
-            return False
+        case .Continue | .Break | .Return(_) | .Fail(_): return True
+        case _: return False
 
 ## What a default that leaves parses to: a `match` with one case, holding the statements that
 ## leave, which every engine and analysis already follows out of the expression.
@@ -813,11 +764,9 @@ def changes_a_name(punct: str) -> bool:
 ## `a.b.c` for a chain of names and attributes.
 def dotted(expr: Expr) -> str?:
     match expr.kind:
-        case .Name(name):
-            return name
+        case .Name(name): return name
         case .Attr(object, name, optional) if not optional:
             inner = dotted(object)
             if inner is None: return None
             return f"{inner}.{name}"
-        case _:
-            return None
+        case _: return None

@@ -88,15 +88,12 @@ def spelled_as(name: str, names: JsonNames) -> str:
             if at > start:
                 part = text_part(name, start, at)
                 match names:
-                    case .SnakeCase:
-                        return name
+                    case .SnakeCase: return name
                     case .KebabCase:
                         out += "-" if word > 0 else ""
                         out += part
-                    case .CamelCase:
-                        out += capital(part) if word > 0 else part
-                    case .PascalCase:
-                        out += capital(part)
+                    case .CamelCase: out += capital(part) if word > 0 else part
+                    case .PascalCase: out += capital(part)
                 word += 1
             start = at + 1
         at += 1
@@ -150,20 +147,13 @@ def f32_text(value: f32) -> str:
 ## How a byte JSON can't hold as it is gets written.
 def escape_of(b: int) -> str:
     match b:
-        case 34:
-            return "\\\""
-        case 92:
-            return "\\\\"
-        case 10:
-            return "\\n"
-        case 13:
-            return "\\r"
-        case 9:
-            return "\\t"
-        case 8:
-            return "\\b"
-        case 12:
-            return "\\f"
+        case 34: return "\\\""
+        case 92: return "\\\\"
+        case 10: return "\\n"
+        case 13: return "\\r"
+        case 9: return "\\t"
+        case 8: return "\\b"
+        case 12: return "\\f"
         case _:
             digits = "0123456789abcdef"
             return f"\\u00{digits[b // 16]}{digits[b % 16]}"
@@ -482,8 +472,7 @@ struct JsonWriter:
         self._entry()
         self._text += "\""
         match self._names:
-            case .SnakeCase:
-                self._text += name
+            case .SnakeCase: self._text += name
             case _:
                 piece = spelled_as(name, self._names)
                 self._text += piece
@@ -1249,22 +1238,14 @@ struct JsonReader:
                 e = text_byte(self._source, at + 1)
                 at += 2
                 match e:
-                    case 34:
-                        out += "\""
-                    case 92:
-                        out += "\\"
-                    case 47:
-                        out += "/"
-                    case 98:
-                        out += "\x08"
-                    case 102:
-                        out += "\x0c"
-                    case 110:
-                        out += "\n"
-                    case 114:
-                        out += "\r"
-                    case 116:
-                        out += "\t"
+                    case 34: out += "\""
+                    case 92: out += "\\"
+                    case 47: out += "/"
+                    case 98: out += "\x08"
+                    case 102: out += "\x0c"
+                    case 110: out += "\n"
+                    case 114: out += "\r"
+                    case 116: out += "\t"
                     case 117:
                         mut code = self._hex(at)
                         at += 4
@@ -1281,8 +1262,7 @@ struct JsonReader:
                         elif code < 0 or (code >= 56320 and code < 57344):
                             fail no_reason()
                         out += text_of_code(code)
-                    case _:
-                        fail no_reason()
+                    case _: fail no_reason()
                 start = at
 
     ## The number in the four hex digits here, or -1 if they aren't.
@@ -1627,8 +1607,7 @@ struct JsonReader:
                 if self._explain:
                     self._push_path(key)
                 return self.next_field(fields)?
-            case .Error:
-                fail self._unknown(key, fields)
+            case .Error: fail self._unknown(key, fields)
 
     ## Which of `fields` a key is, as a place in it, or -1 for none.
     def _place_of(self, key: str, fields: list[(str, str)]) -> int:

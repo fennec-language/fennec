@@ -146,8 +146,7 @@ test "extra=.Ignore skips a key no field has, however deep it goes":
 def streamed(text: str) -> str:
     mut src = MemoryStream.of(text.encode())
     _ = json.load[Point](ref src) except why:
-        case ParseError(reason=message):
-            return message
+        case ParseError(reason=message): return message
         case .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
             return "it couldn't be read"
     return "read"

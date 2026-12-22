@@ -32,12 +32,9 @@ def no_double_underscores(tokens: list[Token]) fails Diagnostic:
                         span=token.span,
                         help=f"write it with one, as `{one}`",
                     )
-            case .FStr(parts):
-                in_parts(parts)?
-            case .TStr(parts):
-                in_parts(parts)?
-            case _:
-                pass
+            case .FStr(parts): in_parts(parts)?
+            case .TStr(parts): in_parts(parts)?
+            case _: pass
 
 ## Python's `*name` or `**name` parameter, at `span`: a list, or a parameter with a default for
 ## each option.
@@ -117,8 +114,7 @@ def in_parts(parts: list[FPart]) fails Diagnostic:
                 # Code that doesn't lex is the parser's to report, where it reads it.
                 code = interpolated_tokens(source, offset) except Diagnostic(): list[Token]()
                 no_double_underscores(code)?
-            case _:
-                pass
+            case _: pass
 
 ## The tokens of the code inside an f-string's or a template's braces, lexed on its own. A leading
 ## space would read as indentation, so it's left out, and the offset moved past it.
@@ -291,8 +287,7 @@ struct Parser:
                     span=self.span(),
                     help=f"{describe(self.peek())} is a keyword, so it can't be a name",
                 )
-            case _:
-                pass
+            case _: pass
         fail self.unexpected(what)
 
     def reserved(self, word: str) -> Diagnostic:
@@ -352,8 +347,7 @@ struct Parser:
                 if word == "from" or word == "import": return .Import(self.import_names()?)
             case .Name(word):
                 if self.is_declaration(word): return self.declaration(word)?
-            case _:
-                pass
+            case _: pass
         stmt = self.stmt()?
         return constant(stmt)?
 
@@ -367,18 +361,12 @@ struct Parser:
     def declaration(ref self, word: str) -> Item fails Diagnostic:
         start = self.advance().span
         match word:
-            case "struct":
-                return .Struct(self.type_def(start, is_enum=False)?)
-            case "shared":
-                return .Struct(copy(self.type_def(start, is_enum=False)?, shared=True))
-            case "error":
-                return .Error(self.error_def(start)?)
-            case "enum":
-                return .Enum(self.type_def(start, is_enum=True)?)
-            case "interface":
-                return self.interface(start)?
-            case "extend":
-                return self.extension(start)?
+            case "struct": return .Struct(self.type_def(start, is_enum=False)?)
+            case "shared": return .Struct(copy(self.type_def(start, is_enum=False)?, shared=True))
+            case "error": return .Error(self.error_def(start)?)
+            case "enum": return .Enum(self.type_def(start, is_enum=True)?)
+            case "interface": return self.interface(start)?
+            case "extend": return self.extension(start)?
             case "type":
                 name = self.name("a type name")?
                 _ = self.expect_punct("=")?
@@ -386,19 +374,15 @@ struct Parser:
                 span = start.to(self.prev_span())
                 self.end_line()?
                 return .TypeAlias(name, ty, span)
-            case _:
-                return self.test(start, word == "bench")?
+            case _: return self.test(start, word == "bench")?
 
     ## Whether the line starts with a case: a name, and then `(` or nothing.
     def at_case(self) -> bool:
         if not is_name(self.peek()): return False
         match self.peek_at(1):
-            case .Punct(text):
-                return text == "("
-            case .Newline | .Dedent | .Eof:
-                return True
-            case _:
-                return False
+            case .Punct(text): return text == "("
+            case .Newline | .Dedent | .Eof: return True
+            case _: return False
 
     ## An error: fields, like a struct's, or cases, like an enum's, each failing its own way:
     ## `NotFound(path: str)`. A line that's a name and then `(` or nothing is a case.
@@ -474,8 +458,7 @@ struct Parser:
                 if not is_reserved(word):
                     _ = self.advance()
                     return word
-            case _:
-                pass
+            case _: pass
         return self.name(what)?
 
     ## `name: type`, `name = default`, or both, with a `where` rule when `rules` allows.
@@ -553,10 +536,8 @@ struct Parser:
     def test(ref self, start: Span, bench: bool) -> Item fails Diagnostic:
         mut name = ""
         match self.advance().tok:
-            case .Str(text):
-                name = text
-            case _:
-                fail self.unexpected("a test name")
+            case .Str(text): name = text
+            case _: fail self.unexpected("a test name")
         mut capabilities = []
         if not bench and self.eat_punct("("):
             while not self.at_punct(")"):
@@ -649,21 +630,17 @@ struct Parser:
         start = self.advance().span
         mut name = ""
         match self.peek():
-            case .Name(text):
-                name = text
-            case .Keyword("in"):
-                name = "in"
+            case .Name(text): name = text
+            case .Keyword("in"): name = "in"
             # `def from(x: int) -> u8`, which `u8.from(x)` calls.
-            case .Keyword("from"):
-                name = "from"
+            case .Keyword("from"): name = "from"
             case .Punct(text):
                 if text in ["+", "-", "*", "/", "//", "%", "==", "<"]:
                     name = text
                 elif text == "[" and self.peek_at(1) == .Punct("]"):
                     self.pos += 1
                     name = "[]"
-            case _:
-                pass
+            case _: pass
         if name == "": fail self.unexpected("a function name")
         _ = self.advance()
         if name == "[]" and self.eat_punct("="):
@@ -725,8 +702,7 @@ struct Parser:
                         name=name,
                         span=start.to(self.tokens[self.pos + 1].span),
                     )
-                case _:
-                    pass
+                case _: pass
         is_mut = self.eat_ref("a parameter")
         name = self.name("a parameter name")?
         if name == "self":
@@ -885,67 +861,45 @@ struct Parser:
 ## The number a token is, when it can be an array's size in a type.
 def array_size(tok: Tok) -> int?:
     match tok:
-        case .Int(value):
-            return value
-        case _:
-            return None
+        case .Int(value): return value
+        case _: return None
 
 ## Whether a token is a keyword that can name a field, like `type`.
 def is_field_word(tok: Tok) -> bool:
     match tok:
-        case .Keyword(word):
-            return not is_reserved(word)
-        case _:
-            return False
+        case .Keyword(word): return not is_reserved(word)
+        case _: return False
 
 def is_name(tok: Tok) -> bool:
     match tok:
-        case .Name(_):
-            return True
-        case _:
-            return False
+        case .Name(_): return True
+        case _: return False
 
 def is_keyword_tok(tok: Tok) -> bool:
     match tok:
-        case .Keyword(_):
-            return True
-        case _:
-            return False
+        case .Keyword(_): return True
+        case _: return False
 
 def is_str(tok: Tok) -> bool:
     match tok:
-        case .Str(_):
-            return True
-        case _:
-            return False
+        case .Str(_): return True
+        case _: return False
 
 ## How an error message names a token.
 def describe(tok: Tok) -> str:
     match tok:
-        case .Name(name):
-            return f"`{name}`"
-        case .Int(_):
-            return "a number"
-        case .Float(_):
-            return "a number"
-        case .Duration(_):
-            return "a duration"
-        case .Str(_):
-            return "a string"
-        case .FStr(_) | .TStr(_):
-            return "a string"
-        case .Keyword(word):
-            return f"`{word}`"
-        case .Punct(text):
-            return f"`{text}`"
-        case .Newline:
-            return "the end of the line"
-        case .Indent:
-            return "an indented line"
-        case .Dedent:
-            return "the end of the block"
-        case .Eof:
-            return "the end of the file"
+        case .Name(name): return f"`{name}`"
+        case .Int(_): return "a number"
+        case .Float(_): return "a number"
+        case .Duration(_): return "a duration"
+        case .Str(_): return "a string"
+        case .FStr(_) | .TStr(_): return "a string"
+        case .Keyword(word): return f"`{word}`"
+        case .Punct(text): return f"`{text}`"
+        case .Newline: return "the end of the line"
+        case .Indent: return "an indented line"
+        case .Dedent: return "the end of the block"
+        case .Eof: return "the end of the file"
 
 ## A statement at the top level of a file, which has to be a constant: `NAME = value`.
 def constant(stmt: Stmt) -> Item fails Diagnostic:
@@ -959,15 +913,13 @@ def constant(stmt: Stmt) -> Item fails Diagnostic:
                 )
             if op is None:
                 match target.kind:
-                    case .Name(name):
-                        return .Const(name, ty, value, stmt.span)
+                    case .Name(name): return .Const(name, ty, value, stmt.span)
                     case _:
                         fail Diagnostic(
                             message="a constant is one name, like `LIMIT = 10`",
                             span=target.span,
                         )
-        case _:
-            pass
+        case _: pass
     fail Diagnostic(
         message="only declarations and constants can go at the top level of a file",
         span=stmt.span,

@@ -70,32 +70,22 @@ struct Program:
                         owner=None,
                         prelude=prelude,
                     )
-                case .Struct(type_def):
-                    self.add_type(type_def, .StructKind, prelude)
-                case .Enum(type_def):
-                    self.add_type(type_def, .EnumKind, prelude)
-                case .Error(type_def):
-                    self.add_type(type_def, .ErrorKind, prelude)
-                case .TypeAlias(name, ty, _):
-                    self.aliases[name] = ty
-                case .Const(_, _, _, _):
-                    pass
-                case .Test(test):
-                    self.tests.append(test)
-                case .Interface(interface):
-                    self.interfaces[interface.name] = interface
+                case .Struct(type_def): self.add_type(type_def, .StructKind, prelude)
+                case .Enum(type_def): self.add_type(type_def, .EnumKind, prelude)
+                case .Error(type_def): self.add_type(type_def, .ErrorKind, prelude)
+                case .TypeAlias(name, ty, _): self.aliases[name] = ty
+                case .Const(_, _, _, _): pass
+                case .Test(test): self.tests.append(test)
+                case .Interface(interface): self.interfaces[interface.name] = interface
                 case .Import(imported):
                     if not prelude:
                         self.add_import(imported)
-                case .Extend(_):
-                    pass
+                case .Extend(_): pass
         # Extensions come last, so the type they extend is known wherever it's declared.
         for item in module.items:
             match item:
-                case .Extend(extension):
-                    self.add_extension(extension, prelude)
-                case _:
-                    pass
+                case .Extend(extension): self.add_extension(extension, prelude)
+                case _: pass
 
     def add_import(ref self, imported: Import):
         if len(imported.module) == 1 and imported.module[0] == "std":
@@ -291,10 +281,8 @@ struct Program:
             mut names = []
             for error in written.args:
                 match self.resolve_within(error, generics, depth)?:
-                    case .Named(error_name):
-                        names.append(error_name)
-                    case _:
-                        pass
+                    case .Named(error_name): names.append(error_name)
+                    case _: pass
             return .Errors(sorted(names))
         # `(str) -> int fails ParseError`: a function that gives back a result.
         if name == "fails" and len(written.args) == 2:
@@ -367,46 +355,27 @@ struct Program:
 
 def builtin_type(name: str, args: list[Type]) -> Type:
     match name:
-        case "int":
-            return .Int
-        case "float":
-            return .Float
-        case "bool":
-            return .Bool
-        case "str":
-            return .Str
-        case "bytes":
-            return .Bytes
-        case "None":
-            return .NoneType
-        case "nothing":
-            return .Unit
-        case "list":
-            return .List(args[0])
-        case "SoaList":
-            return .List(args[0])
+        case "int": return .Int
+        case "float": return .Float
+        case "bool": return .Bool
+        case "str": return .Str
+        case "bytes": return .Bytes
+        case "None": return .NoneType
+        case "nothing": return .Unit
+        case "list": return .List(args[0])
+        case "SoaList": return .List(args[0])
         # The self-hosted checker has no fixed-size arrays of its own yet, so it reads one as a list.
-        case "array":
-            return .List(args[0])
+        case "array": return .List(args[0])
         # The self-hosted checker has no generators of its own yet, so it reads one as a list.
-        case "Iterator":
-            return .List(args[0])
-        case "set":
-            return .Set(args[0])
-        case "dict":
-            return .Dict(args[0], args[1])
-        case "Result":
-            return .Result(args[0], error=args[1])
-        case "tuple":
-            return .Tuple(args)
-        case "->":
-            return .Arrow(args[:-1], args[-1])
-        case "Id":
-            return .Id(args[0])
-        case "Table":
-            return .Table(args[0])
-        case _:
-            return .Named(name)
+        case "Iterator": return .List(args[0])
+        case "set": return .Set(args[0])
+        case "dict": return .Dict(args[0], args[1])
+        case "Result": return .Result(args[0], error=args[1])
+        case "tuple": return .Tuple(args)
+        case "->": return .Arrow(args[:-1], args[-1])
+        case "Id": return .Id(args[0])
+        case "Table": return .Table(args[0])
+        case _: return .Named(name)
 
 ## `Result[T, E]` where a type is written, which `fails` has taken the place of.
 def result_type_gone(span: Span) -> Diagnostic:

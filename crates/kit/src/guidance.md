@@ -43,12 +43,9 @@ def total_area(circles: list[Circle]) -> float:
 def described(circles: list[Circle]) -> str:
     # A block after `x =` ends with its value.
     size = match len(circles):
-        case 0:
-            "no circles"
-        case 1:
-            "one circle"
-        case _:
-            "several circles"
+        case 0: "no circles"
+        case 1: "one circle"
+        case _: "several circles"
     return f"{size}, {total_area(circles)} in all"
 
 test "a circle has an area":

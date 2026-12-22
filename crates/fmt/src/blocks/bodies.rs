@@ -1,8 +1,10 @@
-//! One-line bodies. A guard clause, an `if` with no `elif` or `else` whose body is one
-//! `return`, `fail`, `break` or `continue`, sits on one line when it fits: `if hp <= 0: return`.
-//! Every other body goes on its own lines, whichever way it was written.
+//! One-line bodies. Two sit on one line when they fit, whichever way they were written: a guard
+//! clause, an `if` with no `elif` or `else` whose body is one `return`, `fail`, `break` or
+//! `continue`, as `if hp <= 0: return`, and a `match`'s `case` whose body is one short statement,
+//! as `case .Red: "stop"`. Every other body goes on its own lines.
 
 use super::Driver;
+use crate::comments::is_layout;
 use crate::spacing::{BlockKind, Tok};
 use fennec_syntax::TokenKind;
 
@@ -66,8 +68,21 @@ fn top_level_colons<'t>(toks: &'t [Tok<'_>]) -> impl DoubleEndedIterator<Item = 
         .map(|(at, _)| at)
 }
 
+/// Whether a header and the one statement after its `:` go on one line when they fit, in a block of
+/// `kind`: a guard clause, ignoring `else`, or a `match`'s `case`.
+pub(super) fn sits_on_one_line(header: &[Tok<'_>], body: &[Tok<'_>], kind: BlockKind) -> bool {
+    guards(header, body) || kind == BlockKind::MatchBody && short_case(header, body)
+}
+
+/// Whether a `match`'s `case` and the one statement in it read as one line. A statement with a `:`
+/// of its own, as a guard clause or a one-line `except` has, stays under its `case`: two on one
+/// line don't show which body is whose.
+fn short_case(header: &[Tok<'_>], body: &[Tok<'_>]) -> bool {
+    header.first().is_some_and(|tok| tok.text == "case") && top_level_colons(body).next().is_none()
+}
+
 /// Whether `if` and the statement after its `:` make a guard clause, ignoring `else`.
-pub(super) fn guards(header: &[Tok<'_>], body: &[Tok<'_>]) -> bool {
+fn guards(header: &[Tok<'_>], body: &[Tok<'_>]) -> bool {
     header.first().is_some_and(|tok| tok.kind == TokenKind::Keyword && tok.text == "if")
         && body.first().is_some_and(|tok| tok.kind == TokenKind::Keyword && JUMPS.contains(&tok.text))
 }
@@ -81,9 +96,9 @@ impl Driver<'_, '_> {
             .is_some_and(|tok| tok.kind == TokenKind::Keyword && matches!(tok.text, "elif" | "else"))
     }
 
-    /// A guard clause written as a block, `if cond:` with one jump indented under it, that
-    /// could be joined onto one line. Returns where its body's tokens start and end.
-    pub(super) fn guard_block(&self, start: usize, end: usize) -> Option<(usize, usize)> {
+    /// A guard clause or a short `case` written as a block, a header with one statement indented
+    /// under it, that could be joined onto one line. Returns where its body's tokens start and end.
+    pub(super) fn short_block(&self, start: usize, end: usize, kind: BlockKind) -> Option<(usize, usize)> {
         let header_ends_block =
             end.checked_sub(1).and_then(|last| self.all.get(last)).is_some_and(|tok| tok.text == ":");
         let indented = self.all.get(end + 1).is_some_and(|tok| tok.kind == TokenKind::Indent);
@@ -96,11 +111,23 @@ impl Driver<'_, '_> {
         let header = self.all.get(start..end)?;
         let body = self.all.get(body_start..body_end)?;
         let one_statement = self.all.get(body_end + 1).is_some_and(|tok| tok.kind == TokenKind::Dedent);
-        let joinable = guards(header, body)
+        let joinable = sits_on_one_line(header, body, kind)
             && one_statement
             && body.last().is_none_or(|tok| tok.text != ":")
             && self.comments.leading(body_start).is_empty()
+            && !(kind == BlockKind::MatchBody && self.comment_ends_body(start, body_end))
             && !self.has_else(body_end + 2);
         joinable.then_some((body_start, body_end))
+    }
+
+    /// Whether a comment on its own line closes the body whose last statement ends at `body_end`:
+    /// one indented deeper than the header at `start`. Joining the body would leave it outside.
+    fn comment_ends_body(&self, start: usize, body_end: usize) -> bool {
+        let column = |offset: u32| self.comments.column(offset);
+        let header = self.tokens.get(start).map_or(0, |token| column(token.span.start));
+        (body_end..self.tokens.len())
+            .find(|&at| self.tokens.get(at).is_some_and(|token| !is_layout(token.kind)))
+            .and_then(|next| self.comments.starts.get(next))
+            .is_some_and(|starts| starts.iter().any(|&start| column(start) > header))
     }
 }

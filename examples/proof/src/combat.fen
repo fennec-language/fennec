@@ -25,18 +25,15 @@ def carry_out(ref world: World, ref board: Scoreboard, decision: Decision):
     world.units[actor].target = decision.target
     world.units[actor].path = decision.path
     match decision.action:
-        case .Wait:
-            pass
+        case .Wait: pass
         case .Step(to):
             if world.unit_at(to) is None:
                 world.units[actor].at = to
             else:
                 # The path is out of date; work out a new one next tick.
                 world.units[actor].path = []
-        case .Attack(target):
-            attack(ref world, ref board, actor, target)
-        case .Heal(target):
-            heal(ref world, ref board, actor, target)
+        case .Attack(target): attack(ref world, ref board, actor, target)
+        case .Heal(target): heal(ref world, ref board, actor, target)
 
 def attack(ref world: World, ref board: Scoreboard, actor: Id[Unit], target: Id[Unit]):
     found = world.units.get(target)

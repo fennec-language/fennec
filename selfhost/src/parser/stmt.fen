@@ -39,8 +39,7 @@ extend Parser:
     def simple_stmt(ref self) -> Stmt fails Diagnostic:
         start = self.span()
         kind = match self.peek():
-            case .Keyword(word):
-                self.keyword_stmt(word)?
+            case .Keyword(word): self.keyword_stmt(word)?
             case .Name(word):
                 if self.is_python_only(word):
                     if word == "try": fail self.try_refused(start)
@@ -52,8 +51,7 @@ extend Parser:
                     declared = self.shared_declaration()?
                     return self.finished(declared, start)?
                 self.expr_or_assign()?
-            case _:
-                self.expr_or_assign()?
+            case _: self.expr_or_assign()?
         span = start.to(self.prev_span())
         self.end_line()?
         return Stmt(kind=kind, span=span)
@@ -70,18 +68,12 @@ extend Parser:
                 if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent): return .Return(None)
                 self.value_at_top = True
                 return .Return(self.expr()?)
-            case "fail":
-                return .Fail(self.expr()?)
-            case "yield":
-                return .Yield(self.expr()?)
-            case "assert":
-                return self.asserted()?
-            case "break":
-                return .Break
-            case "continue":
-                return .Continue
-            case _:
-                return .Pass
+            case "fail": return .Fail(self.expr()?)
+            case "yield": return .Yield(self.expr()?)
+            case "assert": return self.asserted()?
+            case "break": return .Break
+            case "continue": return .Continue
+            case _: return .Pass
 
     ## `raise x`, `try:` and `except x:` at the start of a statement, and `global x`,
     ## `nonlocal x`, `del x`, `class X` and `async def`: Python habits Fennec catches with a
@@ -117,10 +109,8 @@ extend Parser:
         if not self.eat_keyword("except"): return None
         mut error = ""
         match self.peek():
-            case .Name(name):
-                error = name
-            case _:
-                return None
+            case .Name(name): error = name
+            case _: return None
         _ = self.advance()
         if not self.eat_punct(":"): return None
         handled = self.block() except Diagnostic():
@@ -135,18 +125,15 @@ extend Parser:
     def raised(self) -> str?:
         mut name = ""
         match self.peek_at(1):
-            case .Name(word):
-                name = word
-            case _:
-                return None
+            case .Name(word): name = word
+            case _: return None
         if self.peek_at(2) != .Punct("(") or self.peek_at(4) != .Punct(")"): return name
         match self.peek_at(3):
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return name
                 return f"{name}(\"{text}\")"
-            case _:
-                return name
+            case _: return name
 
     ## `del` refused, with the `pop` and `remove` that take an item out written with what it
     ## takes out of, and where, when they can be.
@@ -165,30 +152,23 @@ extend Parser:
     def deleted(self) -> (str, str)?:
         mut held = ""
         match self.peek_at(1):
-            case .Name(word):
-                held = word
-            case _:
-                return None
+            case .Name(word): held = word
+            case _: return None
         if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
         match self.peek_at(3):
-            case .Name(name):
-                return (held, name)
-            case .Int(value):
-                return (held, str(value))
+            case .Name(name): return (held, name)
+            case .Int(value): return (held, str(value))
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return None
                 return (held, f"\"{text}\"")
-            case _:
-                return None
+            case _: return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
     def name_after(self) -> str?:
         match self.peek_at(1):
-            case .Name(name):
-                return name
-            case _:
-                return None
+            case .Name(name): return name
+            case _: return None
 
     ## `lend value`, or `lend value except:` and the block that runs when the caller's fails.
     ## `lend value else:`, its form before 2026-11-11, is read too.
@@ -453,54 +433,34 @@ extend Parser:
 
 def is_name_expr(expr: Expr) -> bool:
     match expr.kind:
-        case .Name(_):
-            return True
-        case _:
-            return False
+        case .Name(_): return True
+        case _: return False
 
 ## Whether `target` can go on the left of `=`, or of `+=` and the rest when not `plain`.
 def is_assignable(target: Expr, plain: bool) -> bool:
     match target.kind:
-        case .Name(_):
-            return True
-        case .Index(_, _):
-            return True
-        case .Attr(_, _, optional):
-            return not optional
-        case .Tuple(items):
-            return plain and all(is_name_expr(item) for item in items)
-        case _:
-            return False
+        case .Name(_): return True
+        case .Index(_, _): return True
+        case .Attr(_, _, optional): return not optional
+        case .Tuple(items): return plain and all(is_name_expr(item) for item in items)
+        case _: return False
 
 ## The operator `+=` and the rest apply, or None for a plain `=`.
 def assignment_op(tok: Tok) -> BinOp?:
     match tok:
-        case .Punct("+="):
-            return .Add
-        case .Punct("-="):
-            return .Sub
-        case .Punct("*="):
-            return .Mul
-        case .Punct("/="):
-            return .Div
-        case .Punct("//="):
-            return .FloorDiv
-        case .Punct("%="):
-            return .Mod
-        case .Punct("**="):
-            return .Pow
-        case .Punct("&="):
-            return .BitAnd
-        case .Punct("|="):
-            return .BitOr
-        case .Punct("^="):
-            return .BitXor
-        case .Punct("<<="):
-            return .ShiftLeft
-        case .Punct(">>="):
-            return .ShiftRight
-        case _:
-            return None
+        case .Punct("+="): return .Add
+        case .Punct("-="): return .Sub
+        case .Punct("*="): return .Mul
+        case .Punct("/="): return .Div
+        case .Punct("//="): return .FloorDiv
+        case .Punct("%="): return .Mod
+        case .Punct("**="): return .Pow
+        case .Punct("&="): return .BitAnd
+        case .Punct("|="): return .BitOr
+        case .Punct("^="): return .BitXor
+        case .Punct("<<="): return .ShiftLeft
+        case .Punct(">>="): return .ShiftRight
+        case _: return None
 
 ## Whether a token makes what's before it the target of an assignment.
 def starts_assignment(tok: Tok) -> bool:
@@ -514,8 +474,7 @@ def assigned(stmt: Stmt) -> (str, str)?:
             name = short_text(target) else return None
             given = short_text(value) else return None
             return (name, given)
-        case _:
-            return None
+        case _: return None
 
 ## What `raise` is in Fennec, said with what was raised: an error declared with `error`, which
 ## `fail` returns. `raised` is its name, as `ValueError`, or `ValueError("no")` with its text.
@@ -550,29 +509,18 @@ def python_only(word: str, after: str?, span: Span) -> Diagnostic:
 ## Whether a value can start with this token, so `lend` before it starts a `lend`.
 def starts_value(tok: Tok) -> bool:
     match tok:
-        case .Name(_):
-            return True
-        case .Int(_):
-            return True
-        case .Float(_):
-            return True
-        case .Duration(_):
-            return True
-        case .Str(_):
-            return True
-        case .FStr(_) | .TStr(_):
-            return True
-        case .Keyword(word):
-            return word in ["True", "False", "None", "not"]
-        case .Punct(text):
-            return text in ["(", "[", "{", ".", "-"]
-        case _:
-            return False
+        case .Name(_): return True
+        case .Int(_): return True
+        case .Float(_): return True
+        case .Duration(_): return True
+        case .Str(_): return True
+        case .FStr(_) | .TStr(_): return True
+        case .Keyword(word): return word in ["True", "False", "None", "not"]
+        case .Punct(text): return text in ["(", "[", "{", ".", "-"]
+        case _: return False
 
 ## The name an expression is, if it's only a name.
 def expr_name(expr: Expr) -> str?:
     match expr.kind:
-        case .Name(name):
-            return name
-        case _:
-            return None
+        case .Name(name): return name
+        case _: return None

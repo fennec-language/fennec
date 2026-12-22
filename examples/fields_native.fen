@@ -55,10 +55,8 @@ enum Shape:
 
 def describe(shape: Shape) -> int:
     match shape:
-        case .Dot:
-            return 1
-        case .Line(length):
-            return length * 10
+        case .Dot: return 1
+        case .Line(length): return length * 10
         case .Group(parts, names):
             mut total = len(names)
             for part in parts:
@@ -67,10 +65,8 @@ def describe(shape: Shape) -> int:
 
 def kind_of(shape: Shape) -> str:
     match shape:
-        case .Dot | .Line(_):
-            return "small"
-        case _:
-            return "big"
+        case .Dot | .Line(_): return "small"
+        case _: return "big"
 
 def fresh() -> Bag:
     return Bag(

@@ -1,0 +1,5 @@
+error: the SortedMap doesn't have this key: `get(key)` gives None instead
+ --> examples/errors/sorted_map_missing_key.fen:6:18
+  |
+6 |     stdout.print(ages["bo"])
+  |                  ^^^^^^^^^^

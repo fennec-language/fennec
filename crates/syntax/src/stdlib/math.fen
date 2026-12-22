@@ -2401,9 +2401,12 @@ export def dot(a: list[float], b: list[float]) -> float:
 ## from std import math
 ##
 ## stdout.print(math.lerp(0.0, end=10.0, amount=0.5), math.lerp(2.0, end=4.0, amount=0.25))
+## stdout.print(math.lerp(1.0e308, end=-1.0e308, amount=0.5))
 ## ```
 ## ```output
 ## 5.0 2.5
+## 0.0
 ## ```
 export def lerp(start: float, end: float, amount: float) -> float:
-    return start + (end - start) * amount
+    # Not `start + (end - start) * amount`: `end - start` can pass the largest float when neither does.
+    return start * (1.0 - amount) + end * amount

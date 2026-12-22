@@ -1411,7 +1411,17 @@ kind = match tok:
 
 *Why:* An or-pattern says once what several arms would repeat, and a guard keeps a condition in the arm it belongs to. Neither costs anything at run time.
 
-**`"  " * depth` repeats a string.** It's `str`'s own `def *`.
+**`"  " * depth` repeats a string, and `[0] * 100` a list.** Each is the type's own `def *`. A list's gives each item a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own, where Python's rows are one list. Lists joined 2026-12-22.
+
+**A number can be written in hex or binary (2026-12-22):** `0xFF8800` and `0b1010`, with `_` between digits, for colors, masks and flags. It's a whole number like any other. There's no `0o` form: octal is for file modes alone, and is misread elsewhere.
+
+**A string goes inside an f-string's `{}` (2026-12-22):** `f"{names["fox"]} is here"`, as in Python since 3.12, f-strings in it included. A `{}` still opens and closes on one line. A `\"` there is refused, with the change that takes the `\` out.
+
+**A format can start with a width (2026-12-22):** `{name:<12}`, `{score:>6}`, `{title:-^20}`, `{day:02}` and `{price:>8.2f}`, as in Python, before the `,`, `.N`, `f` and `d` there were. It replaces the rule that a format has no width.
+- Anything that can be shown takes one, not only text and numbers.
+- A width is written out, from 1 to 9,999: for one that's worked out there's `rjust`, `ljust` and `center`.
+- Zeros go after a number's sign, so `0` with a side, or with `,`, is refused, and so are zeros on text.
+*Why:* Python programmers and AI write all four from habit, each says what it does, and each was an error whose fix was longer to read.
 
 **Fields may be named any word, keywords included; locals and functions can't be keywords.** `type: str`, `user.type` and `User(type="admin")` all work, since a field name is unambiguous where it's declared, after a dot and before `=`. This replaces the rule that field names can't be keywords.
 *Why:* Structs mirror the wire format, and real formats use keys like `type`, `class` and `from`. Locals and functions stay as Python has them, where a name that's sometimes a keyword would be harder to read.

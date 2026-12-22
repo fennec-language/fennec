@@ -782,8 +782,8 @@ impl Emit<'_, '_, '_> {
 
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
-        // A generator shows the type it's of, as `print` writes it.
-        if let (Operand::Local(local), None) = (value, spec)
+        // A generator shows the type it's of, as `print` writes it, whatever its width.
+        if let (Operand::Local(local), _) = (value, spec)
             && *self.kind_of(*local)? == Kind::Gen
         {
             let ty = self.function.locals.get(local.0).map(|held| held.ty.to_string()).unwrap_or_default();
@@ -820,8 +820,13 @@ impl Emit<'_, '_, '_> {
                 // A spec it doesn't take yet fails it.
                 self.leave_if_failed();
             }
-            other => {
-                return Err(format!("it formats a {other} by a spec, which the compiler can't build yet"));
+            // Anything but a number takes a width alone, around what it shows as.
+            _ => {
+                let shown = self.plain_piece(&value, &kind)?;
+                self.declare("declare ptr @fennec_str_spec_text(ptr, ptr) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_str_spec_text(ptr {shown}, ptr {spec})"));
+                self.release_quietly(&shown);
+                return Ok(temp);
             }
         }
         self.leave_if_failed();

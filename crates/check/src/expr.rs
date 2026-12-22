@@ -704,8 +704,12 @@ impl FnCx<'_> {
         if !self.usable_operands(&left, &right, span, spans) {
             return Type::Unknown;
         }
+        // `[1.5] * 2.0` is meant for the items, so it's told how to do that, not that it repeats.
+        let for_items =
+            op == BinOp::Mul && matches!(left, Type::List(_)) && right.is_known() && right != Type::Int;
         // A type's own operator, like a struct's `def +` or `str`'s `def *` from std.
-        if let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
+        if !for_items
+            && let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
         {
             let key = self.operator_for(&left, key, &right);
@@ -1695,6 +1699,12 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::Str, Type::Str) => "change text with its methods, as `text.replace(old, new)`",
         (Type::List(_), Type::List(_)) => {
             "work on a list's items, as `[item * 2 for item in items]`, or join lists with `+`"
+        }
+        (Type::List(_), _) if op == BinOp::Mul => {
+            "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
+        }
+        (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
+            "put the number after what it repeats, as `[0] * 3`"
         }
         _ => "convert one side so both are numbers, as `int.parse(text)?` or `float(count)`",
     }

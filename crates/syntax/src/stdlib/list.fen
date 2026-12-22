@@ -57,6 +57,24 @@ extend list[T]:
         self[a] = self[b]
         self[b] = held
 
+    ## The items over again, `times` times, in a new list: `[0] * 3` is `[0, 0, 0]`. Each is a
+    ## copy of its own, so changing one changes no other. There are none for `times` of 0 or less.
+    ##
+    ## ```fennec
+    ## mut grid = [[0] * 3] * 2
+    ## grid[0][1] = 7
+    ## assert grid == [[0, 7, 0], [0, 0, 0]]
+    ## ```
+    def *(self, times: int) -> list[T]:
+        if len(self) == 1:
+            item = self[0]
+            return [item for _ in range(times)]
+        mut out = list[T]()
+        for _ in range(times):
+            for item in self:
+                out.append(item)
+        return out
+
 ## Methods for lists whose items can be compared with `==`.
 extend list[T: Eq]:
     ## How many items equal `item`.

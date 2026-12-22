@@ -431,6 +431,7 @@ hash = hash.wrapping_mul(16777619)
 - A literal with nothing to go by is an `int` or a `float`, as today. <!-- claim: literal-with-nothing-go-int -->
 - A whole number written out is a `float` wherever one goes: `speed: float = 5`, `distance > 5`, `16.0 / 9`, `[0, 0.5, 1]` and `case 5:` over a `float`. <!-- claim: whole-number-written-out-float -->
   Only one written out is: an `int` held in a name never turns into a `float` on its own, so `speed * count` is a compile error that says to write `float(...)` around `count`. <!-- claim: only-one-written-out-int -->
+  A whole number can be written in hex or binary, `0xFF8800` or `0b1010`, with `_` between digits where it helps. <!-- claim: whole-number-can-be-written -->
   A whole number too big for a `float` to hold exactly is a compile error where a `float` goes. <!-- claim: whole-number-too-big-float -->
 - Mixing types, like `i32 + i64`, is a compile error that says to convert one side. <!-- claim: mixing-types-like-i32-i64 -->
   Widening is written too, as `i64(small)`, and can't fail. <!-- claim: widening-written-too-as-i64 -->
@@ -1416,6 +1417,8 @@ user = found else return f"Nobody here is called {name}."
 - Several values with commas between them are a tuple after `return`, and where several names are given one each: `return low, high` gives two values, and `front, back = back, front` swaps two. <!-- claim: several-values-with-commas-between -->
   Brackets around them say the same, and `fennec fmt` takes them out, but it keeps them around a choice or a fallback, and writes them around values too long for one line. <!-- claim: brackets-around-them-say-same -->
   A tuple kept under one name has its brackets, `point = (3, 4)`, since `point = 3, 4` is easy to write by mistake. <!-- claim: tuple-kept-under-one-name -->
+- `items * n` gives a new list of the items `n` times over, so `[0] * 100` is a hundred zeros. <!-- claim: items-n-gives-new-list -->
+  Each is a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own. <!-- claim: each-copy-own-0-3 -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
   A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->
@@ -1736,9 +1739,14 @@ greeting = f"""
   A line of nothing but spaces may have fewer, and is empty. <!-- claim: line-nothing-but-spaces-may -->
   Text right after the opening `"""` isn't counted as indented. <!-- claim: text-right-after-opening-isnt -->
   When the closing `"""` comes after text on its line, nothing is taken off. <!-- claim: when-closing-comes-after-text -->
-- Escapes and `{}`s work as in a string on one line: `\n`, `\"` and the rest, and in an f-string each `{}` opens and closes on one line, with no `"` inside. <!-- claim: escapes-work-as-in-string -->
+- Escapes and `{}`s work as in a string on one line: `\n`, `\"` and the rest, and in an f-string each `{}` opens and closes on one line. <!-- claim: escapes-work-as-in-string -->
+  Inside a `{}`, a string is written as anywhere else, as in `f"{names["fox"]} is here"`, with no `\` before its quotes. <!-- claim: inside-string-written-as-anywhere -->
   `\"` writes a quote, so three in a row are written `\"\"\"`. <!-- claim: writes-quote-three-in-row -->
   A `\` can't end a line. <!-- claim: cant-end-line -->
+- A format after a `:` in a `{}` starts with a width if it has one, to line up columns: `{name:<12}` puts the text on the left of 12 characters, `{score:>6}` on the right and `{title:^20}` in the middle. <!-- claim: format-after-starts-with-width -->
+  With no side written, a number goes on the right and anything else on the left. <!-- claim: with-no-side-written-number -->
+  A character before the side fills the rest in place of spaces, as `{title:-^20}` does, and a `0` before the width fills with zeros after a number's sign, as `{day:02}` does. <!-- claim: character-before-side-fills-rest -->
+  Text already as wide is left whole, and the rest of the format goes after the width: `{price:>8.2f}`. <!-- claim: text-already-as-wide-left -->
 - A `"""` that's never closed is a compile error naming the line it opened on, which may be far above where the file ends. <!-- claim: never-closed-compile-error-naming -->
 - `fennec fmt` keeps what's between `"""`s byte for byte, and `fennec lint` and the language server read it as one string. <!-- claim: fennec-fmt-keeps-what-between -->
 

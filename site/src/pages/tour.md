@@ -207,12 +207,12 @@ def main(stdout: Stdout):
 
 | Type | Example |
 | --- | --- |
-| `int`, `float` | `42`, `3.14` (64-bit), and `5` is a `float` where one goes, as in `speed: float = 5` |
+| `int`, `float` | `42`, `3.14` (64-bit), `0xFF8800`, and `5` is a `float` where one goes, as in `speed: float = 5` |
 | Sized numbers | `pixel: u8 = 255`, `low: i8 = -128`, `speed: f32 = 1.5`, from `i8` to `u64` and `f32`, checked against their size |
 | `bool` | `True`, `False` |
-| `str` | `"fennec"`, `f"{count} foxes"`, `r"\d+"` |
+| `str` | `"fennec"`, `f"{count} foxes"`, `f"{name:<12}{price:>8.2f}"`, `r"\d+"` |
 | `bytes` | `bytes([137, 80])`, `"hi".encode()` |
-| `list`, `dict`, `set` | `[1, 2]`, `{"hp": 10}`, `{1, 2}` |
+| `list`, `dict`, `set` | `[1, 2]`, `[0] * 100`, `{"hp": 10}`, `{1, 2}` |
 | `tuple` | `(3, "fox")`, whose type is `(int, str)`, as in `list[(str, int)]` |
 | `array[T, N]` | `array[float, 16]()`, held inline |
 | Durations | `30s`, `200ms`, `1h30min` |

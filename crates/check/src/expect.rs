@@ -142,6 +142,12 @@ impl FnCx<'_> {
             return None;
         }
         match (&expr.kind, wanted) {
+            // `slots: list[float] = [0] * 100`: the list repeated is what goes there.
+            (ExprKind::Binary { op, lhs, rhs }, wanted @ Type::List(_)) if repeated(expr).is_some() => {
+                let left = self.expr_as(lhs, &wanted);
+                let right = self.expr(rhs);
+                Some(self.binary(*op, &left, &right, expr.span, (lhs.span, rhs.span)))
+            }
             (ExprKind::List(items), Type::List(item)) => {
                 for each in items {
                     self.item_as(each, &item);
@@ -661,7 +667,15 @@ pub(crate) fn written_with_cases(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().any(held),
         ExprKind::Dict(pairs) => pairs.iter().any(|(key, value)| held(key) || held(value)),
-        _ => false,
+        _ => repeated(expr).is_some_and(written_with_cases),
+    }
+}
+
+/// The list written out in `[0] * 100`.
+pub(crate) fn repeated(expr: &Expr) -> Option<&Expr> {
+    match &expr.kind {
+        ExprKind::Binary { op: BinOp::Mul, lhs, .. } if matches!(lhs.kind, ExprKind::List(_)) => Some(lhs),
+        _ => None,
     }
 }
 
@@ -774,7 +788,7 @@ fn written_with_whole(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().any(whole),
         ExprKind::Dict(pairs) => pairs.iter().any(|(key, value)| whole(key) || whole(value)),
-        _ => false,
+        _ => repeated(expr).is_some_and(written_with_whole),
     }
 }
 

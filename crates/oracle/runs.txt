@@ -18,6 +18,7 @@ channel_waits.fen
 collections.fen
 collections_equality.fen
 collections_more.fen
+columns.fen
 comprehensions_native.fen
 constants_kept.fen
 constants_native.fen

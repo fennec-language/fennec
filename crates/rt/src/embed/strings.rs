@@ -822,6 +822,17 @@ pub extern "C" fn int_spec_text(n: i64, spec: i64, start: i64, end: i64) -> i64 
     number_spec_text(&Value::Int(n), spec, (start, end))
 }
 
+/// A new string with the text in the block `address` filled out to a format's width, as
+/// `{name:<12}` writes it.
+pub extern "C" fn str_spec_text(address: i64, spec: i64) -> i64 {
+    with(|state| {
+        let shown = text(state, address).unwrap_or_default();
+        let spec = text(state, spec).unwrap_or_default();
+        let filled = fennec_syntax::format::width(&spec).map(|(width, _)| width.filled(&shown, false));
+        text_address(state, filled.as_deref().unwrap_or(&shown))
+    })
+}
+
 fn number_spec_text(value: &Value, spec: i64, (start, end): (i64, i64)) -> i64 {
     attempt(|state: &mut State| {
         let spec = text(state, spec).unwrap_or_default();

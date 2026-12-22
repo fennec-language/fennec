@@ -85,6 +85,56 @@ pub(crate) fn with_spec(number: &Number, spec: &str) -> Option<String> {
     Some(if comma { thousands(&text) } else { text })
 }
 
+/// A format's width: what fills it, the side as it's written, and how many characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Widened {
+    fill: char,
+    side: char,
+    count: usize,
+}
+
+/// The width a format starts with, and the format after it: `*^9` and `.2f` for `*^9.2f`. A `0`
+/// before the width is a side of its own, `=` as Python names it, which fills after the sign.
+pub(crate) fn split_width(spec: &str) -> (Option<Widened>, &str) {
+    let is_side = |at: usize| matches!(spec.chars().nth(at), Some('<' | '>' | '^'));
+    let written = if is_side(1) { 2 } else { usize::from(is_side(0)) };
+    let after: usize = spec.chars().take(written).map(char::len_utf8).sum();
+    let rest = spec.get(after..).unwrap_or_default();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let Ok(count) = digits.parse::<usize>() else { return (None, spec) };
+    let mut said = spec.chars();
+    let (fill, side) = match written {
+        2 => (said.next().unwrap_or(' '), said.next().unwrap_or('<')),
+        1 => (' ', said.next().unwrap_or('<')),
+        _ if digits.starts_with('0') => ('0', '='),
+        _ => (' ', ' '),
+    };
+    (Some(Widened { fill, side, count }), rest.get(digits.len()..).unwrap_or_default())
+}
+
+/// `text` made at least as wide as `width` says.
+pub(crate) fn widened(text: String, width: Option<Widened>, is_number: bool) -> String {
+    let Some(Widened { fill, side, count }) = width else { return text };
+    let mut chars: Vec<char> = text.chars().collect();
+    let sign = usize::from(text.starts_with('-'));
+    let mut to_front = false;
+    while chars.len() < count {
+        match side {
+            '<' => chars.push(fill),
+            '>' => chars.insert(0, fill),
+            '=' => chars.insert(sign, fill),
+            // The first of each two goes after, so an odd one is after too.
+            '^' => {
+                chars.insert(if to_front { 0 } else { chars.len() }, fill);
+                to_front = !to_front;
+            }
+            _ if is_number => chars.insert(0, fill),
+            _ => chars.push(fill),
+        }
+    }
+    chars.into_iter().collect()
+}
+
 /// An int as the nearest float, as `float(n)` gives it.
 #[expect(clippy::cast_precision_loss, reason = "an int becomes the nearest float, as the language says")]
 pub(crate) fn int_as_float(n: i64) -> f64 {

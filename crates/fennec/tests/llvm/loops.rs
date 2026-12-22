@@ -1139,3 +1139,123 @@ def main(stdout: Stdout):
         "[140, 250, 360, 470] [40, 150, 260, 370]\n[400, 510, 620, 730]\n[940, 100, 960, 370] [40, 940, 260, 960]\n6 [41, 151, 261, 370]\n5 [540, 650, 260, 370]\n[]\n",
     )
 }
+
+/// Only a loop over a list of plain structs changes them where they are. An item taken out by a
+/// name outside such a loop, an array's struct, one holding text, an array in a list, one in a
+/// struct, and a list a lock may have to put back each go the other way, and end the same: what's
+/// changed is changed, a copy made before keeps what it had, and a failure under a lock undoes it.
+#[test]
+fn an_item_not_changed_where_it_is_ends_the_same() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "not_changed_in_place",
+        NOT_CHANGED_IN_PLACE,
+        "[104, 205, 306, 407] [4, 105, 206, 307]\n[107, 205, 706, 407] 18 [207, 305, 806, 507]\n[6, 7, 8] [1, 2, 3]\n[\"1\", \"a2\", \"aa3\"] [\"\", \"a\", \"aa\"]\n[55, 55] [0, 0]\n[462, 462]\n52 [4, 105, 206, 307]\n100 [4, 105, 206, 307]\n",
+    )
+}
+
+const NOT_CHANGED_IN_PLACE: &str = r#"error Refused:
+    code: int
+
+struct Spot:
+    x: int
+    y: int
+
+struct Named:
+    name: str
+    x: int
+
+struct Box:
+    cells: array[int, 3]
+    at: int
+
+def shown(spots: list[Spot]) -> list[int]:
+    return [spot.x * 100 + spot.y for spot in spots]
+
+def fresh() -> list[Spot]:
+    return [Spot(x=at, y=at + 4) for at in range(4)]
+
+def plain(ref spots: list[Spot]):
+    for ref spot in spots:
+        spot.x += 1
+
+def one(ref spots: list[Spot], at: int):
+    mut spot = spots[at]
+    if spot.x > 1:
+        spot.x = 7
+    else:
+        spot.y = 7
+    spots[at] = spot
+
+def reading(ref spots: list[Spot]) -> int:
+    mut total = 0
+    for at, ref spot in enumerate(spots):
+        spot.x += 1
+        total += spots[at].x
+    return total
+
+def in_array(ref some: array[Spot, 3]):
+    for ref spot in some:
+        spot.x += 5
+
+def named(ref names: list[Named]):
+    for ref one in names:
+        one.x += 1
+        one.name = f"{one.name}{one.x}"
+
+def grids(ref all: list[array[int, 3]]):
+    for ref grid in all:
+        grid[1] = 5
+        grid[0] += grid[1]
+
+def boxes(ref all: list[Box]):
+    for ref box in all:
+        box.cells[box.at] = 4
+        box.at += 1
+        box.cells[box.at] = 6
+
+def refused(held: shared list[Spot], at: int) -> int fails Refused:
+    lock held as ref now:
+        now.append(Spot(x=0, y=0))
+        for ref spot in now:
+            spot.x += 50
+            if spot.x == at + 50:
+                fail Refused(code=spot.x)
+        now.append(Spot(x=0, y=1))
+        for ref spot in now:
+            spot.x += 50
+            if spot.x == at + 50:
+                fail Refused(code=spot.x)
+    return 0
+
+def main(stdout: Stdout):
+    mut spots = fresh()
+    before = spots
+    plain(ref spots)
+    stdout.print(shown(spots), shown(before))
+    one(ref spots, 0)
+    one(ref spots, 2)
+    stdout.print(shown(spots), reading(ref spots), shown(spots))
+    mut some: array[Spot, 3] = [Spot(x=1, y=2), Spot(x=2, y=2), Spot(x=3, y=2)]
+    earlier = some
+    in_array(ref some)
+    stdout.print([spot.x for spot in some], [spot.x for spot in earlier])
+    mut names = [Named(name="a" * at, x=at) for at in range(3)]
+    kept = names
+    named(ref names)
+    stdout.print([one.name for one in names], [one.name for one in kept])
+    mut all = [array[int, 3]() for _ in range(2)]
+    whole = all
+    grids(ref all)
+    stdout.print([grid[0] * 10 + grid[1] for grid in all], [grid[0] for grid in whole])
+    mut held = [Box(cells=array[int, 3](), at=1) for _ in range(2)]
+    boxes(ref held)
+    stdout.print([box.cells[1] * 100 + box.cells[2] * 10 + box.at for box in held])
+    shared locked = fresh()
+    for at in [2, 50]:
+        lone = refused(locked, at) except Refused(code): code
+        lock locked as now:
+            stdout.print(lone, shown(now))
+"#;

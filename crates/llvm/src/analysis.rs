@@ -4668,11 +4668,6 @@ impl Analysis {
         self.aliases.get(&local.0).copied()
     }
 
-    /// Whether another local stands for this one, needing no copy of it.
-    pub(crate) fn stood_for(&self, local: LocalId) -> bool {
-        self.aliases.values().any(|whole| *whole == local)
-    }
-
     /// Whether a local is a `for mut` item taken out for the whole of the loop's body.
     pub(crate) fn taken_over_loop(&self, local: LocalId) -> bool {
         self.loop_taken.contains(&local.0)

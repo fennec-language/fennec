@@ -1525,7 +1525,6 @@ impl Emit<'_, '_, '_> {
             && self.array_shape(kind).is_none()
             && !self.module.layouts.holds_counted(*id)
             && !self.asks_the_log()
-            && !self.known.stood_for(local)
     }
 
     /// Whether this local's slot holds an owner, for it to release.

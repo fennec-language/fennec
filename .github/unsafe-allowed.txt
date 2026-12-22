@@ -6,11 +6,13 @@
 # runtime's `TerminateProcess` declaration and call end a program on Windows without the C
 # runtime's `exit`, which crashed workers still starting. mimalloc's `mi_register_error`
 # declared and called give mimalloc an error handler, so running out of memory is said in
-# Fennec's words with the program's output kept, not in Rust's with a core dump. Its two newest,
-# glibc's `mallopt` declared and called on Linux with glibc, keep glibc's allocator to one arena:
-# a thread's own arena reserves 64 MiB at once, and a program short of address space then had
-# glibc abort registering a thread's destructors rather than Fennec say it ran out.
+# Fennec's words with the program's output kept, not in Rust's with a core dump. glibc's
+# `mallopt` declared and called on Linux with glibc keep glibc's allocator to one arena: a thread's
+# own arena reserves 64 MiB at once, and a program short of address space then had glibc abort
+# registering a thread's destructors rather than Fennec say it ran out. Its three newest have a
+# program's first memory come in small pages, which takes half a millisecond off every start: the
+# function `main` calls for it, and mimalloc's and Linux's functions it uses, declared and called.
 crates/fennec/tests/selfhost.rs: 2
 crates/parked/src/current.rs: 1
-crates/runtime/src/lib.rs: 12
+crates/runtime/src/lib.rs: 15
 crates/syntax/src/token.rs: 1

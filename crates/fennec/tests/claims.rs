@@ -12,11 +12,10 @@ fn holds(name: &str) {
     }
     let file = format!("{name}.fen");
     let path = repo().join("crates/fennec/tests/fixtures/claims").join(&file);
-    let dir = scratch(&format!("claim-{name}")).unwrap();
-    if let Err(why) = claim_program_holds(&dir, &path, &file) {
-        panic!("{file}: {why}");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
+    let held = scratch(&format!("claim-{name}"))
+        .map_err(|why| why.to_string())
+        .and_then(|dir| claim_program_holds(&dir, &path, &file));
+    assert!(held.is_ok(), "{file}: {}", held.err().unwrap_or_default());
 }
 
 #[test]

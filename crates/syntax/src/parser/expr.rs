@@ -230,7 +230,8 @@ impl Parser {
     fn leaving_block(&mut self, failure: Option<String>) -> Result<Expr, Diagnostic> {
         let start = self.advance().span;
         let body = self.block()?;
-        // A statement on the line has ended it, as an indented block has with its dedent.
+        // A statement on the line has ended the line, and an indented block has ended with its
+        // dedent, as in `except_handler`.
         self.block_ended = true;
         let span = start.to(self.prev_span());
         let mut block = leaving_match(start, body, span);

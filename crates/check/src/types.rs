@@ -754,6 +754,7 @@ mod said_with {
             ("User", "a User"),
             ("Url", "a Url"),
             ("Uuid", "a Uuid"),
+            ("UdpSocket", "a UdpSocket"),
             ("OneShot", "a OneShot"),
             ("Euro", "a Euro"),
             ("Hour", "an Hour"),

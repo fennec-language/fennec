@@ -259,7 +259,8 @@ extend Parser:
     def leaving_block(ref self, failure: str?) -> Expr fails Diagnostic:
         start = self.advance().span
         body = self.block()?
-        # A statement on the line has ended it, as an indented block has with its dedent.
+        # A statement on the line has ended the line, and an indented block has ended with its
+        # dedent, as in `except_handler`.
         self.block_ended = True
         span = start.to(self.prev_span())
         return leaving_match(start, body, span, failure=failure)

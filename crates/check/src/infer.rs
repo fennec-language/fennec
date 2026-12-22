@@ -295,7 +295,7 @@ impl Checker {
     /// `ref` parameter, which no function type says.
     fn functions_joined(&mut self, first: &str, second: &str) -> Option<Type> {
         let Type::Arrow(params, returns) = self.function_type(first)? else { return None };
-        self.function_fits(&params, &returns, second).then(|| Type::Arrow(params, returns))
+        self.function_fits(&params, &returns, second).then_some(Type::Arrow(params, returns))
     }
 
     /// The function type a function is, as `(int) -> int` for `def f(x: int) -> int`: `None` for one

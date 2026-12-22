@@ -1448,105 +1448,82 @@ def main(stdout: Stdout) fails Crashed:
 #[test]
 fn a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped() -> std::io::Result<()>
 {
-    use std::io::{BufRead as _, Read as _};
     if !ready() {
         return Ok(());
     }
-    let prints = "# Prints `count` lines of 100 bytes each.
-def prints(stdout: Stdout, count: int):
-    for at in range(count):
-        stdout.print(str(at).zfill(99))
-";
-    let body = |indent: &str| {
-        format!(
-            "{indent}prints(stdout, count=6000)
-{indent}stderr.write_line(\"600 KB printed\")?
-{indent}prints(stdout, count=6000)
-{indent}stderr.write_line(\"1.2 MB printed\")?
-    fail .NotFound(path=\"the end\")
-"
-        )
-    };
-    let with_tasks = format!(
-        "from std.concurrent import Crashed
-
-{prints}
-def waits(clock: Clock):
-    while True: clock.sleep(10ms)
-
-def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
-    with launch(() => waits(clock), stop_after=10ms)?:
-{}",
-        body("        ")
-    );
-    let with_none =
-        format!("{prints}\ndef main(stdout: Stdout, stderr: Stderr) fails IoError:\n{}", body("    "));
-    let under_a_lock = format!(
-        "from std.concurrent import Crashed
-
-{prints}
-def holds(stdout: Stdout, shown: shared int):
-    lock shown as ref held:
-        held = 1
-        prints(stdout, count=12_000)
-        held = 2
-
-def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
-    shared shown = 0
-    with launch(() => holds(stdout, shown))?:
-        clock.sleep(300ms)
-        stderr.write_line(\"asking\")?
-        seen = lock shown as held: held
-        stderr.write_line(f\"the lock had {{seen}}\")?
-"
-    );
     // What each says on standard error with nothing read, and once it's all read, and how it ends.
     let failed = "error: `main` failed: nothing is at \"the end\"";
-    let all: String = (0..6000).chain(0..6000).map(|at| format!("{at:099}\n")).collect();
-    let in_one: String = (0..12_000).map(|at| format!("{at:099}\n")).collect();
-    for (name, source, before, after, printed, code) in [
-        ("tasks", &with_tasks, &["600 KB printed"][..], &["1.2 MB printed", failed][..], &all, 1),
-        ("no_tasks", &with_none, &[], &["600 KB printed", "1.2 MB printed", failed], &all, 1),
-        ("under_a_lock", &under_a_lock, &["asking"], &["the lock had 2"], &in_one, 0),
-    ] {
-        let dir = folder(&format!("unread_output_{name}"))?;
-        let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
-        std::fs::write(&program, source)?;
-        let built =
-            fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
-        assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
-        let mut running = Running(
-            Command::new(&executable)
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()?,
-        );
-        let mut stdout = running.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
-        let stderr = running.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
-        let (says, said) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                if says.send(line).is_err() {
-                    break;
-                }
+    let lines = |count: usize| {
+        let mut lines = String::new();
+        for at in 0..count {
+            let _ = writeln!(lines, "{at:099}");
+        }
+        lines
+    };
+    let twice = lines(6000).repeat(2);
+    unread_output_holds_up(
+        ("unread_output_tasks", include_str!("../fixtures/unread_output_tasks.fen")),
+        (&["600 KB printed"], &["1.2 MB printed", failed]),
+        (&twice, 1),
+    )?;
+    unread_output_holds_up(
+        ("unread_output_no_tasks", include_str!("../fixtures/unread_output_no_tasks.fen")),
+        (&[], &["600 KB printed", "1.2 MB printed", failed]),
+        (&twice, 1),
+    )?;
+    unread_output_holds_up(
+        ("unread_output_under_a_lock", include_str!("../fixtures/unread_output_under_a_lock.fen")),
+        (&["asking"], &["the lock had 2"]),
+        (&lines(12_000), 0),
+    )
+}
+
+/// Runs a program whose output nobody reads: it says the lines of `before` on standard error and
+/// then no more, until its output is read, all of it `printed`. It then says the lines of `after`
+/// and ends with `code`.
+#[cfg(unix)]
+fn unread_output_holds_up(
+    (name, source): (&str, &str),
+    (before, after): (&[&str], &[&str]),
+    (printed, code): (&str, i32),
+) -> std::io::Result<()> {
+    use std::io::{BufRead as _, Read as _};
+    let dir = folder(name)?;
+    let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
+    std::fs::write(&program, source)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+    let mut running = Running(
+        Command::new(&executable)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let mut stdout = running.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+    let stderr = running.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+    let (says, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            if says.send(line).is_err() {
+                break;
             }
-        });
-        let within = crate::executables::WALL_DEADLINE;
-        for wanted in before {
-            assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, with nothing read");
         }
-        let more = said.recv_timeout(std::time::Duration::from_secs(1));
-        assert!(more.is_err(), "{name} went on past what its unread output leaves room for: {more:?}");
-        assert!(running.0.try_wait()?.is_none(), "{name} ended with its output unread");
-        let mut read = String::new();
-        stdout.read_to_string(&mut read)?;
-        assert!(read == *printed, "{name} printed {} bytes, not the lines in order", read.len());
-        for wanted in after {
-            assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, once read");
-        }
-        assert_eq!(running.0.wait()?.code(), Some(code), "{name}");
-        std::fs::remove_dir_all(&dir)?;
+    });
+    let within = crate::executables::WALL_DEADLINE;
+    for wanted in before {
+        assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, with nothing read");
     }
+    let more = said.recv_timeout(std::time::Duration::from_secs(1));
+    assert!(more.is_err(), "{name} went on past what its unread output leaves room for: {more:?}");
+    assert!(running.0.try_wait()?.is_none(), "{name} ended with its output unread");
+    let mut read = String::new();
+    stdout.read_to_string(&mut read)?;
+    assert!(read == printed, "{name} printed {} bytes, not the lines in order", read.len());
+    for wanted in after {
+        assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, once read");
+    }
+    assert_eq!(running.0.wait()?.code(), Some(code), "{name}");
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
@@ -1582,11 +1559,13 @@ def main(stdout: Stdout, stderr: Stderr, clock: Clock, args: Args) fails IoError
     )?;
     let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let wanted: String = (0..500)
-        .map(|at| {
-            format!("printed {at}\n{}", if at % 3 == 0 { format!("warned {at}\n") } else { String::new() })
-        })
-        .collect();
+    let mut wanted = String::new();
+    for at in 0..500 {
+        let _ = writeln!(wanted, "printed {at}");
+        if at % 3 == 0 {
+            let _ = writeln!(wanted, "warned {at}");
+        }
+    }
     for args in [&[][..], &["tasks"]] {
         let shown = dir.join("shown");
         let file = std::fs::File::create(&shown)?;

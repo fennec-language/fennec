@@ -1,0 +1,11 @@
+# Prints `count` lines of 100 bytes each.
+def prints(stdout: Stdout, count: int):
+    for at in range(count):
+        stdout.print(str(at).zfill(99))
+
+def main(stdout: Stdout, stderr: Stderr) fails IoError:
+    prints(stdout, count=6000)
+    stderr.write_line("600 KB printed")?
+    prints(stdout, count=6000)
+    stderr.write_line("1.2 MB printed")?
+    fail .NotFound(path="the end")

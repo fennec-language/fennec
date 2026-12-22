@@ -726,21 +726,7 @@ fn the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_clien
     if !ready() {
         return Ok(());
     }
-    let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/language.md"))?;
-    let (_, after) = page.split_once("## A whole program").ok_or(std::io::ErrorKind::NotFound)?;
-    let (_, after) = after.split_once("```fennec\n").ok_or(std::io::ErrorKind::NotFound)?;
-    let (written, _) = after.split_once("```\n").ok_or(std::io::ErrorKind::NotFound)?;
-    let source = written.replace(
-        "net.listen(9000)? as server:\n",
-        "net.listen(0)? as server:\n                stdout.print(server.port)\n",
-    );
-    assert_ne!(source, written, "the page's chat server listens on another port");
-    let handled = " except why:\n                        log.warn(f\"dropped a client: {why}\")\n";
-    let unhandled = source.replace(handled, "?\n");
-    assert_ne!(source, unhandled, "the page's chat server handles a client's failure another way");
-    let unhandled = unhandled.replace("stdout: Stdout):\n    log = Log(out=stdout)\n", "stdout: Stdout):\n");
-    let unhandled = unhandled.replace("from std.log import Log\n", "");
-
+    let (source, unhandled) = the_pages_chat_server()?;
     let (dir, executable) = hostile_built_from("page_chat", &source)?;
     let mut server =
         Running(Command::new(&executable).current_dir(&*dir).stdout(std::process::Stdio::piped()).spawn()?);
@@ -810,7 +796,29 @@ fn the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_clien
     Ok(())
 }
 
+/// The chat server on the language page, on any port, which it prints: as it's written, and with a
+/// client's failure passed up by `?` rather than handled.
+#[cfg(unix)]
+fn the_pages_chat_server() -> std::io::Result<(String, String)> {
+    let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/language.md"))?;
+    let (_, after) = page.split_once("## A whole program").ok_or(std::io::ErrorKind::NotFound)?;
+    let (_, after) = after.split_once("```fennec\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let (written, _) = after.split_once("```\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let source = written.replace(
+        "net.listen(9000)? as server:\n",
+        "net.listen(0)? as server:\n                stdout.print(server.port)\n",
+    );
+    assert_ne!(source, written, "the page's chat server listens on another port");
+    let handled = " except why:\n                        log.warn(f\"dropped a client: {why}\")\n";
+    let unhandled = source.replace(handled, "?\n");
+    assert_ne!(source, unhandled, "the page's chat server handles a client's failure another way");
+    let unhandled = unhandled.replace("stdout: Stdout):\n    log = Log(out=stdout)\n", "stdout: Stdout):\n");
+    let unhandled = unhandled.replace("from std.log import Log\n", "");
+    Ok((source, unhandled))
+}
+
 /// The one column `query` gives from the SQLite database at `path`, read by a program of its own.
+#[cfg(unix)]
 fn rows_of(path: &Path, query: &str) -> std::io::Result<Vec<String>> {
     let source = format!(
         "from std import sqlite\nfrom std.sql import SqlError\n\ndef main(fs: Fs, stdout: Stdout) fails SqlError:\n    \

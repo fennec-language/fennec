@@ -1,0 +1,48 @@
+# What's written where its type is known takes that type: a case with a leading dot after `else` and
+# on either side of a one-line `if`, a number where an optional or a failing sized type goes, and a
+# function and an enum's case a `shared` value holds.
+
+enum Light:
+    Red
+    Green
+
+error Unlit:
+    pass
+
+def seen(at: int) -> Light?:
+    if at == 0: return None
+    return .Green
+
+def after(light: Light?, stop: bool) -> (Light, Light):
+    return (light else .Red, .Red if stop else .Green)
+
+def level(at: int) -> u8?:
+    if at == 0: return None
+    return 200
+
+def measured(at: int) -> f32 fails Unlit:
+    if at == 0: fail Unlit()
+    return 2.0
+
+def one() -> int:
+    return 1
+
+def two() -> int:
+    return 2
+
+def main(stdout: Stdout):
+    stdout.print(after(seen(0), stop=True), after(seen(1), stop=False))
+    bright: u8? = 7
+    stdout.print(level(0), level(1), bright else 0, measured(1)?)
+    shared porch = Light.Red
+    lock porch as ref held:
+        held = .Green
+    lock porch as held:
+        stdout.print(held)
+    shared jobs = [one]
+    lock jobs as ref held:
+        held.append(two)
+    mut ready = list[() -> int]()
+    lock jobs as held:
+        ready = held
+    stdout.print(sum(job() for job in ready))

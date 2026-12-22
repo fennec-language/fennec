@@ -1,0 +1,62 @@
+# A `with` block changes what its source lends, by a method and through a `ref` parameter, whatever
+# the source calls it: a call's result, a name of its own, one a `match` binds, one written before
+# an `if`, and a `ref` parameter. What the source reads after the `lend` is what the block left.
+error NoSink:
+    why: str
+
+struct Sink:
+    parts = list[str]()
+
+    def write(ref self, text: str):
+        self.parts.append(text)
+
+enum Kind:
+    Held(sink: Sink)
+    Empty
+
+def fill(ref out: Sink):
+    out.write("filled")
+
+def made() -> with Sink:
+    lend Sink()
+
+def named(first: str, stdout: Stdout) -> with Sink:
+    kept = Sink(parts=[first])
+    lend kept
+    stdout.print("named", kept.parts)
+
+def matched(kind: Kind, stdout: Stdout) -> with Sink fails NoSink:
+    match kind:
+        case .Held(sink=held):
+            lend held
+            stdout.print("matched", held.parts)
+        case .Empty:
+            fail NoSink("it's empty")
+
+def before_an_if(ready: bool, stdout: Stdout) -> with Sink fails NoSink:
+    kept = Sink(parts=["before"])
+    if not ready: fail NoSink("it isn't ready")
+    lend kept
+    stdout.print("before an if", kept.parts)
+
+def callers(ref kept: Sink) -> with Sink:
+    lend kept
+
+def main(stdout: Stdout) fails NoSink:
+    with made() as out:
+        fill(ref out)
+        out.write("written")
+        stdout.print("made", out.parts)
+    with named("first", stdout) as out:
+        fill(ref out)
+        out.write("written")
+    with matched(.Held(Sink()), stdout)? as out:
+        fill(ref out)
+        out.write("written")
+    with before_an_if(ready=True, stdout=stdout)? as out:
+        fill(ref out)
+    mut mine = Sink()
+    with callers(ref mine) as out:
+        fill(ref out)
+        out.write("written")
+    stdout.print("callers", mine.parts)

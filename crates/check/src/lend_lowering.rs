@@ -1144,10 +1144,6 @@ impl Lowering<'_> {
         let hidden = |name: &str| format!("{name}{suffix}");
         let def = source.def.as_ref();
         let (mut written, renamed) = bound(def, callee, args, source.method, &hidden)?;
-        // The caller's own names, each given to a `ref` parameter.
-        let given = def.params.iter().zip(&renamed);
-        let passed: Vec<String> =
-            given.filter(|(param, _)| param.is_mut).map(|(_, (_, place))| place.clone()).collect();
         let mut body = def.body.clone();
         hidden_in_source(&mut body, &renamed, &hidden, &self.binds);
         if let Some(task) = &source.task {
@@ -1173,18 +1169,8 @@ impl Lowering<'_> {
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
         // apart from the source's hidden ones.
         let lent_as = format!("{}__lent{}", held.name, self.made);
-        // The block may change what's lent, as `fill(ref out)` does, whatever the source called
-        // it, so the source's own name for it is made one that can change. A `ref` parameter's
-        // is already, a function never changes, and a constant is lent as a copy.
-        let lent = lent_name(&body).filter(|lent| !passed.contains(lent) && !lends_function(def));
-        let in_place = lent.as_ref().is_none_or(|lent| lent.ends_with(&suffix));
-        if let Some(lent) = lent.filter(|_| in_place) {
-            let declared = written.iter_mut().any(|stmt| declared_mut(stmt, &lent));
-            lent_can_change(&mut body, &lent, declared);
-        }
-        let exit = hidden("exit");
-        let returned = hidden("returned");
-        let failed = hidden("failed");
+        let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
+        let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
         if !replace_lend(&mut body, &mut |value, otherwise| {
             let mut block = block.to_vec();
@@ -1682,6 +1668,31 @@ fn replace_lend(body: &mut Vec<Stmt>, with_block: &mut LentAs<'_>) -> bool {
     false
 }
 
+/// Whether the block uses what `def` lends under the source's own name for it, which is then made
+/// one that can change: the block may change it, as `fill(ref out)` does, whatever the source
+/// called it. A name the caller gave a `ref` parameter can change already, a function never
+/// changes, and a constant, whose name isn't hidden with `suffix`, is lent as a copy.
+fn lent_in_place(
+    def: &FnDef,
+    (written, body): (&mut [Stmt], &mut [Stmt]),
+    renamed: &[(String, String)],
+    suffix: &str,
+) -> bool {
+    let Some(lent) = lent_name(body) else { return true };
+    let mut given = def.params.iter().zip(renamed);
+    if lends_function(def) || given.any(|(param, (_, place))| param.is_mut && *place == lent) {
+        return true;
+    }
+    if !lent.ends_with(suffix) {
+        return false;
+    }
+    for each in written {
+        declared_mut(each, &lent);
+    }
+    lent_can_change(body, &lent);
+    true
+}
+
 /// Whether what a source lends is a function.
 fn lends_function(def: &FnDef) -> bool {
     def.ret.as_ref().and_then(|with| with.args.first()).is_some_and(|lent| lent.name == "->")
@@ -1699,26 +1710,26 @@ fn lent_name(body: &[Stmt]) -> Option<String> {
     found
 }
 
-/// Makes the name a source's body lends one that can change, where it's declared, saying whether
-/// the `lend` is in `body`. `declared` says a block around this one has declared it already.
-fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
+/// Makes the name a source's body lends one that can change, wherever it's declared on the way to
+/// the `lend`, saying whether the `lend` is in `body`.
+fn lent_can_change(body: &mut [Stmt], lent: &str) -> bool {
     for each in body {
         if matches!(each.kind, StmtKind::Lend { .. }) {
             return true;
         }
-        declared = declared || declared_mut(each, lent);
+        declared_mut(each, lent);
         if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind
             && let ExprKind::Match { arms, .. } = &mut value.kind
         {
             for arm in arms {
-                let bound = bound_mut(&mut arm.pattern, lent);
-                if lent_can_change(&mut arm.body, lent, declared || bound) {
+                bound_mut(&mut arm.pattern, lent);
+                if lent_can_change(&mut arm.body, lent) {
                     return true;
                 }
             }
         }
         for block in blocks_in(each) {
-            if lent_can_change(block, lent, declared) {
+            if lent_can_change(block, lent) {
                 return true;
             }
         }
@@ -1726,31 +1737,27 @@ fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
     false
 }
 
-/// Writes `mut` on a statement that declares `lent`, alone or among several names, saying whether
-/// it does.
-fn declared_mut(each: &mut Stmt, lent: &str) -> bool {
-    let StmtKind::Assign { target, op: None, declare_mut, .. } = &mut each.kind else { return false };
+/// Writes `mut` on a statement that declares `lent`, alone or among several names.
+fn declared_mut(each: &mut Stmt, lent: &str) {
+    let StmtKind::Assign { target, op: None, declare_mut, .. } = &mut each.kind else { return };
     let is_lent = |target: &Expr| matches!(&target.kind, ExprKind::Name(name) if name == lent);
-    let declares = match &target.kind {
+    *declare_mut |= match &target.kind {
         ExprKind::Tuple(targets) => targets.iter().any(is_lent),
         _ => is_lent(target),
     };
-    *declare_mut |= declares;
-    declares
 }
 
-/// Makes `lent` a name its case's body may change where a pattern binds it, saying whether it does.
-fn bound_mut(pattern: &mut Pattern, lent: &str) -> bool {
+/// Makes `lent` a name its case's body may change where a pattern binds it.
+fn bound_mut(pattern: &mut Pattern, lent: &str) {
     match pattern {
-        Pattern::Bind(name) if name == lent => {
-            *pattern = Pattern::MutBind(std::mem::take(name));
-            true
-        }
+        Pattern::Bind(name) if name == lent => *pattern = Pattern::MutBind(std::mem::take(name)),
         // Each alternative binds the same names.
         Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            patterns.iter_mut().fold(false, |bound, each| bound_mut(each, lent) || bound)
+            for each in patterns {
+                bound_mut(each, lent);
+            }
         }
-        _ => false,
+        _ => {}
     }
 }
 

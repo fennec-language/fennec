@@ -6244,7 +6244,7 @@ mod tests {
         };
         refused("a way in from the start", &|function| ends(0, &Terminator::Jump(to(side)), function));
         refused("straight from the start", &|function| {
-            ends(0, &Terminator::Jump(to(append_block)), function)
+            ends(0, &Terminator::Jump(to(append_block)), function);
         });
         refused("round again from the append", &|function| {
             ends(append_block, &Terminator::Jump(to(side)), function);

@@ -40,4 +40,3 @@ def main(stdout: Stdout, args: Args):
         items.reverse()
         total += items[at % 16].id
     stdout.print(total, len(items), items[shift].id, one.name)
-    return

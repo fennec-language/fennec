@@ -106,7 +106,7 @@ test "a note is made, read, changed and removed"(clock: Clock, entropy: Entropy)
         notes,
         clock,
         entropy,
-        sent("POST", path="/notes", body="{\"title\": \"den\", \"body\": \"by the river\"}"),
+        sent("POST", path="/notes", body="""{"title": "den", "body": "by the river"}"""),
     )
     assert made.status == 201
     note = made.json[Note]()?
@@ -117,11 +117,7 @@ test "a note is made, read, changed and removed"(clock: Clock, entropy: Entropy)
         notes,
         clock,
         entropy,
-        sent(
-            "PUT",
-            path=f"/notes/{note.id}",
-            body="{\"title\": \"den\", \"body\": \"by the lake\"}",
-        ),
+        sent("PUT", path=f"/notes/{note.id}", body="""{"title": "den", "body": "by the lake"}"""),
     )
     assert changed.json[Note]()?.body == "by the lake"
     assert str(changed.json[Note]()?.changed) == "2000-01-01T00:00:01Z"
@@ -141,7 +137,7 @@ test "a search keeps the notes that have its words, oldest first"(clock: Clock, 
             notes,
             clock,
             entropy,
-            sent("POST", path="/notes", body=f"{{\"title\": \"{title}\"}}"),
+            sent("POST", path="/notes", body=f"""{{"title": "{title}"}}"""),
         )
         clock.sleep(1ms)
     found = Request(method="GET", path="/notes", query={"q": "fox"})
@@ -154,7 +150,7 @@ test "what's wrong with a request is a JSON error"(clock: Clock, entropy: Entrop
         notes,
         clock,
         entropy,
-        sent("POST", path="/notes", body="{\"body\": \"no title\"}"),
+        sent("POST", path="/notes", body="""{"body": "no title"}"""),
     )
     assert bad.status == 400 and bad.json[Problem]()?.error == "`title` is missing"
     assert respond(notes, clock, entropy, sent("PATCH", path="/notes")).status == 405
@@ -171,7 +167,7 @@ test "a big answer is gzipped for a client that takes it"(clock: Clock, entropy:
             notes,
             clock,
             entropy,
-            sent("POST", path="/notes", body=f"{{\"title\": \"note {at}\"}}"),
+            sent("POST", path="/notes", body=f"""{{"title": "note {at}"}}"""),
         )
     plain = respond(notes, clock, entropy, Request(method="GET", path="/notes"))
     zipped = respond(

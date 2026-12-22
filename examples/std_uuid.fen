@@ -51,7 +51,7 @@ test "text that isn't a UUID says why":
 
 test "a UUID saves as its text":
     found = Uuid.parse("0f8fad5b-d9cb-469f-a165-70867728950e")?
-    assert json.dumps([found]) == "[\"0f8fad5b-d9cb-469f-a165-70867728950e\"]"
+    assert json.dumps([found]) == """["0f8fad5b-d9cb-469f-a165-70867728950e"]"""
     assert json.loads[list[Uuid]](json.dumps([found]))? == [found]
 
 def main(stdout: Stdout, entropy: Entropy, clock: Clock):

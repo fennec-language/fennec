@@ -120,4 +120,3 @@ def main(stdout: Stdout) fails ParseError | InvalidValue:
     for at in range(3):
         stdout.print("best", best[at][1], -best[at][0])
     stdout.print(summary[:120])
-    return

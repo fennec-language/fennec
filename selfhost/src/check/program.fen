@@ -444,12 +444,7 @@ def not_own(name: str, why: str, extension: Extension) -> Diagnostic:
 def operator_right(method: FnDef) -> str?:
     if method.name == "" or method.name.startswith("["): return None
     first = method.name[0]
-    if (
-        first == "_"
-        or (first >= "a" and first <= "z")
-        or (first >= "A" and first <= "Z")
-        or (first >= "0" and first <= "9")
-    ):
+    if (first == "_" or ("a" <= first <= "z") or ("A" <= first <= "Z") or ("0" <= first <= "9")):
         return None
     if len(method.params) < 2: return None
     right = method.params[1].ty else return None

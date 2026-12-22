@@ -49,7 +49,7 @@ test "a world with Ids loads back the same":
     text = json.dumps(world)
     assert (
         text
-        == "{\"units\": [{\"name\": \"ash\", \"health\": 10, \"target\": null}, {\"name\": \"kit\", \"health\": 5, \"target\": 2}, {\"name\": \"vex\", \"health\": 8, \"target\": 0}], \"selected\": [0, 1]}"
+        == """{"units": [{"name": "ash", "health": 10, "target": null}, {"name": "kit", "health": 5, "target": 2}, {"name": "vex", "health": 8, "target": 0}], "selected": [0, 1]}"""
     )
     loaded = json.loads[World](text)?
     assert json.dumps(loaded) == text
@@ -66,22 +66,23 @@ test "an optional Id whose item has gone is saved as missing":
     _ = world.units.remove(gone)
     assert (
         json.dumps(world)
-        == "{\"units\": [{\"name\": \"ash\", \"health\": 10, \"target\": null}], \"selected\": []}"
+        == """{"units": [{"name": "ash", "health": 10, "target": null}], "selected": []}"""
     )
 
 test "an Id past the end of its Table isn't loaded":
-    text = "{\"units\": [{\"name\": \"ash\", \"health\": 1}], \"selected\": [3]}"
+    text = """{"units": [{"name": "ash", "health": 1}], "selected": [3]}"""
     assert (
         failure(() => json.loads[World](text)?)
         == "`selected[0]` is item 3 of `units`, which has only 1"
     )
-    inside = "{\"units\": [{\"name\": \"ash\", \"health\": 1, \"target\": 1}]}"
+    inside = """{"units": [{"name": "ash", "health": 1, "target": 1}]}"""
     assert (
         failure(() => json.loads[World](inside)?)
         == "`units[0].target` is item 1 of `units`, which has only 1"
     )
     assert (
-        failure(() => json.loads[World]("{\"selected\": [-1]}")?) == "`selected[0]` is out of range"
+        failure(() => json.loads[World]("""{"selected": [-1]}""")?)
+        == "`selected[0]` is out of range"
     )
 
 test "an Id needs the one Table of its type":
@@ -90,7 +91,7 @@ test "an Id needs the one Table of its type":
         == "the text is an Id, but the text has no `Table[Unit]` for it to be in"
     )
     assert (
-        failure(() => json.loads[TwoTables]("{\"ours\": [], \"theirs\": []}")?)
+        failure(() => json.loads[TwoTables]("""{"ours": [], "theirs": []}""")?)
         == "`ours` and `theirs` are both a `Table[Unit]`, so an Id can't say which it's in"
     )
 
@@ -102,7 +103,7 @@ test "an Id points into another Table in the same text":
     text = json.dumps(armory)
     assert (
         text
-        == "{\"items\": [{\"name\": \"axe\"}, {\"name\": \"sword\"}], \"units\": [{\"name\": \"ash\", \"weapon\": 1}]}"
+        == """{"items": [{"name": "axe"}, {"name": "sword"}], "units": [{"name": "ash", "weapon": 1}]}"""
     )
     loaded = json.loads[Armory](text)?
     for _, unit in loaded.units.items():
@@ -110,11 +111,11 @@ test "an Id points into another Table in the same text":
 
 test "an Id whose Table the text leaves out isn't loaded as a bare position":
     assert (
-        failure(() => json.loads[Armory]("{\"units\": [{\"name\": \"ash\", \"weapon\": 0}]}")?)
+        failure(() => json.loads[Armory]("""{"units": [{"name": "ash", "weapon": 0}]}""")?)
         == "`units[0].weapon` is an Id, but the text has no `Table[Item]` for it to be in"
     )
     assert (
-        failure(() => json.loads[World]("{\"selected\": [0]}")?)
+        failure(() => json.loads[World]("""{"selected": [0]}""")?)
         == "`selected[0]` is an Id, but the text has no `Table[Unit]` for it to be in"
     )
 
@@ -127,11 +128,11 @@ test "an Id isn't taken for a removed one of another type in the same slot":
     camp.best = axe
     assert (
         json.dumps(camp)
-        == "{\"items\": [{\"name\": \"axe\"}], \"best\": 0, \"units\": [{\"name\": \"ash\", \"health\": 10, \"target\": null}]}"
+        == """{"items": [{"name": "axe"}], "best": 0, "units": [{"name": "ash", "health": 10, "target": null}]}"""
     )
 
 test "each load makes a Table of its own, so its Ids find nothing in another load's":
-    text = "{\"units\": [{\"name\": \"ash\", \"health\": 10}], \"selected\": [0]}"
+    text = """{"units": [{"name": "ash", "health": 10}], "selected": [0]}"""
     first = json.loads[World](text)?
     second = json.loads[World](text)?
     ash = first.selected[0]

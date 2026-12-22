@@ -154,7 +154,7 @@ export def parse(text: str) -> Url fails InvalidValue:
         )
     colon = rest.find(":")
     slash = rest.find("/") else len(rest)
-    if colon is not None and colon < slash and colon > 0 and is_scheme(rest[:colon]):
+    if colon is not None and 0 < colon < slash and is_scheme(rest[:colon]):
         found = copy(found, scheme=rest[:colon].lower())
         rest = rest[colon + 1:]
     special = found.scheme in SPECIAL_SCHEMES
@@ -204,10 +204,9 @@ def led_in(path: str, authority: bool, scheme: str) -> str:
 def is_scheme(text: str) -> bool:
     mut first = True
     for c in text:
-        letter = (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")
+        letter = ("a" <= c <= "z") or ("A" <= c <= "Z")
         if first and not letter: return False
-        if not letter and not (c >= "0" and c <= "9") and c != "+" and c != "-" and c != ".":
-            return False
+        if not letter and not ("0" <= c <= "9") and c != "+" and c != "-" and c != ".": return False
         first = False
     return not first
 
@@ -270,7 +269,7 @@ def is_digits(text: str) -> bool:
 
 def is_hex(text: str) -> bool:
     for c in text:
-        if not ((c >= "0" and c <= "9") or (c.lower() >= "a" and c.lower() <= "f")): return False
+        if not (("0" <= c <= "9") or (c.lower() >= "a" and c.lower() <= "f")): return False
     return True
 
 ## Whether a browser's IDNA mapping turns character `code` into ASCII: an ideographic or small
@@ -283,8 +282,8 @@ def is_mapped_punctuation(code: int) -> bool:
         code == 12_290
         or code == 8_228
         or code == 65_377
-        or (code >= 65_104 and code <= 65_131)
-        or (code >= 65_281 and code <= 65_374)
+        or (65_104 <= code <= 65_131)
+        or (65_281 <= code <= 65_374)
     )
 
 ## An authority's host, lower case unless it's an IPv6 address, and its port, 0 for none.
@@ -431,9 +430,9 @@ def decoded(text: str, plus: bool) -> str:
 
 def is_unreserved(b: int) -> bool:
     return (
-        (b >= 65 and b <= 90)
-        or (b >= 97 and b <= 122)
-        or (b >= 48 and b <= 57)
+        (65 <= b <= 90)
+        or (97 <= b <= 122)
+        or (48 <= b <= 57)
         or b == 45
         or b == 46
         or b == 95
@@ -444,9 +443,9 @@ def hex_char(n: int) -> int:
     return n + 48 if n < 10 else n + 55
 
 def hex_value(b: int) -> int:
-    if b >= 48 and b <= 57: return b - 48
-    if b >= 97 and b <= 102: return b - 87
-    if b >= 65 and b <= 70: return b - 55
+    if 48 <= b <= 57: return b - 48
+    if 97 <= b <= 102: return b - 87
+    if 65 <= b <= 70: return b - 55
     return -1
 
 def text_of_byte(b: int) -> str:

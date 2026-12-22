@@ -68,7 +68,7 @@ export struct Response:
 
     ## Whether the status is one of the 200s.
     def ok(self) -> bool:
-        return self.status >= 200 and self.status < 300
+        return 200 <= self.status < 300
 
     ## The body read as JSON into a `T`, as `json.loads[T]` reads text: what an API sent back.
     ## Text that isn't JSON, or doesn't fit `T`, fails with a `ParseError` saying where.
@@ -524,7 +524,7 @@ def answered[E: Worded](
 ## `/a%20failed:%20nothing` would. The line is cut to `MOST_FAILURE_LINE` characters.
 def tell_failure(log: Log?, request: Request, why: str):
     path = request.path.replace("\"", "%22")
-    whole = f"{request.method} \"{path}\" failed: {why}"
+    whole = f"""{request.method} "{path}" failed: {why}"""
     line = whole if len(whole) <= MOST_FAILURE_LINE else whole[0:MOST_FAILURE_LINE] + "…"
     if log is not None:
         log.error(line)
@@ -1353,7 +1353,7 @@ def header_colon(line: str) -> HeaderSplit:
         # A name is mostly lower-case letters and `-`, then capitals, tested here before the rest
         # of a token's bytes.
         if byte < 97 or byte > 122:
-            if byte >= 65 and byte <= 90:
+            if 65 <= byte <= 90:
                 capital = True
             elif byte != 45 and not is_token_byte(byte):
                 return NO_HEADER_SPLIT
@@ -1396,8 +1396,7 @@ def is_token_part(text: str, start: int, end: int) -> bool:
 
 ## Whether `byte` may be in a token.
 def is_token_byte(byte: int) -> bool:
-    if (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57):
-        return True
+    if (97 <= byte <= 122) or (65 <= byte <= 90) or (48 <= byte <= 57): return True
     return (
         byte == 45
         or byte == 95

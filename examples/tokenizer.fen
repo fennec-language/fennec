@@ -12,10 +12,10 @@ struct Token:
     line: int
 
 def is_digit(char: str) -> bool:
-    return char >= "0" and char <= "9"
+    return "0" <= char <= "9"
 
 def is_letter(char: str) -> bool:
-    return (char >= "a" and char <= "z") or (char >= "A" and char <= "Z") or char == "_"
+    return ("a" <= char <= "z") or ("A" <= char <= "Z") or char == "_"
 
 def digit(char: str) -> int:
     match char:
@@ -78,7 +78,7 @@ def tokenize(source: str) -> list[Token]:
     return tokens
 
 def main(stdout: Stdout):
-    source = "def area(r) -> float:\n    3 * r * r == 12 <= x_1\nprint(\"héllo wörld\", \"\")"
+    source = """def area(r) -> float:\n    3 * r * r == 12 <= x_1\nprint("héllo wörld", "")"""
     tokens = tokenize(source)
     for token in tokens:
         stdout.print(token.line, describe(token))

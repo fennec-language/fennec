@@ -20,6 +20,7 @@ mod names;
 mod parallel;
 mod params;
 mod paths;
+mod places;
 mod rewrites;
 mod sizes;
 mod stale;
@@ -171,6 +172,7 @@ fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> 
     found.extend(names::of(module, sources));
     found.extend(chains::of(module, sources));
     found.extend(counts::of(module, sources));
+    found.extend(places::of(module, sources));
     found.extend(paths::of(sources));
     found.extend(asserts::of(module));
     found.extend(docs::of(module, sources));

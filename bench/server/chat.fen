@@ -15,7 +15,6 @@ enum Note:
 def deliver(inbox: Inbox[str], conn: Connection) fails NetError:
     for line in inbox:
         conn.write(line)?
-    return
 
 ## The hub: each room's members, by name, and each message sent on to all of them. A member that
 ## has gone is passed over: its connection's own task tells the hub it has left.
@@ -34,7 +33,6 @@ def hub(inbox: Inbox[Note]):
                     member.send(line) except Closed():
                         pass
             case .Left(name, room): _ = rooms[room].pop(name)
-    return
 
 ## One connection: it joins its room, then hands the hub each line it sends, until it hangs up.
 def attend(conn: Connection, to_hub: Sender[Note]) fails NetError | Closed | Crashed:
@@ -49,7 +47,6 @@ def attend(conn: Connection, to_hub: Sender[Note]) fails NetError | Closed | Cra
         for line in conn.lines()?:
             to_hub.send(.Said(room=room, line=f"{name} {line}\n"))?
         to_hub.send(.Left(name=name, room=room))?
-    return
 
 def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | IoError:
     with net.listen(0)? as server:
@@ -59,4 +56,3 @@ def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | Io
                 # A connection that goes wrong ends itself, not the server, and says why.
                 attend(conn, to_hub) except why:
                     stderr.write_line(f"{conn}: {why}")?
-    return

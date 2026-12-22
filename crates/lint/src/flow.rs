@@ -1,7 +1,7 @@
 //! Lints about which way code goes: what can't run, what can't differ, and branches that only
 //! give back what their condition already says.
 
-use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind};
+use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind, UnaryOp};
 
 use crate::Lint;
 use crate::rewrites::{operand, replaceable, written};
@@ -185,35 +185,108 @@ fn body_text(stmts: &[Stmt], sources: &Sources) -> Option<String> {
     written(sources, Span { start, end: end_of(stmts) })
 }
 
-/// `0 <= x and x <= 10` as `0 <= x <= 10`.
+/// A comparison read from its smaller side: `x >= 0` is `0 <= x`.
+struct Between<'a> {
+    low: &'a Expr,
+    symbol: &'static str,
+    high: &'a Expr,
+}
+
+/// `lhs` and `rhs` compared by `op`, read from the smaller side.
+fn between<'a>(op: BinOp, lhs: &'a Expr, rhs: &'a Expr) -> Option<Between<'a>> {
+    Some(match op {
+        BinOp::Lt => Between { low: lhs, symbol: "<", high: rhs },
+        BinOp::LtEq => Between { low: lhs, symbol: "<=", high: rhs },
+        BinOp::Gt => Between { low: rhs, symbol: "<", high: lhs },
+        BinOp::GtEq => Between { low: rhs, symbol: "<=", high: lhs },
+        _ => return None,
+    })
+}
+
+/// The source of one end of a comparison, in brackets unless it's arithmetic or holds together by
+/// itself: spans leave out the brackets that were around it.
+fn end(sources: &Sources, expr: &Expr) -> Option<String> {
+    match &expr.kind {
+        ExprKind::Unary { op: UnaryOp::Neg, .. }
+        | ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => {
+            written(sources, expr.span)
+        }
+        _ => operand(sources, expr),
+    }
+}
+
+/// `0 <= x and x <= 10` as `0 <= x <= 10`, on whichever side of each comparison `x` is written. In a
+/// longer `and`, it's any two comparisons beside each other.
 fn chained_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
     let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &expr.kind else { return None };
-    let ExprKind::Binary { op: first, lhs: low, rhs: middle } = &lhs.kind else { return None };
+    // `0 <= a < 10` is read as an `and` too, with the two sides sharing `a`, and it's written already.
+    let one_chain = |lhs: &Expr, rhs: &Expr| rhs.span.start < lhs.span.end;
+    let left = match &lhs.kind {
+        ExprKind::Binary { op: BinOp::And, lhs: before, rhs: last } if !one_chain(before, last) => last,
+        _ => lhs,
+    };
+    if one_chain(left, rhs) || !replaceable(sources, left) || !replaceable(sources, rhs) {
+        return None;
+    }
+    // Brackets around either, or a comment or a line's end between them, are left as they are.
+    if written(sources, Span { start: left.span.end, end: rhs.span.start })? != " and " {
+        return None;
+    }
+    let ExprKind::Binary { op: first, lhs: low, rhs: middle } = &left.kind else { return None };
     let ExprKind::Binary { op: second, lhs: again, rhs: high } = &rhs.kind else { return None };
-    // `0 <= a < 10` is read as this too, with the two sides sharing `a`, and it's written already.
-    if rhs.span.start < lhs.span.end {
-        return None;
-    }
+    let shared = |one: &Expr, other: &Expr| {
+        steady(one)
+            && written(sources, one.span).is_some_and(|text| written(sources, other.span) == Some(text))
+    };
     let upward = |op: &BinOp| matches!(op, BinOp::Lt | BinOp::LtEq);
-    let downward = |op: &BinOp| matches!(op, BinOp::Gt | BinOp::GtEq);
-    let same_way = (upward(first) && upward(second)) || (downward(first) && downward(second));
-    if !same_way || !matches!(middle.kind, ExprKind::Name(_)) || !replaceable(sources, expr) {
-        return None;
-    }
-    let shared = written(sources, middle.span)?;
-    if shared != written(sources, again.span)? {
-        return None;
-    }
-    let fixed = format!(
-        "{} {} {shared} {} {}",
-        operand(sources, low)?,
-        first.symbol(),
-        second.symbol(),
-        operand(sources, high)?
-    );
-    let diagnostic =
-        Diagnostic::new(format!("write this as `{fixed}`"), expr.span).with_fix(expr.span, fixed);
+    let (from, to) = (between(*first, low, middle)?, between(*second, again, high)?);
+    let said = |low: &Expr, first: &str, middle: &Expr, second: &str, high: &Expr| {
+        let middle = written(sources, middle.span)?;
+        Some(format!("{} {first} {middle} {second} {}", end(sources, low)?, end(sources, high)?))
+    };
+    let fixed = if upward(first) == upward(second) && shared(middle, again) {
+        said(low, first.symbol(), middle, second.symbol(), high)?
+    } else {
+        // The ends change places, so neither may be a call, which could tell.
+        if ![from.low, from.high, to.low, to.high].into_iter().all(steady) {
+            return None;
+        }
+        let (from, to) = if shared(from.high, to.low) {
+            (from, to)
+        } else if shared(to.high, from.low) {
+            (to, from)
+        } else {
+            return None;
+        };
+        said(from.low, from.symbol, to.low, to.symbol, to.high)?
+    };
+    let span = Span { start: left.span.start, end: rhs.span.end };
+    let diagnostic = Diagnostic::new(format!("write this as `{fixed}`"), span).with_fix(span, fixed);
     Some(Lint::new("chained-compare", diagnostic))
+}
+
+/// A bare `return` where the function would end anyway: last in its body, or last in a branch of the
+/// `if` or `match` that ends it. One alone in its block stays, as the block needs something in it.
+fn needless_return(stmts: &[Stmt], found: &mut Vec<Lint>) {
+    let Some(last) = stmts.last() else { return };
+    match &last.kind {
+        StmtKind::Return(None) if stmts.len() > 1 => {
+            let diagnostic = Diagnostic::new("the function ends here without this `return`", last.span)
+                .with_fix(last.span, "");
+            found.push(Lint::new("needless-return", diagnostic));
+        }
+        StmtKind::If { .. } => {
+            for block in blocks(last) {
+                needless_return(block, found);
+            }
+        }
+        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
+            for arm in arms {
+                needless_return(&arm.body, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `x if x is not None else d` as `x else d`.
@@ -245,6 +318,7 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         same_branches(&def.body, sources, &mut found);
         needless_elses(&def.body, sources, &mut found);
         found.extend(return_bool(&def.body, sources));
+        needless_return(&def.body, &mut found);
     }
     fennec_syntax::read::exprs(module, &mut |expr| {
         found.extend(chained_compare(expr, sources));

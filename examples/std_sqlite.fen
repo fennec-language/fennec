@@ -22,7 +22,7 @@ def outcome[T](run: () -> T fails SqlError) -> str:
 test "every kind of value goes in as a parameter and comes back as it was"(fs: Fs):
     with sqlite.open(fs, "kinds.db")? as db:
         _ = db.execute(t"create table items (name text, weight real, data blob, note text)")?
-        name = "it's \"quoted\"; drop table items; --"
+        name = """it's "quoted"; drop table items; --"""
         weight = 0.1
         data = bytes([0, 255, 7])
         _ = db.execute(t"insert into items values ({name}, {weight}, {data}, null)")?

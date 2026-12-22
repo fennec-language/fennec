@@ -2,7 +2,7 @@
 # a program converts what it needs.
 from std import csv
 
-SCORES = "name,score\nash,12\n\"vex, the third\",7\n"
+SCORES = """name,score\nash,12\n"vex, the third",7\n"""
 
 test "rows come back as written" for rows: list[list[str]]:
     # A row with no fields has no text to come back from, so `dumps` refuses it.
@@ -46,7 +46,7 @@ test "a mark at the start of the text isn't part of it":
 
 test "the delimiter can be another character":
     assert csv.loads("a;b,c\n", delimiter=";")? == [["a", "b,c"]]
-    assert csv.dumps([["a", "b;c", "d,e"]], delimiter=";")? == "a;\"b;c\";d,e\n"
+    assert csv.dumps([["a", "b;c", "d,e"]], delimiter=";")? == """a;"b;c";d,e\n"""
 
 test "records use the first row's names":
     assert csv.records("")? == []
@@ -65,7 +65,7 @@ def problem[T](run: () -> T fails ParseError) -> str:
 test "text that isn't CSV says where":
     assert problem(() => csv.loads("a,\"b\nc\nd")?) == "this quote never ends at line 1, column 3"
     assert (
-        problem(() => csv.loads("a\nb,\"c\"d\n")?)
+        problem(() => csv.loads("""a\nb,"c"d\n""")?)
         == "a field can't go on after its closing quote at line 2, column 6"
     )
     assert (

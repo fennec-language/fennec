@@ -108,8 +108,8 @@ def float_text(value: float) -> str:
     if value.is_nan() or value - value != 0.0: return text
     if (
         value != 0.0
-        and not (value >= 0.0001 and value < 10000000000000000.0)
-        and not (value <= -0.0001 and value > -10000000000000000.0)
+        and not (0.0001 <= value < 10000000000000000.0)
+        and not (-10000000000000000.0 < value <= -0.0001)
     ):
         mut at = 0
         while text_byte(text, at) != 101:
@@ -976,7 +976,7 @@ struct JsonReader:
         if b == 116 or b == 102: return "a bool"
         mut at = self._at
         mut c = text_byte(self._source, at)
-        while c == 45 or c == 43 or (c >= 48 and c <= 57):
+        while c == 45 or c == 43 or (48 <= c <= 57):
             at += 1
             c = text_byte(self._source, at)
         if c == 46 or c == 101 or c == 69: return "a float"
@@ -1008,7 +1008,7 @@ struct JsonReader:
             return self._int_otherwise()?
         leading = at
         mut value = 0
-        while b >= 48 and b <= 57:
+        while 48 <= b <= 57:
             value = value * 10 + b - 48 if at - leading < 18 else value
             at += 1
             b = text_byte(self._source, at)
@@ -1026,7 +1026,7 @@ struct JsonReader:
             n = int(key) except InvalidValue():
                 if not self._explain: fail no_reason()
                 fail ParseError(
-                    reason=f"{self._where()} has the key \"{cut_input(key)}\", which isn't an int",
+                    reason=f"""{self._where()} has the key "{cut_input(key)}", which isn't an int""",
                     line=0,
                     column=0,
                 )
@@ -1034,7 +1034,7 @@ struct JsonReader:
             if str(n) == key: return n
             if not self._explain: fail no_reason()
             fail ParseError(
-                reason=f"{self._where()} has the key \"{key}\", which isn't how that int is written",
+                reason=f"""{self._where()} has the key "{key}", which isn't how that int is written""",
                 line=0,
                 column=0,
             )
@@ -1058,7 +1058,7 @@ struct JsonReader:
         if text_byte(self._source, at) == 45:
             at += 1
         mut b = text_byte(self._source, at)
-        while b >= 48 and b <= 57:
+        while 48 <= b <= 57:
             at += 1
             b = text_byte(self._source, at)
         if b == 46 or b == 101 or b == 69: return -1
@@ -1081,7 +1081,7 @@ struct JsonReader:
         leading = at
         mut digits = 0
         mut whole = 0
-        while b >= 48 and b <= 57:
+        while 48 <= b <= 57:
             whole = whole * 10 + b - 48 if digits < 18 else whole
             digits += 1
             at += 1
@@ -1092,7 +1092,7 @@ struct JsonReader:
             at += 1
             b = text_byte(self._source, at)
             if b < 48 or b > 57: fail no_reason()
-            while b >= 48 and b <= 57:
+            while 48 <= b <= 57:
                 whole = whole * 10 + b - 48 if digits < 18 else whole
                 digits += 1
                 places += 1
@@ -1151,7 +1151,7 @@ struct JsonReader:
     def _long_float(ref self, start: int) -> float fails ParseError:
         mut at = start
         mut b = text_byte(self._source, at)
-        while b == 45 or b == 43 or b == 46 or b == 101 or b == 69 or (b >= 48 and b <= 57):
+        while b == 45 or b == 43 or b == 46 or b == 101 or b == 69 or (48 <= b <= 57):
             at += 1
             b = text_byte(self._source, at)
         x = float(text_part(self._source, start, at)) except InvalidValue(): fail no_reason()
@@ -1249,7 +1249,7 @@ struct JsonReader:
                     case 117:
                         mut code = self._hex(at)
                         at += 4
-                        if code >= 55296 and code < 56320:
+                        if 55296 <= code < 56320:
                             if (
                                 text_byte(self._source, at) != 92
                                 or text_byte(self._source, at + 1) != 117
@@ -1259,7 +1259,7 @@ struct JsonReader:
                             at += 6
                             if low < 56320 or low >= 57344: fail no_reason()
                             code = 65536 + (code - 55296) * 1024 + low - 56320
-                        elif code < 0 or (code >= 56320 and code < 57344):
+                        elif code < 0 or (56320 <= code < 57344):
                             fail no_reason()
                         out += text_of_code(code)
                     case _: fail no_reason()
@@ -1270,11 +1270,11 @@ struct JsonReader:
         mut code = 0
         for place in range(4):
             b = text_byte(self._source, at + place)
-            if b >= 48 and b <= 57:
+            if 48 <= b <= 57:
                 code = code * 16 + b - 48
-            elif b >= 97 and b <= 102:
+            elif 97 <= b <= 102:
                 code = code * 16 + b - 87
-            elif b >= 65 and b <= 70:
+            elif 65 <= b <= 70:
                 code = code * 16 + b - 55
             else:
                 return -1
@@ -1668,7 +1668,7 @@ struct JsonReader:
                     column=0,
                 )
         return ParseError(
-            reason=f"{owner} has no field \"{key}\", but {where} has one",
+            reason=f"""{owner} has no field "{key}", but {where} has one""",
             line=0,
             column=0,
         )
@@ -1812,7 +1812,7 @@ struct JsonReader:
         if not self._explain: return no_reason()
         key = self.text() except ParseError(): return no_reason()
         return ParseError(
-            reason=f"`{owner}` has no field \"{cut_input(key)}\", but {self._where()} has one",
+            reason=f"""`{owner}` has no field "{cut_input(key)}", but {self._where()} has one""",
             line=0,
             column=0,
         )
@@ -1853,7 +1853,7 @@ struct JsonReader:
     def _no_case(self, name: str, key: str) -> ParseError:
         if not self._explain: return no_reason()
         return ParseError(
-            reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+            reason=f"""{self._where()} is "{key}", which isn't a case of `{name}`""",
             line=0,
             column=0,
         )
@@ -1870,7 +1870,7 @@ struct JsonReader:
             self._at += 1
             key = self.text() except ParseError(): return no_reason()
             return ParseError(
-                reason=f"{self._where()} has \"{cut_input(key)}\" after its case, but an enum is written as an object with its case as the only key",
+                reason=f"""{self._where()} has "{cut_input(key)}" after its case, but an enum is written as an object with its case as the only key""",
                 line=0,
                 column=0,
             )
@@ -1902,7 +1902,7 @@ struct JsonReader:
             at += 1
         if not self._explain: fail no_reason()
         fail ParseError(
-            reason=f"{self._where()} is \"{key}\", which is none of `{union}`",
+            reason=f"""{self._where()} is "{key}", which is none of `{union}`""",
             line=0,
             column=0,
         )
@@ -1924,7 +1924,7 @@ struct JsonReader:
             self._at += 1
             key = self.text() except ParseError(): return no_reason()
             return ParseError(
-                reason=f"{self._where()} has \"{cut_input(key)}\" after its member, but a union is written as an object with its member as the only key",
+                reason=f"""{self._where()} has "{cut_input(key)}" after its member, but a union is written as an object with its member as the only key""",
                 line=0,
                 column=0,
             )
@@ -1985,9 +1985,9 @@ struct JsonReader:
             self._skip_array(depth)?
         elif b == 34:
             self._skip_string()?
-        elif b == 45 or (b >= 48 and b <= 57):
+        elif b == 45 or (48 <= b <= 57):
             self._skip_number()?
-        elif b >= 97 and b <= 122:
+        elif 97 <= b <= 122:
             self._skip_word()?
         else:
             fail self._bad(f"expected a value, but found {self._next_char()}")
@@ -1996,7 +1996,7 @@ struct JsonReader:
         start = self._at
         mut at = start
         mut b = text_byte(self._source, at)
-        while (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57):
+        while (97 <= b <= 122) or (65 <= b <= 90) or (48 <= b <= 57):
             at += 1
             b = text_byte(self._source, at)
         word = text_part(self._source, start, at)
@@ -2089,7 +2089,7 @@ struct JsonReader:
         if high < 0: fail self._bad("`\\u` needs 4 hex digits")
         self._at = start + 4
         if high < 55296 or high >= 56320:
-            if high >= 56320 and high < 57344: fail self._bad("this `\\u` escape isn't a character")
+            if 56320 <= high < 57344: fail self._bad("this `\\u` escape isn't a character")
             return
         if text_byte(self._source, self._at) != 92 or text_byte(self._source, self._at + 1) != 117:
             self._at = start
@@ -2140,7 +2140,7 @@ struct JsonReader:
 
     def _digits(ref self):
         mut b = text_byte(self._source, self._at)
-        while b >= 48 and b <= 57:
+        while 48 <= b <= 57:
             self._at += 1
             b = text_byte(self._source, self._at)
 

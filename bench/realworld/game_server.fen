@@ -404,7 +404,6 @@ def ticker(inbox: Inbox[Note], lobby: shared Lobby, saves: Sender[Save], party: 
             reply = replies.pop(avatar.name) else continue
             tell(reply, what=.Bye(score=avatar.score, last=len(replies) == 0))
         if len(replies) == 0: return
-    return
 
 # Writes each snapshot it's sent, each in a transaction of its own.
 def saver(inbox: Inbox[Save], db: Database) fails SqlError:
@@ -418,7 +417,6 @@ def saver(inbox: Inbox[Save], db: Database) fails SqlError:
                 _ = tx.execute(
                     t"insert into players (name, x, y, health, score, kills, deaths, tick) values ({avatar.name}, {avatar.spot.x}, {avatar.spot.y}, {avatar.health}, {avatar.score}, {avatar.kills}, {avatar.deaths}, {save.turn}) on conflict (name) do update set x = excluded.x, y = excluded.y, health = excluded.health, score = excluded.score, kills = excluded.kills, deaths = excluded.deaths, tick = excluded.tick",
                 )?
-    return
 
 def told(conn: Connection, what: Tell) fails NetError:
     conn.write(json.dumps(what) + "\n")?

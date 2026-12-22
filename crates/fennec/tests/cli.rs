@@ -1140,11 +1140,7 @@ fn the_whole_usage_lists_the_launchers_commands() {
 #[test]
 fn options_go_on_either_side_of_the_path() {
     let dir = scratch("either-side").unwrap();
-    std::fs::write(
-        dir.join("hello.fen"),
-        "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n    return\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("hello.fen"), "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n").unwrap();
     for (before, after) in [
         (&["check", "--json", "hello.fen"][..], &["check", "hello.fen", "--json"][..]),
         (&["lint", "--json", "hello.fen"], &["lint", "hello.fen", "--json"]),

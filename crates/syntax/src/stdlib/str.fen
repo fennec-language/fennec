@@ -55,7 +55,7 @@ extend str:
     ## assert not "-1".isdigit() and not "".isdigit()
     ## ```
     def isdigit(self) -> bool:
-        return len(self) > 0 and all(c >= "0" and c <= "9" for c in self)
+        return len(self) > 0 and all("0" <= c <= "9" for c in self)
 
     ## Whether the text is one or more letters, of any language: characters Unicode says are
     ## letters, as Python says. A digit, a space or a mark isn't one.
@@ -326,21 +326,20 @@ export struct StrWriter:
 ## Whether `character` is a letter: in one of Unicode's letter categories, `Lu`, `Ll`, `Lt`,
 ## `Lm` or `Lo`, as Python's `isalpha` takes them.
 def letter(character: str) -> bool:
-    if character.code() < 128:
-        return (character >= "a" and character <= "z") or (character >= "A" and character <= "Z")
+    if character.code() < 128: return ("a" <= character <= "z") or ("A" <= character <= "Z")
     return category(character).startswith("L")
 
 ## Whether `character` is a number: in one of Unicode's number categories, `Nd`, `Nl` or `No`,
 ## as `"7"`, `"Ⅻ"` and `"½"` are.
 def number(character: str) -> bool:
-    if character.code() < 128: return character >= "0" and character <= "9"
+    if character.code() < 128: return "0" <= character <= "9"
     return category(character).startswith("N")
 
 ## Whether the character `code` is one Python's `isspace` takes: a space separator, a line or
 ## paragraph separator, or one of the control characters tab to carriage return, 28 to 31 and
 ## next line, 133.
 def spacing(code: int) -> bool:
-    if code < 128: return code == 32 or (code >= 9 and code <= 13) or (code >= 28 and code <= 31)
+    if code < 128: return code == 32 or (9 <= code <= 13) or (28 <= code <= 31)
     if code < 8192: return code == 133 or code == 160 or code == 5760
     if code <= 8202: return True
     return code == 8232 or code == 8233 or code == 8239 or code == 8287 or code == 12288

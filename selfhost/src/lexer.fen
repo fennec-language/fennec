@@ -4,10 +4,10 @@ from span import Diagnostic, Span
 from token import FPart, Tok, Token, is_keyword, is_three_char_punct, is_two_char_punct
 
 def is_digit(c: str) -> bool:
-    return c != "" and c >= "0" and c <= "9"
+    return c != "" and "0" <= c <= "9"
 
 def is_letter(c: str) -> bool:
-    return (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")
+    return ("a" <= c <= "z") or ("A" <= c <= "Z")
 
 ## How many bytes `c` takes in UTF-8.
 def utf8_width(c: str) -> int:
@@ -323,12 +323,12 @@ struct Lexer:
             return Diagnostic(
                 message="a string is written in double quotes",
                 span=Span(start=self.offset(start), end=self.offset(at + 1)),
-                help=f"write `\"{text}\"`",
+                help=f"""write `"{text}"`""",
             )
         return Diagnostic(
             message="a string is written in double quotes",
             span=one,
-            help="write it in `\"`s, as `\"text\"`",
+            help="""write it in `"`s, as `"text"`""",
         )
 
     ## Whether only spaces, tabs and `\r` come between character `at` and the line's end.

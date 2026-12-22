@@ -107,9 +107,7 @@ def document(records: int) -> str:
         if i > 0:
             parts.append(", ")
         active = "true" if i % 2 == 0 else "false"
-        parts.append(
-            f"{{\"id\": {i}, \"name\": \"fox{i}\", \"active\": {active}, \"parent\": null, ",
-        )
+        parts.append(f"""{{"id": {i}, "name": "fox{i}", "active": {active}, "parent": null, """)
         parts.append(
             f"\"tags\": [\"a\", \"b\", {i % 7}], \"at\": {{\"x\": {i * 3}, \"y\": {i * 5}}}}}",
         )

@@ -1514,6 +1514,7 @@ These are default lints, and the Den requires them.
 - A `##` doc comment of at least one line on every exported item, enforced by the linter, which every build runs.
 - Descriptive names. One-letter and abbreviated names are flagged, except a short allowlist: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `dt`, `id`.
 - Limits on nesting depth and function length, as lints rather than language rules.
+- The short way to write what has one (2026-12-22). `char >= "0" and char <= "9"` is `"0" <= char <= "9"`, whichever side `char` is on, and a bare `return` where the function would end anyway goes. Both have a fix that can't change what the program does. Two more are hints: an item written out on line after line, which `ref unit = units[at]` names once, and `\"` in a string that `"""` would hold as it is.
 
 *Why:* A one-line doc comment on every exported item costs little and tells people and AI what each piece of the API is for. Code that reads well is code AI writes well.
 

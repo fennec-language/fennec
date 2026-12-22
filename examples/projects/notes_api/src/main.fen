@@ -15,7 +15,7 @@ def main(net: Net, args: Args, stdout: Stdout, clock: Clock, entropy: Entropy):
             Request(
                 method="POST",
                 path="/notes",
-                body="{\"title\": \"den\", \"body\": \"by the river\"}".encode(),
+                body="""{"title": "den", "body": "by the river"}""".encode(),
             ),
         )
         lock notes as current:

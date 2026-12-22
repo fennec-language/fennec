@@ -2,4 +2,3 @@
 # before the heap audit, which has to name it, so the audit is seen to run before it's trusted.
 def main(stdout: Stdout):
     stdout.print("ran")
-    return

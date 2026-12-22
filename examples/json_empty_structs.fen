@@ -65,6 +65,6 @@ def main(stdout: Stdout):
     as_field(Holder(count=2, inner=Nothing()), stdout)
     in_a_list(stdout)
     from_text("{}", stdout)
-    from_text("{\"extra\": 1}", stdout)
+    from_text("""{"extra": 1}""", stdout)
     from_text("[]", stdout)
     from_text("null", stdout)

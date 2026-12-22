@@ -151,11 +151,13 @@ struct Weather:
 test "an answer's body is read as JSON into a struct"(net: Net):
     net.script(
         "GET https://api.example.com/weather?city=Oslo",
-        Response(status=200, body="{\"city\": \"Oslo\", \"degrees\": -3.5}".encode()),
+        Response(status=200, body="""{"city": "Oslo", "degrees": -3.5}""".encode()),
     )
     found = net.get("https://api.example.com/weather", params={"city": "Oslo"})?.json[Weather]()?
     assert found.city == "Oslo" and found.degrees == -3.5
-    problem = failure_of(() => Response(status=200, body="{\"city\": 3}".encode()).json[Weather]()?)
+    problem = failure_of(
+        () => Response(status=200, body="""{"city": 3}""".encode()).json[Weather]()?,
+    )
     assert problem is not None
     assert problem.message() == "`city` should be a str, but it's an int"
 

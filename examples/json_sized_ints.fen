@@ -67,7 +67,7 @@ def collections(stdout: Stdout):
         stdout.print("refused", why)
         return
     stdout.print(back, found)
-    past = json.loads[dict[u8, str]]("{\"256\": \"past\"}") except why:
+    past = json.loads[dict[u8, str]]("""{"256": "past"}""") except why:
         stdout.print("refused", why)
         return
     stdout.print(past)
@@ -85,22 +85,10 @@ def pack_load(saved: bytes, stdout: Stdout):
     stdout.print(read)
 
 def out_of_range(stdout: Stdout):
-    json_load(
-        "{\"red\": 256, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
-        stdout,
-    )
-    json_load(
-        "{\"red\": 0, \"tiny\": -129, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
-        stdout,
-    )
-    json_load(
-        "{\"red\": 0, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": -1}",
-        stdout,
-    )
-    json_load(
-        "{\"red\": 1.5, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
-        stdout,
-    )
+    json_load("""{"red": 256, "tiny": 0, "wide": 0, "count": 0, "big": 0, "many": 0}""", stdout)
+    json_load("""{"red": 0, "tiny": -129, "wide": 0, "count": 0, "big": 0, "many": 0}""", stdout)
+    json_load("""{"red": 0, "tiny": 0, "wide": 0, "count": 0, "big": 0, "many": -1}""", stdout)
+    json_load("""{"red": 1.5, "tiny": 0, "wide": 0, "count": 0, "big": 0, "many": 0}""", stdout)
     toml_load("red = 300\n", stdout)
     toml_load("red = -1\n", stdout)
     pack_load(pack.dumps(Wide(red=300)), stdout)

@@ -864,7 +864,7 @@ export struct Packed[T]:
     ## 3
     ## ```
     def [](self, at: int) -> Iterator[T]:
-        assert 0 <= at and at < len(self)
+        assert 0 <= at < len(self)
         for spot in range(self._starts[at], self._starts[at + 1]):
             yield self._items[spot]
 
@@ -880,7 +880,7 @@ export struct Packed[T]:
     ## 2 0
     ## ```
     def len_of(self, at: int) -> int:
-        assert 0 <= at and at < len(self)
+        assert 0 <= at < len(self)
         return self._starts[at + 1] - self._starts[at]
 
     ## How many items all the lists hold together.

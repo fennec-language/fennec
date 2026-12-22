@@ -597,9 +597,9 @@ def hex_bytes(text: str) -> bytes fails SqlError:
 
 def hex_digit(digit: int) -> int fails SqlError:
     # `0` to `9`, `a` to `f` and `A` to `F`.
-    if digit >= 48 and digit <= 57: return digit - 48
-    if digit >= 97 and digit <= 102: return digit - 87
-    if digit >= 65 and digit <= 70: return digit - 55
+    if 48 <= digit <= 57: return digit - 48
+    if 97 <= digit <= 102: return digit - 87
+    if 65 <= digit <= 70: return digit - 55
     fail .Failed(reason="the server sent bytes that aren't in hex")
 
 ## A failure the server sent, as the `SqlError` it is: class `23`, a broken rule, is `Constraint`,
@@ -672,7 +672,7 @@ export def settings(
     who = read.user.split(":")
     if len(who) > 1 and not written[1]:
         fail .Failed(
-            reason=f"the database URL `{masked(text)}` has a password in it, so it has to be a `Secret`, as `env.secret(\"DATABASE_URL\")?` reads one, and never a plain `str`, which could be printed",
+            reason=f"""the database URL `{masked(text)}` has a password in it, so it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one, and never a plain `str`, which could be printed""",
         )
     user = unquote(who[0])
     if user == "":

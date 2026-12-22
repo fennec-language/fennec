@@ -246,13 +246,7 @@ struct TomlParser:
         if b == 39: return self.literal_string()?
         start = self.at
         mut c = b
-        while (
-            (c >= 97 and c <= 122)
-            or (c >= 65 and c <= 90)
-            or (c >= 48 and c <= 57)
-            or c == 95
-            or c == 45
-        ):
+        while ((97 <= c <= 122) or (65 <= c <= 90) or (48 <= c <= 57) or c == 95 or c == 45):
             self.at += 1
             c = self.byte()
         if self.at == start: fail self.bad(f"expected a key, but found {self.found()}")
@@ -269,13 +263,12 @@ struct TomlParser:
         if b == 39: return .Text(text=self.literal_string()?)
         if b == 91: return self.array(depth)?
         if b == 123: return self.inline_table(depth)?
-        if b >= 48 and b <= 57 and self.is_date_or_time(): return .Text(text=self.date_or_time()?)
-        if (b >= 48 and b <= 57) or b == 43 or b == 45 or b == 105 or b == 110:
-            return self.number()?
+        if 48 <= b <= 57 and self.is_date_or_time(): return .Text(text=self.date_or_time()?)
+        if (48 <= b <= 57) or b == 43 or b == 45 or b == 105 or b == 110: return self.number()?
         if b == 116 or b == 102:
             at = self.at
             mut c = b
-            while (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57):
+            while (97 <= c <= 122) or (65 <= c <= 90) or (48 <= c <= 57):
                 self.at += 1
                 c = self.byte()
             word = text_part(self.source, at, self.at)
@@ -421,16 +414,16 @@ struct TomlParser:
         mut code = 0
         for _ in range(digits):
             b = self.byte()
-            if b >= 48 and b <= 57:
+            if 48 <= b <= 57:
                 code = code * 16 + b - 48
-            elif b >= 97 and b <= 102:
+            elif 97 <= b <= 102:
                 code = code * 16 + b - 87
-            elif b >= 65 and b <= 70:
+            elif 65 <= b <= 70:
                 code = code * 16 + b - 55
             else:
                 fail self.bad(f"`\\u` needs {digits} hex digits")
             self.at += 1
-        if code > 1114111 or (code >= 55296 and code < 57344):
+        if code > 1114111 or (55296 <= code < 57344):
             hex = hex_upper(code)
             fail self.bad_at(f"`{hex}` isn't a character", start)
         return text_of_code(code)
@@ -480,7 +473,7 @@ struct TomlParser:
 
     def digit_at(self, place: int) -> bool:
         b = text_byte(self.source, self.at + place)
-        return b >= 48 and b <= 57
+        return 48 <= b <= 57
 
     ## Whether a value starts like a date (`1979-05-27`) or a time (`07:32`).
     def is_date_or_time(self) -> bool:
@@ -503,7 +496,7 @@ struct TomlParser:
             if not self.digit_at(place): return False
             n = n * 10 + text_byte(self.source, self.at + place) - 48
         self.at += width
-        return n >= low and n <= high
+        return low <= n <= high
 
     ## A date, a time, or both, with an optional offset. Kept as written.
     def date_or_time(ref self) -> str fails ParseError:
@@ -551,9 +544,9 @@ struct TomlParser:
         at = self.at
         mut b = self.byte()
         while (
-            (b >= 97 and b <= 122)
-            or (b >= 65 and b <= 90)
-            or (b >= 48 and b <= 57)
+            (97 <= b <= 122)
+            or (65 <= b <= 90)
+            or (48 <= b <= 57)
             or b == 95
             or b == 43
             or b == 45
@@ -621,9 +614,9 @@ def without_underscores(text: str) -> str:
     return out + text_part(text, start, size)
 
 def digit_value(b: int) -> int:
-    if b >= 48 and b <= 57: return b - 48
-    if b >= 97 and b <= 122: return b - 87
-    if b >= 65 and b <= 90: return b - 55
+    if 48 <= b <= 57: return b - 48
+    if 97 <= b <= 122: return b - 87
+    if 65 <= b <= 90: return b - 55
     return 99
 
 ## `code` as four upper-case hex digits, as `U+` writes it.
@@ -871,7 +864,7 @@ struct TomlReader:
             case .Text(text):
                 if self._in_key:
                     return int(text) except InvalidValue(): fail ParseError(
-                        reason=f"{self._where()} has the key \"{cut_input(text)}\", which isn't an int",
+                        reason=f"""{self._where()} has the key "{cut_input(text)}", which isn't an int""",
                         line=0,
                         column=0,
                     )
@@ -971,7 +964,7 @@ struct TomlReader:
                     self._in_key = True
                     read = K.deserialize(ref self)?
                     self._in_key = False
-                    self._path.append(f"[\"{cut_input(key)}\"]")
+                    self._path.append(f"""["{cut_input(key)}"]""")
                     self._here = table.values[at]
                     found.append((read, V.deserialize(ref self)?))
                     _ = self._path.pop()
@@ -1025,7 +1018,7 @@ struct TomlReader:
                     column=0,
                 )
         fail ParseError(
-            reason=f"{owner} has no field \"{key}\", but {where} has one",
+            reason=f"""{owner} has no field "{key}", but {where} has one""",
             line=0,
             column=0,
         )
@@ -1111,7 +1104,7 @@ struct TomlReader:
                         return at
                     at += 1
                 fail ParseError(
-                    reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                    reason=f"""{self._where()} is "{key}", which isn't a case of `{name}`""",
                     line=0,
                     column=0,
                 )
@@ -1126,7 +1119,7 @@ struct TomlReader:
                             if case_name == key:
                                 if not has_data and len(fields.keys) > 0:
                                     fail ParseError(
-                                        reason=f"`{name}.{case_name}` has no field \"{cut_input(fields.keys[0])}\", but {self._where()} has one",
+                                        reason=f"""`{name}.{case_name}` has no field "{cut_input(fields.keys[0])}", but {self._where()} has one""",
                                         line=0,
                                         column=0,
                                     )
@@ -1134,7 +1127,7 @@ struct TomlReader:
                                 return at
                             at += 1
                         fail ParseError(
-                            reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                            reason=f"""{self._where()} is "{key}", which isn't a case of `{name}`""",
                             line=0,
                             column=0,
                         )
@@ -1158,7 +1151,7 @@ struct TomlReader:
                         return at
                     at += 1
                 fail ParseError(
-                    reason=f"{self._where()} is \"{key}\", which is none of `{union}`",
+                    reason=f"""{self._where()} is "{key}", which is none of `{union}`""",
                     line=0,
                     column=0,
                 )
@@ -1397,13 +1390,7 @@ def table_key(key: str) -> str:
     if size == 0: return quoted_text(key)
     for at in range(size):
         b = text_byte(key, at)
-        if not (
-            (b >= 97 and b <= 122)
-            or (b >= 65 and b <= 90)
-            or (b >= 48 and b <= 57)
-            or b == 95
-            or b == 45
-        ):
+        if not ((97 <= b <= 122) or (65 <= b <= 90) or (48 <= b <= 57) or b == 95 or b == 45):
             return quoted_text(key)
     return key
 

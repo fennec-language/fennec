@@ -51,10 +51,10 @@ def escaped(text: str) -> str:
 ## U+2029, or one of those the compiler refuses in source for changing the direction text is shown
 ## in: U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
 def hidden(code: int) -> bool:
-    if code < 32 or (code >= 127 and code < 160): return True
+    if code < 32 or (127 <= code < 160): return True
     if code < 1564: return False
     if code == 1564 or code == 8206 or code == 8207: return True
-    return (code >= 8232 and code <= 8238) or (code >= 8294 and code <= 8297)
+    return (8232 <= code <= 8238) or (8294 <= code <= 8297)
 
 ## `code` in lowercase hexadecimal, with no leading zeros.
 def hex_digits(code: int) -> str:

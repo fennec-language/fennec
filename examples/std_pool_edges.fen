@@ -110,7 +110,7 @@ test "a pool needs at least one value":
     sized(1)?
 
 test "opening can fail with an error that has no words of its own":
-    assert pool_of_down() fails PoolError.Open(reason="Down(host=\"db\")")
+    assert pool_of_down() fails PoolError.Open(reason="""Down(host="db")""")
 
 test "a pool given its first value opens none up front":
     shared count = Tally()

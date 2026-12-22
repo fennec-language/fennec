@@ -88,7 +88,7 @@ def python_dunder(name: str, span: Span) -> Diagnostic:
     elif word == "getitem":
         help = "write `def [](self, at: int) -> T`, which `x[at]` calls"
     elif word == "name" or word == "main":
-        help = "Fennec runs `main` by itself: take out the `if __name__ == \"__main__\":` and the call under it"
+        help = """Fennec runs `main` by itself: take out the `if __name__ == "__main__":` and the call under it"""
     elif word == "del" or word == "enter" or word == "exit":
         help = "nothing runs when a value goes away: open what needs cleaning up with `with`, from a `def` that gives `-> with T` and `lend`s it"
     else:

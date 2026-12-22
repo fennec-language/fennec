@@ -17,19 +17,19 @@ ITEMS = ["arrow", "potion", "bone", "herb", "gem", "scroll", "key", "lantern"]
 # What a client sends to make a user.
 struct NewUser:
     name: str where len(name) > 0 and len(name) <= 40
-    age: int where age >= 13 and age <= 120
+    age: int where 13 <= age <= 120
     email: str where "@" in email
 
 # What a client sends to place an order.
 struct NewOrder:
     user: int where user >= 0
     item: str where len(item) > 0
-    quantity: int where quantity >= 1 and quantity <= 100
+    quantity: int where 1 <= quantity <= 100
     price: int where price >= 0
 
 # What a client sends to change a user's age.
 struct AgeChange:
-    age: int where age >= 13 and age <= 120
+    age: int where 13 <= age <= 120
 
 struct User:
     id: int
@@ -95,23 +95,23 @@ def corpus(seed: int) -> list[str]:
         if kind < 30:
             # Every twentieth new user is too young, and so refused.
             age = 9 if who % 20 == 0 else 13 + amount % 90
-            body = f"{{\"name\": \"fox-{who}\", \"age\": {age}, \"email\": \"fox-{who}@den.example\"}}"
+            body = f"""{{"name": "fox-{who}", "age": {age}, "email": "fox-{who}@den.example"}}"""
             requests.append(written("POST", path="/users", body=body))
         elif kind < 55:
             requests.append(written("GET", path=f"/users/{who}", body=""))
         elif kind < 80:
             item = ITEMS[amount % len(ITEMS)]
             quantity = amount % 12
-            body = f"{{\"user\": {who}, \"item\": \"{item}\", \"quantity\": {quantity}, \"price\": {amount * 3}}}"
+            body = f"""{{"user": {who}, "item": "{item}", "quantity": {quantity}, "price": {amount * 3}}}"""
             requests.append(written("POST", path="/orders", body=body))
         elif kind < 90:
             requests.append(written("GET", path=f"/orders/{who}", body=""))
         elif kind < 95:
-            requests.append(written("PATCH", path=f"/users/{who}", body=f"{{\"age\": {amount}}}"))
+            requests.append(written("PATCH", path=f"/users/{who}", body=f"""{{"age": {amount}}}"""))
         elif kind < 97:
             requests.append(written("GET", path="/stats", body=""))
         elif kind < 98:
-            requests.append(written("POST", path="/users", body="{\"name\": \"fox\", \"age\": }"))
+            requests.append(written("POST", path="/users", body="""{"name": "fox", "age": }"""))
         elif kind < 99:
             requests.append(written("DELETE", path=f"/users/{who}", body=""))
         else:
@@ -142,7 +142,7 @@ def checked_body(request: Request) -> bool:
     return kind == "application/json" and says == len(request.body)
 
 def failed(status: int, message: str) -> Response:
-    return Response(status=status, body=f"{{\"error\": \"{message}\"}}")
+    return Response(status=status, body=f"""{{"error": "{message}"}}""")
 
 # The number at the end of a path like `/users/12`, after `prefix`.
 def number_after(path: str, prefix: str) -> int?:
@@ -186,8 +186,9 @@ def place_order(ref service: Service, request: Request) -> Response:
     if made.user not in service.users: return failed(404, message=f"no user {made.user}")
     order = Order(id=service.next_order, item=made.item, quantity=made.quantity, price=made.price)
     service.next_order += 1
-    service.users[made.user].spent += made.quantity * made.price
-    service.users[made.user].orders += 1
+    ref user = service.users[made.user]
+    user.spent += made.quantity * made.price
+    user.orders += 1
     _ = service.cache.pop(made.user)
     if made.user not in service.orders:
         service.orders[made.user] = []
@@ -199,7 +200,7 @@ def list_orders(service: Service, id: int) -> Response:
     if id not in service.users: return failed(404, message=f"no user {id}")
     orders = service.orders.get(id) else []
     total = sum(order.quantity * order.price for order in orders)
-    mut text = f"{{\"user\": {id}, \"count\": {len(orders)}, \"total\": {total}, \"orders\": ["
+    mut text = f"""{{"user": {id}, "count": {len(orders)}, "total": {total}, "orders": ["""
     first = max(0, len(orders) - SHOWN)
     for at in range(first, len(orders)):
         if at > first:
@@ -257,7 +258,7 @@ def end_day(ref service: Service, day: int):
     spent = sum(user.spent for user in service.users.values())
     placed = sum(len(orders) for orders in service.orders.values())
     busy = [id for id, orders in service.orders.items() if len(orders) >= 10]
-    mut text = f"{{\"day\": {day}, \"users\": {len(service.users)}, \"spent\": {spent}, "
+    mut text = f"""{{"day": {day}, "users": {len(service.users)}, "spent": {spent}, """
     text = text + f"\"orders\": {placed}, \"busy\": {len(busy)}, \"hits\": {{"
     mut first = True
     for name in sorted(service.hits.keys()):
@@ -268,7 +269,6 @@ def end_day(ref service: Service, day: int):
     service.stats = text + "}}"
     service.hits.clear()
     service.cache.clear()
-    return
 
 def main(stdout: Stdout):
     requests = corpus(7)
@@ -283,4 +283,3 @@ def main(stdout: Stdout):
             end_day(ref service, day=(at + 1) // DAY)
     stdout.print(checksum, statuses, len(service.users), len(service.stats))
     stdout.print(service.stats)
-    return

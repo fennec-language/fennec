@@ -29,19 +29,19 @@ def ash() -> Player:
 test "names are spelled the way the text expects":
     assert (
         json.dumps(ash())
-        == "{\"display_name\": \"Ash\", \"hit_points\": 12, \"main_weapon\": {\"damage_bonus\": 2, \"max_range\": 1.5}}"
+        == """{"display_name": "Ash", "hit_points": 12, "main_weapon": {"damage_bonus": 2, "max_range": 1.5}}"""
     )
     assert (
         json.dumps(ash(), names=.CamelCase)
-        == "{\"displayName\": \"Ash\", \"hitPoints\": 12, \"mainWeapon\": {\"damageBonus\": 2, \"maxRange\": 1.5}}"
+        == """{"displayName": "Ash", "hitPoints": 12, "mainWeapon": {"damageBonus": 2, "maxRange": 1.5}}"""
     )
     assert (
         json.dumps(ash().main_weapon, names=.PascalCase)
-        == "{\"DamageBonus\": 2, \"MaxRange\": 1.5}"
+        == """{"DamageBonus": 2, "MaxRange": 1.5}"""
     )
     assert (
         json.dumps(ash().main_weapon, names=.KebabCase)
-        == "{\"damage-bonus\": 2, \"max-range\": 1.5}"
+        == """{"damage-bonus": 2, "max-range": 1.5}"""
     )
 
 test "they read back with the same names":
@@ -56,20 +56,20 @@ test "they read back with the same names":
 
 test "a dict's keys are written as they are":
     scores = {"high_score": 3}
-    assert json.dumps(scores, names=.CamelCase) == "{\"high_score\": 3}"
+    assert json.dumps(scores, names=.CamelCase) == """{"high_score": 3}"""
 
 test "a key no field has is an error, unless it's ignored":
-    text = "{\"displayName\": \"Ash\", \"hitPoints\": 12, \"mainWeapon\": {\"damageBonus\": 2, \"maxRange\": 1.5, \"rarity\": \"rare\"}, \"guild\": \"fox\"}"
+    text = """{"displayName": "Ash", "hitPoints": 12, "mainWeapon": {"damageBonus": 2, "maxRange": 1.5, "rarity": "rare"}, "guild": "fox"}"""
     assert (
         failure(() => json.loads[Player](text, names=.CamelCase)?)
-        == "`Player` has no field \"guild\", but the text has one"
+        == """`Player` has no field "guild", but the text has one"""
     )
     loaded = json.loads[Player](text, names=.CamelCase, extra=.Ignore)?
     assert loaded == ash()
 
 test "a field the text leaves out says how it's spelled there":
     assert (
-        failure(() => json.loads[Weapon]("{\"damageBonus\": 1}", names=.CamelCase)?)
+        failure(() => json.loads[Weapon]("""{"damageBonus": 1}""", names=.CamelCase)?)
         == "`maxRange` is missing"
     )
 

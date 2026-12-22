@@ -216,9 +216,10 @@ struct Planner:
                 into.append(other)
 
     def remove_propagate_from(ref self, place: int) -> list[int]:
-        self.variables[place].determined_by = NONE
-        self.variables[place].walk = WEAKEST
-        self.variables[place].stay = True
+        ref variable = self.variables[place]
+        variable.determined_by = NONE
+        variable.walk = WEAKEST
+        variable.stay = True
         mut unsatisfied = []
         mut todo = [place]
         while True:

@@ -132,7 +132,7 @@ extend Parser:
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return name
-                return f"{name}(\"{text}\")"
+                return f"""{name}("{text}")"""
             case _: return name
 
     ## `del` refused, with the `pop` and `remove` that take an item out written with what it

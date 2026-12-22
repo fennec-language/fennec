@@ -39,7 +39,7 @@ def order(i: int) -> Order:
     match i % 3:
         case 0: return .Hold
         case 1: return .Move(x=i, y=-i)
-        case _: return .Say(text=f"unit {i} says \"hello\"\n")
+        case _: return .Say(text=f"""unit {i} says "hello"\n""")
 
 def unit(i: int) -> Unit:
     kinds = [Kind.Player, Kind.Monster, Kind.Trader]

@@ -91,10 +91,10 @@ shared machine, with the median beside it. A kernel is marked noisy when a media
 than 5% slower than the best, on either side. Each kernel is also built the dev way,
 `fennec build` without `--release`, cached a function at a time, and raced against the
 twin too, so a slip in dev builds shows. Both builds are timed, each from an empty Fennec home
-so no cache helps. The Suite report workflow runs it on
-x86-64 Linux and Arm Linux, where Valgrind counts, and on Arm macOS, after every push to `main`
-and on demand. Arm Linux shares its OS with one and its architecture with the other, so a gap
-between machines shows whether it comes from the code made for x86-64 or from the OS.
+so no cache helps. The Suite report workflow runs it on x86-64 Windows, on x86-64 Linux and Arm
+Linux, where Valgrind counts, and on Arm macOS, after every push to `main` and on demand. In that
+order each machine shares its OS or its architecture with the next, so a gap between two shows
+whether it comes from the code made for one or from the OS.
 Where Valgrind counts, it also simulates the caches, so each kernel shows its first-level data
 cache and last-level misses, Fennec's and the Rust twin's, beside its instructions. The caches
 are fixed (32 KiB first level, 8 MiB last level, 64-byte lines), so the counts are as

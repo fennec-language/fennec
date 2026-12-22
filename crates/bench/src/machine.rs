@@ -14,6 +14,17 @@ pub(crate) fn cpu() -> String {
             .and_then(|output| String::from_utf8(output.stdout).ok())
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty())
+    } else if cfg!(windows) {
+        Command::new("reg")
+            .args([
+                "query",
+                r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+                "/v",
+                "ProcessorNameString",
+            ])
+            .output()
+            .ok()
+            .and_then(|output| from_registry(&String::from_utf8_lossy(&output.stdout)))
     } else {
         std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|text| from_cpuinfo(&text))
     };
@@ -23,6 +34,12 @@ pub(crate) fn cpu() -> String {
 /// How many threads this machine can run at once, or 0 where it doesn't say.
 pub(crate) fn cores() -> usize {
     std::thread::available_parallelism().map_or(0, std::num::NonZero::get)
+}
+
+/// The CPU's name in what `reg query` prints: the value's name, its type, then what it holds.
+fn from_registry(text: &str) -> Option<String> {
+    let (_, name) = text.lines().find_map(|line| line.split_once("REG_SZ"))?;
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
 /// The CPU `/proc/cpuinfo` describes: its model name, or on Arm, which has none, the numbers that
@@ -42,7 +59,7 @@ fn from_cpuinfo(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::from_cpuinfo;
+    use super::{from_cpuinfo, from_registry};
 
     #[test]
     fn cpuinfo_names_the_cpu_on_x86_and_on_arm() {
@@ -51,5 +68,12 @@ mod tests {
         let arm = "processor\t: 0\nBogoMIPS\t: 50.00\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU part\t: 0xd0c\n";
         assert_eq!(from_cpuinfo(arm).as_deref(), Some("implementer 0x41 part 0xd0c"));
         assert_eq!(from_cpuinfo("processor\t: 0\nmodel name\t: \n"), None);
+    }
+
+    #[test]
+    fn the_registry_names_the_cpu_on_windows() {
+        let said = "\r\nHKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0\r\n    ProcessorNameString    REG_SZ    AMD EPYC 7763 64-Core Processor                \r\n\r\n";
+        assert_eq!(from_registry(said).as_deref(), Some("AMD EPYC 7763 64-Core Processor"));
+        assert_eq!(from_registry("ERROR: The system was unable to find the specified registry key"), None);
     }
 }

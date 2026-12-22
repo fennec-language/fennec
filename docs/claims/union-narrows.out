@@ -1,0 +1,5 @@
+7.0
+circle 1.0 a circle of 1.0 Circle(radius=1.0)
+side 2.0 a square of 2.0 Square(side=2.0)
+side 5.0 a line of 5.0 Line(length=5.0)
+[1, "two"]

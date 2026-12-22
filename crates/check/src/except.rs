@@ -55,11 +55,7 @@ impl FnCx<'_> {
         // `except` after what isn't a call is said once its value is known, by `not_after_a_call`:
         // what can't fail is told only that.
         if let ExprKind::Else { .. } = &value.kind {
-            self.error(
-                Diagnostic::new("`except` and `else` don't go on one line", value.span).with_help(
-                    "handle the failure on a line of its own, as `found = f() except why:`, then the `None`, as `x = found else ...`",
-                ),
-            );
+            self.error(except_beside_else(value.span));
         }
         let Some((name, body)) = handler.failure_named() else { return };
         if let Some((subject, arms)) = arms_under(name, body) {
@@ -89,6 +85,23 @@ impl FnCx<'_> {
                 None => self.use_it(name),
             };
             self.error(Diagnostic::new(message, span).with_help(help));
+        }
+    }
+
+    /// `find(name) except LookupError(): None else "nobody"`, where the call gives a `T?`: the `else`
+    /// is the case's own, so it never reaches the call's `None`, though the line reads as if it did.
+    pub(crate) fn else_after_one_case(&mut self, value: &Type, handler: &Expr) {
+        let Type::Result(given, _) = self.checker.settled(value) else { return };
+        if !matches!(self.checker.settled(&given), Type::Optional(_)) {
+            return;
+        }
+        let Some((ONE_CASE, body)) = handler.failure_named() else { return };
+        let Some((_, [arm])) = arms_under(ONE_CASE, body) else { return };
+        if let [Stmt { kind: StmtKind::Expr(gives), .. }] = arm.body.as_slice()
+            && let ExprKind::Else { except: false, .. } = &gives.kind
+            && on_the_line(arm)
+        {
+            self.error(except_beside_else(gives.span));
         }
     }
 
@@ -193,6 +206,18 @@ impl FnCx<'_> {
     pub(crate) fn is_refused_except(&self, span: Span) -> bool {
         self.except_refused.contains(&(span.start, span.end))
     }
+}
+
+/// Whether the one case of `except Case(): value` gives its value on the same line: it starts with
+/// the `:`, and an indented block starts at least a line's end and one column further on.
+fn on_the_line(arm: &MatchArm) -> bool {
+    arm.body.first().is_some_and(|first| first.span.start <= arm.span.start + 2)
+}
+
+fn except_beside_else(at: Span) -> Diagnostic {
+    Diagnostic::new("`except` and `else` don't go on one line", at).with_help(
+        "handle the failure on a line of its own, as `found = f() except why:`, then the `None`, as `x = found else ...`",
+    )
 }
 
 /// The `match` an `except`'s arms are written in as: one statement that's a `match` over the

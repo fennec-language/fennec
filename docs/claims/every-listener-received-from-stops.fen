@@ -1,0 +1,12 @@
+# A `receive` on a channel to `.Every` stops the program where it runs, when the compiler couldn't
+# see the channel was one.
+from std.concurrent import Channel, Closed, channel
+
+def next_of(hits: Channel[int]) -> int?:
+    return hits.receive()
+
+def main(stdout: Stdout) fails Closed:
+    with channel[int](size=4, to=.Every) as hits:
+        hits.send(1)?
+        stdout.print("asks")
+        stdout.print(next_of(hits))

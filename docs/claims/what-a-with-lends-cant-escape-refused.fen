@@ -1,0 +1,73 @@
+# What a `with` lends can't escape its block: it can't be returned, yielded, put in a failure,
+# stored in a place made outside it, sent on a channel, put in a `shared`, or read by an arrow
+# function kept outside it. A struct holding it is borrowed too, and can't leak out.
+from std.concurrent import Channel, Closed
+
+struct Handle:
+    name: str
+
+struct Wrapper:
+    handle: Handle
+
+error Lost:
+    handle: Handle
+
+def opened() -> with Handle:
+    lend Handle(name="a")
+
+def returns() -> Handle:
+    with opened() as handle:
+        return handle
+        # error: this gives back `handle`, which its `with` lends only for its block
+    return Handle(name="b")
+
+def yields() -> Iterator[Handle]:
+    with opened() as handle:
+        yield handle
+        # error: this yields `handle`, which its `with` lends only for its block
+
+def fails_with_it() fails Lost:
+    with opened() as handle:
+        fail Lost(handle=handle)
+        # error: this fails with `handle`, which its `with` lends only for its block
+
+def stores(ref kept: list[Handle]):
+    with opened() as handle:
+        kept.append(handle)
+        # error: this puts `handle` in `kept`, which is made outside the block of the `with` that lends it
+
+def assigns() -> str:
+    mut last = Handle(name="none")
+    with opened() as handle:
+        last = handle
+        # error: this keeps `handle` in `last`, which is made outside the block of the `with` that lends it
+    return last.name
+
+def sends(names: Channel[Handle]) fails Closed:
+    with opened() as handle:
+        names.send(handle)?
+        # error: this puts `handle` in `names`, which is made outside the block of the `with` that lends it
+
+def shares():
+    with opened() as handle:
+        shared kept = handle
+        # error: this puts `handle` in a `shared` value, which its `with` lends only for its block
+        lock kept as held:
+            _ = held.name
+
+def keeps_an_arrow() -> int:
+    mut jobs = list[() -> str]()
+    with opened() as handle:
+        jobs.append(() => handle.name)
+        # error: this puts `handle` in `jobs`, which is made outside the block of the `with` that lends it
+    return len(jobs)
+
+def wraps() -> Wrapper:
+    with opened() as handle:
+        wrapped = Wrapper(handle=handle)
+        return wrapped
+        # error: this gives back `wrapped`, which its `with` lends only for its block
+    return Wrapper(handle=Handle(name="b"))
+
+def main(stdout: Stdout):
+    stdout.print("done")

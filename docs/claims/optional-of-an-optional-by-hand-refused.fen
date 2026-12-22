@@ -1,0 +1,10 @@
+# Writing a `T??` by hand, anywhere a type goes, is a compile error that shows an enum naming each
+# kind of nothing.
+struct Slot:
+    held: int??
+    # error: `int??` is an optional of an optional, which can't be written: its two kinds of nothing would be told apart only by how many `?` there are
+    # help: enum
+
+def found(at: int??) -> int:
+    # error: `int??` is an optional of an optional, which can't be written: its two kinds of nothing would be told apart only by how many `?` there are
+    return at else 0 else 0

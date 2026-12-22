@@ -1,0 +1,23 @@
+# A `shared` value never holds something borrowed from a `with`, never holds one of its own type
+# nor forms a cycle.
+struct Node:
+    next: list[shared Node]
+    # error: a `shared Node` can hold itself
+
+struct Left:
+    other: (shared Right)?
+    # error: a `shared Left` holds a `shared Right`, which holds a `shared Left` again, and `shared` values can't hold each other in a cycle
+
+struct Right:
+    other: (shared Left)?
+    # error: a `shared Right` holds a `shared Left`, which holds a `shared Right` again, and `shared` values can't hold each other in a cycle
+
+def keeps(fs: Fs) fails IoError:
+    with fs.open("a.txt")? as file:
+        shared kept = [file]
+        # error: this puts `file` in a `shared` value, which its `with` lends only for its block
+        lock kept as files:
+            _ = len(files)
+
+def main(stdout: Stdout):
+    stdout.print("done")

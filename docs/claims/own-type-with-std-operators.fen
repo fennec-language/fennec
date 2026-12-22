@@ -1,0 +1,18 @@
+# A program's own type gets operators exactly as `std`'s types do: `Vec2` has them as methods of its
+# own, and a type written the same way does the same.
+from std.math import Vec2
+
+struct Point:
+    x: f32
+    y: f32
+
+    def +(self, other: Point) -> Point:
+        return Point(x=self.x + other.x, y=self.y + other.y)
+
+    def *(self, scale: f32) -> Point:
+        return Point(x=self.x * scale, y=self.y * scale)
+
+def main(stdout: Stdout):
+    theirs = (Vec2(x=1.0, y=2.0) + Vec2(x=3.0, y=4.0)) * 2.0
+    ours = (Point(x=1.0, y=2.0) + Point(x=3.0, y=4.0)) * 2.0
+    stdout.print(theirs.x, theirs.y, ours.x, ours.y)

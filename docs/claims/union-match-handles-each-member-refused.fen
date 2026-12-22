@@ -1,0 +1,11 @@
+# A `match` on a union is checked for exhaustiveness.
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+def named(shape: Circle | Square) -> str:
+    return match shape:
+        # error: this `match` doesn't handle `Square`
+        case Circle(radius=_): "a circle"

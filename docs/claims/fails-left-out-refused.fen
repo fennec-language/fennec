@@ -1,0 +1,16 @@
+# A function that can fail says `fails` in its signature: one that leaves it out is a compile error.
+error TooBig:
+    size: int
+
+def checked(size: int) -> str:
+    # error: `checked` can fail with TooBig, so its signature says `fails TooBig`
+    if size > 9: fail TooBig(size=size)
+    return "fine"
+
+def saved(fs: Fs):
+    # error: `saved` can fail with IoError, so its signature says `fails IoError`
+    fs.write_text("a.txt", "a")?
+
+def main(stdout: Stdout, fs: Fs):
+    saved(fs)?
+    stdout.print(checked(3)?)

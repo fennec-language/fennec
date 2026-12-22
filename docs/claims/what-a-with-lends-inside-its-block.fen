@@ -1,0 +1,47 @@
+# Inside its block, what a `with` lends takes a second name, is read, handed to a function, put in a
+# struct and used to build values. A number, text, bytes or a collection of them it lends is a copy,
+# and leaves as any value does, and so does what's read from it.
+struct Handle:
+    name: str
+    sizes: list[int]
+
+struct Wrapper:
+    handle: Handle
+
+    def first(self) -> int:
+        return self.handle.sizes[0]
+
+def opened() -> with Handle:
+    lend Handle(name="a", sizes=[4, 5])
+
+def number() -> with int:
+    lend 7
+
+def words() -> with list[str]:
+    lend["x", "y"]
+
+def raw() -> with bytes:
+    lend bytes([5])
+
+def described(handle: Handle) -> str:
+    return f"{handle.name} has {len(handle.sizes)}"
+
+def used() -> (str, int, int):
+    with opened() as handle:
+        same = handle
+        wrapped = Wrapper(handle=same)
+        return (described(same), wrapped.first(), sum(handle.sizes))
+    return ("", 0, 0)
+
+def main(stdout: Stdout):
+    stdout.print(used())
+    mut kept = list[int]()
+    with number() as n:
+        kept.append(n)
+    mut kept_words = list[str]()
+    with words() as lent:
+        kept_words = lent
+    mut kept_bytes = bytes([])
+    with raw() as lent:
+        kept_bytes = lent
+    stdout.print(kept, kept_words, kept_bytes)

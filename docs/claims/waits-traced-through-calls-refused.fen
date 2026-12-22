@@ -1,0 +1,39 @@
+# A wait inside a lock is found through calls, methods and interfaces, however many calls down it
+# is, with no annotation, and the error names the lock.
+interface Napper:
+    def nap(self, clock: Clock)
+
+struct Slow:
+    size = 1
+
+    def nap(self, clock: Clock):
+        clock.sleep(1ms)
+
+    def rest(self, clock: Clock):
+        fourth(clock)
+
+def fourth(clock: Clock):
+    clock.sleep(1ms)
+
+def third(clock: Clock):
+    fourth(clock)
+
+def second(clock: Clock):
+    third(clock)
+
+def first(clock: Clock):
+    second(clock)
+
+def by_interface[T: Napper](napper: T, clock: Clock, count: shared int):
+    lock count as _:
+        napper.nap(clock)
+        # error: `nap` waits on `Clock.sleep`
+
+def main(clock: Clock):
+    shared count = 0
+    lock count as _:
+        first(clock)
+        # error: `first` waits on `Clock.sleep`
+        Slow().rest(clock)
+        # error: `rest` waits on `Clock.sleep`
+    by_interface(Slow(), clock, count)

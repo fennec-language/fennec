@@ -1,0 +1,64 @@
+# No waiting inside a lock: no channel sends or receives, pool takes, network calls,
+# `clock.sleep`, `parallel`, a `lend`, or the end of a `with launch`.
+from std.concurrent import Channel, Closed, Crashed, Pool, PoolError, TimedOut
+from std.net import NetError
+
+struct Link:
+    number: int
+
+    def reset(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+def sends(count: shared int, jobs: Channel[int]) fails Closed:
+    lock count as n:
+        jobs.send(n)?
+        # error: `send` waits on a channel's `send` while `n` is locked
+
+def sends_within(count: shared int, jobs: Channel[int]) fails Closed | TimedOut:
+    lock count as n:
+        jobs.send_within(n, 1s)?
+        # error: `send_within` waits on a channel's `send` while `n` is locked
+
+def receives(count: shared int, jobs: Channel[int]):
+    lock count as ref n:
+        n = jobs.receive() else 0
+        # error: `receive` waits on a channel's `receive` while `n` is locked
+
+def takes(count: shared int, links: Pool[Link]) fails PoolError:
+    lock count as ref n:
+        with links.take()? as link:
+            # error: `take` waits on a channel's `receive` while `n` is locked
+            n = link.number
+
+def fetches(count: shared int, net: Net) fails NetError:
+    lock count as ref n:
+        n = net.get("http://localhost/")?.status
+        # error: `Net.get` waits while `n` is locked
+
+def sleeps(count: shared int, clock: Clock):
+    lock count as _:
+        clock.sleep(1ms)
+        # error: `Clock.sleep` waits while `_` is locked
+
+def works(count: shared int, stdout: Stdout):
+    lock count as n:
+        for i in parallel(range(3)):
+            stdout.print(i + n)
+        # error: `parallel` waits while `n` is locked
+
+def lends(count: shared int) -> with int:
+    lock count as n:
+        lend n
+        # error: a `lend` runs its caller's block, which can wait, while `n` is locked
+
+def launches(count: shared int, stdout: Stdout) fails Crashed:
+    lock count as n:
+        with launch(() => stdout.print("task"))?:
+            stdout.print(n)
+        # error: a `with launch` waits for its task where it ends, so not while `n` is locked
+
+def main(stdout: Stdout):
+    stdout.print("done")

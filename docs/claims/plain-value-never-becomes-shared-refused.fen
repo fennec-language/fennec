@@ -1,0 +1,17 @@
+# A plain value never becomes `shared` at a call: making one is written out, with `shared`.
+struct Scores:
+    total = 0
+
+def add(scores: shared Scores, points: int):
+    lock scores as ref held:
+        held.total += points
+
+def main(stdout: Stdout):
+    plain = Scores()
+    add(plain, points=1)
+    # error: `scores` should be a shared Scores, but this is a Scores
+    add(Scores(), points=1)
+    # error: `scores` should be a shared Scores, but this is a Scores
+    shared scores = Scores()
+    add(scores, points=1)
+    stdout.print(scores)

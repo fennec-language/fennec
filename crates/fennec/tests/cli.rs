@@ -28,7 +28,7 @@ fn fennec_in(dir: &Path, args: &[&str], stdin: &str) -> std::io::Result<Output> 
     child.wait_with_output()
 }
 
-fn repo() -> PathBuf {
+pub(crate) fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -1193,7 +1193,7 @@ fn update_says_a_checker_error_once() {
 }
 
 /// A fresh empty folder for one test.
-fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
+pub(crate) fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
     let dir =
         fennec_temp::Temp::at(std::env::temp_dir().join(format!("fennec-cli-{name}-{}", std::process::id())));
     if dir.exists() {
@@ -2578,7 +2578,7 @@ fn every_claim_program_does_what_its_sentence_says() {
 }
 
 /// Whether one claim program does what its sentence says, as compiled, in `dir`.
-fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String> {
     let read =
         |path: &Path| std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()));
     let fennec = |args: &[&str]| fennec_in(dir, args, "").map_err(|why| format!("fennec {args:?}: {why}"));

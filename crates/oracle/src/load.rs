@@ -195,6 +195,14 @@ impl Program {
             self.types.get(ty).and_then(|declared| declared.def.methods.iter().find(|def| def.name == name));
         own.or_else(|| self.extensions.get(ty)?.iter().copied().find(|def| def.name == name))
     }
+
+    /// Every definition of the operator `symbol` on the type called `ty`: one for each type it takes
+    /// on its right.
+    pub(crate) fn operators(&self, ty: &str, symbol: &str) -> Vec<&'static FnDef> {
+        let own = self.types.get(ty).into_iter().flat_map(|declared| declared.def.methods.iter());
+        let extended = self.extensions.get(ty).into_iter().flatten().copied();
+        own.chain(extended).filter(|def| def.name == symbol).collect()
+    }
 }
 
 /// Reads, parses and checks the program at `path`: a `.fen` file, or a kit's folder, with the

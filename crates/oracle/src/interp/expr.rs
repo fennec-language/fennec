@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use fennec_check::{Num, Type};
 use fennec_syntax::{
-    BinOp, CompKind, Expr, ExprKind, FStrPart, MatchArm, Pattern, Span, Stmt, StmtKind, UnaryOp,
+    BinOp, CompKind, Expr, ExprKind, FStrPart, FnDef, MatchArm, Pattern, Span, Stmt, StmtKind, UnaryOp,
 };
 
 use super::{Flow, Interp, MOST_ITEMS, Place, Run, Step, crash, position, unsupported};
@@ -152,11 +152,14 @@ impl Interp {
                 self.binary_values(*op, left, right, expr.span)
             }
             ExprKind::Cond { then, cond, otherwise } => {
-                if self.truth(cond)? {
-                    self.eval(then)
-                } else {
-                    self.eval(otherwise)
-                }
+                let given = if self.truth(cond)? { then } else { otherwise };
+                let value = self.eval(given)?;
+                // The side taken may be typed with fewer levels of optional than the whole.
+                let wanted = match self.static_type(expr.span) {
+                    Some(ty @ Type::Optional(_)) => super::typed::levels(&ty),
+                    _ => 0,
+                };
+                Ok(self.put_in(value, given.span, wanted))
             }
             ExprKind::Else { value, default, except } => self.else_expr(value, default, *except),
             ExprKind::Try { value, context: None } => self.eval(value),
@@ -472,7 +475,7 @@ impl Interp {
             }
             (Value::Instance(instance), right) => {
                 let symbol = op.symbol();
-                match self.program.method(&instance.ty, symbol) {
+                match self.operator(&instance.ty, symbol, &right)? {
                     Some(def) => {
                         let receiver = super::calls::Receiver::Value(Value::Instance(instance));
                         self.call_def(
@@ -495,6 +498,26 @@ impl Interp {
             (left, right) => {
                 unsupported(format!("`{}` on a {} and a {}", op.symbol(), left.kind(), right.kind()))
             }
+        }
+    }
+
+    /// The definition of the operator `symbol` that `ty` with `right` on its right calls: the one that
+    /// takes the type `right` is, when `ty` defines it for more than one.
+    fn operator(&self, ty: &str, symbol: &str, right: &Value) -> Run<Option<&'static FnDef>> {
+        let defined = self.program.operators(ty, symbol);
+        if defined.len() < 2 {
+            return Ok(defined.first().copied());
+        }
+        let mut taking = Vec::new();
+        for def in defined {
+            let Some(written) = def.params.get(1).and_then(|param| param.ty.as_ref()) else { continue };
+            if self.has_type(right, &written.name)? {
+                taking.push(def);
+            }
+        }
+        match taking.as_slice() {
+            [def] => Ok(Some(def)),
+            _ => unsupported(format!("which `{symbol}` of a {ty} takes a {}", right.kind())),
         }
     }
 

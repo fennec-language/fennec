@@ -1,0 +1,17 @@
+# An `else` for the call's own result on the same line as its `except` is refused, with the two-line
+# form shown.
+error LookupError:
+    reason: str
+
+def find_user(name: str) -> str? fails LookupError:
+    if name == "": fail LookupError(reason="no name")
+    return None
+
+def main(stdout: Stdout):
+    user = find_user("a") except LookupError(): None else "nobody"
+    # error: `except` and `else` don't go on one line
+    # help: x
+    stdout.print(user)
+    either = find_user("b") except LookupError():
+        None else "either"
+    stdout.print(either)

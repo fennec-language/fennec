@@ -1,0 +1,10 @@
+# A type defines an operator once for each right-hand type.
+struct Time:
+    seconds: float
+
+    def -(self, other: float) -> float:
+        return self.seconds - other
+
+    def -(self, length: float) -> Time:
+        # error: `Time` already has a `-` taking float on its right
+        return Time(seconds=self.seconds - length)

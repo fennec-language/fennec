@@ -1,0 +1,16 @@
+# The name after `except` is lowercase: a capitalized one would read as Python's "catch `TimedOut`",
+# so it's a compile error that shows both ways to write it.
+error TimedOut:
+    after: int
+
+def receive(at: int) -> int fails TimedOut:
+    if at == 2: fail TimedOut(after=5)
+    return at
+
+def main(stdout: Stdout):
+    found = receive(1) except TimedOut:
+        # error: `TimedOut` after `except` would name any failure
+        # help: write `except TimedOut():` to handle only `TimedOut`, or a lowercase name to handle any failure
+        stdout.print("late")
+        return
+    stdout.print(found)

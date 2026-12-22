@@ -1,0 +1,38 @@
+# A `lock` inside another `lock` is a compile error, however many calls down it's taken, through
+# an interface too, where the error names the implementation that takes the lock.
+interface Counter:
+    def count(self) -> int
+
+struct Shared:
+    held: shared int
+
+    def count(self) -> int:
+        lock self.held as n:
+            return n
+
+def read(count: shared int) -> int:
+    lock count as n:
+        return n
+
+def deeper(count: shared int) -> int:
+    return read(count)
+
+def through[T: Counter](counter: T, total: shared int):
+    lock total as ref n:
+        n += counter.count()
+        # error: `count` takes `self.held`'s lock while `n` is locked
+
+def main(stdout: Stdout):
+    shared first = 1
+    shared second = 2
+    lock first as ref a:
+        lock second as b:
+            # error: this `lock` waits for another lock while `a` is locked
+            a += b
+    lock first as ref a:
+        a += deeper(second)
+        # error: `deeper` takes `count`'s lock while `a` is locked
+    through(Shared(held=first), second)
+    lock first, second as ref a, b:
+        a += b
+    stdout.print(first)

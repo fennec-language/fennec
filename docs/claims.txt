@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 664
+at most | none yet | 429
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -158,260 +158,260 @@ program-never-sees-tag-id | refused | docs/claims/id-cant-be-ordered-refused.fen
 id-local-process-table | explains | read
 name-something-across-servers-send | explains | read
 id-from-another-table-finds | runs | examples/id_in_a_map.fen crates/fennec/tests/llvm/stdlib.rs::ids_from_another_table_match_what_was_pinned
-four-questions-each-with-own | none yet
-question-words-can-change-mut | none yet
-every-borrow-lives-in-block | none yet
-typical-game-uses-none-beyond | none yet
-shared-t-type-goes-in | none yet
-works-any-type | none yet
+four-questions-each-with-own | explains | read
+question-words-can-change-mut | explains | read
+every-borrow-lives-in-block | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/shared-holds-nothing-lent-refused.fen docs/claims/local-ref-refused.fen
+typical-game-uses-none-beyond | explains | read
+shared-t-type-goes-in | runs | docs/claims/shared-in-fields-and-collections.fen examples/locks.fen
+works-any-type | runs | docs/claims/shared-in-fields-and-collections.fen
 not-built-yet-shared-value | not built
-compile-error-says-write-type | none yet
-generic-struct-may-still-hold | none yet
-shared-value-made-in-function | none yet
-there-no-top-level-shared | none yet
-making-one-from-plain-value | none yet
-plain-value-never-becomes-shared | none yet
-reached-only-inside-lock-x | none yet
-s-takes-whole-new-value | none yet
-any-way-out-block-releases | none yet
-leaving-with-return-break-continue | none yet
-no-waiting-inside-lock-no | none yet
-printing-local-files-fine | none yet
-wait-first-then-lock | none yet
-compile-error-traced-across-whole | none yet
-call-through-function-value-followed | none yet
-deadlocks-cant-compile | none yet
-no-lock-taken-inside-another | none yet
-two-values-compiler-cant-tell | none yet
-naming-same-value-twice-in | none yet
-lock-inside-another-lock-compile | none yet
-rounds-parallel-loop-take-lock | none yet
-list-each-round-appends-comes | none yet
-there-no-shared-name-declaration | none yet
-interfaces-function-values-traced-across | none yet
-error-names-implementation-takes-lock | none yet
-shared-value-holds-plain-values | none yet
-never-holds-one-own-type | none yet
+compile-error-says-write-type | refused | docs/claims/shared-type-parameter-refused.fen crates/check/tests/shared.rs::a_shared_value_of_a_type_parameter_isnt_built_yet
+generic-struct-may-still-hold | runs | docs/claims/generic-struct-holds-a-written-out-shared.fen
+shared-value-made-in-function | runs | docs/claims/shared-is-one-value.fen docs/claims/generic-struct-holds-a-written-out-shared.fen docs/claims/no-top-level-shared-refused.fen
+there-no-top-level-shared | refused | docs/claims/no-top-level-shared-refused.fen docs/claims/top-level-shared-name-refused.fen
+making-one-from-plain-value | refused | docs/claims/plain-value-never-becomes-shared-refused.fen
+plain-value-never-becomes-shared | refused | docs/claims/plain-value-never-becomes-shared-refused.fen crates/check/tests/safety.rs::a_plain_value_isnt_given_where_a_shared_one_goes
+reached-only-inside-lock-x | refused | docs/claims/shared-outside-its-lock-refused.fen docs/claims/lock-takes-a-whole-new-value.fen
+s-takes-whole-new-value | runs | docs/claims/lock-takes-a-whole-new-value.fen
+any-way-out-block-releases | runs | docs/claims/every-way-out-of-a-lock.fen
+leaving-with-return-break-continue | runs | docs/claims/every-way-out-of-a-lock.fen crates/fennec/tests/llvm/locks.rs::a_crash_in_a_lock_puts_back_what_it_changed
+no-waiting-inside-lock-no | refused | docs/claims/no-waiting-inside-a-lock-refused.fen
+printing-local-files-fine | runs | docs/claims/printing-and-files-inside-a-lock.fen
+wait-first-then-lock | runs | docs/claims/printing-and-files-inside-a-lock.fen
+compile-error-traced-across-whole | refused | docs/claims/waits-traced-through-calls-refused.fen crates/check/tests/shared.rs::nothing_waits_inside_a_lock
+call-through-function-value-followed | refused | crates/check/tests/shared.rs::a_function_value_called_inside_a_lock_is_followed_to_what_it_holds crates/check/tests/shared.rs::a_function_value_waits_inside_a_lock_however_it_is_held
+deadlocks-cant-compile | refused | docs/claims/lock-inside-a-lock-refused.fen docs/claims/no-waiting-inside-a-lock-refused.fen docs/claims/waits-traced-through-calls-refused.fen
+no-lock-taken-inside-another | refused | docs/claims/lock-inside-a-lock-refused.fen docs/claims/two-from-one-dict-lock-together.fen
+two-values-compiler-cant-tell | runs | docs/claims/two-from-one-dict-lock-together.fen
+naming-same-value-twice-in | runs | docs/claims/same-value-twice-in-a-lock.fen docs/claims/same-value-twice-in-a-lock-refused.fen
+lock-inside-another-lock-compile | refused | docs/claims/lock-inside-a-lock-refused.fen
+rounds-parallel-loop-take-lock | runs | crates/fennec/tests/claims.rs::a_parallel_loops_rounds_lock_in_any_order
+list-each-round-appends-comes | runs | crates/fennec/tests/claims.rs::a_parallel_loops_rounds_lock_in_any_order
+there-no-shared-name-declaration | refused | docs/claims/old-shared-forms-refused.fen crates/check/tests/shared.rs::a_shared_declaration_and_a_with_on_it_are_refused_with_a_fix
+interfaces-function-values-traced-across | refused | docs/claims/waits-traced-through-calls-refused.fen docs/claims/lock-inside-a-lock-refused.fen crates/check/tests/shared.rs::an_interface_method_inside_a_lock_counts_if_any_type_s_waits
+error-names-implementation-takes-lock | refused | docs/claims/lock-inside-a-lock-refused.fen
+shared-value-holds-plain-values | refused | docs/claims/shared-holds-nothing-lent-refused.fen docs/claims/shared-holds-plain-and-shared.fen
+never-holds-one-own-type | refused | docs/claims/shared-holds-nothing-lent-refused.fen docs/claims/shared-holds-plain-and-shared.fen crates/check/tests/shared.rs::shared_values_never_hold_each_other_in_a_cycle
 cant-store-function-captures-shared | none yet
-shown-as-what-holds-read | none yet
+shown-as-what-holds-read | runs | docs/claims/shared-shown-as-what-it-holds.fen crates/fennec/tests/llvm/locks.rs::a_failed_assert_shows_what_a_shared_value_holds
 shared-value-never-compared-nor | refused | crates/check/tests/shared.rs::a_shared_value_is_compared_only_inside_its_lock crates/fennec/tests/llvm/locks.rs::shared_values_inside_other_values_cant_be_compared
 what-holds-would-read-under | explains | read
 compare-where-true-inside-lock | runs | docs/claims/compare-inside-the-lock.fen
 ask-whether-two-same-one | explains | read
-inside-lock-body-nothing-shows | none yet
-use-name-lock-gives-after | none yet
+inside-lock-body-nothing-shows | refused | docs/claims/shared-shown-inside-a-lock-refused.fen crates/check/tests/shared.rs::a_shared_value_isnt_shown_inside_a_lock_body
+use-name-lock-gives-after | runs | docs/claims/printing-and-files-inside-a-lock.fen docs/claims/shared-shown-inside-a-lock-refused.fen
 memory-freed-when-last-holder | none yet
-end-with-block-where-what | none yet
-failure-while-finishing-with-statement | none yet
-examples-sources-fen-writes-sources | none yet
-fs-create-path-durable-false | none yet
+end-with-block-where-what | runs | docs/claims/with-block-finishes-at-its-end.fen
+failure-while-finishing-with-statement | runs | docs/claims/with-block-finishes-at-its-end.fen
+examples-sources-fen-writes-sources | runs | examples/sources.fen examples/files.fen
+fs-create-path-durable-false | runs | docs/claims/files-in-place-when-the-block-ends.fen examples/std_fs.fen
 in-task-file-disk-waits | none yet
-sqlite-transactions-sources-too-in | none yet
-with-lends-you-something-for | none yet
-only-way-hold-file-socket | none yet
-what-lends-cant-escape-block | none yet
-each-compile-error | none yet
-second-name-for-inside-block | none yet
-holds-for-struct-enum-value | none yet
-number-text-bytes-lends-collection | none yet
-channel-end-channel-sender-inbox | none yet
-struct-holding-something-borrowed-borrowed | none yet
-several-handles-in-one-with | none yet
-if-one-fails-open-ones | none yet
+sqlite-transactions-sources-too-in | runs | examples/std_sqlite.fen crates/oracle/tests/programs.rs::a_transaction_is_kept_when_its_block_ends_and_undone_when_it_fails
+with-lends-you-something-for | runs | docs/claims/what-a-with-lends-inside-its-block.fen docs/claims/with-block-finishes-at-its-end.fen
+only-way-hold-file-socket | refused | docs/claims/only-a-with-holds-a-file-refused.fen
+what-lends-cant-escape-block | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/what-a-with-lends-inside-its-block.fen
+each-compile-error | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen
+second-name-for-inside-block | runs | docs/claims/what-a-with-lends-inside-its-block.fen
+holds-for-struct-enum-value | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen
+number-text-bytes-lends-collection | runs | docs/claims/what-a-with-lends-inside-its-block.fen
+channel-end-channel-sender-inbox | runs | docs/claims/channel-end-leaves-its-block.fen
+struct-holding-something-borrowed-borrowed | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/what-a-with-lends-inside-its-block.fen
+several-handles-in-one-with | runs | docs/claims/several-handles-in-one-with.fen examples/with_several.fen
+if-one-fails-open-ones | runs | docs/claims/several-handles-in-one-with.fen
 with-conn-split-as-reader | none yet
-several-names-split-what-source | none yet
+several-names-split-what-source | runs | examples/with_several.fen
 not-built-yet-conn-split | not built
-with-never-locks | none yet
-writing-your-own-takes-with | none yet
-setup-goes-above-cleanup-below | none yet
-file-stream-fails-with-ioerror | none yet
-case-holds-facts-handler-would | none yet
-message-makes-sentence-as-nothing | none yet
-other-from-call-path-starts | none yet
-file-own-methods-as-file | none yet
-holds-real-file-system-test | none yet
-fs-read-text-if-present | none yet
-fs-create-syncs-file-disk | none yet
-fs-write-text-fs-write | none yet
-durable-false-skips-both-syncs | none yet
+with-never-locks | refused | docs/claims/shared-outside-its-lock-refused.fen docs/claims/task-borrows-what-a-with-lent.fen
+writing-your-own-takes-with | refused | docs/claims/source-that-lends-badly-refused.fen docs/claims/with-block-finishes-at-its-end.fen crates/check/tests/shared.rs::a_with_source_that_can_finish_without_lending_is_refused
+setup-goes-above-cleanup-below | runs | docs/claims/with-block-finishes-at-its-end.fen examples/sources.fen
+file-stream-fails-with-ioerror | runs | docs/claims/io-errors-by-case.fen examples/std_fs.fen
+case-holds-facts-handler-would | runs | docs/claims/io-errors-by-case.fen examples/std_fs.fen
+message-makes-sentence-as-nothing | runs | docs/claims/io-errors-by-case.fen
+other-from-call-path-starts | runs | docs/claims/io-errors-by-case.fen
+file-own-methods-as-file | runs | docs/claims/files-in-place-when-the-block-ends.fen examples/files.fen
+holds-real-file-system-test | runs | docs/claims/io-errors-by-case.fen examples/std_fs.fen
+fs-read-text-if-present | runs | docs/claims/files-in-place-when-the-block-ends.fen docs/claims/io-errors-by-case.fen examples/std_fs.fen
+fs-create-syncs-file-disk | outside | crates/rt/src/stdlib/fs.rs::a_file_whose_end_fails_leaves_its_target_as_it_was docs/claims/files-in-place-when-the-block-ends.fen
+fs-write-text-fs-write | outside | crates/rt/src/stdlib/fs.rs::a_whole_write_that_fails_leaves_the_file_as_it_was crates/rt/src/stdlib/fs.rs::a_run_killed_partway_leaves_its_target_old_or_new
+durable-false-skips-both-syncs | outside | crates/rt/src/stdlib/fs.rs::a_whole_write_that_fails_leaves_the_file_as_it_was docs/claims/files-in-place-when-the-block-ends.fen
 device-pipe-written-where | none yet
-file-in-folder-program-cant | none yet
-run-killed-partway-leaves-file | none yet
-closing-writer-flushes-failed-flush | none yet
-std-io-writer-write-write | none yet
-files-both-connection-both-through | none yet
-json-csv-pack-dump-value | none yet
-stderr-writer-as-standard-output | none yet
-standard-input-reader-through-stdin | none yet
-code-after-lend-runs-when | none yet
-failure-becomes-with-statement-failure | none yet
-return-break-continue-in-caller | none yet
-lend-x-except-runs-when | none yet
-one-bare-except-since-cleanup | none yet
-also-one-except-runs-for | none yet
-with-several-handles-every-one | none yet
-cleanup-fails-added-block-failure | none yet
-crash-crash-waits-while-cleanups | none yet
-crash-cleanup-runs-as-written | none yet
-for-failed-block-cleanup-x | none yet
-deeper-in-line-with-inside | none yet
-there-nothing-for-caller-finish | none yet
-interface-can-source-as-def | none yet
-generic-function-using-def-saved | none yet
-method-cant-call-one-as | none yet
-source-cant-lend-while-holds | none yet
-opening-file-inside-lock-fine | none yet
-for-conn-in-parallel-server | none yet
-plain-loop-not-for-ref | none yet
-generator-cant-lend-items-there | none yet
-tasks-started-inside-with-may | none yet
-from-many-tasks-once-only | none yet
-launch-runs-function-alongside-you | none yet
-only-ever-written-as-with | none yet
-arrow-call-you-d-write | none yet
-launch-own-options-stop-after | none yet
-parameter-typed-inbox-t-makes | none yet
-enum-protocol-you-can-only | none yet
-task-with-no-messages-takes | none yet
-line-covers-task-with-launch | none yet
+file-in-folder-program-cant | outside | crates/rt/src/stdlib/fs.rs::a_file_in_a_folder_that_cant_be_added_to_isnt_written_in_place
+run-killed-partway-leaves-file | outside | crates/rt/src/stdlib/fs.rs::a_run_killed_partway_leaves_its_target_old_or_new crates/rt/src/stdlib/fs.rs::what_gone_runs_left_is_cleared_when_a_folder_is_first_written
+closing-writer-flushes-failed-flush | outside | crates/rt/src/stdlib/fs.rs::a_file_whose_end_fails_leaves_its_target_as_it_was
+std-io-writer-write-write | runs | examples/std_io.fen examples/std_fs.fen
+files-both-connection-both-through | runs | examples/std_io.fen
+json-csv-pack-dump-value | runs | examples/std_io.fen
+stderr-writer-as-standard-output | runs | examples/std_io.fen
+standard-input-reader-through-stdin | runs | crates/fennec/tests/cli.rs::stdin_is_a_reader_through_reader
+code-after-lend-runs-when | runs | docs/claims/with-block-finishes-at-its-end.fen
+failure-becomes-with-statement-failure | runs | docs/claims/with-block-finishes-at-its-end.fen
+return-break-continue-in-caller | runs | docs/claims/with-block-finishes-at-its-end.fen
+lend-x-except-runs-when | runs | docs/claims/with-block-finishes-at-its-end.fen docs/claims/crash-runs-the-cleanups.fen docs/claims/cleanup-that-fails-adds-a-note.fen
+one-bare-except-since-cleanup | runs | docs/claims/every-way-out-of-a-lock.fen crates/fennec/tests/llvm/cleanup.rs::every_way_out_of_a_with_block_runs_its_cleanup
+also-one-except-runs-for | runs | docs/claims/crash-runs-the-cleanups.fen
+with-several-handles-every-one | runs | docs/claims/several-handles-in-one-with.fen docs/claims/crash-runs-the-cleanups.fen
+cleanup-fails-added-block-failure | runs | docs/claims/cleanup-that-fails-adds-a-note.fen
+crash-crash-waits-while-cleanups | runs | docs/claims/cleanup-that-crashes-too.fen docs/claims/crash-runs-the-cleanups.fen crates/fennec/tests/llvm/cleanup.rs::a_crash_runs_the_cleanups_of_the_blocks_it_leaves
+crash-cleanup-runs-as-written | runs | crates/fennec/tests/llvm/cleanup.rs::a_crash_runs_a_cleanup_as_its_written_whatever_is_in_it
+for-failed-block-cleanup-x | runs | crates/fennec/tests/llvm/cleanup.rs::a_cleanups_failing_assignment_is_a_note_on_the_blocks_failure
+deeper-in-line-with-inside | runs | crates/oracle/tests/programs.rs::an_error_carries_notes_and_a_failing_cleanup_notes_or_replaces_it crates/fennec/tests/llvm/cleanup.rs::a_crash_runs_a_cleanup_as_its_written_whatever_is_in_it
+there-nothing-for-caller-finish | runs | docs/claims/with-block-finishes-at-its-end.fen docs/claims/files-in-place-when-the-block-ends.fen
+interface-can-source-as-def | runs | docs/claims/source-in-an-interface.fen
+generic-function-using-def-saved | runs | docs/claims/source-in-an-interface.fen
+method-cant-call-one-as | refused | docs/claims/method-calling-an-interfaces-source-refused.fen crates/check/tests/lent.rs::an_interfaces_source_runs_from_a_generic_function_not_a_method
+source-cant-lend-while-holds | refused | docs/claims/source-that-lends-badly-refused.fen crates/check/tests/shared.rs::a_source_cant_lend_inside_a_lock
+opening-file-inside-lock-fine | runs | docs/claims/printing-and-files-inside-a-lock.fen
+for-conn-in-parallel-server | runs | examples/std_net.fen crates/fennec/tests/parallel.rs::a_native_server_runs_each_connection_as_its_own_task
+plain-loop-not-for-ref | refused | docs/claims/for-ref-over-a-server-refused.fen
+generator-cant-lend-items-there | refused | docs/claims/generator-cant-lend-refused.fen
+tasks-started-inside-with-may | runs | docs/claims/task-borrows-what-a-with-lent.fen
+from-many-tasks-once-only | refused | docs/claims/tasks-only-read-what-a-with-lent-refused.fen docs/claims/task-borrows-what-a-with-lent.fen
+launch-runs-function-alongside-you | runs | docs/claims/launch-with-an-inbox.fen crates/fennec/tests/llvm/tasks.rs::launched_tasks_run_beside_their_block_natively
+only-ever-written-as-with | refused | docs/claims/launch-only-in-a-with-refused.fen
+arrow-call-you-d-write | runs | docs/claims/launch-with-an-inbox.fen crates/check/tests/library.rs::with_launch_takes_an_arrow_its_inbox_and_its_own_options
+launch-own-options-stop-after | runs | docs/claims/launch-with-an-inbox.fen crates/check/tests/library.rs::with_launch_takes_an_arrow_its_inbox_and_its_own_options
+parameter-typed-inbox-t-makes | runs | docs/claims/launch-with-an-inbox.fen
+enum-protocol-you-can-only | refused | docs/claims/launch-an-inbox-takes-only-its-cases-refused.fen docs/claims/launch-with-an-inbox.fen
+task-with-no-messages-takes | runs | docs/claims/launch-with-an-inbox.fen
+line-covers-task-with-launch | runs | docs/claims/task-failure-comes-out-of-its-block.fen
 task-call-takes-no-own | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
-inbox-size-16-unless-given | none yet
-task-runs-runtime-threads-with | none yet
+inbox-size-16-unless-given | runs | crates/fennec/tests/claims.rs::an_inbox_holds_sixteen_unless_inbox_size_says
+task-runs-runtime-threads-with | runs | docs/claims/task-gets-its-own-copy.fen crates/fennec/tests/llvm/tasks.rs::launched_tasks_run_beside_their_block_natively
 not-built-yet-yield-inside | not built
-channels-always-bounded-send-waits | none yet
-both-ends-plain-values-there | none yet
-send-message-fails-with-closed | none yet
-receive-gives-t-next-message | none yet
-receive-within-d-gives-t | none yet
-holds-for-channel-inbox-sender | none yet
-channel-closes-when-with-block | none yet
-workers-reading-one-queue-end | none yet
-channel-you-set-up-yourself | none yet
-std-concurrent-channel-t-ends | none yet
-each-message-copied-across-as | none yet
-channel-message-may-optional-as | none yet
-receive-then-gives-int-none | none yet
-optional-inside-tuple-struct-enum | none yet
-channel-delivers-each-message-one | none yet
-to-every-gives-every-listener | none yet
-with-every-send-never-waits | none yet
-listener-asks-with-for-hit | none yet
-hits-inbox-listener-own-too | none yet
-plain-hits-receive-receive-within | none yet
-loop-over-take-inbox | none yet
-there-no-separate-events-type | none yet
-program-stops-with-report-when | none yet
-covers-channel-sends-receives-blocks | none yet
+channels-always-bounded-send-waits | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so crates/fennec/tests/llvm/tasks.rs::a_channel_of_no_size_fails_where_its_made
+both-ends-plain-values-there | runs | crates/fennec/tests/claims.rs::workers_end_when_their_queue_is_closed_and_drained
+send-message-fails-with-closed | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
+receive-gives-t-next-message | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so docs/claims/optional-messages.fen
+receive-within-d-gives-t | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
+holds-for-channel-inbox-sender | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
+channel-closes-when-with-block | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so docs/claims/channel-end-leaves-its-block.fen
+workers-reading-one-queue-end | runs | crates/fennec/tests/claims.rs::workers_end_when_their_queue_is_closed_and_drained crates/fennec/tests/llvm/tasks.rs::workers_drain_a_closed_queue_then_end
+channel-you-set-up-yourself | refused | docs/claims/channel-only-by-its-function-refused.fen docs/claims/optional-messages.fen
+std-concurrent-channel-t-ends | runs | docs/claims/channel-end-leaves-its-block.fen crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
+each-message-copied-across-as | runs | docs/claims/task-gets-its-own-copy.fen
+channel-message-may-optional-as | runs | docs/claims/optional-messages.fen
+receive-then-gives-int-none | runs | docs/claims/optional-messages.fen
+optional-inside-tuple-struct-enum | runs | docs/claims/optional-messages.fen
+channel-delivers-each-message-one | runs | crates/fennec/tests/claims.rs::workers_end_when_their_queue_is_closed_and_drained
+to-every-gives-every-listener | runs | examples/channel_to_every.fen
+with-every-send-never-waits | runs | docs/claims/every-listener-behind-fails.fen examples/channel_drop_oldest.fen
+listener-asks-with-for-hit | runs | examples/channel_drop_oldest.fen
+hits-inbox-listener-own-too | runs | examples/channel_to_every.fen docs/claims/every-listener-behind-fails.fen
+plain-hits-receive-receive-within | refused | docs/claims/every-listener-by-hand-refused.fen docs/claims/every-listener-received-from-stops.fen
+loop-over-take-inbox | runs | examples/channel_to_every.fen examples/channel_drop_oldest.fen
+there-no-separate-events-type | explains | read
+program-stops-with-report-when | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
+covers-channel-sends-receives-blocks | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
 wait-with-time-limit-anything | none yet
-waits-through-parallel-call-caught | none yet
-run-recorded-stopped-same-way | none yet
-listener-wait-channel-every-one | none yet
-postgres-connect-always-lends-pool | none yet
-pool-size-10-wait-30s | none yet
-with-db-transaction-as-tx | none yet
-when-every-connection-in-use | none yet
-each-connection-lives-inside-one | none yet
-block-uses-connection-itself-nothing | none yet
-block-fails-crashes-connection-reset | none yet
-pools-written-in-plain-fennec | none yet
-when-with-launch-block-ends | none yet
-if-still-running-after-stop | none yet
-wait-cut-short-stop-ends | none yet
-block-failed-cuts-them-short | none yet
-task-failure-comes-out-where | none yet
-crash-ends-only-own-task | none yet
+waits-through-parallel-call-caught | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_through_a_parallel_calls_ranges_says_each_range
+run-recorded-stopped-same-way | runs | crates/fennec/tests/llvm/tasks.rs::a_recorded_deadlock_replays_to_the_same_report crates/rt/src/replay/tests.rs::a_replay_that_deadlocks_where_its_recording_didnt_has_diverged
+listener-wait-channel-every-one | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
+postgres-connect-always-lends-pool | outside | crates/fennec/tests/llvm/servers.rs::postgres_works_against_a_real_server crates/syntax/src/stdlib/postgres.fen
+pool-size-10-wait-30s | runs | docs/claims/postgres-pool-settings.fen
+with-db-transaction-as-tx | outside | crates/fennec/tests/llvm/servers.rs::postgres_works_against_a_real_server
+when-every-connection-in-use | runs | examples/std_pool.fen
+each-connection-lives-inside-one | runs | examples/std_pool.fen
+block-uses-connection-itself-nothing | runs | examples/std_pool.fen
+block-fails-crashes-connection-reset | runs | examples/std_pool.fen examples/std_pool_edges.fen
+pools-written-in-plain-fennec | runs | examples/std_pool.fen
+when-with-launch-block-ends | runs | docs/claims/launch-with-an-inbox.fen crates/rt/src/embed/serve/launch/tests.rs::a_task_that_ends_in_time_is_waited_for_and_not_stopped
+if-still-running-after-stop | outside | crates/rt/src/embed/serve/launch/tests.rs::a_task_still_running_after_stop_after_is_stopped_and_ends_quietly crates/rt/src/embed/serve/launch/tests.rs::a_stop_cuts_a_socket_read_short crates/fennec/tests/llvm/tasks.rs::a_stop_cuts_a_tasks_read_of_standard_input_short
+wait-cut-short-stop-ends | runs | crates/fennec/tests/llvm/tasks.rs::the_second_launch_in_a_function_keeps_its_stop_after crates/rt/src/embed/serve/launch/tests.rs::a_task_still_running_after_stop_after_is_stopped_and_ends_quietly
+block-failed-cuts-them-short | outside | crates/rt/src/embed/serve/launch/tests.rs::a_block_that_failed_stops_its_task_at_once
+task-failure-comes-out-where | runs | docs/claims/task-failure-comes-out-of-its-block.fen
+crash-ends-only-own-task | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
 report-goes-standard-error-as | none yet
-http-server-answers-request-with | none yet
+http-server-answers-request-with | outside | crates/fennec/tests/llvm/servers.rs::a_server_answers_a_crashed_handler_with_a_500
 task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
-task-inbox-own-closes-when | none yet
+task-inbox-own-closes-when | runs | crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
 task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long
-receive-then-gives-none-send | none yet
-crash-inside-lock-x-as | none yet
-runtime-puts-back-every-value | none yet
-fail-leaving-lock-as-ref | none yet
-covers-one-lock-statement-all | none yet
-keep-change-still-fail-decide | none yet
-there-nothing-write-no-new | none yet
-nothing-else-rolls-back-outside | none yet
-compiler-saves-old-value-before | none yet
+receive-then-gives-none-send | runs | crates/fennec/tests/llvm/tasks.rs::a_task_s_crash_ends_its_launcher_s_wait_on_a_channel crates/fennec/tests/parallel.rs::a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in
+crash-inside-lock-x-as | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/llvm/locks.rs::random_changes_under_a_lock_are_undone_by_a_crash
+runtime-puts-back-every-value | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/llvm/locks.rs::changes_in_place_under_a_lock_are_undone_exactly
+fail-leaving-lock-as-ref | runs | docs/claims/every-way-out-of-a-lock.fen docs/claims/lock-rolls-back-only-itself.fen
+covers-one-lock-statement-all | runs | docs/claims/lock-rolls-back-only-itself.fen
+keep-change-still-fail-decide | runs | docs/claims/lock-rolls-back-only-itself.fen
+there-nothing-write-no-new | runs | docs/claims/crash-under-a-lock.fen docs/claims/lock-rolls-back-only-itself.fen
+nothing-else-rolls-back-outside | runs | crates/oracle/tests/programs.rs::a_change_through_its_own_index_that_fails_partway_is_written_back
+compiler-saves-old-value-before | cost | crates/fennec/tests/llvm/saving.rs::a_write_nothing_after_can_undo_goes_unsaved_and_the_rest_go_back
 values-taken-out-freed-when | none yet
-sending-closed-channel-fails-cleanly | none yet
-not-in-language-del-destructors | none yet
-left-for-when-real-programs | none yet
-union-mixes-types-already-exist | none yet
-each-value-held-in-place | none yet
-if-x-is-circle-narrows | none yet
-after-if-x-is-circle | none yet
-method-every-member-union-too | none yet
-with-source-every-member-union | none yet
-called-field-holding-union-which | none yet
-none-never-member-str-none | none yet
-optional-optional-t-forms-only | none yet
-writing-one-hand-anywhere-type | none yet
-failures-stay-separate-function-can | none yet
-function-can-fail-says-fails | none yet
-one-leaves-out-compile-error | none yet
-main-may-leave-out-since | none yet
-failure-always-error-type-fail | none yet
-handled-call-under-failures | none yet
-parameter-with-default-passed-name | none yet
-empty-collection-default-constructor-items | none yet
+sending-closed-channel-fails-cleanly | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
+not-in-language-del-destructors | refused | docs/claims/no-del-refused.fen docs/claims/no-destructors-refused.fen docs/claims/no-global-state-refused.fen docs/claims/no-global-statement-refused.fen docs/claims/no-unsafe-refused.fen
+left-for-when-real-programs | explains | read
+union-mixes-types-already-exist | runs | docs/claims/union-narrows.fen
+each-value-held-in-place | cost | crates/fennec/tests/llvm/refs.rs::a_list_of_a_union_holds_its_items_in_place crates/ir/tests/ir.rs::a_union_is_tagged_by_its_member_and_tested_and_read_by_it
+if-x-is-circle-narrows | runs | docs/claims/union-narrows.fen docs/claims/union-match-handles-each-member-refused.fen
+after-if-x-is-circle | runs | docs/claims/union-narrows.fen
+method-every-member-union-too | runs | docs/claims/union-narrows.fen
+with-source-every-member-union | runs | docs/claims/union-source-every-member-has.fen
+called-field-holding-union-which | refused | docs/claims/union-source-on-a-field-refused.fen
+none-never-member-str-none | refused | docs/claims/none-never-a-member-refused.fen crates/check/tests/unions.rs::a_union_has_no_none_no_member_twice_and_no_type_parameter docs/claims/optional-union.fen
+optional-optional-t-forms-only | runs | docs/claims/optional-of-an-optional.fen
+writing-one-hand-anywhere-type | refused | docs/claims/optional-of-an-optional-by-hand-refused.fen
+failures-stay-separate-function-can | refused | docs/claims/failure-in-a-union-refused.fen
+function-can-fail-says-fails | refused | docs/claims/fails-left-out-refused.fen
+one-leaves-out-compile-error | refused | docs/claims/fails-left-out-refused.fen crates/check/tests/errors.rs::a_function_that_can_fail_says_fails
+main-may-leave-out-since | runs | docs/claims/main-may-leave-out-fails.fen
+failure-always-error-type-fail | refused | docs/claims/fail-takes-an-error-refused.fen
+handled-call-under-failures | explains | read
+parameter-with-default-passed-name | refused | docs/claims/defaults-by-name-refused.fen docs/claims/defaults-by-name.fen
+empty-collection-default-constructor-items | runs | docs/claims/defaults-by-name.fen
 some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-positional-refused.fen docs/claims/bare-bool-among-positional.fen
 call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
-binary-operators | none yet
-each-assigning-form-which-applies | none yet
-type-may-define-each-operator | none yet
-types-must-match-exactly-with | none yet
-now-now-compile-error | none yet
-for-operators-only | none yet
-named-function-still-one-meaning | none yet
-user-type-gets-exactly-as | none yet
-units-measure-use-with-no | none yet
-there-three-outcomes | none yet
-missing-value-t-handled-with | none yet
-failure-fails-e-passed-up | none yet
-bug-stops-program | none yet
-outcome-you-write-python-missing | none yet
-failing-call-handled-call | none yet
-there-no-ok-err-result | none yet
-except-covers-only-call-follows | none yet
-one-case-line-except-invalidvalue | none yet
-must-cover-everything-call-fails | none yet
-when-leaves-case-out-compile | none yet
-any-failure-x-f-except | none yet
-block-gives-x-value-leaves | none yet
-f-except-why-block-neednt | none yet
-why-used-every-way-out | none yet
-used-when-read-into-something | none yet
-being-subject-match-is-doesnt | none yet
-fail-new-error-inside-block | none yet
-arms-name-every-case-neednt | none yet
-name-after-except-lowercase | none yet
-except-timedout-reads-as-python | none yet
-second-except-line-under-first | none yet
-several-cases-case-arms-directly | none yet
-arms-cover-every-case | none yet
-arm-wider-than-named-case | none yet
-in-later-arm-why-holds | none yet
-error-with-cases-left-out | none yet
-case-other-refused-there-since | none yet
-except-block-all-arms-all | none yet
-error-with-cases-type-wide | none yet
-except-ioerror-would-drop-every | none yet
-error-with-no-cases-as | none yet
-nothing-dropped-without-word | none yet
-there-no-bare-except-after | none yet
-f-call-can-fail-compile | none yet
-else-means-otherwise-if-else | none yet
-after-else-comes-value-statement | none yet
-else-call-can-fail-else | none yet
-t-fails-e-except-takes | none yet
-else-for-call-own-result | none yet
-else-inside-handler-value-as | none yet
-call-can-fail-gets-own | none yet
-whole-right-side-bare-call | none yet
-anywhere-else-as-argument-operand | none yet
+binary-operators | runs | docs/claims/binary-operators.fen
+each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
+type-may-define-each-operator | runs | docs/claims/operators-by-right-hand-type.fen docs/claims/operator-defined-twice-refused.fen
+types-must-match-exactly-with | refused | docs/claims/operators-match-exactly-refused.fen
+now-now-compile-error | refused | docs/claims/operators-match-exactly-refused.fen
+for-operators-only | refused | docs/claims/one-meaning-for-a-function-refused.fen docs/claims/one-meaning-for-a-method-refused.fen
+named-function-still-one-meaning | refused | docs/claims/one-meaning-for-a-function-refused.fen
+user-type-gets-exactly-as | runs | docs/claims/own-type-with-std-operators.fen
+units-measure-use-with-no | runs | docs/claims/operators-by-right-hand-type.fen
+there-three-outcomes | runs | docs/claims/three-outcomes.fen
+missing-value-t-handled-with | runs | docs/claims/three-outcomes.fen
+failure-fails-e-passed-up | runs | docs/claims/three-outcomes.fen
+bug-stops-program | runs | docs/claims/three-outcomes.fen
+outcome-you-write-python-missing | runs | docs/claims/three-outcomes.fen
+failing-call-handled-call | runs | docs/claims/except-on-one-line.fen docs/claims/three-outcomes.fen
+there-no-ok-err-result | refused | crates/check/tests/errors.rs::ok_err_and_result_are_refused_with_what_to_write
+except-covers-only-call-follows | runs | docs/claims/except-on-one-line.fen docs/claims/failing-call-as-an-operand-refused.fen
+one-case-line-except-invalidvalue | runs | docs/claims/except-on-one-line.fen
+must-cover-everything-call-fails | refused | docs/claims/except-on-one-line-refused.fen docs/claims/except-on-one-line.fen
+when-leaves-case-out-compile | refused | docs/claims/except-on-one-line-refused.fen
+any-failure-x-f-except | runs | docs/claims/except-any-failure.fen
+block-gives-x-value-leaves | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::an_else_block_gives_a_value_or_leaves crates/check/tests/errors.rs::fail_why_passes_up_only_what_the_earlier_cases_left
+f-except-why-block-neednt | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::an_except_on_a_value_given_to_underscore_needs_no_value
+why-used-every-way-out | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+used-when-read-into-something | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+being-subject-match-is-doesnt | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+fail-new-error-inside-block | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::only_a_new_failure_raised_in_except_uses_the_one_handled
+arms-name-every-case-neednt | runs | docs/claims/three-outcomes.fen
+name-after-except-lowercase | refused | docs/claims/except-names-refused.fen
+except-timedout-reads-as-python | refused | docs/claims/except-names-refused.fen
+second-except-line-under-first | refused | docs/claims/second-except-refused.fen
+several-cases-case-arms-directly | runs | docs/claims/three-outcomes.fen crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+arms-cover-every-case | refused | crates/check/tests/errors.rs::a_match_over_a_failure_handles_each_case crates/check/tests/errors.rs::a_failure_of_several_kinds_is_matched_case_by_case
+arm-wider-than-named-case | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+in-later-arm-why-holds | refused | crates/check/tests/errors.rs::fail_why_passes_up_only_what_the_earlier_cases_left
+error-with-cases-left-out | refused | crates/check/tests/errors.rs::fail_why_passes_up_only_what_the_earlier_cases_left
+case-other-refused-there-since | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+except-block-all-arms-all | refused | docs/claims/except-arms-and-statements-refused.fen docs/claims/except-statement-after-an-arm-refused.fen
+error-with-cases-type-wide | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+except-ioerror-would-drop-every | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+error-with-no-cases-as | runs | docs/claims/except-on-one-line.fen
+nothing-dropped-without-word | refused | docs/claims/bare-except-refused.fen docs/claims/as-underscore-refused.fen docs/claims/failure-dropped-refused.fen
+there-no-bare-except-after | refused | docs/claims/bare-except-refused.fen docs/claims/as-underscore-refused.fen crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
+f-call-can-fail-compile | refused | docs/claims/failure-dropped-refused.fen crates/check/tests/errors.rs::failure_of_is_only_for_tests
+else-means-otherwise-if-else | runs | docs/claims/three-outcomes.fen docs/claims/optional-that-can-fail.fen
+after-else-comes-value-statement | runs | docs/claims/three-outcomes.fen crates/check/tests/errors.rs::else_can_leave_and_what_it_gives_is_whats_inside
+else-call-can-fail-else | refused | docs/claims/else-on-a-failure-refused.fen docs/claims/else-as-refused.fen docs/claims/failure-handled-on-an-optional-refused.fen
+t-fails-e-except-takes | runs | docs/claims/optional-that-can-fail.fen
+else-for-call-own-result | refused | docs/claims/except-and-else-on-a-line-refused.fen
+else-inside-handler-value-as | runs | docs/claims/except-on-one-line.fen
+call-can-fail-gets-own | refused | docs/claims/failing-call-as-an-argument-refused.fen docs/claims/failing-call-as-an-operand-refused.fen
+whole-right-side-bare-call | runs | docs/claims/question-mark-nests-anywhere.fen docs/claims/except-on-one-line.fen
+anywhere-else-as-argument-operand | refused | docs/claims/failing-call-as-an-argument-refused.fen docs/claims/failing-call-as-an-operand-refused.fen
 with-for-line-takes-only | none yet
 handle-failed-open-commit-in | none yet
 f-expect-reason-crashes-purpose | none yet

@@ -1,0 +1,7 @@
+# `launch` is only ever written as `with launch(...)`, so no task outlives the code that started it.
+def beep(stdout: Stdout):
+    stdout.print("beep")
+
+def main(stdout: Stdout):
+    launch(() => beep(stdout))
+    # error: `launch` is only ever written as `with launch(...)`

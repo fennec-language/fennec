@@ -1,0 +1,6 @@
+[True, False, True]
+True
+False
+name fox
+name None
+(None, Pick(slot=None), Move.Step(slot=3))

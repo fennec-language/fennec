@@ -1,0 +1,15 @@
+# Naming the same value twice in one `lock` stops the program with exit code 1 where the checker
+# can't see both are the same value, saying the `lock` takes the same `shared` value twice.
+def move_one(counts: dict[str, shared int], from_id: str, to_id: str):
+    lock counts[from_id], counts[to_id] as ref source, ref target:
+        source -= 1
+        target += 1
+
+def main(stdout: Stdout):
+    shared ana = 5
+    shared ben = 0
+    counts = {"ana": ana, "ben": ben}
+    move_one(counts, from_id="ana", to_id="ben")
+    stdout.print(ana, ben)
+    move_one(counts, from_id="ana", to_id="ana")
+    stdout.print("never")

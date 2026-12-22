@@ -1,0 +1,9 @@
+# Not in the language: global state. A module's names are constants.
+COUNT = [0]
+
+def main(stdout: Stdout):
+    COUNT.append(1)
+    # error: `COUNT` is a constant, so it can't change
+    COUNT[0] = 2
+    # error: `COUNT` is a constant, so it can't change
+    stdout.print(COUNT)

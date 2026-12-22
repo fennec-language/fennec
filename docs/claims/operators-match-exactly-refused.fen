@@ -1,0 +1,26 @@
+# An operator's types must match exactly, with no conversions, and each is defined once for each
+# right-hand type. A named function still has one meaning.
+struct Span:
+    seconds: float
+
+struct Time:
+    seconds: float
+
+    def -(self, other: Time) -> Span:
+        return Span(seconds=self.seconds - other.seconds)
+
+    def -(self, length: Span) -> Time:
+        return Time(seconds=self.seconds - length.seconds)
+
+    def *(self, by: float) -> Time:
+        return Time(seconds=self.seconds * by)
+
+def main(stdout: Stdout):
+    now = Time(seconds=4.0)
+    count = 3
+    stdout.print(now + now)
+    # error: can't use `+` on a Time and a Time
+    stdout.print(now * count)
+    # error: `by` should be a float, but this is an int
+    stdout.print(now - 1.0)
+    # error: `other` should be a Time, but this is a float

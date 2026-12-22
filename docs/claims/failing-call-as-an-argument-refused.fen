@@ -1,0 +1,5 @@
+# A call that can fail gets its own line: with `except` as an argument or an operand, it's a compile
+# error that shows the split onto two lines.
+def main(stdout: Stdout):
+    stdout.print(int.parse("x") except InvalidValue(): 0)
+    # error: `except` goes after a whole right side, a bare call or `return`

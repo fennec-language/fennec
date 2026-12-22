@@ -1,0 +1,20 @@
+# A postgres pool has `pool_size=10` and `timeout=30s` unless given, as an argument or in the URL, and
+# giving one in both is an error.
+from std import postgres
+from std.time import Duration
+
+def read(url: str, pool_size: int? = None, timeout: Duration? = None) -> str:
+    found = postgres.settings(url, pool_size=pool_size, timeout=timeout) except why:
+        words = why.message()
+        names = "pool_size" in words
+        times = "timeout" in words
+        return f"refused: {names} {times}"
+    return f"{found.pool_size} {found.timeout}"
+
+def main(stdout: Stdout):
+    url = "postgres://app@db.internal/shop"
+    stdout.print(read(url))
+    stdout.print(read(f"{url}?pool_size=20&timeout=5s"))
+    stdout.print(read(url, pool_size=3, timeout=2s))
+    stdout.print(read(f"{url}?pool_size=20", pool_size=20))
+    stdout.print(read(f"{url}?timeout=5s", timeout=5s))

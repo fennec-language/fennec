@@ -1,0 +1,14 @@
+# A `shared` value is shown as what it holds, read under its lock: printed, in an f-string, by
+# `str`, and in a failed `assert`, as `Account(total=1)`.
+struct Account:
+    total = 0
+
+def main(stdout: Stdout):
+    shared account = Account(total=1)
+    stdout.print(account)
+    stdout.print(f"it's {account}")
+    stdout.print(str(account))
+    stdout.print([account])
+    lock account as ref held:
+        held.total += 1
+    stdout.print(account)

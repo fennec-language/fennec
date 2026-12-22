@@ -1,0 +1,6 @@
+# `None` is never a member of a union.
+def found(at: int) -> str | None:
+    # error: `None` is never part of a union
+    # help: str?
+    if at > 0: return "x"
+    return None

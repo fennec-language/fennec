@@ -1,0 +1,7 @@
+# Only operators have a definition for each right-hand type: a named function has one meaning.
+def load(path: str) -> str:
+    return path
+
+def load(count: int) -> int:
+    # error: `load` is already defined in this file
+    return count

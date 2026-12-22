@@ -1,0 +1,6 @@
+# There's no top-level shared state: a `shared` name is made in a function.
+shared count = 0
+# error: expected `:`, found `=`
+
+def main(stdout: Stdout):
+    stdout.print(1)

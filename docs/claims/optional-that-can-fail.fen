@@ -1,0 +1,29 @@
+# On `T? fails E`, `?` or `except` takes the failure off, and then `else` takes the `None` off.
+error LookupError:
+    reason: str
+
+struct Users:
+    names: list[str]
+
+    def find_user(self, name: str) -> str? fails LookupError:
+        if len(self.names) == 0: fail LookupError(reason="no database")
+        return name if name in self.names else None
+
+def greet(db: Users, name: str) -> str fails LookupError:
+    user = db.find_user(name)? else return "Nobody here"
+    return f"Hello, {user}"
+
+def careful(db: Users, name: str) -> str:
+    found = db.find_user(name) except why:
+        return f"Sorry: {why.reason}"
+    user = found else return f"Nobody here is called {name}"
+    return f"Hello, {user}"
+
+def main(stdout: Stdout):
+    db = Users(names=["Ana"])
+    empty = Users(names=[])
+    stdout.print(greet(db, "Ana")?)
+    stdout.print(greet(db, "Bo")?)
+    stdout.print(careful(db, "Ana"))
+    stdout.print(careful(db, "Bo"))
+    stdout.print(careful(empty, "Ana"))

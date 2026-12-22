@@ -57,6 +57,7 @@ impl FnCx<'_> {
                 Diagnostic::new("`launch` is only ever written as `with launch(...)`", span)
                     .with_help("a task runs until its `with` block ends: `with launch(() => work(...))?:`"),
             );
+            return Type::Unknown;
         }
         if let Some(held) = self.lock.clone() {
             self.error(

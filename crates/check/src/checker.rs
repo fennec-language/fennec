@@ -1608,6 +1608,12 @@ impl Checker {
         self.scope = scope;
     }
 
+    /// Whether this is a program lowering rewrote, checked again or on its way to be built, whose
+    /// writing was held to the rules as it was written.
+    pub(crate) fn as_rewritten(&self) -> bool {
+        self.again || self.scope == Scope::ReachedWithFields
+    }
+
     /// Whether what's at `span` is let off a rule that holds a program: the library's own code
     /// is, but in `Scope::Library`'s check.
     pub(crate) fn lets_off(&self, span: Span) -> bool {

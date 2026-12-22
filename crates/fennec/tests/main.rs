@@ -1,5 +1,6 @@
 //! The `fennec` command's tests, as one program.
 
+mod claims;
 mod cli;
 mod environment;
 mod examples;

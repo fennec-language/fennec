@@ -1,0 +1,15 @@
+# With `.Every`, `send` never waits, and a listener that falls behind fails loudly. An inbox hears
+# every message sent from when it's made.
+from std.concurrent import Closed, channel
+
+def main(stdout: Stdout) fails Closed:
+    with channel[int](size=4, to=.Every) as hits:
+        hits.send(1)?
+        first = hits.inbox()
+        for hit in range(2, 5):
+            hits.send(hit)?
+        stdout.print(first.receive(), first.receive(), first.receive())
+        for hit in range(10):
+            hits.send(hit)?
+        stdout.print("no send waited")
+        stdout.print(first.receive())

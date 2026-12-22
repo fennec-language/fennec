@@ -1,0 +1,22 @@
+# A union's `with` source called on a field holding the union, which `is` doesn't narrow, is a compile
+# error that says to name it first.
+struct FileStore:
+    name: str
+
+    def opened(self) -> with str:
+        lend self.name
+
+struct MemoryStore:
+    size: int
+
+    def opened(self) -> with str:
+        lend str(self.size)
+
+struct App:
+    store: FileStore | MemoryStore
+
+def main(stdout: Stdout):
+    app = App(store=MemoryStore(size=1))
+    with app.store.opened() as held:
+        # error: `opened` is a `with` source each type in a FileStore | MemoryStore has, called on what `is` can't narrow
+        stdout.print(held)

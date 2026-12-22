@@ -1,0 +1,12 @@
+# An optional union is `(A | B)?`.
+def found(at: int) -> (int | str)?:
+    if at == 0: return None
+    if at == 1: return 7
+    return "x"
+
+def main(stdout: Stdout):
+    for at in range(3):
+        stdout.print(found(at))
+    given = found(1) else return
+    if given is int:
+        stdout.print(given + 1)

@@ -258,9 +258,9 @@ extend Parser:
     ## with more statements in its case, and the checker sees that it leaves or gives a value.
     def leaving_block(ref self, failure: str?) -> Expr fails Diagnostic:
         start = self.advance().span
-        indented = self.at(.Newline)
         body = self.block()?
-        self.block_ended = indented
+        # A statement on the line has ended it, as an indented block has with its dedent.
+        self.block_ended = True
         span = start.to(self.prev_span())
         return leaving_match(start, body, span, failure=failure)
 

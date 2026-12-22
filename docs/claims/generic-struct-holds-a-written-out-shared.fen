@@ -1,0 +1,17 @@
+# A generic struct may still hold a `shared` value whose type is written out.
+struct Counted[T]:
+    item: T
+    uses: shared int
+
+    def use(self) -> T:
+        lock self.uses as ref count:
+            count += 1
+        return self.item
+
+def main(stdout: Stdout):
+    shared uses = 0
+    word = Counted(item="fox", uses=uses)
+    number = Counted(item=7, uses=uses)
+    stdout.print(word.use(), number.use(), word.use())
+    lock uses as count:
+        stdout.print(count)

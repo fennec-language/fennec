@@ -1,0 +1,9 @@
+# `except` on a plain optional is a compile error that shows `else`.
+def main(stdout: Stdout):
+    counts = {"a": 1}
+    count = counts.get("b") except why:
+        # error: this can't fail, so `except` has nothing to handle
+        # help: else
+        stdout.print(why)
+        return
+    stdout.print(count)

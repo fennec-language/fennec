@@ -100,22 +100,13 @@ impl Lowering<'_> {
         }
         match to {
             Type::Optional(inner) => {
-                let mut value = self.coerce(value, inner, span)?;
-                // An error where an optional set of errors goes is made one of the set first: a set
-                // is laid out with a case for each of its errors, and an optional holds it as it is.
-                if matches!(**inner, Type::Errors(_))
-                    && type_in(&self.locals, &value).is_some_and(|held| held != **inner)
-                {
-                    let widened = self.temporary((**inner).clone());
-                    self.emit(InstKind::Copy { dest: widened, value }, span);
-                    value = Operand::Local(widened);
-                }
+                let value = self.coerced_inside(value, inner, span)?;
                 let dest = self.temporary(to.clone());
                 self.emit(InstKind::MakeSome { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
             Type::Result(ok, _) => {
-                let value = self.coerce(value, ok, span)?;
+                let value = self.coerced_inside(value, ok, span)?;
                 let dest = self.temporary(to.clone());
                 self.emit(InstKind::MakeOk { dest, value: Some(value) }, span);
                 Ok(Operand::Local(dest))
@@ -177,6 +168,21 @@ impl Lowering<'_> {
             }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
+    }
+
+    /// A value made to fit what an optional or a result holds, of exactly that type, which one is
+    /// laid out by: an error where a set of errors goes is made one of the set, laid out with a
+    /// case for each of its errors, and a number written out where a sized one goes is that size.
+    fn coerced_inside(&mut self, value: Operand, inner: &Type, span: Span) -> Lowered<Operand> {
+        let value = self.coerce(value, inner, span)?;
+        if matches!(inner, Type::Errors(_) | Type::Sized(_))
+            && type_in(&self.locals, &value).is_some_and(|held| held != *inner)
+        {
+            let held = self.temporary(inner.clone());
+            self.emit(InstKind::Copy { dest: held, value }, span);
+            return Ok(Operand::Local(held));
+        }
+        Ok(value)
     }
 
     /// A list remade as a list of wider items, each item read out and made to fit where it goes.

@@ -1,0 +1,11 @@
+# A plain `receive` on a channel to `.Every` has no one next message to take, and there's no separate
+# events type.
+from std.concurrent import Closed, TimedOut, channel
+
+def main(stdout: Stdout) fails Closed | TimedOut:
+    with channel[int](size=4, to=.Every) as hits:
+        hits.send(1)?
+        stdout.print(hits.receive())
+        # error: `hits` is a channel to every listener, so it has no one next message to take
+        stdout.print(hits.receive_within(1ms)?)
+        # error: `hits` is a channel to every listener, so it has no one next message to take

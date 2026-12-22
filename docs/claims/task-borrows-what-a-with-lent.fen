@@ -1,0 +1,18 @@
+# Tasks started inside a `with` may borrow what it lent, since they always end first.
+from std.concurrent import Crashed
+
+struct Handle:
+    name: str
+
+def opened(stdout: Stdout) -> with Handle:
+    lend Handle(name="a")
+    stdout.print("closed")
+
+def shown(handle: Handle, clock: Clock, stdout: Stdout):
+    clock.sleep(20ms)
+    stdout.print(f"task has {handle.name}")
+
+def main(stdout: Stdout, clock: Clock) fails Crashed:
+    with opened(stdout) as handle:
+        with launch(() => shown(handle, clock, stdout))?:
+            pass

@@ -1,0 +1,7 @@
+# `_ = f()` on a call that can fail is a compile error, and so is the call alone.
+def main(stdout: Stdout):
+    _ = int.parse("x")
+    # error: `_ =` would drop this failure
+    int.parse("y")
+    # error: this can fail, but nothing handles it
+    stdout.print("done")

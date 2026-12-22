@@ -1,0 +1,23 @@
+# What a `lock ... as ref` names takes a whole new value too, as a `ref` parameter does, so a
+# `shared int` is counted with `lock count as ref n:` and `n += 1`.
+struct Scores:
+    total = 0
+
+def restart(ref scores: Scores):
+    scores = Scores(total=scores.total * 2)
+
+def main(stdout: Stdout):
+    shared count = 0
+    for _ in range(3):
+        lock count as ref n:
+            n += 1
+    lock count as n:
+        stdout.print(n)
+
+    shared scores = Scores(total=1)
+    lock scores as ref held:
+        held = Scores(total=50)
+    stdout.print(scores)
+    lock scores as ref held:
+        restart(ref held)
+    stdout.print(scores)

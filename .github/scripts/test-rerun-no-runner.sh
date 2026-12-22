@@ -88,6 +88,16 @@ rerun 3
 [ -f "$work/reran" ] && fail "a third attempt ran again"
 grep -q 'has run 3 times' "$work/said" || fail "it didn't say why it stopped: $(cat "$work/said")"
 
+# Told it may run more times, as a pull request's is, it does, up to that many.
+answers "$mac" "$intel" "$summary"
+not_acquired 1
+ATTEMPTS=12 rerun 11
+[ -f "$work/reran" ] || fail "an 11th attempt of 12 didn't run again"
+answers "$mac" "$intel" "$summary"
+not_acquired 1
+ATTEMPTS=12 rerun 12
+[ -f "$work/reran" ] && fail "a 12th attempt of 12 ran again"
+
 # Any other failure beside it, and nothing runs again.
 answers "$mac" "$(job 2 "ci / Native code on x86-64 macOS (llvm::a)" failure "runner 1" 5)" "$summary"
 not_acquired 1

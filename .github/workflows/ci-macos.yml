@@ -4,8 +4,8 @@ name: CI macOS
 # `ci.yml` with `platforms: macos`. GitHub has few macOS runners, and a job of theirs can wait an
 # hour for one: run with the rest, they held main's place in CI while they waited, so no newer
 # run could start and a change that broke a Linux test went unseen for two hours (2026-11-18).
-# Here only macOS waits on them. The gate runs everything on an Arm Mac before a change lands, so
-# these tell the least.
+# Here only macOS waits on them. A pull request runs the Arm Mac's three in `ci.yml` before it
+# merges; the Intel Mac's run only here.
 on:
   push:
     branches: [main]

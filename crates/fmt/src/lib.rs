@@ -83,8 +83,13 @@ fn one_form(source: &str, tokens: &[fennec_syntax::SourceToken]) -> String {
         if empty_brackets && let (Some(start), Some(end)) = (place(at + 2, false), place(at + 3, true)) {
             edits.push((start, end - start, ""));
         }
-        let lone_parameter =
-            kind(at) == Some(Name) && kind(at + 1) == Some(Punct) && text(at + 1) == Some("=>");
+        // `lock` isn't a kept word either: it starts a `lock` statement only before a name, so an
+        // arrow right after it keeps its parameter bare. In brackets it would be a call of `lock`.
+        let after_lock = at > 0 && kind(at - 1) == Some(Name) && text(at - 1) == Some("lock");
+        let lone_parameter = kind(at) == Some(Name)
+            && kind(at + 1) == Some(Punct)
+            && text(at + 1) == Some("=>")
+            && !after_lock;
         if lone_parameter && let (Some(start), Some(end)) = (place(at, false), place(at, true)) {
             edits.push((start, 0, "("));
             edits.push((end, 0, ")"));

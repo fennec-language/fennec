@@ -7787,7 +7787,14 @@ fn a_daemon_goes_with_its_program_and_when_idle() {
     };
     // A copy of `fennec`, run from where it is and then deleted.
     let copy = dir.join("fennec-copy");
-    std::fs::copy(crate::executables::fennec_command().get_program(), &copy).unwrap();
+    // By `cp`, so this process never holds the copy open for writing: another test starting a program
+    // on its own thread meanwhile would hand that on, and Linux won't run a file that's open so.
+    let copied = std::process::Command::new("cp")
+        .arg(crate::executables::fennec_command().get_program())
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(copied.success(), "{copied}");
     let home = dir.join("home-program");
     std::fs::create_dir_all(&home).unwrap();
     let mut daemon = serving(&copy, &home, DAEMON_IDLE);

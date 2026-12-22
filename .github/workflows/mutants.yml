@@ -72,7 +72,10 @@ jobs:
           git rev-parse -q --verify 'HEAD^2' > /dev/null || { echo "HEAD isn't the pull request merged into main"; exit 1; }
           git diff HEAD^1 -- crates > changes.diff
       # A change with no mutant in it, as one only to tests or comments, ends here, before the
-      # baseline builds and runs anything: listing reads the source, building nothing.
+      # baseline builds and runs anything: listing reads the source, building nothing. And the diff
+      # keeps only the files with a mutant, since it picks the tests each mutant runs: a line changed
+      # in a test of `fennec-fuzz` had 31 mutants in the formatter and the runtime each run its kept
+      # inputs too, twice the tests, and the job had no time to try one (#3318).
       - name: Anything to mutate
         id: listed
         run: |
@@ -80,6 +83,8 @@ jobs:
           mutants=$(grep -c . <<< "$listed" || true)
           echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
           [ "$mutants" -gt 0 ] || echo "No mutant in this change, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
+          mapfile -t mutated < <(cut -d: -f1 <<< "$listed" | sort -u)
+          [ "$mutants" -eq 0 ] || git diff HEAD^1 -- "${mutated[@]}" > changes.diff
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
         if: steps.listed.outputs.mutants != '0'

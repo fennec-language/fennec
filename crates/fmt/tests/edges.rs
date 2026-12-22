@@ -307,3 +307,15 @@ fn each_pair_of_forms_is_written_one_way() {
     check("def f():\n    g(x=>x)\n", "def f():\n    g((x) => x)\n");
     check("def f():\n    h((a, b) => a)\n", "def f():\n    h((a, b) => a)\n");
 }
+
+/// An arrow right after `lock` keeps its one parameter bare: `lock` starts its statement only before
+/// a name, so brackets there made it a call of `lock`, and the program didn't format. Elsewhere in
+/// the statement an arrow's parameter takes its brackets.
+#[test]
+fn an_arrow_right_after_lock_keeps_its_parameter_bare() {
+    check("def f():\n    lock a=>t as r:\n        pass\n", "def f():\n    lock a => t as r:\n        pass\n");
+    check(
+        "def f():\n    lock x, a=>t as r, s:\n        pass\n",
+        "def f():\n    lock x, (a) => t as r, s:\n        pass\n",
+    );
+}

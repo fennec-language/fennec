@@ -42,6 +42,7 @@ impl FnCx<'_> {
         let before = self.snapshot();
         let mut paths = Vec::new();
         let mut values = Vec::new();
+        let mut written = Vec::new();
         // The errors earlier cases took all of, which a later `case Err(name)` or `case _:` can't
         // hold, and the cases taken of each error with cases, which is taken once all of its are.
         let mut taken: Vec<String> = Vec::new();
@@ -86,6 +87,9 @@ impl FnCx<'_> {
             if !flow.exits {
                 paths.push(self.snapshot());
                 values.push(flow.ty);
+                let mut last = Vec::new();
+                crate::expect::given_last(&arm.body, &mut last);
+                written.push(last);
             }
             self.restore(&before);
         }
@@ -104,6 +108,7 @@ impl FnCx<'_> {
         if values.is_empty() {
             return Type::Unit;
         }
+        self.whole_beside_floats(&written, &mut values);
         let value = self.join_or_report(&values, span, "the cases of this `match` give");
         let statement = self.statement_matches.contains(&(span.start, span.end));
         if refs && statement && !matches!(self.checker.settled(&value), Type::Unit | Type::Unknown) {
@@ -456,7 +461,7 @@ impl FnCx<'_> {
             Pattern::Wildcard => {}
             Pattern::Literal(literal) => {
                 // `case 0.5:` over an `f32` is an `f32`, as `small == 0.5` is.
-                let ty = if matches!(value, Type::Sized(_)) && crate::expect::number_literal(literal) {
+                let ty = if crate::expect::sizes_literals(&value) && crate::expect::number_literal(literal) {
                     self.expr_as(literal, &value)
                 } else {
                     self.expr(literal)

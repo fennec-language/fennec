@@ -207,7 +207,7 @@ def main(stdout: Stdout):
 
 | Type | Example |
 | --- | --- |
-| `int`, `float` | `42`, `3.14` (64-bit) |
+| `int`, `float` | `42`, `3.14` (64-bit), and `5` is a `float` where one goes, as in `speed: float = 5` |
 | Sized numbers | `pixel: u8 = 255`, `low: i8 = -128`, `speed: f32 = 1.5`, from `i8` to `u64` and `f32`, checked against their size |
 | `bool` | `True`, `False` |
 | `str` | `"fennec"`, `f"{count} foxes"`, `r"\d+"` |

@@ -1,0 +1,71 @@
+## Whole numbers written where a `float` or an `f32` goes: each is one, as if it had a `.0`.
+from std.math import sqrt
+
+struct Vec:
+    x: float = 0
+    y: float = 0
+
+    def *(self, scale: float) -> Vec:
+        return Vec(x=self.x * scale, y=self.y * scale)
+
+struct Player:
+    health: float where 0 <= health <= 100
+    speed: float = 5
+    aim: float? = None
+
+LIMIT: float = 10
+
+def scaled(value: float, by: float = 2) -> float:
+    return value * by + 1
+
+def half(value: float) -> float:
+    if value < 0: return 0
+    return value / 2
+
+def main(stdout: Stdout):
+    enemy = Vec(x=3, y=-4)
+    ratio = 16.0 / 9
+    other = 9 / 16.0
+    stdout.print(enemy, ratio, other, enemy * 2)
+    distance = sqrt(enemy.x * enemy.x + enemy.y ** 2)
+    if distance >= 5:
+        stdout.print("far", distance)
+    mut speed = distance
+    speed += 1
+    speed *= 2
+    stdout.print(speed)
+    speed = 7
+    speed -= -(2 + 3) * 4
+    stdout.print(speed, scaled(4), half(-3), half(3), scaled(3, by=1 / 4))
+    mut path: list[float] = [1, 2.5, -3]
+    path.append(4)
+    path[0] = 9
+    path[1] += 1
+    weights: dict[str, float] = {"a": 1, "b": 2 * 3}
+    corner: (float, float) = (1, 2)
+    small: f32 = 3
+    stdout.print(path, weights, corner, small + 1, 2 * small, small / 3)
+    mixed = [0, 0.5, 1]
+    after = [speed, 0]
+    before = [0, speed]
+    stdout.print(mixed, after, before, max(0, speed), min(speed, 100), max(0, 1.5))
+    player = Player(health=50)
+    picked = player.aim else 1
+    stdout.print(player, picked, 1 if speed < 3 else 0.5, 0.5 if speed > 3 else 2)
+    kind = match distance:
+        case 5: "five"
+        case _: "other"
+    grade = match kind:
+        case "five": 1.5
+        case _: 2
+    stdout.print(
+        kind,
+        grade,
+        9 in path,
+        sum(path, start=1),
+        LIMIT,
+        5 == distance,
+        0 < distance < 10,
+    )
+    zeros: list[float] = [0 for _ in range(3)]
+    stdout.print(zeros, 2 ** 0.5, 7 // 2.0, distance % 3, float(3) + 1, -(1 + 2) * 0.5)

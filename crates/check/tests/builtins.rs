@@ -5,10 +5,11 @@ use crate::{helps, in_main, in_main_after, problems};
 
 const ID_MAP: &str = "from std.collections import Table";
 
-/// Checks `expression + 1` reports `expected` about the sum, which shows the expression's type.
+/// Checks `expression + int(1)` reports `expected` about the sum, which shows the expression's type.
+/// A `1` alone would be a float beside one.
 fn plus_one(setup: &str, expression: &str, expected: &str) {
-    let program = format!("{setup}\nstdout.print({expression} + 1)");
-    let sum = format!("{expression} + 1").replace('\'', "\"");
+    let program = format!("{setup}\nstdout.print({expression} + int(1))");
+    let sum = format!("{expression} + int(1)").replace('\'', "\"");
     assert_eq!(in_main_after(ID_MAP, &program), [format!("{expected} @ {sum}")], "{expression}");
 }
 
@@ -206,8 +207,8 @@ from std.re import Regex, is_regex";
 
 /// Like `plus_one`, for a program that imports from the standard library.
 fn plus_one_imported(setup: &str, expression: &str, expected: &str) {
-    let program = format!("{setup}\nstdout.print({expression} + 1)");
-    let sum = format!("{expression} + 1").replace('\'', "\"");
+    let program = format!("{setup}\nstdout.print({expression} + int(1))");
+    let sum = format!("{expression} + int(1)").replace('\'', "\"");
     assert_eq!(in_main_after(IMPORTS, &program), [format!("{expected} @ {sum}")], "{expression}");
 }
 

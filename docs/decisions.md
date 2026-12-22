@@ -317,6 +317,9 @@ Where a twin's standard library choice measures something Fennec doesn't do, lik
 **A literal takes the type it's going into, and is checked to fit at compile time.** `speed: f32 = 1.5` needs nothing more, and `pixel: u8 = 300` is a compile error. With nothing to go by, a literal is an `int` or a `float`, as today. That holds for names, parameters, returns, the other side of an operator, and the items of list, set, dict and tuple literals, and sets, dicts and tuples hold each as its type.
 *Why:* There's nothing new to write, and a value that can't fit is caught before the program runs.
 
+**A whole number written out is a `float` where one goes (2026-12-22):** `Vec3(x=3, y=4)`, `distance > 5`, `16.0 / 9`, `[0, 0.5, 1]`. It's worked out as if it were written `5.0`, so nothing converts while the program runs, and one a `float` can't hold exactly is a compile error. An `int` in a name, or one a call gives back, still never mixes with a `float`. Before, `16.0 / 9` was refused too.
+*Why:* Every whole number in game code needed a `.0`, which said nothing the type beside it didn't. What's worth stopping is a count turning into a float out of sight, and a number written on the line isn't out of sight.
+
 **Conversions are always written, in two forms.** `u8(x)` stops the program if `x` doesn't fit, since that's a bug. `u8.from(x)?` and `u8.parse(text)?` fail cleanly, for anything from outside, and the standard library's decoders use only those. Mixing types, like `i32 + i64`, is a compile error that says to convert one side, and widening, like `i64(small)`, is written too. `u8.from(x)?` and `u8.parse(text)?` are written in Fennec, for every integer size.
 *Why:* Automatic mixing is where C and C++ get subtle bugs, and the two forms keep a bug apart from bad input, so a packet with too big a number can't stop a server.
 

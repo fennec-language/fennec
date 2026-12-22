@@ -435,7 +435,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
             a(actual)
         )),
         (Type::Float, Type::Int) => diagnostic
-            .with_help("write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`")
+            .with_help("convert it with `float(...)`: only a whole number written out is a float by itself")
             .with_hint_edits(
                 "write `float(...)` around it",
                 vec![

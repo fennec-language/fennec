@@ -202,10 +202,11 @@ impl FnCx<'_> {
     /// The type of the items of a list, set or dict written out: what they all fit, or a
     /// type still to be worked out when there are none.
     fn join_items(&mut self, items: &[Expr], span: Span, hole: Hole, what: &str) -> Type {
-        let types: Vec<Type> = items.iter().map(|item| self.expr(item)).collect();
+        let mut types: Vec<Type> = items.iter().map(|item| self.expr(item)).collect();
         if types.is_empty() {
             return self.checker.fresh(span, hole);
         }
+        self.whole_items(&items.iter().collect::<Vec<_>>(), &mut types);
         self.join_or_report(&types, span, what)
     }
 
@@ -235,7 +236,7 @@ impl FnCx<'_> {
         let functions =
             types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
-            "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+            "ints and floats don't mix: convert the int with `float(...)`"
         } else if functions {
             "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
@@ -617,7 +618,8 @@ impl FnCx<'_> {
         if matches!((&then_ty, &otherwise_ty), (Type::LiteralStr, Type::LiteralStr)) {
             return Type::LiteralStr;
         }
-        let sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
+        let mut sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
+        self.whole_items(&[then, otherwise], &mut sides);
         if let Some(failing) = self.failing_side((then, otherwise), &sides) {
             let ty = self.recorded(failing.span).map(|ty| self.checker.settled(&ty));
             self.error(crate::messages::unhandled(failing, ty.as_ref()));
@@ -1395,7 +1397,9 @@ impl FnCx<'_> {
             _ => None,
         };
         match inside {
-            Some(inside) if !number || matches!(inside, Type::Sized(_)) => self.expr_as(default, &inside),
+            Some(inside) if !number || crate::expect::sizes_literals(&inside) => {
+                self.expr_as(default, &inside)
+            }
             _ => self.expr(default),
         }
     }
@@ -1409,8 +1413,7 @@ impl FnCx<'_> {
         let mut steps = Vec::new();
         else_steps(value, &mut steps);
         self.else_chain.extend(steps.iter().copied());
-        let written = value.span;
-        let value_expr = value;
+        let (value_expr, written) = (value, value.span);
         let value = self.expr(value);
         for step in &steps {
             self.else_chain.remove(step);
@@ -1443,7 +1446,7 @@ impl FnCx<'_> {
         }
         let mut gives_nothing = false;
         let before = self.snapshot();
-        let default = match default.else_block() {
+        let otherwise = match default.else_block() {
             Some((failure, block)) => {
                 // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
                 let discarded = except && self.discarded.contains(&(span.start, span.end));
@@ -1484,9 +1487,11 @@ impl FnCx<'_> {
                 } else {
                     "the two sides of this `else` give"
                 };
-                self.join_or_report(&[*inner, default], span, what)
+                let mut sides = [*inner, otherwise];
+                self.whole_items(&[value_expr, default], &mut sides);
+                self.join_or_report(&sides, span, what)
             }
-            Type::None => default,
+            Type::None => otherwise,
             other => other,
         }
     }

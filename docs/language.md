@@ -429,6 +429,9 @@ hash = hash.wrapping_mul(16777619)
   `int` is `i64` and `float` is `f64`. <!-- claim: int-i64-float-f64 -->
   There's no 128-bit type and no platform-sized one, since `int` already indexes. <!-- claim: there-no-128-bit-type -->
 - A literal with nothing to go by is an `int` or a `float`, as today. <!-- claim: literal-with-nothing-go-int -->
+- A whole number written out is a `float` wherever one goes: `speed: float = 5`, `distance > 5`, `16.0 / 9`, `[0, 0.5, 1]` and `case 5:` over a `float`. <!-- claim: whole-number-written-out-float -->
+  Only one written out is: an `int` held in a name never turns into a `float` on its own, so `speed * count` is a compile error that says to write `float(...)` around `count`. <!-- claim: only-one-written-out-int -->
+  A whole number too big for a `float` to hold exactly is a compile error where a `float` goes. <!-- claim: whole-number-too-big-float -->
 - Mixing types, like `i32 + i64`, is a compile error that says to convert one side. <!-- claim: mixing-types-like-i32-i64 -->
   Widening is written too, as `i64(small)`, and can't fail. <!-- claim: widening-written-too-as-i64 -->
   `/` gives a `float` between integers of any one size, as between ints, and `//` keeps the size. <!-- claim: gives-float-between-integers-any -->
@@ -459,10 +462,9 @@ hash = hash.wrapping_mul(16777619)
   Not built yet: using the compiler's "never NaN" analysis to drop that cost where a value can't be NaN. <!-- claim: not-built-yet-using-compiler -->
 - `std.math`'s `Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3` and `Mat4` are `f32`, with `DVec3` and the other `D` types for doubles. <!-- claim: std-math-vec2-vec3-vec4 -->
   They're concrete types, not generic ones, and a generic version with an `f32` default could come later without breaking anything. <!-- claim: they-re-concrete-types-not -->
-  A number written out goes into them as an `f32`, as in `Vec3(x=1.5) * 2.0`, `max(speed, 0.5)` and `case 0.5:`. <!-- claim: number-written-out-goes-into -->
+  A number written out goes into them as an `f32`, as in `Vec3(x=1.5) * 2`, `max(speed, 0.5)` and `case 0.5:`. <!-- claim: number-written-out-goes-into -->
   Each matches glam's own type bit for bit: `Vec3` glam's `Vec3` worked a part at a time, its `scalar-math` way, since glam's SIMD sums add in a different order on each kind of machine, and `DVec3` glam's `DVec3`. <!-- claim: each-matches-glam-own-type -->
   Numbers written out and joined by arithmetic, like `16.0 / 9.0`, go in the same way wherever one alone would, and are worked out in `f32`. <!-- claim: numbers-written-out-joined-arithmetic -->
-  A float and a whole number written out don't mix: `16.0 / 9` is a compile error that says to write `float(...)` around the whole number, or write `9.0`. <!-- claim: float-whole-number-written-out-dont-mix -->
 
 ## Fixed-size arrays
 

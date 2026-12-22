@@ -42,7 +42,9 @@ impl FnCx<'_> {
         let sized_start =
             match (self.checker.settled(&item), args.iter().find(|arg| arg.name.as_deref() == Some("start")))
             {
-                (Type::Sized(_), Some(start)) if crate::expect::number_literal(&start.value) => {
+                (Type::Sized(_) | Type::Float, Some(start))
+                    if crate::expect::number_literal(&start.value) =>
+                {
                     Some((self.expr_as(&start.value, &item), start.value.span))
                 }
                 _ => None,

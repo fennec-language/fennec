@@ -115,10 +115,66 @@ fn ints_and_floats_do_not_mix() {
         ]
     );
     let program = "
+        count = 1
         half = 7 / 2
-        stdout.print(half + 1.0, half + 1)
+        stdout.print(half + 1, half + count)
     ";
-    assert_eq!(in_main(program), ["can't mix int and float in `+` @ half + 1"]);
+    assert_eq!(in_main(program), ["can't mix int and float in `+` @ half + count"]);
+}
+
+/// A whole number written out is a `float` wherever one goes: a declared type, an argument, a default,
+/// a return, an item, the other side of an operator or of a one-line `if`, and a `case`.
+#[test]
+fn a_whole_number_written_out_is_a_float_where_one_goes() {
+    let program = "
+        struct Spot:
+            y: float
+            x: float = 0
+
+            def *(self, by: float) -> Spot:
+                return Spot(x=self.x * by, y=self.y * by)
+
+        LIMIT: float = 10
+
+        def near(distance: float, by: float = 2) -> float:
+            if distance > 5 or 5 == distance: return 0
+            return -(1 + 2) * distance / by - LIMIT
+
+        def named(distance: float) -> str:
+            return match distance:
+                case 5: 'five'
+                case _: 'other'
+
+        def main(stdout: Stdout):
+            spot = Spot(y=3) * 2
+            mut speed = 16.0 / 9
+            speed += 1
+            path: list[float] = [1, 2.5, -3]
+            grid: dict[str, (float, float)] = {'a': (1, 2)}
+            stdout.print(spot, speed, path, grid, 9 / 16.0, near(4, by=3), named(1), 3 in path)
+            stdout.print([0, speed], [0.5, 1], max(0, speed), 0 if speed < 1 else speed, sum(path, start=1))
+            slots: list[float] = [0 for _ in range(3)]
+            stdout.print(slots == [0, 0, 0])
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+    let refused = "
+        def main(stdout: Stdout):
+            count = 3
+            speed: float = count
+            whole: int = 2.0
+            big: float = 9_007_199_254_740_993
+            stdout.print(speed, 2.5 * count, whole, big, [0.5, count])
+    ";
+    assert_eq!(
+        problems(refused),
+        [
+            "`speed` should be a float, but this is an int @ count",
+            "`whole` should be an int, but this is a float @ 2.0",
+            "9007199254740993 is too big to be exact as a float @ 9_007_199_254_740_993",
+            "can't mix int and float in `*` @ 2.5 * count",
+            "this list mixes a float and an int @ [0.5, count]",
+        ]
+    );
 }
 
 /// `u8(x)` makes an integer of another size this one, and `int(x)` and `float(x)` take any integer
@@ -248,7 +304,7 @@ fn literals_take_the_size_they_go_into() {
             under: u8 = -1
             low: i8 = -129
             huge: f32 = 1e39
-            whole: f32 = 1
+            whole: f32 = 16_777_217
             stdout.print(over, under, low, huge, whole)
             return 70000
     ";
@@ -259,7 +315,7 @@ fn literals_take_the_size_they_go_into() {
             "-1 doesn't fit in u8 @ -1",
             "-129 doesn't fit in i8 @ -129",
             "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
-            "`whole` should be an f32, but this is an int @ 1",
+            "16777217 is too big to be exact as an f32 @ 16_777_217",
             "70000 doesn't fit in u16 @ 70000",
         ]
     );
@@ -268,8 +324,8 @@ fn literals_take_the_size_they_go_into() {
 /// Numbers written out and joined by arithmetic take the size they go into, as one alone does:
 /// `16.0 / 9.0` where an `f32` goes is worked out in `f32`, wherever it goes and however deep, on a
 /// type's own operator's right, beside a sized number in `min` and `max` and after `else`, and
-/// each number is checked to fit, beside a sized number too. A sum mixing a float with a whole
-/// number is refused as before, and one with a name in it takes its size from the name.
+/// each number is checked to fit, beside a sized number too. A whole number in a sum of floats is
+/// one, and a sum with a name in it takes its size from the name.
 #[test]
 fn sums_of_literals_take_the_size_they_go_into() {
     let program = "
@@ -298,7 +354,8 @@ fn sums_of_literals_take_the_size_they_go_into() {
             stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked)
 
         def refused(stdout: Stdout):
-            mixed: f32 = 16.0 / 9
+            count = 9
+            mixed: f32 = 16.0 / count
             huge: f32 = 1e39 * 2.0
             over: u8 = 256 - 1
             stdout.print(mixed, huge, over)
@@ -306,7 +363,7 @@ fn sums_of_literals_take_the_size_they_go_into() {
     assert_eq!(
         problems(program),
         [
-            "can't mix int and float in `/` @ 16.0 / 9",
+            "can't mix int and float in `/` @ 16.0 / count",
             "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
             "256 doesn't fit in u8 @ 256",
         ]
@@ -427,7 +484,7 @@ fn sized_numbers_mix_only_with_their_own_size() {
         def mixed(stdout: Stdout, small: i32, wide: i64, byte: u8, single: f32, double: float, count: int):
             stdout.print(small + wide, byte - small, single * double, count + small)
             stdout.print(small < wide, small & wide, small / small + 0.5, -byte, small == count)
-            stdout.print(byte << count, small >> byte, 1 == double, byte << single)
+            stdout.print(byte << count, small >> byte, count == double, byte << single)
     ";
     assert_eq!(
         problems(program),
@@ -440,7 +497,7 @@ fn sized_numbers_mix_only_with_their_own_size() {
             "can't mix i32 and int in `&` @ small & wide",
             "can't negate a u8, which is never below 0 @ -byte",
             "`==` compares an i32 with an int, which are never equal @ small == count",
-            "`==` compares an int with a float, which are never equal @ 1 == double",
+            "`==` compares an int with a float, which are never equal @ count == double",
             "can't mix u8 and f32 in `<<` @ byte << single",
         ]
     );
@@ -703,11 +760,11 @@ fn builtins_give_back_the_right_types() {
         ("int.parse('1') + 1", "this is the result of something that can fail @ int.parse(\"1\") + 1"),
         ("floor(1.5) + 1.0", "can't mix int and float in `+` @ floor(1.5) + 1.0"),
         ("round(1.5) + 1.0", "can't mix int and float in `+` @ round(1.5) + 1.0"),
-        ("round(1.5, 1) + 1", "can't mix int and float in `+` @ round(1.5, 1) + 1"),
-        ("float(1) + 1", "can't mix int and float in `+` @ float(1) + 1"),
-        ("sqrt(4.0) + 1", "can't mix int and float in `+` @ sqrt(4.0) + 1"),
+        ("round(1.5, 1) + int(1)", "can't mix int and float in `+` @ round(1.5, 1) + int(1)"),
+        ("float(1) + int(1)", "can't mix int and float in `+` @ float(1) + int(1)"),
+        ("sqrt(4.0) + int(1)", "can't mix int and float in `+` @ sqrt(4.0) + int(1)"),
         ("abs(-1) + 1.0", "can't mix int and float in `+` @ abs(-1) + 1.0"),
-        ("sum([1.0]) + 1", "can't mix int and float in `+` @ sum([1.0]) + 1"),
+        ("sum([1.0]) + int(1)", "can't mix int and float in `+` @ sum([1.0]) + int(1)"),
         ("max([1]) + 1.0", "can't mix int and float in `+` @ max([1]) + 1.0"),
         ("min(1, 2) + 1.0", "can't mix int and float in `+` @ min(1, 2) + 1.0"),
         ("sorted([1])[0] + 1.0", "can't mix int and float in `+` @ sorted([1])[0] + 1.0"),
@@ -720,7 +777,7 @@ fn builtins_give_back_the_right_types() {
         ("range(3)[0] + 1.0", "can't mix int and float in `+` @ range(3)[0] + 1.0"),
         ("any([True]) + 1", "can't use `+` on a bool and an int @ any([True]) + 1"),
         ("set([1]) + 1", "can't use `+` on a set and an int @ set([1]) + 1"),
-        ("PI + 1", "can't mix int and float in `+` @ PI + 1"),
+        ("PI + int(1)", "can't mix int and float in `+` @ PI + int(1)"),
         ("xs.pop(0) + 1", "this might be None @ xs.pop(0)"),
         ("xs.pop() + 1", "this might be None @ xs.pop()"),
         ("{'a': 1}.keys()[0] + 1", "can't use `+` on a str and an int @ {\"a\": 1}.keys()[0] + 1"),

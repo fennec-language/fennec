@@ -1008,11 +1008,11 @@ impl FnCx<'_> {
         if !matches!(name, "min" | "max") || plain.len() < 2 {
             return Vec::new();
         }
-        let mut sized = None;
+        let mut sized = plain.iter().any(|arg| crate::expect::floating(&arg.value)).then_some(Type::Float);
         for arg in &plain {
             if !crate::expect::number_literal(&arg.value) {
                 let ty = self.peek_type(&arg.value);
-                if let ty @ Type::Sized(_) = self.checker.settled(&ty) {
+                if let ty @ (Type::Sized(_) | Type::Float) = self.checker.settled(&ty) {
                     sized = Some(ty);
                     break;
                 }
@@ -1500,7 +1500,8 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     }
     *position += 1;
     let cased = crate::expect::leading_dot(&arg.value) || crate::expect::written_with_cases(&arg.value);
-    let sized = |param: &&Type| matches!(param, Type::Sized(_)) && crate::expect::number_literal(&arg.value);
+    let sized =
+        |param: &&Type| crate::expect::sizes_literals(param) && crate::expect::number_literal(&arg.value);
     let arrow = matches!(arg.value.kind, ExprKind::Lambda { .. });
     // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
     // `list[LiteralStr]` (`literal.rs`).

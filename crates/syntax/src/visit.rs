@@ -368,6 +368,53 @@ fn stmt_types(body: &mut [Stmt], change: &mut dyn FnMut(&mut TypeExpr)) {
     }
 }
 
+/// Calls `edit` on each written type that has a default beside it: a field's, a case's field's and a
+/// parameter's, a nested function's too.
+pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+    fn params(def: &mut FnDef, edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+        for param in &mut def.params {
+            if let (Some(ty), Some(default)) = (&mut param.ty, &param.default) {
+                edit(ty, default);
+            }
+        }
+        nested(&mut def.body, edit);
+        stmts(&mut def.body, &mut |value| {
+            if let ExprKind::Match { arms, .. } = &mut value.kind {
+                for arm in arms {
+                    nested(&mut arm.body, edit);
+                }
+            }
+        });
+    }
+    fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+        for each in body {
+            match &mut each.kind {
+                StmtKind::Def(def) => params(def, edit),
+                StmtKind::If { branches, otherwise } => {
+                    for (_, body) in branches {
+                        nested(body, edit);
+                    }
+                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
+                }
+                StmtKind::With { body, .. } | StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
+                    nested(body, edit);
+                }
+                _ => {}
+            }
+        }
+    }
+    for item in &mut module.items {
+        if let Item::Struct(def) | Item::Enum(def) | Item::Error(def) = item {
+            for field in def.fields.iter_mut().chain(def.cases.iter_mut().flat_map(|case| &mut case.fields)) {
+                if let (Some(ty), Some(default)) = (&mut field.ty, &field.default) {
+                    edit(ty, default);
+                }
+            }
+        }
+    }
+    functions_mut(module, &mut |def| params(def, edit));
+}
+
 /// Changes every span in some statements through `moved`: each statement's, each expression's,
 /// each `with` name's, each `match` case's, and each nested function's and its parameters', so a
 /// copy of them can be given spans of its own. Each span is changed once.

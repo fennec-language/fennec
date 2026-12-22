@@ -96,7 +96,7 @@ fn written_types_on_names_are_checked() {
 #[test]
 fn values_from_several_places_have_to_fit_together() {
     assert_eq!(in_main("stdout.print([1, 'a'])"), ["this list mixes an int and a str @ [1, \"a\"]"]);
-    assert_eq!(in_main("stdout.print({1, 2.5})"), ["this set mixes an int and a float @ {1, 2.5}"]);
+    assert_eq!(in_main("stdout.print({int(1), 2.5})"), ["this set mixes an int and a float @ {int(1), 2.5}"]);
     assert_eq!(
         in_main("stdout.print({'a': 1, 'b': 'c'})"),
         ["this dict's values mix an int and a str @ {\"a\": 1, \"b\": \"c\"}"]
@@ -116,10 +116,8 @@ fn values_from_several_places_have_to_fit_together() {
     ";
     assert_eq!(in_main(program).len(), 1);
     assert_eq!(
-        helps("def main(stdout: Stdout):\n    stdout.print([1, 2.5])\n"),
-        [
-            "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
-        ]
+        helps("def main(stdout: Stdout):\n    stdout.print([int(1), 2.5])\n"),
+        ["ints and floats don't mix: convert the int with `float(...)`"]
     );
 }
 
@@ -163,8 +161,11 @@ fn comparisons_need_values_that_could_be_equal() {
         Vec::<String>::new()
     );
     assert_eq!(
-        in_main("stdout.print('a' < 1, [1] < [2], 1 < 2.5)"),
-        ["can't order a str and an int with `<` @ \"a\" < 1", "can't mix int and float in `<` @ 1 < 2.5"]
+        in_main("stdout.print('a' < 1, [1] < [2], int(1) < 2.5)"),
+        [
+            "can't order a str and an int with `<` @ \"a\" < 1",
+            "can't mix int and float in `<` @ int(1) < 2.5"
+        ]
     );
     assert_eq!(
         in_main("stdout.print(1 in ['a'], 'a' in {'a': 1}, 2 in 3)"),

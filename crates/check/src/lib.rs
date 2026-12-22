@@ -1286,6 +1286,7 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
     first!(
         cases,
         float_sums,
+        whole_floats,
         sized_sums,
         defaults,
         generator_types,
@@ -1574,6 +1575,14 @@ fn resolved_round(module: &mut Module, checked: &Checked) -> Round {
     round
 }
 
+/// A whole number written where a `float` goes, as one: `5.0` for `5`.
+#[expect(clippy::cast_precision_loss, reason = "one a float can't hold exactly was refused")]
+fn as_float(expr: &mut Expr) {
+    if let ExprKind::Int(whole) = expr.kind {
+        expr.kind = ExprKind::Float(whole as f64);
+    }
+}
+
 /// What `resolved_round` writes in.
 fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
@@ -1581,6 +1590,7 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     unqualified_cases(module, &checked.signatures);
     if !checked.cases.is_empty()
         || !checked.float_sums.is_empty()
+        || !checked.whole_floats.is_empty()
         || !checked.sized_sums.is_empty()
         || !checked.generator_types.is_empty()
         || !checked.defaults.is_empty()
@@ -1592,10 +1602,26 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
         || !checked.std_calls.is_empty()
         || !checked.field_args.is_empty()
     {
+        if !checked.whole_floats.is_empty() {
+            // `x: float = 0` needs its type: its default alone says `int`. Once that's `0.0`, the type
+            // is put inside it, as one written from its default is, so it isn't said not to.
+            fennec_syntax::visit::typed_defaults(module, &mut |ty, default| {
+                let mut whole = false;
+                fennec_syntax::visit::in_expr(&mut default.clone(), &mut |part| {
+                    whole = whole || checked.whole_floats.contains(&(part.span.start, part.span.end));
+                });
+                if whole {
+                    ty.span = default.span;
+                }
+            });
+        }
         // The callees of calls the checker sent to another function, which `std_written` keeps.
         let mut sent: BTreeSet<(u32, u32)> = BTreeSet::new();
         fennec_syntax::visit::exprs_mut(module, &mut |expr| {
             let span = (expr.span.start, expr.span.end);
+            if checked.whole_floats.contains(&span) {
+                as_float(expr);
+            }
             if let Some(owner) = checked.cases.get(&span) {
                 fennec_syntax::visit::name_enum(expr, owner);
             }
@@ -1895,6 +1921,7 @@ pub struct Checked {
     cases: BTreeMap<(u32, u32), String>,
     /// The calls to `sum` of floats with no start, which start at `0.0`.
     float_sums: BTreeSet<(u32, u32)>,
+    whole_floats: BTreeSet<(u32, u32)>,
     sized_sums: BTreeMap<(u32, u32), bool>,
     /// The defaults each call leaves out, to write into it.
     defaults: BTreeMap<(u32, u32), Vec<(String, Expr)>>,

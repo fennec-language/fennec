@@ -1,3 +1,4 @@
 def main(stdout: Stdout):
-    scores = [10, 7.5, 3]
+    first = 10
+    scores = [first, 7.5, 3]
     stdout.print(scores)

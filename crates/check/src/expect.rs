@@ -8,7 +8,7 @@
 //!         case .Int(value): .Int(value)   # the return type makes it ExprKind.Int
 //! ```
 
-use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span};
+use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span, Stmt, StmtKind};
 
 use crate::function::FnCx;
 use crate::program::TypeKind;
@@ -97,7 +97,35 @@ impl FnCx<'_> {
                     if matches!(**held, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Named(_))));
                 if of_optionals && self.checker.fits(&wanted, &ty) { wanted } else { ty }
             }
+            ExprKind::Comprehension { elem, value, .. } => {
+                let ty = self.expr_kind(expr);
+                self.whole_made(ty, (elem, value.as_deref()), expected)
+            }
             _ => self.expr_kind(expr),
+        }
+    }
+
+    /// What a comprehension makes where `expected` goes: a whole number written out for each item is
+    /// a `float` or a sized number where a collection of them is asked for, as in
+    /// `slots: list[float] = [0 for _ in range(8)]`.
+    fn whole_made(&mut self, ty: Type, (elem, value): (&Expr, Option<&Expr>), expected: &Type) -> Type {
+        let item = |cx: &mut Self, written: &Expr, made: Box<Type>, wanted: &Type| {
+            let wanted = cx.checker.settled(wanted);
+            let mut types = [wanted.clone(), *made];
+            if sizes_literals(&wanted) {
+                cx.whole_beside_floats(&[Vec::new(), vec![written]], &mut types);
+            }
+            let [_, made] = types;
+            Box::new(made)
+        };
+        match (ty, self.checker.settled(expected).without_none(), value) {
+            (Type::List(made), Type::List(wanted), None) => Type::List(item(self, elem, made, &wanted)),
+            (Type::Set(made), Type::Set(wanted), None) => Type::Set(item(self, elem, made, &wanted)),
+            (Type::Dict(key, made), Type::Dict(wanted_key, wanted), Some(value)) => {
+                let key = item(self, elem, key, &wanted_key);
+                Type::Dict(key, item(self, value, made, &wanted))
+            }
+            (ty, ..) => ty,
         }
     }
 
@@ -109,7 +137,8 @@ impl FnCx<'_> {
     /// `None` for anything else.
     fn sized_collection(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
         let wanted = self.checker.settled(expected).without_none();
-        if !holds_sized(&wanted) && !holds_optional(&wanted) && !written_with_cases(expr) {
+        let whole = holds_float(&wanted) && written_with_whole(expr);
+        if !holds_sized(&wanted) && !holds_optional(&wanted) && !written_with_cases(expr) && !whole {
             return None;
         }
         match (&expr.kind, wanted) {
@@ -143,16 +172,21 @@ impl FnCx<'_> {
     }
 
     /// A number literal written where a sized number goes takes that size, checked to fit:
-    /// `pixel: u8 = 255`, `speed: f32 = 1.5`, and so do sums of them (`sized_literal_sum`).
-    /// `None` for anything else.
+    /// `pixel: u8 = 255`, `speed: f32 = 1.5`, and so do sums of them (`sized_literal_sum`). A whole
+    /// one is a `float` where that goes, or an `f32`: `speed: float = 5`. `None` for anything else.
     fn sized_literal(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
-        let Type::Sized(num) = self.checker.settled(expected).without_none() else { return None };
+        let ty = self.checker.settled(expected).without_none();
+        let num = match &ty {
+            Type::Sized(num) => *num,
+            Type::Float if holds_whole(expr) => return self.whole_as_float(expr, &ty),
+            _ => return None,
+        };
         let (negated, value) = match &expr.kind {
             ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => (true, &inner.kind),
             kind => (false, kind),
         };
-        let ty = Type::Sized(num);
         match (value, num.range()) {
+            (ExprKind::Int(_), None) => return self.whole_as_float(expr, &ty),
             (ExprKind::Int(written), Some((least, most))) => {
                 let value = if negated { -i128::from(*written) } else { i128::from(*written) };
                 if value < least || value > most {
@@ -176,13 +210,41 @@ impl FnCx<'_> {
         Some(ty)
     }
 
+    /// A whole number written where a `float` or an `f32` goes, `5` or `-5`, or a sum with one in
+    /// it: it's that number as one, and is written into the program so (`whole_floats`). One a
+    /// `float` can't hold exactly is refused, since `5.0` written out is how to ask for the nearest.
+    fn whole_as_float(&mut self, expr: &Expr, ty: &Type) -> Option<Type> {
+        let (at, whole) = match &expr.kind {
+            ExprKind::Int(whole) => (expr.span, *whole),
+            ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner }
+                if let ExprKind::Int(whole) = &inner.kind =>
+            {
+                self.record(inner.span, ty);
+                (inner.span, *whole)
+            }
+            _ => return self.sized_literal_sum(expr, ty),
+        };
+        if !crate::types::exact_float(whole, *ty != Type::Float) {
+            let message = format!("{whole} is too big to be exact as {}", a(ty));
+            let help = format!("write `{whole}.0` for the nearest number {} holds", a(ty));
+            self.error(Diagnostic::new(message, expr.span).with_help(help));
+        }
+        self.checker.whole_floats.insert((at.start, at.end));
+        Some(ty.clone())
+    }
+
     /// Numbers written out joined by arithmetic, as `16.0 / 9.0` or `-(2 + 3) * 4`, where a sized
-    /// number goes: each number takes that size, as one written alone does, so it's worked out in
-    /// that size, as `small / 9.0` is. Each has to be one that takes it alone, a float for an `f32`
-    /// and a whole number for the others, so `16.0 / 9` is still a `float`, refused as one.
+    /// number or a `float` goes: each number takes that type, as one written alone does, so it's
+    /// worked out in it, as `small / 9.0` is. Each has to be one that takes it alone: any for a
+    /// `float` or an `f32`, as `16.0 / 9`, and a whole number for the others.
     fn sized_literal_sum(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
-        let sized @ Type::Sized(num) = self.checker.settled(expected).without_none() else { return None };
-        if !literal_sum(expr, num.is_float()) {
+        let sized = self.checker.settled(expected).without_none();
+        let floats = match &sized {
+            Type::Sized(num) => num.is_float(),
+            Type::Float => true,
+            _ => return None,
+        };
+        if !literal_sum(expr, floats) {
             return None;
         }
         match &expr.kind {
@@ -205,7 +267,7 @@ impl FnCx<'_> {
     /// `x in items`: a leading-dot case on the left is a case of what the right side holds, as
     /// `.Broken("bulb") in lights` is a `Light` for a `list[Light]`, a set's item or a dict's key.
     pub(crate) fn contained(&mut self, lhs: &Expr, rhs: &Expr) -> (Type, Type) {
-        if !leading_dot(lhs) {
+        if !leading_dot(lhs) && !holds_whole(lhs) {
             return self.operands(lhs, rhs);
         }
         let right = self.expr(rhs);
@@ -215,8 +277,10 @@ impl FnCx<'_> {
             _ => None,
         };
         let left = match held {
-            Some(held) => self.expr_as(lhs, &held),
-            None => self.expr(lhs),
+            Some(held) if leading_dot(lhs) || self.checker.settled(&held) == Type::Float => {
+                self.expr_as(lhs, &held)
+            }
+            _ => self.expr(lhs),
         };
         (left, right)
     }
@@ -231,14 +295,14 @@ impl FnCx<'_> {
         let left = self.expr(lhs);
         let right = match self.operator_takes_sized(op, &left) {
             Some(sized) => self.expr_as(rhs, &sized),
-            None if matches!(left, Type::Sized(_)) => self.expr_as(rhs, &left),
+            None if sizes_literals(&left) => self.expr_as(rhs, &left),
             None => self.expr(rhs),
         };
         (left, right)
     }
 
-    /// The sized number a struct's own operator takes on its right, if its first definition is
-    /// written to take one: `f32` for `def *(self, scale: f32)`. It reads only what's written, so
+    /// The sized number or `float` a struct's own operator takes on its right, if its first
+    /// definition is written to take one: `f32` for `def *(self, scale: f32)`. It reads only what's written, so
     /// it asks for no signature, which would note a call the operator's own check notes later.
     pub(crate) fn operator_takes_sized(&mut self, op: BinOp, left: &Type) -> Option<Type> {
         let Type::Named(owner) = self.checker.settled(left) else { return None };
@@ -247,23 +311,71 @@ impl FnCx<'_> {
         if !written.args.is_empty() || written.optional {
             return None;
         }
+        if written.name == "float" {
+            return Some(Type::Float);
+        }
         crate::types::Num::named(&written.name).map(Type::Sized)
     }
 
     pub(crate) fn operands(&mut self, lhs: &Expr, rhs: &Expr) -> (Type, Type) {
         if number_literal(lhs) && !number_literal(rhs) {
             let right = self.expr(rhs);
-            let left =
-                if matches!(right, Type::Sized(_)) { self.expr_as(lhs, &right) } else { self.expr(lhs) };
+            let left = if sizes_literals(&right) { self.expr_as(lhs, &right) } else { self.expr(lhs) };
             return (left, right);
         }
+        // `9 / 16.0`: with a float on either side, both are.
+        if number_literal(lhs) && floating(lhs) != floating(rhs) {
+            return (self.expr_as(lhs, &Type::Float), self.expr_as(rhs, &Type::Float));
+        }
         let left = self.expr(lhs);
-        let right = if matches!(left, Type::Sized(_)) && number_literal(rhs) {
+        let right = if sizes_literals(&left) && number_literal(rhs) {
             self.expr_as(rhs, &left)
         } else {
             self.expr(rhs)
         };
         (left, right)
+    }
+
+    /// Values that have to be of one type, as a list's items or both sides of an `if` are, each
+    /// with what's written for it. Where one is a `float` or a sized number, a whole number
+    /// written out for another is one too: `[0, speed]`, or `0 if stopped else speed`.
+    pub(crate) fn whole_beside_floats(&mut self, written: &[Vec<&Expr>], types: &mut [Type]) {
+        let Some(wanted) = types.iter().find_map(|ty| {
+            let ty = self.checker.settled(ty);
+            sizes_literals(&ty).then_some(ty)
+        }) else {
+            return;
+        };
+        for (values, ty) in written.iter().zip(types) {
+            let whole = self.checker.settled(ty) == Type::Int
+                && !values.is_empty()
+                && values.iter().all(|value| number_literal(value));
+            if whole {
+                for value in values {
+                    self.expr_as(value, &wanted);
+                }
+                ty.clone_from(&wanted);
+            }
+        }
+    }
+
+    /// `whole_beside_floats` for expressions, each giving what it's written to.
+    pub(crate) fn whole_items(&mut self, items: &[&Expr], types: &mut [Type]) {
+        let written: Vec<Vec<&Expr>> = items
+            .iter()
+            .map(|item| {
+                let mut found = Vec::new();
+                given_by(item, &mut found);
+                found
+            })
+            .collect();
+        let before = types.to_vec();
+        self.whole_beside_floats(&written, types);
+        for ((item, ty), before) in items.iter().zip(types).zip(before) {
+            if *ty != before {
+                self.record(item.span, ty);
+            }
+        }
     }
 
     /// What's written where a `LiteralStr` goes, if it's one by how it's written: a string
@@ -348,12 +460,9 @@ impl FnCx<'_> {
         if leading_dot(lhs) && !leading_dot(rhs) {
             let right = self.expr(rhs);
             (self.expr_as(lhs, &right), right)
-        } else if number_literal(lhs) && !number_literal(rhs) {
-            // `0 == pixel`: a number literal takes a sized number's size, and nothing else's.
-            let right = self.expr(rhs);
-            let left =
-                if matches!(right, Type::Sized(_)) { self.expr_as(lhs, &right) } else { self.expr(lhs) };
-            (left, right)
+        } else if number_literal(lhs) {
+            // `0 == pixel`: a number literal takes the type of the number it's compared with.
+            self.operands(lhs, rhs)
         } else {
             let left = self.expr(lhs);
             let right = self.expr_as(rhs, &left);
@@ -574,9 +683,38 @@ pub(crate) fn leading_dot(expr: &Expr) -> bool {
     }
 }
 
-/// Whether this is numbers written out, all floats or all whole numbers as `floats` says, joined
-/// by arithmetic and maybe negated, as `16.0 / 9.0`: one sum of them at least, since a number
-/// alone is `number_literal`'s.
+/// Whether a number written out takes its type from one of this type beside it, or where it goes: a
+/// sized number, or a `float`, which a whole number written out can be.
+pub(crate) fn sizes_literals(ty: &Type) -> bool {
+    matches!(ty, Type::Sized(_) | Type::Float)
+}
+
+/// Whether this is a number written out, or a sum of them, with a whole one in it: what a `float`
+/// expected of it changes.
+pub(crate) fn holds_whole(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(_) => true,
+        ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => holds_whole(inner),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            literal_sum(expr, true) && (holds_whole(lhs) || holds_whole(rhs))
+        }
+        _ => false,
+    }
+}
+
+/// Whether this is a number written out, or a sum of them, with one that isn't whole in it.
+pub(crate) fn floating(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Float(_) => true,
+        ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => floating(inner),
+        ExprKind::Binary { lhs, rhs, .. } => literal_sum(expr, true) && (floating(lhs) || floating(rhs)),
+        _ => false,
+    }
+}
+
+/// Whether this is numbers written out joined by arithmetic and maybe negated, as `16.0 / 9.0`, all
+/// of them whole unless `floats` allows both kinds: one sum of them at least, since a number alone
+/// is `number_literal`'s.
 fn literal_sum(expr: &Expr, floats: bool) -> bool {
     use fennec_syntax::BinOp::{Add, Div, FloorDiv, Mod, Mul, Pow, Sub};
     let part = |expr: &Expr| {
@@ -586,7 +724,7 @@ fn literal_sum(expr: &Expr, floats: bool) -> bool {
         };
         match written {
             ExprKind::Float(_) => floats,
-            ExprKind::Int(_) => !floats,
+            ExprKind::Int(_) => true,
             _ => literal_sum(expr, floats),
         }
     };
@@ -600,7 +738,7 @@ fn literal_sum(expr: &Expr, floats: bool) -> bool {
 }
 
 /// Whether this is a number written out, or one negated, or numbers written out joined by
-/// arithmetic, all floats or all whole numbers: what takes a size from where it goes.
+/// arithmetic: what takes a size from where it goes.
 pub(crate) fn number_literal(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Float(_) => true,
@@ -609,7 +747,7 @@ pub(crate) fn number_literal(expr: &Expr) -> bool {
         {
             true
         }
-        _ => literal_sum(expr, true) || literal_sum(expr, false),
+        _ => literal_sum(expr, true),
     }
 }
 
@@ -625,6 +763,57 @@ fn holds_optional(ty: &Type) -> bool {
         Type::Tuple(items) => {
             items.iter().any(|item| matches!(item, Type::Optional(_)) || holds_optional(item))
         }
+        _ => false,
+    }
+}
+
+/// Whether a collection or tuple literal has a whole number written out in it, as an item, a key, a
+/// value or a tuple's part, or in one inside it.
+fn written_with_whole(expr: &Expr) -> bool {
+    let whole = |each: &Expr| holds_whole(each) || written_with_whole(each);
+    match &expr.kind {
+        ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().any(whole),
+        ExprKind::Dict(pairs) => pairs.iter().any(|(key, value)| whole(key) || whole(value)),
+        _ => false,
+    }
+}
+
+/// What an expression gives, by how it's written: each side of a one-line `if`, each case's last
+/// line of a `match` and of an `except`'s, and otherwise the expression itself.
+fn given_by<'e>(expr: &'e Expr, found: &mut Vec<&'e Expr>) {
+    match &expr.kind {
+        ExprKind::Cond { then, otherwise, .. } => {
+            given_by(then, found);
+            given_by(otherwise, found);
+        }
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                given_last(&arm.body, found);
+            }
+        }
+        _ => found.push(expr),
+    }
+}
+
+/// What a block gives, by how it's written: its last line, or each branch's of the `if` that ends it.
+pub(crate) fn given_last<'e>(block: &'e [Stmt], found: &mut Vec<&'e Expr>) {
+    match block.last().map(|stmt| &stmt.kind) {
+        Some(StmtKind::Expr(value)) => given_by(value, found),
+        Some(StmtKind::If { branches, otherwise }) => {
+            for body in branches.iter().map(|(_, body)| body).chain(otherwise) {
+                given_last(body, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn holds_float(ty: &Type) -> bool {
+    match ty {
+        Type::Float => true,
+        Type::List(item) | Type::Set(item) => holds_float(item),
+        Type::Dict(key, value) => holds_float(key) || holds_float(value),
+        Type::Tuple(items) => items.iter().any(holds_float),
         _ => false,
     }
 }

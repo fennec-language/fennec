@@ -154,6 +154,18 @@ pub fn past_f32(x: f64) -> bool {
     x.is_finite() && (x as f32).is_infinite()
 }
 
+/// Whether a `float` holds this whole number exactly, or an `f32` does when `small` says.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "what's lost is what's asked"
+)]
+pub(crate) fn exact_float(whole: i64, small: bool) -> bool {
+    let held = if small { f64::from(whole as f32) } else { whole as f64 };
+    held as i128 == i128::from(whole)
+}
+
 /// What a program says as it stops when `f32(x)` is given a finite float past an `f32`'s largest,
 /// before the float: in the words a sized integer's conversion uses, with the range an `f32`
 /// prints as.

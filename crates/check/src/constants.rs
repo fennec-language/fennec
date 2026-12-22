@@ -57,16 +57,16 @@ impl FnCx<'_> {
         report: bool,
     ) -> Type {
         let mut cx = FnCx::new(checker, &format!("const {name}"), name, report);
-        let actual = cx.expr(value);
         let ty = match written {
             Some(written) => {
                 let declared = cx.resolve(written);
+                let actual = cx.expr_as(value, &declared);
                 if !cx.checker.fits(&declared, &actual) {
                     cx.error(mismatch(&format!("`{name}`"), &declared, &actual, value.span));
                 }
                 declared
             }
-            None => actual,
+            None => cx.expr(value),
         };
         let ty = cx.checker.settled(&ty);
         cx.names.push((value.span, name.to_owned(), ty.clone()));

@@ -4,11 +4,12 @@
 //!
 //! The functions are `fennec_rt::embed`'s; this crate gives them names a linker can find,
 //! and asks the system for what only it can give: Windows's fine timer, and a process's end.
-//! It also has mimalloc call it when it runs out of memory, and on Linux with glibc keeps glibc's
-//! own allocator to one arena. Those are the things here Rust calls unsafe.
+//! It also has mimalloc call it when it runs out of memory, on Linux has a program start in small
+//! pages of memory, and on Linux with glibc keeps glibc's own allocator to one arena. Those are the
+//! things here Rust calls unsafe.
 #![expect(
     unsafe_code,
-    reason = "exporting the runtime's functions under fixed names, calling the system to end the process, giving mimalloc its error handler, and keeping glibc's allocator to one arena"
+    reason = "exporting the runtime's functions under fixed names, calling the system to end the process, giving mimalloc its error handler and first memory, and keeping glibc's allocator to one arena"
 )]
 
 use fennec_rt::embed::guarded::rollback;
@@ -615,6 +616,67 @@ export! {
     fennec_aot_attempt_failed() => aot::attempt_failed();
     fennec_aot_attempt_passed() -> i8 => aot::attempt_passed();
     fennec_aot_failed_for(a0: i64) => aot::failed_for(a0);
+}
+
+/// Gets the program's memory ready: a compiled executable's `main` calls this first, before
+/// anything is allocated.
+#[unsafe(no_mangle)]
+pub extern "C" fn fennec_aot_start() {
+    #[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+    start_in_small_pages();
+}
+
+/// Has the first memory a program uses come from Linux in small pages, and what it uses after that
+/// in huge ones. mimalloc asks for huge pages, 2 MiB each, for all of its memory. They make a
+/// program with much of it faster, but Linux clears a whole one the first time any of it is
+/// touched, and a program touches a little of three before it has done anything: that took half a
+/// millisecond, a third of a hello-world's time, and 4 MB. Small pages for everything made
+/// `k_nucleotide` a quarter slower, so only the first `SMALL_PAGES` are.
+///
+/// If any of it fails, as when a limit on address space leaves no room, mimalloc makes its memory as
+/// it would have.
+#[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+fn start_in_small_pages() {
+    use std::ffi::{c_int, c_void};
+    unsafe extern "C" {
+        /// mimalloc's: reserves `size` bytes for it to allocate from, in huge pages if
+        /// `allow_large`, giving back 0 once `arena` names them. Declared by hand from
+        /// mimalloc.h, as `mi_arena_area` is: read it again whenever the `mimalloc` pin moves.
+        fn mi_reserve_os_memory_ex(
+            size: usize,
+            commit: bool,
+            allow_large: bool,
+            exclusive: bool,
+            arena: *mut *mut c_void,
+        ) -> c_int;
+        /// mimalloc's: where an arena starts, with its size put in `size`.
+        fn mi_arena_area(arena: *mut c_void, size: *mut usize) -> *mut c_void;
+        /// Linux's: says how `length` bytes from `start` will be used.
+        fn madvise(start: *mut c_void, length: usize, advice: c_int) -> c_int;
+    }
+    /// What mimalloc reserves at a time, as `.cargo/config.toml` builds it to.
+    const ARENA: usize = 64 << 20;
+    /// How much of the first arena stays in small pages.
+    const SMALL_PAGES: usize = 8 << 20;
+    /// Linux's `MADV_HUGEPAGE` and `MADV_NOHUGEPAGE`.
+    const HUGE: c_int = 14;
+    const NOT_HUGE: c_int = 15;
+    let mut arena = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: `arena` and `size` are places to write what each call gives back, and `arena` is read
+    // only once the reserving worked. The advice covers only the arena, which starts at `start` and
+    // has `size` bytes, and never changes what's in memory. Nothing has been allocated or started yet.
+    unsafe {
+        if mi_reserve_os_memory_ex(ARENA, true, false, false, &raw mut arena) != 0 {
+            return;
+        }
+        let start = mi_arena_area(arena, &raw mut size);
+        if !start.is_null() && size > SMALL_PAGES {
+            // Where Linux gives huge pages without being asked, it has to be told not to.
+            madvise(start, SMALL_PAGES, NOT_HUGE);
+            madvise(start.byte_add(SMALL_PAGES), size - SMALL_PAGES, HUGE);
+        }
+    }
 }
 
 /// Runs a compiled executable's program: its `main` calls this.

@@ -403,6 +403,9 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
     while at < body.len() {
         let Some(stmt) = body.get_mut(at) else { return };
         let span = stmt.span;
+        for value in visit::stmt_exprs(stmt) {
+            visit::outer_cases(value, &mut |cases| rewrite_exits(cases, stop));
+        }
         match &mut stmt.kind {
             StmtKind::Continue => stmt.kind = StmtKind::Break,
             StmtKind::Break => {
@@ -420,14 +423,7 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
                     rewrite_exits(body, stop);
                 }
             }
-            StmtKind::With { body, .. } => rewrite_exits(body, stop),
-            StmtKind::Expr(value) | StmtKind::Assign { value, .. } => {
-                if let ExprKind::Match { arms, .. } = &mut value.kind {
-                    for arm in arms {
-                        rewrite_exits(&mut arm.body, stop);
-                    }
-                }
-            }
+            StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => rewrite_exits(body, stop),
             _ => {}
         }
         at += 1;
@@ -604,21 +600,30 @@ fn size(body: &[Stmt]) -> usize {
     count
 }
 
-/// Whether a loop's body has a `break` or `continue` of its own. Copied inside the yield
-/// function's loops, those would mean something else.
+/// Whether a loop's body has a `break` or `continue` of its own, on a line or written in one, as
+/// `item = first(items) else continue`. Copied inside the yield function's loops, those would mean
+/// something else.
 fn exits_loop(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Break | StmtKind::Continue => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| exits_loop(body))
-                || exits_loop(otherwise.as_deref().unwrap_or_default())
+    exits_in(&mut body.to_vec())
+}
+
+/// [`exits_loop`], over a copy: it's only read, though the walk takes it to change.
+fn exits_in(body: &mut [Stmt]) -> bool {
+    body.iter_mut().any(|stmt| {
+        let mut found = false;
+        for value in visit::stmt_exprs(stmt) {
+            visit::outer_cases(value, &mut |cases| found = found || exits_in(cases));
         }
-        StmtKind::With { body, .. } => exits_loop(body),
-        StmtKind::Expr(value) | StmtKind::Assign { value, .. } => match &value.kind {
-            ExprKind::Match { arms, .. } => arms.iter().any(|arm| exits_loop(&arm.body)),
-            _ => false,
-        },
-        _ => false,
+        found
+            || match &mut stmt.kind {
+                StmtKind::Break | StmtKind::Continue => true,
+                StmtKind::If { branches, otherwise } => {
+                    branches.iter_mut().any(|(_, body)| exits_in(body))
+                        || otherwise.as_deref_mut().is_some_and(exits_in)
+                }
+                StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => exits_in(body),
+                _ => false,
+            }
     })
 }
 
@@ -657,5 +662,59 @@ fn replace_yields(body: &mut Vec<Stmt>, names: &[String], run: &[Stmt], stop: Op
             at += 1;
         }
         at += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Item, Stmt};
+
+    /// The statements of a loop's body, written as a function's.
+    fn body(lines: &str) -> Vec<Stmt> {
+        let source = format!("def f():\n{lines}");
+        let module = crate::parse(&source).unwrap();
+        let Some(Item::Function(def)) = module.items.into_iter().next() else {
+            panic!("no function: {source}")
+        };
+        def.body
+    }
+
+    /// A way out counts wherever it's written in a line, and one inside another loop's body, or in
+    /// an arrow function, is that one's own.
+    #[test]
+    fn a_way_out_is_seen_wherever_its_written() {
+        let exits = |lines: &str| super::exits_loop(&body(lines));
+        assert!(exits("    if a:\n        break\n"));
+        assert!(exits("    with a() as b:\n        continue\n"));
+        assert!(exits("    x = a() else continue\n"));
+        assert!(exits("    print(1, (a() else break) + 2)\n"));
+        assert!(exits("    if (a() else break) > 1:\n        pass\n"));
+        assert!(exits("    for x in range(a() else break):\n        pass\n"));
+        assert!(exits("    while (a() else continue) > 1:\n        pass\n"));
+        assert!(exits(
+            "    match a:\n        case 1:\n            x = b() else break\n        case _:\n            pass\n"
+        ));
+        assert!(!exits("    x = a() else 1\n"));
+        assert!(!exits("    x = a() else return\n"));
+        assert!(!exits("    for x in a:\n        y = b() else break\n        continue\n"));
+        assert!(!exits("    while a:\n        break\n"));
+    }
+
+    /// In the one-time loop a body is copied into, each `continue` leaves it, and each `break` says
+    /// to stop first. A `continue` written in a line stayed one, and went round for ever.
+    #[test]
+    fn every_way_out_leaves_the_one_time_loop() {
+        let written = |lines: &str| {
+            let mut copy = body(lines);
+            super::rewrite_exits(&mut copy, "stop");
+            let shown = format!("{copy:?}");
+            let count = |what: &str| shown.matches(what).count();
+            (count("kind: Continue"), count("Name(\"stop\")"), count("kind: Break"))
+        };
+        assert_eq!(written("    x = a() else continue\n"), (0, 0, 1));
+        assert_eq!(written("    x = a() else break\n"), (0, 1, 1));
+        assert_eq!(written("    if (a() else break) > (b() else continue):\n        break\n"), (0, 2, 3));
+        assert_eq!(written("    for x in range(a() else break):\n        continue\n"), (1, 1, 1));
+        assert_eq!(written("    with a() as b:\n        continue\n"), (0, 0, 1));
     }
 }

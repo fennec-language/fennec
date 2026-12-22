@@ -80,6 +80,23 @@ def worked_out_first(stdout: Stdout):
     for n in stage:
         stdout.print(n)
 
+def under_three(n: int) -> int?:
+    return None if n == 2 else n
+
+def leaves_in_a_line(stdout: Stdout):
+    # A way out written in a line leaves the loop over a copy, or goes on with it, as one on a
+    # line of its own does.
+    for n in three():
+        found = under_three(n) else continue
+        if found == 9: break
+        stdout.print("goes on", found)
+    for n in three():
+        stdout.print("leaves", (under_three(n) else break) * 10)
+    for n in three():
+        for _ in range(under_three(n) else continue):
+            stdout.print("inside", n)
+            break
+
 def main(stdout: Stdout):
     stdout.print(pipeline(stdout, ["  ab ", "   ", "c"]))
     stdout.print(sum(n * 2 for n in odd(upto(stdout, 5))))
@@ -122,6 +139,7 @@ def main(stdout: Stdout):
     shadowed(stdout)
     changes_later(stdout)
     worked_out_first(stdout)
+    leaves_in_a_line(stdout)
 
     for limit in [4, 1000]:
         total = up_to_failure(limit) except why:

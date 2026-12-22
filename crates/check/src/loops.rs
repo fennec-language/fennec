@@ -132,6 +132,37 @@ fn loop_over_a_copy(found: Diagnostic, names: &[String], iter: &Expr) -> Diagnos
 /// parameter, where an empty one is the whole parameter.
 type Summary = HashMap<String, Vec<Vec<Step>>>;
 
+/// What a function that calls itself changes under one parameter, in as few places as say it. One
+/// that goes down a tree, as `grow(ref node.kids[0])` does, changes `node.name`,
+/// `node.kids[...].name`, `node.kids[...].kids[...].name` and so on, and naming each would never
+/// be done. So a place stops where it comes to a field it has been through already, at
+/// `node.kids[...]`, which stands for all that's under it. A program has only so many fields, so
+/// there are only so many places to name.
+fn in_few_places(places: Vec<Vec<Step>>) -> Vec<Vec<Step>> {
+    let mut cut: Vec<Vec<Step>> = places.into_iter().map(before_a_field_again).collect();
+    cut.sort();
+    // A place sorts right before all that's under it.
+    cut.dedup_by(|later, kept| later.starts_with(kept));
+    cut
+}
+
+/// The steps up to the first field that's there twice.
+fn before_a_field_again(steps: Vec<Step>) -> Vec<Step> {
+    let mut kept: Vec<Step> = Vec::new();
+    for step in steps {
+        if step.is_some() && kept.contains(&step) {
+            break;
+        }
+        kept.push(step);
+    }
+    kept
+}
+
+/// A summary with each parameter's places in as few as say them.
+fn summed_up(summary: Summary) -> Summary {
+    summary.into_iter().map(|(param, places)| (param, in_few_places(places))).collect()
+}
+
 /// The summaries worked out for good, kept from one function's check to the next.
 #[derive(Default)]
 pub(crate) struct Settled(HashMap<String, Summary>);
@@ -680,7 +711,7 @@ impl Loops<'_, '_> {
             grew = false;
             for key in &group {
                 let outer = std::mem::replace(&mut self.lowest, usize::MAX);
-                let found = self.worked_out(key);
+                let found = summed_up(self.worked_out(key));
                 self.lowest = outer;
                 if self.summaries.get(key) != Some(&found) {
                     self.summaries.insert(key.clone(), found);
@@ -961,7 +992,7 @@ fn mentions(stmt: &Stmt, name: &str) -> bool {
 }
 
 /// The statements of each `match` arm written in an expression.
-fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
+pub(crate) fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
     let mut found = Vec::new();
     if let ExprKind::Match { arms, .. } = &expr.kind {
         found.extend(arms.iter().map(|arm| arm.body.as_slice()));

@@ -5,6 +5,8 @@
 
 use fennec_syntax::{Expr, ExprKind, FStrPart, Span, Stmt, StmtKind};
 
+use crate::loops::{arm_bodies, blocks, exprs};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effects {
     pub(crate) fails: bool,
@@ -202,17 +204,15 @@ pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
     }
 }
 
-/// Whether a loop body contains a `break` for this loop (not one inside a nested loop).
+/// Whether a loop body contains a `break` for this loop: not one inside a nested loop's body, but
+/// one written in a line counts, as in `item = first(items) else break`.
 pub(crate) fn breaks(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Break => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| breaks(body)) || otherwise.as_deref().is_some_and(breaks)
-        }
-        StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => breaks(body),
-        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
-            arms.iter().any(|arm| breaks(&arm.body))
-        }
-        _ => false,
+    body.iter().any(|stmt| {
+        exprs(stmt).into_iter().flat_map(arm_bodies).any(breaks)
+            || match &stmt.kind {
+                StmtKind::Break => true,
+                StmtKind::While { .. } | StmtKind::For { .. } => false,
+                _ => blocks(stmt).into_iter().any(breaks),
+            }
     })
 }

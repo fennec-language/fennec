@@ -59,6 +59,15 @@ test "a word starts in title case, so a letter whose upper case is two starts wi
     # A letter that's two Latin ones has a title case of its own.
     assert "ǆungla".capitalize() == "ǅungla"
     assert "ǈubav".title() == "ǈubav"
+    # So does a Greek one with an iota under it, and a Georgian letter is its own.
+    assert "ᾳδω ᾴδω ᾷ".title() == "ᾼδω Ά\u0345δω Α\u0342\u0345"
+    assert "თბილისი".capitalize() == "თბილისი" and "თბილისი".title() == "თბილისი"
+    assert "ŉ".title() == "ʼN"
+
+test "a sigma that ends a word is lower case as one, after a capital too":
+    assert "ΟΔΥΣΣΕΥΣ ΣΟΦΟΣ".title() == "Οδυσσευς Σοφος"
+    assert "ΟΔΥΣΣΕΥΣ".capitalize() == "Οδυσσευς" and "ΑΣ".capitalize() == "Ας"
+    assert "İΣ ΑΣΑ".title() == "İς Ασα"
 
 test "wrap counts characters, and breaks a word longer than the width across lines":
     assert string.wrap("日本語 です", width=2) == ["日本", "語", "です"]

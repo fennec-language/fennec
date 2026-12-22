@@ -1,0 +1,31 @@
+# A `with` source can `lock` a `shared` value around what it lends, and one source can be built from
+# another that does. A lock taken in cleanup is taken however the block is left.
+error Spoiled:
+    batch: int
+
+def noted(name: str, log: shared list[str]) -> with str:
+    lock log as ref lines: lines.append(f"open {name}")
+    lend name except:
+        lock log as ref lines: lines.append(f"lost {name}")
+    lock log as ref lines: lines.append(f"done {name}")
+
+def oven(batch: int, log: shared list[str]) -> with str:
+    with noted(f"oven {batch}", log) as _, noted("lamp", log) as _:
+        lend f"batch {batch}"
+
+def bake(batch: int, log: shared list[str]) -> str fails Spoiled:
+    with noted("kitchen", log) as _:
+        with oven(batch, log) as bread:
+            if batch == 2: fail Spoiled(batch)
+            if batch == 3: return "none left"
+            lock log as ref lines: lines.append(f"baking {bread}")
+    return "baked"
+
+def main(stdout: Stdout):
+    for batch in range(1, 4):
+        shared log = list[str]()
+        said = bake(batch, log) except Spoiled(which): f"spoiled batch {which}"
+        stdout.print(said)
+        lock log as lines:
+            for line in lines:
+                stdout.print(" ", line)

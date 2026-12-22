@@ -1,6 +1,8 @@
 //! Failures native code's own checks find, like an overflow, by number, and the math
 //! functions it calls.
 
+use std::cmp::Ordering;
+
 use fennec_syntax::{Diagnostic, Span};
 
 pub const OVERFLOW: i64 = 1;
@@ -103,23 +105,6 @@ const EXACT_TENS: [f64; 23] = [
 /// The most a power of ten can be and still be a float.
 const MOST_TENS: usize = 308;
 
-/// Ten to `power` as the float nearest it, the same bits wherever the program runs, or nothing
-/// past the last one a float can be. Up to 22 it's exact, from the table. Past that it's read
-/// from its digits, once: reading digits gives the nearest float on every platform, which
-/// multiplying tens together doesn't.
-fn ten_to(power: usize) -> Option<f64> {
-    static PAST_EXACT: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
-    if let Some(ten) = EXACT_TENS.get(power) {
-        return Some(*ten);
-    }
-    let past = PAST_EXACT.get_or_init(|| {
-        (EXACT_TENS.len()..=MOST_TENS)
-            .map(|power| format!("1e{power}").parse().unwrap_or(f64::INFINITY))
-            .collect()
-    });
-    past.get(power - EXACT_TENS.len()).copied()
-}
-
 /// `round(x, places)`, by the number `x` really is: 1.115 is a little under it, so it rounds down.
 /// Past every digit `x` has, it's `x`.
 pub extern "C" fn round_places(x: f64, places: i64) -> f64 {
@@ -144,13 +129,37 @@ pub extern "C" fn round_places(x: f64, places: i64) -> f64 {
     format!("{x:.digits$}").parse().unwrap_or(x)
 }
 
-/// `round(x, places)` for a negative `places`: to tens, hundreds and so on.
+/// `round(x, places)` for a negative `places`: to tens, hundreds and so on, as the float nearest
+/// the answer.
 fn round_to_tens(x: f64, places: i64) -> f64 {
     let power = places.checked_neg().and_then(|power| usize::try_from(power).ok());
-    match power.and_then(ten_to) {
-        Some(scale) => (x / scale).round_ties_even() * scale,
-        None => 0.0_f64.copysign(x),
+    let Some(power) = power.filter(|power| *power <= MOST_TENS) else {
+        return 0.0_f64.copysign(x);
+    };
+    // As in `round_places`: nowhere near a tie, dividing can't change which way it rounds, and both
+    // the power of ten and the rounded number are exact, so multiplying gives the nearest float.
+    if let Some(scale) = EXACT_TENS.get(power) {
+        let scaled = x / scale;
+        if scaled.abs() < 4_503_599_627_370_496.0 && (scaled.fract().abs() - 0.5).abs() > 1e-6 {
+            return scaled.round_ties_even() * scale;
+        }
     }
+    // Otherwise by the digits `x` really has: those kept, and whether what's cut is past half.
+    let digits = format!("{:.0}", x.abs().trunc());
+    let (kept, cut) = digits.split_at_checked(digits.len().saturating_sub(power)).unwrap_or(("", ""));
+    let kept = if kept.is_empty() { "0" } else { kept };
+    // With more digits kept than a float holds, `x` is already the float nearest the answer.
+    let Some(kept) = kept.parse::<u64>().ok().filter(|_| kept.len() < 19) else {
+        return x;
+    };
+    let half = format!("5{}", "0".repeat(power.saturating_sub(1)));
+    let past_half = match (cut.len() == power).then(|| cut.cmp(half.as_str())) {
+        None | Some(Ordering::Less) => false,
+        Some(Ordering::Equal) => x.fract() != 0.0 || kept % 2 == 1,
+        Some(Ordering::Greater) => true,
+    };
+    let rounded = kept + u64::from(past_half);
+    format!("{rounded}e{power}").parse().unwrap_or(x).copysign(x)
 }
 
 // The float functions are computed with `libm`'s, the same on every platform, so a
@@ -256,7 +265,7 @@ mod f32_tests {
 
 #[cfg(test)]
 mod round_tests {
-    use super::{EXACT_TENS, MOST_TENS, round_places, ten_to};
+    use super::{EXACT_TENS, MOST_TENS, round_places};
 
     /// Ten to `power` read from its digits, which gives the nearest float on every platform.
     fn read(power: usize) -> f64 {
@@ -273,17 +282,6 @@ mod round_tests {
         }
         // The next one isn't a float: the table ends where exactness does.
         assert_ne!(format!("{:.0}", read(23)), format!("1{}", "0".repeat(23)));
-    }
-
-    #[test]
-    fn every_power_of_ten_is_the_float_nearest_it() {
-        for power in 0..=MOST_TENS {
-            let ten = ten_to(power).unwrap_or(f64::NAN);
-            assert_eq!(ten.to_bits(), read(power).to_bits(), "ten to {power}");
-            assert!(ten.is_finite(), "ten to {power}");
-        }
-        assert_eq!(ten_to(MOST_TENS + 1), None);
-        assert_eq!(ten_to(usize::MAX), None);
     }
 
     #[test]
@@ -325,6 +323,31 @@ mod round_tests {
             assert_eq!(round_places(0.4 * ten, places).to_bits(), 0.0_f64.to_bits(), "0.4e{power}");
             assert_eq!(round_places(-0.4 * ten, places).to_bits(), (-0.0_f64).to_bits(), "-0.4e{power}");
         }
+    }
+
+    /// Dividing by a power of ten and multiplying back rounds twice, which left a big number a bit
+    /// or more off: the answer is the float nearest the number really rounded, so each of these,
+    /// with no digit to lose, is itself.
+    #[test]
+    fn rounding_a_big_number_to_tens_is_the_nearest_float() {
+        assert_eq!(round_places(4.706_391_698_154_479_4e27, -2), 4.706_391_698_154_479_4e27);
+        assert_eq!(round_places(-7.605_305_551_856_689e21, -4), -7.605_305_551_856_689e21);
+        assert_eq!(round_places(-4.813_704_409_398_215_4e160, -5), -4.813_704_409_398_215_4e160);
+        // Digits to lose, past what a power of ten's float is exact for.
+        assert_eq!(round_places(123_456_789_012_345_680_000_000.0, -23), 1e23);
+        assert_eq!(round_places(151_000_000_000_000_000_000_000.0, -23), 2e23);
+        // A tie goes to the even digit, and one with anything past it goes up.
+        assert_eq!(round_places(25.0, -1), 20.0);
+        assert_eq!(round_places(35.0, -1), 40.0);
+        assert_eq!(round_places(25.000_000_1, -1), 30.0);
+        assert_eq!(round_places(-25.0, -1), -20.0);
+        assert_eq!(round_places(5.0, -1).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(round_places(-5.0, -1).to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(round_places(5.000_001, -1), 10.0);
+        assert_eq!(round_places(4.0, -1), 0.0);
+        assert_eq!(round_places(0.5, -1), 0.0);
+        assert_eq!(round_places(f64::MAX, -307), f64::INFINITY);
+        assert_eq!(round_places(f64::MAX, -309), 0.0);
     }
 
     #[test]

@@ -1,0 +1,69 @@
+# A `return` or a failure in a loop inside a `with` block leaves the block, however many loops it's
+# in and whatever else in the block leaves it: the lines after the loop don't run, and the source's
+# cleanup does.
+error Lost:
+    name: str
+
+def lantern(place: str, stdout: Stdout) -> with str:
+    lend f"light in the {place}" except:
+        stdout.print("  dropped in the", place)
+    stdout.print("  out in the", place)
+
+def first_fox(names: list[str], stdout: Stdout) -> int:
+    with lantern("den", stdout) as _:
+        if len(names) == 0: return -1
+        for at, name in enumerate(names):
+            if name == "fox": return at
+        stdout.print("  no fox here")
+    return -2
+
+def room_of(rooms: list[list[str]], name: str, stdout: Stdout) -> int fails Lost:
+    with lantern("house", stdout) as _:
+        if name == "": fail Lost("nobody")
+        for at, room in enumerate(rooms):
+            with lantern(f"room {at}", stdout) as _:
+                if len(room) == 0: fail Lost(f"{name}, as room {at} is empty")
+                if name in room: return at
+                stdout.print("  not in room", at)
+        stdout.print("  not in any room")
+    fail Lost(name)
+
+def countdown(start: int, stdout: Stdout) -> int:
+    mut left = start
+    steps = {3: 2, 2: 1, 1: 0}
+    with lantern("tower", stdout) as _:
+        if start == 0: return 0
+        # what the loop asks before each round can leave the block too
+        while (steps.get(left) else return left) >= 0:
+            left -= 1
+        stdout.print("  never here")
+    return -1
+
+def small(n: int) -> int?:
+    return None if n > 2 else n
+
+def nights(stdout: Stdout):
+    # a way out in what a loop goes over, or in what it asks, is for the loop around it
+    for night in range(1, 5):
+        with lantern(f"night {night}", stdout) as _:
+            for hour in range(small(night) else break):
+                stdout.print("  night", night, "hour", hour)
+            stdout.print("  slept")
+    for night in [1, 3, 2]:
+        with lantern(f"night {night}", stdout) as _:
+            mut left = night
+            while (small(left) else continue) > 0:
+                left -= 1
+            stdout.print("  slept through", night)
+
+def main(stdout: Stdout):
+    for names in [["cat", "fox"], ["cat"], []]:
+        stdout.print(first_fox(names, stdout))
+    rooms = [["cat", "hen"], ["owl", "fox"], []]
+    for name in ["fox", "", "elk"]:
+        found = room_of(rooms, name, stdout) except why:
+            stdout.print("lost", why.name)
+            continue
+        stdout.print(found)
+    stdout.print(countdown(3, stdout), countdown(0, stdout))
+    nights(stdout)

@@ -595,3 +595,30 @@ fn a_source_written_in_keeps_the_calls_it_makes_as_they_were() {
         def main(stdout: Stdout):\n    with opened() as got:\n        stdout.print(got)\n";
     assert_eq!(written_in(free), Vec::<String>::new());
 }
+
+/// A `while True:` is left by a `break` written in a line, as `item = first(items) else break` or in
+/// a condition, as by one on a line of its own, so a function whose body ends with one has to
+/// return after it. It was taken for a loop nothing leaves, and what ran after it was whatever
+/// came next in memory. A `break` in the body of a loop inside it leaves only that one.
+#[test]
+fn a_forever_loop_left_from_inside_a_line_has_an_end() {
+    let source = |lines: &str| {
+        format!(
+            "def first(items: list[int]) -> int?:\n    return items[0] if len(items) > 0 else None\n\n\
+            def last(items: list[int]) -> int:\n    while True:\n{lines}"
+        )
+    };
+    let refused = |lines: &str| problems_as_written(&source(lines)).len();
+    assert_eq!(refused("        item = first(items) else break\n        assert item > 0\n"), 1);
+    assert_eq!(refused("        if (first(items) else break) > 1:\n            return 2\n"), 1);
+    assert_eq!(refused("        assert abs(first(items) else break) > 0\n"), 1);
+    assert_eq!(refused("        for n in range(first(items) else break):\n            assert n >= 0\n"), 1);
+    assert_eq!(refused("        if len(items) > 1:\n            break\n"), 1);
+    assert_eq!(refused("        item = first(items) else return 0\n        assert item > 0\n"), 0);
+    assert_eq!(
+        refused(
+            "        for item in items:\n            n = first(items) else break\n            assert n > item\n"
+        ),
+        0
+    );
+}

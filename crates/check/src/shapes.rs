@@ -43,6 +43,56 @@ impl Signatures {
         Some(another.map_or(SavedAs::Itself, SavedAs::Another))
     }
 
+    /// Whether saving a `ty` runs a `serialize` a program or a kit wrote, its own or that of a
+    /// type it can hold: only those can write a value that isn't whole.
+    #[must_use]
+    pub fn saves_by_hand(&self, ty: &Type) -> bool {
+        self.by_hand(ty, &mut std::collections::BTreeSet::new())
+    }
+
+    /// `saves_by_hand`, with the structs and enums looked through already, as each is once.
+    fn by_hand(&self, ty: &Type, seen: &mut std::collections::BTreeSet<String>) -> bool {
+        match ty {
+            Type::List(item)
+            | Type::Set(item)
+            | Type::Iterator(item, _)
+            | Type::Table(item)
+            | Type::Optional(item)
+            | Type::Array(item, _) => self.by_hand(item, seen),
+            Type::Dict(first, second) | Type::Result(first, second) => {
+                self.by_hand(first, seen) || self.by_hand(second, seen)
+            }
+            Type::Tuple(items) | Type::Union(items) => items.iter().any(|item| self.by_hand(item, seen)),
+            Type::Named(name) => self.named_by_hand(name, &[], seen),
+            Type::Generic(name, args) => self.named_by_hand(name, args, seen),
+            _ => false,
+        }
+    }
+
+    fn named_by_hand(
+        &self,
+        name: &str,
+        args: &[Type],
+        seen: &mut std::collections::BTreeSet<String>,
+    ) -> bool {
+        match self.own_saving.get(name) {
+            Some(Writer::Program) => return true,
+            Some(Writer::Library) => return args.iter().any(|arg| self.by_hand(arg, seen)),
+            None => {}
+        }
+        if !seen.insert(format!("{name}{args:?}")) {
+            return false;
+        }
+        if let Some(found) = self.structure(name) {
+            found.fields.iter().any(|(_, ty)| self.by_hand(&filled(ty, &found.generics, args), seen))
+        } else if let Some(found) = self.enumeration(name) {
+            let mut fields = found.cases.iter().flat_map(|(_, fields)| fields);
+            fields.any(|(_, ty)| self.by_hand(&filled(ty, &found.generics, args), seen))
+        } else {
+            false
+        }
+    }
+
     /// The shape of `ty`, written out. A struct or enum inside itself, as in a tree of nodes, is
     /// written by its name the second time.
     pub fn shape(&self, ty: &Type) -> String {

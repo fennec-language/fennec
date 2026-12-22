@@ -39,6 +39,11 @@ test "a second content-length is refused"(net: Net):
         == BAD
     )
 
+test "a second header HTTP has as a single value is refused"(net: Net):
+    assert (
+        status_of(net, f"GET / HTTP/1.1\r\nauthorization: a\r\nAuthorization: b\r\n{END}")? == BAD
+    )
+
 test "a content-length that isn't only digits is refused"(net: Net):
     assert status_of(net, f"POST / HTTP/1.1\r\ncontent-length: +2\r\n{END}hi")? == BAD
 
@@ -58,6 +63,9 @@ def header_read(net: Net, raw: str) -> str fails NetError:
             server.serve(bracketed)
             return list(client.lines()?)[-1]
     return ""
+
+test "any other header sent twice has its values joined"(net: Net):
+    assert header_read(net, f"GET / HTTP/1.1\r\nx-a: one\r\nX-A: two\r\n{END}")? == "[one, two]"
 
 test "a header's value is what's between the spaces and tabs around it"(net: Net):
     assert header_read(net, f"GET / HTTP/1.1\r\nX-A: \t one two \t\r\n{END}")? == "[one two]"

@@ -8536,6 +8536,50 @@ fn a_held_run_sees_a_link_in_an_embedded_folder_changed() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What's embedded through a link is read again when a link on the way is pointed elsewhere, with no
+/// daemon, as the cache looks: one `embed_file` names, and one behind a link in an embedded folder,
+/// whose own link still leads where it did.
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_to_what_is_embedded_pointed_elsewhere_is_seen() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("embedded_link_moved").unwrap();
+    let main = "DATA = embed_file(\"../current.txt\")\nSITE = embed_folder(\"../site\")\n\n\
+                def main(stdout: Stdout):\n    stdout.print(len(DATA))\n    \
+                for path, data in SITE.items():\n        stdout.print(path, len(data))\n";
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", main)]).unwrap();
+    let (site, data) = (kit.join("site"), kit.join("data"));
+    for folder in [&site, &data] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(data.join("v1.txt"), "one\n").unwrap();
+    std::fs::write(data.join("v2.txt"), "three33\n").unwrap();
+    symlink("data/v1.txt", kit.join("current.txt")).unwrap();
+    symlink("v1.txt", data.join("latest")).unwrap();
+    symlink("../data/latest", site.join("latest.txt")).unwrap();
+    let run = || {
+        let ran = crate::executables::fennec_command()
+            .arg("run")
+            .current_dir(&kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_NO_CACHE")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+        text(&ran.stdout)
+    };
+    assert_eq!(run(), "4\nlatest.txt 4\n");
+    assert_eq!(run(), "4\nlatest.txt 4\n");
+    std::fs::remove_file(kit.join("current.txt")).unwrap();
+    symlink("data/v2.txt", kit.join("current.txt")).unwrap();
+    assert_eq!(run(), "8\nlatest.txt 4\n");
+    std::fs::remove_file(data.join("latest")).unwrap();
+    symlink("v2.txt", data.join("latest")).unwrap();
+    assert_eq!(run(), "8\nlatest.txt 8\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// An embedded folder's note can't be read two ways, whatever a name in it holds: a link `latest`
 /// to `v2.txt` made a file named `latest -> v2.txt` is seen, with no daemon, as the cache looks.
 #[cfg(unix)]

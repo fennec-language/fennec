@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, Stmt, WithName};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, FnDef, Item, Span, Stmt, WithName};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
@@ -149,6 +149,18 @@ impl FnCx<'_> {
             }
         });
         for (name, at) in read {
+            if let Some(held) = self.captured_generators.get(&name).cloned() {
+                self.error(
+                    Diagnostic::new(
+                        format!(
+                            "a task can't take `{name}`, a function that captures `{held}`, which holds a generator, from around it yet"
+                        ),
+                        at,
+                    )
+                    .with_help(GENERATOR_HELP),
+                );
+                continue;
+            }
             let Some((ty, _)) = self.lookup(&name) else { continue };
             if self.holds_generator(&self.checker.settled(&ty), &mut Vec::new()) {
                 self.error(
@@ -160,6 +172,67 @@ impl FnCx<'_> {
                 );
             }
         }
+    }
+
+    /// Notes a local given a function that captures a generator, so a task can't take it: an arrow
+    /// function, a name that holds one, or either in an `if` or a list. Once noted, a name stays
+    /// so whatever it's given later, as `handle_closures` does: the later value may be given on one
+    /// path only.
+    pub(crate) fn note_function_value(&mut self, target: &Expr, value: &Expr) {
+        let ExprKind::Name(name) = &target.kind else { return };
+        let Some((ty, _)) = self.lookup(name) else { return };
+        if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
+            return;
+        }
+        let mut reads = Vec::new();
+        fennec_syntax::read::in_expr(value, &mut |expr| match &expr.kind {
+            ExprKind::Lambda { params, body } => {
+                fennec_syntax::read::in_expr(body, &mut |expr| {
+                    if let ExprKind::Name(read) = &expr.kind
+                        && !params.contains(read)
+                    {
+                        reads.push(read.clone());
+                    }
+                });
+            }
+            ExprKind::Name(held) if self.captured_generators.contains_key(held) => reads.push(held.clone()),
+            _ => {}
+        });
+        if let Some(held) = self.generator_among(reads) {
+            self.captured_generators.insert(name.clone(), held);
+        }
+    }
+
+    /// Notes a function written inside this one that captures a generator, so a task can't take it.
+    pub(crate) fn note_nested_function(&mut self, def: &FnDef) {
+        let params: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
+        let own = fennec_syntax::sight::bound_in(&def.body, &params);
+        let mut reads = Vec::new();
+        fennec_syntax::read::in_stmts(&def.body, &mut |expr| {
+            if let ExprKind::Name(read) = &expr.kind
+                && !own.contains(read)
+            {
+                reads.push(read.clone());
+            }
+        });
+        if let Some(held) = self.generator_among(reads) {
+            self.captured_generators.insert(def.name.clone(), held);
+        }
+    }
+
+    /// The first of `reads`, names a function reads from around it, that holds a generator, or that
+    /// names a function capturing one, by what's captured.
+    fn generator_among(&mut self, reads: Vec<String>) -> Option<String> {
+        for read in reads {
+            if let Some(held) = self.captured_generators.get(&read) {
+                return Some(held.clone());
+            }
+            let Some((ty, _)) = self.lookup(&read) else { continue };
+            if self.holds_generator(&self.checker.settled(&ty), &mut Vec::new()) {
+                return Some(read);
+            }
+        }
+        None
     }
 
     /// Whether a value of type `ty` is, or holds, a generator: an `Iterator`, among its items,

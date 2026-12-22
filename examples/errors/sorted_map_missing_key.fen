@@ -1,0 +1,6 @@
+from std.collections import SortedMap
+
+def main(stdout: Stdout):
+    ages = SortedMap.of([("ana", 31)])
+    stdout.print(ages["ana"])
+    stdout.print(ages["bo"])

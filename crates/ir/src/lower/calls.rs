@@ -761,6 +761,9 @@ impl Lowering<'_> {
                 }
                 Some(Operand::Str(layout))
             }
+            "intrinsics.saves_by_hand" => {
+                Some(Operand::Bool(self.context.signatures.saves_by_hand(&written)))
+            }
             // Whether the kit's `pack.lock` has this type's layout as it is now, so `dumps` can
             // leave it out of what it writes.
             "intrinsics.shape_locked" => {
@@ -768,6 +771,16 @@ impl Lowering<'_> {
                 let wanted = format!("{:016x} ", shape.cast_unsigned());
                 Some(Operand::Bool(self.context.pack_lock().lines().any(|line| line.starts_with(&wanted))))
             }
+            _ => None,
+        }
+    }
+
+    /// Which side an `if` on an intrinsic that answers for a type always takes, as
+    /// `saves_by_hand[T]()` does: only that side is lowered, so what the other calls isn't built.
+    pub(super) fn side_taken(&self, cond: &Expr) -> Option<bool> {
+        let ExprKind::Call { callee, args } = &cond.kind else { return None };
+        match self.type_called(callee)? {
+            Operand::Bool(taken) if args.is_empty() => Some(taken),
             _ => None,
         }
     }

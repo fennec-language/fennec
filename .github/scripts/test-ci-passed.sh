@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tries `ci-passed.sh` against a GitHub answering from files: a job GitHub never gave a runner is
-# said so plainly and still fails a push, only warns for a macOS job on a pull request, is found
-# outside the matrices too, and isn't confused with a job cancelled because its run was.
+# said so plainly and still fails the run, a pull request's too, is found outside the matrices too,
+# and isn't confused with a job cancelled because its run was. And a pull request passes without the
+# jobs it leaves to main, and no others.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
@@ -60,7 +61,7 @@ not_acquired() {
 decide() {
   local event=$1 needs=$2
   : > "$work/summary"
-  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" PLATFORMS=all COVERED="${COVERED:-false}" \
+  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" PLATFORMS=all COVERED="${COVERED:-false}" MEASURED_CHANGED="${MEASURED:-}" \
     RUN_ID=7 RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY="$work/summary" \
     "$here/ci-passed.sh" > "$work/said" 2>&1
 }
@@ -80,9 +81,10 @@ grep -q 'gh run rerun 7 --failed' "$work/said" || fail "it didn't say how to run
 grep -q '^### Never got a runner' "$work/summary" || fail "the summary doesn't list it apart: $(cat "$work/summary")"
 grep -q '^### Failed' "$work/summary" && fail "the summary lists it as a failure: $(cat "$work/summary")"
 
-# The same on a pull request only warns.
-decide pull_request "$needs" || fail "a pull request's macOS job that never got a runner failed it: $(cat "$work/said")"
-grep -q '::warning::Test (macos-latest, fennec) never got a runner' "$work/said" || fail "it didn't warn: $(cat "$work/said")"
+# The same on a pull request: it can't merge with a system unchecked.
+decide pull_request "$needs" && fail "a pull request with a macOS job that never got a runner passed"
+grep -q '::error title=No runner::Test (macos-latest, fennec) never got a runner' "$work/said" \
+  || fail "it didn't say plainly a pull request's job never got a runner: $(cat "$work/said")"
 
 # A job cancelled with no runner and no steps, but whose check says nothing of a runner, as when
 # the run was cancelled, is a cancellation, not a want of runners.
@@ -129,6 +131,27 @@ COVERED=true decide schedule '{"changes":{"result":"success"},"test":{"result":"
   && fail "a covered scheduled run passed without its coverage"
 COVERED=false decide schedule "$covered_needs" && fail "a scheduled run no push covers passed with its jobs skipped"
 COVERED=true decide push "$covered_needs" && fail "a push passed with its jobs skipped as covered"
+
+# A pull request leaves the sanitizers and the Intel Mac to main, and the benchmarks and budgets
+# when nothing they measure changed. It passes without those, and without no other job. The same
+# skips on a push fail it.
+left_to_main() {
+  echo "{\"changes\":{\"result\":\"success\"},\"test\":{\"result\":\"success\"},\"x86-mac\":{\"result\":\"skipped\"},\"asan\":{\"result\":\"skipped\"},\"llvm-asan\":{\"result\":\"skipped\"},\"worker-sanitizers\":{\"result\":\"skipped\"},\"tsan-programs\":{\"result\":\"skipped\"},\"parked-sanitizers\":{\"result\":\"skipped\"},\"server-sanitizers\":{\"result\":\"skipped\"},\"bench\":{\"result\":\"$1\"},\"budgets\":{\"result\":\"$1\"},\"lint\":{\"result\":\"$2\"}}"
+}
+MEASURED=false decide pull_request "$(left_to_main skipped success)" \
+  || fail "a pull request failed for the jobs it leaves to main: $(cat "$work/said")"
+MEASURED=true decide pull_request "$(left_to_main success success)" \
+  || fail "a pull request that ran its benchmarks failed for the jobs it leaves to main: $(cat "$work/said")"
+MEASURED=true decide pull_request "$(left_to_main skipped success)" \
+  && fail "a pull request that changed the compiler passed with its benchmarks skipped"
+MEASURED='' decide pull_request "$(left_to_main skipped success)" \
+  && fail "a pull request passed with its benchmarks skipped, not knowing what it changed"
+MEASURED=false decide pull_request "$(left_to_main skipped skipped)" \
+  && fail "a pull request passed with its lints skipped"
+MEASURED=false decide pull_request "$(left_to_main failure success)" \
+  && fail "a pull request passed with its benchmarks failed"
+MEASURED=false decide push "$(left_to_main skipped success)" \
+  && fail "a push passed without the jobs only a pull request leaves out"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"

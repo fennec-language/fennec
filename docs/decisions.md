@@ -908,7 +908,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 *Why:* Saves and network messages are where games and servers feel size most, and the types already say most of what a compact format needs to know.
 
-**HTTP is read strictly, so nothing in front of a server can read a request differently.** A second `content-length`, `host` or `transfer-encoding`, a length that isn't only digits, a space before a header's `:`, a folded header, a version other than 1.0 or 1.1, and a control character in a method, target or header each get a 400. A response header that would break its line makes the response a 500, and the client refuses a line break or control character in a URL, a method or a header before it connects. `examples/http_strict.fen` shows it. A blank line or two before a request line is passed over, as RFC 9112 says a server should. Before closing a connection, the server reads and drops what the client is still sending, up to 64 MB, so the system doesn't reset the connection and lose the answer just written, and those before it. A line ended by a bare line feed is a 400, as RFC 9112 lets a server refuse it.
+**HTTP is read strictly, so nothing in front of a server can read a request differently.** A second `content-length`, `host`, `transfer-encoding`, or any other header HTTP has as a single value, like `authorization`, a length that isn't only digits, a space before a header's `:`, a folded header, a version other than 1.0 or 1.1, and a control character in a method, target or header each get a 400. A response header that would break its line makes the response a 500, and the client refuses a line break or control character in a URL, a method or a header before it connects. `examples/http_strict.fen` shows it. Any other header sent twice has its values joined, `cookie`'s with `; `, and `connection` is read as a list, so `keep-alive, close` closes. A blank line or two before a request line is passed over, as RFC 9112 says a server should. Before closing a connection, the server reads and drops what the client is still sending, up to 64 MB, so the system doesn't reset the connection and lose the answer just written, and those before it. A line ended by a bare line feed is a 400, as RFC 9112 lets a server refuse it.
 
 **A module is in `std` if most programs need it, it's security-sensitive, or it has to be consistent everywhere.** Everything else is a kit. Only reachable code gets compiled, so unused `std` costs nothing.
 
@@ -1701,8 +1701,6 @@ Steps 2 to 4 wait until the core semantics above are frozen.
 Nothing here exists yet. Where `language.md` says what isn't built, it's the authority.
 
 ### Language
-
-**A task given a function that captures a generator is refused (#3195),** as a function crosses to a task only when everything it captures does.
 
 **A generator can `yield` inside a `with launch` block (#3243),** once a task's failure is caught where a generator's block ends. Until then it's a compile error.
 

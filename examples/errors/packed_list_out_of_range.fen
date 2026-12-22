@@ -1,0 +1,6 @@
+from std.collections import Packed
+
+def main(stdout: Stdout):
+    groups = Packed.of([[1, 2], [3]])
+    stdout.print(groups.len_of(1))
+    stdout.print(groups.len_of(2))

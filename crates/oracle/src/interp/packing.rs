@@ -161,6 +161,50 @@ impl Interp {
         })
     }
 
+    /// `saves_by_hand[T]()`: whether saving a `ty` runs a `serialize` the program wrote, looking
+    /// into what it holds, each of its structs and enums (`seen`) once.
+    pub(crate) fn saves_by_hand(&self, ty: &Type, seen: &mut Vec<String>) -> Run<bool> {
+        let (name, args): (&str, &[Type]) = match ty {
+            Type::List(item) | Type::Set(item) | Type::Table(item) | Type::Optional(item) => {
+                return self.saves_by_hand(item, seen);
+            }
+            Type::Dict(key, value) => {
+                return Ok(self.saves_by_hand(key, seen)? || self.saves_by_hand(value, seen)?);
+            }
+            Type::Tuple(held) | Type::Union(held) => return self.any_by_hand(held, seen),
+            Type::Named(name) => (name, &[]),
+            Type::Generic(name, args) => (name, args),
+            _ => return Ok(false),
+        };
+        if let Some(own) = self.program.method(name, "serialize") {
+            return if own.span.in_prelude() { self.any_by_hand(args, seen) } else { Ok(true) };
+        }
+        let Some(declared) = self.program.types.get(name) else { return Ok(false) };
+        let instance = format!("{name}{args:?}");
+        if seen.contains(&instance) {
+            return Ok(false);
+        }
+        seen.push(instance);
+        let cases = declared.def.cases.iter().map(|case| Some(case.name.as_str()));
+        for case in std::iter::once(None).filter(|_| declared.def.cases.is_empty()).chain(cases) {
+            let held: Vec<Type> =
+                self.saved_fields(name, case, args)?.into_iter().map(|field| field.ty).collect();
+            if self.any_by_hand(&held, seen)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn any_by_hand(&self, held: &[Type], seen: &mut Vec<String>) -> Run<bool> {
+        for ty in held {
+            if self.saves_by_hand(ty, seen)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// `layout[T]()`: what a value of `ty` saves as, words apart by single spaces.
     pub(crate) fn layout(&self, ty: &Type) -> Run<String> {
         let mut words = Vec::new();

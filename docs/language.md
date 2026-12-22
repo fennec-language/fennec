@@ -73,7 +73,8 @@ The one exception is a `shared` value, which prints outside its lock, showing wh
 | a channel's end | no | no | no | yes |
 | a `shared` value | no | outside its lock | no | yes |
 
-**Not built yet:** a task given a function that captures a generator isn't refused yet (#3195). <!-- claim: not-built-yet-task-given -->
+A task given a name that holds a function capturing a generator is a compile error, as a task given the generator is. <!-- claim: task-given-function-captures-generator -->
+Where the function came in through a parameter, so its type is all that's known of it, the program stops as the task is launched, saying to hand on a list. <!-- claim: function-came-through-parameter-stops -->
 
 ## What you can declare
 
@@ -1662,6 +1663,9 @@ Loading is safe on untrusted input: <!-- claim: loading-safe-untrusted-input -->
     The spare is kept again once a connection has closed. <!-- claim: spare-kept-again-once-connection -->
     Windows has no such limit for sockets, so none is kept there, and its servers' room is the 16,384 alone. <!-- claim: windows-no-such-limit-for -->
     A request's target is a path, `*` for `OPTIONS`, or a whole `http` or `https` URL, whose host then stands for the `host` header; anything else is a 400. <!-- claim: request-target-path-for-options -->
+    A header sent twice reaches the handler once, its values joined with `, `, or with `; ` for `cookie`, as HTTP joins a list. <!-- claim: header-sent-twice-reaches-handler -->
+    One that HTTP has as a single value is refused with a 400 instead, since two of them could be read two ways: `authorization`, `content-length`, `content-location`, `content-range`, `content-type`, `date`, `from`, `host`, `if-modified-since`, `if-range`, `if-unmodified-since`, `max-forwards`, `origin`, `proxy-authorization`, `range`, `referer`, `transfer-encoding` and `user-agent`. <!-- claim: one-http-single-value-refused -->
+    `connection` is read as a list: `close` anywhere in it closes the connection after the answer, and an HTTP/1.0 request's is kept only with `keep-alive`, which the answer then says. <!-- claim: connection-read-as-list-close -->
   - The HTTP client reads at most 102,400 bytes in one line of a response's head, 1,048,576 in the status line and headers together, 1,000 headers, and a body of at most 67,108,864 bytes unless `most_body=` says otherwise, and follows at most 10 redirects. <!-- claim: http-client-reads-most-102 -->
     Past them the request fails. <!-- claim: past-them-request-fails -->
     A redirect from `https` to plain `http` isn't followed: the request fails with `NetError.Tls`, naming both addresses, so what follows, a 307's body too, never leaves in clear. <!-- claim: redirect-from-https-plain-http -->

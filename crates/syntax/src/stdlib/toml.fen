@@ -1,7 +1,7 @@
 from std import base64
 from std.collections import Id
-from std.intrinsics import new_tag, stop, text_byte, text_of_code, text_part, text_size, type_name
-from std.json import IdsSeen, article, escape_of, float_text, tables_in
+from std.intrinsics import new_tag, saves_by_hand, stop, text_byte, text_of_code, text_part, text_size, type_name
+from std.json import IdsSeen, article, check_written, escape_of, float_text, tables_in
 from std.string import cut_input, quoted_input
 
 ## `value`, a struct or a dict, as a TOML document: its plain keys first, then a table for each
@@ -1483,6 +1483,8 @@ def write_table(ref out: TomlOut, ref path: list[str], table: TomlTable, array: 
 ## about 4,000 levels stop the program at the call, saying calls nested too deeply, as `json.dumps`
 ## does deeper: a value that deep, made in the program's own memory, is a bug in the program.
 def native_dumps[T: Serializable](value: T) -> str:
+    if saves_by_hand[T]():
+        check_written(value, False)
     mut out = TomlWriter()
     value.serialize(ref out)
     if out._wants_tables:

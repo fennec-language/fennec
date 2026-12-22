@@ -232,6 +232,28 @@ fn wanted(input: &[u8]) -> (Vec<Wanted>, Stop) {
     }
 }
 
+/// The headers a request may send once, as `std.net`'s `SINGLE_HEADERS` has them: a second is a 400.
+const SINGLE_HEADERS: [&str; 18] = [
+    "authorization",
+    "content-length",
+    "content-location",
+    "content-range",
+    "content-type",
+    "date",
+    "from",
+    "host",
+    "if-modified-since",
+    "if-range",
+    "if-unmodified-since",
+    "max-forwards",
+    "origin",
+    "proxy-authorization",
+    "range",
+    "referer",
+    "transfer-encoding",
+    "user-agent",
+];
+
 /// The next request from `at`, and whether the connection's kept open after it.
 fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
     let refused = |status| Ok((Wanted::Refused(status), false));
@@ -292,8 +314,15 @@ fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
         Err(Early::Refused(status)) => return refused(status),
         Err(Early::Stop(stop)) => return Err(stop),
     };
+    // `connection` is a list: `close` anywhere in it closes, and HTTP/1.0 keeps only with
+    // `keep-alive`.
     let asked = header("connection").unwrap_or_default().to_lowercase();
-    let keep = if *version == "HTTP/1.1" { asked != "close" } else { asked == "keep-alive" };
+    let options: Vec<&str> = asked.split(',').map(str::trim).collect();
+    let keep = if asked.is_empty() {
+        *version == "HTTP/1.1"
+    } else {
+        !options.contains(&"close") && (*version == "HTTP/1.1" || options.contains(&"keep-alive"))
+    };
     if *method == "HEAD" {
         return Ok((Wanted::Head, keep));
     }
@@ -555,18 +584,22 @@ fn headers(input: &[u8], at: &mut usize, size: usize) -> Result<Vec<(String, Str
             return Err(Early::Refused(400));
         }
         let name = name.to_ascii_lowercase();
-        if ["content-length", "transfer-encoding", "host"].contains(&name.as_str())
-            && headers.iter().any(|(seen, _)| *seen == name)
-        {
-            return Err(Early::Refused(400));
-        }
         // `strip` takes off any whitespace, and only spaces and tabs are certain here.
         let trimmed = value.trim_matches([' ', '\t']);
         if trimmed.trim() != trimmed {
             return Err(Early::Stop(Stop::Unpromised));
         }
-        headers.retain(|(seen, _)| *seen != name);
-        headers.push((name, trimmed.to_owned()));
+        // A header sent twice is refused when HTTP has it as a single value, and otherwise has its
+        // values joined, `cookie`'s with `; `.
+        if let Some((_, seen)) = headers.iter_mut().find(|(seen, _)| *seen == name) {
+            if SINGLE_HEADERS.contains(&name.as_str()) {
+                return Err(Early::Refused(400));
+            }
+            seen.push_str(if name == "cookie" { "; " } else { ", " });
+            seen.push_str(trimmed);
+        } else {
+            headers.push((name, trimmed.to_owned()));
+        }
     }
     Ok(headers)
 }
@@ -905,12 +938,31 @@ mod tests {
         assert_eq!((path.as_str(), bare.as_str()), ("/a", "/"));
         assert_eq!(query, &[("b".to_owned(), "c".to_owned())]);
         assert_eq!(headers, &[("host".to_owned(), "h:8".to_owned())]);
+        // A header sent twice has its values joined, `cookie`'s with `; `, and `connection` is a
+        // list, so `keep-alive, close` closes and nothing after it is answered.
+        let (answers, _) = wanted(
+            b"GET / HTTP/1.1\r\nX-A: 1\r\nCookie: a=1\r\nX-A: 2\r\nCookie: b=2\r\n\
+              Connection: keep-alive, close\r\n\r\nGET /next HTTP/1.1\r\n\r\n",
+        );
+        let [Wanted::Echoed { headers, .. }] = answers.as_slice() else {
+            assert_eq!(answers.len(), 1, "{answers:?}");
+            return;
+        };
+        let joined =
+            |name: &str| headers.iter().find(|(seen, _)| seen == name).map(|(_, value)| value.as_str());
+        assert_eq!((joined("x-a"), joined("cookie")), (Some("1, 2"), Some("a=1; b=2")));
+        // An HTTP/1.0 request is kept only with `keep-alive`.
+        let (answers, _) =
+            wanted(b"GET /a HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\nGET /b HTTP/1.0\r\n\r\nGET /c HTTP/1.0\r\n\r\n");
+        assert_eq!(answers.len(), 2, "{answers:?}");
         // A first line longer than a whole head may be, and one of a mebibyte, more than the
         // runtime reads into any line, whatever ends it.
         let long_target = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MOST_HEADER_BYTES));
         let long_line = format!("{}\n", "G".repeat((1 << 20) + 3));
         for (asked, status) in [
             (&b"GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx"[..], 400),
+            (b"GET / HTTP/1.1\r\nAuthorization: a\r\nauthorization: b\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", 501),
             (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", 400),

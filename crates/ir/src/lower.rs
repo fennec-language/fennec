@@ -1183,6 +1183,16 @@ impl<'a> Lowering<'a> {
     ) -> Lowered<()> {
         let join = self.new_block();
         for (cond, body) in branches {
+            match self.side_taken(cond) {
+                Some(false) => continue,
+                Some(true) => {
+                    self.block(body, tail)?;
+                    self.finish(Terminator::Jump(join));
+                    self.current = join;
+                    return Ok(());
+                }
+                None => {}
+            }
             let cond = self.expr(cond)?;
             let then = self.new_block();
             let next = self.new_block();

@@ -6289,6 +6289,62 @@ fn json_refuses_a_failing_load_it_cant_be_sure_of_and_stops_on_nan() {
     );
 }
 
+/// `pack.dumps` of anything holding a type whose own `serialize` writes two values stops, however
+/// it's held, and one whose `serialize` writes one doesn't (#2930): what holds one is found here
+/// apart from how the compiler finds it.
+#[test]
+fn a_serialize_that_writes_two_values_stops_pack_however_its_type_is_held() {
+    for (held, value) in [
+        ("Point", "Point(x=1)"),
+        ("list[Point]", "[Point(x=1)]"),
+        ("Point?", "Point(x=1)"),
+        ("dict[str, Point]", "{'a': Point(x=1)}"),
+        ("dict[Point, str]", "{Point(x=1): 'a'}"),
+        ("(int, Point)", "(1, Point(x=1))"),
+        ("int | Point", "Point(x=1)"),
+        ("Tree[Point]", "Tree(held=Point(x=1), under=[])"),
+        ("Shape[Point]", "Shape.Around(name='a', centre=Point(x=1))"),
+    ] {
+        for (second, stops) in [("out.int(2)", true), ("pass", false)] {
+            let (printed, ended) = ran(&format!(
+                "
+                from std import pack
+
+                struct Point:
+                    x: int
+
+                    def serialize(self, ref out: Serializer):
+                        out.int(self.x)
+                        {second}
+
+                    def deserialize(ref src: Deserializer) -> Point fails ParseError:
+                        return Point(x=src.int()?)
+
+                struct Tree[T]:
+                    held: T
+                    under: list[Tree[T]]
+
+                enum Shape[T]:
+                    Dot
+                    Around(name: str, centre: T)
+
+                def main(stdout: Stdout):
+                    held: {held} = {value}
+                    stdout.print(len(pack.dumps(held)) > 0)
+                "
+            ));
+            if stops {
+                assert!(
+                    matches!(&ended, Ended::Stopped(said) if said.contains("`Point`'s `serialize` writes a second value where one goes")),
+                    "{held}: {ended:?}"
+                );
+            } else {
+                assert_eq!((printed.as_str(), ended), ("True\n", Ended::Exited(0)), "{held}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_file_written_is_read_back_and_writing_again_replaces_it() {
     prints_in_work(

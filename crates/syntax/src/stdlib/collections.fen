@@ -1,4 +1,8 @@
-from std.intrinsics import id_at, id_key, id_of_key, id_tag, table_of_slots, table_slot_tags, table_slots, type_name
+from std.intrinsics import id_at, id_key, id_of_key, id_tag, stop, table_of_slots, table_slot_tags, table_slots, type_name
+
+## Stops the program at a wrong position in a `Packed`, as a list's own does.
+def outside_packed(at: int, length: int):
+    stop(f"index {at} is out of range for a Packed of length {length}")
 
 ## A double-ended queue: adding or removing at either end is quick however long it gets.
 ## For breadth-first searches, event queues and undo histories.
@@ -864,7 +868,8 @@ export struct Packed[T]:
     ## 3
     ## ```
     def [](self, at: int) -> Iterator[T]:
-        assert 0 <= at < len(self)
+        if at < 0 or at >= len(self):
+            outside_packed(at, len(self))
         for spot in range(self._starts[at], self._starts[at + 1]):
             yield self._items[spot]
 
@@ -880,7 +885,8 @@ export struct Packed[T]:
     ## 2 0
     ## ```
     def len_of(self, at: int) -> int:
-        assert 0 <= at < len(self)
+        if at < 0 or at >= len(self):
+            outside_packed(at, len(self))
         return self._starts[at + 1] - self._starts[at]
 
     ## How many items all the lists hold together.
@@ -1478,7 +1484,8 @@ export struct SortedMap[K: Ordered, V]:
     ## ```
     def [](self, key: K) -> V:
         node, i = self._slot(key)
-        assert node >= 0
+        if node < 0:
+            stop("the SortedMap doesn't have this key: `get(key)` gives None instead")
         return self._nodes[node].values[i]
 
     ## Sets `key`'s value, as `set` does.
@@ -2584,7 +2591,8 @@ export struct Grid[T]:
     ## [3, 4]
     ## ```
     def row(self, y: int) -> list[T]:
-        assert 0 <= y < self._height
+        if y < 0 or y >= self._height:
+            stop(f"row {y} is outside a Grid {self._height} high")
         return self._cells[y * self._width:(y + 1) * self._width]
 
     ## The cells of column `x`, from the top.
@@ -2599,7 +2607,8 @@ export struct Grid[T]:
     ## [2, 4]
     ## ```
     def column(self, x: int) -> list[T]:
-        assert 0 <= x < self._width
+        if x < 0 or x >= self._width:
+            stop(f"column {x} is outside a Grid {self._width} wide")
         return [self._cells[y * self._width + x] for y in range(self._height)]
 
     ## The rows, from the top.
@@ -2632,8 +2641,9 @@ export struct Grid[T]:
             yield cell
 
     def _spot(self, at: (int, int)) -> int:
-        assert self.contains(at)
         x, y = at
+        if not self.contains(at):
+            stop(f"({x}, {y}) is outside a Grid {self._width} wide and {self._height} high")
         return y * self._width + x
 
 ## A node `shortest_path` has reached, and what it cost to: the cheapest comes out of its heap

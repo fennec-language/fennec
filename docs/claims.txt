@@ -54,7 +54,8 @@ handle-passed-held-used-through | refused | crates/check/tests/safety.rs::a_hand
 type-own-def-or-def | runs | docs/claims/plain-values-and-handles.fen crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
 one-exception-shared-value-which | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
 what-each-value-can-do | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
-not-built-yet-task-given | not built
+task-given-function-captures-generator | refused | crates/check/tests/shared.rs::a_task_cant_take_a_function_that_captures_a_generator
+function-came-through-parameter-stops | runs | crates/fennec/tests/llvm/tasks.rs::a_function_capturing_a_generator_stops_as_its_task_is_launched
 there-no-classes-no-handle | refused | docs/claims/no-classes-refused.fen docs/claims/no-handle-keyword-refused.fen
 nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-refused.fen docs/claims/declaring.fen
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen
@@ -660,6 +661,9 @@ linux-new-connection-waits-takes | none yet
 spare-kept-again-once-connection | none yet
 windows-no-such-limit-for | none yet
 request-target-path-for-options | none yet
+header-sent-twice-reaches-handler | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+one-http-single-value-refused | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+connection-read-as-list-close | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
 http-client-reads-most-102 | none yet
 past-them-request-fails | none yet
 redirect-from-https-plain-http | none yet

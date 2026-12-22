@@ -555,3 +555,80 @@ fn a_list_of_a_kind_this_thread_knows_nothing_of_stops_when_read() {
     .unwrap();
     let _ = read(address);
 }
+
+/// Begins a run whose lists hold these kinds of numbers, in this order.
+fn begin_numbers(kinds: Vec<Element>) {
+    let tables = Tables { elements: kinds.into_iter().map(Rc::new).collect(), ..Tables::default() };
+    start(tables, crate::Inputs::default());
+}
+
+/// A new list of these words, of the first kind of number.
+fn of_words(words: &[u64]) -> i64 {
+    let list = super::new(0, i64::try_from(words.len()).unwrap());
+    let start = super::LIST_HEADER_WORDS;
+    with(|state| {
+        let block = state.heap.block_mut(list.cast_unsigned())?;
+        block.get_mut(start..start + words.len())?.copy_from_slice(words);
+        Some(())
+    })
+    .unwrap();
+    list
+}
+
+/// A list's words, for one whose items are a word each.
+fn words_of(list: i64) -> Vec<u64> {
+    let block = with(|state| state.heap.block(list.cast_unsigned()).map(<[u64]>::to_vec)).unwrap();
+    let count = usize::try_from(block[2]).unwrap();
+    block[super::LIST_HEADER_WORDS..super::LIST_HEADER_WORDS + count].to_vec()
+}
+
+/// `sorted` puts negative ints first, takes a `u64` past an int's most as big, and orders floats as
+/// floats, keeping equal ones like `0.0` and `-0.0` as they came. In a list of a few and in one long
+/// enough to be sorted a digit at a time, and leaving the list it was given alone.
+#[test]
+fn sorted_orders_each_kind_of_number() {
+    let ints = [5, i64::MIN, -1, 0, i64::MAX, -300, 7].map(i64::cast_unsigned);
+    let floats = [2.5, -0.0, -1e300, 0.0, f64::INFINITY, -2.5, 1e-300, f64::NEG_INFINITY].map(f64::to_bits);
+    let long = |few: &[u64]| -> Vec<u64> { few.iter().copied().cycle().take(5_000).collect() };
+    for (kind, element, few) in [
+        (super::SORT_INTS, Element::Int, ints.to_vec()),
+        (super::SORT_U64S, Element::Int, ints.to_vec()),
+        (super::SORT_FLOATS, Element::Float, floats.to_vec()),
+    ] {
+        begin_numbers(vec![element]);
+        let before = live();
+        for given in [few.clone(), long(&few)] {
+            let mut wanted = given.clone();
+            wanted.sort_by(|a, b| match kind {
+                super::SORT_INTS => a.cast_signed().cmp(&b.cast_signed()),
+                super::SORT_U64S => a.cmp(b),
+                _ => f64::from_bits(*a).partial_cmp(&f64::from_bits(*b)).unwrap(),
+            });
+            let list = of_words(&given);
+            let sorted = super::sorted(list, kind);
+            assert_eq!(words_of(sorted), wanted, "{} of kind {kind}", given.len());
+            assert_eq!(words_of(list), given, "the list sorted stays as it was");
+            heap::free(list);
+            heap::free(sorted);
+        }
+        assert_eq!(live(), before);
+        finish();
+    }
+}
+
+/// A constant's list has as many items as asked for, all zero, and letting go of it as many times as
+/// anything might never frees it.
+#[test]
+fn a_constants_list_starts_at_zero_and_is_never_freed() {
+    begin_numbers(vec![Element::Int]);
+    let list = super::constant(0, 3);
+    assert_eq!(words_of(list), [0, 0, 0]);
+    for _ in 0..3 {
+        with(|state| {
+            super::release(state, list.cast_unsigned());
+            Some(())
+        });
+    }
+    assert_eq!(words_of(list), [0, 0, 0]);
+    finish();
+}

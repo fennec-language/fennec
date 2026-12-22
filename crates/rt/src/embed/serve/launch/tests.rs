@@ -148,6 +148,7 @@ extern "C" fn runs_long_beside_another(_env: i64, _thread: i64) -> i64 {
 /// found by its mark and handed to its launcher all the same: what it made before it let the list
 /// go, what it made after, and its failure.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_that_makes_blocks_for_a_long_time_keeps_a_short_list_and_hands_over_what_it_holds() {
     begin();
     let task = launch(runs_long_alone, 0);
@@ -220,6 +221,7 @@ extern "C" fn makes_blocks_in_its_own_ranges(_env: i64, _thread: i64) -> i64 {
 /// nothing once it's been let go. What the task still holds at its end, from inside a range as
 /// from outside, is found by its mark and handed to its launcher.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_that_makes_its_blocks_in_ranges_it_runs_itself_keeps_a_short_list() {
     begin();
     let task = launch(makes_blocks_in_its_own_ranges, 0);
@@ -266,6 +268,7 @@ extern "C" fn keeps_a_list_beside_a_long_task(_env: i64, _thread: i64) -> i64 {
 /// A long task's end takes what has its mark and nothing else: another task on the same worker,
 /// parked while the long one ran and ended, still has every block it made.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_long_tasks_end_leaves_the_blocks_of_the_task_beside_it() {
     begin();
     let pool = one_worker(&BESIDE_POOL);
@@ -311,6 +314,7 @@ extern "C" fn notes_its_stack(_env: i64, _thread: i64) -> i64 {
 /// A server may launch a task for each connection, so a launched task's stack is a few megabytes,
 /// not a range's 64, whose kernel tables alone cost 16 KB a task.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_launched_task_runs_on_a_stack_smaller_than_a_range_s() {
     begin();
     let task = launch(notes_its_stack, 0);
@@ -334,6 +338,7 @@ extern "C" fn sleeps_long(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_still_running_after_stop_after_is_stopped_and_ends_quietly() {
     begin();
     let task = launch(sleeps_long, 0);
@@ -353,6 +358,7 @@ extern "C" fn sleeps_until_stopped(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_block_that_failed_stops_its_task_at_once() {
     begin();
     let task = launch(sleeps_until_stopped, 0);
@@ -554,6 +560,7 @@ extern "C" fn reads_silence_through_a_copy(_env: i64, _thread: i64) -> i64 {
 /// the end. That a wait's copy is closed is the serve tests' to show, since closing a connection
 /// shuts it down whatever copies are left.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stop_cuts_short_a_socket_read_that_waits_through_a_copy() {
     use crate::embed::serve::PARKED_ON_COPIES;
     begin();
@@ -600,6 +607,7 @@ extern "C" fn writes_to_nobody(_env: i64, _thread: i64) -> i64 {
 /// what its park came to, so a stopped task's write tried again at once, for ever: it never
 /// waited and never ended, and its block's end never came back.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stop_ends_a_write_thats_waiting_for_room() {
     begin();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -629,6 +637,7 @@ extern "C" fn launches_another(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_launched_from_a_task_runs_beside_it_and_is_waited_for_parked() {
     begin();
     let tasks: Vec<i64> = (0..4).map(|_| launch(launches_another, 0)).collect();
@@ -729,6 +738,7 @@ extern "C" fn answers(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_spinning_in_a_loop_makes_way_for_one_answering_requests_on_its_thread() {
     use crate::embed::channels::{channel_close, channel_free, channel_new, channel_receive, channel_send};
     begin();

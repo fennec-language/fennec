@@ -92,6 +92,7 @@ extern "C" fn maps_while_it_waits(env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_s_comprehension_runs_its_ranges_at_once_on_a_copy_of_what_they_capture() {
     begin();
     let given = list(&["captured", "by the body"]);
@@ -134,6 +135,7 @@ extern "C" fn maps_on_one_worker(_env: i64, _thread: i64) -> i64 {
 /// The task's worker is the pool's only one: it runs the ranges itself while the task is parked,
 /// each a task that parks too, so the first can still wait for the second.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_s_ranges_run_on_its_own_worker_while_it_s_parked_when_that_s_the_only_one() {
     begin();
     let task = launch_on(own_pool(&ONE_WORKER_POOL, 1), maps_on_one_worker, 0);
@@ -181,6 +183,7 @@ extern "C" fn maps_a_heavy_body(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_s_heavy_comprehension_shares_its_ranges_among_the_workers() {
     begin();
     let task = launch_on(own_pool(&HEAVY_POOL, 2), maps_a_heavy_body, 0);
@@ -282,6 +285,7 @@ extern "C" fn maps_in_a_crowd(_env: i64, _thread: i64) -> i64 {
 /// never started a range, so a task there that handed its comprehension's ranges to it waited
 /// until enough of the others had ended, which may be never. Only ranges count now.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_s_ranges_start_on_a_worker_crowded_with_long_lived_tasks() {
     begin();
     let pool = own_pool(&CROWDED_POOL, 1);
@@ -345,6 +349,7 @@ extern "C" fn cleans_up_with_a_comprehension(_env: i64, _thread: i64) -> i64 {
 /// they once ran in the task and had it, and on other threads would have lost it. Each range here
 /// is waiting when the stop comes, and waits once more after it.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_cleanup_s_ranges_may_wait_as_the_cleanup_may_after_a_stop() {
     begin();
     let task = launch_on(own_pool(&CLEANING_POOL, 2), cleans_up_with_a_comprehension, 0);
@@ -391,6 +396,7 @@ extern "C" fn sums_until_it_s_stopped(_env: i64, _thread: i64) -> i64 {
 /// combine. Each range still ends where it started. A combining range once started and then left,
 /// unended, when a half had failed, keeping what was lent for the call on its thread.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stopped_task_s_sum_ends_every_range_it_started() {
     begin();
     let task = launch_on(own_pool(&STOPPED_SUM_POOL, 2), sums_until_it_s_stopped, 0);
@@ -464,6 +470,7 @@ extern "C" fn maps_a_body_that_never_waits_through_a_stop(_env: i64, _thread: i6
 /// comprehension whose body never waits is no wait: every range runs and the call gives its list,
 /// as the task's own code would have run on to its next wait.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stop_ends_a_waiting_call_before_its_other_ranges_begin_and_lets_a_heavy_one_finish() {
     begin();
     let pool = own_pool(&UNBEGUN_POOL, 1);
@@ -631,6 +638,7 @@ extern "C" fn maps_until_it_s_stopped(_env: i64, _thread: i64) -> i64 {
 /// passes the stop on, and each range's sleep is cut short, so the call ends and the task with it.
 /// A stop that only reached the task would leave it waiting out the ranges' minute.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stop_reaches_the_ranges_a_parked_task_waits_for() {
     begin();
     let task = launch_on(own_pool(&STOPPING_POOL, 2), maps_until_it_s_stopped, 0);
@@ -692,6 +700,7 @@ extern "C" fn reduces_while_it_waits(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_task_s_reduction_whose_body_may_wait_runs_its_leaves_at_once() {
     begin();
     let task = launch_on(own_pool(&REDUCING_POOL, 2), reduces_while_it_waits, 0);
@@ -763,6 +772,7 @@ extern "C" fn calls_with_a_long_range(_env: i64, _thread: i64) -> i64 {
 /// its thread's table, and what it holds when it ends is found by its mark and handed to its
 /// caller all the same.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_range_that_makes_blocks_for_a_long_time_keeps_a_short_list_and_hands_over_what_it_holds() {
     begin();
     let task = launch_on(own_pool(&LONG_RANGE_POOL, 2), calls_with_a_long_range, 0);

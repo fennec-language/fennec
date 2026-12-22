@@ -99,6 +99,7 @@ extern "C" fn cleans_up_after_a_stop(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_stopped_task_s_cleanup_may_still_wait_within_its_grace() {
     begin();
     let task = launch_on(pool(), cleans_up_after_a_stop, 0);
@@ -121,6 +122,7 @@ extern "C" fn cleans_up_too_long(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_cleanup_that_outlasts_the_grace_is_stopped_hard() {
     begin();
     let task = launch_on(pool(), cleans_up_too_long, 0);
@@ -165,6 +167,7 @@ extern "C" fn sleeps_until_cut(_env: i64, _thread: i64) -> i64 {
 /// A cleanup waiting within its grace parks, rather than spin, so another task on its worker that's
 /// stopped meanwhile is cut short while the cleanup still waits.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_cleanup_waiting_in_its_grace_leaves_its_worker_to_other_tasks() {
     begin();
     let cleaning = launch_on(one_worker(), cleans_up_a_while, 0);

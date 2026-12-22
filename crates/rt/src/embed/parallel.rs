@@ -1593,6 +1593,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_body_that_may_wait_runs_each_item_as_a_parked_task_keeping_what_it_made_its_own() {
         begin();
         let before = with(|state| state.heap.live());
@@ -1712,6 +1713,7 @@ mod tests {
     /// More fetches than workers: each parks while it connects and while its line is on the way, so
     /// two workers have more than two of them waiting at once, which blocking waits never could.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn fetches_that_may_wait_all_wait_at_once_on_a_few_workers() {
         begin();
         let (port, most) = slow_server();
@@ -1791,6 +1793,7 @@ mod tests {
     /// first waited, and the write ran out its ten seconds, as the server reads only once the
     /// second task has run.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_task_writing_to_a_full_connection_parks_and_its_workers_other_task_runs() {
         begin();
         let port = reads_once_another_task_has_run();
@@ -1919,6 +1922,7 @@ mod tests {
     /// with a timeout and in the kernel without, so the task that would connect never ran: with a
     /// timeout the wait ran out, and without it the two waited on each other for good.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_task_taking_a_connection_by_hand_parks_and_the_task_that_connects_runs() {
         begin();
         for within in [true, false] {
@@ -2016,6 +2020,7 @@ mod tests {
     /// Closing a listener from one task ends a wait for a connection another task is parked in,
     /// at once and as closed, not when its time runs out.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn closing_a_listener_ends_a_task_parked_waiting_for_a_connection() {
         begin();
         let (server, _) = crate::stdlib::net::listened();
@@ -2074,6 +2079,7 @@ mod tests {
     /// for its whole exchange, so no more could be asked at once than there were such threads,
     /// and this many waited on each other until their time ran out.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn requests_made_in_tasks_wait_for_their_answers_without_a_blocking_thread_each() {
         begin();
         let port = answers_once_all_have_asked();
@@ -2269,6 +2275,7 @@ mod tests {
     /// connect and the handshake once ran as one piece of work on a blocking thread, for as long
     /// as the network and the server took.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_task_s_handshake_as_a_client_holds_no_blocking_thread() {
         begin();
         crate::stdlib::http::use_tls();
@@ -2358,6 +2365,7 @@ mod tests {
     /// other range there could end and free one, though a launched task lives there. It waited for
     /// a task there to end, and a launched one that lives long held the call for as long (#1817).
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_range_that_cant_get_a_stack_runs_where_it_is_beside_a_task_that_lives_long() {
         use std::time::{Duration, Instant};
         begin();
@@ -2424,6 +2432,7 @@ mod tests {
     /// the same token since, as one would once the tokens had come round again: it'd be woken as
     /// if what it waited for had come.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_late_lookup_wakes_no_later_wait_on_its_token() {
         let _alone = crate::stdlib::net::tests::stalls::one_at_a_time();
         begin();
@@ -2644,6 +2653,7 @@ mod tests {
     /// worker, a second task gets to send what the first one's answer waits for. A read there
     /// blocked its worker, so the second never ran, and neither was ever answered.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_read_that_waits_through_a_copy_of_its_socket_lets_its_workers_other_task_run() {
         begin();
         let port = answers_once_both_have_spoken();
@@ -2699,6 +2709,7 @@ mod tests {
     /// on Windows. There a worker's poll isn't told of a close made from this side, so the close
     /// wakes the parked task itself. Nothing tested this on any system.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_close_from_another_task_ends_a_read_parked_on_the_connection() {
         begin();
         let port = silent_server();
@@ -2813,6 +2824,7 @@ mod tests {
     /// tried again at once for as long as it waited, its worker never polling: there it fails on
     /// the count, as nothing went through a copy.
     #[test]
+    #[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
     fn a_reader_and_a_writer_parked_on_one_connection_are_each_woken() {
         begin();
         for writer_first in [false, true] {

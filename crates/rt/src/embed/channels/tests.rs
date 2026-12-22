@@ -247,6 +247,7 @@ extern "C" fn waits_for_nothing(_env: i64, _thread: i64) -> i64 {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_parked_receive_times_out_and_a_stop_cuts_one_short() {
     begin();
     let quiet = channel_new(1);
@@ -293,6 +294,7 @@ fn until(what: &str, ready: impl Fn() -> bool) {
 /// each finds it closed at once. They waited on until their own time ran out, or their task was
 /// stopped, as freeing told nobody.
 #[test]
+#[cfg_attr(miri, ignore = "needs a task on its own stack, and switching to it is corosensei's assembly, which Miri can't run")]
 fn a_channel_freed_while_a_task_and_a_thread_wait_on_it_wakes_both_as_closed() {
     begin();
     let quiet = channel_new(1);

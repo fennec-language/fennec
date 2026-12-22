@@ -110,7 +110,7 @@ pub fn on_deep_stack<R>(bytes: usize, work: impl FnOnce() -> R) -> R {
     let kept = DEEP.with_borrow_mut(Option::take);
     let mut stack = match kept {
         Some(stack) if stack.base().get() - stack.limit().get() >= bytes => stack,
-        _ => match DefaultStack::new(bytes) {
+        _ => match new_stack(bytes) {
             Ok(stack) => stack,
             Err(_) => return work(),
         },
@@ -119,6 +119,22 @@ pub fn on_deep_stack<R>(bytes: usize, work: impl FnOnce() -> R) -> R {
     let result = corosensei::on_stack(&mut stack, || current::with_stack(bounds, work));
     DEEP.with_borrow_mut(|deep| *deep = Some(stack));
     result
+}
+
+/// A new stack of at least `bytes`, plus a guard page.
+#[cfg(not(miri))]
+fn new_stack(bytes: usize) -> std::io::Result<DefaultStack> {
+    DefaultStack::new(bytes)
+}
+
+/// Under Miri, never a stack. A task runs on a stack of its own only through corosensei's stack
+/// switch, which is assembly, and Miri runs no assembly; the guard page's `mprotect` stops it even
+/// before that. So under Miri a task is never made, and the runtime takes its path for a task that
+/// gets no stack: the task runs on its worker's own stack, and its parks wait as a plain thread's
+/// would. What runs under the task, such as channels, the pool and the heap, is checked there.
+#[cfg(miri)]
+fn new_stack(_bytes: usize) -> std::io::Result<DefaultStack> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Miri can't switch stacks, so it makes none"))
 }
 
 struct Task {
@@ -189,7 +205,7 @@ impl Scheduler {
             self.spare.iter_mut().find(|(bytes, _)| *bytes == stack_bytes).and_then(|(_, kept)| kept.pop());
         let stack = match kept {
             Some(stack) => stack,
-            None => DefaultStack::new(stack_bytes)?,
+            None => new_stack(stack_bytes)?,
         };
         let bounds = current::Bounds { low: stack.limit().get(), high: stack.base().get() };
         let task = NEXT.get();

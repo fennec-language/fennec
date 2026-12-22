@@ -186,10 +186,14 @@ jobs:
     # GitHub's macOS runners are short, and a job can wait an hour for one. A pull request runs on
     # the Arm Mac too, since nothing else checks macOS before it merges, and leaves the Intel Mac to
     # main.
+    # Its Arm Mac is `xcode-27`, GitHub's image with macOS 27 and the Xcode the Arm Mac's release is
+    # built with, where main's is `macos-latest`, macOS 26. So both are tested, and
+    # `xcode-27` may be the easier to get: on 2026-12-22 each of four tries at a pull request's three
+    # jobs left one or two of them with no `macos-latest` machine.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm", "xcode-27", "windows-latest"]' || needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
         # Each platform's tests run in three jobs of about the same length:
         # - `llvm`: the `llvm::` tests in `fennec`'s main test binary, each building a program;
         # - `fennec`: the rest of the `fennec` package's tests, then every example and kit;

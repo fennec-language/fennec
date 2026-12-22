@@ -507,7 +507,7 @@ fn cpu_seconds(time: &str) -> Option<f64> {
 }
 
 fn kill_group(group: u32) {
-    let _ = Command::new("kill").args(["-9", &format!("-{group}")]).stderr(Stdio::null()).status();
+    let _ = Command::new("kill").args(["-9", "--", &format!("-{group}")]).stderr(Stdio::null()).status();
 }
 
 #[cfg(all(test, unix))]

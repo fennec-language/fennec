@@ -835,13 +835,13 @@ struct Scores:
 
 def record(scores: shared Scores, name: str, points: int):
     # one task at a time can change it
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 
 def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
-    lock scores as current:
-        return current.best.get(name) else 0
+    lock scores:
+        return scores.best.get(name) else 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -849,9 +849,10 @@ def main(stdout: Stdout):
     stdout.print(best_of(scores, "Ana"))
 ```
 
+- In the block the name is what's held. A value reached by a path takes a name for the block: `lock rooms[name] as ref room:`.
 - A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches. A `shared Name:` declaration, and a `with` on a `shared` value, are refused, and `fennec fix` rewrites what's mechanical of them.
-- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail`, a `?` or a crash leaving `lock x as ref s:` rolls them back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change and a write lock either finishes or has no effect. There's nothing to write, and a lock is never left poisoned.
-- Two values locked at once go in one statement, `lock source, target as ref payer, ref payee:`, and a `lock` inside another is a compile error, however many calls down it's taken.
+- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail`, a `?` or a crash leaving a `lock ref scores:` rolls them back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change and a write lock either finishes or has no effect. There's nothing to write, and a lock is never left poisoned.
+- Two values locked at once go in one statement, `lock ref source, ref target:`, and a `lock` inside another is a compile error, however many calls down it's taken.
 - A `shared` value never holds one of its own type and never forms a cycle, so a tree uses a `Table` and `Id`s. Its memory is freed when the last holder lets go, with no cleanup code.
 - A deadlock between locks can't compile: no lock is taken inside another, and one `lock` naming several takes them in a fixed order. Waiting inside a lock, on a channel, the network or `clock.sleep`, is a compile error, however many calls down the wait is.
 

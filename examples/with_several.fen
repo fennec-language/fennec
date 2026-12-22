@@ -24,10 +24,10 @@ def main(stdout: Stdout):
 
     # a block after `x =` ends with its value, a `lock` block too
     shared tally = Tally()
-    lock tally as ref current:
-        current.count += 2
-    seen = lock tally as current:
-        current.count
+    lock ref tally:
+        tally.count += 2
+    seen = lock tally:
+        tally.count
     stdout.print(seen)
 
     # one too long for a line goes in brackets, each part on a line of its own

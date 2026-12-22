@@ -1103,13 +1103,16 @@ A big program that wants walls between its own parts splits into local kits in o
 **There's no top-level shared state.** A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability.
 *Why:* A function's signature then says what shared state it can touch, so nobody has to read its body to find out.
 
-**A `shared` value is reached only inside `lock`.** `lock x as s:` reads, and many tasks can read at once. `lock x as ref s:` changes it, one task at a time. Any way out of the block releases it. `return`, `break` and `continue` keep the changes made so far, and a crash, a `fail` or a `?` undoes them, as below. There's no upgrading a read to a write, and a `lock` inside another is a compile error: take them together in one. This replaces `with x as ref y:` for locking, which is refused, with a fix to `lock`.
+**A `shared` value is reached only inside `lock`.** `lock scores:` reads, and many tasks can read at once. `lock ref scores:` changes it, one task at a time. Any way out of the block releases it. `return`, `break` and `continue` keep the changes made so far, and a crash, a `fail` or a `?` undoes them, as below. There's no upgrading a read to a write, and a `lock` inside another is a compile error: take them together in one. This replaces `with x as ref y:` for locking, which is refused, with a fix to `lock`.
 ```fennec
 def record(scores: shared Scores, name: str, points: int):
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 ```
 *Why:* The block shows exactly how long the lock is held, and code can't touch the value without it.
+
+**A `lock` needs no second name (2026-12-22).** `lock scores:` and `lock ref scores:` hold it under its own name, which in the block is the value and not the `shared` one around it. `lock rooms[name] as ref room:` names one reached by a path, and `as` may still give any other a name, as `lock source, target as ref payer, ref payee:`. `ref` goes with each name.
+*Why:* Nearly every `lock` made up a word for what already had one, `current`, `held` or `inner`, and the block then read as if it were about something else. The `shared` name can't be used inside its own lock anyway, so nothing is lost by it meaning what's held.
 
 **Nothing waits inside a lock.** No channel send or receive, pool take, network call, `clock.sleep`, `parallel`, `lend`, or end of a `with launch`, traced across the whole program. Printing and local files are fine. This replaces the rule that I/O inside a lock only makes it slow: network calls now count as waiting.
 *Why:* A lock held while waiting on another task, or on a stalled client, can freeze every task, so the rule is to wait first, then lock.
@@ -1142,11 +1145,11 @@ with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
 **A task's failure comes out where its `with launch` ends, and a crash comes out as `Crashed`.** A crash ends only its own task, and the HTTP server answers that request with a 500.
 *Why:* A parent, like a pool's keeper, has to see a child die to replace it, and one bad request shouldn't stop a server.
 
-**A crash inside `lock x as ref s:` rolls back the block's writes.** The compiler saves the old value before each write, and on a crash the runtime puts them back in reverse order, then releases the lock. A `fail` or `?` does too, below. The compiler skips the saves where it proves the block can't crash, and values taken out are freed when the block ends. There's no new syntax, no new failure type and no poisoned lock. This replaces the rule that a crash while holding a `ref` lock stops the program.
+**A crash inside `lock ref x:` rolls back the block's writes.** The compiler saves the old value before each write, and on a crash the runtime puts them back in reverse order, then releases the lock. A `fail` or `?` does too, below. The compiler skips the saves where it proves the block can't crash, and values taken out are freed when the block ends. There's no new syntax, no new failure type and no poisoned lock. This replaces the rule that a crash while holding a `ref` lock stops the program.
 *Why:* Nobody ever sees a half-change, and one crashing task no longer takes everything else down with it.
 This is one general piece that undoes the writes in a block. Other uses wait until a real program asks for them, like a failing function leaving its `ref` arguments unchanged, or undo in a game.
 
-**A `fail` or `?` leaving `lock ... as ref` rolls back the block's changes, as a crash does,** so a write lock either finishes or has no effect, as a database transaction does. `return`, `break` and `continue` keep the changes.
+**A `fail` or `?` leaving a `lock ref` rolls back the block's changes, as a crash does,** so a write lock either finishes or has no effect, as a database transaction does. `return`, `break` and `continue` keep the changes.
 - Rollback covers one `lock` statement, including all the values locked together in it.
 - Local variables and output aren't rolled back.
 - To keep a change and still fail, decide inside the lock and `fail` after it.

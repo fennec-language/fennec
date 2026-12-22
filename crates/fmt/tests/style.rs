@@ -301,8 +301,8 @@ fn a_with_too_long_for_a_line_goes_in_brackets() {
 #[test]
 fn a_with_that_fits_has_no_brackets() {
     check(
-        "def f():\n    with (\n        open(a) as x,\n        open(b) as ref y,\n    ): pass\n    lock (a as x, b as ref y): pass\n    with (open(a) as x): pass\n",
-        "def f():\n    with open(a) as x, open(b) as ref y:\n        pass\n    lock a as x, b as ref y:\n        pass\n    with open(a) as x:\n        pass\n",
+        "def f():\n    with (\n        open(a) as x,\n        open(b) as ref y,\n    ): pass\n    lock (a as x, b as ref y): pass\n    lock (ref a, b,): pass\n    lock ref a: pass\n    with (open(a) as x): pass\n",
+        "def f():\n    with open(a) as x, open(b) as ref y:\n        pass\n    lock a as x, b as ref y:\n        pass\n    lock ref a, b:\n        pass\n    lock ref a:\n        pass\n    with open(a) as x:\n        pass\n",
     );
     let kept = "def f():\n    with (\n        open(a) as x,  # the first\n        # and the second\n        open(b) as y,\n    ):\n        pass\n    with (a, b) as pair:\n        pass\n    with (a,):\n        pass\n    lock (\n        a as x,  # the first\n        b as y,\n    ):\n        pass\n    lock(1)\n";
     check(kept, kept);

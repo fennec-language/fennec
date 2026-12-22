@@ -21,7 +21,7 @@ pub(super) fn inline_body(toks: &[Tok<'_>], kind: BlockKind) -> Option<usize> {
     // `lock` is a name anywhere else, and only its block has another name straight after it.
     let is_lock = first.kind == TokenKind::Name
         && first.text == "lock"
-        && toks.get(1).is_some_and(|tok| tok.kind == TokenKind::Name);
+        && toks.get(1).is_some_and(|tok| tok.kind == TokenKind::Name || tok.text == "ref");
     let opens_block =
         matches!(first.text, "def" | "if" | "elif" | "else" | "while" | "for" | "with" | "test") && !field
             || is_bench

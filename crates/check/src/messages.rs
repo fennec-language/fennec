@@ -590,7 +590,7 @@ pub(crate) fn shared_case(owners: &[String], case: &str, span: Span) -> Diagnost
 }
 
 /// How to compare what `shared` values hold, said where one is compared outside its lock.
-pub(crate) const SHARED_COMPARED_FIX: &str = "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask whether two are the same one, compare the keys or `Id`s they were found by";
+pub(crate) const SHARED_COMPARED_FIX: &str = "compare where it's true, inside the lock: `lock ana, ben:` then `ana == ben`; to ask whether two are the same one, compare the keys or `Id`s they were found by";
 
 /// `==`, `!=` or `in` on a value holding a `shared` one, which `what` names.
 pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {

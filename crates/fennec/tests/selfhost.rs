@@ -103,7 +103,14 @@ const PARSE_CASES: &[(&str, &str)] = &[
     ("except_in_an_argument", "def f():\n    h(g() except Bad(): 0)\n"),
     ("except_after_else", "def f():\n    x = g() else 1 except why:\n        pass\n"),
     ("except_in_a_sum", "def f():\n    x = 1 + g() except why:\n        pass\n    return x\n"),
-    ("lock_needs_names", "def f(a: shared A):\n    lock a:\n        pass\n"),
+    ("lock_needs_names", "def f(a: shared A):\n    lock a.b:\n        pass\n"),
+    (
+        "lock_names_alone",
+        "def f(a: shared A, b: shared A):\n    lock a:\n        pass\n    lock ref a:\n        pass\n    lock (\n        a,\n        ref b,\n    ):\n        pass\n    z = lock ref a, b: 1\n    lock (ref a): pass\n",
+    ),
+    ("lock_ref_before_as", "def f(a: shared A):\n    lock ref a as b:\n        pass\n"),
+    ("lock_mut", "def f(a: shared A):\n    lock mut a:\n        pass\n"),
+    ("lock_called", "def f(a: A):\n    lock(a, b)\n    lock(a):\n        pass\n"),
     (
         "with_brackets",
         "def f():\n    with (\n        a() as x,\n        b as ref y,\n    ):\n        pass\n    with (a as x): pass\n    lock (a as x, b as ref y): pass\n    with (a, b as x, y): pass\n    with (a, b) as x: pass\n    z = lock (a as x): x\n",

@@ -176,6 +176,8 @@ there-no-top-level-shared | refused | docs/claims/no-top-level-shared-refused.fe
 making-one-from-plain-value | refused | docs/claims/plain-value-never-becomes-shared-refused.fen
 plain-value-never-becomes-shared | refused | docs/claims/plain-value-never-becomes-shared-refused.fen crates/check/tests/safety.rs::a_plain_value_isnt_given_where_a_shared_one_goes
 reached-only-inside-lock-x | refused | docs/claims/shared-outside-its-lock-refused.fen docs/claims/lock-takes-a-whole-new-value.fen
+in-block-name-is-what-lock-holds | runs | docs/claims/lock-keeps-the-name.fen
+one-reached-by-path-takes-name | refused | docs/claims/lock-of-a-path-refused.fen docs/claims/lock-keeps-the-name.fen
 s-takes-whole-new-value | runs | docs/claims/lock-takes-a-whole-new-value.fen
 any-way-out-block-releases | runs | docs/claims/every-way-out-of-a-lock.fen
 leaving-with-return-break-continue | runs | docs/claims/every-way-out-of-a-lock.fen crates/fennec/tests/llvm/locks.rs::a_crash_in_a_lock_puts_back_what_it_changed

@@ -23,7 +23,7 @@ extend Parser:
         if self.at_keyword("with"): return self.with_stmt(False)?
         # `lend value`, or `lend value except:` with a block, in a `with` source.
         if self.at_soft("lend") and starts_value(self.peek_at(1)): return self.lend_stmt()?
-        # `lock scores as ref current:`, where a name follows `lock`.
+        # `lock ref scores:`, or `lock rooms[at] as ref room:`.
         if self.at_lock(): return self.with_stmt(True)?
         if self.at_keyword("except"):
             fail Diagnostic(
@@ -372,14 +372,16 @@ extend Parser:
 
     ## `with game as ref current:`, or several at once: `with a as ref x, b as ref y:`, or
     ## `with a, b as x, y:`, or one source's tuple split: `with conn.split() as reader, writer:`.
-    ## `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values. Brackets
+    ## `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values, or
+    ## `lock ref a:`, where what it holds keeps the name it has. Brackets
     ## around all of it change nothing, and let it take several lines.
     def with_stmt(ref self, lock: bool) -> Stmt fails Diagnostic:
         start = self.advance().span
-        bracketed = self.brackets_name_values(0)
+        bracketed = self.brackets_name_values(0, lock=lock)
         if bracketed:
             _ = self.advance()
-        items, names = self.with_items(bracketed)?
+        alone = lock and self.at_names_alone()
+        items, names = self.names_alone()? if alone else self.with_items(bracketed)?
         if bracketed:
             _ = self.expect_punct(")")?
         held = len(items)
@@ -405,7 +407,7 @@ extend Parser:
             fail Diagnostic(
                 message="a `lock` names what it holds, for the block",
                 span=value.span,
-                help="write `lock scores as current:` to read it, or `lock scores as ref current:` to change it",
+                help="write `lock rooms[name] as room:` to read it, or `lock rooms[name] as ref room:` to change it",
             )
         _ = self.expect_punct(":")?
         body = self.block()?
@@ -414,9 +416,43 @@ extend Parser:
             span=start.to(self.prev_span()),
         )
 
+    ## Whether a `lock` holds only values with names already, as in `lock scores, ref rooms:`, each
+    ## keeping its own in the block.
+    def at_names_alone(self) -> bool:
+        mut at = 0
+        while True:
+            if self.peek_at(at) == .Keyword("ref") or self.peek_at(at) == .Keyword("mut"):
+                at += 1
+            if not is_name(self.peek_at(at)): return False
+            match self.peek_at(at + 1):
+                case .Punct(","):
+                    if self.peek_at(at + 2) == .Punct(")"): return True
+                    at += 2
+                case .Punct(":" | ")"): return True
+                case _: return False
+
+    ## `scores, ref rooms`, what `at_names_alone` saw.
+    def names_alone(ref self) -> (list[Expr], list[WithName]) fails Diagnostic:
+        mut items = list[Expr]()
+        mut names = list[WithName]()
+        while True:
+            at = self.span()
+            is_mut = self.eat_ref("a `lock` name")
+            named = self.span()
+            name = self.name("the name of a `shared` value")?
+            items.append(Expr(kind=.Name(name), span=named))
+            names.append(WithName(name=name, is_mut=is_mut, span=at.to(named)))
+            if not self.eat_punct(",") or self.peek() == .Punct(")"): return (items, names)
+
     ## What a `with` or a `lock` holds and what it names them, in brackets of its own or not, where a
     ## comma may end them.
     def with_items(ref self, bracketed: bool) -> (list[Expr], list[WithName]) fails Diagnostic:
+        if self.at_keyword("ref"):
+            fail Diagnostic(
+                message="`ref` goes before the name after `as`",
+                span=self.span(),
+                help="write `rooms[name] as ref room`. A `lock` of plain names needs no `as`: `lock ref scores:`",
+            )
         mut items = [self.expr()?]
         while self.eat_punct(","):
             items.append(self.expr()?)
@@ -435,13 +471,22 @@ extend Parser:
                 if not self.eat_keyword("as"): fail self.unexpected("`as` and a name for it")
 
     ## Whether a `lock` block starts here, rather than something named `lock`: a name follows it, or
-    ## brackets that name what they hold.
+    ## `ref`, or brackets that hold several values or name them.
     def at_lock(self) -> bool:
-        return self.at_soft("lock") and (is_name(self.peek_at(1)) or self.brackets_name_values(1))
+        return (
+            self.at_soft("lock")
+            and (
+                is_name(self.peek_at(1))
+                or self.peek_at(1) == .Keyword("ref")
+                or self.peek_at(1) == .Keyword("mut")
+                or self.brackets_name_values(1, lock=True)
+            )
+        )
 
     ## Whether the token `ahead` opens brackets around a `with`'s values and their names, as in
     ## `with (a as x, b as y):`: an `as` is right inside them, and the `:` right after them.
-    def brackets_name_values(self, ahead: int) -> bool:
+    ## A `lock`'s need no `as`: `lock (scores, ref rooms):`.
+    def brackets_name_values(self, ahead: int, lock: bool) -> bool:
         if self.peek_at(ahead) != .Punct("("): return False
         mut depth = 0
         mut names = False
@@ -454,6 +499,9 @@ extend Parser:
                     if depth == 0: return names and self.peek_at(at + 1) == .Punct(":")
                 case .Keyword("as"):
                     if depth == 1:
+                        names = True
+                case .Punct(",") | .Keyword("ref" | "mut"):
+                    if lock and depth == 1:
                         names = True
                 case .Newline | .Eof: return False
                 case _: pass

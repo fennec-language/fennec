@@ -106,10 +106,8 @@ fn a_shared_value_is_compared_only_inside_its_lock() {
     ));
     assert_eq!(
         help,
-        [
-            "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask \
-          whether two are the same one, compare the keys or `Id`s they were found by"
-        ]
+        ["compare where it's true, inside the lock: `lock ana, ben:` then `ana == ben`; to ask \
+          whether two are the same one, compare the keys or `Id`s they were found by"]
     );
 }
 
@@ -218,7 +216,18 @@ fn a_lock_takes_only_shared_values_and_names_each_one() {
         ["`x` isn't `ref` @ x.total"]
     );
     assert_eq!(problems(&lock("    lock a as x:\n        x.add(1)\n")), ["`x` isn't `ref` @ x"]);
-    assert_eq!(problems(&lock("    lock a:\n")), ["parse: a `lock` names what it holds, for the block"]);
+    assert_eq!(
+        problems(&lock("    lock a.total:\n")),
+        ["parse: a `lock` names what it holds, for the block"]
+    );
+    // With no name of its own, it goes by the one it has.
+    assert_eq!(problems(&lock("    lock a, b:\n        a.total = 1\n")), ["`a` isn't `ref` @ a.total"]);
+    assert_eq!(problems(&lock("    lock ref a, b:\n        a.total = b.total\n")), Vec::<String>::new());
+    assert_eq!(
+        problems(&lock("    lock ref a:\n        a = b\n")),
+        ["`a` holds an Account, so it can't be given a shared Account @ a"]
+    );
+    assert_eq!(problems(&lock("    lock ref a as x:\n")), ["parse: `ref` goes before the name after `as`"]);
     assert_eq!(
         problems(&lock("    lock a, 5 as x, y:\n")),
         ["`lock` takes `shared` values, but this is an int @ 5"]

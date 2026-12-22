@@ -164,7 +164,6 @@ impl<'t, 'a> Line<'t, 'a> {
     /// give each a line.
     fn held_a_line_each(&self) -> Option<Item<'a>> {
         let word = holder(self.toks)?;
-        let is_lock = self.text(word) == "lock";
         let last = self.toks.len().checked_sub(1).filter(|&last| self.text(last) == ":")?;
         let (mut items, mut named, mut at) = (Vec::new(), 0, word + 1);
         while at < last {
@@ -179,7 +178,7 @@ impl<'t, 'a> Line<'t, 'a> {
             items.push(item);
             at = stop + 1;
         }
-        let alike = named == items.len() || named == 0 && !is_lock;
+        let alike = named == items.len() || named == 0;
         (items.len() > 1 && alike).then(|| self.bracketed(word + 1, last, items, Comma::WhenBroken))
     }
 

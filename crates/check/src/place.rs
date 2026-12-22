@@ -53,7 +53,7 @@ impl FnCx<'_> {
         {
             let message = format!("`{handle}` is `shared`, so change it in one of its methods");
             self.error(Diagnostic::new(message, expr.span).with_help(format!(
-                "a `shared` value's methods take its lock: add a `ref self` method that makes the change, or lock it for a block with `with {handle} as ref locked:`"
+                "a `shared` value's methods take its lock: add a `ref self` method that makes the change, or lock it for a block with `lock {handle} as ref locked:`"
             )));
             return;
         }

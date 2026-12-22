@@ -550,7 +550,7 @@ Tables are for large, flat data. <!-- claim: tables-for-large-flat-data -->
 An `Id` is an index and the tag its `add` took, so it finds the right thing or nothing. <!-- claim: id-index-tag-add-took -->
 
 An `Id` made before a copy of a `Table` works in both copies, and one made after works only in the copy it was made in. <!-- claim: id-made-before-copy-table -->
-Each `add` gives its `Id` a tag no other `Id` has, which the item's slot keeps, so an `Id` finds its item or nothing however the `Table` was copied: changed after a copy, sent to a task, read out of a lock, or put back by a failed `lock ... as ref`. <!-- claim: each-add-gives-id-tag -->
+Each `add` gives its `Id` a tag no other `Id` has, which the item's slot keeps, so an `Id` finds its item or nothing however the `Table` was copied: changed after a copy, sent to a task, read out of a lock, or put back by a failed `lock ref`. <!-- claim: each-add-gives-id-tag -->
 A program never sees a tag: an `Id` doesn't print it, and two can't be ordered. <!-- claim: program-never-sees-tag-id -->
 
 An `Id` is local to its process's `Table`. <!-- claim: id-local-process-table -->
@@ -581,13 +581,13 @@ struct Scores:
 
 def record(scores: shared Scores, name: str, points: int):
     # one task at a time can change it
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 
 def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
-    lock scores as current:
-        return current.best.get(name) else 0
+    lock scores:
+        return scores.best.get(name) else 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -604,10 +604,12 @@ def main(stdout: Stdout):
   There's no top-level shared state, so a function's signature says what shared state it touches. <!-- claim: there-no-top-level-shared -->
 - Making one from a plain value is written out, as `shared scores = Scores()`. <!-- claim: making-one-from-plain-value -->
   A plain value never becomes `shared` at a call. <!-- claim: plain-value-never-becomes-shared -->
-- It's reached only inside `lock x as s:`, to read, or `lock x as ref s:`, to change. <!-- claim: reached-only-inside-lock-x -->
-  `s` takes a whole new value too, as a `ref` parameter does, so a `shared int` is counted with `lock count as ref n:` and `n += 1`. <!-- claim: s-takes-whole-new-value -->
+- It's reached only inside `lock scores:`, to read, or `lock ref scores:`, to change. <!-- claim: reached-only-inside-lock-x -->
+  In the block, `scores` is what it holds. <!-- claim: in-block-name-is-what-lock-holds -->
+  One reached by a path takes a name for the block, `lock rooms[name] as room:` or `lock rooms[name] as ref room:`, and any other may take one too. <!-- claim: one-reached-by-path-takes-name -->
+  What a `ref` holds takes a whole new value too, as a `ref` parameter does, so a `shared int` is counted with `lock ref count:` and `count += 1`. <!-- claim: s-takes-whole-new-value -->
   Any way out of the block releases it, `?`, `fail` and `return` included. <!-- claim: any-way-out-block-releases -->
-  Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash, a `fail` or a `?` leaving `lock ... as ref` undoes them, as When tasks stop or crash says. <!-- claim: leaving-with-return-break-continue -->
+  Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash, a `fail` or a `?` leaving a `lock` that takes it as `ref` undoes them, as When tasks stop or crash says. <!-- claim: leaving-with-return-break-continue -->
 - **No waiting inside a lock:** no channel sends or receives, pool takes, network calls, `clock.sleep`, `parallel`, a `lend`, or the end of a `with launch`. <!-- claim: no-waiting-inside-lock-no -->
   Printing and local files are fine. <!-- claim: printing-local-files-fine -->
   Wait first, then lock. <!-- claim: wait-first-then-lock -->
@@ -629,7 +631,7 @@ def main(stdout: Stdout):
 - It's shown as what it holds, read under its lock: printed, in an f-string, by `str`, and in a failed `assert`, as `Account(total=1)`. <!-- claim: shown-as-what-holds-read -->
 - A `shared` value is never compared, nor a value holding one: `==`, `!=` and `in` on one are compile errors, and so are `index`, `count` and `remove(item)` on a `list[shared T]`, and a generic's `T: Eq` given one. <!-- claim: shared-value-never-compared-nor -->
   What it holds would be read under its lock, and the answer would be old by the time it's used. <!-- claim: what-holds-would-read-under -->
-  Compare where it's true, inside the lock, as `lock ana, ben as left, right:` then `left == right`. <!-- claim: compare-where-true-inside-lock -->
+  Compare where it's true, inside the lock, as `lock ana, ben:` then `ana == ben`. <!-- claim: compare-where-true-inside-lock -->
   To ask whether two are the same one, compare the keys or `Id`s they were found by. <!-- claim: ask-whether-two-same-one -->
 - Inside a lock body nothing shows a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
   Use the name the lock gives, or do it after the block. <!-- claim: use-name-lock-gives-after -->

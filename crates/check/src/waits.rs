@@ -24,7 +24,7 @@ const UNFOLLOWED: &str = "a function value that can't be followed";
 /// What to do instead, on every message about waiting inside a lock.
 /// What to do instead, on every message about a lock taken inside another.
 const TOGETHER: &str =
-    "take them in one `lock`, like `lock a, b as ref x, ref y:`, so they can't be taken in opposite orders";
+    "take them in one `lock`, like `lock ref a, ref b:`, so they can't be taken in opposite orders";
 
 const WAIT_FIRST: &str = "do the waiting first, then take the lock: a task that waits while it holds one stops every task that wants it";
 

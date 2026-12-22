@@ -359,7 +359,8 @@ pub(crate) fn holder_brackets(toks: &[Tok<'_>]) -> Option<(usize, usize)> {
     let close = levels.iter().skip(open).position(|depth| *depth == 0)? + open;
     let several = (open + 1..close).filter(|&at| levels.get(at) == Some(&1)).any(|at| {
         toks.get(at).is_some_and(|tok| tok.kind == TokenKind::Keyword && tok.text == "as")
-            || !is_lock && is_punct(at, ",") && at + 1 < close
+            || is_lock && toks.get(at).is_some_and(|tok| tok.text == "ref")
+            || is_punct(at, ",") && (is_lock || at + 1 < close)
     });
     (several && is_punct(close + 1, ":")).then_some((open, close))
 }

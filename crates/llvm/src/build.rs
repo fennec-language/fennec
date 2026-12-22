@@ -28,7 +28,11 @@ const PIPELINE: &str = "default<O3>";
 /// could have joined or left out, but the passes that do ran before its last loop passes laid
 /// them side by side. `slp-vectorizer` isn't among them: a second look at `spectral_norm` and
 /// `comp_helpers` put pairs of numbers together where that took longer than one at a time.
-const CLEANUP: &str = "function(sroa,early-cse<memssa>,instcombine,simplifycfg)";
+///
+/// `instcombine` named here stops `opt` with an error when a function would still change after one
+/// round, which LLVM's own pipelines never ask for: with more inlined, `json`'s build failed on a
+/// function of the runtime's. It's told not to check.
+const CLEANUP: &str = "function(sroa,early-cse<memssa>,instcombine<no-verify-fixpoint>,simplifycfg)";
 
 /// Allocas times blocks past which a function is compiled as written, with `llc -O0`, rather than
 /// optimized. Promoting a function's allocas to registers costs about that product in `opt`, and

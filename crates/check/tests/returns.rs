@@ -642,7 +642,8 @@ fn a_block_that_ends_in_a_with_that_leaves_still_leaves_once_written_in() {
     };
     let program = |block: &str, in_loop: bool| {
         let (pad, start) = if in_loop { ("        ", "    for _ in range(2):\n") } else { ("    ", "") };
-        let block: String = block.lines().map(|line| format!("{pad}        {line}\n")).collect();
+        let block: Vec<String> = block.lines().map(|line| format!("{pad}        {line}\n")).collect();
+        let block = block.concat();
         format!(
             "error Lost:\n    name: str\n\ndef find(n: int) -> int fails Lost:\n    if n > 2: fail Lost(\"big\")\n    return n\n\n\
             def ward(name: str) -> with str:\n    lend name\n\n\

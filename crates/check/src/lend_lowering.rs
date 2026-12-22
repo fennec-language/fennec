@@ -823,7 +823,9 @@ impl Lowering<'_> {
         // So does a case's last line, as an `except` block has to give a value or leave.
         fennec_syntax::read::in_stmts(&def.body, &mut |expr| {
             if let ExprKind::Match { arms, .. } = &expr.kind {
-                arms.iter().for_each(|arm| tail_withs(&arm.body, &mut self.tails));
+                for arm in arms {
+                    tail_withs(&arm.body, &mut self.tails);
+                }
             }
         });
         self.stmts(&mut def.body);
@@ -1147,7 +1149,10 @@ impl Lowering<'_> {
         // A block that always leaves has what's written after the source's body always leave, so a
         // function ending in the `with` gives back a value on every way, and an `except` block
         // ending in it needs none.
-        let always = always_leaves(block);
+        // One that always fails says so only where the check needs it, at the end of a function or
+        // of a case. Nothing reaches it, as a source reaches its `lend` on every way that doesn't
+        // fail (#2066).
+        let always = (always_leaves(block), self.tails.contains(&(at.start, at.end)));
         // Several names split what the source lends, a tuple, as `with conn.split() as r, w:`.
         let split = names.len() > 1;
         let held = match names {
@@ -1242,11 +1247,7 @@ impl Lowering<'_> {
         let ways = caller.ways;
         written.extend(self.ways_kept(ways, (&exit, &returned, &failed), at)?);
         written.extend(body);
-        // One that always fails says so only where the check needs it, at the end of a function or
-        // of a case. Nothing reaches it, as a source reaches its `lend` on every way that doesn't
-        // fail (#2066).
-        let fails = self.tails.contains(&(at.start, at.end));
-        written.extend(left_again((always, fails), ways, (&exit, &returned, &failed), at));
+        written.extend(left_again(always, ways, (&exit, &returned, &failed), at));
         Some(written)
     }
 }

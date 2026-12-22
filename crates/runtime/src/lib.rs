@@ -63,7 +63,6 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_int",
     "fennec_float",
     "fennec_bool",
-    "fennec_unit",
     "fennec_is_err",
     "fennec_is_none",
     // The locks this thread notes it holds, a list of words.
@@ -317,7 +316,6 @@ export! {
     fennec_int(a0: i64) -> i64 => temps::int(a0);
     fennec_float(a0: f64) -> i64 => temps::float(a0);
     fennec_bool(a0: i8) -> i64 => temps::bool(a0);
-    fennec_unit() -> i64 => temps::unit();
     fennec_to_int(a0: i64, a1: i64, a2: i64) -> i64 => temps::to_int(a0, a1, a2);
     fennec_to_float(a0: i64, a1: i64, a2: i64) -> f64 => temps::to_float(a0, a1, a2);
     fennec_to_bool(a0: i64, a1: i64, a2: i64) -> i8 => temps::to_bool(a0, a1, a2);
@@ -330,6 +328,7 @@ export! {
     fennec_main_result_shown(a0: i64, a1: i64, a2: i64, a3: i64) => temps::main_result_shown(a0, a1, a2, a3);
     fennec_main_exit(a0: i64) => temps::main_exit(a0);
     fennec_no_match(a0: i64, a1: i64, a2: i64) => eval::no_match(a0, a1, a2);
+    fennec_no_case(a0: i64, a1: i64) => eval::no_case(a0, a1);
     fennec_lock_note(a0: u64) -> i64 => threads::lock_note(a0);
     fennec_lock_forget(a0: u64) => threads::lock_forget(a0);
     fennec_launch(a0: serve::TaskBody, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 => serve::launch(a0, a1, a2, a3, a4, a5);
@@ -559,7 +558,7 @@ export! {
     fennec_dict_missing(a0: i64, a1: i64, a2: i8, a3: i64, a4: i64) => dicts::missing(a0, a1, a2, a3, a4);
     fennec_dict_missing_header(a0: i64, a1: u64, a2: u64, a3: u64, a4: i8, a5: i64, a6: i64) => dicts::missing_header(a0, a1, a2, a3, a4, a5, a6);
     fennec_str_index(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::index(a0, a1, a2, a3);
-    fennec_str_index_text(a0: i64, a1: i64, a2: i64, a3: i64) -> text::Text => strings::index_text(a0, a1, a2, a3);
+    fennec_str_index_char(a0: u64, a1: u64, a2: u64, a3: i64, a4: i64, a5: i64) -> i64 => strings::index_char(a0, a1, a2, a3, a4, a5);
     fennec_str_slice(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => strings::slice(a0, a1, a2, a3, a4);
     fennec_str_part(a0: i64, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => strings::part(a0, a1, a2, a3, a4);
     fennec_str_compare(a0: i64, a1: i64) -> i64 => strings::compare(a0, a1);

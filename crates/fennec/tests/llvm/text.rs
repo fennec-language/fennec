@@ -553,6 +553,49 @@ fn reading_again_and_slicing_back_in_text_that_isnt_ascii() -> std::io::Result<(
     )
 }
 
+/// Text that isn't ASCII, read in order, backwards, each twice, by strides, all over and from the
+/// end, gives the characters a loop over it gives, and slices of three end where they should. Its
+/// runs of ASCII are shorter than a string's cursor can count, just as long, and longer, and some
+/// of its characters are two, three and four bytes. The checking build checks each run is inside
+/// the text.
+#[test]
+fn reading_text_that_isnt_ascii_in_any_order_finds_the_characters_a_loop_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "characters_in_any_order",
+        r#"def check(text: str, places: list[int]) -> int:
+    chars = [c for c in text]
+    mut wrong = 0
+    for at in places:
+        if text[at] != chars[at]:
+            wrong += 1
+        if at >= 3 and text[at - 3:at] != "".join(chars[at - 3:at]):
+            wrong += 1
+    return wrong
+
+def main(stdout: Stdout):
+    for text in [
+        "é" + "a" * 200 + "日" + "b" * 63 + "🦊" + "c" * 64 + "ñ",
+        "x" * 62 + "é" + "y" * 63 + "é" + "z" * 65 + "日本語のテキスト" * 5,
+        "a日" * 40 + "end",
+        "🦊" * 30 + "é" * 8 + "1234567",
+    ]:
+        n = len(text)
+        onward = [at for at in range(n)]
+        back = [n - 1 - at for at in range(n)]
+        twice = [at // 2 for at in range(n * 2)]
+        strides = [at * 7 % n for at in range(n)]
+        jumps = [at * at * 31 % n for at in range(n)]
+        from_end = [-1 - at for at in range(n)]
+        wrong = [check(text, places) for places in [onward, back, twice, strides, jumps, from_end]]
+        stdout.print(n, wrong)
+"#,
+        "331 [0, 0, 0, 0, 0, 0]\n232 [0, 0, 0, 0, 0, 0]\n83 [0, 0, 0, 0, 0, 0]\n45 [0, 0, 0, 0, 0, 0]\n",
+    )
+}
+
 /// A loop over a string's characters: a text all ASCII takes a byte at a time with nothing to
 /// test, and any other its characters' bytes, whether it's inline or a block's, and the body
 /// breaking, going on, or looping over text of its own.

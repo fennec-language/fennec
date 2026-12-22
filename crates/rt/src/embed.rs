@@ -1353,6 +1353,12 @@ pub mod eval {
                 .with_help("add a case for it, or `case _:` for everything else"))
         });
     }
+
+    /// `no_match`, for an enum: the checker has shown every case is taken, so nothing's shown. One
+    /// call with nothing given back, so it stays out of the way of the function it's in.
+    pub extern "C" fn no_case(start: i64, end: i64) {
+        no_match(super::temps::unit(), start, end);
+    }
 }
 
 thread_local! {

@@ -89,6 +89,10 @@ const PARSE_CASES: &[(&str, &str)] = &[
         "x += 1\nx -= 1\nx *= 2\nx /= 2\nx //= 2\nx %= 3\nx **= 2\nx &= 1\nx |= 1\nx ^= 1\nx <<= 1\nx >>= 1\n",
     ),
     ("pub_field", "struct A:\n    pub x: int\n"),
+    (
+        "optional_function",
+        "struct A:\n    f: ((int) -> str)? = None\n    g: (((int) -> str))\n    h: ((int) -> str,)\n",
+    ),
     ("export_field", "export struct A:\n    export x: int\n"),
     ("pub_def", "pub def f():\n    pass\n\nstruct A:\n    pub def g(self):\n        pass\n"),
     ("default_field_first", "struct P:\n    a = 1\n    b: int\n"),
@@ -322,6 +326,10 @@ test \"any list\" for items: list[int], n: int:
 /// Small programs that reach the checker's errors about written types, and the places
 /// types are written.
 const CHECK_CASES: &[(&str, &str)] = &[
+    (
+        "method_named_as_a_field",
+        "struct Tank:\n    size: int\n\n    def size(self) -> int:\n        return 1\n\nstruct Pipe:\n    wide: int\n\nextend Pipe:\n    def wide(self) -> int:\n        return 2\n",
+    ),
     // `Result` is gone: what can fail says so with `fails`.
     ("result_type_gone", "error Bad:\n    why: str\n\ndef half(n: int) -> Result[int, Bad]:\n    return n\n"),
     // A program's own `Heap`, which isn't generic, where std's `PriorityQueue` holds its own
@@ -746,6 +754,7 @@ const CHECK_KINDS: &[&str] = &[
     "isn't a type",
     "can't be extended",
     "already has a method called",
+    "so no method can be",
     "so its extension names its type parameters",
     "so its extension takes no type parameters",
     "type in brackets",

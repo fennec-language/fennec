@@ -60,6 +60,7 @@ formatting.fen
 fs.fen
 functions.fen
 functions_as_values.fen
+functions_in_fields.fen
 functions_more.fen
 functions_passed.fen
 game.fen

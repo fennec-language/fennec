@@ -139,6 +139,17 @@ impl Program {
             self.problems.push(problem);
             return;
         }
+        let field = self.types.get(type_name).and_then(|info| {
+            info.def.fields.iter().find(|field| field.name == method.name).map(|field| field.span)
+        });
+        if let Some(field) = field {
+            let message = format!("`{type_name}` has a field called `{}`, so no method can be", method.name);
+            self.problems.push(
+                Diagnostic::new(message, method.span)
+                    .with_help(format!("rename one of them, so `.{}()` means one thing", method.name))
+                    .also_at(field),
+            );
+        }
         let owner = Some(type_name.to_owned());
         let entry = FnEntry {
             def: hold.function(method),

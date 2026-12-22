@@ -1,0 +1,14 @@
+struct Button:
+    label: str
+    on_hover: ((int) -> str)? = None
+
+    # error: `Button` has a field called `label`, so no method can be
+    # help: rename one of them, so `.label()` means one thing
+    def label(self) -> str:
+        return "label"
+
+def main(stdout: Stdout):
+    button = Button("ok")
+    # error: the function in `on_hover` might be None
+    # help: check it first, as `if button.on_hover is not None:`
+    stdout.print(button.on_hover(1))

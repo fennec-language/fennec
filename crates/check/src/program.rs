@@ -422,10 +422,10 @@ impl Program {
                 self.functions.remove(&key);
             }
         }
+        self.types.insert(def.name.clone(), TypeInfo { kind, def: hold.type_def(def), prelude });
         for method in &def.methods {
             self.add_method(&def.name, method, prelude, &[], hold);
         }
-        self.types.insert(def.name.clone(), TypeInfo { kind, def: hold.type_def(def), prelude });
     }
 
     /// The type a parameter with no written type takes from its default: an `int`, `float`,

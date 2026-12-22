@@ -4,8 +4,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, FStrPart, FnDef, Generic, Item, Module, Pattern, Stmt, StmtKind, TypeDef,
-    TypeExpr, UnaryOp,
+    BinOp, Expr, ExprKind, FStrPart, FnDef, Generic, Item, MatchArm, Module, Pattern, Stmt, StmtKind,
+    TypeDef, TypeExpr, UnaryOp,
 };
 
 /// Calls `change` on every expression in `module`, outer ones before the ones inside them.
@@ -365,6 +365,53 @@ fn stmt_types(body: &mut [Stmt], change: &mut dyn FnMut(&mut TypeExpr)) {
             | StmtKind::Continue
             | StmtKind::Pass => {}
         }
+    }
+}
+
+/// Writes in each call of `spans`, of a function a field holds, as one of a name for that function:
+/// `button.on_click(at)` as a `match` over `button.on_click` whose one case names it and calls it.
+/// An `except` after the call goes in the case with it, as it has to follow a call. Whether there
+/// were any.
+pub fn fields_called(module: &mut Module, spans: &BTreeSet<(u32, u32)>) -> bool {
+    if spans.is_empty() {
+        return false;
+    }
+    let mut written = false;
+    exprs_mut(module, &mut |whole| {
+        let Some(call) = handled_call(whole) else { return };
+        let span = call.span;
+        let ExprKind::Call { callee, .. } = &mut call.kind else { return };
+        let ExprKind::Attr { object, name, .. } = &callee.kind else { return };
+        if !spans.contains(&(span.start, span.end)) {
+            return;
+        }
+        // Expressions are told apart by span: what's written in here has those of `.on_click(at)`
+        // and `.on_click`, which nothing else has.
+        let start = object.span.end;
+        let named = crate::Span { start, end: callee.span.end };
+        let held = format!("{name}{HIDDEN}at{start}");
+        let holder = Box::new(Expr { kind: ExprKind::Name(held.clone()), span: named });
+        let subject = std::mem::replace(callee, holder);
+        call.span = crate::Span { start, end: span.end };
+        let inner = crate::Span { start, end: whole.span.end };
+        let kind = std::mem::replace(&mut whole.kind, ExprKind::Bool(false));
+        let body = vec![Stmt { kind: StmtKind::Expr(Expr { kind, span: inner }), span: inner }];
+        let arm = MatchArm { pattern: Pattern::Bind(held), guard: None, body, span: inner };
+        whole.kind = ExprKind::Match { subject, arms: vec![arm] };
+        written = true;
+    });
+    written
+}
+
+/// The call an expression is, or the one its `except`s handle.
+fn handled_call(expr: &mut Expr) -> Option<&mut Expr> {
+    match &expr.kind {
+        ExprKind::Call { .. } => Some(expr),
+        ExprKind::Else { except: true, .. } => match &mut expr.kind {
+            ExprKind::Else { value, .. } => handled_call(value),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

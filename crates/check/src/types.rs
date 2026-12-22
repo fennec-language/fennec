@@ -598,7 +598,9 @@ impl Type {
             // One of a single item keeps its comma, or it would read back as the item.
             Type::Tuple(items) if items.len() == 1 => format!("({},)", all(items)?),
             Type::Tuple(items) => format!("({})", all(items)?),
-            Type::Optional(inner) if matches!(**inner, Type::Union(_)) => format!("({})?", inner.source()?),
+            Type::Optional(inner) if matches!(**inner, Type::Union(_) | Type::Arrow(..)) => {
+                format!("({})?", inner.source()?)
+            }
             Type::Optional(inner) => format!("{}?", inner.source()?),
             // A function type's return runs on to the end, so one function member is written last,
             // and a union of two has no written form.
@@ -656,7 +658,9 @@ impl fmt::Display for Type {
                 let comma = if items.len() == 1 { "," } else { "" };
                 write!(f, "({}{comma})", items.join(", "))
             }
-            Type::Optional(inner) if matches!(**inner, Type::Union(_)) => write!(f, "({inner})?"),
+            Type::Optional(inner) if matches!(**inner, Type::Union(_) | Type::Arrow(..)) => {
+                write!(f, "({inner})?")
+            }
             Type::Optional(inner) => write!(f, "{inner}?"),
             Type::Result(value, _) => write!(f, "result of {value}"),
             // What a function that can't fail fails with, where one that `fails E` was wanted.

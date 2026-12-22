@@ -121,7 +121,7 @@ def factorial(n: int) -> int:
 
 - `return` can leave early too. A function with no `->` returns nothing. If you leave a return type out, the error's fix writes in the one the compiler inferred.
 - The rest is Python's: `if`, `elif` and `else`, `while`, `for` over anything that iterates, `break` and `continue`.
-- Short functions are passed with an arrow: `enemies.sort(key=(enemy) => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
+- Short functions are passed with an arrow: `enemies.sort(key=(enemy) => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`. One kept in a field is called as a method is: `button.on_click(3)`.
 - A function used as a value can't change a name around it, so a nested function that needs to change something takes a `ref` parameter. What it can change is a `shared` value it holds, inside [`lock`](#shared-and-lock): that's how a server's handler keeps a store every request reaches.
 
 <!-- runs as:

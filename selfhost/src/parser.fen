@@ -823,11 +823,9 @@ struct Parser:
                 if not self.eat_punct(","): break
             self.expect_punct(")")?
             # `(Circle | Square)?`: a union in parentheses is the union, so it can be optional, as
-            # is `(shared Scores)?`.
+            # are `(shared Scores)?` and a function type, `((int) -> str)?`.
             if (
-                len(args) == 1
-                and (args[0].name == "|" or args[0].name == "shared")
-                and not self.at_punct("->")
+                len(args) == 1 and args[0].name in ["|", "shared", "->"] and not self.at_punct("->")
             ):
                 optional = self.eat_punct("?")
                 return copy(args[0], optional=optional, span=start.to(self.prev_span()))

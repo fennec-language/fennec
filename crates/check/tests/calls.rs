@@ -249,6 +249,73 @@ fn fields_exist_on_structs_and_errors() {
 }
 
 #[test]
+fn a_function_in_a_field_is_called_as_a_method_is() {
+    let program = "
+        error Refused:
+            why: str
+
+        struct Button:
+            label: str
+            on_click: (int) -> str
+            on_hover: ((int) -> str)? = None
+            check: ((int) -> bool fails Refused)? = None
+
+        struct Holder:
+            button: Button?
+
+        def main(stdout: Stdout):
+            button = Button(\"ok\", on_click=(at) => f\"at {at + 1}\", on_hover=(at) => \"over\")
+            stdout.print(button.on_click(3).upper())
+            button.on_click(\"three\")
+            button.on_click()
+            button.on_hover(1)
+            button.label(1)
+            if button.on_hover is not None:
+                stdout.print(button.on_hover(1))
+            if button.check is not None:
+                button.check(1)
+            holder = Holder(None)
+            stdout.print(holder.button.on_click(1) else \"none\")
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`argument 1` should be an int, but this is a str @ \"three\"",
+            "`this function` is missing its `argument 1` argument @ button.on_click()",
+            "the function in `on_hover` might be None @ button.on_hover(1)",
+            "`label` is a field of a Button, and a str can't be called @ button.label(1)",
+            "this can fail, but nothing handles it @ button.check(1)",
+            "`holder.button` might be None, and an `else` after the call of a field's function doesn't cover that @ holder.button.on_click(1)",
+        ]
+    );
+}
+
+#[test]
+fn a_method_cant_take_the_name_of_a_field() {
+    let program = "
+        struct Tank:
+            size: int
+
+            def size(self) -> int:
+                return 1
+
+        struct Pipe:
+            wide: int
+
+        extend Pipe:
+            def wide(self) -> int:
+                return 2
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`Tank` has a field called `size`, so no method can be @ def size(self) -> int",
+            "`Pipe` has a field called `wide`, so no method can be @ def wide(self) -> int",
+        ]
+    );
+}
+
+#[test]
 fn builtin_values_have_their_methods() {
     let program = "
         mut queue = ['a']

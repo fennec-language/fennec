@@ -544,6 +544,9 @@ fennec-fix-never-adds-return | runs | crates/check/tests/returns.rs::fix_adds_no
 len-builtin-like-sum-sorted | runs | docs/claims/builtins-call-a-types-own.fen
 len-x-calls-type-def | runs | docs/claims/builtins-call-a-types-own.fen
 x-len-x-abs-value | refused | docs/claims/builtins-called-as-methods-refused.fen crates/check/tests/returns.rs::a_len_or_abs_method_on_a_value_is_refused
+function-field-holds-called-as | runs | docs/claims/functions-in-fields.fen
+one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims/functions-in-fields-refused.fen
+type-method-cant-take-name | refused | docs/claims/functions-in-fields-refused.fen
 function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
 value-shown-name-type-written | runs | docs/claims/shown-with-no-type-arguments.fen
 abs-builtin-same-way-abs | runs | docs/claims/builtins-call-a-types-own.fen

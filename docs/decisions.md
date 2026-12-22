@@ -719,6 +719,9 @@ def report(shapes: list[Shape], stdout: Stdout):
 **There's no run-time open set.** There are no boxed, dynamically dispatched interface values, and that's a hard no. Every type is known at compile time, since the whole program is compiled, Den packages included, and plugins or scripts loaded at run time aren't a thing.
 *Why:* The goal is as many facts as possible about a program at compile time.
 
+**A function in a field is called as a method is (2026-12-22):** `button.on_click(at)`, where it had to be given a name first, `on_click = button.on_click`. So a field and a method of one type can't share a name, and an `extend` can't add one that does. A field that may hold no function is `((int) -> str)?`, and is called once it's been checked.
+*Why:* `button.on_click(at)` is what anyone writes, and a game's buttons, rules and timers all hold functions. Rust's `(button.on_click)(at)` tells the two apart with brackets; one name for one thing needs none.
+
 **Mixed types are a union or an `enum`; kinds other kits add go through function values.** A list that holds different existing types is a list of a union, `list[Circle | Square]`, and a list of new cases is a list of an enum. Either way each element is inline with a one-byte tag, and `match` compiles to a jump table. Other kits add kinds through a struct with function fields, all compiled into the one program.
 
 **Function values stay, and they're closed.** `router.get("/users", list_users)`, callbacks and dicts of handlers are all allowed. The whole program is compiled, so every function a value could hold is known at compile time, and choosing one at run time is a branch. There's no `dyn` and no unknown code. How such a call compiles is engineering, not a language rule.

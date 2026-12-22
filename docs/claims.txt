@@ -55,7 +55,8 @@ handle-passed-held-used-through | refused | crates/check/tests/safety.rs::a_hand
 type-own-def-or-def | runs | docs/claims/plain-values-and-handles.fen crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
 one-exception-shared-value-which | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
 what-each-value-can-do | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
-not-built-yet-task-given | not built
+task-given-function-captures-generator | refused | crates/check/tests/shared.rs::a_task_cant_take_a_function_that_captures_a_generator
+function-came-through-parameter-stops | runs | crates/fennec/tests/llvm/tasks.rs::a_function_capturing_a_generator_stops_as_its_task_is_launched
 there-no-classes-no-handle | refused | docs/claims/no-classes-refused.fen docs/claims/no-handle-keyword-refused.fen
 nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-refused.fen docs/claims/declaring.fen
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen
@@ -660,6 +661,9 @@ linux-new-connection-waits-takes | outside | crates/fennec/tests/llvm/servers.rs
 spare-kept-again-once-connection | outside | crates/rt/src/embed/serve/tests.rs::a_spare_file_let_go_is_kept_again_once_a_connection_has_closed
 windows-no-such-limit-for | outside | crates/rt/src/embed/serve/tests.rs::on_windows_the_room_for_connections_is_the_ceiling_alone
 request-target-path-for-options | outside | crates/fennec/tests/llvm/servers.rs::a_requests_target_is_a_path_a_star_for_options_or_a_whole_url
+header-sent-twice-reaches-handler | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+one-http-single-value-refused | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+connection-read-as-list-close | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
 http-client-reads-most-102 | outside | crates/rt/src/stdlib/http.rs::a_head_past_its_limits_is_refused crates/rt/src/stdlib/http.rs::a_response_body_past_most_body_fails_however_it_comes crates/rt/src/stdlib/http.rs::redirects_stop_after_ten
 past-them-request-fails | outside | crates/rt/src/stdlib/http.rs::a_head_past_its_limits_is_refused crates/fennec/tests/llvm/servers.rs::a_response_cant_make_the_client_hold_without_end
 redirect-from-https-plain-http | outside | crates/rt/src/stdlib/net.rs::a_redirect_from_https_to_http_is_refused

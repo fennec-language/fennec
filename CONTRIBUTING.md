@@ -48,7 +48,7 @@ On Linux, `fennec build --release` links a program on its own, with musl's C lib
 
 ## The bar a change has to clear
 
-Maintainers land changes as `docs/landing.md` describes. Formatting, clippy, the tests and the examples run on the author's machine before a pull request merges. Mutation testing and dependency review run on the pull request, and the rest of CI runs on `main` after it merges:
+Maintainers land changes as `docs/landing.md` describes. A pull request merges once `CI passed` is green on it: formatting, clippy, the tests and the examples on every system. Mutation testing and dependency review run on the pull request too, and CodeQL and the longest checks run on `main` after it merges:
 
 - `cargo fmt --check`, and `cargo clippy` with every warning denied. Safety lints like `unwrap_used`, `panic` and `indexing_slicing` are forbidden outside tests.
 - Tests on Linux (x86 and ARM), macOS and Windows.

@@ -1,6 +1,9 @@
 ## Where a type's `def serialize(self, ref out: Serializer)` writes what it saves. Each format
 ## has its own, and one `def serialize` serves them all.
 ##
+## A `serialize` writes one whole value. One that writes nothing, a second value, or a record it
+## never ends is a bug in the program, and `dumps` stops saying which type's it is.
+##
 ## ```fennec
 ## from std import json, toml
 ##

@@ -59,7 +59,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -72,7 +72,10 @@ jobs:
           git rev-parse -q --verify 'HEAD^2' > /dev/null || { echo "HEAD isn't the pull request merged into main"; exit 1; }
           git diff HEAD^1 -- crates > changes.diff
       # A change with no mutant in it, as one only to tests or comments, ends here, before the
-      # baseline builds and runs anything: listing reads the source, building nothing.
+      # baseline builds and runs anything: listing reads the source, building nothing. And the diff
+      # keeps only the files with a mutant, since it picks the tests each mutant runs: a line changed
+      # in a test of `fennec-fuzz` had 31 mutants in the formatter and the runtime each run its kept
+      # inputs too, twice the tests, and the job had no time to try one (#3318).
       - name: Anything to mutate
         id: listed
         run: |
@@ -80,6 +83,8 @@ jobs:
           mutants=$(grep -c . <<< "$listed" || true)
           echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
           [ "$mutants" -gt 0 ] || echo "No mutant in this change, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
+          mapfile -t mutated < <(cut -d: -f1 <<< "$listed" | sort -u)
+          [ "$mutants" -eq 0 ] || git diff HEAD^1 -- "${mutated[@]}" > changes.diff
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
         if: steps.listed.outputs.mutants != '0'
@@ -162,7 +167,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -1,16 +1,35 @@
 # Landing a change
 
-A change merges into `main` as soon as it's ready, without waiting for CI. The checks that matter
-most run first on your own machine, and CI runs everything on `main` after the merge. A red run on
-`main` gets a fix or a revert straight away.
+A change merges into `main` once `CI passed` is green on its pull request, and not before. GitHub
+runs those checks, on Linux, Windows and macOS, so a change can be made and landed from any machine.
+A red run on `main` gets a fix or a revert straight away.
 
 ```
-your branch -> the gate on your machine -> a pull request to main -> merged -> CI on main
+your branch -> a pull request to main -> CI passed on every system -> merged -> the longer checks on main
 ```
 
-## Landing
+## What runs when
 
-With everything committed on your branch, write what the pull request says in a file, and run:
+- **On every pull request:** formatting, the lints and the docs; every test, and every example and
+  kit, on Linux (x86-64 and Arm), Windows and an Arm Mac; release builds; an install from a checkout;
+  `std.postgres` against a real server; licenses and advisories; the website and the workflows. The
+  jobs run side by side.
+- **On a pull request that changes the compiler, the runtime or `bench/`:** also the benchmarks and
+  the instant-feedback budgets. Wrong output, a program below its floor or an operation over its pin
+  fails. A program slower than before the change only warns.
+- **On `main`, after each merge:** all of that again, with AddressSanitizer, ThreadSanitizer, the
+  Intel Mac and CodeQL.
+- **On a schedule:** coverage and the heap audit every four hours, and fuzzing, Miri, the proofs and
+  mutation testing every night.
+
+A pull request that changes only documentation skips what builds or tests code. One whose job GitHub
+never gave a runner isn't green: that job runs again by itself every half hour, up to 11 times.
+
+## The gate on your machine
+
+`.github/scripts/gate.sh` runs most of a pull request's checks on your own machine. Nothing needs it:
+it's there to find a failure before pushing. It's written for an Arm Mac, and on Linux some of its
+checks don't apply. To run it and open the pull request in one step, with everything committed on your branch, write what the pull request says in a file, and run:
 
 ```sh
 .github/scripts/open-pr.sh "What it does, in a line" body.md
@@ -27,7 +46,7 @@ It does the three steps below in order, and stops at the first that fails, with 
    prints that step's output. A test program that uses more than a minute of CPU, runs for ten minutes or holds
    more than 4 GB is stopped, and the gate says which. A busy machine can't stop one that isn't stuck. It takes four to five minutes when the build is warm.
 3. It pushes your branch, checks that origin has this very commit, and opens the pull request to
-   `main`. A maintainer merges it.
+   `main`. It merges once CI passes there.
 
 The pull request's text starts with how it was gated: the commit, when, and every step that passed.
 To gate a pull request again that's already open, run the same command with `REGATE=1` in front
@@ -36,15 +55,15 @@ before the gate. Once pushed, it puts the new line first in the text on GitHub, 
 one, and keeps the rest as it is there, edits and all. If the text can't be changed, it fails and
 says what to put there by hand.
 
-Say in the text that the gate passed, and what you measured. Don't open a pull request by joining these
-steps by hand in one command: a failed merge or gate goes unnoticed that way, and has more than once.
+Say in the text what you measured. Don't join these steps by hand in one command: a failed merge or
+gate goes unnoticed that way, and has more than once.
 
 ## Branches and worktrees
 
 - **A branch pushed only for a CI run**, such as one to dispatch a workflow from before it's on
   `main`, is deleted as soon as the run finishes: `git push origin --delete <branch>`.
 - **Every Monday**, `sweep-branches.yml` deletes the branches on GitHub with no open pull request
-  and no commit in seven days. It never touches `main`, `bench-history`, Dependabot's
+  and no commit in seven days. It never touches `main`, `bench-history`, `mac-backup/`, Dependabot's
   branches or the merge queue's. Its summary lists each branch it deleted with its last commit, so
   one taken by mistake can be pushed again. The morning's `nightly-report.sh` warns when there are
   more than 25 branches.
@@ -105,11 +124,11 @@ A maintainer reads the ledger each day.
 A run that's going is never cancelled by a newer push. The newest push takes the place of one that's
 still waiting, and since each commit holds the ones before it, nothing goes unchecked.
 
-The macOS jobs run in a workflow of their own, "CI macOS", the same way: GitHub has few macOS
+On `main`, the macOS jobs run in a workflow of their own, "CI macOS", the same way: GitHub has few macOS
 runners, and a job can wait an hour for one, so "CI" checks Linux and Windows without waiting on
 them. `.github/scripts/main-ci.sh` says whether each is green.
 
 ## Outside contributions
 
-Pull requests from outside are still welcome. CI doesn't run on pull requests any more, so a
-maintainer runs the gate on the branch before merging it.
+Pull requests from outside are welcome, and pass the same checks. GitHub may hold the run on a first
+contribution until a maintainer approves it.

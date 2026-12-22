@@ -2,8 +2,8 @@ name: Sweep old branches
 
 # Every week, the branches on GitHub nothing needs any more are deleted: those with no open pull
 # request and no commit in the last seven days, mostly what lanes pushed for a pull request that has
-# since merged, or for one CI run. main, bench-history, Dependabot's branches and the merge
-# queue's are never touched. The run's summary lists every branch it deletes, with its last commit,
+# since merged, or for one CI run. main, bench-history, Dependabot's branches, the merge queue's and
+# `mac-backup/`, the work that was only on one Mac until 2026-12-22, are never touched. The run's summary lists every branch it deletes, with its last commit,
 # before it deletes any, so one taken by mistake can be pushed again from that commit. Run it by
 # hand from the Actions tab: `dry_run`, on by default there, lists them and deletes nothing.
 on:
@@ -43,7 +43,7 @@ jobs:
           old=()
           while IFS=$'\t' read -r branch sha; do
             case "$branch" in
-              main | bench-history | dependabot/* | gh-readonly-queue/*) continue ;;
+              main | bench-history | dependabot/* | mac-backup/* | gh-readonly-queue/*) continue ;;
             esac
             if grep -qxF -- "$branch" <<< "$open"; then
               continue

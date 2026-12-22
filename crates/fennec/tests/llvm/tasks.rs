@@ -1303,6 +1303,47 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A function handed on through a parameter doesn't say what it captures, so one that captures a
+/// generator isn't refused where its task is written (see the checker's
+/// `a_task_cant_take_a_function_that_captures_a_generator`). It stops as the task is launched,
+/// before any of it runs, and says what to do (#3195).
+#[test]
+fn a_function_capturing_a_generator_stops_as_its_task_is_launched() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("task_captured_generator")?;
+    let program = dir.join("task.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+def numbers() -> Iterator[int]:
+    yield 1
+
+def apart(step: () -> int, stdout: Stdout) fails Crashed:
+    stdout.print("launching")
+    with launch(() => stdout.print(step()))?:
+        stdout.print("beside")
+
+def main(stdout: Stdout) fails Crashed:
+    made = numbers()
+    apart(() => 2, stdout)?
+    apart(() => sum(made), stdout)?
+"#,
+    )?;
+    let executable = dir.join("task");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let (out, err, code) = outcome(&Command::new(&executable).output_within()?);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(code, Some(1), "{err}");
+    let (first, second) = out.rsplit_once("launching\n").unwrap_or_default();
+    assert_eq!((first.contains("2\n"), second), (true, ""), "{out}{err}");
+    assert!(err.contains("can't take a generator yet, nor a function that captures one"), "{err}");
+    Ok(())
+}
+
 /// A launched task whose free closes a generator let go partway, whose cleanup then fails, stops
 /// at that line as `main`'s thread does, saying so: nothing after it runs, and its `with launch`
 /// block ends with `Crashed`. It once only held the stop and ran on to its next checked call, so

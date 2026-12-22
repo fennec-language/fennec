@@ -1,8 +1,7 @@
 name: CodeQL
 
-# Changes land on main as soon as they're merged, after the gate on the machine they're written on
-# (see `docs/landing.md`), so this runs after the merge rather than before it. A red run gets a fix
-# or a revert.
+# This runs after a change merges, as what CI leaves to main does (see `docs/landing.md`). A red run
+# gets a fix or a revert.
 on:
   push:
     branches: [main]
@@ -58,12 +57,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: needs.changes.outputs.docs_only != 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: needs.changes.outputs.docs_only != 'true'
         with:
           category: /language:${{ matrix.language }}
@@ -75,7 +74,7 @@ jobs:
         run: |
           echo '{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "CodeQL", "rules": []}}, "results": []}]}' \
             > "$RUNNER_TEMP/empty.sarif"
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: needs.changes.outputs.docs_only == 'true'
         with:
           sarif_file: ${{ runner.temp }}/empty.sarif

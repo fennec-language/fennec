@@ -4990,6 +4990,16 @@ mod tests {
             .map_or_else(String::new, |unit| unit.text))
     }
 
+    #[test]
+    fn zz_dump() -> Result<(), String> {
+        let path = std::env::var("ZZ_SRC").map_err(|e| e.to_string())?;
+        let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let function = std::env::var("ZZ_FN").map_err(|e| e.to_string())?;
+        let text = text_of(&source, &function)?;
+        std::fs::write(format!("{path}.{function}.ll"), &text).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// A list whose items hold no blocks, ints or a struct of plain fields, is cleared by setting
     /// its length to 0, with no call; one whose items hold blocks calls the runtime, which lets
     /// go of them.

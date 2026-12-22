@@ -1269,6 +1269,9 @@ Tests comparing against pinned outputs sort output from parallel bodies, and hea
 
 ## Syntax
 
+**A `with` or a `lock` of several things can go in brackets (2026-12-22):** `with (a as x, b as y):`, over several lines with a comma after the last, as in Python. They change nothing: it's the same statement as one without them. `fennec fmt` writes them when the statement is too long for a line and takes them off when it isn't, so there's one way it looks.
+*Why:* A long `with` broke inside its calls, and read as `)? as left, launch(` down the page, with what each part was called hard to find.
+
 **Not added for now: `filter`, `where`, `->`, `char`, pipes or range types.** That's `units.filter(is_alive)` and `units.where(...)`, where a comprehension or generator already says it, `target_id->health` for following an `Id`, and a `char` type. `where` rules on fields stay, and so does `->` in signatures.
 
 **A module can hold constants.** `KEYWORDS = {"def", "if", "else"}` at the top level is an immutable name, computed when compiling from literals, collections and calls to functions that take no capabilities. There's still no `mut` at the top level, so there's no global state. UPPER_CASE is a convention the lint suggests, not a rule.

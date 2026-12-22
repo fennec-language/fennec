@@ -222,6 +222,8 @@ channel-end-channel-sender-inbox | runs | docs/claims/channel-end-leaves-its-blo
 struct-holding-something-borrowed-borrowed | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/what-a-with-lends-inside-its-block.fen
 several-handles-in-one-with | runs | docs/claims/several-handles-in-one-with.fen examples/with_several.fen
 if-one-fails-open-ones | runs | docs/claims/several-handles-in-one-with.fen
+brackets-around-everything-with-names | runs | docs/claims/with-in-brackets.fen
+fmt-writes-with-brackets-when-long | runs | crates/fmt/tests/style.rs::a_with_too_long_for_a_line_goes_in_brackets
 with-conn-split-as-reader | outside | crates/fennec/tests/claims.rs::a_connections_reader_and_writer_are_its_two_sides_each_for_a_task
 several-names-split-what-source | runs | examples/with_several.fen
 not-built-yet-conn-split | not built

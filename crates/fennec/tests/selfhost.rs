@@ -104,6 +104,12 @@ const PARSE_CASES: &[(&str, &str)] = &[
     ("except_after_else", "def f():\n    x = g() else 1 except why:\n        pass\n"),
     ("except_in_a_sum", "def f():\n    x = 1 + g() except why:\n        pass\n    return x\n"),
     ("lock_needs_names", "def f(a: shared A):\n    lock a:\n        pass\n"),
+    (
+        "with_brackets",
+        "def f():\n    with (\n        a() as x,\n        b as ref y,\n    ):\n        pass\n    with (a as x): pass\n    lock (a as x, b as ref y): pass\n    with (a, b as x, y): pass\n    with (a, b) as x: pass\n    z = lock (a as x): x\n",
+    ),
+    ("with_brackets_missing_name", "def f():\n    with (a as x, b):\n        pass\n"),
+    ("with_brackets_call", "def f():\n    lock(a)\n    with (a as x) as y:\n        pass\n"),
     ("named_pattern", "def f(p: P):\n    match p:\n        case P(y=b, x=_): b\n        case .Q(): 1\n"),
     ("named_pattern_mixed", "def f(p: P):\n    match p:\n        case P(x=a, b): a\n"),
     ("named_pattern_twice", "def f(p: P):\n    match p:\n        case P(x=a, x=b): a\n"),

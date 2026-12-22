@@ -1,0 +1,28 @@
+# Brackets around all of a `with` or a `lock` change nothing: the same names, the same order, and a
+# comma after the last or not.
+def door(stdout: Stdout, name: str) -> with str:
+    stdout.print("open", name)
+    lend name
+    stdout.print("close", name)
+
+struct Tally:
+    count = 0
+
+def main(stdout: Stdout):
+    with door(stdout, "a") as x, door(stdout, "b") as y:
+        stdout.print(x, y)
+    with (
+        door(stdout, "a") as x,
+        # each on a line of its own
+        door(stdout, "b") as y,
+    ):
+        stdout.print(x, y)
+    shared one = Tally()
+    shared two = Tally()
+    lock (
+        one as ref first,
+        two as second,  # no comma
+    ):
+        first.count += second.count + 3
+    lock one as first:
+        stdout.print(first.count)

@@ -1,7 +1,7 @@
 //! A logical line as a tree of bracket groups, so the layout can break the outermost
 //! group that doesn't fit. Comments inside brackets are kept in the tree where they were.
 
-use crate::spacing::{Bracket, Spacing, Tok};
+use crate::spacing::{Bracket, Spacing, Tok, holder};
 use fennec_syntax::TokenKind;
 
 pub(crate) enum Node<'a> {
@@ -149,12 +149,38 @@ impl<'t, 'a> Line<'t, 'a> {
         if item.flat.is_none_or(|width| width <= room) {
             return item;
         }
+        if let Some(item) = self.held_a_line_each() {
+            return item;
+        }
         // Only when what comes before the expression fits on its line with `(`: when that breaks too,
         // as a long target `xs["…"] = 1 / x` does, the expression may fit after it, and the
         // parentheses would go on one line when formatted again.
         self.wrap_range()
             .filter(|&(from, _)| self.item(0, from, false).0.flat.is_some_and(|width| width + 2 <= room))
             .map_or(item, |(from, to)| self.wrapped(from, to))
+    }
+
+    /// A `with` or a `lock` of several values, each with its own name or none named, in brackets that
+    /// give each a line.
+    fn held_a_line_each(&self) -> Option<Item<'a>> {
+        let word = holder(self.toks)?;
+        let is_lock = self.text(word) == "lock";
+        let last = self.toks.len().checked_sub(1).filter(|&last| self.text(last) == ":")?;
+        let (mut items, mut named, mut at) = (Vec::new(), 0, word + 1);
+        while at < last {
+            let (mut item, stop) = self.item(at, last, true);
+            // A comment before a comma has no line of its own to go on.
+            if stop == at || self.closes(stop) || !item.leading.is_empty() {
+                return None;
+            }
+            named +=
+                usize::from(item.nodes.iter().any(|node| matches!(node, Node::Token { text: "as", .. })));
+            item.trailing.extend(self.trailing(stop).filter(|_| stop < last));
+            items.push(item);
+            at = stop + 1;
+        }
+        let alike = named == items.len() || named == 0 && !is_lock;
+        (items.len() > 1 && alike).then(|| self.bracketed(word + 1, last, items, Comma::WhenBroken))
     }
 
     /// The expression a too-long statement can wrap in parentheses: an assignment's value,
@@ -214,11 +240,16 @@ impl<'t, 'a> Line<'t, 'a> {
 
     /// The line with tokens `from..to` wrapped in parentheses that have to break.
     fn wrapped(&self, from: usize, to: usize) -> Item<'a> {
-        let (mut head, _) = self.item(0, from, false);
         let (mut inner, _) = self.item(from, to, false);
-        let (tail, _) = self.item(to, self.toks.len(), false);
         inner.leading.clear();
         inner.trailing.clear();
+        self.bracketed(from, to, vec![inner], Comma::Never)
+    }
+
+    /// The line with `items` in place of tokens `from..to`, in parentheses that have to break.
+    fn bracketed(&self, from: usize, to: usize, items: Vec<Item<'a>>, comma: Comma) -> Item<'a> {
+        let (mut head, _) = self.item(0, from, false);
+        let (tail, _) = self.item(to, self.toks.len(), false);
         head.leading.clear();
         head.trailing.clear();
         head.nodes.push(Node::Group(Group {
@@ -226,9 +257,9 @@ impl<'t, 'a> Line<'t, 'a> {
             open: "(",
             close: ")",
             open_comment: None,
-            items: vec![inner],
+            items,
             dangling: Vec::new(),
-            comma: Comma::Never,
+            comma,
             flat: None,
             literals: false,
         }));

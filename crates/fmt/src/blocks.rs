@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use crate::comments::{Comments, text};
 use crate::layout::Writer;
-use crate::spacing::{BlockKind, Tok, analyze};
+use crate::spacing::{BlockKind, Tok, analyze, holder_brackets};
 use crate::tree::{Item, Line};
 use crate::{INDENT, WIDTH};
 use fennec_syntax::{SourceToken, TokenKind};
@@ -166,7 +166,8 @@ impl<'s, 't> Driver<'s, 't> {
         next: usize,
         only_if_fits: bool,
     ) -> bool {
-        let indexes: Vec<usize> = ranges.iter().flat_map(|&(start, end)| start..end).collect();
+        let mut indexes: Vec<usize> = ranges.iter().flat_map(|&(start, end)| start..end).collect();
+        self.drop_with_brackets(&mut indexes);
         let toks: Vec<Tok<'_>> = indexes.iter().filter_map(|&at| self.all.get(at).copied()).collect();
         let spacing = analyze(&toks, kind);
         let leading: Vec<&[&str]> = indexes.iter().map(|&at| self.comments.leading(at)).collect();
@@ -201,6 +202,31 @@ impl<'s, 't> Driver<'s, 't> {
             None => write(&mut self.writer, &line.shaped(room), level, comment),
         }
         true
+    }
+
+    /// Leaves out the brackets around all that a `with` or a `lock` holds, and a comma before the last,
+    /// so it's written as one without them, which gets them back when it's too long for its line.
+    /// Comments in them keep them, as they need the lines.
+    fn drop_with_brackets(&self, indexes: &mut Vec<usize>) {
+        let toks: Vec<Tok<'_>> = indexes.iter().filter_map(|&at| self.all.get(at).copied()).collect();
+        let Some((open, close)) = holder_brackets(&toks) else {
+            return;
+        };
+        let commented = indexes
+            .iter()
+            .take(close + 1)
+            .skip(open)
+            .any(|&at| self.comments.trailing(at).is_some() || !self.comments.leading(at).is_empty());
+        if commented {
+            return;
+        }
+        let comma = toks.get(close - 1).is_some_and(|tok| tok.text == ",");
+        let mut at = 0;
+        indexes.retain(|_| {
+            let kept = at != open && at != close && !(comma && at + 1 == close);
+            at += 1;
+            kept
+        });
     }
 
     /// The own-line comments before token `at`, then the line itself, with their levels and

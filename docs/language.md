@@ -674,6 +674,8 @@ SQLite's transactions are sources too, in `std.sqlite`: `with db.transaction()? 
 - A struct holding something borrowed is borrowed too, so a wrapper like `LineProtocol(conn=conn)` works inside the block and can't leak out. <!-- claim: struct-holding-something-borrowed-borrowed -->
 - Several handles in one `with` open left to right and finish innermost first, as one `with` inside another. <!-- claim: several-handles-in-one-with -->
   If one fails to open, the ones already open run their `except:` cleanup. <!-- claim: if-one-fails-open-ones -->
+- Brackets around everything a `with` or a `lock` names, `with (a as x, b as y):`, change nothing and let it take several lines, with a comma after the last if you like. <!-- claim: brackets-around-everything-with-names -->
+  `fennec fmt` writes them when the statement is too long for one line, and gives each its own line. <!-- claim: fmt-writes-with-brackets-when-long -->
 - `conn.reader()` and `conn.writer()` give a connection's read and write sides, for one task reading while another writes. <!-- claim: with-conn-split-as-reader -->
   Several names split what a source lends as a tuple, `-> with (Reader, Writer)`, as `examples/with_several.fen` does. <!-- claim: several-names-split-what-source -->
   Not built yet: `with conn.split() as reader, writer:`, which gives both. <!-- claim: not-built-yet-conn-split -->

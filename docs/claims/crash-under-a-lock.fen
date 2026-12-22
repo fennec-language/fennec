@@ -23,7 +23,9 @@ def main(stdout: Stdout):
     shared shelf = Shelf(boxes=[1, 2], names={"bolt": 1, "nut": 2})
     said = tried(shelf, divisor=0, stdout=stdout) except Crashed(): "it crashed"
     stdout.print(said)
-    lock shelf as held: stdout.print(held)
+    lock shelf as held:
+        stdout.print(held)
     again = tried(shelf, divisor=5, stdout=stdout) except Crashed(): "it crashed"
     stdout.print(again)
-    lock shelf as held: stdout.print(held)
+    lock shelf as held:
+        stdout.print(held)

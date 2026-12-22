@@ -490,7 +490,8 @@ def main(stdout: Stdout):
 /// that isn't there fails before the argument is made, and an argument that crashes leaves the
 /// list as it was, in a function that owns the dict, where nothing may be left behind, and under
 /// a lock, where the rollback puts back what was there. It prints what the reference evaluator
-/// prints, on one thread and on four, with nothing left.
+/// prints, on one thread and on four, with nothing left, and the same with a branch in each
+/// argument, which puts the append in a later block than the read.
 #[test]
 fn an_argument_that_crashes_leaves_the_list_it_was_for_as_it_was() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
@@ -498,15 +499,23 @@ fn an_argument_that_crashes_leaves_the_list_it_was_for_as_it_was() -> std::io::R
     }
     let dir = folder("appended_through_a_dict_crashes")?;
     let program = dir.join("appended_through_a_dict.fen");
-    std::fs::write(&program, include_str!("../fixtures/workers/appended_through_a_dict.fen"))?;
-    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("appended_through_a_dict"));
+    let straight = include_str!("../fixtures/workers/appended_through_a_dict.fen").to_owned();
+    let mut branching = straight.clone();
+    for (argument, whole) in [
+        ("after=len(self.named[key].items))", " if at < 50 else \"never\""),
+        ("loud(stdout, text=\"never\")", " if len(held.named) > 1 else \"nor this\""),
+    ] {
+        assert_eq!(straight.matches(argument).count(), 1, "{argument}");
+        branching = branching.replace(argument, &format!("{argument}{whole}"));
+    }
+    let (path, executable) = (program.to_string_lossy().into_owned(), dir.join("appended_through_a_dict"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&[][..], &["--release"][..]] {
-        let args: Vec<&str> = ["build"]
-            .into_iter()
-            .chain(how.iter().copied())
-            .chain([program.as_str(), "-o", &output])
-            .collect();
+    let ways = [&[][..], &["--release"][..]];
+    for (source, how) in [&straight, &branching].into_iter().flat_map(|source| ways.map(|how| (source, how)))
+    {
+        std::fs::write(&program, source)?;
+        let args: Vec<&str> =
+            ["build"].into_iter().chain(how.iter().copied()).chain([path.as_str(), "-o", &output]).collect();
         let built = fennec(&args, &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         for threads in ["1", "4"] {

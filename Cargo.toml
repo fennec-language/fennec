@@ -11,7 +11,7 @@ repository = "https://github.com/fennec-language/fennec"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "allow"
 non_ascii_idents = "forbid"
 trivial_numeric_casts = "deny"
 unused_qualifications = "deny"

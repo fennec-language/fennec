@@ -42,3 +42,28 @@ pub use stdlib::{
     prelude_to_run,
 };
 pub use trivia::{Lexed, SourceToken, TokenKind, lex_source};
+
+/// Scratch profiling only: the instructions this process has retired so far.
+#[allow(unsafe_code, missing_docs)]
+pub fn instructions_now() -> u64 {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+        fn getpid() -> i32;
+    }
+    let mut buffer = [0u64; 64];
+    let ok = unsafe { proc_pid_rusage(getpid(), 4, buffer.as_mut_ptr()) };
+    if ok == 0 { buffer[2 + 29] } else { 0 }
+}
+
+/// Scratch profiling only: a phase's start.
+#[allow(missing_docs)]
+pub fn phase_start() -> (u64, std::time::Instant) {
+    (instructions_now(), std::time::Instant::now())
+}
+
+/// Scratch profiling only: says how many instructions and how long a phase took.
+#[allow(missing_docs, clippy::print_stderr)]
+pub fn phase_done(name: &str, started: (u64, std::time::Instant)) {
+    let spent = instructions_now().saturating_sub(started.0);
+    eprintln!("PHASE {name} {:.2} G {} ms", spent as f64 / 1e9, started.1.elapsed().as_millis());
+}

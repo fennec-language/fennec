@@ -383,11 +383,15 @@ pub(crate) fn emit_keeping(
     };
     // Only a build uses and keeps analyses across builds: what notes the checks left looks at a
     // program beside one.
+    let phase = fennec_syntax::phase_start();
     let (everything, differ) = if shared.noting_checks {
         (crate::analysis::whole(program), Vec::new())
     } else {
         crate::analysis::whole_kept(program)
     };
+    fennec_syntax::phase_done("whole()", phase);
+    let (used, of) = crate::kept::analyses_used_again();
+    eprintln!("note: used {used} of {of} functions' analyses again");
     // An analysis used again from the build before that isn't what analyzing it again gives is
     // this backend's mistake: the build stops rather than use it (see `kept`).
     if !differ.is_empty() {
@@ -452,6 +456,7 @@ pub(crate) fn emit_keeping(
     let mut kept = Vec::new();
     // Each written unit's IR key, by its place in `units`, for the index.
     let mut written = Vec::new();
+    let units_phase = fennec_syntax::phase_start();
     for (at, function) in program.functions.iter().chain(&program.constants).enumerate() {
         // A build asked to stop writes no more (`fennec_build::cancel`).
         if fennec_build::cancelled() {
@@ -531,6 +536,7 @@ pub(crate) fn emit_keeping(
             Err(why) => refused.push(format!("`{}`: {why}", function.name)),
         }
     }
+    fennec_syntax::phase_done("units (reuse checks and writing)", units_phase);
     if !refused.is_empty() {
         return Err(refused.join("\n"));
     }

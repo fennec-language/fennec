@@ -181,12 +181,16 @@ pub(crate) fn build_kept(
     output: Option<&str>,
     release: bool,
 ) -> Result<(fennec_kit::Program, Built), ExitCode> {
+    let phase = fennec_syntax::phase_start();
     let Some(mut program) = load_to_build(path) else { return Err(ExitCode::FAILURE) };
+    fennec_syntax::phase_done("load", phase);
     // A build the daemon runs for a command that has gone stops between its steps.
     if fennec_build::cancelled() {
         return Err(ExitCode::FAILURE);
     }
+    let phase = fennec_syntax::phase_start();
     let checked = crate::run::checked_to_build(&mut program)?;
+    fennec_syntax::phase_done("check", phase);
     if fennec_build::cancelled() {
         return Err(ExitCode::FAILURE);
     }
@@ -409,7 +413,9 @@ fn built_and_linked(
     let runtime_in = release && runtime_bitcode(built.runtime, built.statically).is_some();
     // A missing runtime with threads fails here, so `fennec run` says so rather than quietly
     // taking another way.
+    let phase = fennec_syntax::phase_start();
     let linked = finish(&built, output, runtime_in, &units)?;
+    fennec_syntax::phase_done("link (this process; cc's own aren't counted)", phase);
     // Every object it linked is in the cache, for the daemon's next build to know without looking.
     fennec_llvm::objects_known(known, &units);
     let root = built.stored.as_ref().map(|stored| stored.root.clone());
@@ -712,7 +718,10 @@ fn emitted_with(
     // So does sorting what has its own `<`. Finding that out checks the program, which is all
     // the checking it needs when nothing changes.
     let mut routed = reached.clone();
-    match fennec_check::route_natively(&mut routed) {
+    let phase = fennec_syntax::phase_start();
+    let routing = fennec_check::route_natively(&mut routed);
+    fennec_syntax::phase_done("route natively", phase);
+    match routing {
         fennec_check::Routed::Changed => {
             if let Ok(emitted) = emitted_as_written(&routed, emit, tests, None) {
                 return Ok(emitted);
@@ -747,9 +756,15 @@ fn emitted_as_written(
             }
             checked
         }
-        None => fennec_check::check_to_emit(reached)
-            .map_err(|problems| format!("the program didn't check once trimmed: {problems:?}"))?,
+        None => {
+            let phase = fennec_syntax::phase_start();
+            let checked = fennec_check::check_to_emit(reached)
+                .map_err(|problems| format!("the program didn't check once trimmed: {problems:?}"))?;
+            fennec_syntax::phase_done("check to emit", phase);
+            checked
+        }
     };
+    let phase = fennec_syntax::phase_start();
     // `parallel` runs on the runtime's threads, its work lifted for each range of positions.
     let mut lowered = fennec_ir::lower_with(
         reached,
@@ -757,6 +772,7 @@ fn emitted_as_written(
         // A test's network is a fake, which answers a server's connections in order.
         fennec_ir::Options { outline_parallel: true, stop_on_failed_main: true, serve_in_order: tests },
     );
+    fennec_syntax::phase_done("lower", phase);
     if fennec_build::cancelled() {
         return Err(fennec_llvm::STOPPED.to_owned());
     }
@@ -1234,7 +1250,10 @@ fn compile_emitted(
             runtime_bitcode(runtime, statically).as_deref(),
         )
     } else {
-        fennec_llvm::compile(&tools, units, &entry, stored.as_ref().map(|stored| &stored.cache), &work)
+        let phase = fennec_syntax::phase_start();
+        let compiled = fennec_llvm::compile(&tools, units, &entry, stored.as_ref().map(|stored| &stored.cache), &work);
+        fennec_syntax::phase_done("compile (this process; llc's own aren't counted)", phase);
+        compiled
     };
     // `FENNEC_LLVM_KEEP` leaves the modules' text to look at.
     if std::env::var_os("FENNEC_LLVM_KEEP").is_none() {

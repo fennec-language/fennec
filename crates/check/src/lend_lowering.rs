@@ -1686,10 +1686,8 @@ fn lent_in_place(
     if !lent.ends_with(suffix) {
         return false;
     }
-    for each in written {
-        declared_mut(each, &lent);
-    }
-    lent_can_change(body, &lent);
+    let declared = written.iter_mut().any(|each| declared_mut(each, &lent));
+    lent_can_change(body, &lent, declared);
     true
 }
 
@@ -1710,26 +1708,27 @@ fn lent_name(body: &[Stmt]) -> Option<String> {
     found
 }
 
-/// Makes the name a source's body lends one that can change, wherever it's declared on the way to
-/// the `lend`, saying whether the `lend` is in `body`.
-fn lent_can_change(body: &mut [Stmt], lent: &str) -> bool {
+/// Makes the name a source's body lends one that can change where it's declared, saying whether
+/// the `lend` is in `body`. `declared` is whether it was before `body`, in a block around it: what
+/// gives it another value after that declares nothing.
+fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
     for each in body {
         if matches!(each.kind, StmtKind::Lend { .. }) {
             return true;
         }
-        declared_mut(each, lent);
+        declared = declared || declared_mut(each, lent);
         if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind
             && let ExprKind::Match { arms, .. } = &mut value.kind
         {
             for arm in arms {
-                bound_mut(&mut arm.pattern, lent);
-                if lent_can_change(&mut arm.body, lent) {
+                let bound = !declared && bound_mut(&mut arm.pattern, lent);
+                if lent_can_change(&mut arm.body, lent, declared || bound) {
                     return true;
                 }
             }
         }
         for block in blocks_in(each) {
-            if lent_can_change(block, lent) {
+            if lent_can_change(block, lent, declared) {
                 return true;
             }
         }
@@ -1737,27 +1736,35 @@ fn lent_can_change(body: &mut [Stmt], lent: &str) -> bool {
     false
 }
 
-/// Writes `mut` on a statement that declares `lent`, alone or among several names.
-fn declared_mut(each: &mut Stmt, lent: &str) {
-    let StmtKind::Assign { target, op: None, declare_mut, .. } = &mut each.kind else { return };
+/// Writes `mut` on a statement that declares `lent`, alone or among several names, saying whether
+/// it does.
+fn declared_mut(each: &mut Stmt, lent: &str) -> bool {
+    let StmtKind::Assign { target, op: None, declare_mut, .. } = &mut each.kind else { return false };
     let is_lent = |target: &Expr| matches!(&target.kind, ExprKind::Name(name) if name == lent);
-    *declare_mut |= match &target.kind {
+    let declares = match &target.kind {
         ExprKind::Tuple(targets) => targets.iter().any(is_lent),
         _ => is_lent(target),
     };
+    *declare_mut |= declares;
+    declares
 }
 
-/// Makes `lent` a name its case's body may change where a pattern binds it.
-fn bound_mut(pattern: &mut Pattern, lent: &str) {
+/// Makes `lent` a name its case's body may change where a pattern binds it, saying whether it does.
+fn bound_mut(pattern: &mut Pattern, lent: &str) -> bool {
     match pattern {
-        Pattern::Bind(name) if name == lent => *pattern = Pattern::MutBind(std::mem::take(name)),
-        // Each alternative binds the same names.
-        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            for each in patterns {
-                bound_mut(each, lent);
-            }
+        Pattern::Bind(name) if name == lent => {
+            *pattern = Pattern::MutBind(std::mem::take(name));
+            true
         }
-        _ => {}
+        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+            let mut bound = false;
+            // Each alternative binds the same names, so each is made to.
+            for each in patterns {
+                bound |= bound_mut(each, lent);
+            }
+            bound
+        }
+        _ => false,
     }
 }
 

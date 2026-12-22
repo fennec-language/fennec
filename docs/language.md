@@ -1506,7 +1506,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
   That's the whole list: a builtin added later comes with a `fennec fix` rename. <!-- claim: whole-list-builtin-added-later -->
   The error says a name to take instead, as `total` for `sum`, and `fennec fix` renames a local to it through its function. <!-- claim: error-says-name-take-instead -->
   A parameter can't take one either, since inside its function it would hide the builtin. <!-- claim: parameter-cant-take-one-either -->
-  Fields and methods may, as they may use keywords. <!-- claim: fields-methods-may-as-they -->
+  Fields and methods may, and a field may use a keyword too, as a method can't. <!-- claim: fields-methods-may-as-they -->
 - A builtin that isn't reserved, like `round`, `copy` or `reversed`, can name a program's own function, and that function is the program's alone: the standard library's code and a dependency's still call the builtin. <!-- claim: builtin-isnt-reserved-like-round -->
   The standard library's own helpers and constants are its own too, so a program's `padding` or `MOST_ROUTE_PARAMETERS` changes nothing std does, and a program reaches std's exported constants, like `math.INFINITY`, only by importing them. <!-- claim: standard-library-own-helpers-constants -->
 - A name with two underscores in a row, like `conn__lend1`, is the compiler's: a name written by hand with them is a compile error that suggests it with one, wherever a name goes, an f-string's braces included. <!-- claim: name-with-two-underscores-in -->

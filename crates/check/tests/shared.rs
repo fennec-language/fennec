@@ -1355,10 +1355,10 @@ fn a_shared_value_holds_a_def_as_its_function_type() {
         format!(
             "def one() -> int:\n    return 1\n\ndef two() -> int:\n    return 2\n\ndef same[T](value: T) -> T:\n    return value\n\n\
              def grown(ref items: list[int]):\n    items.append(1)\n\n\
-             def main(stdout: Stdout):\n    shared jobs = [{first}]\n    lock jobs as ref held:\n        held.pop()\n    stdout.print(one(), two())\n"
+             def main(stdout: Stdout):\n    shared jobs = [{first}]\n    lock jobs as ref held:\n        held.clear()\n    stdout.print(one(), two())\n"
         )
     };
-    let fine = program("one").replace("held.pop()", "held.append(two)");
+    let fine = program("one").replace("held.clear()", "held.append(two)");
     assert_eq!(problems(&fine), Vec::<String>::new());
     for name in ["same", "grown"] {
         let said = problems(&program(name));

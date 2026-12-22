@@ -1,6 +1,7 @@
 # A `with` block changes what its source lends, by a method and through a `ref` parameter, whatever
 # the source calls it: a call's result, a name of its own, one a `match` binds, one written before
-# an `if`, and a `ref` parameter. What the source reads after the `lend` is what the block left.
+# an `if`, one given a second value, and a `ref` parameter. What the source reads after the `lend`
+# is what the block left.
 error NoSink:
     why: str
 
@@ -39,6 +40,13 @@ def before_an_if(ready: bool, stdout: Stdout) -> with Sink fails NoSink:
     lend kept
     stdout.print("before an if", kept.parts)
 
+def given_again(first: str, stdout: Stdout) -> with Sink:
+    mut kept = Sink()
+    if first != "":
+        kept = Sink(parts=[first])
+    lend kept
+    stdout.print("given again", kept.parts)
+
 def callers(ref kept: Sink) -> with Sink:
     lend kept
 
@@ -54,6 +62,8 @@ def main(stdout: Stdout) fails NoSink:
         fill(ref out)
         out.write("written")
     with before_an_if(ready=True, stdout=stdout)? as out:
+        fill(ref out)
+    with given_again("first", stdout) as out:
         fill(ref out)
     mut mine = Sink()
     with callers(ref mine) as out:

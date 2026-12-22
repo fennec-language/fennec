@@ -22,7 +22,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 4
+at most | none yet | 3
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -536,7 +536,7 @@ these-names-reserved-naming-local | refused | docs/claims/reserved-names-refused
 whole-list-builtin-added-later | refused | docs/claims/reserved-names-refused.fen docs/claims/reserved-names-on-types.fen
 error-says-name-take-instead | refused | docs/claims/reserved-names-refused.fen crates/check/tests/returns.rs::fix_renames_a_local_named_after_a_builtin_through_its_function
 parameter-cant-take-one-either | refused | docs/claims/parameter-named-after-a-builtin-refused.fen
-fields-methods-may-as-they | none yet
+fields-methods-may-as-they | runs | docs/claims/reserved-names-on-types.fen docs/claims/method-named-with-a-keyword-refused.fen
 builtin-isnt-reserved-like-round | runs | docs/claims/reserved-names-on-types.fen crates/fennec/tests/cli.rs::a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does
 standard-library-own-helpers-constants | runs | crates/fennec/tests/cli.rs::a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does crates/check/tests/library.rs::std_keeps_its_own_helpers_and_constants crates/check/tests/library.rs::no_name_std_keeps_is_reached_from_a_program
 name-with-two-underscores-in | refused | docs/claims/two-underscores-refused.fen crates/fennec/tests/syntax_errors.rs::a_name_with_two_underscores_in_a_row_is_the_compilers

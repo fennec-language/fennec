@@ -7434,7 +7434,7 @@ fn each_open_handle_a_kit_is_handed_counts_and_a_secret_doesnt() {
                 "`helper` would now receive a `UdpSocket` here",
             ),
             (
-                "from std.sql import Database\nimport helper\n\ndef hand(db: Database) -> int:\n    return helper.keep(db)\n\ndef main():\n    pass\n",
+                "from std.sqlite import Database\nimport helper\n\ndef hand(db: Database) -> int:\n    return helper.keep(db)\n\ndef main():\n    pass\n",
                 keep,
                 "`helper` would now receive a `Database` here",
             ),

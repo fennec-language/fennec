@@ -30,7 +30,8 @@ def received_by(end: Inbox[int]) -> str:
 
 def takes_late(inbox: Inbox[int], clock: Clock, stdout: Stdout):
     clock.sleep(30ms)
-    stdout.print("takes", inbox.receive())
+    stdout.print("about to take one")
+    _ = inbox.receive()
 
 def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
     with channel[int](size=2) as jobs:

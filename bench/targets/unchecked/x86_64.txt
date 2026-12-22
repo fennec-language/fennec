@@ -2,9 +2,9 @@
 # Written by `fennec-bench pin`. Only the last column is edited by hand: `yes` once a kernel
 # reaches the floor, so it can't drop below it again.
 # kernel instructions micros output source enforced
-api_handler 592557094 0 5c8e12c673a10e91 81049f4eb7a3a3d0 no
+api_handler 592557094 0 5c8e12c673a10e91 346f42daca3f9316 no
 binary_trees 185370929 0 085da71cd358d51a abe06abe632d1954 no
-chat_server 200161808 0 79a5cc2fd57a5914 7f7e6b06e2d36fc4 no
+chat_server 200161808 0 79a5cc2fd57a5914 01fda827cd36b68d no
 closures 115350593 0 543f575536aed548 a60f81e9732fe015 no
 comp_helpers 110989754 0 d936ea6b50a54c61 c398c363d2bd6a90 no
 comprehensions 89405967 0 87157abf370b4b8b b2427335e1fb6287 no
@@ -15,7 +15,7 @@ dicts 87624876 0 03f09d5e6aacdd93 ed903720ac08a19c no
 dicts.std 256645582 0 03f09d5e6aacdd93 7bf686490fc5b99a no
 fannkuch 103311760 0 baaaef315c659f3c 193878a8bf0eafb9 no
 fib 293417340 0 c1a7256e0480b2dc 3332e529010357d7 no
-game_tick 558549657 0 7c609c6d7f2f41d9 b835259dabad40ea no
+game_tick 558549657 0 7c609c6d7f2f41d9 ee846828483d7928 no
 generators 226716569 0 c5580b8a0b8c1548 661ee1336c0c87a2 no
 generics 97532290 0 abee1c81ec22e56d 222d3497eb72283a no
 grep_tool 296700749 0 1c75bff61c04236e 9f173571165f6413 no
@@ -33,7 +33,7 @@ pathfind 263544799 0 ec441b0301540ede 4279a4bf0ccc1f46 no
 physics 217793752 0 ce263b5cc361a948 605b62b5c956e915 no
 regex 298725586 0 bee675fb854041e9 0b0017c7d9327ce4 no
 richards 109369560 0 c34a6cd35b11d1b8 7983119faeb82c69 no
-selfhost 143257670 0 e55d6cd534b189d5 - no
+selfhost 143257670 0 5cdbbbecc617cdc5 - no
 sieve 130626501 0 84a70b39ecced192 839eeaa29892076b no
 sort 229018013 0 bd713ad39cc2e9f8 c0c7b74a624efc09 no
 spectral_norm 58430998 0 b4e227d5abb9fd3a 4c6596344b168622 no

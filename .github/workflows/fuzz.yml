@@ -155,6 +155,17 @@ jobs:
       - name: AddressSanitizer is on
         if: matrix.name == 'AddressSanitizer'
         run: .github/scripts/asan-selfcheck.sh
+      # The kernel's firewall tracks every connection, loopback's too, for two minutes after it
+      # closes, in a table of 262,144. `http-audited` makes about 90 connections an input, so on
+      # some runners it filled the table, and the kernel dropped the packets that open a
+      # connection. `http-client`, next to run, then failed its first inputs with `gave up after
+      # 5.0s`, or before it had a limit on waiting did none at all (#3184, #3258). Nothing here
+      # needs a loopback connection tracked, so none is.
+      - name: Leave loopback connections untracked
+        if: matrix.only != ''
+        run: |
+          sudo iptables -t raw -A OUTPUT -o lo -j CT --notrack
+          sudo iptables -t raw -A PREROUTING -i lo -j CT --notrack
       - name: Fuzz every target
         id: fuzz
         env:

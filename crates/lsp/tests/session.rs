@@ -750,7 +750,7 @@ fn names_under_except_are_found_shown_and_offered() {
         sized = load(9) except why:\n        case .Long(size):\n            size\n        case .Empty:\n            0\n    \
         port = risky(7) except Big(): 8080\n    \
         act(2) except failed:\n        stdout.print(failed)\n    \
-        stdout.print(small + sized + port)\n    return\n";
+        stdout.print(small + sized + port)\n";
     let published = editor.open("src/main.fen", text);
     assert_eq!(
         for_file(&published, "main.fen"),

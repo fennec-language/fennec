@@ -43,6 +43,7 @@ pub(crate) const MODULE: Module = Module {
         "shape_hash",
         "layout",
         "shape_locked",
+        "saves_by_hand",
         "pack_lock",
         "bytes_text",
         "text_plain_end",

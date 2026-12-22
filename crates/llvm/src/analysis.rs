@@ -2940,6 +2940,10 @@ fn settle_place_takes(function: &Function, known: &mut Analysis) {
 /// the root while `x` is made, so a failure there has nothing to put back, and the read before it
 /// still fails first on a key that isn't there. That needs `x` to leave the root, the index and
 /// what's read on the way as they are; anything else keeps the field's own copy, as before.
+///
+/// An `x` with a branch in it, an `if` or an `else` in a value or a `?`, ends the block the field
+/// is read in, and the append comes in a later one: `x` is then every block between the two
+/// ([`blocks_before_append`]), and each has to leave them as they are.
 fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     let steady = |operand: &Operand, known: &Analysis| match operand {
         // A number or a string written out: a list's position, or a dict's key.
@@ -3034,14 +3038,33 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
             let mut put_in_item = false;
             // Where the first append is, and whether anything stood by before it.
             let (mut appended_at, mut waits) = (None, false);
-            for (after, next) in block.insts.get(at + 1..).unwrap_or_default().iter().enumerate() {
+            let here = block.insts.get(at + 1..).unwrap_or_default();
+            // With the append in a later block, the scan goes on from it there.
+            let (last_at, rest, first) = if here.iter().any(|next| appends_to(&next.kind, dest.0)) {
+                (block_at, here, at + 1)
+            } else if known.reads.get(dest.0) == Some(&2)
+                && let Some((append_block, append, between)) = blocks_before_append(function, block_at, *dest)
+            {
+                let before = function.blocks.get(append_block).and_then(|last| last.insts.get(..append));
+                let between = between.iter().filter_map(|at| function.blocks.get(*at));
+                let made = between.map(|block| block.insts.as_slice()).chain(before).flatten();
+                if !here.iter().chain(made).all(|inst| stands_by(&inst.kind)) {
+                    continue;
+                }
+                waits = true;
+                let last = function.blocks.get(append_block);
+                (append_block, last.and_then(|last| last.insts.get(append..)).unwrap_or_default(), append)
+            } else {
+                continue;
+            };
+            for (after, next) in rest.iter().enumerate() {
                 match &next.kind {
                     InstKind::Builtin { name, args, .. }
                         if name == "list.append"
                             && args.first() == Some(&Operand::Local(*dest))
                             && args.iter().skip(1).all(|arg| *arg != Operand::Local(root)) =>
                     {
-                        appended_at = appended_at.or(Some(at + 1 + after));
+                        appended_at = appended_at.or(Some(first + after));
                     }
                     // The place read again to put the field back, which comes after the append:
                     // before it, the same read is one the argument makes.
@@ -3098,7 +3121,7 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
                         known.path_taken.insert(dest.0, (root, list_path.clone(), index.clone()));
                         if waits && let Some(append) = appended_at {
                             known.path_waiting.insert(dest.0);
-                            known.path_waits.insert((block_at, append), (*dest, *item, field.clone()));
+                            known.path_waits.insert((last_at, append), (*dest, *item, field.clone()));
                         }
                         break;
                     }
@@ -3109,6 +3132,59 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
             }
         }
     }
+}
+
+/// Where the list read into `list` in block `from` is appended to, when that's in a later block:
+/// the append's block, its place there, and every block a way from the read to it goes through.
+///
+/// `None` unless every way to the append comes through the read, so it's the read of that same
+/// time round a loop, and nothing but the append's own block uses the list: a way that leaves
+/// before the append, as a `?` does, leaves with it never taken. The locals the blocks between
+/// branch on are written there or before, so none is the list, or what's read on the way to it.
+fn blocks_before_append(
+    function: &Function,
+    from: usize,
+    list: LocalId,
+) -> Option<(usize, usize, HashSet<usize>)> {
+    let uses = |inst: &Inst| {
+        let mut read = false;
+        visit(&inst.kind, |operand| read |= *operand == Operand::Local(list), |_| {});
+        read
+    };
+    let mut using = function.blocks.iter().enumerate().filter(|(_, block)| block.insts.iter().any(uses));
+    let ((append_block, block), None) = (using.next()?, using.next()) else { return None };
+    let append = block.insts.iter().position(uses)?;
+    if append_block == from || !block.insts.get(append).is_some_and(|inst| appends_to(&inst.kind, list.0)) {
+        return None;
+    }
+    let mut between = HashSet::new();
+    let mut waiting = vec![append_block];
+    while let Some(at) = waiting.pop() {
+        // The function's start, reached with no read on the way.
+        if at == 0 {
+            return None;
+        }
+        for (before, block) in function.blocks.iter().enumerate() {
+            if !block.end.targets().iter().any(|target| target.0 == at) || before == from {
+                continue;
+            }
+            // Round to the append again with no read between.
+            if before == append_block {
+                return None;
+            }
+            if between.insert(before) {
+                waiting.push(before);
+            }
+        }
+    }
+    let branches_on = |at: &usize| match function.blocks.get(*at).map(|block| &block.end) {
+        Some(Terminator::Branch { cond, .. }) => *cond == Operand::Local(list),
+        _ => false,
+    };
+    if between.iter().chain([&from]).any(branches_on) {
+        return None;
+    }
+    Some((append_block, append, between))
 }
 
 /// `for mut item in list`: the item is read at the top of the body and written back on every way
@@ -6065,6 +6141,15 @@ mod tests {
             })
             .collect();
         let put_back_taken = !put_backs.is_empty() && put_backs.iter().all(|taken| *taken);
+        // One that waits is due at the append itself, not at an instruction near it.
+        let append = function.blocks.iter().enumerate().find_map(|(at, block)| {
+            let index = block.insts.iter().position(|inst| appends_to(&inst.kind, appended.0))?;
+            Some((at, index))
+        });
+        let due = append.and_then(|at| known.path_due(at)).is_some_and(|(due, ..)| *due == appended);
+        if known.path_waits(appended) != due {
+            return Err(format!("it waits, but isn't due at its append: {:?}", known.path_waits));
+        }
         Ok((known.path_home(appended).is_some(), known.path_waits(appended), put_back_taken))
     }
 
@@ -6087,6 +6172,107 @@ mod tests {
             let (taken, waited, _) = field_taken(&body)?;
             assert_eq!((taken, waited), (true, waits), "{body}");
         }
+        Ok(())
+    }
+
+    /// An `x` with a branch in it, an `if` or an `else` in the value or a `?`, puts the append in a
+    /// later block than the read, and the list is still taken out only for the append (#1871). An
+    /// `x` that changes the shelf on one of its ways keeps its own copy.
+    #[test]
+    fn a_field_through_a_dict_is_taken_when_whats_appended_branches() -> Result<(), String> {
+        let go = "def go(ref shelf: Shelf, key: str, text: str, turn: int) fails Bad:\n    ";
+        let bad = "error Bad:\n    turn: int\n\ndef tried(turn: int) -> str fails Bad:\n    if turn < 0: fail Bad(turn=turn)\n    return \"tried\"\n\n";
+        for (appended, taken) in [
+            ("text if turn > 1 else \"odd\"", true),
+            ("tried(turn)?", true),
+            ("shelf.named[key].items.get(0) else text", true),
+            ("tried(turn)? if turn > 1 and shelf.total > 2 else shelf.rows[turn].items[0]", true),
+            ("\",\".join([f\"{n}\" for n in range(turn) if n % 2 == 0]) if turn > 3 else text", true),
+            ("counted(ref shelf) if turn > 1 else text", false),
+        ] {
+            let body = format!("{bad}{go}shelf.named[key].items.append({appended})\n");
+            let found = field_taken(&body)?;
+            assert_eq!((found.0, found.1), (taken, taken), "{body}");
+        }
+        Ok(())
+    }
+
+    /// The append's block and what's between are found only when every way there comes through the
+    /// read, and nothing else uses the list: with any other way in, a list would be taken out that
+    /// was never read, or read the time round before.
+    #[test]
+    fn an_append_in_a_later_block_is_the_reads_only_when_every_way_comes_through_it() -> Result<(), String> {
+        let source = "struct Bag:\n    items: list[str]\n\ndef go(ref named: dict[str, Bag], key: str, turn: int):\n    if turn > 0:\n        named[key].items.append(\"even\" if turn % 2 == 0 else \"odd\")\n";
+        let mut module = fennec_syntax::parse(source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let program = fennec_ir::lower(&module, &checked);
+        let whole = program.functions.iter().find(|function| function.name == "go").ok_or("no `go`")?;
+        let place = |wanted: &dyn Fn(&InstKind) -> Option<LocalId>| {
+            whole.blocks.iter().enumerate().find_map(|(at, block)| {
+                block
+                    .insts
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, inst)| Some((at, index, wanted(&inst.kind)?)))
+            })
+        };
+        let (append_block, append, list) = place(&|inst| match inst {
+            InstKind::Builtin { name, args, .. } if name == "list.append" => match args.first() {
+                Some(Operand::Local(list)) => Some(*list),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or("no append")?;
+        let (from, ..) =
+            place(&|inst| matches!(inst, InstKind::GetField { dest, .. } if *dest == list).then_some(list))
+                .ok_or("no read")?;
+        assert!(from != 0 && from != append_block, "the read is in a block of its own: {from}");
+        let Some((found_block, found, between)) = blocks_before_append(whole, from, list) else {
+            return Err("not found".to_owned());
+        };
+        assert_eq!((found_block, found), (append_block, append));
+        // The two sides of the `if`.
+        assert_eq!(between.len(), 2, "{between:?}");
+        assert!(!between.contains(&from) && !between.contains(&append_block), "{between:?}");
+        let side = *between.iter().next().ok_or("no side")?;
+        let to = fennec_ir::BlockId;
+        let refused = |why: &str, change: &dyn Fn(&mut Function)| {
+            let mut changed = whole.clone();
+            change(&mut changed);
+            assert!(blocks_before_append(&changed, from, list).is_none(), "{why}");
+        };
+        let ends = |at: usize, end: &Terminator, function: &mut Function| {
+            if let Some(block) = function.blocks.get_mut(at) {
+                block.end = end.clone();
+            }
+        };
+        refused("a way in from the start", &|function| ends(0, &Terminator::Jump(to(side)), function));
+        refused("straight from the start", &|function| {
+            ends(0, &Terminator::Jump(to(append_block)), function);
+        });
+        refused("round again from the append", &|function| {
+            ends(append_block, &Terminator::Jump(to(side)), function);
+        });
+        let on_list =
+            Terminator::Branch { cond: Operand::Local(list), then: to(side), otherwise: to(append_block) };
+        refused("a branch on the list", &|function| ends(from, &on_list, function));
+        refused("the list used elsewhere", &|function| {
+            let inst = whole.blocks.get(append_block).and_then(|block| block.insts.get(append)).cloned();
+            if let (Some(block), Some(inst)) = (function.blocks.get_mut(side), inst) {
+                block.insts.push(inst);
+            }
+        });
+        refused("something else first", &|function| {
+            let read = whole.blocks.get(append_block).and_then(|block| {
+                block.insts.iter().skip(append + 1).find(
+                    |inst| matches!(&inst.kind, InstKind::SetField { value, .. } if *value == Operand::Local(list)),
+                )
+            });
+            if let (Some(block), Some(inst)) = (function.blocks.get_mut(append_block), read.cloned()) {
+                block.insts.insert(append, inst);
+            }
+        });
         Ok(())
     }
 

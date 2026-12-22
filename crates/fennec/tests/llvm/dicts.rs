@@ -222,6 +222,36 @@ fn what_is_appended_through_a_dict_is_made_with_no_copy_of_the_list() -> std::io
     Ok(())
 }
 
+/// The same append of something with a branch in it, a `?`, an `else` or an `if` in the value,
+/// changes the list where it is too, though the append is in a later block than the read (#1871).
+/// It prints what the reference evaluator prints, with nothing left, and each kind copies nothing.
+#[test]
+fn what_is_appended_through_a_dict_may_branch_with_no_copy_of_the_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/appended_with_a_branch.fen");
+    prints_in_both_builds(
+        "appended_with_a_branch",
+        source,
+        include_str!("../fixtures/appended_with_a_branch.out"),
+    )?;
+    assert!(counts_of("appended_with_a_branch_counts", source)?.ends_with(" live 0"));
+    let start = "error Bad:\n    turn: int\n\nstruct Bag:\n    items: list[str]\n\nstruct Shelf:\n    named: dict[str, Bag]\n\ndef made(turn: int) -> str fails Bad:\n    if turn < 0: fail Bad(turn=turn)\n    return f\"made in turn {turn}, long enough for a block of its own\"\n\ndef main(stdout: Stdout) fails Bad:\n    mut shelf = Shelf(named={\"one\": Bag(items=[])})\n    key = \"one\"\n    for turn in range(300):\n        shelf.named[key].items.append(";
+    for (name, appended) in [
+        ("if", "made(turn)? if turn % 2 == 0 else \"odd, long enough for a block of its own\""),
+        ("try", "made(turn)?"),
+        ("else", "shelf.named[key].items.get(0) else \"empty, long enough for a block of its own\""),
+    ] {
+        let counts = counts_of(
+            &format!("appended_with_an_{name}"),
+            &format!("{start}{appended})\n    stdout.print(len(shelf.named[key].items))\n"),
+        )?;
+        assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{name}: {counts}");
+    }
+    Ok(())
+}
+
 const APPENDED_THROUGH_A_DICT: &str = r#"struct Mark:
     turn: int
     name: str

@@ -1,0 +1,8 @@
+error: `Celsius`'s `serialize` writes nothing, where one value goes
+  --> examples/errors/serialize_nothing.fen:20:22
+   |
+20 |     stdout.print(len(pack.dumps(day)))
+   |                      ^^^^^^^^^^^^^^^
+   |
+   = in `main`
+   = called from the standard library, more than once

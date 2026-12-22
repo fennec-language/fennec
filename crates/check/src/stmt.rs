@@ -769,6 +769,7 @@ impl FnCx<'_> {
             self.kept_as_a_value(target, value);
         }
         self.keep_function_value(target, value);
+        self.note_function_value(target, value);
     }
 
     /// `name = value` where what's given has no value to hold: what a call that gives back
@@ -855,6 +856,7 @@ impl FnCx<'_> {
         fennec_syntax::visit::in_function(&mut def.clone(), &mut |seen| names_read(seen, &mut reads));
         let own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
         self.note_closure(&def.name, &reads, &own);
+        self.note_nested_function(def);
         let key = format!("{}.{}", self.key, def.name);
         // A function written inside another is keyed by both their names, which a std module's
         // function can have, as `core.str.padding`: std's code would call the program's.

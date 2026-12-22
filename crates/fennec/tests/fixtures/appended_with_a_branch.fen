@@ -1,0 +1,89 @@
+# What's appended to a list inside a dict's value, or a list's item, has a branch in it: a `?`, an
+# `else`, a conditional, a comprehension. The list is changed where it is, a failure on the way
+# leaves it as it was, and nothing else that holds the shelf sees the change.
+error Bad:
+    turn: int
+
+struct Bag:
+    items: list[str]
+    count: int
+
+struct Shelf:
+    named: dict[str, Bag]
+    rows: list[Bag]
+    total: int
+
+def made(turn: int) -> str fails Bad:
+    if turn % 7 == 6: fail Bad(turn=turn)
+    return f"made in turn {turn}, long enough for a block of its own"
+
+def tried(ref shelf: Shelf, key: str, turn: int) fails Bad:
+    shelf.named[key].items.append(made(turn)?)
+    shelf.rows[turn % 2].items.append(made(turn + 1)?)
+
+def from_shelf(ref shelf: Shelf, key: str, turn: int):
+    shelf.named[key].items.append(
+        shelf.named[key].items.get(turn) else shelf.named["two"].items.get(
+            0,
+        ) else "none, long enough for a block of its own",
+    )
+    shelf.named[key].items.append(
+        shelf.named[key].items[
+            turn // 2
+        ] if turn % 3 == 0 else f"{len(shelf.named[key].items)} so far, long enough for a block",
+    )
+    shelf.named[key].items.append(
+        shelf.named["two"].items[-1] if turn > 2 and len(
+            shelf.named["two"].items,
+        ) > 0 else "nothing in two, long enough for a block",
+    )
+
+def looped(ref shelf: Shelf, keys: list[str]):
+    for key in keys:
+        for turn in range(20):
+            if turn == 11: continue
+            shelf.named[key].items.append(
+                ",".join([f"{n}" for n in range(turn) if n % 2 == 0]) if turn > 3 else key,
+            )
+            if turn == 17: break
+
+def under_lock(shelf: shared Shelf, key: str, turn: int) fails Bad:
+    lock shelf as ref held:
+        held.named[key].items.append(made(turn)?)
+        held.named[key].items.append(
+            held.named[key].items[
+                0
+            ] if turn % 2 == 0 else "odd, long enough for a block of its own",
+        )
+
+def shown(shelf: Shelf) -> str:
+    mut out = ""
+    for name, bag in shelf.named.items():
+        last = bag.items[-1] if len(bag.items) > 0 else "-"
+        out += f"{name} {bag.count} {len(bag.items)} {last};"
+    for bag in shelf.rows:
+        out += f" row {len(bag.items)}"
+    return out
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(
+        named={"one": Bag(items=[], count=0), "two": Bag(items=[], count=0)},
+        rows=[Bag(items=[], count=0), Bag(items=[], count=0)],
+        total=0,
+    )
+    kept = shelf
+    mut failed = 0
+    for turn in range(60):
+        tried(ref shelf, "one" if turn % 2 == 0 else "two", turn) except Bad(): failed += 1
+        from_shelf(ref shelf, "one", turn)
+    stdout.print(shown(shelf), failed)
+    before = shelf
+    looped(ref shelf, ["one", "two", "one"])
+    stdout.print(shown(shelf))
+    stdout.print(shown(before))
+    shared held = shelf
+    for turn in range(40):
+        under_lock(held, "two", turn) except Bad(): failed += 1
+    lock held as inner:
+        stdout.print(shown(inner), failed)
+    stdout.print(shown(shelf), shown(kept))

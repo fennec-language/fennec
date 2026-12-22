@@ -1,0 +1,20 @@
+# A `serialize` that writes nothing would leave `std.pack` bytes no load can read back.
+from std import pack
+
+struct Celsius:
+    degrees: float
+
+    def serialize(self, ref out: Serializer):
+        if self.degrees > 100.0:
+            out.float(self.degrees)
+
+    def deserialize(ref src: Deserializer) -> Celsius fails ParseError:
+        return Celsius(degrees=src.float()?)
+
+struct Day:
+    name: str
+    highs: list[Celsius]
+
+def main(stdout: Stdout):
+    day = Day(name="Monday", highs=[Celsius(degrees=21.5)])
+    stdout.print(len(pack.dumps(day)))

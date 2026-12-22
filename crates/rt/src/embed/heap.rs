@@ -2102,7 +2102,10 @@ pub(super) fn child_places(state: &State, block: &[u64], found: &mut Vec<usize>)
     };
     let closure = |fields: &[(Rc<str>, Element)]| fields.first().is_some_and(|(name, _)| &**name == "\0code");
     if matches!(element.as_ref(), Element::Struct { fields, .. } if hidden(fields) && !closure(fields)) {
-        return Err(not_copied());
+        return Err(Diagnostic::new(
+            "a task or a `shared` value can't take a generator yet, nor a function that captures one: keep its items with `list(...)` first, and hand on the list",
+            fennec_syntax::Span::default(),
+        ));
     }
     let mut from = HEADER_WORDS;
     boxed_words(&element, block, &mut from, found);

@@ -179,6 +179,11 @@ export def layout[T]() -> str
 @intrinsic
 export def shape_locked[T]() -> bool
 
+## Whether saving a `T` runs a `serialize` a program or a kit wrote, its own or that of a type it can
+## hold. The answer is fixed for each type, and an `if` on it lowers only the side it takes.
+@intrinsic
+export def saves_by_hand[T]() -> bool
+
 ## The kit's `pack.lock`: a line for each layout its types have had, the shape's number in hex,
 ## then the layout. Empty when it has none.
 @intrinsic

@@ -1,3 +1,4 @@
+from std.intrinsics import stop
 from std.re import is_regex, pattern_problem
 
 ## A regular expression. Nothing backtracks, so a pattern like `(a+)+$`, which can take a
@@ -64,7 +65,8 @@ export struct Match:
     ## What each group caught, from group 1 on: None for a group that took no part.
     groups: list[str?]
 
-    ## Group `n`'s text: 0 for the whole match.
+    ## Group `n`'s text: 0 for the whole match. A number the pattern has no group for, or one below
+    ## 0, stops the program.
     ##
     ## ```fennec
     ## from std.re import Regex
@@ -78,4 +80,9 @@ export struct Match:
     ## ```
     def [](self, n: int) -> str?:
         if n == 0: return self.text
+        # Counted from 1, so a negative number would count back from one off the end.
+        if n < 0 or n > len(self.groups):
+            stop(
+                f"this match has no group {n}: they go from 0, the whole match, to {len(self.groups)}",
+            )
         return self.groups[n - 1]

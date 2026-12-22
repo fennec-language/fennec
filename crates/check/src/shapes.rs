@@ -199,6 +199,7 @@ fn library_saved_as(name: &str, args: &[Type]) -> Option<Type> {
     Some(match name {
         "Deque" | "SortedSet" => Type::List(Box::new(first())),
         "SortedMap" => Type::Dict(Box::new(first()), Box::new(args.get(1).cloned().unwrap_or(Type::Unknown))),
+        "Counter" => Type::Dict(Box::new(first()), Box::new(Type::Int)),
         "Packed" | "Grid" => Type::List(Box::new(Type::List(Box::new(first())))),
         "Uuid" | "Time" => Type::Str,
         "Duration" => Type::Int,

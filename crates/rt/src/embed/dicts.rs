@@ -2019,8 +2019,9 @@ fn missing_words(dict: i64, key: &[u64], whose: Key, (start, end): (i64, i64)) {
         });
         let_go_of_key(state, at, key, whose);
         let failure = Diagnostic::new(message, span(start, end));
-        Err(failure
-            .with_help("use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`"))
+        Err(failure.with_help(
+            "use `d.get(key)`, which gives None instead, or, to count, a `Counter`, which starts from 0",
+        ))
     });
 }
 

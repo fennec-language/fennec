@@ -22,6 +22,7 @@ comprehensions_native.fen
 constants_kept.fen
 constants_native.fen
 copy.fen
+counting.fen
 default_params.fen
 dict_set_methods.fen
 dict_slice_keys.fen

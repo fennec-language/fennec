@@ -22,7 +22,7 @@ const UNION_HELD: &str = "|.";
 
 /// A place a call changes, the local holding it, and what's known of how it was read: the
 /// locals on the way, if it can be taken out, and the block they're in.
-type WriteBack = (Place, LocalId, Option<(Vec<LocalId>, BlockId)>);
+pub(super) type WriteBack = (Place, LocalId, Option<(Vec<LocalId>, BlockId)>);
 
 /// A `shared` handle whose lock a call takes, and whether it takes it to write.
 type Lock = (Operand, bool);
@@ -1150,16 +1150,33 @@ impl Lowering<'_> {
                 Type::Union(_) => read.is_some_and(|read| !matches!(read, Type::Union(_))),
                 _ => false,
             };
-        if place.steps.is_empty() && !narrowed {
+        if !narrowed {
+            return self.changeable(place, write_backs, span);
+        }
+        let read = self.read_steps(place.local, &place.steps, span)?;
+        let Operand::Local(held) = self.narrowed(read, expr)? else {
+            return Err("it changes something other than a field or item".to_owned());
+        };
+        write_backs.push((place, held, None));
+        Ok(Operand::Local(held))
+    }
+
+    /// What a place holds, for a call to change: a local itself, or a temporary holding a field or
+    /// item that's written back after the call.
+    pub(super) fn changeable(
+        &mut self,
+        place: Place,
+        write_backs: &mut Vec<WriteBack>,
+        span: Span,
+    ) -> Lowered<Operand> {
+        if place.steps.is_empty() {
             return Ok(Operand::Local(place.local));
         }
         let first = self.next_inst();
-        let read = self.read_steps(place.local, &place.steps, span)?;
-        let chain = if narrowed { None } else { self.read_since(first).map(|chain| (chain, self.current)) };
-        let read = if narrowed { self.narrowed(read, expr)? } else { read };
-        let Operand::Local(held) = read else {
+        let Operand::Local(held) = self.read_steps(place.local, &place.steps, span)? else {
             return Err("it changes something other than a field or item".to_owned());
         };
+        let chain = self.read_since(first).map(|chain| (chain, self.current));
         write_backs.push((place, held, chain));
         Ok(Operand::Local(held))
     }

@@ -2348,7 +2348,8 @@ fn missing_return_type(
 
 /// Whether lowering may call a standard library method that a program never names: an
 /// operator's, a protocol's like `str`, `iter` or `len`, an error's `message`, which printing it
-/// calls, or any of `StrWriter`'s, which a type's own `str` is given.
+/// calls, any of `StrWriter`'s, which a type's own `str` is given, or `Counter`'s `add`, which
+/// `counter[item] += 1` is.
 fn lowering_calls(key: &str, entry: &FnEntry) -> bool {
     const PROTOCOLS: [&str; 11] = [
         "str",
@@ -2363,7 +2364,7 @@ fn lowering_calls(key: &str, entry: &FnEntry) -> bool {
         "own_text",
         "message",
     ];
-    if entry.owner.as_deref() == Some("StrWriter") {
+    if entry.owner.as_deref() == Some("StrWriter") || key == "Counter.add" {
         return true;
     }
     let method = key.rsplit_once('.').map_or(key, |(_, method)| method);

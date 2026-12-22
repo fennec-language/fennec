@@ -744,6 +744,20 @@ export struct Counter[T: Hashable]:
     def items(self) -> list[(T, int)]:
         return self._counts.items()
 
+    ## The counts alone, in the order their items were first counted.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["b", "a", "b"])
+    ## stdout.print(letters.values(), max(letters.values()))
+    ## ```
+    ## ```output
+    ## [2, 1] 2
+    ## ```
+    def values(self) -> list[int]:
+        return self._counts.values()
+
     ## The items, in the order they were first counted.
     ##
     ## ```fennec
@@ -3064,6 +3078,43 @@ extend SortedSet[T: Ordered & Deserializable]:
     ## ```
     def deserialize(ref src: Deserializer) -> SortedSet[T] fails ParseError:
         return SortedSet.of(src.sequence[T]()?)
+
+extend Counter[T: Hashable & Serializable]:
+    ## Saves it as an object of counts, or as `[item, count]` pairs when its items aren't text or
+    ## ints.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Counter
+    ##
+    ## stdout.print(json.dumps(Counter.of(["red", "blue", "red"])))
+    ## stdout.print(json.dumps(Counter.of([(1, 2), (1, 2)])))
+    ## ```
+    ## ```output
+    ## {"red": 2, "blue": 1}
+    ## [[[1, 2], 2]]
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.map(self.items())
+
+extend Counter[T: Hashable & Deserializable]:
+    ## Loads one from an object of counts, or from `[item, count]` pairs.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Counter
+    ##
+    ## votes = json.loads[Counter[str]]("{\"red\": 2, \"blue\": 1}")?
+    ## stdout.print(votes, votes["green"])
+    ## ```
+    ## ```output
+    ## Counter({"red": 2, "blue": 1}) 0
+    ## ```
+    def deserialize(ref src: Deserializer) -> Counter[T] fails ParseError:
+        mut counter = Counter[T]()
+        for item, count in src.map[T, int]()?:
+            counter[item] = count
+        return counter
 
 extend Deque[T: Serializable]:
     ## Saves it as an array of its items, front to back.

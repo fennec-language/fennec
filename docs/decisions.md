@@ -810,6 +810,9 @@ def transaction(self) -> with Transaction fails DbError:
 
 ## Standard library
 
+**`Counter` is how counting is written (2026-12-22).** `inventory["bone"] += 1` on a `Counter[str]` starts from 0, where a dict needs `inventory["bone"] = (inventory.get("bone") else 0) + 1`. It's looked up once, through `Counter`'s `add`, so one held in a struct costs what the dict does. One in a local still costs about a fifth more than a dict there. A `Counter` saves as a dict of its counts does, and has `values()`. Counting by hand in a dict is a hint, `counted-by-hand`, which never fails a build, since a dict a function takes or gives back may have to stay one. A dict itself still stops on `+=` for a key that isn't there.
+*Why:* A default for a missing key belongs in the type, where a reader can see it. A dict made with a default would look like any other, and would lose it when saved and loaded.
+
 **`SortedMap`, `SortedSet`, `Heap`, `Grid` and `Packed` are in `std`,** with `SortedMap` and `SortedSet` on B-trees. All of them hide their internals.
 *Why:* These are the structures people would otherwise reach for stored references to build. Written once in `std`, no program has to rebuild them, and their layout can improve without breaking anyone.
 

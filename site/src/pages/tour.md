@@ -654,14 +654,14 @@ def main(stdout: Stdout):
 
     mut words = Counter[str]()
     for word in "the fox and the den".split():
-        words.add(word)
+        words[word] += 1
     # the two most common, as (word, count) tuples
     top: list[(str, int)] = words.most_common(2)
     stdout.print(top, words["fox"])
 ```
 
 - `d.pop(key)` takes a key out and gives back its value, or `None` when it isn't there, where `d[key]` stops the program. `d.discard(key)` takes it out if it's there.
-- `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
+- `Counter` counts with `counter[item] += 1`, starting from 0 for an item never seen, gives a count with `counter[item]`, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec
 from std.collections import SortedMap

@@ -387,6 +387,46 @@ fn a_conversion_that_makes_a_value_of_a_names_own_stays() {
     );
 }
 
+/// Counting by hand in a dict says how a `Counter` would, wherever it's written, and only where the
+/// dict and the key are the same ones, read by name, and it starts from 0.
+#[test]
+fn counting_by_hand_in_a_dict_is_a_hint_to_a_counter() {
+    let hints = |body: &str| {
+        let source =
+            format!("def f(ref counts: dict[str, int], ref other: dict[str, int], keys: list[str]):\n{body}");
+        let mut sources = Sources::new();
+        let base = sources.add("game.fen", source.as_str());
+        let module = parse_at(&source, base).unwrap();
+        lint(&module, &sources)
+            .into_iter()
+            .filter(|lint| lint.rule == "counted-by-hand")
+            .map(|lint| lint.message().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let said = |short: &str| vec![format!("this counts by hand: on a `Counter`, it's `{short}`")];
+    assert_eq!(hints("    counts[\"a\"] = (counts.get(\"a\") else 0) + 1\n"), said("counts[\"a\"] += 1"));
+    assert_eq!(
+        hints("    for key in keys:\n        counts[key] = (counts.get(key) else 0) + len(key)\n"),
+        said("counts[key] += len(key)")
+    );
+    assert_eq!(
+        hints(
+            "    match len(keys):\n        case 1:\n            counts[keys[0]] = (counts.get(keys[0]) else 0) + 1\n        case _:\n            pass\n"
+        ),
+        said("counts[keys[0]] += 1")
+    );
+    for other in [
+        "counts[\"a\"] = (counts.get(\"a\") else 1) + 1",
+        "counts[\"a\"] = (counts.get(\"b\") else 0) + 1",
+        "counts[\"a\"] = (other.get(\"a\") else 0) + 1",
+        "counts[\"a\"] = (counts.get(\"a\") else 0) - 1",
+        "counts[name()] = (counts.get(name()) else 0) + 1",
+        "counts[\"a\"] = counts[\"a\"] + 1",
+    ] {
+        assert_eq!(hints(&format!("    {other}\n")), Vec::<String>::new(), "{other}");
+    }
+}
+
 /// `double-lookup`'s findings in a source, and the source with its fixes made until none are left.
 fn double_lookups(source: &str) -> (usize, String) {
     let mut text = source.to_owned();

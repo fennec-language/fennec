@@ -351,7 +351,7 @@ test "the words used most come first":
     assert top_words("The cat and the hat", n=1) == [("the", 2)]
 ```
 
-`words.add(word)` counts one more, and `words[word]` is how many so far, 0 for a word it hasn't seen.
+`words[word] += 1` counts one more, and `words[word]` is how many so far, 0 for a word it hasn't seen, so nothing has to ask first whether it's there. A `Counter` saves as a dict of its counts does. Where a dict is counted in by hand, `fennec lint --hints` shows the line as a `Counter` would have it.
 
 Grouping puts each item under its key, starting the key's list the first time the key turns up:
 

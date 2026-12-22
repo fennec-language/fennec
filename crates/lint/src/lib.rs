@@ -9,6 +9,7 @@ mod compares;
 mod conversions;
 mod copies;
 mod costs;
+mod counts;
 mod dead;
 mod docs;
 mod flow;
@@ -169,6 +170,7 @@ fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> 
     found.extend(parallel::of(module));
     found.extend(names::of(module, sources));
     found.extend(chains::of(module, sources));
+    found.extend(counts::of(module, sources));
     found.extend(paths::of(sources));
     found.extend(asserts::of(module));
     found.extend(docs::of(module, sources));

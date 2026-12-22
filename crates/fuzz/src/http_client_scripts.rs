@@ -29,7 +29,7 @@
 //! after a different byte each time, so the client reads a status line, a header, a length, a chunk
 //! or a body cut wherever a network might cut it.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -588,11 +588,12 @@ fn served(
     let waits = Duration::from_secs(script.seconds + 4);
     let _ = stream.set_read_timeout(Some(waits));
     let _ = stream.set_nodelay(true);
+    // Read through a buffer: `http-client-splits` once sent 17 million bytes of request heads for
+    // one input, redirected to a longer path each time, and read a byte at a time they took most of
+    // its CPU time (#3312). The client sends one request a connection, so nothing's lost in it.
+    let mut reader = BufReader::new(&stream);
     let mut head = Vec::new();
-    let mut byte = [0];
-    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|read| read == 1) {
-        head.extend_from_slice(&byte);
-    }
+    while !head.ends_with(b"\r\n\r\n") && reader.read_until(b'\n', &mut head).is_ok_and(|read| read > 0) {}
     if head.is_empty() {
         return;
     }
@@ -606,7 +607,7 @@ fn served(
     };
     let length = header("content-length").and_then(|length| length.parse().ok()).unwrap_or(0);
     let mut body = vec![0; length];
-    if stream.read_exact(&mut body).is_err() {
+    if reader.read_exact(&mut body).is_err() {
         body.clear();
     }
     let key = header("x-key").is_some();

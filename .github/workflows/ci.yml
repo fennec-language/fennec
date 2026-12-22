@@ -1,16 +1,19 @@
 name: CI
 
-# Changes land on main as soon as they're merged, after the gate on the machine they're written on
-# (see `docs/landing.md`), so this runs after the merge rather than before it. A red run gets a fix
-# or a revert.
+# A pull request merges once `CI passed` here is green (see `docs/landing.md`). It runs what a change
+# most often breaks, on every system: the lints, every test on Linux (x86-64 and Arm), Windows and an
+# Arm Mac, every example and kit, release builds, the installer, Postgres and the website, and, when
+# what's built or measured changed, the benchmarks and the instant-feedback budgets. What takes long
+# and seldom fails alone waits for main: the sanitizers and the Intel Mac after each merge, and
+# coverage and the heap audit in the run every four hours. A red run on main gets a fix or a revert.
 #
 # A push to main or the run every four hours checks Linux and Windows. The macOS jobs, the Arm Mac's
 # three parts and the Intel Mac's three, run apart, in `ci-macos.yml`, which calls this with
 # `platforms: macos`: GitHub has few macOS runners, and on 2026-11-18 a main run's macOS jobs
 # waited over an hour for one while the run held main's place, so no newer run could start and a
-# change that broke a Linux test went unseen for two hours. The gate runs everything on an Arm Mac
-# before a change lands, so those jobs tell the least.
+# change that broke a Linux test went unseen for two hours.
 on:
+  pull_request:
   push:
     branches: [main]
   # `ci-macos.yml` runs this for macOS alone.
@@ -68,6 +71,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.changes.outputs.docs-only }}
       parked_changed: ${{ steps.changes.outputs.parked-changed }}
+      measured_changed: ${{ steps.changes.outputs.measured-changed }}
       platforms: ${{ steps.platforms.outputs.platforms }}
       covered: ${{ steps.covered.outputs.covered }}
     steps:
@@ -80,7 +84,8 @@ jobs:
         uses: ./.github/actions/docs-only # zizmor: ignore[self-repository]
       # Which jobs this run has: `all`, `macos` or `others`. A push or a scheduled run, which
       # `ci-macos.yml` checks macOS for, and a merge group, which leaves macOS out, have the
-      # others; a run by hand or through `workflow_call` has what it asked for.
+      # others; a run by hand or through `workflow_call` has what it asked for. A pull request has
+      # `all`, less the jobs that leave it out by their own `if`, as the Intel Mac's does.
       - id: platforms
         env:
           ASKED: ${{ inputs.platforms }}
@@ -125,6 +130,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: cargo fmt --check
       - name: Check the Fennec code is formatted
         if: env.CODE == 'true'
@@ -176,13 +183,17 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.covered != 'true'
     # The platforms the run has (see `changes`): macOS only through `ci-macos.yml` or a run by hand.
-    # GitHub's macOS runners are short, and a job can wait an hour for one. A pull
-    # request leaves out the Arm Mac, whose whole suite each one's `gate.sh` ran before it opened,
-    # and keeps the Intel Mac, which no gate runs.
+    # GitHub's macOS runners are short, and a job can wait an hour for one. A pull request runs on
+    # the Arm Mac too, since nothing else checks macOS before it merges, and leaves the Intel Mac to
+    # main.
+    # Its Arm Mac is `xcode-27`, GitHub's image with macOS 27 and the Xcode the Arm Mac's release is
+    # built with, where main's is `macos-latest`, macOS 26. So both are tested, and
+    # `xcode-27` may be the easier to get: on 2026-12-22 each of four tries at a pull request's three
+    # jobs left one or two of them with no `macos-latest` machine.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || (needs.changes.outputs.platforms == 'others' || github.event_name == 'pull_request') && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm", "xcode-27", "windows-latest"]' || needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
         # Each platform's tests run in three jobs of about the same length:
         # - `llvm`: the `llvm::` tests in `fennec`'s main test binary, each building a program;
         # - `fennec`: the rest of the `fennec` package's tests, then every example and kit;
@@ -222,6 +233,7 @@ jobs:
         with:
           cache-on-failure: true
           key: ${{ matrix.part }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       # Which machine it got, since GitHub's come in different speeds: a part's time means
       # something only beside it.
       - name: Say the machine
@@ -451,8 +463,8 @@ jobs:
   # Native code on an Intel Mac. Linux covers x86-64 and the other Mac covers Arm, but an Arm-only
   # pass can hide what only x86-64 does, like having two return registers, not eight, and macOS
   # has its own way of calling on each. Every program in the repository has to build as native code
-  # here, and every LLVM test, the examples' output among them, has to pass. It runs where the
-  # other Mac does (see `changes`): through `ci-macos.yml`, or by hand.
+  # here, and every LLVM test, the examples' output among them, has to pass. It runs through
+  # `ci-macos.yml`, or by hand, and not on a pull request.
   #
   # The LLVM tests run in three parts, by the first letter of their names: "a", "b" to "p", and
   # the rest. On 2026-11-17 they took 21 to 29 minutes in one job, 33% apart on the same commit,
@@ -465,7 +477,7 @@ jobs:
   x86-mac:
     name: Native code on x86-64 macOS (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'others' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'others' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -551,6 +563,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build the runtime libraries
         run: |
           cargo build --locked -p fennec-runtime
@@ -758,6 +772,8 @@ jobs:
           persist-credentials: false
       # The build runs fennec-reference, which writes the language page from the examples.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -864,7 +880,7 @@ jobs:
   bench:
     name: Benchmarks
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -873,6 +889,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       # Each kernel is built through LLVM, with LLVM's tools, which come with the toolchain, and the
       # runtime library.
       - name: Build fennec, its runtime and the benchmark suite
@@ -925,7 +943,7 @@ jobs:
   budgets:
     name: Instant-feedback budgets
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -933,6 +951,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       # The tests of the kit it times run through LLVM. It runs them in a folder of its own, outside
       # this repository's toolchain file, so it's told where this toolchain's tools are.
       - name: Point fennec at LLVM's tools, and install musl's C compiler
@@ -963,7 +983,7 @@ jobs:
   asan:
     name: AddressSanitizer on LLVM-built programs (${{ matrix.half }} of 2)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     # In two halves, each with half the examples and one of the two fuzzers. In one job it took 29
     # minutes median and 37 at most of its 40, because ubuntu-latest's machines differ: the same
     # LLVM tests take 10.5 minutes on an EPYC 9V45 and 15 on an EPYC 7763, and on 2026-11-24 the
@@ -1126,7 +1146,7 @@ jobs:
   llvm-asan:
     name: LLVM tests under AddressSanitizer (${{ matrix.half }} of 2)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -1204,6 +1224,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build fennec and its runtimes
         run: |
           cargo build --release --locked -p fennec -p fennec-runtime
@@ -1296,6 +1318,8 @@ jobs:
         run: |
           .github/scripts/apt.sh musl-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build fennec, its runtime library, and the runtime libraries for musl
         run: |
           cargo build --locked -p fennec -p fennec-runtime
@@ -1339,6 +1363,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
       - run: env FENNEC_HOME="$RUNNER_TEMP/fennec-home" .github/scripts/install.sh
       - name: Use it from a new kit, with nothing but what was installed
         run: |
@@ -1368,7 +1394,7 @@ jobs:
   worker-sanitizers:
     name: Workers under ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1462,7 +1488,7 @@ jobs:
   tsan-programs:
     name: Programs under ThreadSanitizer
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -1503,6 +1529,7 @@ jobs:
       && (github.event_name != 'merge_group' || needs.changes.outputs.parked_changed == 'true')
       && needs.changes.outputs.platforms != 'macos'
       && needs.changes.outputs.covered != 'true'
+      && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -1577,7 +1604,7 @@ jobs:
   server-sanitizers:
     name: Servers under ThreadSanitizer
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1601,9 +1628,9 @@ jobs:
 
   # One status for branch protection to require, so adding jobs never means changing settings.
   # A job skipped because the change is only documentation counts as passed, and so do the two a
-  # merge group can leave out, the Intel Mac's in a run without macOS, and every job but the macOS
-  # ones in a run of those alone; any other skip, failure or cancellation doesn't. Every job is
-  # here but those `ok-needs.sh` names, with why.
+  # merge group can leave out, those a pull request leaves to main, the Intel Mac's in a run without
+  # macOS, and every job but the macOS ones in a run of those alone; any other skip, failure or
+  # cancellation doesn't. Every job is here but those `ok-needs.sh` names, with why.
   ok:
     name: CI passed
     if: always()
@@ -1621,12 +1648,13 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
       # A job GitHub never gave a runner is said so plainly, apart from the code's failures, and
-      # still fails the run but for a macOS job on a pull request: see `ci-passed.sh`.
+      # still fails the run: see `ci-passed.sh`.
       - name: Every job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           PARKED_CHANGED: ${{ needs.changes.outputs.parked_changed }}
+          MEASURED_CHANGED: ${{ needs.changes.outputs.measured_changed }}
           PLATFORMS: ${{ needs.changes.outputs.platforms }}
           COVERED: ${{ needs.changes.outputs.covered }}
           EVENT: ${{ github.event_name }}

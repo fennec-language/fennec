@@ -11,6 +11,9 @@ outputs:
   parked-changed:
     description: "`false` when no changed file can change what the parked tasks' crate does"
     value: ${{ steps.files.outputs.parked-changed }}
+  measured-changed:
+    description: "`false` when no changed file can change what the benchmarks and budgets measure"
+    value: ${{ steps.files.outputs.measured-changed }}
 
 runs:
   using: composite
@@ -67,3 +70,14 @@ runs:
         done <<< "$files"
         echo "Parked tasks' crate changed: $parked_changed"
         echo "parked-changed=$parked_changed" >> "$GITHUB_OUTPUT"
+        # The benchmarks and the budgets measure the compiler, the runtime and the programs in
+        # `bench`, built as Cargo's files say. Not knowing what changed counts as a change.
+        measured_changed=false
+        [ -n "$files" ] || measured_changed=true
+        while IFS= read -r file; do
+          case "$file" in
+            crates/* | bench/* | selfhost/* | .cargo/* | Cargo.toml | Cargo.lock | rust-toolchain.toml) measured_changed=true ;;
+          esac
+        done <<< "$files"
+        echo "What's measured changed: $measured_changed"
+        echo "measured-changed=$measured_changed" >> "$GITHUB_OUTPUT"

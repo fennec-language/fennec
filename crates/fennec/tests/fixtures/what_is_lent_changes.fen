@@ -1,7 +1,8 @@
 # A `with` block changes what its source lends, by a method and through a `ref` parameter, whatever
 # the source calls it: a call's result, a name of its own, one a `match` binds, one written before
 # an `if`, one given a second value, and a `ref` parameter. What the source reads after the `lend`
-# is what the block left.
+# is what the block left. One that lends a parameter that isn't `ref` lends its own copy, so the
+# caller's value stays as it was.
 error NoSink:
     why: str
 
@@ -50,6 +51,15 @@ def given_again(first: str, stdout: Stdout) -> with Sink:
 def callers(ref kept: Sink) -> with Sink:
     lend kept
 
+def callers_copy(given: Sink, stdout: Stdout) -> with Sink:
+    lend given
+    stdout.print("the source's own copy", given.parts)
+
+def one_of_two(stdout: Stdout) -> with Sink:
+    kept, other = (Sink(parts=["one"]), Sink(parts=["other"]))
+    lend kept
+    stdout.print("one of two", kept.parts, other.parts)
+
 def main(stdout: Stdout) fails NoSink:
     with made() as out:
         fill(ref out)
@@ -70,3 +80,9 @@ def main(stdout: Stdout) fails NoSink:
         fill(ref out)
         out.write("written")
     stdout.print("callers", mine.parts)
+    untouched = Sink()
+    with callers_copy(untouched, stdout) as out:
+        fill(ref out)
+    stdout.print("the caller's own", untouched.parts)
+    with one_of_two(stdout) as out:
+        fill(ref out)

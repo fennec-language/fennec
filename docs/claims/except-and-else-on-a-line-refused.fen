@@ -10,7 +10,7 @@ def find_user(name: str) -> str? fails LookupError:
 def main(stdout: Stdout):
     user = find_user("a") except LookupError(): None else "nobody"
     # error: `except` and `else` don't go on one line
-    # help: x
+    # help: handle the failure on a line of its own, as `found = f() except why:`, then the `None`, as `x = found else ...`
     stdout.print(user)
     either = find_user("b") except LookupError():
         None else "either"

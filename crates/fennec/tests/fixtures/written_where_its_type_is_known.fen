@@ -6,6 +6,11 @@ enum Light:
     Red
     Green
 
+# Has the same cases, so a leading dot alone says neither enum.
+enum Paint:
+    Red
+    Green
+
 error Unlit:
     pass
 
@@ -24,6 +29,13 @@ def measured(at: int) -> f32 fails Unlit:
     if at == 0: fail Unlit()
     return 2.0
 
+def speed(at: int) -> f32?:
+    if at == 0: return None
+    return 1.5
+
+def twice(size: f32) -> f32:
+    return size * 2.0
+
 def one() -> int:
     return 1
 
@@ -34,6 +46,19 @@ def main(stdout: Stdout):
     stdout.print(after(seen(0), stop=True), after(seen(1), stop=False))
     bright: u8? = 7
     stdout.print(level(0), level(1), bright else 0, measured(1)?)
+    unlit: Light? = None
+    unlit_shown = unlit else .Red
+    seen_shown = seen(0) else .Green
+    stdout.print(unlit_shown, seen_shown)
+    unknown: f32? = None
+    slow = speed(0) else 0.25
+    slower = unknown else 0.75
+    stdout.print(twice(slow), twice(slower))
+    either: Light = .Red if len("ab") == 2 else seen_shown
+    other: Light = unlit_shown if len("ab") == 3 else .Green
+    lights: list[Light] = [.Red if len("ab") == 3 else .Green]
+    nested = seen(0) else (.Green if len("ab") == 2 else unlit_shown)
+    stdout.print(either, other, lights, nested)
     shared porch = Light.Red
     lock porch as ref held:
         held = .Green

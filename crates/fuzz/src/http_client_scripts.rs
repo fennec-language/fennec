@@ -1092,7 +1092,9 @@ mod tests {
         let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
         let cases: [(u8, u16, &[u8]); 7] = [
             (0b00_0000, 0, OK),
-            (0b00_0100, 0, OK),
+            // Given three seconds: Windows sleeps about 16 ms where a drip asks for 2, so 32 of them
+            // take half a second there, and on a busy runner took all of one.
+            (0b00_0101, 0, OK),
             (0b00_1000, 20, chunked),
             (0b10_0000, 40, OK),
             (0b01_0000, 0, b"HTTP/1.1 200 OK\r\n\r\nto the end"),

@@ -1,17 +1,17 @@
 name: CI
 
 # A pull request merges once `CI passed` here is green (see `docs/landing.md`). It runs what a change
-# most often breaks, on every system: the lints, every test on Linux (x86-64 and Arm), Windows and an
-# Arm Mac, every example and kit, release builds, the installer, Postgres and the website, and, when
-# what's built or measured changed, the benchmarks and the instant-feedback budgets. What takes long
-# and seldom fails alone waits for main: the sanitizers and the Intel Mac after each merge, and
-# coverage and the heap audit in the run every four hours. A red run on main gets a fix or a revert.
+# most often breaks: the lints, every test on Linux (x86-64 and Arm) and Windows, every example and
+# kit, release builds, the installer, Postgres and the website, and, when what's built or measured
+# changed, the benchmarks and the instant-feedback budgets. What takes long and seldom fails alone
+# waits for main: the sanitizers and macOS after each merge, and coverage and the heap audit in the
+# run every four hours. A red run on main gets a fix or a revert.
 #
-# A push to main or the run every four hours checks Linux and Windows. The macOS jobs, the Arm Mac's
-# three parts and the Intel Mac's three, run apart, in `ci-macos.yml`, which calls this with
-# `platforms: macos`: GitHub has few macOS runners, and on 2026-11-18 a main run's macOS jobs
-# waited over an hour for one while the run held main's place, so no newer run could start and a
-# change that broke a Linux test went unseen for two hours.
+# A pull request, a push to main and the run every four hours check Linux and Windows. The macOS
+# jobs, the Arm Mac's three parts and the Intel Mac's three, run apart, in `ci-macos.yml`, which
+# calls this with `platforms: macos`: GitHub has few macOS runners, and on 2026-11-18 a main run's
+# macOS jobs waited over an hour for one while the run held main's place, so no newer run could
+# start and a change that broke a Linux test went unseen for two hours.
 on:
   pull_request:
   push:
@@ -83,9 +83,8 @@ jobs:
       - id: changes
         uses: ./.github/actions/docs-only # zizmor: ignore[self-repository]
       # Which jobs this run has: `all`, `macos` or `others`. A push or a scheduled run, which
-      # `ci-macos.yml` checks macOS for, and a merge group, which leaves macOS out, have the
-      # others; a run by hand or through `workflow_call` has what it asked for. A pull request has
-      # `all`, less the jobs that leave it out by their own `if`, as the Intel Mac's does.
+      # `ci-macos.yml` checks macOS for, and a pull request or merge group, which leaves macOS to
+      # main, have the others; a run by hand or through `workflow_call` has what it asked for.
       - id: platforms
         env:
           ASKED: ${{ inputs.platforms }}
@@ -94,7 +93,7 @@ jobs:
           platforms="$ASKED"
           if [ -z "$platforms" ]; then
             case "$EVENT" in
-              push | schedule | merge_group) platforms=others ;;
+              pull_request | push | schedule | merge_group) platforms=others ;;
               *) platforms=all ;;
             esac
           fi
@@ -183,17 +182,13 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.covered != 'true'
     # The platforms the run has (see `changes`): macOS only through `ci-macos.yml` or a run by hand.
-    # GitHub's macOS runners are short, and a job can wait an hour for one. A pull request runs on
-    # the Arm Mac too, since nothing else checks macOS before it merges, and leaves the Intel Mac to
-    # main.
-    # Its Arm Mac is `xcode-27`, GitHub's image with macOS 27 and the Xcode the Arm Mac's release is
-    # built with, where main's is `macos-latest`, macOS 26. So both are tested, and
-    # `xcode-27` may be the easier to get: on 2026-12-22 each of four tries at a pull request's three
-    # jobs left one or two of them with no `macos-latest` machine.
+    # GitHub's macOS runners are short, and a job can wait hours for one: on 2026-12-22 a pull
+    # request's three jobs never all got one, in five tries over six hours. So a pull request doesn't
+    # wait for a Mac: main's `CI macOS` tests it after the merge, and files an issue if a test fails.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm", "xcode-27", "windows-latest"]' || needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
         # Each platform's tests run in three jobs of about the same length:
         # - `llvm`: the `llvm::` tests in `fennec`'s main test binary, each building a program;
         # - `fennec`: the rest of the `fennec` package's tests, then every example and kit;
@@ -477,7 +472,7 @@ jobs:
   x86-mac:
     name: Native code on x86-64 macOS (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'others' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'others' && needs.changes.outputs.covered != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -845,6 +840,8 @@ jobs:
         run: .github/scripts/test-ci-passed.sh
       - name: Running again a run whose only failures got no runner, against a GitHub answering from files
         run: .github/scripts/test-rerun-no-runner.sh
+      - name: Filing an issue when a macOS job fails on main, against a GitHub answering from files
+        run: .github/scripts/test-macos-red.sh
       - name: A scheduled run leaving a covered commit to its push run, against a GitHub answering from files
         run: .github/scripts/test-covered-by-push.sh
       - name: Deploying only the site or redirect that differs from what's live, on a throwaway site

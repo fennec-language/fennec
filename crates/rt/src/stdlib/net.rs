@@ -1642,9 +1642,11 @@ pub(crate) fn bound_send_buffer(socket: &impl std::os::windows::io::AsSocket) {
     let _ = socket2::SockRef::from(socket).set_send_buffer_size(SEND_BUFFER_BYTES);
 }
 
-/// Gives a connection a send buffer of a fixed size, which only Windows needs.
+/// EXPERIMENT: Windows' fixed send buffer, here too.
 #[cfg(not(windows))]
-pub(crate) fn bound_send_buffer<S>(_socket: &S) {}
+pub(crate) fn bound_send_buffer<S: std::os::fd::AsFd>(socket: &S) {
+    let _ = socket2::SockRef::from(socket).set_send_buffer_size(4 << 20);
+}
 
 /// The most of a write handed to Windows at once. Windows takes the whole of a `send` into the kernel
 /// if its send buffer has any room at all, so a big write would go in whole, however small the

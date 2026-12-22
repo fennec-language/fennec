@@ -23263,7 +23263,7 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
     }
     let (_dir, executable) = hostile_built("hostile_never_reads", "6s")?;
     // Requests with long paths, so their answers fill what the connection holds quickly.
-    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(1000)).repeat(16);
+    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(8000)).repeat(2);
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let started = std::time::Instant::now();
@@ -23286,11 +23286,19 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
                 }
                 // Sending until it backs up, never reading: a closed connection shows as a failed
                 // write once the server's reset comes back, or as its end, read past the answers.
-                let wrote = stream.write(asked.as_bytes());
-                if let Some(seen) = seen.get_mut(at) {
-                    if let Ok(count) = &wrote {
+                let mut wrote = stream.write(asked.as_bytes());
+                let mut this_round = 0;
+                while let Ok(count) = &wrote {
+                    if let Some(seen) = seen.get_mut(at) {
                         seen.0 += count;
                     }
+                    this_round += count;
+                    if this_round >= 1 << 20 {
+                        break;
+                    }
+                    wrote = stream.write(asked.as_bytes());
+                }
+                if let Some(seen) = seen.get_mut(at) {
                     seen.1 = format!("{wrote:?}");
                     seen.2 = started.elapsed();
                 }

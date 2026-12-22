@@ -661,6 +661,9 @@ linux-new-connection-waits-takes | none yet
 spare-kept-again-once-connection | none yet
 windows-no-such-limit-for | none yet
 request-target-path-for-options | none yet
+header-sent-twice-reaches-handler | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+one-http-single-value-refused | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
+connection-read-as-list-close | outside | crates/fennec/tests/llvm/servers.rs::an_http_server_reads_repeated_headers_and_connection_lists_as_http_says
 http-client-reads-most-102 | none yet
 past-them-request-fails | none yet
 redirect-from-https-plain-http | none yet

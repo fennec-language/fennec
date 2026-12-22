@@ -1287,6 +1287,7 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
         cases,
         float_sums,
         whole_floats,
+        dropped,
         sized_sums,
         defaults,
         generator_types,
@@ -1588,6 +1589,7 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
     named::put_in_order(module, &checked.named_patterns);
     unqualified_cases(module, &checked.signatures);
+    fennec_syntax::visit::thrown_away(module, &checked.dropped);
     if !checked.cases.is_empty()
         || !checked.float_sums.is_empty()
         || !checked.whole_floats.is_empty()
@@ -1922,6 +1924,8 @@ pub struct Checked {
     /// The calls to `sum` of floats with no start, which start at `0.0`.
     float_sums: BTreeSet<(u32, u32)>,
     whole_floats: BTreeSet<(u32, u32)>,
+    /// The statements whose value is thrown away, which are given to `_`.
+    dropped: BTreeSet<(u32, u32)>,
     sized_sums: BTreeMap<(u32, u32), bool>,
     /// The defaults each call leaves out, to write into it.
     defaults: BTreeMap<(u32, u32), Vec<(String, Expr)>>,

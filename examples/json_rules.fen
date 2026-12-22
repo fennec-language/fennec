@@ -12,7 +12,7 @@ struct Squad:
     units: list[Unit]
 
 def failure[T](run: () -> T fails ParseError) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "loaded"
 

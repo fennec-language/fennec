@@ -10,12 +10,12 @@ def last_commit(git: Process) -> str:
     return found.stdout.strip()
 
 def failure[T](run: () -> T fails ProcessError) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "ran"
 
 def io_failure[T](run: () -> T fails IoError) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "done"
 
@@ -42,7 +42,7 @@ test "narrowing again only takes more away"(process: Process):
 
 ## Whether `fs` can't look for `path` at all, as outside what a narrowed `Fs` reaches.
 def cant_look(fs: Fs, path: str) -> bool:
-    _ = fs.exists(path) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
+    fs.exists(path) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         return True
     return False
 

@@ -278,7 +278,7 @@ data = load(fs, hash) except why:
 stdout.print(len(data), "bytes")
 ```
 
-Ignoring a returned value is a compile error. Write `_ = call()` when you mean to throw one away. On a call that can fail, `_ = f()` is a compile error, so handle the failure instead.
+A line that only works out a value and drops it, as `sorted(scores)` does, is a compile error. Write `_ = call()` when you mean it. A call that changes something, like `names.pop()`, can drop what it gives back. On a call that can fail, `_ = f()` is a compile error, so handle the failure instead.
 
 ## Files
 
@@ -697,13 +697,13 @@ struct Entry:
 
 def record(fs: Fs, entries: list[Entry]) fails SqlError:
     with sqlite.open(fs, ".hoard/index.db")? as db:
-        _ = db.execute(
+        db.execute(
             t"create table if not exists entries (path text primary key, hash text not null)",
         )?
         # kept when the block ends, and none of it if the block fails
         with db.transaction()? as tx:
             for entry in entries:
-                _ = tx.execute(
+                tx.execute(
                     t"insert or replace into entries values ({entry.path}, {entry.hash})",
                 )?
 

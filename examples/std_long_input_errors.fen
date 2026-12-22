@@ -9,13 +9,13 @@ struct Count:
 
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def parse_error[T](run: () -> T fails ParseError) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "fine"
 
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def invalid[T](run: () -> T fails InvalidValue) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "fine"
 

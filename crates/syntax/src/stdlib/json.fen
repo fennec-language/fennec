@@ -730,7 +730,7 @@ struct TableFinder:
         for item in items:
             self._path.append(f"[{at}]")
             item.serialize(ref self)
-            _ = self._path.pop()
+            self._path.pop()
             at += 1
 
     def map[K: Serializable, V: Serializable](ref self, pairs: list[(K, V)]):
@@ -741,7 +741,7 @@ struct TableFinder:
             self._path.append(f"[{quoted(name.text)}]" if name.fits else "[...]")
             key.serialize(ref self)
             value.serialize(ref self)
-            _ = self._path.pop()
+            self._path.pop()
 
     def record(ref self, name: str, count: int):
         self._optional = False
@@ -749,7 +749,7 @@ struct TableFinder:
     def field[T: Serializable](ref self, name: str, x: T):
         self._path.append(name)
         x.serialize(ref self)
-        _ = self._path.pop()
+        self._path.pop()
 
     def renamed[T: Serializable](ref self, name: str, x: T):
         self.field(name, x)
@@ -777,7 +777,7 @@ struct TableFinder:
         self._path.append(name)
 
     def end_member(ref self):
-        _ = self._path.pop()
+        self._path.pop()
 
     def table[T: Serializable](ref self, kind: str, ids: list[Id[T]], items: list[T]):
         here = place_text(self._path)
@@ -1131,7 +1131,7 @@ struct JsonReader:
 
     def _pop_path(ref self):
         mut rare = self._take()
-        _ = rare.path.pop()
+        rare.path.pop()
         self._rare = rare
 
     ## For an explained read, a field's move along a struct's `fields`, in one taking of `_rare`:
@@ -1140,7 +1140,7 @@ struct JsonReader:
         mut rare = self._take()
         rare.fields = fields
         if after_one:
-            _ = rare.path.pop()
+            rare.path.pop()
         if part != "":
             rare.path.append(part)
         self._rare = rare
@@ -1330,7 +1330,7 @@ struct JsonReader:
         if byte != 45 and (byte < 48 or byte > 57):
             self._at = start
             fail self._misfit("f32")
-        _ = self.float()?
+        self.float()?
         written = text_part(self._source, start, self._at)
         value = f32(written) except InvalidValue(): fail no_reason()
         # A number too big for an f32 comes out as infinity, which isn't what it said.
@@ -1832,7 +1832,7 @@ struct JsonReader:
             if self._names != .SnakeCase or self._explained_key(fields) < 0:
                 key = self.text()?
                 if self._place_of(key, fields) < 0: fail self._unknown(key, fields)
-                _ = self._space()
+                self._space()
                 self._at += 1
             self._skip(self._depth)?
             b = self._space()
@@ -2325,7 +2325,7 @@ struct JsonReader:
                 fail self._bad(f"expected a digit in the exponent, but found {self._next_char()}")
         if not is_float and not self._checking:
             number = text_part(self._source, start, self._at)
-            _ = int(number) except InvalidValue(): fail self._bad_at(
+            int(number) except InvalidValue(): fail self._bad_at(
                 f"{quoted_input(number)} is too big for an int",
                 start,
             )

@@ -35,7 +35,7 @@ test "a program nothing scripted can't run"(process: Process):
 
 test "an argument with spaces or quotes is one argument"(process: Process):
     process.script("echo", Output(stdout="ok"))
-    _ = process.run("echo", ["a b", "'c'", "$(rm -rf /)"])?
+    process.run("echo", ["a b", "'c'", "$(rm -rf /)"])?
     assert process.ran() == [["echo", "a b", "'c'", "$(rm -rf /)"]]
 
 test "a value can't start an argument with a dash, so it can't be read as an option"(
@@ -43,7 +43,7 @@ test "a value can't start an argument with a dash, so it can't be read as an opt
 ):
     process.script("git", Output())
     remote = "--upload-pack=evil"
-    _ = process.run(t"git fetch {remote}") except why:
+    process.run(t"git fetch {remote}") except why:
         case .LooksLikeAnOption(program=program, expression=expression):
             assert program == "git"
             assert expression == "remote"
@@ -60,10 +60,10 @@ test "a value inside an argument, or a dash in the template's own text, runs"(pr
     process.script("git", Output())
     depth = "1"
     remote = "origin"
-    _ = process.run(t"git fetch --depth={depth} -q {remote}")?
+    process.run(t"git fetch --depth={depth} -q {remote}")?
     # After an argument the template writes as `--`, a value is what the template says it is.
     path = "-odd-name.txt"
-    _ = process.run(t"git rm -- {path}")?
+    process.run(t"git rm -- {path}")?
     assert (
         process.ran()
         == [["git", "fetch", "--depth=1", "-q", "origin"], ["git", "rm", "--", "-odd-name.txt"]]
@@ -82,7 +82,7 @@ test "grep is given the text to read"(process: Process):
 
 def main(stdout: Stdout, process: Process):
     # A program that isn't installed fails with a `ProcessError` value.
-    _ = process.run("fennec-no-such-program", []) except why:
+    process.run("fennec-no-such-program", []) except why:
         stdout.print(f"couldn't run {why.program()}")
         return
     stdout.print("ran")

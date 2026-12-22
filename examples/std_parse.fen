@@ -5,7 +5,7 @@ from std import math
 
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def why[T](run: () -> T fails InvalidValue) -> str:
-    _ = run() except error:
+    run() except error:
         return error.message()
     return "fine"
 

@@ -4,9 +4,10 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, FnDef, Span, Stmt, StmtKind, TypeExpr, UnaryOp};
 
 use crate::effects;
-use crate::function::{Binding, FnCx, Origin};
+use crate::function::{Binding, BlockEnds, FnCx, Origin};
 use crate::messages::unhandled;
 use crate::types::{Type, article};
+use crate::values::Handle;
 
 /// How a block or statement finishes: its value, and whether it always leaves early
 /// (`return`, `fail`, `break` or `continue`), so nothing after it runs.
@@ -43,7 +44,21 @@ impl FnCx<'_> {
             if last && used && matches!(stmt.kind, StmtKind::Expr(_)) {
                 self.expecting = self.tail.clone();
             }
-            let this = self.stmt(stmt, last && used);
+            let dropped = !(last && used && self.block_ends == BlockEnds::Given);
+            let mut this = self.stmt(stmt, last && used);
+            if let StmtKind::Expr(expr) = &stmt.kind
+                && dropped
+                && !this.exits
+                && !matches!(self.checker.settled(&this.ty), Type::Result(..))
+                && gives_something(&self.checker.settled(&this.ty))
+                && self.does_something(expr)
+            {
+                self.checker.dropped.insert((stmt.span.start, stmt.span.end));
+                // The `_` it's given to has its type, at the place it's written in.
+                let given = std::mem::replace(&mut this.ty, Type::Unit);
+                let at = Span { start: stmt.span.start, end: stmt.span.start };
+                self.names.push((at, fennec_syntax::visit::thrown_name(stmt.span), given));
+            }
             if matches!(stmt.kind, StmtKind::Expr(_)) && !(last && used) && !this.exits {
                 match self.checker.settled(&this.ty) {
                     ty @ Type::Result(..) => {
@@ -57,10 +72,9 @@ impl FnCx<'_> {
                         }
                     }
                     _ if is_text_alone(stmt) => self.error(text_alone(stmt.span)),
-                    ty if gives_something(&ty) => match (self.discarding(stmt), self.only_gives(stmt)) {
-                        (Some(name), _) => self.error(removed_unused(&ty, stmt.span, name)),
-                        (None, Some(said)) => self.error(new_value_unused(said, stmt.span)),
-                        (None, None) => self.error(unused(&ty, stmt.span)),
+                    ty if gives_something(&ty) => match self.only_gives(stmt) {
+                        Some(said) => self.error(new_value_unused(said, stmt.span)),
+                        None => self.error(unused(&ty, stmt.span)),
                     },
                     _ => {}
                 }
@@ -80,15 +94,32 @@ impl FnCx<'_> {
         flow
     }
 
+    /// An expression on a line of its own. `used` says whether its value is what its block gives.
+    fn expr_stmt(&mut self, expr: &Expr, used: bool) -> Flow {
+        if matches!(expr.kind, ExprKind::Match { .. }) {
+            self.statement_matches.push((expr.span.start, expr.span.end));
+        }
+        let block_ends = self.block_ends;
+        if !used {
+            self.block_ends = BlockEnds::Nowhere;
+        }
+        // The block of `f() except why:` needn't give a value where nothing takes it.
+        let handled =
+            self.block_ends == BlockEnds::Nowhere && matches!(expr.kind, ExprKind::Else { except: true, .. });
+        if handled {
+            self.discarded.insert((expr.span.start, expr.span.end));
+        }
+        let ty = self.expr(expr);
+        if handled {
+            self.discarded.remove(&(expr.span.start, expr.span.end));
+        }
+        self.block_ends = block_ends;
+        if always_leaves(expr) { Flow::exit() } else { Flow { ty, exits: false } }
+    }
+
     fn stmt(&mut self, stmt: &Stmt, used: bool) -> Flow {
         match &stmt.kind {
-            StmtKind::Expr(expr) => {
-                if matches!(expr.kind, ExprKind::Match { .. }) {
-                    self.statement_matches.push((expr.span.start, expr.span.end));
-                }
-                let ty = self.expr(expr);
-                if always_leaves(expr) { Flow::exit() } else { Flow { ty, exits: false } }
-            }
+            StmtKind::Expr(expr) => self.expr_stmt(expr, used),
             StmtKind::Assign { target, value, ty: Some(written), .. }
                 if written.name == fennec_syntax::REF && written.args.is_empty() =>
             {
@@ -1026,8 +1057,6 @@ fn text_alone(span: Span) -> Diagnostic {
 }
 
 impl FnCx<'_> {
-    /// Where `remove` is written in a statement that only takes something out of a list, a set or a
-    /// dict, as `items.remove(x)`: `discard` is the one that gives nothing back, so it's the fix.
     /// For a statement that's a call made only for the new value it gives, `sorted(x)`,
     /// `reversed(x)` or a method of text, what to say: that it leaves what it's given as it was,
     /// and what to write.
@@ -1061,24 +1090,54 @@ impl FnCx<'_> {
         }
     }
 
-    fn discarding(&self, stmt: &Stmt) -> Option<Span> {
-        let StmtKind::Expr(expr) = &stmt.kind else { return None };
-        let ExprKind::Call { callee, .. } = &expr.kind else { return None };
-        let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
-        let collection = matches!(self.recorded(object.span)?, Type::List(_) | Type::Set(_));
-        let start = callee.span.end.checked_sub(u32::try_from(name.len()).ok()?)?;
-        (name == "remove" && collection).then_some(Span { start, end: callee.span.end })
+    /// Whether running a statement's call may do something beside give its value back, so throwing
+    /// the value away leaves something done: it's lent something as `ref`, it's given a capability,
+    /// a connection or a channel, or something holding one, or it calls a function value, which may
+    /// hold any of them. Every other call only works its value out.
+    fn does_something(&mut self, expr: &Expr) -> bool {
+        let (callee, args) = match &expr.kind {
+            ExprKind::Try { value, .. } | ExprKind::Else { value, .. } => return self.does_something(value),
+            ExprKind::Call { callee, args } => (callee, args),
+            _ => return false,
+        };
+        if args.iter().any(|arg| arg.is_mut) {
+            return true;
+        }
+        if self.recorded(callee.span).is_some_and(|ty| matches!(self.checker.settled(&ty), Type::Arrow(..))) {
+            return true;
+        }
+        // `values.next[Point]()` names what it's called on inside the brackets.
+        let named = match &callee.kind {
+            ExprKind::Index { object, .. } => &object.kind,
+            kind => kind,
+        };
+        match named {
+            ExprKind::Attr { object, .. } => {
+                if self.changed_places.contains(&(object.span.start, object.span.end))
+                    || self.reaches_outside(object)
+                {
+                    return true;
+                }
+            }
+            // A type or a builtin given a capability only holds or reads it.
+            ExprKind::Name(name)
+                if self.checker.program.type_info(name).is_some() || crate::builtins::is_builtin(name) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        args.iter().any(|arg| self.reaches_outside(&arg.value))
     }
-}
 
-/// `items.remove(x)` on a line of its own: `remove` gives back what it took out, which nothing
-/// uses, and `discard` is the one that only takes it out.
-fn removed_unused(ty: &Type, span: Span, name: Span) -> Diagnostic {
-    Diagnostic::new(format!("this gives back {}, and nothing uses it", crate::types::a(ty)), span)
-        .with_help(
-            "to only take it out, write `discard`, which gives nothing back: `fennec fix` makes this change",
-        )
-        .with_fix(name, "discard")
+    /// Whether a value is or holds something a program reaches outside itself, or another task, by.
+    fn reaches_outside(&mut self, value: &Expr) -> bool {
+        let Some(ty) = self.recorded(value.span) else { return false };
+        let reaches = |kind| {
+            matches!(kind, Handle::Capability | Handle::Resource | Handle::ChannelEnd | Handle::Shared)
+        };
+        self.checker.handle_where(&ty, &reaches).is_some()
+    }
 }
 
 /// A call made only for the new value it gives, which leaves what it's given as it was, thrown

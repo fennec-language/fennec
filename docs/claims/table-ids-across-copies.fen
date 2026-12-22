@@ -26,7 +26,7 @@ def main(stdout: Stdout) fails Crashed:
     stdout.print(found(first, vex), found(second, vex), found(first, kit), found(second, kit))
 
     # Changed after a copy: the slot `ash` had is used again in one copy only.
-    _ = second.remove(ash)
+    second.remove(ash)
     rex = second.add("rex")
     stdout.print(rex, found(second, ash), found(first, ash), found(second, rex), found(first, rex))
 

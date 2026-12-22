@@ -106,7 +106,7 @@ extend list[T: Eq]:
     ## ```
     def discard(ref self, item: T):
         at = self.index(item) else return
-        _ = self.pop(at)
+        self.pop(at)
 
 extend list[T: Serializable]:
     ## Writes the list for `json.dumps`, `pack.dumps` and the rest, which call it.

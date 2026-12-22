@@ -17,7 +17,7 @@ def wait_a_second(clock: Clock) -> int:
     return (clock.now() - start).nanos
 
 def failed[T](run: () -> T fails IoError) -> bool:
-    _ = run() except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
+    run() except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         return True
     return False
 

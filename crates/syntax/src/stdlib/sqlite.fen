@@ -10,9 +10,9 @@
 ## path = "notes.txt"
 ## hash = "5d41402a"
 ## with sqlite.open(fs, "index.db")? as db:
-##     _ = db.execute(t"create table if not exists entries (path text primary key, hash text)")?
+##     db.execute(t"create table if not exists entries (path text primary key, hash text)")?
 ##     with db.transaction()? as tx:
-##         _ = tx.execute(t"insert into entries values ({path}, {hash})")?
+##         tx.execute(t"insert into entries values ({path}, {hash})")?
 ##     rows = db.query[Indexed](t"select path, hash from entries where path = {path}")?
 ##     assert rows == [Indexed(path="notes.txt", hash="5d41402a")]
 ## ```
@@ -38,8 +38,8 @@ from std.sql import SqlError, SqlValue, rows_as
 ## from std import sqlite
 ##
 ## with sqlite.open(fs, "notes.db")? as db:
-##     _ = db.execute(t"create table notes (title text)")?
-##     _ = db.execute(t"insert into notes values ('first')")?
+##     db.execute(t"create table notes (title text)")?
+##     db.execute(t"insert into notes values ('first')")?
 ##     stdout.print(db.query[str](t"select title from notes")?)
 ## ```
 ## ```output
@@ -62,7 +62,7 @@ def opened(fs: Fs, path: str) -> Database fails SqlError:
 ## from std import sqlite
 ##
 ## with sqlite.open(fs, "shop.db")? as db:
-##     _ = db.execute(t"create table items (name text, price integer)")?
+##     db.execute(t"create table items (name text, price integer)")?
 ##     added = db.execute(t"insert into items values ('nail', 2), ('saw', 30)")?
 ##     most = 10
 ##     cheap = db.query[str](t"select name from items where price < {most}")?
@@ -81,7 +81,7 @@ export struct Database:
     ## from std import sqlite
     ##
     ## with sqlite.open(fs, "tasks.db")? as db:
-    ##     _ = db.execute(t"create table tasks (name text, done integer)")?
+    ##     db.execute(t"create table tasks (name text, done integer)")?
     ##     stdout.print(db.execute(t"insert into tasks values ('a', 0), ('b', 0), ('c', 1)")?)
     ##     stdout.print(db.execute(t"update tasks set done = 1 where done = 0")?)
     ## ```
@@ -104,8 +104,8 @@ export struct Database:
     ##     score: int
     ##
     ## with sqlite.open(fs, "game.db")? as db:
-    ##     _ = db.execute(t"create table players (name text, score integer)")?
-    ##     _ = db.execute(t"insert into players values ('ana', 9), ('bo', 4)")?
+    ##     db.execute(t"create table players (name text, score integer)")?
+    ##     db.execute(t"insert into players values ('ana', 9), ('bo', 4)")?
     ##     least = 5
     ##     stdout.print(db.query[Player](t"select name, score from players where score > {least}")?)
     ##     stdout.print(db.query[int](t"select count(*) from players")?)
@@ -126,10 +126,10 @@ export struct Database:
     ## from std import sqlite
     ##
     ## with sqlite.open(fs, "bank.db")? as db:
-    ##     _ = db.execute(t"create table accounts (owner text, cents integer)")?
+    ##     db.execute(t"create table accounts (owner text, cents integer)")?
     ##     with db.transaction()? as tx:
-    ##         _ = tx.execute(t"insert into accounts values ('ana', 500)")?
-    ##         _ = tx.execute(t"insert into accounts values ('bo', 100)")?
+    ##         tx.execute(t"insert into accounts values ('ana', 500)")?
+    ##         tx.execute(t"insert into accounts values ('bo', 100)")?
     ##     stdout.print(db.query[int](t"select sum(cents) from accounts")?)
     ## ```
     ## ```output
@@ -151,12 +151,12 @@ export struct Database:
 ##
 ## def paid(db: Database, cents: int) fails SqlError:
 ##     with db.transaction()? as tx:
-##         _ = tx.execute(t"update wallets set cents = cents - {cents} where owner = 'ana'")?
-##         _ = tx.execute(t"update wallets set cents = cents + {cents} where owner = 'bo'")?
+##         tx.execute(t"update wallets set cents = cents - {cents} where owner = 'ana'")?
+##         tx.execute(t"update wallets set cents = cents + {cents} where owner = 'bo'")?
 ##
 ## with sqlite.open(fs, "wallets.db")? as db:
-##     _ = db.execute(t"create table wallets (owner text, cents integer check (cents >= 0))")?
-##     _ = db.execute(t"insert into wallets values ('ana', 50), ('bo', 0)")?
+##     db.execute(t"create table wallets (owner text, cents integer check (cents >= 0))")?
+##     db.execute(t"insert into wallets values ('ana', 50), ('bo', 0)")?
 ##     paid(db, cents=30)?
 ##     paid(db, cents=30) except why:
 ##         stdout.print("refused:", why)
@@ -176,7 +176,7 @@ export struct Transaction:
     ## from std import sqlite
     ##
     ## with sqlite.open(fs, "log.db")? as db:
-    ##     _ = db.execute(t"create table lines (words text)")?
+    ##     db.execute(t"create table lines (words text)")?
     ##     with db.transaction()? as tx:
     ##         stdout.print(tx.execute(t"insert into lines values ('one'), ('two')")?)
     ##         stdout.print(tx.execute(t"delete from lines where words = 'one'")?)
@@ -195,9 +195,9 @@ export struct Transaction:
     ## from std import sqlite
     ##
     ## with sqlite.open(fs, "seen.db")? as db:
-    ##     _ = db.execute(t"create table seen (name text)")?
+    ##     db.execute(t"create table seen (name text)")?
     ##     with db.transaction()? as tx:
-    ##         _ = tx.execute(t"insert into seen values ('ana')")?
+    ##         tx.execute(t"insert into seen values ('ana')")?
     ##         stdout.print(tx.query[str](t"select name from seen")?, db.query[str](t"select name from seen")?)
     ##     stdout.print(db.query[str](t"select name from seen")?)
     ## ```

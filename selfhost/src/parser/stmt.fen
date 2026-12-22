@@ -62,7 +62,7 @@ extend Parser:
         if word == "ref": return self.ref_declaration()?
         if word not in ["return", "fail", "yield", "assert", "break", "continue", "pass"]:
             return self.expr_or_assign()?
-        _ = self.advance()
+        self.advance()
         match word:
             case "return":
                 if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent): return .Return(None)
@@ -102,7 +102,7 @@ extend Parser:
     ## except InvalidValue(): 0`. `None` for anything else, which is told in words. It's read only to
     ## say so: the program is refused either way.
     def try_rewritten(ref self) -> str?:
-        _ = self.advance()
+        self.advance()
         if not self.eat_punct(":"): return None
         tried = self.block() except Diagnostic():
             return None
@@ -111,7 +111,7 @@ extend Parser:
         match self.peek():
             case .Name(name): error = name
             case _: return None
-        _ = self.advance()
+        self.advance()
         if not self.eat_punct(":"): return None
         handled = self.block() except Diagnostic():
             return None
@@ -177,7 +177,7 @@ extend Parser:
         value = self.or_expr()?
         mut otherwise = list[Stmt]()
         if self.eat_keyword("else") or self.eat_keyword("except"):
-            _ = self.expect_punct(":")?
+            self.expect_punct(":")?
             otherwise = self.block()?
         else:
             self.end_line()?
@@ -190,7 +190,7 @@ extend Parser:
         at = self.span()
         name = self.name("a name after `shared`")?
         target = Expr(kind=.Name(name), span=at)
-        _ = self.expect_punct("=")?
+        self.expect_punct("=")?
         self.value_at_top = True
         value = self.expr()?
         ty = TypeExpr(name="shared", args=[], optional=False, span=word)
@@ -206,7 +206,7 @@ extend Parser:
         name = self.name("a name after `ref`")?
         target = Expr(kind=.Name(name), span=at)
         if self.peek() != .Punct("="): fail Diagnostic(message=message, span=word.to(at))
-        _ = self.advance()
+        self.advance()
         value = self.expr()?
         ty = TypeExpr(name="ref", args=[], optional=False, span=word)
         return .Assign(target, None, value, declare_mut=False, ty=ty)
@@ -218,7 +218,7 @@ extend Parser:
         return Stmt(kind=kind, span=span)
 
     def mut_declaration(ref self) -> StmtKind fails Diagnostic:
-        _ = self.advance()
+        self.advance()
         target = self.expr()?
         if not is_name_expr(target):
             fail Diagnostic(
@@ -228,7 +228,7 @@ extend Parser:
         mut ty: TypeExpr? = None
         if self.eat_punct(":"):
             ty = self.type_expr()?
-        _ = self.expect_punct("=")?
+        self.expect_punct("=")?
         value = self.assigned()?
         return .Assign(target, None, value, declare_mut=True, ty=ty)
 
@@ -238,7 +238,7 @@ extend Parser:
         mut target = self.expr()?
         if is_name_expr(target) and self.eat_punct(":"):
             ty = self.type_expr()?
-            _ = self.expect_punct("=")?
+            self.expect_punct("=")?
             value = self.assigned()?
             return .Assign(target, None, value, declare_mut=False, ty=ty)
         if self.at_punct(","):
@@ -299,7 +299,7 @@ extend Parser:
                         span=self.prev_span().to(self.span()),
                         help="write `elif`, then the condition",
                     )
-                _ = self.expect_punct(":")?
+                self.expect_punct(":")?
                 otherwise = self.block()?
                 break
             else:
@@ -318,7 +318,7 @@ extend Parser:
                 help="take out the `,` and the message: a failed `assert` shows its line and the values in it, and a `#` comment above it can say why",
             )
         if not self.at_fails(): return .Assert(value)
-        _ = self.advance()
+        self.advance()
         at = self.span()
         pattern = self.pattern()?
         arm = MatchArm(pattern=pattern, guard=None, body=[], span=at.to(self.prev_span()))
@@ -332,7 +332,7 @@ extend Parser:
                 span=self.span(),
                 help="to act on a failure, handle it with `except why:`, and tell failures apart with `case` arms under it",
             )
-        _ = self.expect_punct(":")?
+        self.expect_punct(":")?
         return (cond, self.block()?)
 
     def while_stmt(ref self) -> Stmt fails Diagnostic:
@@ -379,11 +379,11 @@ extend Parser:
         start = self.advance().span
         bracketed = self.brackets_name_values(0, lock=lock)
         if bracketed:
-            _ = self.advance()
+            self.advance()
         alone = lock and self.at_names_alone()
         items, names = self.names_alone()? if alone else self.with_items(bracketed)?
         if bracketed:
-            _ = self.expect_punct(")")?
+            self.expect_punct(")")?
         held = len(items)
         mut value = items[0]
         if held > 1:
@@ -409,7 +409,7 @@ extend Parser:
                 span=value.span,
                 help="write `lock rooms[name] as room:` to read it, or `lock rooms[name] as ref room:` to change it",
             )
-        _ = self.expect_punct(":")?
+        self.expect_punct(":")?
         body = self.block()?
         return Stmt(
             kind=.With(value, names=names, body=body, lock=lock),

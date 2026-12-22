@@ -6,7 +6,7 @@ from std import compress
 
 ## Why reading fails, or "read".
 def why_not(run: () -> bytes fails InvalidValue) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "read"
 

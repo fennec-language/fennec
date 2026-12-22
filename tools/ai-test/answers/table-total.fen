@@ -6,7 +6,7 @@ struct Unit:
 def main(stdout: Stdout):
     mut units = Table[Unit]()
     for hp in [5, 10, 20]:
-        _ = units.add(Unit(hp=hp))
+        units.add(Unit(hp=hp))
     mut total = 0
     for unit in units:
         total += unit.hp

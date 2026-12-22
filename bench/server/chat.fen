@@ -32,7 +32,7 @@ def hub(inbox: Inbox[Note]):
                 for member in rooms[room].values():
                     member.send(line) except Closed():
                         pass
-            case .Left(name, room): _ = rooms[room].pop(name)
+            case .Left(name, room): rooms[room].pop(name)
 
 ## One connection: it joins its room, then hands the hub each line it sends, until it hangs up.
 def attend(conn: Connection, to_hub: Sender[Note]) fails NetError | Closed | Crashed:

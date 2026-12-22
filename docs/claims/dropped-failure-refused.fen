@@ -1,0 +1,13 @@
+error Full:
+    Now
+
+def push(ref line: list[int], x: int) -> int fails Full:
+    if len(line) == 2: fail .Now
+    line.append(x)
+    return len(line)
+
+def main(stdout: Stdout):
+    mut line = [1]
+    # error: this can fail, but nothing handles it
+    push(ref line, 2)
+    stdout.print(line)

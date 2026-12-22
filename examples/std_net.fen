@@ -7,7 +7,7 @@ from std.net import Connection, NetError, Response
 from std.time import Duration
 
 def reason[T](run: () -> T fails NetError) -> str:
-    _ = run() except why:
+    run() except why:
         return why.message()
     return "it worked"
 
@@ -185,7 +185,7 @@ def main(stdout: Stdout, net: Net):
                 stdout.print(client.read_line()?)
                 # The server's end is still open but sends nothing more, so a read with a
                 # timeout gives up.
-                _ = client.read_line(timeout=Duration.millis(50)) except why:
+                client.read_line(timeout=Duration.millis(50)) except why:
                     case .TimedOut(after=after):
                         stdout.print("nothing came in", after.as_millis(), "ms")
                         ""

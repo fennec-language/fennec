@@ -121,7 +121,7 @@ struct Checker:
 
     def check_written(ref self, written: TypeExpr?, generics: list[str]):
         if written is None: return
-        _ = self.program.resolve_in(written, generics) except problem:
+        self.program.resolve_in(written, generics) except problem:
             self.diagnostics.append(problem)
             return
 

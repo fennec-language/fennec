@@ -7,13 +7,13 @@ from std.time import Duration
 
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def why[T](run: () -> T fails NetError) -> str:
-    _ = run() except error:
+    run() except error:
         return error.message()
     return "fine"
 
 ## Whether `run` fails with `Closed`.
 def closes[T](run: () -> T fails NetError) -> bool:
-    _ = run() except error:
+    run() except error:
         case .Closed: return True
         case .NotFound() | .Refused() | .TimedOut() | .Denied() | .Tls() | .Status() | .Other():
             return False
@@ -131,9 +131,9 @@ test "UDP refuses an address without a port, a host outside the test, and a port
 def received(net: Net, timeout: Duration?) -> str fails NetError:
     with net.udp(port=9010)? as socket:
         if timeout is None:
-            _ = socket.receive()?
+            socket.receive()?
         else:
-            _ = socket.receive(timeout=timeout)?
+            socket.receive(timeout=timeout)?
     return "received"
 
 ## Bytes as text, or "?" when they aren't UTF-8.

@@ -427,7 +427,7 @@ fn failing_inside_a_match_or_with_context_counts() {
                 case _: n
 
         def b(fs: Fs, path: str):
-            fs.read_text(path)? from Unreadable(path)
+            return fs.read_text(path)? from Unreadable(path)
     ";
     assert_eq!(returns(program, "a"), Ok(result(Type::Int, named("Oops"))));
     assert_eq!(returns(program, "b"), Ok(result(Type::Str, named("Unreadable"))));

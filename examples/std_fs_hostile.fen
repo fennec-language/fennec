@@ -4,12 +4,12 @@
 # since C code would stop at it and reach another file than the one named. Links that lead out
 # are refused too; a test's file system has none, so the runtime's own tests cover them.
 def why(run: () -> str fails IoError) -> str:
-    _ = run() except failed:
+    run() except failed:
         return failed.message()
     return "read"
 
 def case_of(run: () -> str fails IoError) -> str:
-    _ = run() except failed:
+    run() except failed:
         case .NotFound(): return "NotFound"
         case .PermissionDenied(): return "PermissionDenied"
         case .AlreadyExists(): return "AlreadyExists"

@@ -335,7 +335,7 @@ def main(stdout: Stdout):
     units[ash].health -= 10
     stdout.print(units[ash].health, units[vex].target == ash)
 
-    _ = units.remove(ash)
+    units.remove(ash)
     # None: a stale Id finds nothing
     stdout.print(units.get(ash))
 ```
@@ -604,7 +604,7 @@ An `except why:` block after `x =` can also give `x` a value as its last line, r
 - `fails A | B` combines failures from different places, and `?` passes any of them up as it is. A function type can say it too: `(str) -> int fails ParseError | RangeError`.
 - `f().expect("reason")` says a call can't fail here, and crashes with that reason if it does. The reason has to say something. `_ = f()` on a call that can fail is a compile error, so a failure is always handled.
 - A run-time bug is different from a failure. `xs[i]` out of range stops the program with a clear message, because there's nothing sensible to handle.
-- Ignoring a returned value is a compile error, and `_ = call()` throws one away on purpose.
+- A line that only works out a value and drops it, as `sorted(scores)` does, is a compile error, and `_ = call()` throws one away on purpose. A call that changes something, like `names.pop()`, can drop what it gives back.
 - `xs.get(i)` gives an optional, for an index that might not be there.
 - There's no `exit()`. A failure out of `main` prints to stderr and exits with code 1, and `def main(...) -> int:` exits with the `int` it gives back.
 

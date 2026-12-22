@@ -12,7 +12,7 @@ def main(stdout: Stdout):
     stdout.print(len(squares), squares.capacity() >= len(squares), squares[4])
     squares.reserve(20)
     stdout.print(squares.capacity() >= len(squares) + 20)
-    _ = squares.pop()
+    squares.pop()
     stdout.print(len(squares), squares.capacity() >= len(squares))
     mut names = ["fox"]
     names.reserve(1)

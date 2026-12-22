@@ -18,7 +18,7 @@ def main(stdout: Stdout):
 
     mut units = Table[Unit]()
     first = units.add(Unit(health=1))
-    _ = units.add(Unit(health=2))
+    units.add(Unit(health=2))
     for unit_id, ref unit in units.items():
         if unit_id == first:
             unit.health += 100

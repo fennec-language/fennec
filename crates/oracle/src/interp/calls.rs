@@ -1262,6 +1262,7 @@ const TYPED_INTRINSICS: &[&str] = &[
     "std.intrinsics.shape_hash",
     "std.intrinsics.layout",
     "std.intrinsics.shape_locked",
+    "std.intrinsics.saves_by_hand",
     "std.intrinsics.type_name",
 ];
 
@@ -1272,6 +1273,7 @@ impl Interp {
         Ok(match path {
             "std.intrinsics.shape_hash" => Value::Int(self.shape_hash(&ty)?),
             "std.intrinsics.layout" => Value::Str(Text::from(self.layout(&ty)?)),
+            "std.intrinsics.saves_by_hand" => Value::Bool(self.saves_by_hand(&ty, &mut Vec::new())?),
             // `pack_lock()` is empty, so no type's layout is locked.
             "std.intrinsics.shape_locked" => Value::Bool(false),
             _ => match ty.source() {

@@ -1,0 +1,20 @@
+# A `serialize` writes one value: a second would come out as other JSON, as `21.51.5` here.
+from std import json
+
+struct Celsius:
+    degrees: float
+
+    def serialize(self, ref out: Serializer):
+        out.float(self.degrees)
+        out.float(1.5)
+
+    def deserialize(ref src: Deserializer) -> Celsius fails ParseError:
+        return Celsius(degrees=src.float()?)
+
+struct Day:
+    name: str
+    highs: list[Celsius]
+
+def main(stdout: Stdout):
+    day = Day(name="Monday", highs=[Celsius(degrees=21.5)])
+    stdout.print(json.dumps(day))

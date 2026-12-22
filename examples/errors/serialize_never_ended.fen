@@ -1,0 +1,20 @@
+# A `serialize` that starts a record has to end it, or the JSON would be cut short.
+from std import json
+
+struct Celsius:
+    degrees: float
+
+    def serialize(self, ref out: Serializer):
+        out.record("Celsius", 1)
+        out.field("degrees", self.degrees)
+
+    def deserialize(ref src: Deserializer) -> Celsius fails ParseError:
+        return Celsius(degrees=src.float()?)
+
+struct Day:
+    name: str
+    highs: list[Celsius]
+
+def main(stdout: Stdout):
+    day = Day(name="Monday", highs=[Celsius(degrees=21.5)])
+    stdout.print(json.dumps(day))

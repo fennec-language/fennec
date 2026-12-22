@@ -1,6 +1,6 @@
 from std import base64
 from std.collections import Id
-from std.intrinsics import id_key, id_tag, new_tag, stop, text_byte, text_escape_at, text_of_code, text_part, text_plain_end, text_same_at, text_size, type_name
+from std.intrinsics import id_key, id_tag, new_tag, saves_by_hand, stop, text_byte, text_escape_at, text_of_code, text_part, text_plain_end, text_same_at, text_size, type_name
 from std.io import Reader, Writer, read_all
 from std.string import cut_input, quoted_input
 
@@ -539,6 +539,7 @@ struct JsonWriter:
 ## Native code runs `json.dumps` through this. Its options' defaults are `None` and `-1`, since the
 ## default a call leaves out is written into the program calling it, which may not import `JsonNames`.
 def native_dumps[T: Serializable](value: T, names: JsonNames? = None, indent = -1) -> str:
+    if saves_by_hand[T](): check_written(value, False)
     spelled = names else JsonNames.SnakeCase
     mut out = JsonWriter(_names=spelled, _indent=indent)
     value.serialize(ref out)
@@ -847,6 +848,193 @@ struct TableFinder:
             if not found:
                 return f"{at} is an Id that finds nothing in {where}: its item was taken out, or it's from another `Table[{kind}]`"
         return ""
+
+## Stops the program when a `serialize` written by hand doesn't write one whole value: nothing, a
+## second value, a value in a record with no field's name, or a record, tuple, case or union member
+## it starts and never ends, or ends and never started. Each would come out as broken text, or as
+## another value, with nothing said. The writers don't look, as what the compiler writes is always
+## whole: `dumps` asks for this first, only for a type `saves_by_hand` says yes to.
+def check_written[T: Serializable](value: T, exact: bool):
+    mut checker = WrittenChecker(_exact=exact)
+    checker.whole(value)
+    assert len(checker._open) == 0
+
+## Goes through what's being saved, writing nothing, counting the values where each one goes. It
+## goes into only what can hold a type that saves by hand.
+struct WrittenChecker:
+    ## What's open, innermost last: "serialize" where one of those started, and "record", "case",
+    ## "items" or "member" for what it opened since.
+    _open = list[str]()
+    ## How many values each of those holds so far.
+    _values = list[int]()
+    ## The types whose `serialize`s are running, innermost last.
+    _names = list[str]()
+    _exact = False
+
+    ## `x`, through its own `serialize`, which has to write one whole value.
+    def whole[T: Serializable](ref self, x: T):
+        if saves_by_hand[T]():
+            self._names.append(type_name[T]())
+            self._start("serialize")
+            x.serialize(ref self)
+            left = self._open[-1]
+            if left != "serialize":
+                self._wrong(f"starts a {called(left)} and never ends it with `{ended_by(left)}`")
+            if self._values[-1] == 0:
+                self._wrong("writes nothing, where one value goes")
+            self._finish()
+            _ = self._names.pop()
+
+    def _wrong(self, what: str):
+        stop(f"`{self._names[-1]}`'s `serialize` {what}")
+
+    def _start(ref self, what: str):
+        self._open.append(what)
+        self._values.append(0)
+
+    def _finish(ref self):
+        _ = self._open.pop()
+        _ = self._values.pop()
+
+    ## One value is written here.
+    def _one(ref self):
+        inside = self._open[-1]
+        if inside == "record":
+            self._wrong("writes a value in a record without its name: write it with `field`")
+        if inside == "items":
+            self._wrong("writes a value among a tuple's items on its own: write it with `item`")
+        if inside == "case":
+            self._wrong("writes past the end of a case's fields: `end` goes twice after `case_record`")
+        if self._values[-1] == 1:
+            self._wrong("writes a second value where one goes")
+        self._values[-1] += 1
+
+    def _end(ref self, what: str):
+        inside = self._open[-1]
+        if inside != what:
+            ending = "" if inside == "serialize" else f", inside a {called(inside)}"
+            self._wrong(f"calls `{ended_by(what)}` with no {called(what)} to end{ending}")
+        if what == "member" and self._values[-1] == 0:
+            self._wrong("writes nothing in a union's member, where one value goes")
+        self._finish()
+
+    def int(ref self, value: int):
+        self._one()
+
+    def u64(ref self, value: u64):
+        self._one()
+
+    def float(ref self, value: float):
+        self._one()
+
+    def f32(ref self, value: f32):
+        self._one()
+
+    def bool(ref self, value: bool):
+        self._one()
+
+    def text(ref self, value: str):
+        self._one()
+
+    def bytes(ref self, value: bytes):
+        self._one()
+
+    def none(ref self):
+        self._one()
+
+    def value[T: Serializable](ref self, x: T):
+        self._one()
+        self.whole(x)
+
+    def some[T: Serializable](ref self, x: T):
+        self._one()
+        self.whole(x)
+
+    def sequence[T: Serializable](ref self, items: list[T]):
+        self._one()
+        if saves_by_hand[T]():
+            for item in items:
+                self.whole(item)
+
+    def map[K: Serializable, V: Serializable](ref self, pairs: list[(K, V)]):
+        self._one()
+        if saves_by_hand[K]():
+            for key, _ in pairs:
+                self.whole(key)
+        if saves_by_hand[V]():
+            for _, value in pairs:
+                self.whole(value)
+
+    def record(ref self, name: str, count: int):
+        self._one()
+        self._start("record")
+
+    def field[T: Serializable](ref self, name: str, x: T):
+        if self._open[-1] != "record":
+            self._wrong(f"writes the field `{name}` with no record started")
+        self.whole(x)
+
+    def renamed[T: Serializable](ref self, name: str, x: T):
+        self.field(name, x)
+
+    def items(ref self, name: str, count: int):
+        self._one()
+        self._start("items")
+
+    def item[T: Serializable](ref self, x: T):
+        if self._open[-1] != "items":
+            self._wrong("writes an item with no tuple started")
+        self.whole(x)
+
+    def end_items(ref self):
+        self._end("items")
+
+    def end(ref self):
+        self._end("case" if self._open[-1] == "case" else "record")
+
+    def enum_case(ref self, name: str, case_name: str, at: int):
+        self._one()
+
+    def case_record(ref self, name: str, case_name: str, at: int, count: int):
+        self._one()
+        self._start("case")
+        self._start("record")
+
+    def member(ref self, name: str, at: int):
+        self._one()
+        self._start("member")
+
+    def end_member(ref self):
+        self._end("member")
+
+    def table[T: Serializable](ref self, kind: str, ids: list[Id[T]], items: list[T]):
+        self.sequence(items)
+
+    def exact(self) -> bool:
+        return self._exact
+
+    def slots[T: Serializable](
+        ref self,
+        kind: str,
+        tags: list[int],
+        slots: list[int],
+        items: list[T],
+    ):
+        self.sequence(items)
+
+    def id(ref self, kind: str, key: int, tag: int):
+        self._one()
+
+## What a message calls something a `serialize` starts, and what ends it.
+def called(what: str) -> str:
+    if what == "items": return "tuple"
+    if what == "member": return "union's member"
+    return what
+
+def ended_by(what: str) -> str:
+    if what == "items": return "end_items"
+    if what == "member": return "end_member"
+    return "end"
 
 ## Whether an `Id` of `kind`, by its `id_key` and tag, finds its item in the `Table` of that kind
 ## saved slot for slot, given each slot's tag as `table_slot_tags` gives them: so it can be saved

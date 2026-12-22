@@ -369,9 +369,14 @@ pub(super) fn is_set(state: &State, block: &[u64]) -> bool {
     kind(state, block).is_some_and(|(_, value)| value == Word::Nothing)
 }
 
-/// How many keys a table with `slots` slots holds before it grows.
+/// How many keys a table with `slots` slots holds before it grows: half as many as its slots, and
+/// two more, so the smallest table holds six. The fuller a table, the more slots a lookup walks past,
+/// and the worse the processor guesses how many: at three quarters full, `struct_keys` and
+/// `k_nucleotide` took a fifth longer. A block has room for only as many entries as its table holds,
+/// so emptier slots don't make programs hold more: those two peak lower than they did. Native code
+/// works it out the same way.
 pub fn capacity(slots: usize) -> usize {
-    slots - slots / 4
+    slots / 2 + 2
 }
 
 /// An int key's hash. Native code works it out the same way.

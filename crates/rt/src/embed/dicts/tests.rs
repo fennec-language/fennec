@@ -160,6 +160,18 @@ fn keys_that_differ_in_a_few_bits_spread_over_a_dict_s_slots() {
     assert!(walked(points) < 6_000, "points of floats");
 }
 
+/// A table is never full, so a lookup for a key it doesn't hold always ends, and past the smallest
+/// ones it's never much more than half full, which keeps lookups short.
+#[test]
+fn a_table_grows_when_half_full() {
+    assert_eq!(super::capacity(super::MIN_SLOTS), 6);
+    for power in 3..40 {
+        let slots = 1 << power;
+        assert!(super::capacity(slots) < slots, "{slots} slots");
+        assert_eq!(super::capacity(slots), slots / 2 + 2);
+    }
+}
+
 /// A fixed seed, as a test or a replay has, fixes only the fast hash's: the strong hash's key is
 /// random in every run. With it fixed too, keys chosen to collide under a seed whoever chose them
 /// knows could be chosen to collide under the strong hash as well.

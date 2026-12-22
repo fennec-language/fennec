@@ -1523,8 +1523,8 @@ room:
   %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}
   %mask = load i64, ptr %mask_at
   %count = add i64 %mask, 1
-  %quarter = lshr i64 %count, 2
-  %holds = sub i64 %count, %quarter
+  %half = lshr i64 %count, 1
+  %holds = add nuw i64 %half, 2
   %fits = icmp ult i64 %used, %holds
   br i1 %fits, label %add, label %no
 add:
@@ -2650,8 +2650,8 @@ room:
   %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}
   %mask = load i64, ptr %mask_at
   %count = add i64 %mask, 1
-  %quarter = lshr i64 %count, 2
-  %holds = sub i64 %count, %quarter
+  %half = lshr i64 %count, 1
+  %holds = add nuw i64 %half, 2
   %fits = icmp ult i64 %used, %holds
   br i1 %fits, label %add, label %no
 add:

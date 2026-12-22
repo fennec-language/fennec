@@ -4981,6 +4981,35 @@ mod tests {
             .map_or_else(String::new, |unit| unit.text))
     }
 
+    /// A crash under a lock lets go of what the function holds before it gives the lock back: a
+    /// text made under the lock is in the lock's table, which the next thread to take the lock
+    /// has once it's given back, so letting go of it after raced that thread (#2859). On threads,
+    /// where the lock is given back with `fennec_shared_leave`, the texts the function holds are let
+    /// go of before it, and only the handle, the `shared` cell itself, after.
+    #[test]
+    fn a_crash_lets_go_of_what_it_made_under_a_lock_before_leaving_it() -> Result<(), String> {
+        let source = "from std.concurrent import Crashed\n\nstruct Shelf:\n    items: list[str]\n    total: int\n\ndef crashes(shelf: shared Shelf, turn: int, limits: list[int]):\n    lock shelf as ref held:\n        note = f\"made under the lock in turn {turn}, a text long enough for a block of its own\"\n        held.total += limits[turn % 5 + 2]\n        held.items.append(note)\n    return\n\ndef main(stdout: Stdout) fails Crashed:\n    shared shelf = Shelf(items=[], total=0)\n    with launch(() => crashes(shelf, turn=1, limits=[1, 2]))?:\n        pass\n    lock shelf as held:\n        stdout.print(held.total)\n";
+        let text = text_of(source, "crashes")?;
+        let prop = text.get(text.find("prop:").ok_or("no way out on a crash")?..).unwrap_or_default();
+        let left = prop.find("@fennec_shared_leave(").ok_or_else(|| text.clone())?;
+        let after = prop.get(left..).unwrap_or_default();
+        let out = after.find("\n  ret ").unwrap_or(after.len());
+        let texts = |part: &str| part.matches("= load [3 x i64], ptr %l").count();
+        assert!(texts(prop.get(..left).unwrap_or_default()) > 0, "{text}");
+        assert_eq!(texts(after.get(..out).unwrap_or_default()), 0, "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn zz_dump() -> Result<(), String> {
+        let path = std::env::var("ZZ_SRC").map_err(|e| e.to_string())?;
+        let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let function = std::env::var("ZZ_FN").map_err(|e| e.to_string())?;
+        let text = text_of(&source, &function)?;
+        std::fs::write(format!("{path}.{function}.ll"), &text).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// A list whose items hold no blocks, ints or a struct of plain fields, is cleared by setting
     /// its length to 0, with no call; one whose items hold blocks calls the runtime, which lets
     /// go of them.

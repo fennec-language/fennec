@@ -252,6 +252,8 @@ fn a_parked_receive_times_out_and_a_stop_cuts_one_short() {
     let quiet = channel_new(1);
     QUIET.store(quiet, Ordering::SeqCst);
     let task = launch(waits_for_nothing);
+    // On a busy machine the task may start after the 20 ms are up, and be stopped in its first wait.
+    until("timed out of its first wait", || TIMED.load(Ordering::SeqCst) == TIMED_OUT);
     let mut failure = 0;
     assert_eq!(launch_end(task, 20 * MILLISECOND, 0, &mut failure), 0, "stopped, quietly");
     assert_eq!(noted(quiet), (0, 0), "the wait that timed out and the one stopped each took its note back");
@@ -553,6 +555,46 @@ fn ranges_waiting_after_a_crash_beside_a_task_at_work_wake_each_other_only_as_th
     at_work.ended(false);
     assert_eq!(got, [(TIMED_OUT, 0); 3], "nothing came, and the task at work kept their waits going");
     assert!(woken < 20, "{woken} wakes");
+    finish();
+}
+
+/// The same ranges all waiting on one channel, as those taking work from one queue do. Waking one
+/// tells the channel's condition, which wakes them all, and so does a wake that comes late, for a
+/// wait just over. Each one woken for no change of its own took it for a change, and told its
+/// caller again, waking the others, who each told in turn: main's Windows tests saw 440 wakes in
+/// the 300 ms, from late ones alone.
+#[test]
+fn ranges_waiting_on_one_channel_after_a_crash_wake_each_other_only_as_they_start() {
+    use super::super::threads::{Calling, Launcher, range_off_its_caller_ends, range_off_its_caller_starts};
+    begin();
+    let caller = Launcher::here();
+    let at_work = Launcher::under(&caller, false, None);
+    let crashed = Launcher::under(&caller, false, None);
+    crashed.ended(true);
+    let mut calling = Calling::here();
+    calling.waits();
+    let channel = channel_new(1);
+    let ranges: Vec<_> = (0..8)
+        .map(|_| {
+            let calling = calling.clone();
+            std::thread::spawn(move || {
+                begin();
+                let range = range_off_its_caller_starts(&calling);
+                let got = receive(channel, 300 * MILLISECOND);
+                range_off_its_caller_ends(range);
+                finish();
+                got
+            })
+        })
+        .collect();
+    let got: Vec<(i64, i64)> = ranges.into_iter().map(|range| range.join().unwrap()).collect();
+    let woken = caller.waits_woken();
+    caller.crash_said(&crashed);
+    at_work.ended(false);
+    channel_free(channel);
+    assert_eq!(got, [(TIMED_OUT, 0); 8], "nothing came, and the task at work kept their waits going");
+    // Each tells the seven others at most once.
+    assert!(woken <= 8 * 7, "{woken} wakes");
     finish();
 }
 

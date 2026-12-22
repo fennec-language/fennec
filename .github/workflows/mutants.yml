@@ -83,7 +83,8 @@ jobs:
           mutants=$(grep -c . <<< "$listed" || true)
           echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
           [ "$mutants" -gt 0 ] || echo "No mutant in this change, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
-          mapfile -t mutated < <(cut -d: -f1 <<< "$listed" | sort -u)
+          files=$(cut -d: -f1 <<< "$listed")
+          mapfile -t mutated <<< "$files"
           [ "$mutants" -eq 0 ] || git diff HEAD^1 -- "${mutated[@]}" > changes.diff
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline

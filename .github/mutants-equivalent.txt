@@ -162,3 +162,8 @@ crates/check/src/holds.rs
 delete field unseen from struct Held expression in Walk<'c>::hand_over
 None => Held { capabilities: self.everything(), unseen: true, ..Held::default() },
 Never runs in a program that checks: a value is handed over only as a call's argument or receiver, a build's field or an operator's side, and the check types each of those where it's written, so `value_type` always finds its type.
+
+crates/fmt/src/lib.rs
+replace - with / in one_form
+let after_lock = at > 0 && kind(at - 1) == Some(Name) && text(at - 1) == Some("lock");
+Asks whether the token itself is a name, not the one before it. Only a name followed by an arrow uses the answer, so that's always so, and only a name reads `lock`: a string's text has its quotes.

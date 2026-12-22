@@ -1,0 +1,2 @@
+def e(t:t)->t:
+ lock a=>t as r:t

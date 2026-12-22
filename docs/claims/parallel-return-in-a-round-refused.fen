@@ -12,5 +12,6 @@ def parsed(texts: list[str], stdout: Stdout):
         stdout.print(value)
 
 def given(texts: list[str]) -> Iterator[str]:
-    for text in parallel(texts): yield text
+    for text in parallel(texts):
+        yield text
     # error: a `parallel` round can't `yield`: its rounds run at once, so one can't leave the function while the others run

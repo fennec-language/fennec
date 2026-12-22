@@ -3,8 +3,39 @@
 # tracks is held to `fennec fmt --check`. Each listed file must be one git tracks that still
 # doesn't parse or isn't formatted, or the check fails, so no file stays listed past its reason.
 crates/fennec/tests/fixtures/old_failure_forms.fen	# the failure forms Fennec dropped, each refused with its fix by syntax_errors.rs and cli.rs: "a `with` source's cleanup is written `lend x except:`"
+docs/claims/as-underscore-refused.fen	# a claim of the language page, shown by the syntax error "`except` and its case need a `:`" its `# error:` line names
+docs/claims/assert-fails-outside-an-assert-refused.fen	# a claim of the language page, shown by the syntax error "`fails` checks a failure only in `assert`" its `# error:` line names
+docs/claims/bare-except-refused.fen	# a claim of the language page, shown by the syntax error "`except` names the failure it handles" its `# error:` line names
+docs/claims/default-first-in-a-case-refused.fen	# a claim of the language page, shown by the syntax error "`to` has no default, so it has to come before the ones that do" its `# error:` line names
+docs/claims/default-first-in-a-error-refused.fen	# a claim of the language page, shown by the syntax error "`path` has no default, so it has to come before the ones that do" its `# error:` line names
+docs/claims/default-first-in-a-struct-refused.fen	# a claim of the language page, shown by the syntax error "`value` has no default, so it has to come before the ones that do" its `# error:` line names
+docs/claims/else-as-refused.fen	# a claim of the language page, shown by the syntax error "a failure is handled with `except why:`: `else` is for a value that's missing" its `# error:` line names
+docs/claims/except-arms-and-statements-refused.fen	# a claim of the language page, shown by the syntax error "expected the end of the line, found `InvalidValue`" its `# error:` line names
+docs/claims/except-names-refused.fen	# a claim of the language page, shown by the syntax error "`TimedOut` after `except` would name any failure" its `# error:` line names
+docs/claims/except-statement-after-an-arm-refused.fen	# a claim of the language page, shown by the syntax error "expected `case`, found `stdout`" its `# error:` line names
+docs/claims/export-on-a-method-refused.fen	# a claim of the language page, shown by the syntax error "a field or method has no `export` of its own" its `# error:` line names
+docs/claims/failing-call-as-an-argument-refused.fen	# a claim of the language page, shown by the syntax error "`except` goes after a whole right side, a bare call or `return`" its `# error:` line names
+docs/claims/failing-call-as-an-operand-refused.fen	# a claim of the language page, shown by the syntax error "`except` goes after a whole right side, a bare call or `return`" its `# error:` line names
+docs/claims/for-takes-only-a-question-mark-refused.fen	# a claim of the language page, shown by the syntax error "`except` goes after a whole right side, a bare call or `return`" its `# error:` line names
+docs/claims/generator-cant-lend-refused.fen	# a claim of the language page, shown by the syntax error "expected a type, found `with`" its `# error:` line names
+docs/claims/method-named-with-a-keyword-refused.fen	# a claim of the language page, shown by the syntax error "expected a function name, found `for`" its `# error:` line names
+docs/claims/no-calling-c-refused.fen	# a claim of the language page, shown by the syntax error "`extern` is reserved: Fennec code has no `extern` or `unsafe`" its `# error:` line names
 docs/claims/no-classes-refused.fen	# the language page's claim that there are no classes, shown by the syntax error "Fennec doesn't have `class`" its `# error:` line names
+docs/claims/no-del-refused.fen	# a claim of the language page, shown by the syntax error "Fennec doesn't have `del`" its `# error:` line names
+docs/claims/no-destructors-refused.fen	# a claim of the language page, shown by the syntax error "Fennec doesn't have `__del__`" its `# error:` line names
+docs/claims/no-global-statement-refused.fen	# a claim of the language page, shown by the syntax error "Fennec doesn't have `global`" its `# error:` line names
 docs/claims/no-handle-keyword-refused.fen	# the language page's claim that there's no `handle` keyword, shown by the syntax error "expected the end of the line, found `Connection`" its `# error:` line names
+docs/claims/no-pub-refused.fen	# a claim of the language page, shown by the syntax error "`pub` is written `export` now" its `# error:` line names
+docs/claims/no-string-prefix-of-a-librarys-refused.fen	# a claim of the language page, shown by the syntax error "expected the end of the line, found a string" its `# error:` line names
+docs/claims/no-unsafe-refused.fen	# a claim of the language page, shown by the syntax error "`unsafe` is reserved: Fennec code has no `extern` or `unsafe`" its `# error:` line names
+docs/claims/one-line-if-beside-else-refused.fen	# a claim of the language page, shown by the syntax error "a one-line `if` and a fallback `else` need parentheses to share an expression" its `# error:` line names
+docs/claims/second-except-refused.fen	# a claim of the language page, shown by the syntax error "`except` goes after the call it handles" its `# error:` line names
+docs/claims/top-level-shared-name-refused.fen	# a claim of the language page, shown by the syntax error "expected `:`, found `=`" its `# error:` line names
+docs/claims/triple-quotes-ending-backslash-refused.fen	# a claim of the language page, shown by the syntax error "a `\` can't end a line in a string" its `# error:` line names
+docs/claims/triple-quotes-less-indent-refused.fen	# a claim of the language page, shown by the syntax error "unexpected character ```" its `# error:` line names
+docs/claims/triple-quotes-never-closed-refused.fen	# a claim of the language page, shown by the syntax error "unexpected character ```" its `# error:` line names
+docs/claims/two-underscores-refused.fen	# a claim of the language page, shown by the syntax error "`conn__lend1` has two underscores in a row, which only names the compiler writes in have" its `# error:` line names
+docs/claims/with-and-for-take-only-a-question-mark-refused.fen	# a claim of the language page, shown by the syntax error "`except` goes after a whole right side, a bare call or `return`" its `# error:` line names
 examples/errors/assert_message.fen	# an example of the syntax error "an `assert` takes no message after a `,`", pinned in its .err
 examples/errors/assign_to_tuple_with_op.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
 examples/errors/async_def.fen	# an example of the syntax error "Fennec doesn't have `async`", pinned in its .err

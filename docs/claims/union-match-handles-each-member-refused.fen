@@ -8,4 +8,5 @@ struct Square:
 def named(shape: Circle | Square) -> str:
     return match shape:
         # error: this `match` doesn't handle `Square`
-        case Circle(radius=_): "a circle"
+        case Circle(radius=_):
+            "a circle"

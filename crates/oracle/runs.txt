@@ -108,6 +108,7 @@ nested_functions_native.fen
 notes_added.fen
 numbers.fen
 object_receivers.fen
+operator_overloads.fen
 operators.fen
 own_equality.fen
 own_in.fen

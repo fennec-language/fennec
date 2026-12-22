@@ -66,6 +66,28 @@ fn python_decorator(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a type may define this operator, as `def +`: `!=` and the other comparisons come from
+/// `==` and `<`.
+fn is_defined_operator(punct: Punct) -> bool {
+    matches!(
+        punct,
+        Punct::Plus
+            | Punct::Minus
+            | Punct::Star
+            | Punct::Slash
+            | Punct::SlashSlash
+            | Punct::Percent
+            | Punct::StarStar
+            | Punct::Amp
+            | Punct::Pipe
+            | Punct::Caret
+            | Punct::ShiftLeft
+            | Punct::ShiftRight
+            | Punct::EqEq
+            | Punct::Lt
+    )
+}
+
 /// Whether `name` is one of Python's special names, as `__init__` or `__name__`: two underscores,
 /// a word, and two more.
 fn is_python_dunder(name: &str) -> bool {
@@ -841,22 +863,7 @@ impl Parser {
                 self.advance();
                 name
             }
-            Tok::P(
-                punct @ (Punct::Plus
-                | Punct::Minus
-                | Punct::Star
-                | Punct::Slash
-                | Punct::SlashSlash
-                | Punct::Percent
-                | Punct::StarStar
-                | Punct::Amp
-                | Punct::Pipe
-                | Punct::Caret
-                | Punct::ShiftLeft
-                | Punct::ShiftRight
-                | Punct::EqEq
-                | Punct::Lt),
-            ) => {
+            Tok::P(punct) if is_defined_operator(punct) => {
                 self.advance();
                 punct.text().to_owned()
             }

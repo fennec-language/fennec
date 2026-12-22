@@ -104,8 +104,8 @@ def python_dunder(name: str, span: Span) -> Diagnostic:
 ## The operator a Python special method's word stands for, as `+` for `add`.
 def dunder_operator(word: str) -> str?:
     words = [
-        "add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "and", "or", "xor", "lshift", "rshift",
-        "eq", "lt",
+        "add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "and", "or", "xor", "lshift",
+        "rshift", "eq", "lt",
     ]
     operators = ["+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "==", "<"]
     for at, each in enumerate(words):
@@ -660,7 +660,10 @@ struct Parser:
             case .Keyword("from"):
                 name = "from"
             case .Punct(text):
-                if text in ["+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "==", "<"]:
+                if (
+                    text
+                    in ["+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "<<", ">>", "==", "<"]
+                ):
                     name = text
                 elif text == "[" and self.peek_at(1) == .Punct("]"):
                     self.pos += 1

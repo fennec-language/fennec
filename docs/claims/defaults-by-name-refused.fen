@@ -1,5 +1,5 @@
 # A parameter with a default is passed by name only, and takes only its default's type.
-def scan(rows: list[int], limit=8) -> list[int]:
+def scan(rows: list[int], limit = 8) -> list[int]:
     return rows[:limit]
 
 def main(stdout: Stdout):

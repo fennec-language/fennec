@@ -6,9 +6,11 @@ enum Light:
 
 def next(light: Light) -> Light:
     return match light:
-        case Light.Red: .Green
+        case Light.Red:
+            .Green
         # error: the type here is known, so write this case as `.Red`
-        case .Green: Light.Red
+        case .Green:
+            Light.Red
         # error: the type here is known, so write `.Red` without `Light`
 
 def main(stdout: Stdout):

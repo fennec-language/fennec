@@ -5,9 +5,11 @@ def double(number: int) -> int:
 
 def size(count: int) -> str:
     match count:
-        case 0: "empty"
+        case 0:
+            "empty"
         # error: a `def` gives its value with `return`
-        case _: "some"
+        case _:
+            "some"
         # error: a `def` gives its value with `return`
 
 def main(stdout: Stdout):

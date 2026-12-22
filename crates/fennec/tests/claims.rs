@@ -65,3 +65,15 @@ fn a_program_run_past_its_time_or_its_output_is_stopped_saying_which() {
 fn narrowing_holds_to_names_and_not_to_what_they_lead_to() {
     holds("what-narrowing-doesnt-stop");
 }
+
+#[test]
+fn a_connections_reader_and_writer_are_its_two_sides_each_for_a_task() {
+    holds("connection-read-and-write-sides");
+}
+
+/// Only a Unix system has a pipe with a path.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_written_where_it_is() {
+    holds("pipe-written-where-it-is");
+}

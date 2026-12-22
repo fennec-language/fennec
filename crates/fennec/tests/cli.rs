@@ -7382,6 +7382,61 @@ fn functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them() {
     .unwrap();
 }
 
+/// Each open handle counts as a capability does when a kit is handed one: a `File`, a `Server`, a
+/// `Connection`, a `UdpSocket` and a `Database`. A `Secret` doesn't, since it opens nothing.
+#[test]
+fn each_open_handle_a_kit_is_handed_counts_and_a_secret_doesnt() {
+    let keep = "export def keep[T](value: T) -> int:\n    return 1\n";
+    let kits = Kits::new(
+        "holds-handles",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", keep)],
+    )
+    .unwrap();
+    each_stops(
+        &kits,
+        &[
+            (
+                "from std.fs import File\nimport helper\n\ndef hand(file: File) -> int:\n    return helper.keep(file)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `File` here",
+            ),
+            (
+                "from std.net import Server\nimport helper\n\ndef hand(server: Server) -> int:\n    return helper.keep(server)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Server` here",
+            ),
+            (
+                "from std.net import Connection\nimport helper\n\ndef hand(conn: Connection) -> int:\n    return helper.keep(conn)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Connection` here",
+            ),
+            (
+                "from std.net import UdpSocket\nimport helper\n\ndef hand(socket: UdpSocket) -> int:\n    return helper.keep(socket)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `UdpSocket` here",
+            ),
+            (
+                "from std.sql import Database\nimport helper\n\ndef hand(db: Database) -> int:\n    return helper.keep(db)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Database` here",
+            ),
+        ],
+    )
+    .unwrap();
+    let kits = Kits::new(
+        "holds-secret",
+        (
+            "[dependencies]\nhelper = { path = \"../helper\" }\n",
+            "from std.crypto import Secret\nimport helper\n\ndef main(stdout: Stdout):\n    stdout.print(helper.keep(Secret.of(\"key\")))\n",
+        ),
+        &[("helper", "", keep)],
+    )
+    .unwrap();
+    let ran = kits.fennec(&["run", "."]).unwrap();
+    assert_eq!(text(&ran.stdout), "1\n", "{}", text(&ran.stderr));
+}
+
 /// The near neighbours of the ways through Fable's review found: a generator a method or a nested
 /// function makes, an operator on a type parameter, a function a kit makes that takes a function,
 /// and a union a type parameter stands for.

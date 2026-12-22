@@ -22,12 +22,12 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 86
+at most | none yet | 4
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
 everything-here-built-unless-says | explains | read
-fennec-reads-glance-builds-almost | none yet
+fennec-reads-glance-builds-almost | explains | read
 everything-plain-value-default-compiler | runs | docs/claims/four-rules.fen docs/claims/copies.fen
 name-holds-own-value | runs | docs/claims/four-rules.fen
 mut-lets-name-change | refused | docs/claims/name-without-mut-refused.fen docs/claims/four-rules.fen
@@ -45,7 +45,7 @@ local-ref-target-units-target | runs | docs/claims/local-ref.fen
 lasts-until-last-use-inside | runs | docs/claims/local-ref.fen
 while-alive-nothing-else-may | refused | docs/claims/local-ref-refused.fen docs/claims/local-ref.fen
 index-worked-out-once-ref | runs | docs/claims/local-ref.fen
-checked-compile-time-costs-nothing | none yet
+checked-compile-time-costs-nothing | cost | crates/fennec/tests/llvm/refs.rs::a_ref_loop_over_items_holding_blocks_copies_nothing
 there-no-scoped-with-units | refused | docs/claims/no-scoped-with-ref-refused.fen
 one-function-may-return-ref | runs | examples/own_positions.fen
 plain-value-number-bool-text | runs | docs/claims/plain-values-and-handles.fen
@@ -201,12 +201,12 @@ compare-where-true-inside-lock | runs | docs/claims/compare-inside-the-lock.fen
 ask-whether-two-same-one | explains | read
 inside-lock-body-nothing-shows | refused | docs/claims/shared-shown-inside-a-lock-refused.fen crates/check/tests/shared.rs::a_shared_value_isnt_shown_inside_a_lock_body
 use-name-lock-gives-after | runs | docs/claims/printing-and-files-inside-a-lock.fen docs/claims/shared-shown-inside-a-lock-refused.fen
-memory-freed-when-last-holder | none yet
+memory-freed-when-last-holder | cost | crates/fennec/tests/llvm/memory.rs::a_shared_value_goes_with_its_last_holder_and_what_a_lock_took_out_with_its_block
 end-with-block-where-what | runs | docs/claims/with-block-finishes-at-its-end.fen
 failure-while-finishing-with-statement | runs | docs/claims/with-block-finishes-at-its-end.fen
 examples-sources-fen-writes-sources | runs | examples/sources.fen examples/files.fen
 fs-create-path-durable-false | runs | docs/claims/files-in-place-when-the-block-ends.fen examples/std_fs.fen
-in-task-file-disk-waits | none yet
+in-task-file-disk-waits | outside | crates/fennec/tests/llvm/tasks.rs::a_task_waiting_on_the_disk_holds_up_only_itself
 sqlite-transactions-sources-too-in | runs | examples/std_sqlite.fen crates/oracle/tests/programs.rs::a_transaction_is_kept_when_its_block_ends_and_undone_when_it_fails
 with-lends-you-something-for | runs | docs/claims/what-a-with-lends-inside-its-block.fen docs/claims/with-block-finishes-at-its-end.fen
 only-way-hold-file-socket | refused | docs/claims/only-a-with-holds-a-file-refused.fen
@@ -219,7 +219,7 @@ channel-end-channel-sender-inbox | runs | docs/claims/channel-end-leaves-its-blo
 struct-holding-something-borrowed-borrowed | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/what-a-with-lends-inside-its-block.fen
 several-handles-in-one-with | runs | docs/claims/several-handles-in-one-with.fen examples/with_several.fen
 if-one-fails-open-ones | runs | docs/claims/several-handles-in-one-with.fen
-with-conn-split-as-reader | none yet
+with-conn-split-as-reader | outside | crates/fennec/tests/claims.rs::a_connections_reader_and_writer_are_its_two_sides_each_for_a_task
 several-names-split-what-source | runs | examples/with_several.fen
 not-built-yet-conn-split | not built
 with-never-locks | refused | docs/claims/shared-outside-its-lock-refused.fen docs/claims/task-borrows-what-a-with-lent.fen
@@ -235,7 +235,7 @@ fs-read-text-if-present | runs | docs/claims/files-in-place-when-the-block-ends.
 fs-create-syncs-file-disk | outside | crates/rt/src/stdlib/fs.rs::a_file_whose_end_fails_leaves_its_target_as_it_was docs/claims/files-in-place-when-the-block-ends.fen
 fs-write-text-fs-write | outside | crates/rt/src/stdlib/fs.rs::a_whole_write_that_fails_leaves_the_file_as_it_was crates/rt/src/stdlib/fs.rs::a_run_killed_partway_leaves_its_target_old_or_new
 durable-false-skips-both-syncs | outside | crates/rt/src/stdlib/fs.rs::a_whole_write_that_fails_leaves_the_file_as_it_was docs/claims/files-in-place-when-the-block-ends.fen
-device-pipe-written-where | none yet
+device-pipe-written-where | outside | crates/fennec/tests/claims.rs::a_pipe_is_written_where_it_is
 file-in-folder-program-cant | outside | crates/rt/src/stdlib/fs.rs::a_file_in_a_folder_that_cant_be_added_to_isnt_written_in_place
 run-killed-partway-leaves-file | outside | crates/rt/src/stdlib/fs.rs::a_run_killed_partway_leaves_its_target_old_or_new crates/rt/src/stdlib/fs.rs::what_gone_runs_left_is_cleared_when_a_folder_is_first_written
 closing-writer-flushes-failed-flush | outside | crates/rt/src/stdlib/fs.rs::a_file_whose_end_fails_leaves_its_target_as_it_was
@@ -303,7 +303,7 @@ loop-over-take-inbox | runs | examples/channel_to_every.fen examples/channel_dro
 there-no-separate-events-type | explains | read
 program-stops-with-report-when | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
 covers-channel-sends-receives-blocks | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
-wait-with-time-limit-anything | none yet
+wait-with-time-limit-anything | outside | crates/fennec/tests/llvm/tasks.rs::a_wait_something_can_still_end_is_never_a_deadlock crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what crates/fennec/tests/llvm/builds.rs::a_program_given_signals_stops_cleanly_and_a_second_signal_ends_it
 waits-through-parallel-call-caught | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_through_a_parallel_calls_ranges_says_each_range
 run-recorded-stopped-same-way | runs | crates/fennec/tests/llvm/tasks.rs::a_recorded_deadlock_replays_to_the_same_report crates/rt/src/replay/tests.rs::a_replay_that_deadlocks_where_its_recording_didnt_has_diverged
 listener-wait-channel-every-one | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
@@ -321,7 +321,7 @@ wait-cut-short-stop-ends | runs | crates/fennec/tests/llvm/tasks.rs::the_second_
 block-failed-cuts-them-short | outside | crates/rt/src/embed/serve/launch/tests.rs::a_block_that_failed_stops_its_task_at_once
 task-failure-comes-out-where | runs | docs/claims/task-failure-comes-out-of-its-block.fen
 crash-ends-only-own-task | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
-report-goes-standard-error-as | none yet
+report-goes-standard-error-as | outside | crates/fennec/tests/llvm/tasks.rs::a_wait_something_can_still_end_is_never_a_deadlock crates/fennec/tests/llvm/servers.rs::a_server_whose_rounds_crash_answers_the_rest_natively
 http-server-answers-request-with | outside | crates/fennec/tests/llvm/servers.rs::a_server_answers_a_crashed_handler_with_a_500
 task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 task-inbox-own-closes-when | runs | crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
@@ -336,7 +336,7 @@ keep-change-still-fail-decide | runs | docs/claims/lock-rolls-back-only-itself.f
 there-nothing-write-no-new | runs | docs/claims/crash-under-a-lock.fen docs/claims/lock-rolls-back-only-itself.fen
 nothing-else-rolls-back-outside | runs | crates/oracle/tests/programs.rs::a_change_through_its_own_index_that_fails_partway_is_written_back
 compiler-saves-old-value-before | cost | crates/fennec/tests/llvm/saving.rs::a_write_nothing_after_can_undo_goes_unsaved_and_the_rest_go_back
-values-taken-out-freed-when | none yet
+values-taken-out-freed-when | cost | crates/fennec/tests/llvm/memory.rs::a_shared_value_goes_with_its_last_holder_and_what_a_lock_took_out_with_its_block
 sending-closed-channel-fails-cleanly | runs | crates/fennec/tests/claims.rs::a_full_channel_waits_and_a_closed_or_late_one_says_so
 not-in-language-del-destructors | refused | docs/claims/no-del-refused.fen docs/claims/no-destructors-refused.fen docs/claims/no-global-state-refused.fen docs/claims/no-global-statement-refused.fen docs/claims/no-unsafe-refused.fen
 left-for-when-real-programs | explains | read
@@ -753,14 +753,14 @@ goes-anywhere-str-goes-but | refused | crates/check/tests/types.rs::only_text_wr
 template-text-pieces-literalstr-building | refused | crates/check/tests/types.rs::a_template_string_checks_its_values_where_it_goes crates/check/tests/types.rs::a_templates_pieces_are_fixed_when_its_made
 list-literalstr-takes-only-such | refused | crates/check/tests/types.rs::a_literal_str_list_takes_only_literal_text_at_every_store
 template-pieces-fixed-once-made | refused | crates/check/tests/types.rs::a_templates_pieces_are_fixed_when_its_made
-for-strings-only | none yet
-c-called-only-through-standard | none yet
-program-sees-safe-api-like | none yet
+for-strings-only | refused | docs/claims/literal-is-for-strings-refused.fen
+c-called-only-through-standard | refused | docs/claims/no-calling-c-refused.fen
+program-sees-safe-api-like | refused | docs/claims/no-calling-c-refused.fen
 not-built-yet-first-party | not built
-fennec-no-sandbox-for-untrusted | none yet
-capabilities-limit-what-any-dependency | none yet
-den-scans-lints-reports-each | none yet
-no-program-loads-runs-code | none yet
+fennec-no-sandbox-for-untrusted | explains | read
+capabilities-limit-what-any-dependency | explains | read
+den-scans-lints-reports-each | not built
+no-program-loads-runs-code | explains | read
 what-each-dependency-holds-worked | refused | crates/fennec/tests/projects.rs::kit_toml_has_no_gets_as_capabilities_are_worked_out
 follows-every-capability-program-code | outside | crates/fennec/tests/cli.rs::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches
 check-run-build-test-stops | refused | crates/fennec/tests/cli.rs::a_dependency_handed_a_capability_stops_until_update_accepts_it
@@ -770,14 +770,14 @@ kit-grants-belong-source-dependency | refused | crates/fennec/tests/cli.rs::a_ki
 handing-kit-less-never-stops | outside | crates/fennec/tests/cli.rs::a_dependency_handed_a_capability_stops_until_update_accepts_it crates/fennec/tests/cli.rs::update_narrows_and_only_update_accept_widens
 kit-toml-no-gets-refuses | refused | crates/fennec/tests/projects.rs::kit_toml_has_no_gets_as_capabilities_are_worked_out
 see-guide-dependencies | explains | read
-capability-one-eleven-stdout-stderr | none yet
-secret-isnt-carries-no-authority | none yet
+capability-one-eleven-stdout-stderr | refused | crates/check/tests/generics.rs::main_is_given_capabilities_and_nothing_else crates/fennec/tests/cli.rs::each_open_handle_a_kit_is_handed_counts_and_a_secret_doesnt
+secret-isnt-carries-no-authority | outside | crates/fennec/tests/cli.rs::each_open_handle_a_kit_is_handed_counts_and_a_secret_doesnt
 kit-receives-what-handed-functions | outside | crates/fennec/tests/cli.rs::a_dependency_handed_a_capability_stops_until_update_accepts_it crates/fennec/tests/cli.rs::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them
 receives-what-written-into-value | outside | crates/fennec/tests/cli.rs::what_a_kit_gives_back_and_still_reaches_is_handed_to_it
 what-kit-code-gives-back | outside | crates/fennec/tests/cli.rs::what_a_kit_gives_back_and_still_reaches_is_handed_to_it crates/fennec/tests/cli.rs::a_shared_value_a_kit_gives_back_comes_back_to_it crates/fennec/tests/cli.rs::what_a_kit_gives_back_inside_its_own_types_comes_back_to_it
 plain-value-given-back-copy | outside | crates/fennec/tests/cli.rs::a_shared_value_a_kit_gives_back_comes_back_to_it
 through-generic-function-value-what | outside | crates/fennec/tests/cli.rs::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches
-generic-type-methods-followed-for | none yet
+generic-type-methods-followed-for | outside | crates/fennec/tests/cli.rs::a_generic_types_method_std_calls_and_each_member_of_a_union_count
 function-handed-over-holds-what | outside | crates/fennec/tests/cli.rs::a_function_handed_to_a_dependency_holds_what_it_captures
 kit-function-used-as-value | outside | crates/fennec/tests/cli.rs::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them crates/fennec/tests/cli.rs::a_function_handed_to_a_dependency_holds_what_it_captures
 iterator-handed-over-function-too | outside | crates/fennec/tests/cli.rs::a_generator_handed_to_a_kit_may_hold_anything_the_program_does crates/fennec/tests/cli.rs::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them
@@ -786,77 +786,76 @@ what-handed-program-own-code | outside | crates/fennec/tests/cli.rs::what_stays_
 not-built-yet-narrowing-capability | not built
 program-own-main-grant-what | refused | crates/check/tests/generics.rs::main_is_given_capabilities_and_nothing_else crates/fennec/tests/cli.rs::a_dependency_handed_a_capability_stops_until_update_accepts_it
 fennec-fix-never-adds-main | refused | crates/fennec/tests/cli.rs::fix_never_gives_main_a_capability
-kit-program-src-main-fen | none yet
+kit-program-src-main-fen | runs | examples/projects/packages/src/main.fen
 not-built-yet-every-other | not built
 kit-lock-records-what-each | not built
 bare-name-program-in-entries | not built
-program-only-main-forever-no | none yet
-settings-plain-values-in-config | none yet
+program-only-main-forever-no | explains | read
+settings-plain-values-in-config | explains | read
 see-guide-several-programs-in | explains | read
-function-reaches-outside-itself-only | none yet
-error-message-teach-since-first | none yet
-what-stdout-print-prints-goes | none yet
-pipe-file-goes-out-in | none yet
-1st-2nd-4th-8th-since | none yet
-program-killed-partway-loses-only | none yet
-one-case-left-lines-printed | none yet
-recording-replay-write-only-waits | none yet
-program-with-tasks-hands-what | none yet
-standard-error-one-too-where | none yet
-reader-slow-as-busy-disk | none yet
-once-megabyte-waiting-whatever-prints | none yet
-inside-lock-print-finds-megabyte | none yet
-nothing-printed-dropped-program-ends | none yet
-program-with-no-tasks-writes | none yet
+function-reaches-outside-itself-only | refused | docs/claims/no-print-of-everyones-refused.fen crates/check/tests/names.rs::a_capability_that_wasnt_given_says_how_to_give_it
+error-message-teach-since-first | refused | docs/claims/no-print-of-everyones-refused.fen
+what-stdout-print-prints-goes | outside | crates/rt/src/embed/tests.rs::a_runs_lines_are_written_when_due
+pipe-file-goes-out-in | outside | crates/rt/src/embed/tests.rs::a_runs_lines_are_written_when_due
+1st-2nd-4th-8th-since | outside | crates/rt/src/embed/tests.rs::a_runs_lines_are_written_when_due
+program-killed-partway-loses-only | outside | crates/fennec/tests/llvm/tasks.rs::printed_lines_go_out_to_a_pipe_in_time_though_the_program_never_waits
+one-case-left-lines-printed | outside | crates/rt/src/embed/tests.rs::a_runs_lines_are_written_when_due
+recording-replay-write-only-waits | outside | crates/rt/src/embed/tests.rs::a_runs_lines_are_written_when_due crates/rt/src/replay/tests.rs::a_replay_writes_the_recorded_bursts_however_its_tasks_cut_their_output
+program-with-tasks-hands-what | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped
+standard-error-one-too-where | outside | crates/fennec/tests/llvm/tasks.rs::output_and_errors_to_one_file_read_in_the_order_they_were_said
+reader-slow-as-busy-disk | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped crates/fennec/tests/llvm/servers.rs::a_server_whose_output_nobody_reads_keeps_serving_and_ticking
+once-megabyte-waiting-whatever-prints | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped
+inside-lock-print-finds-megabyte | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped
+nothing-printed-dropped-program-ends | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped
+program-with-no-tasks-writes | outside | crates/fennec/tests/llvm/tasks.rs::a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped
 capability-isnt-value-reaches-outside | explains | read
 so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
 asking-whether-one-might-be | runs | docs/claims/capability-might-be-none-asked.fen
-chat-server-rooms-every-connection | none yet
-rooms-made-in-main-passed | none yet
-nothing-waits-inside-lock-recent | none yet
-failure-in-one-connection-handled | none yet
-without-except-why-would-pass | none yet
-when-main-block-ends-autosave | none yet
-there-no-lifetime-move-destructor | none yet
-fennec-run-runs-tests-change | none yet
+chat-server-rooms-every-connection | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
+rooms-made-in-main-passed | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
+nothing-waits-inside-lock-recent | refused | crates/check/tests/shared.rs::nothing_waits_inside_a_lock crates/fennec/tests/cli.rs::every_block_on_the_language_page_is_checked
+failure-in-one-connection-handled | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
+without-except-why-would-pass | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
+when-main-block-ends-autosave | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
+there-no-lifetime-move-destructor | explains | read
+fennec-run-runs-tests-change | outside | crates/fennec/tests/unchanged_tests.rs::only_the_tests_a_change_affects_run_again crates/fennec/tests/reached_runs.rs::an_edit_to_an_embedded_file_runs_the_tests_before_a_run_again
 where-llvm-cant-build-something | none yet
-fennec-no-interpreter-no-jit | none yet
-native-program-small-fennec-build | none yet
-launcher-runs-toolchain-kit-asks | none yet
-fetches-one-only-when-missing | none yet
+fennec-no-interpreter-no-jit | outside | crates/fennec/tests/llvm/text.rs::a_built_program_prints_what_it_should
+native-program-small-fennec-build | cost | .github/scripts/linkage-check.sh
+launcher-runs-toolchain-kit-asks | outside | crates/launcher/tests/launcher.rs::a_kit_gets_its_toolchain_once_pins_it_and_runs_it_from_then_on crates/launcher/tests/launcher.rs::a_kit_runs_only_the_toolchain_its_lock_pins
+fetches-one-only-when-missing | outside | crates/launcher/tests/launcher.rs::offline_nothing_is_fetched crates/launcher/tests/launcher.rs::only_fennec_update_moves_a_pin
 not-built-yet-release-keys | not built
-release-archives-same-bytes-however | none yet
-ci-builds-each-platform-twice | none yet
-fennec-build-makes-native-program | none yet
-embed-file-path-gives-file | none yet
-both-views-into-program-read | none yet
-missing-path-anything-above-folder | none yet
-hidden-files-left-out-nothing | none yet
-embed-folder-gives-std-type | none yet
+release-archives-same-bytes-however | outside | .github/workflows/release.yml crates/fennec/tests/cli.rs::a_program_built_again_where_one_ran_runs
+ci-builds-each-platform-twice | outside | .github/workflows/release.yml
+fennec-build-makes-native-program | outside | crates/fennec/tests/llvm/text.rs::a_built_program_prints_what_it_should crates/fennec/tests/llvm/builds.rs::a_release_build_optimized_as_a_whole_matches_what_was_pinned
+embed-file-path-gives-file | outside | crates/fennec/tests/cli.rs::embed_folder_gives_a_folders_files_by_path
+both-views-into-program-read | outside | crates/ir/tests/ir.rs::embedded_bytes_are_a_constant_operand_named_by_their_hash
+missing-path-anything-above-folder | refused | crates/fennec/tests/cli.rs::embed_folder_gives_a_folders_files_by_path crates/fennec/tests/cli.rs::a_file_with_no_kit_embeds_only_from_its_own_folder
+hidden-files-left-out-nothing | outside | crates/fennec/tests/cli.rs::embed_folder_gives_a_folders_files_by_path
+embed-folder-gives-std-type | outside | crates/fennec/tests/cli.rs::embed_folder_gives_a_folders_files_by_path
 not-built-yet-holding-them | not built
-today-each-file-bytes-copied | none yet
-embed-folder-two-lists-made | none yet
-program-nests-most-1-000 | none yet
-past-fennec-refuses-file-with | none yet
-real-code-nests-few-dozen | none yet
-every-check-stays-unless-compiler | none yet
-proven-check-removed-in-every | none yet
-x-0-0-stops-program | none yet
-compiler-removes-check-where-proves | none yet
-broken-where-rule-stops-program | none yet
-hot-allows-leftover-overflow-check | none yet
-allows-leftover-float-divide-check | none yet
-speed-never-comes-from-dropping | none yet
-there-no-fast-math-either | none yet
-everyday-builds-stay-fast-release | none yet
-sum-over-floats-dot-std | none yet
-holds-for-sum-over-list | none yet
-std-math-sums-four-as | none yet
-math-fma-a-b-c | none yet
+today-each-file-bytes-copied | cost | crates/fennec/tests/llvm/tasks.rs::an_embedded_file_is_made_once_whichever_thread_reaches_it_first
+embed-folder-two-lists-made | cost | crates/fennec/tests/llvm/stdlib.rs::an_embedded_folders_lists_are_made_once
+program-nests-most-1-000 | refused | crates/fennec/tests/syntax_errors.rs::every_way_to_nest_is_refused_past_the_limit
+past-fennec-refuses-file-with | refused | crates/fennec/tests/syntax_errors.rs::every_way_to_nest_is_refused_past_the_limit
+real-code-nests-few-dozen | explains | read
+every-check-stays-unless-compiler | runs | docs/claims/overflow-stops.fen docs/claims/int-division-by-zero-stops.fen
+proven-check-removed-in-every | cost | crates/llvm/src/checks_left.rs::the_overflow_checks_reported_are_the_ones_emitted
+x-0-0-stops-program | runs | docs/claims/int-division-by-zero-stops.fen docs/claims/hot-allows-overflow-and-float-divide.fen
+compiler-removes-check-where-proves | cost | crates/llvm/src/checks_left.rs::divisions_and_shifts_keep_what_a_constant_doesn_t_settle
+broken-where-rule-stops-program | runs | docs/claims/where-set-breaks.fen docs/claims/loading-checks-what-it-reads.fen
+hot-allows-leftover-overflow-check | refused | docs/claims/hot-keeps-no-checks-refused.fen
+allows-leftover-float-divide-check | runs | docs/claims/hot-allows-overflow-and-float-divide.fen
+speed-never-comes-from-dropping | refused | docs/claims/no-fast-math-or-unchecked-refused.fen
+there-no-fast-math-either | refused | docs/claims/no-fast-math-or-unchecked-refused.fen
+everyday-builds-stay-fast-release | explains | read
+sum-over-floats-dot-std | runs | examples/float_sums.fen
+holds-for-sum-over-list | runs | examples/float_sums.fen
+std-math-sums-four-as | outside | crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give
 not-built-yet-math-fma | not built
-float-sum-over-parallel-may | none yet
-each-form-gives-same-bits | none yet
-hot-turns-hidden-copy-into | none yet
-anything-may-allocate-copy-in | none yet
-overflow-check-compiler-cant-prove | none yet
-nothing-right-now | none yet
+float-sum-over-parallel-may | outside | crates/fennec/tests/parallel.rs::a_float_sum_over_parallel_adds_in_the_runtimes_tree
+each-form-gives-same-bits | outside | crates/fennec/tests/parallel.rs::a_float_sum_over_parallel_adds_in_the_runtimes_tree
+hot-turns-hidden-copy-into | refused | docs/claims/hot-allocates-or-copies-refused.fen docs/claims/hot-keeps-no-checks-refused.fen
+anything-may-allocate-copy-in | refused | docs/claims/hot-allocates-or-copies-refused.fen
+overflow-check-compiler-cant-prove | runs | docs/claims/hot-allows-overflow-and-float-divide.fen
+nothing-right-now | explains | read

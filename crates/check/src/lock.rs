@@ -71,10 +71,13 @@ impl FnCx<'_> {
         // that takes and gives back the same can go there too.
         let held = self.checker.with_function_types(&ty);
         if let Some(name) = function_with_no_type(&held) {
-            let message = format!("a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter");
-            self.error(Diagnostic::new(message, value.span).with_help(
-                "wrap it in an arrow that has neither, and calls it",
-            ));
+            let message = format!(
+                "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter"
+            );
+            self.error(
+                Diagnostic::new(message, value.span)
+                    .with_help("wrap it in an arrow that has neither, and calls it"),
+            );
         }
         if held.has_params() {
             self.error(shared_of_a_type_parameter(value.span));

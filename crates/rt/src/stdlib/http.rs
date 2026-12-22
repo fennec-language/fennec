@@ -1624,9 +1624,7 @@ mod tests {
             head_read_slowly(answer).0
         };
         assert!(lines_to(1_048_576).is_ok());
-        let Err(Failure::Other(much)) = lines_to(1_048_577) else {
-            panic!("a head past the most was read")
-        };
+        let Err(Failure::Other(much)) = lines_to(1_048_577) else { panic!("a head past the most was read") };
         assert_eq!(much, "the server sent too much before the response's body");
     }
 

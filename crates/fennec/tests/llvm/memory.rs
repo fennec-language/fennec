@@ -1501,6 +1501,30 @@ fn with_peak_memory(executable: &Path, dir: &Path) -> std::io::Result<(Output, O
     peak_memory_of(executable, &[], dir)
 }
 
+/// What a `shared` value holds is freed when its last holder lets go, and what a write lock takes
+/// out of one when the lock's block ends: 250 lists of 4 MB, a gigabyte in all, made one after
+/// another in one function each way, hold a few of them at most, and leave nothing at the end.
+#[test]
+fn a_shared_value_goes_with_its_last_holder_and_what_a_lock_took_out_with_its_block() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/shared_freed_with_its_last_holder.fen");
+    prints_holding_nothing("shared_let_go", source, "9801\n")?;
+    let dir = folder("shared_let_go_peak")?;
+    let (program, executable) = (dir.join("let_go.fen"), dir.join("let_go"));
+    std::fs::write(&program, source)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let (ran, peak) = with_peak_memory(&executable, &dir)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "9801\n");
+    if let Some(peak) = measured(peak) {
+        assert!(peak < 100 * 1024 * 1024, "it held {} MB at once", peak / (1024 * 1024));
+    }
+    Ok(())
+}
+
 #[test]
 fn an_optional_of_a_block_allocates_nothing() -> std::io::Result<()> {
     if !ready() {

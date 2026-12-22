@@ -1,0 +1,13 @@
+# Nothing turns checks off, and there is no fast math.
+@fast_math
+# error: `@fast_math` isn't something a `def` can have
+def total(items: list[float]) -> float:
+    return sum(items)
+
+@unchecked
+# error: `@unchecked` isn't something a `def` can have
+def first(items: list[float]) -> float:
+    return items[0]
+
+def main(stdout: Stdout):
+    stdout.print(total([1.0]), first([1.0]))

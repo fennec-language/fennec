@@ -715,6 +715,111 @@ fn postgres_works_against_a_real_server() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The language page's whole program, the chat server, does what the page says of it: rooms are
+/// shared by every connection, each message is kept in the database, and a client whose round fails
+/// ends only that round, here by a line past the most a line may hold. Without its `except why:`, the same
+/// client ends the server. It's run as it's written on the page, but for its port.
+#[cfg(unix)]
+#[test]
+fn the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client() -> std::io::Result<()> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/language.md"))?;
+    let (_, after) = page.split_once("## A whole program").ok_or(std::io::ErrorKind::NotFound)?;
+    let (_, after) = after.split_once("```fennec\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let (written, _) = after.split_once("```\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let source = written.replace(
+        "net.listen(9000)? as server:\n",
+        "net.listen(0)? as server:\n                stdout.print(server.port)\n",
+    );
+    assert_ne!(source, written, "the page's chat server listens on another port");
+    let handled = " except why:\n                        log.warn(f\"dropped a client: {why}\")\n";
+    let unhandled = source.replace(handled, "?\n");
+    assert_ne!(source, unhandled, "the page's chat server handles a client's failure another way");
+    let unhandled = unhandled.replace("stdout: Stdout):\n    log = Log(out=stdout)\n", "stdout: Stdout):\n");
+    let unhandled = unhandled.replace("from std.log import Log\n", "");
+
+    let (dir, executable) = hostile_built_from("page_chat", &source)?;
+    let mut server =
+        Running(Command::new(&executable).current_dir(&*dir).stdout(std::process::Stdio::piped()).spawn()?);
+    let mut printed = BufReader::new(server.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+    let mut port = String::new();
+    printed.read_line(&mut port)?;
+    let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let joined = |user: &str| -> std::io::Result<(std::net::TcpStream, BufReader<std::net::TcpStream>)> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(format!("{user}\nden\n").as_bytes())?;
+        let heard = BufReader::new(stream.try_clone()?);
+        Ok((stream, heard))
+    };
+    // What a client hears once it says `line`: the room's last messages, its own the last of them.
+    let says = |(stream, heard): &mut (std::net::TcpStream, BufReader<std::net::TcpStream>),
+                line: &str,
+                own: &str|
+     -> std::io::Result<Vec<String>> {
+        stream.write_all(format!("{line}\n").as_bytes())?;
+        let mut messages = Vec::new();
+        while messages.last().is_none_or(|last| last != own) {
+            let mut message = String::new();
+            if heard.read_line(&mut message)? == 0 {
+                break;
+            }
+            messages.push(message.trim_end().to_owned());
+        }
+        Ok(messages)
+    };
+    let too_long = [b"x".repeat(65_537), b"\n".to_vec()].concat();
+    let mut ana = joined("ana")?;
+    assert_eq!(says(&mut ana, "hello", "ana: hello")?, ["ana joined", "ana: hello"]);
+    let mut bo = joined("bo")?;
+    assert_eq!(says(&mut bo, "hi", "bo: hi")?, ["ana joined", "ana: hello", "bo joined", "bo: hi"]);
+    bo.0.write_all(&too_long)?;
+    let mut dropped = String::new();
+    printed.read_line(&mut dropped)?;
+    assert!(dropped.contains("dropped a client: "), "{dropped}");
+    let heard = says(&mut ana, "still here", "ana: still here")?;
+    assert_eq!(heard.last().map(String::as_str), Some("ana: still here"));
+    drop(server);
+    let kept = rows_of(&dir.join("chat.db"), "select author || ': ' || text from messages order by rowid")?;
+    assert_eq!(kept, ["ana: hello", "bo: hi", "ana: still here"]);
+
+    let (dir, executable) = hostile_built_from("page_chat_unhandled", &unhandled)?;
+    let mut server = Running(
+        Command::new(&executable)
+            .current_dir(&*dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.write_all(b"bo\nden\n")?;
+    client.write_all(&too_long)?;
+    let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
+    let ended = loop {
+        if let Some(status) = server.0.try_wait()? {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "the server went on past a failure nothing handled");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(ended.code(), Some(1));
+    Ok(())
+}
+
+/// The one column `query` gives from the SQLite database at `path`, read by a program of its own.
+fn rows_of(path: &Path, query: &str) -> std::io::Result<Vec<String>> {
+    let source = format!(
+        "from std import sqlite\nfrom std.sql import SqlError\n\ndef main(fs: Fs, stdout: Stdout) fails SqlError:\n    \
+         with sqlite.open(fs, {:?})? as db:\n        for row in db.query[str](t\"{query}\")?:\n            stdout.print(row)\n",
+        path.to_string_lossy()
+    );
+    Ok(printed_by("rows_of", &source)?.lines().map(str::to_owned).collect())
+}
+
 /// A Postgres pool lends a connection of its own to each block that borrows one or runs a
 /// transaction, up to `pool_size`, and a block past that waits up to `timeout`, then fails with
 /// `TimedOut`. It needs `FENNEC_TEST_POSTGRES`, as `postgres_works_against_a_real_server` does.

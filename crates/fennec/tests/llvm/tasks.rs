@@ -604,6 +604,45 @@ fn a_parallel_call_that_can_still_end_is_never_a_deadlock() -> std::io::Result<(
     deadlock_fixture_runs_with("two_calls_napping", 5, &[("FENNEC_TEST_SLOW_WAKE_MS", "20")], ("42\n", "", 0))
 }
 
+/// A task waiting on the disk holds up only itself: on one thread, one whose read waits, here on a
+/// pipe nothing has written to, lets `main` go on to print and then write what it waits for. It's
+/// a Unix pipe, the one file whose read waits for as long as a test needs.
+#[cfg(unix)]
+#[test]
+fn a_task_waiting_on_the_disk_holds_up_only_itself() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "from std.concurrent import Closed, Sender, channel
+
+def reads(fs: Fs, results: Sender[str]) fails IoError | Closed:
+    results.send(fs.read_text(\"a_pipe\")?)?
+
+def main(fs: Fs, process: Process, clock: Clock, stdout: Stdout):
+    _ = process.run(\"mkfifo\", [\"a_pipe\"])?
+    with channel[str](size=1) as results:
+        with launch(() => reads(fs, results.sender()))?:
+            clock.sleep(100ms)
+            stdout.print(\"the rest goes on\")
+            fs.write_text(\"a_pipe\", \"what it waited for\")?
+            stdout.print(results.receive())
+";
+    let dir = folder("disk_wait")?;
+    let (program, executable) = (dir.join("disk_wait.fen"), dir.join("disk_wait"));
+    std::fs::write(&program, source)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).current_dir(&dir).env("FENNEC_THREADS", "1").output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "the rest goes on\nwhat it waited for\n",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    Ok(())
+}
+
 /// A wait that something can still end is never taken for a deadlock: a receive with a time limit;
 /// one whose sender naps first; a listener of a channel to `.Every` whose sender naps first; one a crash of the task its code launched cuts short, which
 /// changes nothing on the channel; a task stopped while it counts that only then comes to a
@@ -1395,6 +1434,166 @@ def main(stdout: Stdout) fails Crashed:
     let json = String::from_utf8_lossy(&json.stdout);
     assert!(json.contains("\"ran_on\":\"task\"") && json.contains("\"ran_on\":\"parallel\""), "{json}");
     assert!(json.contains("\"by_thread\":{"), "{json}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A program with tasks hands what it prints to a writer, so a reader that doesn't read holds up
+/// nothing until a megabyte is waiting, and only what prints next then: `main` here goes on past
+/// 600 KB, and waits partway through 600 KB more. One with no tasks writes as it prints, so it
+/// stops once the pipe is full. A print under a `lock` past a megabyte holds the lock, so a task
+/// asking for it waits too. Once read, each has printed every line, in order, and the one that
+/// fails says so after them: a program can't end with what it printed unwritten.
+#[cfg(unix)]
+#[test]
+fn a_reader_that_doesnt_read_holds_up_a_print_past_a_megabyte_and_nothing_is_dropped() -> std::io::Result<()>
+{
+    use std::io::{BufRead as _, Read as _};
+    if !ready() {
+        return Ok(());
+    }
+    let prints = "# Prints `count` lines of 100 bytes each.
+def prints(stdout: Stdout, count: int):
+    for at in range(count):
+        stdout.print(str(at).zfill(99))
+";
+    let body = |indent: &str| {
+        format!(
+            "{indent}prints(stdout, count=6000)
+{indent}stderr.write_line(\"600 KB printed\")?
+{indent}prints(stdout, count=6000)
+{indent}stderr.write_line(\"1.2 MB printed\")?
+    fail .NotFound(path=\"the end\")
+"
+        )
+    };
+    let with_tasks = format!(
+        "from std.concurrent import Crashed
+
+{prints}
+def waits(clock: Clock):
+    while True: clock.sleep(10ms)
+
+def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
+    with launch(() => waits(clock), stop_after=10ms)?:
+{}",
+        body("        ")
+    );
+    let with_none =
+        format!("{prints}\ndef main(stdout: Stdout, stderr: Stderr) fails IoError:\n{}", body("    "));
+    let under_a_lock = format!(
+        "from std.concurrent import Crashed
+
+{prints}
+def holds(stdout: Stdout, shown: shared int):
+    lock shown as ref held:
+        held = 1
+        prints(stdout, count=12_000)
+        held = 2
+
+def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
+    shared shown = 0
+    with launch(() => holds(stdout, shown))?:
+        clock.sleep(300ms)
+        stderr.write_line(\"asking\")?
+        seen = lock shown as held: held
+        stderr.write_line(f\"the lock had {{seen}}\")?
+"
+    );
+    // What each says on standard error with nothing read, and once it's all read, and how it ends.
+    let failed = "error: `main` failed: nothing is at \"the end\"";
+    let all: String = (0..6000).chain(0..6000).map(|at| format!("{at:099}\n")).collect();
+    let in_one: String = (0..12_000).map(|at| format!("{at:099}\n")).collect();
+    for (name, source, before, after, printed, code) in [
+        ("tasks", &with_tasks, &["600 KB printed"][..], &["1.2 MB printed", failed][..], &all, 1),
+        ("no_tasks", &with_none, &[], &["600 KB printed", "1.2 MB printed", failed], &all, 1),
+        ("under_a_lock", &under_a_lock, &["asking"], &["the lock had 2"], &in_one, 0),
+    ] {
+        let dir = folder(&format!("unread_output_{name}"))?;
+        let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
+        std::fs::write(&program, source)?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+        assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
+        let mut running = Running(
+            Command::new(&executable)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let mut stdout = running.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let stderr = running.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let (says, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                if says.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let within = crate::executables::WALL_DEADLINE;
+        for wanted in before {
+            assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, with nothing read");
+        }
+        let more = said.recv_timeout(std::time::Duration::from_secs(1));
+        assert!(more.is_err(), "{name} went on past what its unread output leaves room for: {more:?}");
+        assert!(running.0.try_wait()?.is_none(), "{name} ended with its output unread");
+        let mut read = String::new();
+        stdout.read_to_string(&mut read)?;
+        assert!(read == *printed, "{name} printed {} bytes, not the lines in order", read.len());
+        for wanted in after {
+            assert_eq!(said.recv_timeout(within).as_deref(), Ok(*wanted), "{name}, once read");
+        }
+        assert_eq!(running.0.wait()?.code(), Some(code), "{name}");
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+/// Where standard output and standard error go to one file, what's said on each reads there in the
+/// order it was said, in a program with tasks as in one with none.
+#[cfg(unix)]
+#[test]
+fn output_and_errors_to_one_file_read_in_the_order_they_were_said() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("one_file_in_order")?;
+    let (program, executable) = (dir.join("says.fen"), dir.join("says"));
+    std::fs::write(
+        &program,
+        "from std.concurrent import Crashed
+
+def waits(clock: Clock):
+    while True: clock.sleep(10ms)
+
+def says(stdout: Stdout, stderr: Stderr) fails IoError:
+    for at in range(500):
+        stdout.print(\"printed\", at)
+        if at % 3 == 0: stderr.write_line(f\"warned {at}\")?
+
+def main(stdout: Stdout, stderr: Stderr, clock: Clock, args: Args) fails IoError | Crashed:
+    if len(args) == 0:
+        says(stdout, stderr)?
+        return
+    with launch(() => waits(clock), stop_after=10ms)?:
+        says(stdout, stderr)?
+",
+    )?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let wanted: String = (0..500)
+        .map(|at| {
+            format!("printed {at}\n{}", if at % 3 == 0 { format!("warned {at}\n") } else { String::new() })
+        })
+        .collect();
+    for args in [&[][..], &["tasks"]] {
+        let shown = dir.join("shown");
+        let file = std::fs::File::create(&shown)?;
+        let ran = Command::new(&executable).args(args).stdout(file.try_clone()?).stderr(file).status()?;
+        assert!(ran.success(), "{args:?}");
+        assert_eq!(std::fs::read_to_string(&shown)?, wanted, "{args:?}");
+    }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

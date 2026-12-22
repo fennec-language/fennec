@@ -10,10 +10,11 @@
 # like calling into C. So each one gets an outcome: passed, undefined behavior, deadlock, can't
 # run under Miri (and why), slower than its limit, or failed. With a shard, like `3/8`, it runs
 # every eighth test from the third. It writes what didn't pass to the report and exits 1 for
-# undefined behavior, a deadlock, or a test that failed: a test Miri lists and doesn't check is a
-# silent skip. A test that can't pass under Miri is ignored there with its reason,
-# `#[cfg_attr(miri, ignore = "...")]`. A test too slow to run to its end, and what Miri can't run
-# at all, a call into C or the system it doesn't have, are reported and don't fail it yet (#3105).
+# undefined behavior, a deadlock, a test that failed, or one too slow to run to its end: a test
+# Miri lists and doesn't check is a silent skip. A test that can't pass under Miri is ignored there
+# with its reason, `#[cfg_attr(miri, ignore = "...")]`, and one too slow is made smaller under
+# `cfg(miri)`, keeping what it checks. What Miri can't run at all, a call into C or the system it
+# doesn't have, is reported and doesn't fail it yet (#3105).
 #
 # What Miri can't run, and what checks it instead:
 # - `fennec-parked`, whose one `unsafe` follows a task's yielder pointer. corosensei, which it's
@@ -33,8 +34,8 @@
 # (MIRI_SLOW_SECONDS), so one near the limit, or one run again under Tree Borrows, which takes
 # about twice as long (see below), still runs to its end. One that passes then counts as passed,
 # and is named in the report. One still over is slow: it didn't run to its end, so nothing of it
-# was checked. It's reported, and doesn't fail the shard until the slow ones are made smaller under
-# `cfg(miri)` (#3105).
+# was checked, and it fails the shard as a failed test does. The limits stay: a slow test is made
+# smaller under `cfg(miri)`, not given more time.
 #
 # MIRI_TOOLCHAIN names the nightly (the sanitizers' unless set), MIRI_SECONDS the CPU time each
 # test gets (240 unless set), MIRI_SLOW_SECONDS what a slow one gets the second time (four times
@@ -151,7 +152,9 @@ log="$work/log"
 mkdir -p "$work/check/src"
 printf '[package]\nname = "check"\nversion = "0.0.0"\nedition = "2024"\n[workspace]\n' > "$work/check/Cargo.toml"
 printf 'fn main() {\n    let freed = vec![1_u8];\n    let at = freed.as_ptr();\n    drop(freed);\n    println!("{}", unsafe { *at });\n}\n' > "$work/check/src/main.rs"
-(cd "$work/check" && cargo "+$toolchain" miri run -q) > "$log" 2>&1
+# In a target of its own, gone with `$work`: built in a target kept from one run to the next, it was
+# found built already, and run from the folder of the run that built it, which was gone.
+(cd "$work/check" && CARGO_TARGET_DIR="$work/check/target" cargo "+$toolchain" miri run -q) > "$log" 2>&1
 classify $? "$seconds"
 if [ "$outcome" != UB ]; then
   echo "::error::Miri didn't find a read of freed memory, or this script didn't see it: it said $outcome"
@@ -162,7 +165,7 @@ fi
 # given, and says what it came to.
 run_one() {
   if [ "$target" = canary ]; then
-    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) CARGO_TARGET_DIR="$work/check/target" .github/scripts/within.sh "$1" \
       cargo "+$toolchain" miri run -q --manifest-path "$work/check/Cargo.toml" > "$log" 2>&1
   else
     # shellcheck disable=SC2086
@@ -214,6 +217,10 @@ judge() {
     failed)
       bad=$((bad + 1))
       echo "::error::$name failed under Miri: $reason"
+      ;;
+    slow)
+      bad=$((bad + 1))
+      echo "::error::$name didn't run to its end under Miri, $reason: make it smaller under \`cfg(miri)\`"
       ;;
   esac
   echo "$outcome $name"

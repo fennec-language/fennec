@@ -3927,7 +3927,10 @@ pub(crate) mod tests {
         use std::io::{Read as _, Write as _};
         use std::time::{Duration, Instant};
         const MUCH: usize = 8 << 20;
-        let patient = Some(Duration::from_secs(10));
+        // Under Miri, two minutes, as it runs its threads in turns and hundreds of times slower. The
+        // close below still has to end its wait within half of that.
+        let most = Duration::from_secs(if cfg!(miri) { 120 } else { 10 });
+        let patient = Some(most);
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -3953,7 +3956,8 @@ pub(crate) mod tests {
         let reading = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let mut got = vec![0; MUCH];
-            let whole = server.read_exact(&mut got).is_ok() && got.iter().all(|byte| *byte == b'x');
+            // Compared whole, not a byte at a time, which under Miri is millions of steps.
+            let whole = server.read_exact(&mut got).is_ok() && got == vec![b'x'; MUCH];
             (server, whole)
         });
         assert_eq!(super::write_within(handle, &vec![b'x'; MUCH], patient), Ok(()));
@@ -3967,7 +3971,7 @@ pub(crate) mod tests {
         let started = Instant::now();
         let read = super::read_line(handle, patient);
         assert!(matches!(read, Ok(None) | Err(Failure::Closed)), "{read:?}");
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(started.elapsed() < most / 2, "{:?}", started.elapsed());
         closing.join().unwrap();
         assert_eq!(crate::embed::serve::waits_not_registered_here(), 0, "a wait slept and looked again");
         drop(server);

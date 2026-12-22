@@ -630,6 +630,10 @@ mod tests {
     /// hold the same notes, the program's own come back in order with no place among them, and
     /// nothing is left behind.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_chain_is_the_same_noted_in_place_and_made_anew() {
         let anew = |notes: i64, raised: bool, start: u32| {
             let left = if raised { Left::Raised } else { Left::Passed };

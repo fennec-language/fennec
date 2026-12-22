@@ -588,6 +588,10 @@ fn every_listener_gets_every_message_sent_after_it_started_listening() {
 /// what's sent. Letting go of one twice, of the channel's own number, of a number never given and
 /// of a listener of a freed channel changes nothing, and the totals `FENNEC_COUNTS` gives say so.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
     begin();
     let before = blocks();
@@ -639,13 +643,15 @@ fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
     finish();
 }
 
-/// A million listeners of one long-lived channel, each let go of when done, as a server's
-/// connections are: the channel ends with none, and nothing names one (#2920).
+/// A million listeners of one long-lived channel, 2,000 under Miri, each let go of when done, as a
+/// server's connections are: the channel ends with none, and nothing names one (#2920).
 #[test]
 fn a_million_listeners_let_go_of_leave_their_channel_with_none() {
+    // Under Miri, 2,000: a million took past its time.
+    let listeners = if cfg!(miri) { 2_000 } else { 1_000_000 };
     begin();
     let channel = channel_new_every(4);
-    for _ in 0..1_000_000 {
+    for _ in 0..listeners {
         let listener = channel_listen(channel, 1);
         channel_unlisten(listener);
     }

@@ -528,13 +528,14 @@ fn kinds_numbered_at_once_on_many_threads_get_one_number_each() {
 }
 
 /// Runs one after another on one thread, as the fuzzer and these tests run them in one process,
-/// each numbering 1024 kinds of its own: the most kinds is counted for each run, as a run lets its
-/// program's go when it ends. With one list for the process, the fifth stopped as a bug.
+/// each numbering a quarter of the most kinds, 1024 or 64 under Miri, of its own: the most kinds is
+/// counted for each run, as a run lets its program's go when it ends. With one list for the
+/// process, the fifth stopped as a bug.
 #[test]
 fn the_most_kinds_the_runtime_numbers_is_counted_for_each_run() {
     for run in 0..6 {
         begin_described(2);
-        for at in 0..1024 {
+        for at in 0..super::MOST_ADDED_KINDS / 4 {
             with(|state| Some(super::number_of_element(state, &undescribed(&format!("Run{run}Kind"), at))))
                 .unwrap();
         }

@@ -526,6 +526,10 @@ mod tests {
     /// from a fixed generator: memory from 8 to 263 KiB, 1 to 4 passes and lanes, tags of 4 to 99
     /// bytes, and passwords and salts of every length up to 63 bytes.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn tags_match_rustcrypto_argon2() {
         let mut state = 2026u64;
         let mut next = |top: u64| {
@@ -558,6 +562,10 @@ mod tests {
     /// a real sign-in spends its time in, with 38 address blocks to a segment, where the other tests
     /// use small memory.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn the_shipped_settings_match_rustcrypto_and_a_known_answer() {
         let (password, salt) = (b"password".as_slice(), b"somesaltsomesalt".as_slice());
         let ours = tag(Kind::Id, DEFAULT, (password, salt), (&[], &[]));
@@ -576,6 +584,10 @@ mod tests {
     /// blocks, so a second address block is made, 4 and 16 lanes, 8 and 16 passes, tags at and past
     /// a `BLAKE2b` digest's edges, an empty password and a long one.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn edge_shapes_match_rustcrypto() {
         let cases: [(u32, u32, u32, usize, usize); 12] = [
             (516, 1, 1, 32, 8),
@@ -609,6 +621,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_hash_checks_its_own_password_and_no_other() {
         let stored = hash_password(b"correct horse battery staple", &[7; 16]);
         assert!(stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$BwcHBwcHBwcHBwcHBwcHBw$"), "{stored}");
@@ -635,7 +651,8 @@ mod tests {
     /// A malformed or weak stored hash fails to be read, saying why, before anything's hashed.
     #[test]
     fn a_stored_hash_is_read_strictly() {
-        let good = hash_password(b"pw", &[1; 16]);
+        // A salt and hash of the right lengths: what they hold isn't read, so nothing is hashed.
+        let good = format!("$argon2id$v=19$m=19456,t=2,p=1${}${}", base64(&[1; 16]), base64(&[0; 32]));
         let salt_and_hash = good.splitn(5, '$').nth(4).expect("its salt and hash");
         let with = |head: &str| format!("{head}${salt_and_hash}");
         let refused = |text: &str| read(text).expect_err(text);

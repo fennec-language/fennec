@@ -1940,7 +1940,10 @@ const DEEPEST: usize = 256;
 /// byte in the log and a `Value` in memory, many times that, so a value with no limit could have a
 /// replay hold many times its recording's size. Counted for each collection alone, 250 lists of 16
 /// million inside one were under 4 GiB and 4 billion values.
-const MOST_ITEMS: usize = 16 << 20;
+///
+/// Under Miri, 65,536, so its tests reach the most: recording and reading 16 million items took
+/// past its time.
+const MOST_ITEMS: usize = if cfg!(miri) { 1 << 16 } else { 16 << 20 };
 
 impl Reader<'_> {
     fn byte(&mut self) -> Option<u8> {

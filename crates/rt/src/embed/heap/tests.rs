@@ -161,6 +161,10 @@ fn a_tuple_is_told_by_its_kind_not_its_name() {
 /// done, where a short one's is kept for the next: kept, one copy of a list of 20,000 strings
 /// held 160 KB of it on its thread for the rest of the run.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn copying_a_big_list_lets_its_scratch_room_go() {
     let str = Rc::new(Element::Str);
     let tables = Tables { shapes: vec![Rc::clone(&str)], elements: vec![str], ..Tables::default() };
@@ -185,6 +189,10 @@ fn copying_a_big_list_lets_its_scratch_room_go() {
 /// one's is kept for the next: kept, one list of 20,000 strings freed held 160 KB of it on its
 /// thread for the rest of the run.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn freeing_a_big_list_lets_its_room_for_children_go() {
     let str = Rc::new(Element::Str);
     let tables = Tables { shapes: vec![Rc::clone(&str)], elements: vec![str], ..Tables::default() };

@@ -143,6 +143,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn every_example_and_the_standard_library_come_back_unchanged() {
         let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         let mut sources: Vec<String> = fennec_syntax::prelude().map(str::to_owned).collect();

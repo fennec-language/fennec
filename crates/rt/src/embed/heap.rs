@@ -491,7 +491,10 @@ const ADOPTED_HASHED: usize = 64;
 
 /// How many blocks a task lists as made between looks at whether to let the list go, and the
 /// fewest it lets go of. A list this long is 32 KB.
-pub(crate) const MADE_LISTED: usize = 4096;
+///
+/// Under Miri, 256, so its tests pass it making fewer blocks: with 4096, a task that makes three
+/// times that took past its time.
+pub(crate) const MADE_LISTED: usize = if cfg!(miri) { 256 } else { 4096 };
 
 /// How many of a table's entries a look through it reads in about the time handing one listed
 /// block over takes: the look reads an entry and a word of its block, where a listed block is

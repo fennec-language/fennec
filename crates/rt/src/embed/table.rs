@@ -872,6 +872,10 @@ mod tests {
     /// them once it's made a few, so a server's tables, making pages slowly as their blocks wander,
     /// give them back within minutes rather than the half hour 64 took.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_table_of_few_blocks_holds_few_empty_pages_when_looked_at_idle() {
         let mut table = Table::default();
         // Kept outside the table, so each block lands where no earlier one did.
@@ -898,6 +902,10 @@ mod tests {
     /// its first idle look still gives back the burst's pages and cuts its list down, as a busy
     /// table's would. Before, the list kept 200,000 entries and the pages stayed, 5.6 MB.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_quiet_table_lets_its_burst_go_at_its_first_idle_look() {
         let mut table = Table::default();
         let burst: Vec<Box<[u64]>> = (0..200_000_u64).map(|n| vec![1, n, 7, 8].into()).collect();
@@ -1035,6 +1043,10 @@ mod tests {
     /// pages are given back while hashed blocks have addresses on them, and the
     /// hashed blocks are still found after, and after their pages are made again.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn hashed_blocks_outlive_pages_given_back_under_them() {
         let mut table = Table::default();
         let mut hashed = Vec::new();
@@ -1245,6 +1257,10 @@ mod tests {
     /// found by its own address with its own words, and none at an address that's gone. Every so
     /// often every place and every entry of the dense list are checked against each other.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     #[expect(clippy::too_many_lines, reason = "one model's steps, each beside the others")]
     fn the_table_agrees_with_a_model_through_random_work() {
         for seed in [1_u64, 2042, 53, 64, 99_999, 20_261_118] {
@@ -1484,6 +1500,10 @@ mod tests {
     /// takes the index freed last, so without moving blocks down the list stayed 200,000 entries
     /// long, 3.1 MB, whatever it held.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn the_list_comes_down_after_a_burst_wherever_its_blocks_are_left() {
         for kept_every in [0_usize, 100, usize::MAX] {
             let keep = |n: usize| match kept_every {
@@ -1577,8 +1597,11 @@ mod tests {
     /// A lent table's lookups match the owner's, from four threads at once.
     #[test]
     fn a_lent_table_is_read_as_its_owner_reads_it() {
+        // Under Miri, a tenth of the blocks and 2 passes: 23,000 blocks read 20 times by each
+        // thread took past its time.
+        let (first, later, passes) = if cfg!(miri) { (2_000, 300, 2) } else { (20_000, 3_000, 20) };
         let mut table = Table::default();
-        let blocks: Vec<Box<[u64]>> = (0..20_000_u64).map(|n| vec![1, n, 7].into()).collect();
+        let blocks: Vec<Box<[u64]>> = (0..first).map(|n| vec![1, n, 7].into()).collect();
         let addresses: Vec<usize> = blocks.iter().map(|block| at(block)).collect();
         for (n, block) in blocks.into_iter().enumerate() {
             if n % 5 == 0 {
@@ -1592,7 +1615,7 @@ mod tests {
         for address in addresses.iter().step_by(3) {
             gone.push((*address, table.remove(*address).unwrap()));
         }
-        let more: Vec<Box<[u64]>> = (0..3_000_u64).map(|n| vec![1, n + 100_000, 7].into()).collect();
+        let more: Vec<Box<[u64]>> = (0..later).map(|n| vec![1, n + 100_000, 7].into()).collect();
         let more_at: Vec<usize> = more.iter().map(|block| at(block)).collect();
         for block in more {
             table.insert(block);
@@ -1607,7 +1630,7 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    for _ in 0..20 {
+                    for _ in 0..passes {
                         let seen: Vec<Option<u64>> =
                             asked.iter().map(|address| lent.get(*address).map(|block| block[1])).collect();
                         assert_eq!(seen, owner);

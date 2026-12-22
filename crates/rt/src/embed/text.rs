@@ -653,6 +653,10 @@ mod tests {
     /// length from 0 to 23 and any bytes at all, those past the text's end among them, whenever the
     /// words hold the length asked for, as a string's block always does.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn packing_from_words_matches_a_copy_for_any_bytes() {
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let mut next = || {
@@ -811,6 +815,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn floats_of_every_size_are_written_as_they_print() {
         begin();
         // Floats from bits spread over every exponent, and ones made from a few decimal places,

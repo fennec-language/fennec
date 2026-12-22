@@ -892,6 +892,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn what_goes_in_comes_back_at_every_level() {
         for data in samples() {
             for level in 0..=9 {
@@ -909,6 +913,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn broken_data_fails_and_never_panics() {
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let good = gzip(&"fennec fox den ".repeat(300).into_bytes(), 6);
@@ -939,6 +947,10 @@ mod tests {
     /// another, so 65 of them give back 65 MiB from about 65 KiB, past the most unless told
     /// otherwise.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_bomb_stops_at_the_most_it_was_given() {
         let zeros = vec![0; 1 << 20];
         let member = gzip(&zeros, 9);
@@ -1017,6 +1029,10 @@ mod tests {
     /// Every cut of zlib or gzip data fails, and every byte of it changed fails or reads as what
     /// was packed: the checks catch the rest, and nothing panics or runs away.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+    )]
     fn a_cut_or_changed_byte_fails_or_reads_the_same() {
         let data = b"the quick brown fox jumps over the lazy dog, again and again and again".repeat(20);
         for (packed, read) in [

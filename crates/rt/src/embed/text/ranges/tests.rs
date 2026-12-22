@@ -106,6 +106,10 @@ fn ranges(chars: i64) -> Vec<(i64, i64)> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn a_range_reads_what_its_slice_holds_for_every_call() {
     begin();
     let before = live();

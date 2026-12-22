@@ -1122,6 +1122,10 @@ fn found_value(dict: i64, found: i64) -> Option<u64> {
 /// slice's own text, at the key with that text and no other: with positions past either end, below
 /// zero, or left out.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn every_slice_and_header_finds_the_key_with_its_text() {
     started();
     let shape = shape(0, Word::Str, Word::Int).unwrap();

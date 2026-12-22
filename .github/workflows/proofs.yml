@@ -542,8 +542,9 @@ jobs:
           if-no-files-found: ignore
 
   # The runtime's tests under Miri, each on its own, split eight ways: see `miri.sh`, which says
-  # what Miri can't run and what checks it instead. Undefined behavior, a deadlock, or a test that
-  # failed fails it, and the issue carries what Miri said and the seed to run it again with. Each night's seed differs, so threads take turns in another order.
+  # what Miri can't run and what checks it instead. Undefined behavior, a deadlock, a test that
+  # failed, or one too slow to run to its end fails it, and the issue carries what Miri said and the
+  # seed to run it again with. Each night's seed differs, so threads take turns in another order.
   # When the tests didn't build, every shard fails the same way, so shard 1 alone files that, as
   # what it is: on 12-04 each shard filed a build error as undefined behavior, eight times.
   miri:
@@ -603,6 +604,9 @@ jobs:
           elif grep -qE '^(UB|deadlock) ' miri.txt; then
             title="Miri found undefined behavior in the nightly run"
             found="Miri found undefined behavior or a deadlock in the runtime's tests, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`."
+          elif grep -qE '^slow [^ ]+$' miri.txt && ! grep -qE '^failed ' miri.txt; then
+            title="A runtime test was too slow for Miri in the nightly run"
+            found="A runtime test didn't run to its end under Miri, past its CPU time twice, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`, so nothing of it was checked. Make it smaller under \`cfg(miri)\`, keeping what it checks, with the limits as they are."
           else
             title="A runtime test failed under Miri in the nightly run"
             found="A runtime test failed under Miri, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`. Make it pass, or ignore it there with its reason."

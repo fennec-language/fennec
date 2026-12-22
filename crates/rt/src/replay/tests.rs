@@ -171,7 +171,9 @@ fn a_recorded_value_whose_collections_hold_more_than_the_most_in_all_reads_as_da
         }
         payload
     };
-    assert!(decode_result(&nested(1_000, 1_000), Span::default()).is_some());
+    // Under Miri, 100 lists of 100, within its smaller most.
+    let (outer, inner) = if cfg!(miri) { (100, 100) } else { (1_000, 1_000) };
+    assert!(decode_result(&nested(outer, inner), Span::default()).is_some());
     assert!(decode_result(&nested(1, MOST_ITEMS), Span::default()).is_none());
     assert!(decode_result(&nested(2, MOST_ITEMS / 2), Span::default()).is_none());
 }
@@ -222,6 +224,10 @@ fn a_recorded_dict_or_set_that_repeats_a_key_reads_as_damaged() {
 /// steps, hours for a million. Keys that spread read, sets among them, which hash by what they
 /// hold. Before, the keys made to collide read, after every step.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "it checks our code alone, which has no `unsafe`, so Miri finds nothing in it the native run misses, and this much of it takes past its time"
+)]
 fn a_recorded_dict_whose_keys_hash_alike_reads_as_damaged_without_walking_them_all() {
     let decoded = |keys: Vec<Value>| {
         let pairs = keys.into_iter().map(|key| (key, Value::Unit)).collect::<Vec<_>>();

@@ -395,6 +395,8 @@ fn the_last_copy_of_a_kept_listener_lets_it_go_on_whatever_thread() {
 
 #[test]
 fn another_thread_reads_and_changes_what_this_one_put_there() {
+    // Under Miri, 15 rounds: its 100 took past Miri's time.
+    const ROUNDS: usize = if cfg!(miri) { 15 } else { 100 };
     begin();
     let log = log_of(&["from the first"]);
     shared_new(log);
@@ -402,7 +404,7 @@ fn another_thread_reads_and_changes_what_this_one_put_there() {
     let thread = std::thread::spawn(move || {
         threads::take_index();
         begin();
-        for round in 0..100 {
+        for round in 0..ROUNDS {
             assert_eq!(shared_enter(log, 0), i64::from(threads::index()));
             let inside = i64::try_from(word(log, FIELDS)).unwrap();
             assert_eq!(lines(inside).len(), round + 1);
@@ -426,9 +428,9 @@ fn another_thread_reads_and_changes_what_this_one_put_there() {
     let inside = i64::try_from(word(log, FIELDS)).unwrap();
     let seen = lines(inside);
     shared_leave(log, 1);
-    assert_eq!(seen.len(), 101);
+    assert_eq!(seen.len(), ROUNDS + 1);
     assert_eq!(seen[0], "from the first");
-    assert_eq!(seen[100], "from the second");
+    assert_eq!(seen[ROUNDS], "from the second");
     finish();
 }
 

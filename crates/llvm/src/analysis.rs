@@ -6136,6 +6136,15 @@ mod tests {
             })
             .collect();
         let put_back_taken = !put_backs.is_empty() && put_backs.iter().all(|taken| *taken);
+        // One that waits is due at the append itself, not at an instruction near it.
+        let append = function.blocks.iter().enumerate().find_map(|(at, block)| {
+            let index = block.insts.iter().position(|inst| appends_to(&inst.kind, appended.0))?;
+            Some((at, index))
+        });
+        let due = append.and_then(|at| known.path_due(at)).is_some_and(|(due, ..)| *due == appended);
+        if known.path_waits(appended) != due {
+            return Err(format!("it waits, but isn't due at its append: {:?}", known.path_waits));
+        }
         Ok((known.path_home(appended).is_some(), known.path_waits(appended), put_back_taken))
     }
 

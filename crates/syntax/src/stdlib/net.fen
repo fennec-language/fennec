@@ -541,7 +541,9 @@ def tell_failure(log: Log?, request: Request, why: str):
 ## query's parameters, its headers by their names in lower case, and its body. `raw_path` is the
 ## path as it was sent, its percent-escapes still in it, which a `Router` matches against, so an
 ## escaped `/` in a parameter stays in that parameter. It's empty in a request made by hand, and
-## then the router matches `path`.
+## then the router matches `path`. A header sent twice has its values joined with `, `, `cookie`'s
+## with `; `, and one of those HTTP has as a single value, as `host` or `authorization`, sent twice
+## is refused with a 400 before a handler sees it. A query's name given twice keeps its first.
 export struct Request:
     method: str
     path: str
@@ -886,9 +888,11 @@ def read_head(
 ) -> Head fails NetError:
     return connection._read_head(most_bytes, most_lines, most_blank, timeout=timeout)?
 
-## What reading a request gave: one to answer, one the server answers itself, or the end.
+## What reading a request gave: one to answer, one the server answers itself, or the end. A
+## request's `keep` says whether the connection stays open after it, and `says_kept` whether the
+## answer has to say so: an HTTP/1.0 client takes a connection to close unless it's told otherwise.
 enum RequestRead:
-    Got(request: Request, keep: bool)
+    Got(request: Request, keep: bool, says_kept: bool)
     Bad(status: int, reason: str)
     Done
 
@@ -901,12 +905,19 @@ def answer_all[E: Worded](
 ) fails NetError:
     while True:
         match next_request(connection, timeout)?:
-            case .Got(request, keep):
+            case .Got(request, keep, says_kept):
                 answer = answered(respond, request, log)
                 # A server draining answers this request, then closes. It's asked once the handler
                 # is done, so the answer in flight when the drain starts says it closes.
                 still = keep and not connection.draining()
-                write_response(connection, answer, still, request.method == "HEAD", timeout)?
+                write_response(
+                    connection,
+                    answer,
+                    still,
+                    request.method == "HEAD",
+                    timeout,
+                    says_kept=says_kept,
+                )?
                 if not still:
                     connection.close()
                     return
@@ -1219,7 +1230,6 @@ def read_request(
     # The headers that frame the request are kept as they're read, so none is looked up after.
     mut sent_length: str? = None
     mut coding: str? = None
-    mut asked = ""
     for at in range(1, len(lines)):
         line = lines[at]
         split = header_colon(line)
@@ -1227,22 +1237,19 @@ def read_request(
         # The name and the value are read where they are in the line, each cut out once.
         name = header_name(line, split)
         value = value_after(line, split.colon)
-        # Two of these would let two servers read two different requests from the same bytes. Only
-        # they're looked for before they're set, so any other header is looked up once.
-        match name:
-            case "content-length":
-                if sent_length is not None: return twice(name)
-                sent_length = value
-            case "transfer-encoding":
-                if coding is not None: return twice(name)
-                coding = value
-            case "host":
-                if name in headers: return twice(name)
-            case "connection":
-                asked = value.lower()
-            case _:
-                pass
-        headers[name] = value
+        if name == "content-length":
+            sent_length = value
+        elif name == "transfer-encoding":
+            coding = value
+        # A header sent twice is one HTTP has as a list, its values joined, or one it has as a single
+        # value, refused: two of those would let two servers read the request two ways, as two
+        # lengths or two hosts do, and joined they'd be nonsense, as two `authorization`s are.
+        if name in headers:
+            if name in SINGLE_HEADERS: return twice(name)
+            joiner = "; " if name == "cookie" else ", "
+            headers[name] = headers[name] + joiner + value
+        else:
+            headers[name] = value
     mut body = bytes([])
     match framed_body(
         connection,
@@ -1257,7 +1264,7 @@ def read_request(
             return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
-    keep = asked != "close" if start_line.version == "HTTP/1.1" else asked == "keep-alive"
+    keep = keeps(start_line.version, headers.get("connection") else "")
     mut path = target
     # Most targets have no query: they share one kept empty one, with no dict made for it.
     mut query = NO_QUERY
@@ -1282,7 +1289,40 @@ def read_request(
             raw_path=path,
         ),
         keep=keep,
+        says_kept=keep and start_line.version == "HTTP/1.0",
     )
+
+## Whether a connection stays open after a request of HTTP `version` whose `connection` header
+## is `asked`: a list, by commas, in any case. HTTP/1.1 keeps it unless `close` is in the list,
+## and HTTP/1.0 only when `keep-alive` is and `close` isn't, so `keep-alive, close` closes.
+def keeps(version: str, asked: str) -> bool:
+    if asked == "": return version == "HTTP/1.1"
+    options = [option.strip().lower() for option in asked.split(",")]
+    if "close" in options: return False
+    return version == "HTTP/1.1" or "keep-alive" in options
+
+## The headers a request may send once, as HTTP has each as a single value, not a list: a second
+## is refused with a 400.
+SINGLE_HEADERS = [
+    "authorization",
+    "content-length",
+    "content-location",
+    "content-range",
+    "content-type",
+    "date",
+    "from",
+    "host",
+    "if-modified-since",
+    "if-range",
+    "if-unmodified-since",
+    "max-forwards",
+    "origin",
+    "proxy-authorization",
+    "range",
+    "referer",
+    "transfer-encoding",
+    "user-agent",
+]
 
 ## What a request line that isn't one is refused with.
 NOT_A_REQUEST_LINE = "that isn't an HTTP/1.1 request line"
@@ -1322,7 +1362,7 @@ def next_space(text: str, start: int) -> int:
         if text_byte(text, at) == 32: return at
     return size
 
-## The refusal of a request with more than one header `name`, which is one of those that frame it.
+## The refusal of a request with more than one header `name`, one of `SINGLE_HEADERS`.
 def twice(name: str) -> RequestRead:
     return .Bad(status=400, reason=f"there's more than one `{name}` header")
 
@@ -1484,16 +1524,17 @@ def only_digits(text: str) -> bool:
         if b < 48 or b > 57: return False
     return True
 
-## Writes a response, saying the connection closes after it when it does. The answer to a `HEAD`
-## says how long its body is and doesn't send it. Each of `set_cookies` is a `set-cookie` header
-## of its own. A header that can't be written, as a value from outside with a line break would
-## start a header of its own, makes it a 500 instead.
+## Writes a response, saying the connection closes after it when it does, and that it stays when
+## `says_kept`. The answer to a `HEAD` says how long its body is and doesn't send it. Each of
+## `set_cookies` is a `set-cookie` header of its own. A header that can't be written, as a value
+## from outside with a line break would start a header of its own, makes it a 500 instead.
 def write_response(
     connection: Connection,
     response: Response,
     keep: bool,
     head_only: bool,
     timeout: Duration,
+    says_kept = False,
 ) fails NetError:
     mut head = status_line(response.status)
     mut writable = True
@@ -1509,9 +1550,11 @@ def write_response(
         head += f"set-cookie: {cookie}\r\n"
     if not writable:
         refused = Response(status=500, body="a response header can't be written".encode())
-        write_response(connection, refused, keep, head_only, timeout)?
+        write_response(connection, refused, keep, head_only, timeout, says_kept=says_kept)?
         return
-    if keep:
+    if keep and says_kept:
+        head += f"content-length: {len(response.body)}\r\nconnection: keep-alive\r\n\r\n"
+    elif keep:
         head += f"content-length: {len(response.body)}\r\n\r\n"
     else:
         head += f"content-length: {len(response.body)}\r\nconnection: close\r\n\r\n"

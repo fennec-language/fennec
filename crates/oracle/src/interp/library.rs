@@ -141,7 +141,7 @@ pub(crate) fn call(path: &str, args: &[Value], span: Span) -> Run<Value> {
         }
         ("std.math.ceil", [Value::Float(x)]) => super::builtins::float_to_int(x.ceil(), span).map(Value::Int),
         ("std.math.lerp", [Value::Float(start), Value::Float(end), Value::Float(amount)]) => {
-            Ok(Value::Float(start + (end - start) * amount))
+            Ok(Value::Float(start * (1.0 - amount) + end * amount))
         }
         ("std.path.Path", [Value::Str(text)]) => Ok(super::files::path_value(text.as_str().to_owned())),
         _ => unsupported(path.to_owned()),

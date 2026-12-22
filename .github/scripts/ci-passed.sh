@@ -4,18 +4,20 @@
 #
 # A job GitHub never gave a runner, as happens when its macOS runners are short, is said plainly,
 # apart from the code's failures, so nobody chases it as one: it was cancelled with no runner and
-# no steps, and its check says "not acquired by Runner". It still fails the run, but for a macOS job
-# on a pull request, which only warns, since the push to main runs it again.
+# no steps, and its check says "not acquired by Runner". It still fails the run, a pull request's
+# too: nothing merges that a system hasn't checked. `rerun-no-runner.yml` runs such a job again.
 #
 #   NEEDS='{"lint":{"result":"success"},...}' EVENT=push RUN_ID=... RUN_ATTEMPT=1 \
 #     GITHUB_REPOSITORY=owner/name .github/scripts/ci-passed.sh
 #
-# DOCS_ONLY, PARKED_CHANGED, PLATFORMS and COVERED are `changes`' outputs. It needs `gh`, with a token that
-# reads the run's jobs and checks.
+# DOCS_ONLY, PARKED_CHANGED, MEASURED_CHANGED, PLATFORMS and COVERED are `changes`' outputs. It needs
+# `gh`, with a token that reads the run's jobs and checks.
 set -euo pipefail
 : "${NEEDS:?}" "${EVENT:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GITHUB_REPOSITORY:?}"
 DOCS_ONLY=${DOCS_ONLY:-false}
 PARKED_CHANGED=${PARKED_CHANGED:-false}
+# Not known counts as changed, so a skip nothing explains fails.
+MEASURED_CHANGED=${MEASURED_CHANGED:-true}
 PLATFORMS=${PLATFORMS:-all}
 COVERED=${COVERED:-false}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
@@ -28,12 +30,6 @@ jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts
 # Whether the job never got a runner.
 # shellcheck source=.github/scripts/no-runner.sh
 source "$(dirname "$0")/no-runner.sh"
-
-# A macOS job of a pull request that never got a runner only warns.
-macos='(macos-latest, [^)]*\)|x86-64 macOS \([^)]*\))$'
-excused() {
-  [ "$EVENT" = pull_request ] && [[ "$1" =~ $macos ]]
-}
 
 # The matrices' jobs, which the loop over `NEEDS` looks at one by one.
 matrices='(^|/ )(Test|Native code on x86-64 macOS) \('
@@ -68,6 +64,14 @@ while read -r job result; do
     && [ "$EVENT" != schedule ] && [ "$EVENT" != workflow_dispatch ]; then
     continue
   fi
+  # What a pull request leaves to main, as each job's `if` says: the sanitizers and the Intel Mac
+  # always, and the benchmarks and budgets when nothing they measure changed.
+  if [ "$result" = skipped ] && [ "$EVENT" = pull_request ]; then
+    case "$job" in
+      asan | llvm-asan | worker-sanitizers | tsan-programs | parked-sanitizers | server-sanitizers | x86-mac) continue ;;
+      bench | budgets) [ "$MEASURED_CHANGED" = false ] && continue ;;
+    esac
+  fi
   if [ "$result" = skipped ] && [ "$EVENT" = merge_group ]; then
     [ "$job" = parked-sanitizers ] && [ "$PARKED_CHANGED" != true ] && continue
     # Postgres runs on everything but a merge group, as its `if` says.
@@ -87,11 +91,7 @@ while read -r job result; do
       looked_at=1
       [ "$conclusion" = success ] && continue
       if never_ran "$id" "$conclusion" "$runner" "$steps"; then
-        if excused "$name"; then
-          echo "::warning::$name never got a runner, so it doesn't count; the push to main runs it again"
-        else
-          no_runner "$name"
-        fi
+        no_runner "$name"
         continue
       fi
       echo "$name finished with: $conclusion"

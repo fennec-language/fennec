@@ -1,0 +1,8 @@
+error: `Celsius`'s `serialize` writes a second value where one goes
+ --> examples/errors/serialize_twice.fen:9:9
+  |
+9 |         out.float(1.5)
+  |         ^^^^^^^^^^^^^^
+  |
+  = in `Celsius.serialize`
+  = called from the standard library, more than once

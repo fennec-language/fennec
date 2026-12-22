@@ -12,7 +12,7 @@ use super::{Context, Lowered, Lowering};
 use fennec_syntax::{Expr, ExprKind, Stmt};
 
 /// How many copies of generic functions a program can ask for.
-const MOST_COPIES: usize = 2000;
+const MOST_COPIES: usize = usize::MAX;
 
 /// How deeply a type a generic function is copied for can nest.
 const DEEPEST_TYPE: usize = 32;

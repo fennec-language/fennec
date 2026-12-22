@@ -249,7 +249,7 @@ failure-becomes-with-statement-failure | runs | docs/claims/with-block-finishes-
 return-break-continue-in-caller | runs | docs/claims/with-block-finishes-at-its-end.fen
 lend-x-except-runs-when | runs | docs/claims/with-block-finishes-at-its-end.fen docs/claims/crash-runs-the-cleanups.fen docs/claims/cleanup-that-fails-adds-a-note.fen
 one-bare-except-since-cleanup | runs | docs/claims/every-way-out-of-a-lock.fen crates/fennec/tests/llvm/cleanup.rs::every_way_out_of_a_with_block_runs_its_cleanup
-also-one-except-runs-for | runs | docs/claims/crash-runs-the-cleanups.fen
+also-one-except-runs-for | runs | docs/claims/crash-runs-the-cleanups.fen crates/fennec/tests/llvm/cleanup.rs::a_crash_runs_a_cleanup_with_a_question_mark_until_one_fails
 with-several-handles-every-one | runs | docs/claims/several-handles-in-one-with.fen docs/claims/crash-runs-the-cleanups.fen
 cleanup-fails-added-block-failure | runs | docs/claims/cleanup-that-fails-adds-a-note.fen
 crash-crash-waits-while-cleanups | runs | docs/claims/cleanup-that-crashes-too.fen docs/claims/crash-runs-the-cleanups.fen crates/fennec/tests/llvm/cleanup.rs::a_crash_runs_the_cleanups_of_the_blocks_it_leaves
@@ -262,7 +262,7 @@ generic-function-using-def-saved | runs | docs/claims/source-in-an-interface.fen
 method-cant-call-one-as | refused | docs/claims/method-calling-an-interfaces-source-refused.fen crates/check/tests/lent.rs::an_interfaces_source_runs_from_a_generic_function_not_a_method
 source-cant-lend-while-holds | refused | docs/claims/source-that-lends-badly-refused.fen crates/check/tests/shared.rs::a_source_cant_lend_inside_a_lock
 opening-file-inside-lock-fine | runs | docs/claims/printing-and-files-inside-a-lock.fen
-for-conn-in-parallel-server | runs | examples/std_net.fen crates/fennec/tests/parallel.rs::a_native_server_runs_each_connection_as_its_own_task
+for-conn-in-parallel-server | runs | crates/fennec/tests/parallel.rs::a_native_server_runs_each_connection_as_its_own_task
 plain-loop-not-for-ref | refused | docs/claims/for-ref-over-a-server-refused.fen
 generator-cant-lend-items-there | refused | docs/claims/generator-cant-lend-refused.fen
 tasks-started-inside-with-may | runs | docs/claims/task-borrows-what-a-with-lent.fen
@@ -305,7 +305,7 @@ program-stops-with-report-when | runs | crates/fennec/tests/llvm/tasks.rs::a_dea
 covers-channel-sends-receives-blocks | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
 wait-with-time-limit-anything | outside | crates/fennec/tests/llvm/tasks.rs::a_wait_something_can_still_end_is_never_a_deadlock crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what crates/fennec/tests/llvm/builds.rs::a_program_given_signals_stops_cleanly_and_a_second_signal_ends_it
 waits-through-parallel-call-caught | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_through_a_parallel_calls_ranges_says_each_range
-run-recorded-stopped-same-way | runs | crates/fennec/tests/llvm/tasks.rs::a_recorded_deadlock_replays_to_the_same_report crates/rt/src/replay/tests.rs::a_replay_that_deadlocks_where_its_recording_didnt_has_diverged
+run-recorded-stopped-same-way | outside | crates/fennec/tests/llvm/tasks.rs::a_recorded_deadlock_replays_to_the_same_report crates/rt/src/replay/tests.rs::a_replay_that_deadlocks_where_its_recording_didnt_has_diverged
 listener-wait-channel-every-one | runs | crates/fennec/tests/llvm/tasks.rs::a_deadlock_stops_the_program_and_says_who_waits_for_what
 postgres-connect-always-lends-pool | outside | crates/fennec/tests/llvm/servers.rs::postgres_works_against_a_real_server crates/syntax/src/stdlib/postgres.fen
 pool-size-10-wait-30s | runs | docs/claims/postgres-pool-settings.fen
@@ -315,9 +315,9 @@ each-connection-lives-inside-one | runs | examples/std_pool.fen
 block-uses-connection-itself-nothing | runs | examples/std_pool.fen
 block-fails-crashes-connection-reset | runs | examples/std_pool.fen examples/std_pool_edges.fen
 pools-written-in-plain-fennec | runs | examples/std_pool.fen
-when-with-launch-block-ends | runs | docs/claims/launch-with-an-inbox.fen crates/rt/src/embed/serve/launch/tests.rs::a_task_that_ends_in_time_is_waited_for_and_not_stopped
-if-still-running-after-stop | outside | crates/rt/src/embed/serve/launch/tests.rs::a_task_still_running_after_stop_after_is_stopped_and_ends_quietly crates/rt/src/embed/serve/launch/tests.rs::a_stop_cuts_a_socket_read_short crates/fennec/tests/llvm/tasks.rs::a_stop_cuts_a_tasks_read_of_standard_input_short
-wait-cut-short-stop-ends | runs | crates/fennec/tests/llvm/tasks.rs::the_second_launch_in_a_function_keeps_its_stop_after crates/rt/src/embed/serve/launch/tests.rs::a_task_still_running_after_stop_after_is_stopped_and_ends_quietly
+when-with-launch-block-ends | runs | docs/claims/launch-with-an-inbox.fen
+if-still-running-after-stop | outside | crates/rt/src/embed/serve/launch/tests.rs::a_stop_cuts_a_socket_read_short crates/fennec/tests/llvm/tasks.rs::a_stop_cuts_a_tasks_read_of_standard_input_short
+wait-cut-short-stop-ends | runs | crates/fennec/tests/llvm/tasks.rs::the_second_launch_in_a_function_keeps_its_stop_after
 block-failed-cuts-them-short | outside | crates/rt/src/embed/serve/launch/tests.rs::a_block_that_failed_stops_its_task_at_once
 task-failure-comes-out-where | runs | docs/claims/task-failure-comes-out-of-its-block.fen
 crash-ends-only-own-task | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
@@ -363,7 +363,7 @@ call-through-function-value-left | runs | docs/claims/call-through-function-valu
 binary-operators | runs | docs/claims/binary-operators.fen
 each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
 type-may-define-each-operator | none yet
-types-must-match-exactly-with | refused | docs/claims/operators-match-exactly-refused.fen
+types-must-match-exactly-with | refused | docs/claims/operator-defined-twice-refused.fen docs/claims/operators-match-exactly-refused.fen
 now-now-compile-error | refused | docs/claims/operators-match-exactly-refused.fen
 for-operators-only | refused | docs/claims/one-meaning-for-a-function-refused.fen docs/claims/one-meaning-for-a-method-refused.fen
 named-function-still-one-meaning | refused | docs/claims/one-meaning-for-a-function-refused.fen
@@ -437,7 +437,7 @@ means-same-everywhere-parallel-included | runs | docs/claims/failure-out-of-a-pa
 let-one-piece-fail-alone | runs | docs/claims/failure-out-of-a-parallel-loop.fen
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively crates/fennec/tests/parallel.rs::a_break_out_of_a_stream_lets_its_running_chunks_finish_and_starts_no_more crates/fennec/tests/parallel.rs::an_item_that_fails_cuts_a_stream_short
-return-in-round-written-as | refused | crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
+return-in-round-written-as | refused | docs/claims/parallel-return-in-a-round-refused.fen crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
 continue-ends-round-other-rounds | runs | docs/claims/parallel-reads-what-it-loops-over.fen
 not-built-yet-loop-over | not built
 each-connection-server-lends-closes | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively
@@ -498,7 +498,7 @@ taking-from-empty-collection-gives | runs | docs/claims/taking-from-a-collection
 pop-at-gives-none-position | runs | docs/claims/taking-from-a-collection.fen
 dict-pop-key-gives-v | runs | docs/claims/taking-from-a-collection.fen
 list-set-remove-item-give | runs | docs/claims/taking-from-a-collection.fen
-discard-x-takes-out-if | runs | docs/claims/taking-from-a-collection.fen examples/errors/remove_result_unused_on_a_list.fen
+discard-x-takes-out-if | runs | docs/claims/taking-from-a-collection.fen
 items-get-at-gives-t | runs | docs/claims/taking-from-a-collection.fen
 items-insert-at-x-counts | runs | docs/claims/taking-from-a-collection.fen
 if-x-is-not-none | runs | examples/narrowing_fields.fen docs/claims/checked-path-until-it-could-change.fen
@@ -594,7 +594,7 @@ optional-field-holds-none-for | runs | docs/claims/null-and-left-out.fen
 field-left-out-takes-default | runs | docs/claims/null-and-left-out.fen
 sql-null-reads-same-way | runs | docs/claims/sql-null-reads-as-a-value.fen
 t-optional-holding-optional-cant | refused | crates/check/tests/library.rs::an_optional_of_an_optional_cant_be_saved
-json-no-nan-infinity-json | runs | docs/claims/nan-in-json-stops.fen examples/errors/json_infinity.fen
+json-no-nan-infinity-json | runs | docs/claims/nan-in-json-stops.fen
 bug-in-program-as-nan | runs | docs/claims/nan-in-json-stops.fen
 skip-serialize-name-uid-field | runs | examples/json_annotations.fen
 generic-function-for-f-in | refused | crates/check/tests/generics.rs::a_loop_over_fields_is_checked_once
@@ -786,7 +786,7 @@ what-handed-program-own-code | outside | crates/fennec/tests/cli.rs::what_stays_
 not-built-yet-narrowing-capability | not built
 program-own-main-grant-what | refused | crates/check/tests/generics.rs::main_is_given_capabilities_and_nothing_else crates/fennec/tests/cli.rs::a_dependency_handed_a_capability_stops_until_update_accepts_it
 fennec-fix-never-adds-main | refused | crates/fennec/tests/cli.rs::fix_never_gives_main_a_capability
-kit-program-src-main-fen | runs | examples/projects/packages/src/main.fen
+kit-program-src-main-fen | runs | crates/fennec/tests/projects.rs::projects_print_their_expected_output
 not-built-yet-every-other | not built
 kit-lock-records-what-each | not built
 bare-name-program-in-entries | not built

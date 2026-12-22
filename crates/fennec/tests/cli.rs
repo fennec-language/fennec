@@ -2480,6 +2480,7 @@ fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
             "the claim `{id}` at line {at} of the language page has an id used before it"
         );
     }
+    let mut wrong = Vec::new();
     for (place, ((id, at, sentence), row)) in claims.iter().zip(&rows).enumerate() {
         assert!(
             row.id == *id,
@@ -2490,9 +2491,10 @@ fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
             place + 1
         );
         if let Err(why) = evidence_holds(&root, row, sentence) {
-            panic!("docs/claims.txt's row for `{id}` (the language page's line {at}): {why}");
+            wrong.push(format!("docs/claims.txt's row for `{id}` (the language page's line {at}): {why}"));
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     if let Some(row) = rows.get(claims.len()) {
         panic!(
             "docs/claims.txt has a row for `{}`, which isn't a claim on the language page: take it off",
@@ -2560,20 +2562,35 @@ fn every_claim_program_does_what_its_sentence_says() {
         .collect();
     programs.sort();
     assert!(!programs.is_empty(), "docs/claims holds no programs");
-    for path in programs {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let listed =
-            known.lines().any(|line| line.split(" | ").next() == Some(&*format!("docs/claims/{name}")));
-        match (claim_program_holds(&dir, &path, &name), listed) {
-            (Ok(()), true) => {
-                panic!(
-                    "docs/claims/{name} does what its sentence says now: take it off .github/known-failures.txt"
-                )
-            }
-            (Err(why), false) => panic!("docs/claims/{name}: {why}"),
-            (Ok(()), false) | (Err(_), true) => {}
+    // Each is built and run in a folder of its own, on as many threads as the machine has.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(path) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let listed = known
+                        .lines()
+                        .any(|line| line.split(" | ").next() == Some(&*format!("docs/claims/{name}")));
+                    let own = dir.join(name.trim_end_matches(".fen"));
+                    std::fs::create_dir(&own).unwrap();
+                    let why = match (claim_program_holds(&own, path, &name), listed) {
+                        (Ok(()), true) => {
+                            "it does what its sentence says now: take it off .github/known-failures.txt"
+                                .to_owned()
+                        }
+                        (Err(why), false) => why,
+                        (Ok(()), false) | (Err(_), true) => continue,
+                    };
+                    wrong.lock().unwrap().push(format!("docs/claims/{name}: {why}"));
+                }
+            });
         }
-    }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

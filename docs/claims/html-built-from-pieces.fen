@@ -1,0 +1,9 @@
+# `html.render` escapes each value for where it is, an `Html` goes into another as it is, and `html.join`
+# puts pieces one after another.
+from std import html
+
+def main(stdout: Stdout):
+    name = "<b>\"Ana\" & co</b>"
+    item = html.render(t"<li>{name}</li>")?
+    both = html.join([item, html.render(t"<li>two</li>")?])
+    stdout.print(html.render(t"<ul>{both}</ul>")?.text())

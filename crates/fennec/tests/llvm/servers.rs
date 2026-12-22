@@ -715,6 +715,53 @@ fn postgres_works_against_a_real_server() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A Postgres pool lends a connection of its own to each block that borrows one or runs a
+/// transaction, up to `pool_size`, and a block past that waits up to `timeout`, then fails with
+/// `TimedOut`. It needs `FENNEC_TEST_POSTGRES`, as `postgres_works_against_a_real_server` does.
+#[test]
+fn a_postgres_pool_lends_each_block_its_own_connection_and_times_out_past_its_size() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    if std::env::var_os("FENNEC_TEST_POSTGRES").is_none() {
+        eprintln!(
+            "skipped the real server: set FENNEC_TEST_POSTGRES to postgres://user:password@host:port/database"
+        );
+        return Ok(());
+    }
+    let source = r#"from std import postgres
+from std.concurrent import TimedOut
+from std.postgres import PgPool
+from std.sql import SqlError
+
+## Which connection a block was lent, by the number the server has for it.
+def lent(pool: PgPool) -> int fails SqlError | TimedOut:
+    with pool.borrow()? as conn:
+        return conn.query[int](t"select pg_backend_pid()")?[0]
+
+def told(pool: PgPool) -> str:
+    _ = lent(pool) except why:
+        case TimedOut(after=after): return f"none came free in {after}"
+        case _: return f"{why}"
+    return "lent"
+
+def main(stdout: Stdout, net: Net, entropy: Entropy, env: Env) fails SqlError | TimedOut:
+    url = env.secret("FENNEC_TEST_POSTGRES") except .Missing(): return
+    with postgres.connect(net, entropy, url, pool_size=2, timeout=100ms, tls=False)? as pool:
+        with pool.borrow()? as conn:
+            first = conn.query[int](t"select pg_backend_pid()")?[0]
+            stdout.print(conn.execute(t"create temp table held as select 1 as n")?)
+            with pool.transaction()? as tx:
+                second = tx.query[int](t"select pg_backend_pid()")?[0]
+                stdout.print(first != second)
+                stdout.print(told(pool))
+            # The transaction's connection is free again.
+            stdout.print(told(pool))
+"#;
+    assert_eq!(printed_by("postgres_pool", source)?, "1\nTrue\nnone came free in 100ms\nlent\n");
+    Ok(())
+}
+
 /// Tasks using one SQLite connection wait their turn at it parked: a server's handlers insert on
 /// one connection, one of them running a slow query on it, for 70 clients at once. Each call went
 /// to a blocking thread that then waited for the connection's lock, so 63 calls behind a slow one
@@ -3182,6 +3229,16 @@ fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::R
             "both-framings",
             post("transfer-encoding: chunked\r\ncontent-length: 3\r\n", "den"),
             hostile_refusal("400 Bad Request", "there's both a transfer-encoding and a content-length"),
+        ),
+        (
+            "chunked-not-last",
+            post("transfer-encoding: chunked, gzip\r\n", "0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "a request's transfer-encoding ends with `chunked`"),
+        ),
+        (
+            "coding-on-http-1.0",
+            b"POST /framed HTTP/1.0\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "an HTTP/1.0 request has no transfer-encoding"),
         ),
         (
             "coding-twice",

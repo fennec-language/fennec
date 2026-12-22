@@ -1,0 +1,5 @@
+# There are no per-library string prefixes.
+def main(stdout: Stdout):
+    query = sql"select 1"
+    # error: expected the end of the line, found a string
+    stdout.print(query)

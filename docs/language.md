@@ -1917,12 +1917,12 @@ See the guide's Dependencies. <!-- claim: see-guide-dependencies -->
 
 A program's own `main` is its grant: what `main` takes is everything it may do, and what a dependency holds is worked out and kept in `kit.lock`. <!-- claim: program-own-main-grant-what -->
 `fennec fix` never adds to a `main`. <!-- claim: fennec-fix-never-adds-main -->
-A kit's program is `src/main.fen`, and every other program, for another place it runs, a tool or a task, is a file of its own in `entries/`, run as `fennec run <name>`. <!-- claim: kit-program-src-main-fen -->
-`kit.lock` records what each program takes, kept up to date by every build: a `main` that takes more builds, and the lock gets what was added, said as it's built, so a widening shows in the source and in the lock. <!-- claim: kit-lock-records-what-each -->
-A bare name is a program in `entries/`, anything else a path; a program imports the kit's `src` modules, nothing imports a program, a program's file may hold tests, and a dependency's programs are never built or reached. <!-- claim: bare-name-program-in-entries -->
+A kit's program is `src/main.fen`. <!-- claim: kit-program-src-main-fen -->
+Not built yet: every other program, for another place it runs, a tool or a task, is a file of its own in `entries/`, run as `fennec run <name>`. <!-- claim: not-built-yet-every-other -->
+Not built yet: `kit.lock` records what each program takes, kept up to date by every build: a `main` that takes more builds, and the lock gets what was added, said as it's built, so a widening shows in the source and in the lock. <!-- claim: kit-lock-records-what-each -->
+Not built yet: a bare name is a program in `entries/`, anything else a path; a program imports the kit's `src` modules, nothing imports a program, a program's file may hold tests, and a dependency's programs are never built or reached. <!-- claim: bare-name-program-in-entries -->
 A program is only a `main`, forever: no `cfg`, no feature flags, no profiles, no shell-string scripts and no install, pre or post hooks. <!-- claim: program-only-main-forever-no -->
 Settings are plain values in a `Config` each `main` builds. <!-- claim: settings-plain-values-in-config -->
-Not built yet: `entries/`, `kit.lock`'s record of what each program takes. <!-- claim: not-built-yet-entries-kit -->
 See the guide's Several programs in one kit. <!-- claim: see-guide-several-programs-in -->
 
 ## Capabilities

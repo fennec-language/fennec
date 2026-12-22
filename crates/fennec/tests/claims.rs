@@ -53,3 +53,15 @@ fn a_generic_function_saves_and_loads_its_type_parameter() {
 fn packs_default_limits_are_the_ones_the_page_gives() {
     holds("pack-default-limits");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_program_run_past_its_time_or_its_output_is_stopped_saying_which() {
+    holds("process-limits");
+}
+
+#[cfg(unix)]
+#[test]
+fn narrowing_holds_to_names_and_not_to_what_they_lead_to() {
+    holds("what-narrowing-doesnt-stop");
+}

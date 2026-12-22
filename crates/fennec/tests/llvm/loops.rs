@@ -1056,3 +1056,86 @@ def main(stdout: Stdout):
 "#;
     same_as_pinned("a_loop_tests_a_name_its_body_gave_none", source)
 }
+
+/// A `for ref` over structs of plain values changes each where it is in its list. A list shared
+/// before the loop keeps what it had, an item copied out of the loop keeps what it was then, and an
+/// item written anew from its own fields is made whole before any of it is written over. What's
+/// changed before a `break`, a `continue`, a `return` or a `fail` stays, that item's change
+/// included.
+#[test]
+fn a_struct_changed_where_it_is_in_its_list_is_the_only_one_changed() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "changed_in_place",
+        r"error Stopped:
+    at: int
+
+struct Spot:
+    x: int
+    y: int
+    on = False
+
+def shown(spots: list[Spot]) -> list[int]:
+    return [spot.x * 100 + spot.y * 10 + int(spot.on) for spot in spots]
+
+def fresh() -> list[Spot]:
+    return [Spot(x=at, y=at + 4) for at in range(4)]
+
+def bump(ref spot: Spot, by: int):
+    spot.x += by
+
+def until(ref spots: list[Spot], stop: int) -> int:
+    for ref spot in spots:
+        spot.on = True
+        if spot.x == stop:
+            return spot.y
+    return -1
+
+def failing(ref spots: list[Spot], stop: int) -> int fails Stopped:
+    for ref spot in spots:
+        bump(ref spot, 5)
+        if spot.x == stop:
+            fail Stopped(at=spot.y)
+    return -1
+
+def main(stdout: Stdout):
+    mut spots = fresh()
+    before = spots
+    for ref spot in spots:
+        spot.x += 1
+    stdout.print(shown(spots), shown(before))
+
+    mut turned = fresh()
+    for ref spot in turned:
+        spot = Spot(x=spot.y, y=spot.x, on=spot.x > spot.y)
+    stdout.print(shown(turned))
+
+    mut some = fresh()
+    mut kept = list[Spot]()
+    for ref spot in some:
+        if spot.x == 1:
+            spot.y = 0
+            continue
+        kept.append(spot)
+        spot.x = 9
+        kept.append(spot)
+        if spot.y == 6:
+            break
+    stdout.print(shown(some), shown(kept))
+
+    mut left = fresh()
+    stdout.print(until(ref left, 2), shown(left))
+    mut failed = fresh()
+    why = failing(ref failed, 6) except Stopped(at): at
+    stdout.print(why, shown(failed))
+
+    mut none = list[Spot]()
+    for ref spot in none:
+        spot.x = 1
+    stdout.print(shown(none))
+",
+        "[140, 250, 360, 470] [40, 150, 260, 370]\n[400, 510, 620, 730]\n[940, 100, 960, 370] [40, 940, 260, 960]\n6 [41, 151, 261, 370]\n5 [540, 650, 260, 370]\n[]\n",
+    )
+}

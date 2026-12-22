@@ -828,3 +828,31 @@ def main(stdout: Stdout):
 ",
     )
 }
+
+/// A remainder takes its divisor's sign and a floor division rounds down, whatever the signs, whether
+/// the divisor is known where it's written, known once a call to it is copied in, or never known.
+#[test]
+fn a_remainder_takes_its_divisors_sign_however_the_divisor_is_known() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "remainder_signs",
+        r"def wrapped(at: int, size: int) -> int:
+    return at % size
+
+def shared(at: int, size: int) -> int:
+    return at // size
+
+def main(stdout: Stdout):
+    for size in [16, -16, 7, -7, 1]:
+        stdout.print([wrapped(at, size) for at in [-33, -16, -1, 0, 1, 16, 33]])
+        stdout.print([shared(at, size) for at in [-33, -16, -1, 0, 1, 16, 33]])
+    stdout.print([wrapped(at, 16) for at in [-33, -16, -1, 0, 1, 16, 33]])
+    stdout.print([wrapped(at, -16) for at in [-33, -16, -1, 0, 1, 16, 33]])
+    stdout.print([shared(at, 16) for at in [-33, -16, -1, 0, 1, 16, 33]])
+    stdout.print([shared(at, -16) for at in [-33, -16, -1, 0, 1, 16, 33]])
+",
+        "[15, 0, 15, 0, 1, 0, 1]\n[-3, -1, -1, 0, 0, 1, 2]\n[-1, 0, -1, 0, -15, 0, -15]\n[2, 1, 0, 0, -1, -1, -3]\n[2, 5, 6, 0, 1, 2, 5]\n[-5, -3, -1, 0, 0, 2, 4]\n[-5, -2, -1, 0, -6, -5, -2]\n[4, 2, 0, 0, -1, -3, -5]\n[0, 0, 0, 0, 0, 0, 0]\n[-33, -16, -1, 0, 1, 16, 33]\n[15, 0, 15, 0, 1, 0, 1]\n[-1, 0, -1, 0, -15, 0, -15]\n[-3, -1, -1, 0, 0, 1, 2]\n[2, 1, 0, 0, -1, -1, -3]\n",
+    )
+}

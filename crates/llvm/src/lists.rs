@@ -2061,6 +2061,11 @@ impl Emit<'_, '_, '_> {
                 self.note_taken_out(holder, (&at, &held, ITEM_ACCESS));
             }
         }
+        if self.stays_in_its_list(dest) {
+            let item = self.slot(dest);
+            self.line(&format!("{item} = getelementptr inbounds i8, ptr {at}, i64 0"));
+            return Ok(());
+        }
         self.read_into(dest, &held, &at, ITEM_ACCESS)
     }
 
@@ -2490,6 +2495,10 @@ impl Emit<'_, '_, '_> {
                 })
             };
             return self.dict_store_checked(&place, (key, value_word), index, value, (for_store, checked));
+        }
+        // Changed where it is all along, so it's back already.
+        if matches!(value, Operand::Local(local) if self.stays_in_its_list(*local)) {
+            return Ok(());
         }
         let item = list_item(&kind)?;
         let held = self.item_kind(item)?;

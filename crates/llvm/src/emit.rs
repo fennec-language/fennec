@@ -1023,7 +1023,12 @@ impl<'p> Module<'_, 'p> {
             });
         }
         if self.flagged(&function.name) {
-            params.push(if named { "ptr swifterror %err".to_owned() } else { "ptr swifterror".to_owned() });
+            // It's a register, whatever its type says, so no store the function makes can change it.
+            params.push(if named {
+                format!("ptr {alone}captures(none) swifterror %err")
+            } else {
+                "ptr swifterror".to_owned()
+            });
         }
         Ok(params.join(", "))
     }
@@ -1128,6 +1133,7 @@ impl<'p> Module<'_, 'p> {
             ranged_flags: HashMap::new(),
             ranged_made: HashMap::new(),
             copied_text: HashMap::new(),
+            in_place: HashSet::new(),
             pair_slots: HashMap::new(),
             taken_places: HashMap::new(),
             walks: HashMap::new(),
@@ -1150,6 +1156,8 @@ impl<'p> Module<'_, 'p> {
             filling: Vec::new(),
             split: false,
         };
+        emit.in_place =
+            (0..emit.kinds.len()).filter(|local| emit.changed_in_place(LocalId(*local))).collect();
         // A function with locks a crash gives back, or that owns anything, leaves on every failure
         // through `prop`, where a crash puts back what the blocks it's inside changed, gives their
         // locks back and lets go of what the function owns, as a return does.
@@ -1322,6 +1330,8 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// The handles of the `lock ... as ref` blocks whose changes are saved, for a crash to put
     /// back, by local.
     pub(crate) saving: Vec<usize>,
+    /// The `for ref` items changed where they are in their lists (see `changed_in_place`).
+    in_place: HashSet<usize>,
     /// The handles a crash leaving this function gives back the locks of: those that save, and read locks.
     pub(crate) on_crash: Vec<usize>,
     /// For each of those handles, a flag that's set while its lock is held, for a crash to know
@@ -1486,11 +1496,36 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn slot(&self, local: LocalId) -> String {
         let local = self.known.alias(local).unwrap_or(local);
         let in_memory = self.kinds.get(local.0).is_some_and(Kind::in_memory);
-        if self.is_mut_param(local) || (self.is_lent(local) && in_memory) {
+        if self.in_place.contains(&local.0) {
+            format!("%item{}", local.0)
+        } else if self.is_mut_param(local) || (self.is_lent(local) && in_memory) {
             format!("%p{}", local.0)
         } else {
             format!("%l{}", local.0)
         }
+    }
+
+    /// Whether a local is a loop's item changed where it is (see `changed_in_place`).
+    pub(crate) fn stays_in_its_list(&self, local: LocalId) -> bool {
+        self.in_place.contains(&local.0)
+    }
+
+    /// Whether a `for ref` loop's item is changed where it is in its list, with no copy taken out and
+    /// put back: `%item` is its address, worked out where the loop reads it, once the list has been
+    /// made alone. Taking the item over the loop has shown nothing reads or changes the list until
+    /// it's put back, and nothing reads the item after. Only for a struct of plain values, which a
+    /// list holds just as a local does, with nothing to let go of; and not where a lock's log may
+    /// have marked the list, which has to be told of the change.
+    fn changed_in_place(&self, local: LocalId) -> bool {
+        let Some((home, path)) = self.known.item_home(local) else { return false };
+        let Ok(kind @ Kind::Struct(id)) = self.kind_of(local) else { return false };
+        self.known.taken_over_loop(local)
+            && path.is_empty()
+            && matches!(self.kind_of(*home), Ok(Kind::List(ListItem::Struct(item))) if item == id)
+            && self.array_shape(kind).is_none()
+            && !self.module.layouts.holds_counted(*id)
+            && !self.asks_the_log()
+            && !self.known.stood_for(local)
     }
 
     /// Whether this local's slot holds an owner, for it to release.
@@ -3355,11 +3390,14 @@ impl Emit<'_, '_, '_> {
             }
             return result;
         }
+        // The remainder's own sign is asked, not the sign of what's divided: once a call is inlined
+        // and the divisor turns out to be a number, that leaves LLVM one test, or for a power of two
+        // no more than the low bits.
         let (quotient, remainder, signs, differ, nonzero, adjust) =
             (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{quotient} = sdiv i64 {a}, {b}"));
         self.line(&format!("{remainder} = srem i64 {a}, {b}"));
-        self.line(&format!("{signs} = xor i64 {a}, {b}"));
+        self.line(&format!("{signs} = xor i64 {remainder}, {b}"));
         self.line(&format!("{differ} = icmp slt i64 {signs}, 0"));
         self.line(&format!("{nonzero} = icmp ne i64 {remainder}, 0"));
         self.line(&format!("{adjust} = and i1 {differ}, {nonzero}"));
@@ -5118,6 +5156,18 @@ mod tests {
         Ok(())
     }
 
+    /// A `for ref` over structs of plain values works on each where it is: the loop has the item's
+    /// address and no copy of it. One whose items hold a block is still taken out and put back.
+    #[test]
+    fn a_plain_struct_in_a_for_ref_is_changed_in_its_list() -> Result<(), String> {
+        let source = "struct Spot:\n    x: int\n    y: float\n\nstruct Bag:\n    n: int\n    tags: list[int]\n\ndef spots(ref xs: list[Spot]):\n    for ref x in xs:\n        x.x += 1\n\ndef bags(ref xs: list[Bag]):\n    for ref x in xs:\n        x.n += 1\n\ndef main(stdout: Stdout):\n    mut a = [Spot(x=1, y=2.0)]\n    mut b = [Bag(n=1, tags=[2])]\n    spots(ref a)\n    bags(ref b)\n    stdout.print(a, b)\n";
+        let text = text_of(source, "spots")?;
+        assert!(text.contains("%item"), "{text}");
+        let text = text_of(source, "bags")?;
+        assert!(!text.contains("%item"), "{text}");
+        Ok(())
+    }
+
     /// An enum whose every case is flat crosses a channel as its words, sent and taken through
     /// this thread's buffer, as a flat struct does. One with a case holding a list still goes as a
     /// block.
@@ -6068,7 +6118,7 @@ def main(stdout: Stdout):
         let text = units.into_iter().find(|unit| unit.function == "halts").map(|unit| unit.text);
         let text = text.ok_or("`halts` wasn't built")?;
         assert!(text.contains("call void @fennec_stop("), "{text}");
-        assert!(text.contains("ptr swifterror"), "{text}");
+        assert!(text.contains("swifterror %err"), "{text}");
         Ok(())
     }
 

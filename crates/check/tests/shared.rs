@@ -1369,6 +1369,16 @@ fn a_task_cant_take_a_function_that_captures_a_generator() {
     );
     assert_eq!(problems(&around("    def step() -> int:\n        return sum(g)\n\n")), [said]);
     assert_eq!(problems(&around("    counted: () -> int = () => sum(g)\n    step = counted\n")), [said]);
+    // Whatever path gave it the generator, and held in a list too.
+    let either = "    step: () -> int = (() => sum(g)) if len(\"ab\") == 2 else (() => 1)\n";
+    assert_eq!(problems(&around(either)), [said]);
+    let later = "    mut step: () -> int = () => sum(g)\n    if len(\"ab\") == 2:\n        step = () => 1\n";
+    assert_eq!(problems(&around(later)), [said]);
+    let listed = "    steps: list[() -> int] = [() => sum(g)]\n    step = () => steps[0]()\n";
+    assert_eq!(problems(&around(listed)), [said]);
+    // What the function gave back isn't the function.
+    let called = "    counted: () -> int = () => sum(g)\n    total = counted()\n    step = () => total\n";
+    assert_eq!(problems(&around(called)), Vec::<String>::new());
     let items = "    items = list(g)\n    step: () -> int = () => sum(items)\n";
     assert_eq!(problems(&around(items)), Vec::<String>::new());
 }

@@ -55,6 +55,7 @@ type-own-def-or-def | runs | docs/claims/plain-values-and-handles.fen crates/che
 one-exception-shared-value-which | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
 what-each-value-can-do | refused | crates/check/tests/safety.rs::a_handle_is_used_through_its_methods_and_nothing_else
 task-given-function-captures-generator | refused | crates/check/tests/shared.rs::a_task_cant_take_a_function_that_captures_a_generator
+function-came-through-parameter-stops | runs | crates/fennec/tests/llvm/tasks.rs::a_function_capturing_a_generator_stops_as_its_task_is_launched
 there-no-classes-no-handle | refused | docs/claims/no-classes-refused.fen docs/claims/no-handle-keyword-refused.fen
 nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-refused.fen docs/claims/declaring.fen
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen

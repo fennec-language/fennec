@@ -174,14 +174,19 @@ impl FnCx<'_> {
         }
     }
 
-    /// Notes a local given a function value: an arrow function that captures a generator, or one
-    /// held by a name that does, so a task can't take it. A local given anything else holds no such
-    /// function now.
+    /// Notes a local given a function that captures a generator, so a task can't take it: an arrow
+    /// function, a name that holds one, or either in an `if` or a list. Once noted, a name stays
+    /// so whatever it's given later, as `handle_closures` does: the later value may be given on one
+    /// path only.
     pub(crate) fn note_function_value(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(name) = &target.kind else { return };
-        let captured = match &value.kind {
+        let Some((ty, _)) = self.lookup(name) else { return };
+        if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
+            return;
+        }
+        let mut reads = Vec::new();
+        fennec_syntax::read::in_expr(value, &mut |expr| match &expr.kind {
             ExprKind::Lambda { params, body } => {
-                let mut reads = Vec::new();
                 fennec_syntax::read::in_expr(body, &mut |expr| {
                     if let ExprKind::Name(read) = &expr.kind
                         && !params.contains(read)
@@ -189,15 +194,13 @@ impl FnCx<'_> {
                         reads.push(read.clone());
                     }
                 });
-                self.generator_among(reads)
             }
-            ExprKind::Name(held) => self.captured_generators.get(held).cloned(),
-            _ => None,
-        };
-        match captured {
-            Some(held) => self.captured_generators.insert(name.clone(), held),
-            None => self.captured_generators.remove(name),
-        };
+            ExprKind::Name(held) if self.captured_generators.contains_key(held) => reads.push(held.clone()),
+            _ => {}
+        });
+        if let Some(held) = self.generator_among(reads) {
+            self.captured_generators.insert(name.clone(), held);
+        }
     }
 
     /// Notes a function written inside this one that captures a generator, so a task can't take it.
@@ -212,10 +215,9 @@ impl FnCx<'_> {
                 reads.push(read.clone());
             }
         });
-        match self.generator_among(reads) {
-            Some(held) => self.captured_generators.insert(def.name.clone(), held),
-            None => self.captured_generators.remove(&def.name),
-        };
+        if let Some(held) = self.generator_among(reads) {
+            self.captured_generators.insert(def.name.clone(), held);
+        }
     }
 
     /// The first of `reads`, names a function reads from around it, that holds a generator, or that

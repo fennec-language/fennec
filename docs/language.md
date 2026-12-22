@@ -73,7 +73,8 @@ The one exception is a `shared` value, which prints outside its lock, showing wh
 | a channel's end | no | no | no | yes |
 | a `shared` value | no | outside its lock | no | yes |
 
-A task given a function that captures a generator is a compile error, as a task given the generator is. <!-- claim: task-given-function-captures-generator -->
+A task given a name that holds a function capturing a generator is a compile error, as a task given the generator is. <!-- claim: task-given-function-captures-generator -->
+Where the function came in through a parameter, so its type is all that's known of it, the program stops as the task is launched, saying to hand on a list. <!-- claim: function-came-through-parameter-stops -->
 
 ## What you can declare
 

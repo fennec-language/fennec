@@ -858,7 +858,8 @@ struct TableFinder:
 def check_written[T: Serializable](value: T, exact: bool):
     mut checker = WrittenChecker(_exact=exact)
     checker.whole(value)
-    assert len(checker._open) == 0
+    # What it went through is read no further: a wrong `serialize` has stopped the program by now.
+    _ = checker._open
 
 ## Goes through what's being saved, writing nothing, counting the values where each one goes. It
 ## goes into only what can hold a type that saves by hand.

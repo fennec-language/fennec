@@ -1,0 +1,5 @@
+error: this match has no group -1: they go from 0, the whole match, to 2
+ --> examples/errors/match_group_below_zero.fen:6:18
+  |
+6 |     stdout.print(found[-1])
+  |                  ^^^^^^^^^

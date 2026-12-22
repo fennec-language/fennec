@@ -1345,3 +1345,40 @@ fn a_generator_isnt_handed_to_a_task_or_a_shared_value_yet() {
     );
     assert_eq!(problems(&fine), Vec::<String>::new());
 }
+
+/// A task can't take a function that captures a generator either, as it can't take the generator:
+/// an arrow function held by a name, a function written inside, or a name given one of them. A
+/// function's type doesn't say what it captures, so it's told from where it's written (#3195).
+#[test]
+fn a_task_cant_take_a_function_that_captures_a_generator() {
+    let around = |body: &str| {
+        format!(
+            "from std.concurrent import Crashed\n\n\
+             def gen() -> Iterator[int]:\n    yield 1\n\n\
+             def main(stdout: Stdout) fails Crashed:\n    g = gen()\n{body}    with launch(() => stdout.print(step()))?:\n        pass\n"
+        )
+    };
+    let said = "a task can't take `step`, a function that captures `g`, which holds a generator, from around it yet @ step";
+    let arrow = around("    step: () -> int = () => sum(g)\n");
+    assert_eq!(problems(&arrow), [said]);
+    assert_eq!(
+        helps(&arrow),
+        [
+            "keep its items with `list(...)` first, as `items = list(made)`, and hand on the list, or make the generator where it's used"
+        ]
+    );
+    assert_eq!(problems(&around("    def step() -> int:\n        return sum(g)\n\n")), [said]);
+    assert_eq!(problems(&around("    counted: () -> int = () => sum(g)\n    step = counted\n")), [said]);
+    // Whatever path gave it the generator, and held in a list too.
+    let either = "    step: () -> int = (() => sum(g)) if len(\"ab\") == 2 else (() => 1)\n";
+    assert_eq!(problems(&around(either)), [said]);
+    let later = "    mut step: () -> int = () => sum(g)\n    if len(\"ab\") == 2:\n        step = () => 1\n";
+    assert_eq!(problems(&around(later)), [said]);
+    let listed = "    steps: list[() -> int] = [() => sum(g)]\n    step = () => steps[0]()\n";
+    assert_eq!(problems(&around(listed)), [said]);
+    // What the function gave back isn't the function.
+    let called = "    counted: () -> int = () => sum(g)\n    total = counted()\n    step = () => total\n";
+    assert_eq!(problems(&around(called)), Vec::<String>::new());
+    let items = "    items = list(g)\n    step: () -> int = () => sum(items)\n";
+    assert_eq!(problems(&around(items)), Vec::<String>::new());
+}

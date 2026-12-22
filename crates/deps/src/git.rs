@@ -19,6 +19,7 @@
 //! build different code there. Any other file keeps its name as it is, and the store refuses a
 //! kit whose names this machine doesn't keep as they are.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -309,25 +310,24 @@ impl Git {
     }
 
     /// Each object's size, in the order asked, or None for one that isn't here.
+    ///
+    /// Read from a list of every object that is here, never by asking for one that may not be. With
+    /// lazy fetching off, git 2.43, Ubuntu 24.04's, stops at the first such object, "could not
+    /// fetch ... from promisor remote", where later versions say it's missing. So every kit from a
+    /// host that sends the folders alone, as GitHub does, failed there.
     fn sizes(&self, objects: &[&str]) -> Result<Vec<Option<u64>>, String> {
-        let asked: String = objects.iter().flat_map(|object| [*object, "\n"]).collect();
-        let mut command = self.command();
-        command.arg("--git-dir").arg(&self.repository).args(["cat-file", "--batch-check"]);
-        let answer = given(&mut command, asked, "cat-file")?;
-        let answer = String::from_utf8_lossy(&answer);
-        let mut sizes = Vec::with_capacity(objects.len());
-        let mut lines = answer.lines();
-        for object in objects {
-            let line = lines.next().ok_or("git's answer ended early")?;
-            sizes.push(match line.split(' ').collect::<Vec<_>>().as_slice() {
-                [had, "blob", size] if had == object => {
-                    Some(size.parse().map_err(|_| format!("git said `{line}`"))?)
-                }
-                [had, "missing"] if had == object => None,
-                _ => return Err(format!("git said `{line}` for {object}")),
-            });
+        let listed = self.run(&["cat-file", "--batch-all-objects", "--batch-check", "--unordered"])?;
+        let listed = String::from_utf8_lossy(&listed);
+        let mut here = HashMap::new();
+        for line in listed.lines() {
+            let [object, kind, size] = line.split(' ').collect::<Vec<_>>()[..] else {
+                return Err(format!("git said `{line}`"));
+            };
+            if kind == "blob" {
+                here.insert(object, size.parse().map_err(|_| format!("git said `{line}`"))?);
+            }
         }
-        Ok(sizes)
+        Ok(objects.iter().map(|object| here.get(object).copied()).collect())
     }
 
     /// Each object's bytes, in the order asked, through one `git cat-file --batch`.
@@ -395,32 +395,6 @@ fn too_much(url: &str, bounds: Bounds) -> Stopped {
         "{url} sent more than a kit may take, {} bytes, before its files could be counted: its host may not let a fetch take only `kit.toml` and `src`",
         bounds.most
     ))
-}
-
-/// What `command` writes given `input`, which is written from a thread of its own, so its answer
-/// never fills the pipe while it waits.
-fn given(command: &mut Command, input: String, what: &str) -> Result<Vec<u8>, String> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("couldn't run git: {err}"))?;
-    let mut stdin = child.stdin.take().ok_or("git took no input")?;
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let mut output = Vec::new();
-    child
-        .stdout
-        .take()
-        .ok_or("git gave no output")?
-        .read_to_end(&mut output)
-        .map_err(|err| err.to_string())?;
-    let status = child.wait().map_err(|err| err.to_string())?;
-    let wrote = writer.join().map_err(|_| "writing to git failed")?;
-    if !status.success() || wrote.is_err() {
-        return Err(format!("`git {what}` failed"));
-    }
-    Ok(output)
 }
 
 /// How many bytes the files under `folder` come to.

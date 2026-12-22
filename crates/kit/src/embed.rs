@@ -96,6 +96,13 @@ fn not_written_out(called: &str, span: Span) -> Diagnostic {
     )
 }
 
+/// The whole path of what's embedded, by the links it was read through rather than where they led.
+/// The caches look at it again by this, so a link pointed elsewhere is a change to the program,
+/// however many links lead to it.
+fn as_read(beside: &Path) -> PathBuf {
+    std::path::absolute(beside).unwrap_or_else(|_| beside.to_path_buf())
+}
+
 /// That `path` reaches outside the folder embedding stops at.
 fn outside(path: &str, kit: bool, span: Span) -> Diagnostic {
     let (said, help) = if kit {
@@ -132,7 +139,7 @@ impl Place<'_> {
             Some(text) => text.clone().into_bytes(),
             None => self.read_disk(path, &beside, span)?,
         };
-        Ok(Embedded { path: real.unwrap_or(beside), data: Blob::from(data) })
+        Ok(Embedded { path: as_read(&beside), data: Blob::from(data) })
     }
 
     /// The folder nothing embedded can be outside of, as it really is on disk: the kit's, which
@@ -244,7 +251,7 @@ impl Walk<'_> {
         // One listing gives both the names read and the note of them, so a name can't arrive
         // between the two and be noted though it isn't read.
         let (names, noted) = crate::folder_listing(real).map_err(unreadable)?;
-        found.1.push(Embedded { path: real.to_path_buf(), data: Blob::from(noted) });
+        found.1.push(Embedded { path: as_read(beside), data: Blob::from(noted) });
         for name in names {
             let (inner, shown) = (beside.join(&name), format!("{prefix}{name}"));
             let reached = format!("{written}/{name}");
@@ -262,7 +269,7 @@ impl Walk<'_> {
             };
             let data = Blob::from(data);
             found.0.push((shown, data.clone()));
-            found.1.push(Embedded { path: real, data });
+            found.1.push(Embedded { path: as_read(&inner), data });
         }
         Ok(())
     }

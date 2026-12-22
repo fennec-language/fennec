@@ -1318,3 +1318,71 @@ fn a_loop_over_fields_is_checked_once() {
     assert_eq!(body("count += take(field.get(1.5))"), ["`get` reads a field of a T, not a float"]);
     assert_eq!(body("count += field.get(value) + 1"), ["can't use `+` on a FieldValue and an int"]);
 }
+
+/// A type's saving runs a `serialize` a program wrote when it has one, or when anything it can hold
+/// does, however it holds it, and a type that holds only what the compiler or the library writes
+/// doesn't: that's which types `dumps` checks before it writes them (#2930).
+#[test]
+fn a_type_saves_by_hand_when_anything_it_holds_writes_its_own_serialize() {
+    let source = "
+        from std import json
+        from std.collections import Deque
+        from std.time import Time
+
+        struct Point:
+            x: int
+
+            def serialize(self, ref out: Serializer):
+                out.int(self.x)
+
+            def deserialize(ref src: Deserializer) -> Point fails ParseError:
+                return Point(x=src.int()?)
+
+        struct Plain:
+            x: int
+
+        struct Tree[T]:
+            held: T
+            under: list[Tree[T]]
+
+        struct Deep:
+            name: str
+            tree: Tree[(int, Point?)]
+
+        enum Shape[T]:
+            Dot
+            Around(name: str, centre: T)
+
+        def main(stdout: Stdout):
+            stdout.print(json.dumps(Plain(x=1)))
+        ";
+    let mut module = fennec_syntax::parse(&source.replace("\n        ", "\n")).unwrap();
+    let signatures = fennec_check::check_and_resolve(&mut module).unwrap();
+    let boxed = |ty: &Type| Box::new(ty.clone());
+    let within = |name: &str, ty: &Type| Type::Generic(name.to_owned(), vec![ty.clone()]);
+    let held = |ty: &Type| {
+        vec![
+            ty.clone(),
+            Type::List(boxed(ty)),
+            Type::Set(boxed(ty)),
+            Type::Optional(boxed(ty)),
+            Type::Table(boxed(ty)),
+            Type::Dict(Box::new(Type::Str), boxed(ty)),
+            Type::Dict(boxed(ty), Box::new(Type::Str)),
+            Type::Tuple(vec![Type::Int, ty.clone()]),
+            Type::Union(vec![Type::Int, ty.clone()]),
+            within("Deque", ty),
+            within("Tree", ty),
+            within("Shape", ty),
+            Type::List(Box::new(within("Tree", &Type::List(boxed(ty))))),
+        ]
+    };
+    for ty in held(&Type::Named("Point".to_owned())) {
+        assert!(signatures.saves_by_hand(&ty), "{ty}");
+    }
+    assert!(signatures.saves_by_hand(&Type::Named("Deep".to_owned())));
+    for ty in held(&Type::Named("Plain".to_owned())).into_iter().chain(held(&Type::Named("Time".to_owned())))
+    {
+        assert!(!signatures.saves_by_hand(&ty), "{ty}");
+    }
+}

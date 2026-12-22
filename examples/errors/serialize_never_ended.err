@@ -1,0 +1,8 @@
+error: `Celsius`'s `serialize` starts a record and never ends it with `end`
+  --> examples/errors/serialize_never_ended.fen:20:18
+   |
+20 |     stdout.print(json.dumps(day))
+   |                  ^^^^^^^^^^^^^^^
+   |
+   = in `main`
+   = called from the standard library, more than once

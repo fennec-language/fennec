@@ -1,0 +1,6 @@
+from std.re import Regex
+
+def main(stdout: Stdout):
+    found = Regex(r"(\d+)-(\d+)").search("pages 12-15") else return
+    stdout.print(found[2])
+    stdout.print(found[-1])

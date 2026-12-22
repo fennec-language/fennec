@@ -823,7 +823,7 @@ fn link_objects(
         static_linker(&paths, &runtime, &linked_at, release)
     } else {
         let mut command = linker(&paths, &runtime, &linked_at, tls);
-        if release {
+        if release && std::env::var_os("ALLOC_AUDIT_DEBUG_MAP").is_none() {
             command.arg(NO_DEBUG_INFO);
         }
         command

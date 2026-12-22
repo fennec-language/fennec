@@ -186,7 +186,7 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 /// What an executable's program allocates through: its big blocks, and what the runtime
 /// allocates for itself while it works. With the `sanitize` feature it's the system's own,
 /// for an address sanitizer to watch.
-#[cfg(not(feature = "sanitize"))]
+#[cfg(any())]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

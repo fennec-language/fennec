@@ -677,6 +677,12 @@ const SPARE_SIZE_WORDS: usize = 1 << 17;
 /// The biggest block, in words, kept for reuse.
 const SPARE_WORDS: usize = 256;
 
+/// Measuring only: every freed block goes back to the allocator, so each block made is one it sees.
+fn no_spare() -> bool {
+    static NO_SPARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NO_SPARE.get_or_init(|| std::env::var_os("ALLOC_AUDIT_NO_SPARE").is_some())
+}
+
 /// Zeroes a block, with plain stores for the small blocks most are, which costs less than
 /// calling `memset`.
 fn zero(block: &mut [u64]) {
@@ -814,7 +820,7 @@ impl Heap {
     /// rare enough to give back.
     pub(super) fn recycle(&mut self, block: Box<[u64]>) {
         // Under AddressSanitizer every freed block is given back, for it to watch.
-        if cfg!(feature = "sanitize") || self.freed == Freed::GivenBack {
+        if cfg!(feature = "sanitize") || self.freed == Freed::GivenBack || no_spare() {
             return;
         }
         if self.spare_words + block.len() > SPARE_TOTAL_WORDS {

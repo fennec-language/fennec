@@ -182,7 +182,7 @@ fn named_mentions(program: &Program, name: &str, target: &str, seen: &mut HashSe
 /// leaves mimalloc out; and mimalloc otherwise. Under the thread sanitizer it once still asked for
 /// mimalloc, and a program with native blocks didn't link.
 fn allocator() -> (&'static str, &'static str) {
-    if crate::build::sanitizer().is_some() {
+    if true || crate::build::sanitizer().is_some() {
         ("declare noalias ptr @malloc(i64) nounwind", "declare void @free(ptr) nounwind")
     } else {
         ("declare noalias ptr @mi_malloc(i64) nounwind", "declare void @mi_free(ptr) nounwind")

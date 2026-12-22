@@ -78,6 +78,10 @@ struct Channel {
 struct Queue {
     messages: VecDeque<Message>,
     closed: bool,
+    /// How many messages have been taken out of it, one by one. A wait that finds the channel as it
+    /// left it, full or empty, knows from this whether it changed and changed back meanwhile.
+    #[cfg(any(test, feature = "threads"))]
+    taken_out: u64,
     /// Parked tasks waiting for room, and for a message, to wake when there may be one.
     senders: Vec<Waiter>,
     receivers: Vec<Waiter>,
@@ -459,6 +463,10 @@ fn next(channel: i64, timeout_ns: i64) -> Result<Message, i64> {
     loop {
         let mut queue = channel.queue();
         if let Some(message) = queue.messages.pop_front() {
+            #[cfg(any(test, feature = "threads"))]
+            {
+                queue.taken_out = queue.taken_out.wrapping_add(1);
+            }
             met(&channel, "receive", DONE);
             let waiting = channel.take_notes(&mut queue, Side::Sending);
             let asleep = queue.asleep.for_room;
@@ -759,11 +767,16 @@ fn wait<'a>(
 /// A launched task, or a range of a call whose body may wait, marks the wait on itself, with a
 /// time limit or not, for the code above it to find (see `threads::Launcher`): marked with the
 /// queue held, before its last look, and taken off as the wait ends, before what it waited for is
-/// taken. It tells the launchers above it with a crash pending once, as it starts. Woken by a
-/// change under them, with its channel as it was, it waits again where it is, still marked, and
-/// tells no one, as nothing they'd look at has changed. Told again, the ranges of one call each
-/// woke the others, which each told in turn, for as long as anything under their caller was at
-/// work: half a core for 64 ranges.
+/// taken. It tells the launchers above it with a crash pending once, as it starts. Woken with its
+/// channel as it was, by a change under them or for nothing, it waits again where it is, still
+/// marked, and tells no one, as nothing they'd look at has changed. Told again, the ranges of one
+/// call each woke the others, which each told in turn, for as long as anything under their caller
+/// was at work: half a core for 64 ranges.
+///
+/// A thread is woken for nothing when a change under its launchers wakes another wait on the same
+/// channel, whose condition they share, or comes late, for the wait it was in before. A channel
+/// that changed and changed back, as when another receiver took the message first, isn't as it
+/// was: whoever looked at this wait meanwhile found it could go on, so it tells them again.
 #[cfg(any(test, feature = "threads"))]
 fn wait<'a>(
     channel: &'a Arc<Channel>,
@@ -775,6 +788,7 @@ fn wait<'a>(
     let marked = channel
         .stuck_on(side, listener)
         .and_then(|(on, kind)| super::threads::Launcher::waits_here(on, kind));
+    let taken_out = queue.taken_out;
     let (mut queue, mut tells) = (queue, marked.as_ref());
     loop {
         let (waited, woken) = wait_once(channel, queue, deadline, (side, listener), tells);
@@ -782,7 +796,7 @@ fn wait<'a>(
             return waited;
         }
         queue = channel.queue();
-        if !channel.still_waits(&queue, side, listener) {
+        if queue.taken_out != taken_out || !channel.still_waits(&queue, side, listener) {
             return Waited::Again;
         }
         tells = None;
@@ -790,7 +804,9 @@ fn wait<'a>(
 }
 
 /// One wait, marked with `marked` when it's to tell the launchers above it as it starts. Gives back
-/// how it ended, and whether a change under the code that launched tasks woke it.
+/// how it ended, and whether something woke it, rather than a `stop_after` under the code that
+/// launched tasks coming up: a change under that code, or, for a thread asleep on the channel's
+/// condition, anything that tells it.
 fn wait_once<'a>(
     channel: &'a Arc<Channel>,
     queue: MutexGuard<'a, Queue>,
@@ -880,7 +896,11 @@ fn wait_once<'a>(
     let woke = woken();
     #[cfg(any(test, feature = "threads"))]
     super::threads::Launcher::waited_here(said);
-    if timed_out && !by_bound { (Waited::TimedOut, woke) } else { (Waited::Again, woke) }
+    match (timed_out, by_bound) {
+        (true, false) => (Waited::TimedOut, woke),
+        (true, true) => (Waited::Again, woke),
+        (false, _) => (Waited::Again, true),
+    }
 }
 
 /// Says how to wake a wait on `channel`, whose queue is held, when something changes under the code

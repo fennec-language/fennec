@@ -1,0 +1,22 @@
+# An `Id` from one `Table` finds nothing in another of the same type, and one loaded finds its item in
+# the `Table` loaded with it.
+from std import json
+from std.collections import Id, Table
+
+struct Unit:
+    name: str
+
+struct World:
+    units: Table[Unit]
+    leader: Id[Unit]
+
+def main(stdout: Stdout):
+    mut first = Table[Unit]()
+    mut second = Table[Unit]()
+    ash = first.add(Unit(name="ash"))
+    kit = second.add(Unit(name="kit"))
+    stdout.print(first.get(ash) is None, first.get(kit) is None, second.get(ash) is None)
+    text = json.dumps(World(units=first, leader=ash))
+    stdout.print(text)
+    loaded = json.loads[World](text)?
+    stdout.print(loaded.units[loaded.leader], loaded.units.get(ash) is None)

@@ -1,0 +1,42 @@
+# Every error and every `fails A | B` has words, `message()`. One without its own gives the failure as
+# it prints, and a field named `message` is an ordinary field. Each meets a bound asking for
+# `message` or `notes`.
+error Spoken:
+    item: str
+
+    def message(self) -> str:
+        return f"we're out of {self.item}"
+
+error Plain:
+    message: str
+
+enum Shelf:
+    Top
+    Low
+
+error Cased:
+    Broken(shelf: Shelf)
+
+interface Worded:
+    def message(self) -> str
+
+interface Noted:
+    def notes(self) -> list[str]
+
+def words[T: Worded](why: T) -> str:
+    return why.message()
+
+def count[T: Noted](why: T) -> int:
+    return len(why.notes())
+
+def tried(at: int) -> int fails Spoken | Cased:
+    if at == 1: fail Spoken(item="nuts")
+    if at == 2: fail .Broken(.Low)
+    return at
+
+def main(stdout: Stdout):
+    stdout.print(Spoken(item="nuts").message(), words(Spoken(item="bolts")))
+    plain = Plain(message="a field")
+    stdout.print(plain.message, words(plain))
+    for at in range(3):
+        _ = tried(at) except why: stdout.print(why.message(), words(why), count(why))

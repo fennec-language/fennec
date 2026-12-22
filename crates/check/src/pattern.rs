@@ -926,7 +926,11 @@ impl FnCx<'_> {
         let covered: Vec<&str> = unguarded
             .iter()
             .filter_map(|pattern| match pattern {
-                Pattern::Variant { name, args, .. } if args.iter().all(always_matches) => Some(name.as_str()),
+                // `case Light.Red:` handles `Red`: it's refused for how it's written, by
+                // `note_undotted_case`, and that's its one mistake.
+                Pattern::Variant { name, args, .. } if args.iter().all(always_matches) => {
+                    Some(name.rsplit_once('.').map_or(name.as_str(), |(_, case)| case))
+                }
                 _ => None,
             })
             .collect();

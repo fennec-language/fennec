@@ -1,0 +1,12 @@
+# A default that builds its own type, or one whose default builds it back, is a compile error.
+struct Node:
+    next = Node()
+    # error: `Node.next`'s default builds a value whose defaults build another, without end
+
+struct First:
+    second = Second()
+    # error: `First.second`'s default builds a value whose defaults build another, without end
+
+struct Second:
+    first = First()
+    # error: `Second.first`'s default builds a value whose defaults build another, without end

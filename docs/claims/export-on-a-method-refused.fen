@@ -1,0 +1,4 @@
+# `export` goes on top-level types and functions only.
+export struct Score:
+    export points = 0
+    # error: a field or method has no `export` of its own

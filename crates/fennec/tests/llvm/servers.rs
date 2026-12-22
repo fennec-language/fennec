@@ -3024,6 +3024,46 @@ fn a_client_past_a_servers_limits_is_refused_and_the_next_is_served() -> std::io
     hostile_cases("hostile_limits", &cases)
 }
 
+/// A request's target is a path, `*` for `OPTIONS`, or a whole `http` or `https` URL, whose host
+/// then stands for the `host` header and whose path is `/` when it has none. Anything else is a 400,
+/// a URL that names a user among them, since that could read as another host's.
+#[test]
+fn a_requests_target_is_a_path_a_star_for_options_or_a_whole_url() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    host = request.headers.get("host") else "no host"
+    return Response(status=200, body=f"{request.path} on {host}".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let (_dir, executable) = hostile_built_from("http_request_targets", source)?;
+    let (_server, port) = hostile_started(&executable, "1")?;
+    let refused = hostile_refusal("400 Bad Request", "the target isn't a path or a URL");
+    for (line, wanted) in [
+        ("GET /path?q=1", hostile_answer("/path on sent.example")),
+        ("OPTIONS *", hostile_answer("* on sent.example")),
+        ("GET http://whole.example/there?q=1", hostile_answer("/there on whole.example")),
+        ("GET HTTPS://whole.example:8443?q=1", hostile_answer("/ on whole.example:8443")),
+        ("GET http://whole.example", hostile_answer("/ on whole.example")),
+        ("GET *", refused.clone()),
+        ("GET path", refused.clone()),
+        ("GET ftp://whole.example/there", refused.clone()),
+        ("GET http://ana@whole.example/there", refused.clone()),
+        ("GET http:///there", refused),
+    ] {
+        let said = hostile_said(port, format!("{line} HTTP/1.1\r\nhost: sent.example\r\n\r\n").as_bytes())?;
+        assert_eq!(said, wanted, "{line}");
+    }
+    Ok(())
+}
+
 /// A client that stops sending partway, closing its side, is answered for what it sent: a whole
 /// request, then the close; a head with no end, or a body shorter than its length, is a 400; and
 /// nothing at all is closed with nothing said. A client that sends two thousand requests and hangs

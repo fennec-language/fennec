@@ -8,7 +8,8 @@
 #   as compiled and in the oracle: a program in docs/claims/ with its `.out`, and its `.err` if it
 #   stops; an example the oracle runs, in crates/oracle/runs.txt; or a test, as `file::name`.
 # - refused: a program in docs/claims/ the checker refuses, with its `# error:` lines, and any
-#   `# help:` lines it says too, and its twin that checks; or a test of the refusal.
+#   `# help:` lines it says too, and its twin that checks; a program in examples/errors/, held
+#   to its `.err`; or a test of the refusal.
 # - outside: a test against the real system or a hostile peer, which a recording can't show.
 # - cost: a count, or a bench with a bound.
 # - explains: a sentence with nothing of its own to show, which someone read and found so: `read`.
@@ -21,7 +22,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 429
+at most | none yet | 174
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -361,7 +362,7 @@ some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-
 call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
 binary-operators | runs | docs/claims/binary-operators.fen
 each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
-type-may-define-each-operator | runs | docs/claims/operators-by-right-hand-type.fen docs/claims/operator-defined-twice-refused.fen
+type-may-define-each-operator | none yet
 types-must-match-exactly-with | refused | docs/claims/operators-match-exactly-refused.fen
 now-now-compile-error | refused | docs/claims/operators-match-exactly-refused.fen
 for-operators-only | refused | docs/claims/one-meaning-for-a-function-refused.fen docs/claims/one-meaning-for-a-method-refused.fen
@@ -412,281 +413,280 @@ else-inside-handler-value-as | runs | docs/claims/except-on-one-line.fen
 call-can-fail-gets-own | refused | docs/claims/failing-call-as-an-argument-refused.fen docs/claims/failing-call-as-an-operand-refused.fen
 whole-right-side-bare-call | runs | docs/claims/question-mark-nests-anywhere.fen docs/claims/except-on-one-line.fen
 anywhere-else-as-argument-operand | refused | docs/claims/failing-call-as-an-argument-refused.fen docs/claims/failing-call-as-an-operand-refused.fen
-with-for-line-takes-only | none yet
-handle-failed-open-commit-in | none yet
-f-expect-reason-crashes-purpose | none yet
-not-way-handle-failure-says | none yet
-reason-say-something-expect-compile | none yet
-try-isnt-keyword | none yet
-reserved-only-try-can-compile | none yet
-t-fails-e-made-only | none yet
-what-can-fail-never-plain | none yet
-expect-reason-assert-fails-read | none yet
-there-no-exit | none yet
-fail-out-main-prints-failure | none yet
-main-may-also-return-int | none yet
-nothing-else-can-end-process | none yet
-failure-passes-up-only-with | none yet
-arrow-function-held-too-failure | none yet
+with-for-line-takes-only | refused | docs/claims/with-and-for-take-only-a-question-mark-refused.fen docs/claims/for-takes-only-a-question-mark-refused.fen
+handle-failed-open-commit-in | runs | docs/claims/failed-open-in-its-own-function.fen
+f-expect-reason-crashes-purpose | runs | docs/claims/expect-crashes-with-its-reason.fen
+not-way-handle-failure-says | explains | read
+reason-say-something-expect-compile | refused | examples/errors/expect_without_reason.fen crates/check/tests/calls.rs::result_expect_needs_a_reason
+try-isnt-keyword | refused | examples/errors/try_except.fen
+reserved-only-try-can-compile | refused | examples/errors/try_except.fen
+t-fails-e-made-only | refused | crates/check/tests/errors.rs::ok_err_and_result_are_refused_with_what_to_write
+what-can-fail-never-plain | refused | docs/claims/failure-never-a-plain-value-refused.fen docs/claims/failure-compared-or-handed-on-refused.fen crates/check/tests/errors.rs::what_can_fail_is_never_a_plain_value
+expect-reason-assert-fails-read | runs | crates/fennec/tests/cli.rs::an_assert_that_something_fails_says_what_really_happened docs/claims/expect-crashes-with-its-reason.fen
+there-no-exit | refused | examples/errors/exit.fen
+fail-out-main-prints-failure | runs | docs/claims/main-may-leave-out-fails.fen crates/fennec/tests/executables.rs::programs_whose_main_fails_end_with_one_saying_why
+main-may-also-return-int | runs | docs/claims/main-returns-its-exit-code.fen crates/fennec/tests/cli.rs::main_gives_back_its_exit_code_on_every_engine
+nothing-else-can-end-process | refused | examples/errors/exit.fen
+failure-passes-up-only-with | refused | docs/claims/failure-passes-up-with-a-question-mark-refused.fen crates/fennec/tests/cli.rs::fix_passes_a_failure_up_through_its_callers_in_one_run
+arrow-function-held-too-failure | refused | docs/claims/failure-passes-up-with-a-question-mark-refused.fen crates/check/tests/errors.rs::an_arrow_function_passes_a_failure_up_only_with_question_mark
 one-arrow-isnt-task-launch | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
-arrow-can-fail-refused-where | none yet
-one-builtin-keeps-as-value | none yet
+arrow-can-fail-refused-where | refused | docs/claims/arrow-that-can-fail-refused.fen
+one-builtin-keeps-as-value | runs | docs/claims/arrow-that-can-fail-kept.fen
 parallel-call-runs-rounds-same | runs | docs/claims/parallel-rounds-run-at-once.fen
-means-same-everywhere-parallel-included | none yet
-let-one-piece-fail-alone | none yet
+means-same-everywhere-parallel-included | runs | docs/claims/failure-out-of-a-parallel-loop.fen
+let-one-piece-fail-alone | runs | docs/claims/failure-out-of-a-parallel-loop.fen
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
-break-stops-new-rounds-from | none yet
+break-stops-new-rounds-from | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively crates/fennec/tests/parallel.rs::a_break_out_of_a_stream_lets_its_running_chunks_finish_and_starts_no_more crates/fennec/tests/parallel.rs::an_item_that_fails_cuts_a_stream_short
 return-in-round-written-as | refused | crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
 continue-ends-round-other-rounds | runs | docs/claims/parallel-reads-what-it-loops-over.fen
 not-built-yet-loop-over | not built
-each-connection-server-lends-closes | none yet
-server-serve-handler-turns-handler | none yet
-failure-with-request-method-path | none yet
-router-get-notes-id-show | none yet
-path-written-out-starts-names | none yet
-handler-takes-request-then-each | none yet
-arrow-parameters-str | none yet
-parameter-doesnt-read-as-type | none yet
-handler-cant-fail-handles-failures | none yet
-two-routes-one-router-in | none yet
-each-written-in-as-router | none yet
-server-serve-takes-one-handler | none yet
-ignoring-returned-value-error-with | none yet
-case-required-when-type-known | none yet
-when-union-types-share-case | none yet
-help-shows-each-type-form | none yet
+each-connection-server-lends-closes | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively
+server-serve-handler-turns-handler | runs | crates/fennec/tests/llvm/servers.rs::a_failed_handler_is_answered_500_and_reported_on_standard_error
+failure-with-request-method-path | runs | crates/fennec/tests/llvm/servers.rs::a_failed_handler_is_answered_500_and_reported_on_standard_error
+router-get-notes-id-show | refused | crates/check/tests/library.rs::a_route_is_checked_against_its_handler_where_its_written
+path-written-out-starts-names | refused | crates/check/tests/library.rs::a_route_is_checked_against_its_handler_where_its_written
+handler-takes-request-then-each | refused | crates/check/tests/library.rs::a_route_is_checked_against_its_handler_where_its_written crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
+arrow-parameters-str | refused | crates/check/tests/library.rs::a_route_is_checked_against_its_handler_where_its_written
+parameter-doesnt-read-as-type | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
+handler-cant-fail-handles-failures | refused | crates/check/tests/library.rs::a_route_is_checked_against_its_handler_where_its_written
+two-routes-one-router-in | refused | crates/check/tests/library.rs::a_route_names_its_handlers_parameters_and_clashes_with_none_before_it
+each-written-in-as-router | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
+server-serve-takes-one-handler | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
+ignoring-returned-value-error-with | refused | docs/claims/case-dot-required-refused.fen examples/errors/unused_result.fen crates/check/tests/names.rs::a_value_nobody_uses_is_an_error
+case-required-when-type-known | refused | docs/claims/case-dot-required-refused.fen
+when-union-types-share-case | refused | examples/errors/case_both_errors_have.fen
+help-shows-each-type-form | refused | examples/errors/case_both_errors_have.fen
 not-built-yet-fix-itself | not built
-error-carries-notes-list-str | none yet
-lend-x-except-cleanup-fails | none yet
-every-error-words-failure-message | none yet
-error-writes-them-with-def | none yet
-one-doesnt-gives-failure-as | none yet
-they-re-made-when-they | none yet
-field-named-message-ordinary-field | none yet
-every-error-every-fails-a | none yet
-every-error-in-std-writes | none yet
-printing-failure-prints-words-stdout | none yet
-inside-another-value-as-list | none yet
-when-main-fails-prints-words | none yet
-points-where-failure-started-fail | none yet
-error-words-come-only-from | none yet
-def-str-error-compile-error | none yet
-why-message-error-with-no | none yet
-new-failure-raised-inside-except | none yet
-failure-new-unless-made-already | none yet
-fail-wrapped-fail-wrapped-with | none yet
-fail-why-fail-why-with | none yet
-fail-failure-made-already-isnt | none yet
-why-with-note-text-gives | none yet
-add-note-changes-failure-held | none yet
-fails-a-b-combines-failures | none yet
-function-cant-fail-goes-where | none yet
-generic-e-then-nothing-call | none yet
-inside-generic-except-call-through | none yet
-goes-only-where-copied-what | none yet
-test-checks-failure-with-assert | none yet
-right-side-case-pattern-what | none yet
-failed-one-says-what-really | none yet
-failed-with-oops-line-4 | none yet
-only-for-assert-fails-in | none yet
-failure-of-load-text-gives | none yet
-only-for-tests-anywhere-else | none yet
-one-line-x-if-condition | none yet
-fennec-fix-writes-parentheses-way | none yet
-taking-from-empty-collection-gives | none yet
-pop-at-gives-none-position | none yet
-dict-pop-key-gives-v | none yet
-list-set-remove-item-give | none yet
-discard-x-takes-out-if | none yet
-items-get-at-gives-t | none yet
-items-insert-at-x-counts | none yet
-if-x-is-not-none | none yet
-path-stays-checked-until-something | none yet
-change-inside-as-holder-cell | none yet
-reading-as-checked-after-might | none yet
-lock-yield-task-cant-change | none yet
-std-errors-cases-wherever-callers | none yet
-ioerror-notfound-permissiondenied-alreadyexists-other | none yet
-when-std-finds-itself-comparing | none yet
-text-read-as-number-with | none yet
-f32-parse-reads-text-straight | none yet
-conversion-t-x-never-fails | none yet
-conversion-doesnt-fit-still-bug | none yet
-f32-x-finite-float-past | none yet
-arithmetic-f32-goes-past-largest | none yet
-std-math-nan-one-nan | none yet
-float-parse-reads-nan-inf | none yet
-fennec-fix-makes-fix-for | none yet
-every-def-gives-back-value | none yet
-bare-value-end-def-compile | none yet
-return-match-x-gives-match | none yet
-block-after-x-as-x | none yet
-return-in-leaves-function-compiles | none yet
-write-block-value-as-last | none yet
-fennec-fix-never-adds-return | none yet
-len-builtin-like-sum-sorted | none yet
-len-x-calls-type-def | none yet
-x-len-x-abs-value | none yet
+error-carries-notes-list-str | runs | examples/notes_added.fen
+lend-x-except-cleanup-fails | runs | crates/fennec/tests/cli.rs::a_failing_cleanup_is_a_note_on_the_blocks_failure
+every-error-words-failure-message | runs | docs/claims/own-message-on-every-error.fen
+error-writes-them-with-def | runs | docs/claims/own-message-on-every-error.fen
+one-doesnt-gives-failure-as | runs | docs/claims/own-message-on-every-error.fen
+they-re-made-when-they | explains | read
+field-named-message-ordinary-field | runs | docs/claims/own-message-on-every-error.fen
+every-error-every-fails-a | runs | docs/claims/own-message-on-every-error.fen
+every-error-in-std-writes | runs | docs/claims/std-errors-have-words.fen
+printing-failure-prints-words-stdout | runs | docs/claims/std-errors-have-words.fen examples/error_words.fen
+inside-another-value-as-list | runs | examples/error_words.fen
+when-main-fails-prints-words | refused | examples/errors/main_fails_with_words.fen examples/errors/main_failed.fen
+points-where-failure-started-fail | runs | crates/fennec/tests/executables.rs::programs_whose_main_fails_end_with_one_saying_why crates/fennec/tests/llvm/failures.rs::an_unhandled_error_of_a_set_fails_as_pinned
+error-words-come-only-from | refused | crates/check/tests/errors.rs::every_error_has_words
+def-str-error-compile-error | refused | crates/check/tests/errors.rs::every_error_has_words
+why-message-error-with-no | refused | crates/check/tests/errors.rs::every_error_has_words
+new-failure-raised-inside-except | runs | docs/claims/note-on-a-new-failure.fen
+failure-new-unless-made-already | runs | docs/claims/note-on-a-new-failure.fen
+fail-wrapped-fail-wrapped-with | runs | docs/claims/note-on-a-new-failure.fen crates/check/tests/errors.rs::only_a_new_failure_raised_in_except_uses_the_one_handled
+fail-why-fail-why-with | runs | docs/claims/note-on-a-new-failure.fen
+fail-failure-made-already-isnt | refused | crates/check/tests/errors.rs::only_a_new_failure_raised_in_except_uses_the_one_handled
+why-with-note-text-gives | runs | docs/claims/note-on-a-new-failure.fen examples/notes_added.fen
+add-note-changes-failure-held | runs | examples/notes_added.fen
+fails-a-b-combines-failures | runs | examples/fails_several.fen
+function-cant-fail-goes-where | runs | docs/claims/generic-failure-of-nothing.fen docs/claims/arrow-that-can-fail-kept.fen crates/fennec/tests/llvm/failures.rs::a_function_that_cant_fail_runs_where_one_that_fails_goes
+generic-e-then-nothing-call | refused | docs/claims/generic-failure-of-nothing-refused.fen docs/claims/generic-failure-of-nothing.fen
+inside-generic-except-call-through | runs | docs/claims/generic-failure-of-nothing.fen crates/fennec/tests/llvm/failures.rs::a_function_that_cant_fail_runs_where_one_that_fails_goes
+goes-only-where-copied-what | refused | docs/claims/generic-failure-of-nothing-refused.fen
+test-checks-failure-with-assert | runs | crates/fennec/tests/cli.rs::an_assert_that_something_fails_says_what_really_happened crates/oracle/tests/programs.rs::an_assert_that_something_fails_holds_only_for_the_failure_its_pattern_matches
+right-side-case-pattern-what | runs | crates/oracle/tests/programs.rs::an_assert_that_something_fails_holds_only_for_the_failure_its_pattern_matches
+failed-one-says-what-really | runs | crates/fennec/tests/cli.rs::an_assert_that_something_fails_says_what_really_happened
+failed-with-oops-line-4 | runs | crates/fennec/tests/cli.rs::an_assert_that_something_fails_says_what_really_happened
+only-for-assert-fails-in | refused | docs/claims/assert-fails-outside-an-assert-refused.fen
+failure-of-load-text-gives | refused | crates/check/tests/errors.rs::failure_of_is_only_for_tests
+only-for-tests-anywhere-else | refused | crates/check/tests/errors.rs::failure_of_is_only_for_tests
+one-line-x-if-condition | refused | docs/claims/one-line-if-beside-else-refused.fen docs/claims/one-line-if-beside-else.fen
+fennec-fix-writes-parentheses-way | refused | crates/check/tests/errors.rs::a_one_line_if_and_a_fallback_else_need_parentheses_to_mix
+taking-from-empty-collection-gives | runs | docs/claims/taking-from-a-collection.fen
+pop-at-gives-none-position | runs | docs/claims/taking-from-a-collection.fen
+dict-pop-key-gives-v | runs | docs/claims/taking-from-a-collection.fen
+list-set-remove-item-give | runs | docs/claims/taking-from-a-collection.fen
+discard-x-takes-out-if | runs | docs/claims/taking-from-a-collection.fen examples/errors/remove_result_unused_on_a_list.fen
+items-get-at-gives-t | runs | docs/claims/taking-from-a-collection.fen
+items-insert-at-x-counts | runs | docs/claims/taking-from-a-collection.fen
+if-x-is-not-none | runs | examples/narrowing_fields.fen docs/claims/checked-path-until-it-could-change.fen
+path-stays-checked-until-something | refused | docs/claims/checked-path-that-might-have-changed-refused.fen
+change-inside-as-holder-cell | runs | docs/claims/checked-path-until-it-could-change.fen
+reading-as-checked-after-might | refused | docs/claims/checked-path-that-might-have-changed-refused.fen crates/check/tests/narrowing.rs::a_checked_field_path_stays_checked_until_something_could_change_it
+lock-yield-task-cant-change | runs | docs/claims/checked-path-until-it-could-change.fen
+std-errors-cases-wherever-callers | explains | read
+ioerror-notfound-permissiondenied-alreadyexists-other | runs | docs/claims/io-errors-by-case.fen
+when-std-finds-itself-comparing | explains | read
+text-read-as-number-with | runs | docs/claims/numbers-from-text.fen
+f32-parse-reads-text-straight | runs | docs/claims/numbers-from-text.fen
+conversion-t-x-never-fails | refused | docs/claims/text-converted-refused.fen
+conversion-doesnt-fit-still-bug | runs | docs/claims/conversion-that-doesnt-fit-stops.fen
+f32-x-finite-float-past | runs | docs/claims/numbers-from-text.fen crates/fennec/tests/llvm/numbers.rs::f32_of_a_float_rounds_without_a_word_and_takes_nan_and_infinity_as_they_are
+arithmetic-f32-goes-past-largest | runs | docs/claims/numbers-from-text.fen
+std-math-nan-one-nan | runs | docs/claims/numbers-from-text.fen
+float-parse-reads-nan-inf | runs | docs/claims/numbers-from-text.fen
+fennec-fix-makes-fix-for | refused | docs/claims/text-converted-refused.fen
+every-def-gives-back-value | refused | docs/claims/def-says-return-refused.fen examples/errors/value_without_return.fen docs/claims/blocks-that-give-a-value.fen
+bare-value-end-def-compile | refused | docs/claims/def-says-return-refused.fen examples/errors/value_without_return.fen crates/check/tests/returns.rs::a_def_that_gives_back_a_value_writes_its_type
+return-match-x-gives-match | runs | docs/claims/blocks-that-give-a-value.fen
+block-after-x-as-x | runs | docs/claims/blocks-that-give-a-value.fen
+return-in-leaves-function-compiles | runs | docs/claims/blocks-that-give-a-value.fen
+write-block-value-as-last | runs | docs/claims/blocks-that-give-a-value.fen
+fennec-fix-never-adds-return | runs | crates/check/tests/returns.rs::fix_adds_no_return_inside_a_block_that_gives_its_value
+len-builtin-like-sum-sorted | runs | docs/claims/builtins-call-a-types-own.fen
+len-x-calls-type-def | runs | docs/claims/builtins-call-a-types-own.fen
+x-len-x-abs-value | refused | docs/claims/builtins-called-as-methods-refused.fen crates/check/tests/returns.rs::a_len_or_abs_method_on_a_value_is_refused
 function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
-value-shown-name-type-written | none yet
-abs-builtin-same-way-abs | none yet
+value-shown-name-type-written | runs | docs/claims/shown-with-no-type-arguments.fen
+abs-builtin-same-way-abs | runs | docs/claims/builtins-call-a-types-own.fen
 not-built-yet-abs-x | not built
-these-names-reserved-naming-local | none yet
-whole-list-builtin-added-later | none yet
-error-says-name-take-instead | none yet
-parameter-cant-take-one-either | none yet
+these-names-reserved-naming-local | refused | docs/claims/reserved-names-refused.fen docs/claims/reserved-names-everywhere-refused.fen docs/claims/import-named-after-a-builtin-refused.fen
+whole-list-builtin-added-later | refused | docs/claims/reserved-names-refused.fen docs/claims/reserved-names-on-types.fen
+error-says-name-take-instead | refused | docs/claims/reserved-names-refused.fen crates/check/tests/returns.rs::fix_renames_a_local_named_after_a_builtin_through_its_function
+parameter-cant-take-one-either | refused | docs/claims/parameter-named-after-a-builtin-refused.fen
 fields-methods-may-as-they | none yet
-builtin-isnt-reserved-like-round | none yet
-standard-library-own-helpers-constants | none yet
-name-with-two-underscores-in | none yet
-text-in-string-text | none yet
-program-type-method-function-written | none yet
-case-reserved-too-since-starts | none yet
-there-no-cap-how-many | none yet
-export-marks-what-other-kits | none yet
-without-name-private-kit-inside | none yet
-there-no-pub-name-kit | none yet
-name-field-method-type-private | none yet
-code-written-in-file-reads | none yet
-code-in-any-other-file | none yet
-tests-get-no-special-access | none yet
-what-language-writes-for-type | none yet
-type-with-field-no-default | none yet
-everything-exported-doc-comment-above | none yet
-top-level-name-never-starts | none yet
-compile-error-fennec-fix-renames | none yet
-standard-library-follows-same-rule | none yet
-other-kits-match-exported-type | none yet
-matching-another-kit-type-position | none yet
-kit-own-code-can-still | none yet
-fields-with-defaults-come-after | none yet
-field-without-one-after-field | none yet
-default-builds-own-type-as | none yet
-from-outside-type-file-automatic | none yet
-fields-take-their-defaults | none yet
-field-with-no-default-set | none yet
-kit-can-add-field-with | none yet
-json-toml-std-pack-save | none yet
+builtin-isnt-reserved-like-round | runs | docs/claims/reserved-names-on-types.fen crates/fennec/tests/cli.rs::a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does
+standard-library-own-helpers-constants | runs | crates/fennec/tests/cli.rs::a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does crates/check/tests/library.rs::std_keeps_its_own_helpers_and_constants crates/check/tests/library.rs::no_name_std_keeps_is_reached_from_a_program
+name-with-two-underscores-in | refused | docs/claims/two-underscores-refused.fen crates/fennec/tests/syntax_errors.rs::a_name_with_two_underscores_in_a_row_is_the_compilers
+text-in-string-text | runs | crates/fennec/tests/syntax_errors.rs::a_name_with_two_underscores_in_a_row_is_the_compilers
+program-type-method-function-written | refused | crates/check/tests/library.rs::no_method_or_inner_function_takes_a_name_std_has
+case-reserved-too-since-starts | refused | docs/claims/case-is-reserved-refused.fen
+there-no-cap-how-many | explains | read
+export-marks-what-other-kits | refused | docs/claims/export-on-a-method-refused.fen crates/fennec/tests/cli.rs::a_kit_imports_another_and_their_names_stay_apart
+without-name-private-kit-inside | runs | crates/fennec/tests/cli.rs::a_kit_imports_another_and_their_names_stay_apart
+there-no-pub-name-kit | refused | docs/claims/no-pub-refused.fen
+name-field-method-type-private | refused | crates/check/tests/names.rs::no_other_file_reaches_a_types_underscore_names docs/claims/private-fields-in-their-file.fen
+code-written-in-file-reads | runs | docs/claims/private-fields-in-their-file.fen crates/check/tests/names.rs::code_in_a_types_file_reaches_its_underscore_names
+code-in-any-other-file | refused | crates/check/tests/names.rs::no_other_file_reaches_a_types_underscore_names crates/fennec/tests/cli.rs::another_kits_underscore_fields_are_out_of_reach
+tests-get-no-special-access | refused | crates/check/tests/names.rs::no_other_file_reaches_a_types_underscore_names crates/check/tests/names.rs::code_in_a_types_file_reaches_its_underscore_names
+what-language-writes-for-type | runs | docs/claims/private-fields-in-their-file.fen crates/fennec/tests/cli.rs::another_kits_underscore_fields_arent_printed_saved_or_loaded
+type-with-field-no-default | refused | docs/claims/private-field-with-no-default-refused.fen crates/check/tests/generics.rs::a_private_field_with_no_default_stops_a_type_being_saved
+everything-exported-doc-comment-above | refused | crates/lint/tests/lints.rs::an_exported_item_says_what_it_is_for
+top-level-name-never-starts | refused | examples/errors/top_level_underscore.fen
+compile-error-fennec-fix-renames | refused | examples/errors/top_level_underscore.fen crates/fennec/tests/cli.rs::fix_renames_a_top_level_name_that_starts_with_an_underscore
+standard-library-follows-same-rule | runs | crates/check/tests/names.rs::a_program_reaches_only_what_the_standard_library_exports
+other-kits-match-exported-type | runs | docs/claims/added-field-breaks-nothing.fen crates/fennec/tests/cli.rs::fix_names_the_fields_a_pattern_matches_in_another_kits_type
+matching-another-kit-type-position | refused | crates/fennec/tests/cli.rs::fix_names_the_fields_a_pattern_matches_in_another_kits_type
+kit-own-code-can-still | runs | docs/claims/three-outcomes.fen
+fields-with-defaults-come-after | refused | docs/claims/default-first-in-a-struct-refused.fen docs/claims/default-first-in-a-error-refused.fen docs/claims/default-first-in-a-case-refused.fen docs/claims/default-of-none-ends-it.fen
+field-without-one-after-field | refused | docs/claims/default-first-in-a-struct-refused.fen docs/claims/default-first-in-a-error-refused.fen docs/claims/default-first-in-a-case-refused.fen
+default-builds-own-type-as | refused | docs/claims/default-that-builds-itself-refused.fen docs/claims/default-of-none-ends-it.fen
+from-outside-type-file-automatic | refused | crates/check/tests/names.rs::no_other_file_reaches_a_types_underscore_names
+fields-take-their-defaults | runs | crates/check/tests/names.rs::a_private_field_with_no_default_needs_a_named_constructor docs/claims/private-fields-in-their-file.fen
+field-with-no-default-set | refused | crates/check/tests/names.rs::a_private_field_with_no_default_needs_a_named_constructor
+kit-can-add-field-with | runs | docs/claims/added-field-breaks-nothing.fen
+json-toml-std-pack-save | runs | docs/claims/saved-in-json-and-toml.fen
 tuple-saves-as-array-items | runs | crates/fennec/tests/llvm/saving.rs::tuples_save_and_load_natively
 not-built-yet-tuple-one | refused | crates/check/tests/library.rs::a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet
-toml-no-none-field-none | none yet
-enum-case-written-as-name | none yet
-f32-saved-as-f32-json | none yet
-each-f32-nan-packs-as | none yet
-float-field-loads-f32-saved | none yet
-toml-reads-numbers-as-floats | none yet
+toml-no-none-field-none | refused | docs/claims/toml-has-no-none-refused.fen docs/claims/saved-in-json-and-toml.fen
+enum-case-written-as-name | runs | docs/claims/saved-in-json-and-toml.fen
+f32-saved-as-f32-json | runs | crates/fennec/tests/llvm/saving.rs::an_f32_saves_as_itself_in_json_pack_and_toml
+each-f32-nan-packs-as | runs | crates/fennec/tests/llvm/saving.rs::an_f32_saves_as_itself_in_json_pack_and_toml
+float-field-loads-f32-saved | runs | docs/claims/f32-loads-as-float.fen
+toml-reads-numbers-as-floats | runs | crates/fennec/tests/llvm/saving.rs::an_f32_saves_as_itself_in_json_pack_and_toml
 sized-integer-saves-as-number-2 | runs | examples/json_sized_ints.fen
-generic-function-writes-t-serializable | none yet
-each-call-own-type-checked | none yet
-table-saves-as-list-items | none yet
-loading-makes-new-table-every | none yet
-id-in-table-saved-with | none yet
-saved-slot-for-slot-as | none yet
-id-saves-as-slot-only | none yet
-one-whose-item-gone-saves | none yet
-load-refuses-id-whose-generation | none yet
-union-saves-tagged-with-member | none yet
-json-null-value-field-left | none yet
-default-fills-only-field-left | none yet
-field-isnt-optional-fails-null | none yet
-optional-field-holds-none-for | none yet
-field-left-out-takes-default | none yet
-sql-null-reads-same-way | none yet
-t-optional-holding-optional-cant | none yet
-json-no-nan-infinity-json | none yet
-bug-in-program-as-nan | none yet
-skip-serialize-name-uid-field | none yet
-kit-may-define-annotations-own | none yet
-generic-function-for-f-in | none yet
+generic-function-writes-t-serializable | runs | crates/fennec/tests/claims.rs::a_generic_function_saves_and_loads_its_type_parameter
+each-call-own-type-checked | refused | docs/claims/generic-saving-refused.fen crates/fennec/tests/claims.rs::a_generic_function_saves_and_loads_its_type_parameter
+table-saves-as-list-items | runs | docs/claims/id-from-another-table.fen examples/json_ids.fen
+loading-makes-new-table-every | runs | docs/claims/id-from-another-table.fen examples/json_ids.fen
+id-in-table-saved-with | runs | examples/json_ids.fen
+saved-slot-for-slot-as | runs | crates/fennec/tests/llvm/saving.rs::pack_saves_tables_by_position_and_slot_for_slot
+id-saves-as-slot-only | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved_exactly_keeps_no_id_whose_item_has_gone
+one-whose-item-gone-saves | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved_exactly_keeps_no_id_whose_item_has_gone
+load-refuses-id-whose-generation | runs | crates/fennec/tests/llvm/saving.rs::a_table_saved_exactly_keeps_no_id_whose_item_has_gone
+union-saves-tagged-with-member | runs | docs/claims/saved-in-json-and-toml.fen crates/fennec/tests/llvm/saving.rs::union_members_are_saved_tagged_in_every_format
+json-null-value-field-left | runs | docs/claims/null-and-left-out.fen
+default-fills-only-field-left | runs | docs/claims/null-and-left-out.fen
+field-isnt-optional-fails-null | runs | docs/claims/null-and-left-out.fen
+optional-field-holds-none-for | runs | docs/claims/null-and-left-out.fen
+field-left-out-takes-default | runs | docs/claims/null-and-left-out.fen
+sql-null-reads-same-way | runs | docs/claims/sql-null-reads-as-a-value.fen
+t-optional-holding-optional-cant | refused | crates/check/tests/library.rs::an_optional_of_an_optional_cant_be_saved
+json-no-nan-infinity-json | runs | docs/claims/nan-in-json-stops.fen examples/errors/json_infinity.fen
+bug-in-program-as-nan | runs | docs/claims/nan-in-json-stops.fen
+skip-serialize-name-uid-field | runs | examples/json_annotations.fen
+generic-function-for-f-in | refused | crates/check/tests/generics.rs::a_loop_over_fields_is_checked_once
 not-built-yet-annotations-kit | not built
-function-takes-only-hot-routes | none yet
-secret-str-from-std-crypto | none yet
-can-loaded-as-what-holds | none yet
-printing-one-f-string-str | none yet
-printed-through-generic-function-t | none yet
-two-secrets-compares-them-in | none yet
-secret-of-text-makes-one | none yet
-server-certificate-from-std-net | none yet
-loading-safe-untrusted-input | none yet
-load-always-makes-fresh-values | none yet
-nothing-runtime-keeps-open-for | none yet
-each-holds-handle-runtime-gave | none yet
-compile-error-as-in-json | none yet
-std-tests-fail-when-new | none yet
-every-id-resolves-within-own | none yet
-where-rules-run-again-load | none yet
-unknown-fields-refused-unless-extra | none yet
-toml-always-refuses-them | none yet
+function-takes-only-hot-routes | refused | docs/claims/annotation-on-a-function-refused.fen
+secret-str-from-std-crypto | refused | docs/claims/secret-shown-or-saved-refused.fen docs/claims/secret-never-shown.fen crates/check/tests/safety.rs::a_secret_isnt_shown_by_str_or_logged
+can-loaded-as-what-holds | runs | docs/claims/secret-never-shown.fen
+printing-one-f-string-str | refused | docs/claims/secret-shown-or-saved-refused.fen docs/claims/secret-never-shown.fen
+printed-through-generic-function-t | runs | docs/claims/secret-never-shown.fen crates/fennec/tests/llvm/failures.rs::a_secret_stays_hidden_in_what_a_failure_says
+two-secrets-compares-them-in | cost | crates/rt/src/stdlib/crypto.rs::equal_takes_as_long_wherever_the_difference_is docs/claims/secret-shown-or-saved-refused.fen
+secret-of-text-makes-one | runs | docs/claims/secret-never-shown.fen
+server-certificate-from-std-net | refused | docs/claims/certificate-holds-its-key-as-a-secret-refused.fen
+loading-safe-untrusted-input | outside | crates/fuzz/tests/kept.rs::large_hostile_inputs_run_clean
+load-always-makes-fresh-values | runs | docs/claims/loading-checks-what-it-reads.fen
+nothing-runtime-keeps-open-for | refused | crates/check/tests/library.rs::what_holds_a_handle_is_never_saved_or_loaded crates/check/tests/library.rs::a_capability_is_never_saved_or_loaded
+each-holds-handle-runtime-gave | refused | crates/check/tests/library.rs::what_holds_a_handle_is_never_saved_or_loaded
+compile-error-as-in-json | refused | docs/claims/handle-never-loaded-refused.fen
+std-tests-fail-when-new | outside | crates/check/src/saving.rs::every_private_int_std_keeps_is_a_handle_or_said_to_be_plain
+every-id-resolves-within-own | runs | docs/claims/id-from-another-table.fen examples/json_ids.fen
+where-rules-run-again-load | runs | docs/claims/loading-checks-what-it-reads.fen
+unknown-fields-refused-unless-extra | runs | docs/claims/loading-checks-what-it-reads.fen
+toml-always-refuses-them | runs | docs/claims/loading-checks-what-it-reads.fen
 not-built-yet-extra-for | not built
-std-pack-loads-data-from | none yet
-cases-union-members-found-name | none yet
-each-value-from-dumps-carries | none yet
-pack-packer-writes-many-values | none yet
-fennec-update-locks-kit-layouts | none yet
-docs-pack-md-pins-format | none yet
-json-toml-refuse-what-they | none yet
-key-given-twice-fails-naming | none yet
-std-pack-refuses-too | none yet
-untrusted-input-depth-size-limits | none yet
-each-reader-fuzzed-against-own | none yet
-limits | none yet
-std-pack-lists-dicts-structs | none yet
-pack-limits-given-loads-changes | none yet
-json-toml-nest-most-500 | none yet
-they-dont-limit-text-size | none yet
-http-server-reads-most-8 | none yet
+std-pack-loads-data-from | runs | crates/fennec/tests/llvm/saving.rs::pack_loads_an_earlier_version_of_a_type_by_its_names
+cases-union-members-found-name | runs | crates/fennec/tests/llvm/saving.rs::pack_loads_an_earlier_version_of_a_type_by_its_names
+each-value-from-dumps-carries | runs | crates/fennec/tests/llvm/saving.rs::pack_headers_are_the_ones_docs_pack_md_pins
+pack-packer-writes-many-values | runs | crates/fennec/tests/llvm/saving.rs::pack_streams_write_each_layout_once
+fennec-update-locks-kit-layouts | runs | crates/fennec/tests/llvm/saving.rs::pack_lock_leaves_the_layout_out_and_the_next_version_reads_by_it
+docs-pack-md-pins-format | runs | crates/fennec/tests/llvm/saving.rs::pack_headers_are_the_ones_docs_pack_md_pins crates/oracle/tests/programs.rs::pack_writes_the_headers_docs_pack_md_pins
+json-toml-refuse-what-they | runs | crates/fennec/tests/llvm/saving.rs::json_and_toml_refuse_what_they_would_have_to_guess_at examples/json_hostile.fen examples/toml_hostile.fen
+key-given-twice-fails-naming | runs | docs/claims/loading-checks-what-it-reads.fen examples/toml_hostile.fen
+std-pack-refuses-too | runs | docs/claims/pack-key-given-twice.fen
+untrusted-input-depth-size-limits | outside | crates/fuzz/tests/kept.rs::large_hostile_inputs_run_clean crates/fuzz/tests/kept.rs::every_kept_input_runs_clean
+each-reader-fuzzed-against-own | outside | crates/fuzz/tests/kept.rs::a_short_run_of_every_target_finds_nothing crates/fuzz/tests/kept.rs::every_kept_input_runs_clean
+limits | explains | read
+std-pack-lists-dicts-structs | runs | crates/fennec/tests/claims.rs::packs_default_limits_are_the_ones_the_page_gives crates/fennec/tests/llvm/saving.rs::pack_refuses_values_made_from_nothing
+pack-limits-given-loads-changes | runs | crates/fennec/tests/claims.rs::packs_default_limits_are_the_ones_the_page_gives
+json-toml-nest-most-500 | runs | docs/claims/nesting-limits-of-loads.fen examples/toml.fen
+they-dont-limit-text-size | runs | docs/claims/json-text-has-no-limit.fen
+http-server-reads-most-8 | outside | crates/fennec/tests/llvm/servers.rs::a_client_past_a_servers_limits_is_refused_and_the_next_is_served
 chunked-body-size-lines-most | outside | crates/fennec/tests/llvm/servers.rs::a_chunked_bodys_framing_line_is_refused_once_its_past_its_most
-transfer-encoding-beside-content-length | none yet
-past-them-answers-414-for | none yet
-each-request-come-whole-within | none yet
-between-requests-connection-waits-up | none yet
-all-program-servers-together-hold | none yet
-room-taken-for-what-client | none yet
-answers-waiting-for-room-write | none yet
-connection-waits-client-when-waiting | none yet
-server-keeps-eighth-files-process | none yet
-limit-read-as-server-starts | none yet
-program-servers-hold-most-16 | none yet
-once-program-served-connections-reach | none yet
-connection-waited-longest-client-with | none yet
-within-each-connections-from-address | none yet
-ipv6-address-counts-first-64 | none yet
-connection-ended-closed-as-if | none yet
-with-none-those-every-connection | none yet
-server-runs-out-files-take | none yet
-worker-taking-connections-ends-own | none yet
-for-server-keeps-one-file | none yet
-linux-new-connection-waits-takes | none yet
-spare-kept-again-once-connection | none yet
-windows-no-such-limit-for | none yet
-request-target-path-for-options | none yet
-http-client-reads-most-102 | none yet
-past-them-request-fails | none yet
-redirect-from-https-plain-http | none yet
-redirect-location-read-as-url | none yet
-caller-host-header-stands-in | none yet
-status-read-only-from-line | none yet
+transfer-encoding-beside-content-length | outside | crates/fennec/tests/llvm/servers.rs::a_body_framed_any_other_way_is_refused_and_the_next_is_served
+past-them-answers-414-for | outside | crates/fennec/tests/llvm/servers.rs::a_client_past_a_servers_limits_is_refused_and_the_next_is_served
+each-request-come-whole-within | outside | crates/fennec/tests/llvm/servers.rs::slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next crates/fennec/tests/llvm/servers.rs::a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next
+between-requests-connection-waits-up | outside | crates/fennec/tests/llvm/servers.rs::a_native_server_times_a_next_request_from_its_first_byte_not_from_the_last_answer
+all-program-servers-together-hold | outside | crates/fennec/tests/llvm/servers.rs::heads_naming_big_bodies_take_no_room_and_bodies_sent_do crates/rt/src/stdlib/net.rs::bodies_take_room_from_their_pool_and_give_it_back
+room-taken-for-what-client | outside | crates/fennec/tests/llvm/servers.rs::heads_naming_big_bodies_take_no_room_and_bodies_sent_do crates/fennec/tests/llvm/servers.rs::many_stalled_bodies_hold_what_they_sent_not_what_they_named
+answers-waiting-for-room-write | outside | crates/rt/src/embed/serve/tests.rs::answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting
+connection-waits-client-when-waiting | outside | crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_ends_the_write_that_waited_longest_for_room crates/fennec/tests/llvm/servers.rs::a_tls_handshake_waiting_on_its_client_is_ended_to_make_room
+server-keeps-eighth-files-process | outside | crates/rt/src/embed/serve/tests.rs::the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling crates/fennec/tests/llvm/servers.rs::a_server_keeps_files_for_its_handlers_however_many_clients_wait
+limit-read-as-server-starts | outside | crates/rt/src/embed/serve/tests.rs::the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_ends_the_write_that_waited_longest_for_room
+program-servers-hold-most-16 | outside | crates/rt/src/embed/serve/tests.rs::the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling
+once-program-served-connections-reach | outside | crates/rt/src/embed/serve/tests.rs::a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused crates/fennec/tests/llvm/servers.rs::a_server_keeps_files_for_its_handlers_however_many_clients_wait
+connection-waited-longest-client-with | outside | crates/rt/src/embed/serve/tests.rs::a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_crowds_first_within_each crates/fennec/tests/llvm/servers.rs::a_crowd_sending_heads_a_byte_at_a_time_is_ended_to_make_room_for_the_next_client
+within-each-connections-from-address | outside | crates/rt/src/embed/serve/tests.rs::a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_crowds_first_within_each
+ipv6-address-counts-first-64 | outside | crates/rt/src/embed/serve/tests.rs::an_ipv6_address_counts_against_its_share_by_its_first_64_bits
+connection-ended-closed-as-if | outside | crates/rt/src/embed/serve/tests.rs::a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end crates/rt/src/embed/serve/tests.rs::a_connection_ended_to_make_room_reads_what_came_before_it_closes
+with-none-those-every-connection | outside | crates/rt/src/embed/serve/tests.rs::a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused
+server-runs-out-files-take | outside | crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_ends_its_longest_idle_connection_to_take_a_new_one
+worker-taking-connections-ends-own | outside | crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_ends_its_longest_idle_connection_to_take_a_new_one
+for-server-keeps-one-file | outside | crates/rt/src/embed/serve/tests.rs::a_spare_file_let_go_is_kept_again_once_a_connection_has_closed
+linux-new-connection-waits-takes | outside | crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_ends_its_longest_idle_connection_to_take_a_new_one crates/fennec/tests/llvm/servers.rs::a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next
+spare-kept-again-once-connection | outside | crates/rt/src/embed/serve/tests.rs::a_spare_file_let_go_is_kept_again_once_a_connection_has_closed
+windows-no-such-limit-for | outside | crates/rt/src/embed/serve/tests.rs::on_windows_the_room_for_connections_is_the_ceiling_alone
+request-target-path-for-options | outside | crates/fennec/tests/llvm/servers.rs::a_requests_target_is_a_path_a_star_for_options_or_a_whole_url
+http-client-reads-most-102 | outside | crates/rt/src/stdlib/http.rs::a_head_past_its_limits_is_refused crates/rt/src/stdlib/http.rs::a_response_body_past_most_body_fails_however_it_comes crates/rt/src/stdlib/http.rs::redirects_stop_after_ten
+past-them-request-fails | outside | crates/rt/src/stdlib/http.rs::a_head_past_its_limits_is_refused crates/fennec/tests/llvm/servers.rs::a_response_cant_make_the_client_hold_without_end
+redirect-from-https-plain-http | outside | crates/rt/src/stdlib/net.rs::a_redirect_from_https_to_http_is_refused
+redirect-location-read-as-url | outside | crates/rt/src/stdlib/http.rs::a_redirect_goes_where_its_location_says crates/rt/src/stdlib/http.rs::a_request_held_to_hosts_refuses_a_redirect_elsewhere
+caller-host-header-stands-in | outside | crates/rt/src/stdlib/http.rs::a_request_sends_one_host_and_its_own_framing
+status-read-only-from-line | outside | crates/rt/src/stdlib/http.rs::a_status_is_taken_only_from_a_status_line
 connection-server-took-from-net | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
 client-connection-from-net-connect | outside | crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line crates/rt/src/stdlib/net.rs::a_clients_line_read_refuses_long_lines_and_bare_line_feeds
 line-past-most-fails-with | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
-time-parse-reads-years-from | none yet
-int-parse-float-parse-sized | none yet
-failure-quotes-text-past-40 | none yet
-string-written-in-one-line | none yet
-f-t-r-go-before | none yet
-between-newlines-kept | none yet
-newline-right-after-opening-dropped | none yet
-when-closing-line-own-spaces | none yet
-newline-before-closing-line-kept | none yet
-line-with-fewer-spaces-than | none yet
-line-nothing-but-spaces-may | none yet
-text-right-after-opening-isnt | none yet
-when-closing-comes-after-text | none yet
-escapes-work-as-in-string | none yet
-writes-quote-three-in-row | none yet
-cant-end-line | none yet
-never-closed-compile-error-naming | none yet
-fennec-fmt-keeps-what-between | none yet
+time-parse-reads-years-from | runs | examples/std_time_hostile.fen
+int-parse-float-parse-sized | runs | docs/claims/number-parse-of-any-length.fen
+failure-quotes-text-past-40 | runs | docs/claims/number-parse-of-any-length.fen
+string-written-in-one-line | runs | docs/claims/strings-in-triple-quotes.fen
+f-t-r-go-before | runs | docs/claims/strings-in-triple-quotes.fen
+between-newlines-kept | runs | docs/claims/strings-in-triple-quotes.fen
+newline-right-after-opening-dropped | runs | docs/claims/strings-in-triple-quotes.fen
+when-closing-line-own-spaces | runs | docs/claims/strings-in-triple-quotes.fen
+newline-before-closing-line-kept | runs | docs/claims/strings-in-triple-quotes.fen
+line-with-fewer-spaces-than | refused | docs/claims/triple-quotes-less-indent-refused.fen
+line-nothing-but-spaces-may | runs | docs/claims/blank-line-in-triple-quotes.fen
+text-right-after-opening-isnt | runs | docs/claims/strings-in-triple-quotes.fen
+when-closing-comes-after-text | runs | docs/claims/strings-in-triple-quotes.fen
+escapes-work-as-in-string | refused | crates/syntax/src/lexer.rs::a_string_in_triple_quotes_says_what_is_wrong_and_where docs/claims/strings-in-triple-quotes.fen
+writes-quote-three-in-row | runs | docs/claims/strings-in-triple-quotes.fen
+cant-end-line | refused | docs/claims/triple-quotes-ending-backslash-refused.fen
+never-closed-compile-error-naming | refused | docs/claims/triple-quotes-never-closed-refused.fen
+fennec-fmt-keeps-what-between | outside | crates/fmt/tests/edges.rs::a_string_in_triple_quotes_is_kept_and_as_wide_as_its_first_line crates/lsp/tests/session.rs::names_in_and_after_a_string_in_triple_quotes_are_found
 std-sqlite-takes-them-db | none yet
 in-test-each-path-real | none yet
 sqlite-database-reaches-only-own | none yet

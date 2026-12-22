@@ -1,0 +1,8 @@
+# `int.parse` and `float.parse` read text of any length, and a failure quotes text past 40 characters by
+# its first 20 and its length.
+def main(stdout: Stdout):
+    stdout.print(int.parse("0" * 100000 + "7")?, float.parse("1" + "0" * 100 + "e-100")?)
+    _ = int.parse("x" * 100000) except why:
+        words = f"{why}"
+        stdout.print("x" * 20 in words, "x" * 21 in words, "100000" in words or "100,000" in words)
+    _ = int.parse("x" * 40) except why: stdout.print("x" * 40 in f"{why}")

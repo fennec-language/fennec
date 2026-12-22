@@ -1,0 +1,14 @@
+# Every `def` that gives back a value says `return`: a bare value at its end is a compile error.
+def double(number: int) -> int:
+    number * 2
+    # error: a `def` gives its value with `return`
+
+def size(count: int) -> str:
+    match count:
+        case 0: "empty"
+        # error: a `def` gives its value with `return`
+        case _: "some"
+        # error: a `def` gives its value with `return`
+
+def main(stdout: Stdout):
+    stdout.print(double(2), size(1))

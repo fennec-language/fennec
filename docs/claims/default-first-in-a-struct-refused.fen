@@ -1,0 +1,5 @@
+# A field without a default after a field with one is a compile error in a `struct`.
+struct Node:
+    size = 1
+    value: int
+    # error: `value` has no default, so it has to come before the ones that do

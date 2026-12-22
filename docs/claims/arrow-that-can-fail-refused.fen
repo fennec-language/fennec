@@ -1,0 +1,4 @@
+# An arrow that can fail is refused where a builtin takes a function it calls, as `sorted`'s `key=`.
+def main(stdout: Stdout):
+    stdout.print(sorted(["2", "1"], key=(text) => int.parse(text)?))
+    # error: this arrow function can fail, but where it's passed takes one that can't

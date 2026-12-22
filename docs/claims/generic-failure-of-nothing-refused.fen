@@ -1,0 +1,19 @@
+# A call through a generic given a function that can't fail can't fail, so an `except` on it is refused.
+# A `ref` has to hold all its parameter does, so a list of functions that can't fail can't go where a
+# `ref` list of ones that can does.
+error Shut:
+    door: int
+
+def once[E](work: () -> int fails E) -> int fails E:
+    return work()?
+
+def fill(ref tries: list[() -> int fails Shut]):
+    tries.append(() => 1)
+
+def main(stdout: Stdout):
+    given = once(() => 1) except why: len(why.notes())
+    # error: this can't fail, so `except` has nothing to handle
+    mut safe = list[() -> int]()
+    fill(ref safe)
+    # error: `fill` changes `tries`, a list[() -> int fails Shut], so it could put in a function that fails, which this, a list[() -> int], can't hold
+    stdout.print(given, len(safe))

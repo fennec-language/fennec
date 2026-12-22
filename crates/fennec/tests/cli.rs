@@ -2849,6 +2849,7 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
     };
     let refuses = |named: &str| {
         std::fs::read_to_string(root.join(named)).is_ok_and(|source| source.contains("# error:"))
+            || (named.starts_with("examples/errors/") && root.join(named).with_extension("err").is_file())
     };
     match row.kind.as_str() {
         "none yet" | "not built" if !row.what.is_empty() => {
@@ -2868,7 +2869,7 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
                 .map_err(|why| format!("crates/oracle/runs.txt: {why}"))?;
             for named in &row.what {
                 if let Some(example) = named.strip_prefix("examples/") {
-                    if !runs.lines().any(|line| line.trim() == example) {
+                    if !refuses(named) && !runs.lines().any(|line| line.trim() == example) {
                         return Err(format!(
                             "{named} isn't in crates/oracle/runs.txt, so the oracle isn't held to it"
                         ));
@@ -2894,7 +2895,8 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
             // A refused program's twin, one that checks, may be named beside it.
             if !row.what.iter().any(|named| refuses(named) || named.contains("::")) {
                 return Err(
-                    "a `refused` row names a program with `# error:` lines, or a test of the refusal"
+                    "a `refused` row names a program with `# error:` lines, one in examples/errors/ with its \
+                     `.err`, or a test of the refusal"
                         .to_owned(),
                 );
             }

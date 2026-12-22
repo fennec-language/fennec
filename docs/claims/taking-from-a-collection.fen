@@ -1,0 +1,35 @@
+# Taking what isn't there gives `None`, never a stop: `pop()`, `pop(at)`, a dict's `pop(key)`, and a
+# list's and a set's `remove`. `discard` gives nothing. `get(at)` and `insert(at, x)` count from the end
+# when negative.
+def main(stdout: Stdout):
+    mut todo = ["a", "b"]
+    while True:
+        next = todo.pop() else break
+        stdout.print("took", next)
+    stdout.print(todo.pop())
+    mut items = [10, 20, 30, 40]
+    stdout.print(items.pop(1), items.pop(9), items)
+    mut ages = {"Ana": 31}
+    stdout.print(ages.pop("Bo"), ages.pop("Ana"), ages)
+    if ages.pop("Ana") is None:
+        stdout.print("not there")
+    stdout.print(items.remove(99), items.remove(30), items)
+    mut names = {"x", "y"}
+    stdout.print(names.remove("z"), names.remove("x"), names)
+    mut counts = {"k": 1}
+    items.discard(5)
+    items.discard(10)
+    names.discard("q")
+    names.discard("y")
+    counts.discard("q")
+    counts.discard("k")
+    stdout.print(items, len(names), counts)
+    letters = ["a", "b", "c"]
+    stdout.print(letters.get(0), letters.get(-1), letters.get(3), letters.get(-4))
+    mut line = [1, 2, 3]
+    line.insert(-1, 9)
+    line.insert(0, 8)
+    line.insert(5, 7)
+    stdout.print(line)
+    line.insert(-7, 0)
+    stdout.print(line)

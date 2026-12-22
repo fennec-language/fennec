@@ -1,0 +1,52 @@
+# `return match x:` gives a `match`'s value, as `return f() except why:` does. A block after `x =`, as
+# `x = match`, `x = lock` and `x = f() except why:` are, ends with its value. A `return` in it leaves the
+# function, and skips the line after it.
+error Bad:
+    reason: str
+
+def size(count: int) -> str:
+    return match count:
+        case 0:
+            "empty"
+        case _:
+            "some"
+
+def load(at: int) -> int fails Bad:
+    if at == 0: fail Bad(reason="no")
+    return at
+
+def loaded(at: int) -> int:
+    return load(at) except why:
+        first = len(why.reason)
+        first * 10
+
+def left(at: int, stdout: Stdout) -> int:
+    value = load(at) except why:
+        stdout.print("leaving", why.reason)
+        return 100
+    stdout.print("carrying on")
+    return value
+
+def kept(at: int, stdout: Stdout) -> int:
+    value = load(at) except why:
+        stdout.print("keeping", why.reason)
+        200
+    stdout.print("carrying on")
+    return value
+
+def main(stdout: Stdout):
+    stdout.print(size(0), size(4), loaded(0), loaded(3))
+    word = match loaded(3):
+        case 3:
+            shown = "three"
+            shown.upper()
+        case _:
+            "other"
+    shared count = 5
+    held = lock count as ref value:
+        value += 1
+        value * 2
+    stdout.print(word, held)
+    stdout.print(left(0, stdout))
+    stdout.print(kept(0, stdout))
+    stdout.print(left(1, stdout))

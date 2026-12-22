@@ -1605,9 +1605,8 @@ back = json.loads[World](text)?
 - JSON has no NaN or infinity, so `json.dumps` of a value holding one stops the program, saying where it is, as in "`[1].values[1]` is nan, which JSON can't write". <!-- claim: json-no-nan-infinity-json -->
   It's a bug in the program, as a NaN reaching `int()` is, so `dumps` itself can't fail. <!-- claim: bug-in-program-as-nan -->
 - `@skip` and `@serialize(name="uid")` on a field say how it's saved. <!-- claim: skip-serialize-name-uid-field -->
-  A kit may define annotations of its own for fields, which generic code reads through `fields(T)`. <!-- claim: kit-may-define-annotations-own -->
   A generic function's `for f in fields(T):` is checked once, with each field's name and value, as `examples/fields_of_types.fen` shows. <!-- claim: generic-function-for-f-in -->
-  Not built yet: annotations a kit defines, and reading them. <!-- claim: not-built-yet-annotations-kit -->
+  Not built yet: annotations a kit defines for fields, and generic code reading them through `fields(T)`. <!-- claim: not-built-yet-annotations-kit -->
   A function takes only `@hot`, so routes are registered in plain code, as in `router.get("/todos/{id}", show_todo)`. <!-- claim: function-takes-only-hot-routes -->
 - A `Secret[str]`, from `std.crypto`, can't be saved, printed or logged, and its text comes out only through `expose_secret()`, whose name says so. <!-- claim: secret-str-from-std-crypto -->
   It can be loaded, as what it holds, so a password in a request's body comes in as a `Secret` and never sits in a plain `str`: loading brings a secret in, where saving would let one out. <!-- claim: can-loaded-as-what-holds -->

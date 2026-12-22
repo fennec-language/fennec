@@ -1,0 +1,24 @@
+# A field with a default can be added to a type, and code that builds it or matches it by name, as
+# another kit's does, still works as it's written.
+struct Before:
+    points: int
+    name: str
+
+struct After:
+    points: int
+    name: str
+    level = 1
+
+def main(stdout: Stdout):
+    first = Before(3, name="a")
+    second = After(3, name="a")
+    match first:
+        case Before(points=points):
+            stdout.print(points)
+    match second:
+        case After(points=points):
+            stdout.print(points)
+    match second:
+        case After():
+            stdout.print("matched without reading a field")
+    stdout.print(second.level)

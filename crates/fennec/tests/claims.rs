@@ -38,3 +38,18 @@ fn workers_end_when_their_queue_is_closed_and_drained() {
 fn a_parallel_loops_rounds_lock_in_any_order() {
     holds("parallel-rounds-lock-in-any-order");
 }
+
+#[test]
+fn a_crash_in_a_round_is_a_crash_of_the_code_that_made_the_call() {
+    holds("crash-in-a-round");
+}
+
+#[test]
+fn a_generic_function_saves_and_loads_its_type_parameter() {
+    holds("generic-saving");
+}
+
+#[test]
+fn packs_default_limits_are_the_ones_the_page_gives() {
+    holds("pack-default-limits");
+}

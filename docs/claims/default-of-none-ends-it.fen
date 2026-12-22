@@ -1,0 +1,16 @@
+# An optional field with `None` as its default ends a type that holds itself. Fields with defaults come
+# after the ones without, and positions go to the fields in order.
+struct Node:
+    value: int
+    next: Node? = None
+
+error Lost:
+    path: str
+    line = 0
+
+enum Move:
+    Step(to: int, fast = False)
+
+def main(stdout: Stdout):
+    stdout.print(Node(1, next=Node(2)))
+    stdout.print(Lost("a"), Move.Step(3), Move.Step(3, fast=True))

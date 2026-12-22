@@ -1,0 +1,13 @@
+# `std.pack` refuses a dict whose key is given twice, as JSON and TOML do. The bytes of a dict with keys
+# "a" and "b" are changed so that both keys are "a".
+from std import pack
+
+def main(stdout: Stdout):
+    data = pack.dumps({"a": 1, "b": 2})
+    stdout.print(pack.loads[dict[str, int]](data)? == {"a": 1, "b": 2})
+    # 98 is the letter b and 97 the letter a
+    changed = bytes([97 if byte == 98 else byte for byte in data])
+    _ = pack.loads[dict[str, int]](changed) except why:
+        stdout.print("a" in f"{why}")
+        return
+    stdout.print("read")

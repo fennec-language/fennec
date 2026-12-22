@@ -1,0 +1,10 @@
+# `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`.
+def main(stdout: Stdout):
+    items = [1, 2]
+    stdout.print(items.len())
+    # error: `len` is a builtin, written `len(x)`, as in Python
+    # help: len(
+    count = -3
+    stdout.print(count.abs())
+    # error: `abs` is a builtin, written `abs(x)`, as in Python
+    # help: abs(

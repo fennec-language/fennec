@@ -1,0 +1,32 @@
+# JSON and TOML save any type whose fields can all be saved. A tuple saves as an array of its items, a
+# union tagged with its member's type name, and a case as its name or a table of its fields under it.
+# TOML leaves a `None` field's key out.
+from std import json, pack, toml
+
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+enum Mood:
+    Calm
+    Angry(level: int)
+
+struct World:
+    name = "home"
+    place = (1, "a")
+    shape: Circle | Square = Circle(radius=1.0)
+    mood: Mood = .Calm
+    other: Mood = .Angry(level=3)
+    owner: str? = None
+
+def main(stdout: Stdout):
+    world = World()
+    text = json.dumps(world)
+    stdout.print(text)
+    stdout.print(json.loads[World](text)? == world)
+    written = toml.dumps(world)
+    stdout.print("owner" in written, "Angry" in written, "Calm" in written)
+    stdout.print(toml.loads[World](written)? == world)
+    stdout.print(pack.loads[World](pack.dumps(world))? == world)

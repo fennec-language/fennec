@@ -1,0 +1,23 @@
+# Text is read as a number with each type's `parse`, which fails with `InvalidValue`. `f32.parse`
+# rounds once: the text here is just past halfway between two `f32`s, and rounding to a `float` first
+# would lose that. `nan` and `inf` read as in Python. An `f32`'s arithmetic past the largest gives
+# infinity.
+from std import math
+
+def main(stdout: Stdout):
+    stdout.print(int.parse("42")?, float.parse("1.5")?, u8.parse("200")?, f32.parse("0.5")?)
+    small = u8.parse("300") except InvalidValue(): 0
+    stdout.print(small)
+    once = f32.parse("1.0000000596046448")?
+    twice = f32(float.parse("1.0000000596046448")?)
+    stdout.print(once == 1.0, twice == 1.0)
+    for text in ["nan", "inf", "-inf"]:
+        value = float.parse(text)?
+        stdout.print(value.is_nan(), value == math.INFINITY, value == -math.INFINITY)
+    stdout.print(math.NAN.is_nan(), math.INFINITY > 1.0e308)
+    large: f32 = 3.0e38
+    stdout.print(float(large * 10.0) == math.INFINITY, 1.0e308 * 10.0 == math.INFINITY)
+    stdout.print(float(f32(math.INFINITY)) == math.INFINITY, float(f32(math.NAN)).is_nan())
+    past = 1.0e39
+    stdout.print(f32(past))
+    stdout.print("never")

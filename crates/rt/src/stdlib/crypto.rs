@@ -194,4 +194,25 @@ mod tests {
         assert!(!super::equal(b"secret", b"secrets"));
         assert!(super::equal(b"", b""));
     }
+
+    /// Where two byte strings differ doesn't change how long comparing them takes: stopping at the
+    /// first difference would take thousands of times less here, so a busy machine can't blur it.
+    #[test]
+    fn equal_takes_as_long_wherever_the_difference_is() {
+        let held = vec![7_u8; 4 << 20];
+        let fastest = |changed: usize| {
+            let mut other = held.clone();
+            if let Some(byte) = other.get_mut(changed) {
+                *byte = 8;
+            }
+            let time = |_| {
+                let begun = std::time::Instant::now();
+                assert!(!super::equal(std::hint::black_box(&held), std::hint::black_box(&other)));
+                begun.elapsed()
+            };
+            (0..10).map(time).min().expect("ten runs")
+        };
+        let (first, last) = (fastest(0), fastest(held.len() - 1));
+        assert!(first * 20 > last, "{first:?} with the first byte changed, {last:?} with the last");
+    }
 }

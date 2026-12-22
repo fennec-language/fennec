@@ -1,0 +1,11 @@
+# A type with a `_` field and no default can't be loaded.
+from std import json
+
+struct Token:
+    name: str
+    _secret: str
+
+def main(stdout: Stdout):
+    token = json.loads[Token]("{}")?
+    # error: JSON can't hold `Token`, whose `_secret` is private, with no default for a load to give it
+    stdout.print(token.name)

@@ -1,0 +1,7 @@
+# A one-line `if` and a missing value's `else` can't share an expression without parentheses.
+def main(stdout: Stdout):
+    given = True
+    ports = {"web": 80}
+    port = ports.get("web") else 80 if given else 8080
+    # error: a one-line `if` and a fallback `else` need parentheses to share an expression
+    stdout.print(port)

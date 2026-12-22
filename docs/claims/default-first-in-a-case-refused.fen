@@ -1,0 +1,4 @@
+# A field without a default after a field with one is a compile error in an enum case.
+enum Move:
+    Step(fast = False, to: int)
+    # error: `to` has no default, so it has to come before the ones that do

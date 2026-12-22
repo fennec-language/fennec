@@ -3255,7 +3255,12 @@ fn linger(stream: &Stream) {
         }
         match (&*socket).read(&mut sink) {
             Ok(0) => return,
-            Ok(_) => {}
+            // A task makes way as it goes, as `serve.rs`'s linger does: a client sending flat out
+            // never has a read block, where a task parks.
+            Ok(_) => {
+                #[cfg(any(test, feature = "threads"))]
+                crate::embed::serve::task_tick();
+            }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             // Nothing yet, on a socket that doesn't block: more may come, until it's gone quiet.
             Err(error) if on_a_poll && error.kind() == ErrorKind::WouldBlock => {

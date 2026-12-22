@@ -6,7 +6,7 @@
 #
 #   RUN_ID=... RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name .github/scripts/rerun-no-runner.sh
 #
-# `rerun-no-runner.yml` runs it when a `CI macOS` run on main fails. It needs `gh`, with a token
+# `rerun-no-runner.yml` runs it when a `CI macOS` run on main or a pull request's `CI` run fails. It needs `gh`, with a token
 # that reads the run's jobs and checks and runs jobs again.
 set -euo pipefail
 : "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GITHUB_REPOSITORY:?}"

@@ -1,14 +1,15 @@
 name: Rerun jobs that got no runner
 
-# When a `CI macOS` run on main fails only because GitHub never gave some of its jobs a runner, its
-# failed jobs run again, up to twice: GitHub's arm64 Macs run short, and on 2026-11-24 four runs
+# When a `CI macOS` run on main, or a pull request's `CI` run, fails only because GitHub never gave
+# some of its jobs a runner, its failed jobs run again, up to twice: GitHub's arm64 Macs run short, and on 2026-11-24 four runs
 # went red that way, each after its job waited up to 40 minutes, until someone ran them again by
 # hand. A run with any other failure is never run again (see `rerun-no-runner.sh`), and "CI passed"
 # still says plainly which jobs never got a runner.
 on:
-  # Only a push to main's run, which checks out nothing from anyone else's branch.
+  # A push to main's run, or that of a pull request from this repository's own branch. Either way,
+  # what runs here is main's own script, and nothing of the branch's is checked out.
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: ["CI macOS"]
+    workflows: ["CI", "CI macOS"]
     types: [completed]
 
 permissions:
@@ -19,8 +20,12 @@ jobs:
     name: Rerun jobs that never got a runner
     if: >-
       github.event.workflow_run.conclusion == 'failure'
+      && ((github.event.workflow_run.name == 'CI macOS'
       && github.event.workflow_run.event == 'push'
-      && github.event.workflow_run.head_branch == 'main'
+      && github.event.workflow_run.head_branch == 'main')
+      || (github.event.workflow_run.name == 'CI'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # The run's jobs, their checks' notes, which say when GitHub had no runner for one, and

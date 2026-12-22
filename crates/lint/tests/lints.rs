@@ -1007,6 +1007,8 @@ fn a_range_test_is_one_chain() {
     assert_eq!(rules(&in_function("a >= 0 and a >= b")), NONE, "nothing is between two ends");
     assert_eq!(rules(&in_function("f(b) >= 0 and f(b) <= 10")), NONE, "`f` is called twice");
     assert_eq!(rules(&in_function("(b and a >= 0) and a <= 10")), NONE, "the bracket is in between");
+    assert_eq!(rules(&in_function("(a + 1) < b and b <= 10")), NONE, "it starts inside a bracket");
+    assert_eq!(rules(&in_function("0 <= a and a <= (b + 1)")), NONE, "it ends inside a bracket");
 }
 
 #[test]
@@ -1025,12 +1027,15 @@ fn longer_spellings_of_what_has_a_short_one_are_hints() {
     );
     assert_eq!(hints(&format!("{head}    units[at].x = 1\n    g()\n    units[at].y = 2\n")), []);
     assert_eq!(hints(&format!("{head}    units[g()].x = 1\n    units[g()].y = 2\n")), []);
+    assert_eq!(hints(&format!("{head}    units[0].x = 1\n    units[1].x = 2\n")), [], "two items");
     assert_eq!(hints(&format!("{head}    units[at] = 1\n    units[at] = 2\n")), []);
     assert_eq!(
         hints("def f() -> str:\n    return \"say \\\"hi\\\" twice\"\n"),
         [("escaped-quotes", "this string has 2 quotes written `\\\"`".to_owned())]
     );
     assert_eq!(hints("def f() -> str:\n    return \"one \\\" alone\"\n"), []);
+    let two = "def f() -> str:\n    return \"one \\\" here\" + \"one \\\" there\"\n";
+    assert_eq!(hints(two), [], "they're in two strings");
     assert_eq!(hints("def f() -> str:\n    return \"say \\\"hi\\\"\"\n"), [], "it ends in a quote");
 }
 

@@ -167,3 +167,8 @@ crates/fmt/src/lib.rs
 replace - with / in one_form
 let after_lock = at > 0 && kind(at - 1) == Some(Name) && text(at - 1) == Some("lock");
 Asks whether the token itself is a name, not the one before it. Only a name followed by an arrow uses the answer, so that's always so, and only a name reads `lock`: a string's text has its quotes.
+
+crates/lint/src/flow.rs
+replace < with <= in chained_compare
+let one_chain = |lhs: &Expr, rhs: &Expr| rhs.span.start < lhs.span.end;
+The two sides of an `and` written out have ` and ` between them, and a chain's share what's in the middle, so one never starts just where the other ends.

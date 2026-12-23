@@ -95,7 +95,7 @@ impl Lowering<'_> {
                 Some(Type::Tuple(items)) if at < through && !compared => {
                     let item = self.item_gone_through(called, at, span).or_else(|| items.first().cloned());
                     let item = item.ok_or("it goes through a tuple of nothing")?;
-                    *value = Operand::Local(self.tuple_as_list_of(value.clone(), &items, &item, span)?);
+                    *value = Operand::Local(self.tuple_as_list_of(value, &items, &item, span)?);
                 }
                 Some(Type::Bytes) if at < through && !compared && called != "list" => {
                     let ty = Type::List(Box::new(Type::Int));
@@ -113,7 +113,7 @@ impl Lowering<'_> {
         let ty = Type::List(Box::new(item.clone()));
         let list = match type_in(&self.locals, &value) {
             Some(Type::Array(..)) => self.array_as_list(value, span)?,
-            Some(Type::Tuple(items)) => Operand::Local(self.tuple_as_list_of(value, &items, item, span)?),
+            Some(Type::Tuple(items)) => Operand::Local(self.tuple_as_list_of(&value, &items, item, span)?),
             _ => Operand::Local(self.made_by("list", vec![value], &ty, span)),
         };
         Ok((list, ty))

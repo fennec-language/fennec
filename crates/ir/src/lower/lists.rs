@@ -1319,13 +1319,13 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<(LocalId, Type)> {
         let item = self.tuple_loop_item(names, items, span)?;
-        Ok((self.tuple_as_list_of(value, items, &item, span)?, item))
+        Ok((self.tuple_as_list_of(&value, items, &item, span)?, item))
     }
 
     /// A tuple's items, each as `item`, in a new list.
     pub(super) fn tuple_as_list_of(
         &mut self,
-        value: Operand,
+        value: &Operand,
         items: &[Type],
         item: &Type,
         span: Span,

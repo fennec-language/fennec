@@ -233,7 +233,8 @@ extend Parser:
         self.one_value(value)?
         return .Assign(target, None, value, declare_mut=True, ty=ty)
 
-    ## An expression on its own, or an assignment. `a, b = pair` unpacks a tuple.
+    ## An expression on its own, or an assignment. `a, b = pair` unpacks a tuple, into names, fields
+    ## and items alike: `items[0], items[1] = items[1], items[0]`.
     def expr_or_assign(ref self) -> StmtKind fails Diagnostic:
         self.value_at_top = True
         mut target = self.expr()?
@@ -253,8 +254,13 @@ extend Parser:
             target = Expr(kind=.Tuple(items), span=span)
         if not starts_assignment(self.peek()): return .Expr(target)
         op = assignment_op(self.advance().tok)
-        if not is_assignable(target, op is None):
-            fail Diagnostic(message="this can't be assigned to", span=target.span)
+        # One of several that can't be is pointed at itself.
+        targets = match target.kind:
+            case .Tuple(items) if op is None and len(items) > 0: items
+            case _: [target]
+        for each in targets:
+            if not is_assignable(each):
+                fail Diagnostic(message="this can't be assigned to", span=each.span)
         several = match target.kind:
             case .Tuple(_): op is None
             case _: False
@@ -280,7 +286,7 @@ extend Parser:
                 )
         return .Assign(target, op, value, declare_mut=False, ty=None)
 
-    ## The value of a `return`, or of what gives several names one each: `return low, high` and
+    ## The value of a `return`, or of what gives several names or places one each: `return low, high` and
     ## `front, back = back, front` make a tuple, as brackets do.
     def values(ref self) -> Expr fails Diagnostic:
         first = self.expr()?
@@ -593,12 +599,11 @@ def is_name_expr(expr: Expr) -> bool:
         case _: return False
 
 ## Whether `target` can go on the left of `=`, or of `+=` and the rest when not `plain`.
-def is_assignable(target: Expr, plain: bool) -> bool:
+def is_assignable(target: Expr) -> bool:
     match target.kind:
         case .Name(_): return True
         case .Index(_, _): return True
         case .Attr(_, _, optional): return not optional
-        case .Tuple(items): return plain and all(is_name_expr(item) for item in items)
         case _: return False
 
 ## The operator `+=` and the rest apply, or None for a plain `=`.

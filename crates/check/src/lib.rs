@@ -77,6 +77,7 @@ mod routes;
 mod rules;
 mod saving;
 mod secrets;
+mod set_order;
 mod shapes;
 mod shared;
 mod slots;
@@ -206,6 +207,7 @@ fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
     let mut refused = old_forms::reserved_definitions(module);
     refused.extend(nested_optional::refused(module));
     refused.extend(named_twice::refused(module));
+    refused.extend(set_order::refused(module));
     refused.extend(named_last::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }

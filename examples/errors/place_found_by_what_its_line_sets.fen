@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    mut order = [1, 0, 2]
+    order[0], order[order[0]] = order[order[0]], order[0]
+    stdout.print(order)

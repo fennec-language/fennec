@@ -256,6 +256,8 @@ fn what_a_with_lends_cant_be_kept_outside_its_block() {
     assert_eq!(with_store(in_a_dict), [format!("this keeps `tx` in `outer`, which {OUTSIDE} @ tx")]);
     let in_a_field = "def kept(store: Store) -> int:\n    mut holder = Kept(tx=Tx(log='none'))\n    with store.transaction() as tx:\n        holder.tx = tx\n    return len(holder.tx.log)\n";
     assert_eq!(with_store(in_a_field), [format!("this keeps `tx` in `holder`, which {OUTSIDE} @ tx")]);
+    let beside_another = "def kept(store: Store) -> int:\n    mut holder = Kept(tx=Tx(log='none'))\n    mut total = 0\n    with store.transaction() as tx:\n        total, holder.tx = 1, tx\n    return total + len(holder.tx.log)\n";
+    assert_eq!(with_store(beside_another), [format!("this keeps `tx` in `holder`, which {OUTSIDE} @ tx")]);
     // Through a second name, and a list made inside the block.
     let again = "def kept(store: Store) -> int:\n    mut outer = list[Tx]()\n    with store.transaction() as tx:\n        again = tx\n        mut inside = [again]\n        outer.extend(inside)\n    return len(outer)\n";
     assert_eq!(with_store(again), [format!("this puts `inside` in `outer`, which {OUTSIDE} @ inside")]);

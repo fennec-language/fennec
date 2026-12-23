@@ -257,6 +257,22 @@ fn an_if_chain_comparing_one_name_with_values_is_a_match() {
     assert_eq!(rules(commented), NONE, "a comment the rewrite would lose");
 }
 
+/// What a `lend ... except:` block does counts as what the rest of its function does: a `mut`
+/// only it needs stays, where taking it off left a program that didn't compile, and one it
+/// doesn't need goes.
+#[test]
+fn what_a_lends_except_block_does_is_looked_at() {
+    let source = |mut_needed: &str| {
+        format!(
+            "def opening(stdout: Stdout) -> with int:\n    mut state = 1\n    lend state except:\n        {mut_needed}\n        stdout.print(state)\n    stdout.print(state)\n"
+        )
+    };
+    assert!(!rules(&source("state = 2")).contains(&"needless-mut"));
+    assert_eq!(rules(&source("stdout.print(1)")), ["needless-mut"]);
+    let inside = source("mut left = 2\n        stdout.print(left)");
+    assert!(fixed(&inside).contains("\n        left = 2\n"), "{}", fixed(&inside));
+}
+
 /// A type whose `[]` is a `def [](ref self, ...)`, as a `Deque`'s is, is read by position only from
 /// a `mut` value, so that `mut` stays: taking it off left a program that didn't compile. A list
 /// beside one still loses its own.

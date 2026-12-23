@@ -124,6 +124,54 @@ fn points() -> Value {
     ])
 }
 
+/// Keys of the shapes programs use spread over a dict's slots: names told apart by their last bytes,
+/// whole numbers as floats, ints apart by a big power of two, and points. Each sits a few slots from
+/// its first, as keys hashed at random would. Before, 1,500 names like `key 12` sat 127 on average,
+/// and as many floats 750.
+#[test]
+fn keys_that_differ_in_a_few_bits_spread_over_a_dict_s_slots() {
+    fn walked(hashes: impl Iterator<Item = u64>) -> usize {
+        let mut taken = vec![false; 2048];
+        let mut walked = 0;
+        for hash in hashes {
+            let mut slot = usize::try_from(hash).unwrap() & 2047;
+            while std::mem::replace(&mut taken[slot], true) {
+                slot = (slot + 1) & 2047;
+                walked += 1;
+            }
+        }
+        walked
+    }
+    let text = |text: &str| {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.resize(bytes.len().next_multiple_of(8), 0);
+        let words: Vec<u64> = bytes.as_chunks().0.iter().map(|word| u64::from_le_bytes(*word)).collect();
+        super::hash_text(u64::try_from(text.len()).unwrap(), &words)
+    };
+    for name in ["", "key ", "cust-", "item-0", "customer-1", "https://example.com/page/"] {
+        assert!(walked((0..1500).map(|at| text(&format!("{name}{at}")))) < 6_000, "{name:?}");
+    }
+    for shift in [0, 8, 32, 40, 50] {
+        assert!(walked((0..1500).map(|at| super::hash_int(at << shift))) < 6_000, "ints << {shift}");
+    }
+    let float = |at: u32| f64::from(at).to_bits();
+    assert!(walked((0..1500).map(|at| super::hash_int(float(at)))) < 6_000, "floats");
+    let points = (0..1500).map(|at| super::hash_words(&[float(at / 40), float(at % 40)]));
+    assert!(walked(points) < 6_000, "points of floats");
+}
+
+/// A table is never full, so a lookup for a key it doesn't hold always ends, and past the smallest
+/// ones it's never much more than half full, which keeps lookups short.
+#[test]
+fn a_table_grows_when_half_full() {
+    assert_eq!(super::capacity(super::MIN_SLOTS), 6);
+    for power in 3..40 {
+        let slots = 1 << power;
+        assert!(super::capacity(slots) < slots, "{slots} slots");
+        assert_eq!(super::capacity(slots), slots / 2 + 2);
+    }
+}
+
 /// A fixed seed, as a test or a replay has, fixes only the fast hash's: the strong hash's key is
 /// random in every run. With it fixed too, keys chosen to collide under a seed whoever chose them
 /// knows could be chosen to collide under the strong hash as well.

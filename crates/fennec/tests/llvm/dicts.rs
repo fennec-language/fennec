@@ -1,5 +1,6 @@
 //! Dicts and sets: keys of every kind, lookups and puts, and a put after a lookup.
 
+use std::fmt::Write as _;
 use std::process::Command;
 
 use crate::executables::{FENNEC_DEADLINE, Within};
@@ -701,17 +702,14 @@ def main(stdout: Stdout):
     stdout.print(total)
 "#;
 
-/// Int keys made so a dict's fast hash, under seed 0, puts them all in the first slot: its top bits
-/// differ and the low 22 are zero, undoing the hash's last two steps.
+/// Keys of two ints, a line each, made so a dict's fast hash, under seed 0, is 0 for all of them:
+/// each one's second int is what's been hashed when it's reached, which it then undoes.
 fn keys_that_all_collide(count: u64) -> String {
-    const INVERSE_OF_MIX: u64 = 0xF1DE_83E1_9937_733D;
     let mut keys = String::new();
-    for number in 1..=count {
-        let folded = number << 22;
-        let mixed = folded ^ (folded >> 29) ^ (folded >> 58);
-        let key = mixed.wrapping_mul(INVERSE_OF_MIX).cast_signed();
-        keys.push_str(&key.to_string());
-        keys.push('\n');
+    for first in 1..=count {
+        let second = fold(2 ^ first);
+        assert_eq!(fast_hash(2, &[first, second]), 0);
+        let _ = writeln!(keys, "{first} {}", second.cast_signed());
     }
     keys
 }
@@ -727,18 +725,26 @@ fn keys_made_to_collide_dont_slow_a_dict_down() -> std::io::Result<()> {
     let program = dir.join("colliding.fen");
     std::fs::write(
         &program,
-        r#"def key_in(seen: dict[int, int], key: int) -> bool:
+        r#"struct Pair:
+    first: int
+    second: int
+
+def key_in(seen: dict[Pair, int], key: Pair) -> bool:
     return key in seen
 
+def read(line: str) -> Pair:
+    parts = line.split(" ")
+    return Pair(int.parse(parts[0]).expect("a number"), int.parse(parts[1]).expect("a number"))
+
 def main(stdout: Stdout, stdin: Stdin):
-    mut seen: dict[int, int] = {}
+    mut seen: dict[Pair, int] = {}
     mut order = 0
-    keys = [int.parse(line).expect("a number") for line in stdin.lines()]
+    keys = [read(line) for line in stdin.lines()]
     for key in keys:
         seen[key] = order
         order += 1
     total = sum(seen[key] for key in keys)
-    stdout.print(len(seen), total, key_in(seen, keys[0]), key_in(seen, 1))
+    stdout.print(len(seen), total, key_in(seen, keys[0]), key_in(seen, Pair(1, 1)))
 "#,
     )?;
     let run = crate::executables::fennec_command()
@@ -791,11 +797,16 @@ fn keys_made_to_collide_replay_as_they_ran_with_the_strong_hashs_key_random() ->
     let program = dir.join("colliding.fen");
     std::fs::write(
         &program,
-        r#"def main(stdout: Stdout, stdin: Stdin):
-    mut seen: dict[int, int] = {}
+        r#"struct Pair:
+    first: int
+    second: int
+
+def main(stdout: Stdout, stdin: Stdin):
+    mut seen: dict[Pair, int] = {}
     mut order = 0
     for line in stdin.lines():
-        seen[int.parse(line).expect("a number")] = order
+        parts = line.split(" ")
+        seen[Pair(int.parse(parts[0]).expect("a number"), int.parse(parts[1]).expect("a number"))] = order
         order += 1
     stdout.print(len(seen), sum(seen.values()))
     stdout.print([key for key in seen][:5])
@@ -825,11 +836,14 @@ fn colliding<T>(count: usize, hash: impl Fn(&T) -> u64, next: impl Fn(u64) -> T)
 
 /// The fast hash of words, under seed 0, as the runtime and compiled code work it out.
 fn fast_hash(count: u64, words: &[u64]) -> u64 {
-    const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mixed = words
-        .iter()
-        .fold(count.wrapping_mul(MIX), |hash, word| (hash.rotate_left(23) ^ word).wrapping_mul(MIX));
-    (mixed ^ (mixed >> 29)) >> 1
+    words.iter().fold(count, |hash, word| fold(hash ^ word)) >> 1
+}
+
+/// One step of the fast hash: the two halves of a product, one over the other.
+fn fold(hash: u64) -> u64 {
+    let product = u128::from(hash) * 0x9E37_79B9_7F4A_7C15;
+    let half = |bits: u128| u64::try_from(bits & u128::from(u64::MAX)).unwrap_or(0);
+    half(product) ^ half(product >> 64)
 }
 
 fn fast_text_hash(text: &str) -> u64 {

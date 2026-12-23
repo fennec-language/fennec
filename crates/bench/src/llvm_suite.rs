@@ -211,6 +211,13 @@ fn kernel_time(stdout: &str) -> (String, Option<Duration>) {
     (kept, took)
 }
 
+/// What a program printed, as it's compared with what its twin did. On Windows the two can say the
+/// same thing in different characters: Java's `println` ends a line with `\r\n`, and a path Rust read
+/// from a folder has `\` between its parts where Fennec's always has `/`. So there, those read alike.
+fn comparable(output: &str, windows: bool) -> String {
+    if windows { output.replace("\r\n", "\n").replace('\\', "/") } else { output.to_owned() }
+}
+
 /// Runs a kernel and a twin `runs` times each, taking turns and swapping which goes first,
 /// each with `--time`, and gives back what each side took, or why they can't be compared.
 fn race(kernel: &Kernel, ours: &Program, theirs: &Program, runs: usize) -> Result<(Times, Times), String> {
@@ -231,7 +238,8 @@ fn race(kernel: &Kernel, ours: &Program, theirs: &Program, runs: usize) -> Resul
         };
         let ((our_output, our_kernel), (their_output, their_kernel)) =
             (kernel_time(&ours_ran.stdout), kernel_time(&twin_ran.stdout));
-        if kernel.output_hash(&our_output) != kernel.output_hash(&their_output) {
+        let hashed = |output: &str| kernel.output_hash(&comparable(output, cfg!(windows)));
+        if hashed(&our_output) != hashed(&their_output) {
             return Err(MISMATCH.to_owned());
         }
         mine.whole.push(ours_ran.took);
@@ -662,7 +670,7 @@ pub(crate) fn run(
 mod tests {
     use std::time::Duration;
 
-    use super::{geomean, kernel_time, summary, timed_copy};
+    use super::{comparable, geomean, kernel_time, summary, timed_copy};
 
     #[test]
     fn the_best_run_counts_and_the_spread_is_how_far_the_median_is_from_it() {
@@ -679,6 +687,14 @@ mod tests {
         assert_eq!(printed, "9227465\n");
         assert_eq!(took, Some(Duration::from_nanos(1500)));
         assert_eq!(kernel_time("1 2\n"), ("1 2\n".to_owned(), None), "run without --time");
+    }
+
+    #[test]
+    fn only_on_windows_do_its_line_ends_and_paths_read_as_everywhere_elses() {
+        let (fennec, twin) = ("busiest a/b.src 24\n", "busiest a\\b.src 24\r\n");
+        assert_eq!(comparable(fennec, true), comparable(twin, true));
+        assert_ne!(comparable(fennec, false), comparable(twin, false));
+        assert_ne!(comparable("1\n", true), comparable("2\r\n", true));
     }
 
     #[test]

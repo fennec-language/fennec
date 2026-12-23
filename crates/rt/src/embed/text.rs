@@ -620,6 +620,37 @@ mod tests {
         with(|state| state.heap.live())
     }
 
+    /// One character of a text, read by its place from either end, short or long and whatever its
+    /// characters' widths. Past either end is a failure.
+    #[test]
+    fn a_character_is_read_by_its_place_from_either_end() {
+        begin();
+        let before = live();
+        for text in ["", "a", "fóx", "🦊é€z", "a long text, ünlike the others, with a 🦊 in it"] {
+            let [a, b, c] = header(text);
+            let read = |at: i64| strings::index_char(a, b, c, at, 0, 0);
+            let characters: Vec<char> = text.chars().collect();
+            let count = i64::try_from(characters.len()).unwrap();
+            for (at, character) in (0..).zip(&characters) {
+                let mut bytes = [0; 4];
+                character.encode_utf8(&mut bytes);
+                let wanted = i64::from(u32::from_le_bytes(bytes));
+                assert_eq!(read(at), wanted, "{text:?}[{at}]");
+                assert_eq!(read(at - count), wanted, "{text:?}[{}]", at - count);
+            }
+            for at in [count, -count - 1] {
+                read(at);
+                let failure = super::super::take_failure().0;
+                assert!(failure.is_some(), "{text:?}[{at}]");
+            }
+            if let Some(block) = block_of(&[a, b, c]) {
+                heap::free(block.cast_signed());
+            }
+        }
+        assert_eq!(live(), before);
+        finish();
+    }
+
     /// A string's block of 23 bytes or fewer comes back inline, every byte in its place, and the
     /// block is let go of. A longer one comes back as the block itself.
     #[test]

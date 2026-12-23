@@ -22,8 +22,12 @@
 //!
 //! What the program doesn't make itself isn't known: a field of a struct a builtin gives back or
 //! the runtime passes in, and a parameter of a function a closure, a generator or the runtime may
-//! call. A wrong proof would only turn a negative index's count from the end into a failure
-//! that it's out of range, as the comparison is still made, unsigned.
+//! call. A wrong proof would turn a negative index's count from the end into a failure that it's
+//! out of range, as the comparison is still made, unsigned, but a negative number divided would
+//! give a wrong answer: a build that checks proofs stops there instead.
+//!
+//! A product, a quotient and a remainder of ints that aren't negative cost less too: a product
+//! overflows in one way, and a quotient needs no rounding down.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -63,8 +67,8 @@ impl Floor {
     }
 }
 
-/// The list and text indexes proven not negative, and the products of two ints proven not
-/// negative: each function's, by block and place in it.
+/// The list and text indexes proven not negative, and the products, quotients and remainders of two
+/// ints proven not negative: each function's, by block and place in it.
 pub(crate) type NonNegative = HashMap<String, HashSet<(usize, usize)>>;
 
 /// What's known across the program, worked out until it stops changing.
@@ -502,8 +506,11 @@ fn walk(
                         found.insert((at, index));
                     }
                     // A product of two ints that aren't negative overflows only past `i64::MAX`, which
-                    // an unsigned multiply finds more cheaply than a signed one.
-                    if let InstKind::Binary { op: BinOp::Mul, lhs, rhs, .. } = &inst.kind
+                    // an unsigned multiply finds more cheaply than a signed one. Their quotient is
+                    // rounded down as it is, with no step for one below zero.
+                    if let InstKind::Binary {
+                        op: BinOp::Mul | BinOp::FloorDiv | BinOp::Mod, lhs, rhs, ..
+                    } = &inst.kind
                         && floor_of(lhs, &now).non_negative()
                         && floor_of(rhs, &now).non_negative()
                     {
@@ -719,7 +726,6 @@ fn step(
         }
         InstKind::Binary { dest, op, lhs, rhs } => {
             let (a, b) = (floor_of(lhs, now), floor_of(rhs, now));
-            let positive = |operand: &Operand| matches!(operand, Operand::Int(1..));
             let floor = match op {
                 BinOp::Add | BinOp::Mul | BinOp::BitOr | BinOp::BitXor
                     if a.non_negative() && b.non_negative() =>
@@ -734,7 +740,9 @@ fn step(
                 }
                 BinOp::Sub if a.non_negative() && matches!(rhs, Operand::Int(1)) => Floor::MinusOne,
                 BinOp::Sub if matches!(rhs, Operand::Int(i64::MIN..=0)) => a,
-                BinOp::FloorDiv | BinOp::Mod if a.non_negative() && positive(rhs) => Floor::NonNeg,
+                BinOp::FloorDiv if a.non_negative() && b.non_negative() => Floor::NonNeg,
+                // A remainder has the sign of what it's by, whatever is divided.
+                BinOp::Mod if b.non_negative() => Floor::NonNeg,
                 BinOp::BitAnd if a.non_negative() || b.non_negative() => Floor::NonNeg,
                 BinOp::ShiftRight if a.non_negative() => Floor::NonNeg,
                 _ => Floor::Any,

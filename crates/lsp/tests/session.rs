@@ -521,7 +521,11 @@ fn names_in_a_lends_except_block_are_found() {
     let local = editor.at("textDocument/definition", "src/main.fen", &main, "fallen.describe", 2);
     assert_eq!(local.as_array().unwrap()[0].at(&["range", "start"]), Some(&position(&main, "fallen =", 0)));
     let hints = inlays(&mut editor, "src/main.fen");
-    assert!(hints.contains(&(": Fighter".to_owned(), 13, 14)), "{hints:?}");
+    let line = main.lines().position(|line| line.contains("fallen =")).unwrap();
+    assert!(
+        hints.iter().any(|(shown, at, column)| shown == ": Fighter" && (*at, *column) == (line, 14)),
+        "{hints:?}"
+    );
 }
 
 /// A name in a `{}` of an f-string across lines in `"""`s, and code after the string, are found

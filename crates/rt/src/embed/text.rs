@@ -644,7 +644,7 @@ mod tests {
                 assert_eq!(read(at - count), wanted, "{text:?}[{}]", at - count);
             }
             for at in [count, -count - 1] {
-                read(at);
+                assert_eq!(read(at), -1, "{text:?}[{at}]");
                 let failure = super::super::take_failure().0;
                 assert!(failure.is_some(), "{text:?}[{at}]");
             }

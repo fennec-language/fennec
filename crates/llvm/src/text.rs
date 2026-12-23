@@ -926,7 +926,8 @@ impl Emit<'_, '_, '_> {
     /// are and written on the end of the text's block, with no text made for the f-string. In
     /// place when the block is alone and has room for them all, and otherwise in a new block with
     /// room for twice as much, as the runtime grows a text, the old block's owner let go of as
-    /// `+=` takes it over. A text held inline is joined with the f-string made as before. `made`
+    /// `+=` takes it over. A text held inline is built again with the pieces after it, with room to
+    /// grow if they no longer fit in a header. `made`
     /// is the f-string's local, left empty, so letting go of it after the `+=` lets go of nothing.
     pub(crate) fn format_appended(
         &mut self,
@@ -1004,9 +1005,11 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("store {header} {grown_header}, ptr {slot}"));
         self.line(&format!("br label %{done}"));
         self.start_block(&inline);
-        let value = self.built_from(&pieces);
-        self.header_append(dest, &text, &value)?;
-        self.release_text(&value);
+        let start = self.header_piece(&text);
+        let whole: Vec<Piece> = std::iter::once(start).chain(pieces.iter().cloned()).collect();
+        let grown = self.built_with_room(&whole, Room::ToGrow);
+        let slot = self.slot(dest);
+        self.line(&format!("store {header} {grown}, ptr {slot}"));
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         self.let_go_of_pieces(&pieces);
@@ -1018,6 +1021,11 @@ impl Emit<'_, '_, '_> {
     /// A text made of pieces one after another: inline when it fits in a header, and otherwise
     /// one block made at its size, each piece copied in once. Nothing given is let go of.
     fn built_from(&mut self, pieces: &[Piece]) -> String {
+        self.built_with_room(pieces, Room::Exact)
+    }
+
+    /// [`Self::built_from`], with this much room in the block.
+    fn built_with_room(&mut self, pieces: &[Piece], room: Room) -> String {
         let (mut bytes, mut chars) = ("0".to_owned(), "0".to_owned());
         for piece in pieces {
             let (more_bytes, more_chars) = (self.temp(), self.temp());
@@ -1045,7 +1053,15 @@ impl Emit<'_, '_, '_> {
         self.start_block(&block);
         self.declare("declare ptr @fennec_str_with_room(i64) nounwind");
         let made = self.temp();
-        self.line(&format!("{made} = call ptr @fennec_str_with_room(i64 {bytes})"));
+        let held = match room {
+            Room::Exact => bytes.clone(),
+            Room::ToGrow => {
+                let twice = self.temp();
+                self.line(&format!("{twice} = shl nuw i64 {bytes}, 1"));
+                twice
+            }
+        };
+        self.line(&format!("{made} = call ptr @fennec_str_with_room(i64 {held})"));
         let start = self.offset(&made, TEXT.unsigned_abs());
         self.write_pieces(&start, pieces, false);
         let (bytes_at, chars_at) =
@@ -1067,17 +1083,19 @@ impl Emit<'_, '_, '_> {
 
     /// `a + b` of texts that won't fit in a header together or aren't both inline: one block made
     /// at the size of both, each copied in once, with neither boxed first.
-    pub(crate) fn joined_texts(&mut self, texts: &[&str]) -> String {
-        let pieces: Vec<Piece> = texts
-            .iter()
-            .map(|text| Piece {
-                from: self.header_bytes(text),
-                size: self.header_byte_length(text),
-                chars: self.header_chars(text),
-                owned: None,
-            })
-            .collect();
-        self.built_from(&pieces)
+    pub(crate) fn joined_texts(&mut self, texts: &[&str], room: Room) -> String {
+        let pieces: Vec<Piece> = texts.iter().map(|text| self.header_piece(text)).collect();
+        self.built_with_room(&pieces, room)
+    }
+
+    /// A text's piece, read from its header or its block.
+    fn header_piece(&mut self, text: &str) -> Piece {
+        Piece {
+            from: self.header_bytes(text),
+            size: self.header_byte_length(text),
+            chars: self.header_chars(text),
+            owned: None,
+        }
     }
 
     /// A literal's bytes, as a constant of the module's.
@@ -1401,8 +1419,8 @@ impl Emit<'_, '_, '_> {
         more: &str,
         counts: Option<(usize, usize)>,
     ) -> String {
-        self.declare("declare ptr @fennec_str_append(ptr, ptr) nounwind");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
+        self.text_grown_helper();
         let header = HEADER_ACCESS;
         let at = |emit: &mut Self, block: &str, offset: i32| emit.offset(block, offset.unsigned_abs());
         let alone = self.alone(text);
@@ -1419,9 +1437,8 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{room} = load i64, ptr {room_at}{header}"));
         self.line(&format!("{fits} = icmp ule i64 {total}, {room}"));
         self.line(&format!("{quick} = and i1 {alone}, {fits}"));
-        let (in_place, by_runtime, joined) =
-            (self.label("in_place"), self.label("grow"), self.label("appended"));
-        self.line(&format!("br i1 {quick}, label %{in_place}, label %{by_runtime}, !prof !8"));
+        let (in_place, grow, joined) = (self.label("in_place"), self.label("grow"), self.label("appended"));
+        self.line(&format!("br i1 {quick}, label %{in_place}, label %{grow}, !prof !8"));
         self.start_block(&in_place);
         let (start, from) = (at(self, text, TEXT), at(self, more, TEXT));
         let to = self.temp();
@@ -1441,15 +1458,64 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("store i64 {all_chars}, ptr {chars_at}{header}"));
         let quick_end = self.current.clone();
         self.line(&format!("br label %{joined}"));
-        self.start_block(&by_runtime);
+        self.start_block(&grow);
         let grown = self.temp();
-        self.line(&format!("{grown} = call ptr @fennec_str_append(ptr {text}, ptr {more})"));
+        self.line(&format!("{grown} = call ptr @fen_text_grown(ptr {text}, ptr {more})"));
         let slow_end = self.current.clone();
         self.line(&format!("br label %{joined}"));
         self.start_block(&joined);
         let result = self.temp();
         self.line(&format!("{result} = phi ptr [ {text}, %{quick_end} ], [ {grown}, %{slow_end} ]"));
         result
+    }
+
+    /// Defines `@fen_text_grown(text, more)`: `text + more` in a new block with room for twice as
+    /// much, so building a text a piece at a time takes time in proportion to its length. It takes
+    /// over the owner `text` had, which goes once both are copied: `text += text` reads the block it
+    /// lets go of. A function of its own, as most `+=` find room.
+    fn text_grown_helper(&mut self) {
+        self.declare("declare ptr @fennec_str_with_room(i64) nounwind");
+        self.owner_gone_helper();
+        let free = self.plain_free_function().unwrap_or("@fennec_free_plain");
+        self.module.add_helper(
+            "fen_text_grown",
+            format!(
+                "define internal ptr @fen_text_grown(ptr %text, ptr %more) #0 noinline {{
+entry:
+  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}
+  %length = load i64, ptr %length_at
+  %more_length_at = getelementptr inbounds i8, ptr %more, i64 {TEXT_BYTES}
+  %more_length = load i64, ptr %more_length_at
+  %chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
+  %chars = load i64, ptr %chars_at
+  %more_chars_at = getelementptr inbounds i8, ptr %more, i64 {TEXT_CHARS}
+  %more_chars = load i64, ptr %more_chars_at
+  %total = add nuw i64 %length, %more_length
+  %all_chars = add nuw i64 %chars, %more_chars
+  %room = shl nuw i64 %total, 1
+  %grown = call ptr @fennec_str_with_room(i64 %room)
+  %to = getelementptr inbounds i8, ptr %grown, i64 {TEXT}
+  %from = getelementptr inbounds i8, ptr %text, i64 {TEXT}
+  call void @llvm.memcpy.p0.p0.i64(ptr %to, ptr %from, i64 %length, i1 false)
+  %more_to = getelementptr inbounds i8, ptr %to, i64 %length
+  %more_from = getelementptr inbounds i8, ptr %more, i64 {TEXT}
+  call void @llvm.memcpy.p0.p0.i64(ptr %more_to, ptr %more_from, i64 %more_length, i1 false)
+  %grown_length_at = getelementptr inbounds i8, ptr %grown, i64 {TEXT_BYTES}
+  store i64 %total, ptr %grown_length_at
+  %grown_chars_at = getelementptr inbounds i8, ptr %grown, i64 {TEXT_CHARS}
+  store i64 %all_chars, ptr %grown_chars_at
+  %gone = call i1 @fen_owner_gone(ptr %text)
+  br i1 %gone, label %last, label %done
+last:
+  call void {free}(ptr %text)
+  br label %done
+done:
+  ret ptr %grown
+}}
+
+"
+            ),
+        );
     }
 
     /// Which of two strings comes first, as -1, 0 or 1.
@@ -2160,11 +2226,21 @@ tagged:
 
 /// One piece of an f-string, read where it is: where its bytes start, how many there are, how
 /// many characters they make, and what was made for it to let go of once it's written.
+#[derive(Clone)]
 struct Piece {
     from: String,
     size: String,
     chars: String,
     owned: Option<Owned>,
+}
+
+/// How much room a text's block is made with.
+#[derive(Clone, Copy)]
+pub(crate) enum Room {
+    /// What its bytes take.
+    Exact,
+    /// Twice that, for a text that's being added to.
+    ToGrow,
 }
 
 /// What an f-string's piece made to be read from.

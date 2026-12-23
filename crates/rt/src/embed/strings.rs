@@ -287,11 +287,13 @@ fn index_text(address: i64, at: i64, start: i64, end: i64) -> super::text::Text 
 
 /// `text[at]` for a text given as its header, for what native code doesn't read itself: a character
 /// of a short text that isn't ASCII, found with no block made, or one outside the text, which
-/// fails. Gives the character's bytes as a number, the first lowest.
+/// fails. Gives the character's bytes as a number, the first lowest, or -1 for a failure.
 pub extern "C" fn index_char(t0: u64, t1: u64, t2: u64, at: i64, start: i64, end: i64) -> i64 {
     use super::text::{block, inline_bytes};
     let Some(bytes) = inline_bytes(&[t0, t1, t2]) else {
-        return index_text(t0.cast_signed(), at, start, end).words[0].cast_signed();
+        // No character is empty, so the empty text is a failure.
+        let read = index_text(t0.cast_signed(), at, start, end);
+        return if read == super::text::Text::default() { -1 } else { read.words[0].cast_signed() };
     };
     let text = std::str::from_utf8(&bytes).unwrap_or_default();
     let count = i64::try_from(text.chars().count()).unwrap_or(0);
@@ -305,7 +307,7 @@ pub extern "C" fn index_char(t0: u64, t1: u64, t2: u64, at: i64, start: i64, end
     let made = block(t0, t1, t2);
     index_text(made, at, start, end);
     super::heap::free_plain(made);
-    0
+    -1
 }
 
 /// The failure for an index past either end of a string, with the language's message.

@@ -69,8 +69,8 @@ pub struct Layouts {
     in_place: InPlace,
     /// The types `Ty::Block` names, by number.
     blocks: std::cell::RefCell<Vec<Ty>>,
-    /// The types held in place that reach themselves through a list or a dict, whose items a
-    /// list's description names by their place here.
+    /// The types held in place whose items a list's description names by their place here: those
+    /// that reach themselves through a list or a dict, and those that take long to describe.
     through_lists: Vec<u32>,
     /// The types a dict holds in its entries, in the order each was first asked for, which is the
     /// number a dict's value word names one by here: a plain struct, or a string as its header.
@@ -119,6 +119,10 @@ enum AskedNow {
     Block(Ty),
     DictValue(Ty),
 }
+
+/// The most parts a type's description has where a list holding it writes it out in full. Naming
+/// it by number keeps its description in a program's image whether it's used or not.
+const LONG_DESCRIPTION: usize = 64;
 
 /// What a backend holds in place, where others hold the address of a block.
 #[derive(Clone, Copy, Default)]
@@ -178,6 +182,7 @@ impl Layouts {
         if layouts.problem.is_none() {
             layouts.add_boxed(&sources, &names);
         }
+        layouts.number_long_descriptions();
         if layouts.problem.is_none() {
             layouts.problem = names.iter().find_map(|name| {
                 let laid = layouts.id(name).and_then(|id| layouts.get(id))?;
@@ -197,6 +202,56 @@ impl Layouts {
     #[must_use]
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
+    }
+
+    /// Gives a number to each type a list holds whose description is long, for the list's to name
+    /// it by. Written out in full in every list that holds it, one held by two fields of a type
+    /// held by two of another's, and so on, was described twice as many times at each level.
+    fn number_long_descriptions(&mut self) {
+        let mut lengths = HashMap::new();
+        for id in 0..u32::try_from(self.all.len()).unwrap_or(u32::MAX) {
+            self.described_length(id, &mut lengths);
+        }
+    }
+
+    /// How many parts the description of the type laid out as `id` has, giving a number to each
+    /// type held by a list in it that has more than [`LONG_DESCRIPTION`]. `lengths` holds those
+    /// worked out already, and 1 for those being worked out.
+    fn described_length(&mut self, id: u32, lengths: &mut HashMap<u32, usize>) -> usize {
+        if let Some(length) = lengths.get(&id) {
+            return *length;
+        }
+        lengths.insert(id, 1);
+        let fields: Vec<Ty> = self.get(id).map_or_else(Vec::new, |layout| {
+            let cases = layout.cases.iter().flatten().flat_map(|case| &case.fields);
+            layout.fields.iter().chain(cases).map(|field| field.ty).collect()
+        });
+        let mut length = 1_usize;
+        for ty in fields {
+            length = length.saturating_add(self.length_held(ty, lengths));
+        }
+        lengths.insert(id, length);
+        length
+    }
+
+    /// `described_length` of anything a field or a list holds.
+    fn length_held(&mut self, ty: Ty, lengths: &mut HashMap<u32, usize>) -> usize {
+        match ty {
+            Ty::Struct(id) => self.described_length(id, lengths),
+            Ty::List(ListItem::Struct(id)) if self.through_lists(id).is_some() => 1,
+            Ty::List(ListItem::Struct(id)) => {
+                let length = self.described_length(id, lengths);
+                if length > LONG_DESCRIPTION {
+                    self.through_lists.push(id);
+                    return 1;
+                }
+                length.saturating_add(1)
+            }
+            Ty::List(item) => self.length_held(item.ty(), lengths).saturating_add(1),
+            Ty::Maybe(block) => self.length_held(block.ty(), lengths).saturating_add(1),
+            Ty::Block(number) => self.block(number).map_or(1, |held| self.length_held(held, lengths)),
+            _ => 1,
+        }
     }
 
     /// Lays out every type that isn't a block and isn't laid out yet, in place, with a number for
@@ -241,9 +296,9 @@ impl Layouts {
                     let Some(id) = place.get(name) else { return };
                     self.all.push(layout);
                     self.by_name.insert(name.clone(), *id);
-                    // Only a type that reaches itself through a list or a dict needs a number for a
-                    // list's description to name it by; any other is described in full, so the
-                    // program's image describes only what it uses.
+                    // A type that reaches itself through a list or a dict needs a number for a
+                    // list's description to name it by. Any other is described in full, unless
+                    // that's long, so the program's image describes only what it uses.
                     if reaching_themselves.contains(name) {
                         self.through_lists.push(*id);
                     }
@@ -348,13 +403,14 @@ impl Layouts {
         }
     }
 
-    /// Where a type that reaches itself through a list or a dict is among them.
+    /// Where a type a list's description names by its number is among them.
     #[must_use]
     pub fn through_lists(&self, id: u32) -> Option<usize> {
         self.through_lists.iter().position(|known| *known == id)
     }
 
-    /// The types held in place that reach themselves through a list or a dict.
+    /// The types a list's description names by number: those held in place that reach themselves
+    /// through a list or a dict, and those that take long to describe.
     #[must_use]
     pub fn all_through_lists(&self) -> &[u32] {
         &self.through_lists
@@ -1389,7 +1445,7 @@ mod tests {
     use fennec_rt::embed::layout::{FIELDS, GEN_FAILURE, GEN_ITEM, GEN_PC, GEN_RESUME, GEN_STARTED};
 
     use super::{Layouts, Written, generator_definition};
-    use crate::{Block, ListItem, Ty};
+    use crate::{Block, ListItem, Registry, Ty};
 
     fn fields(names: &[(&str, Type)]) -> Vec<super::WrittenField> {
         names.iter().map(|(name, ty)| ((*name).to_owned(), ty.clone(), None)).collect()
@@ -1524,6 +1580,30 @@ mod tests {
         assert!(layouts.id("File") < layouts.id("Folder"));
         let json = layouts.id("Json").and_then(|id| layouts.through_lists(id));
         assert!(json.is_some());
+    }
+
+    /// A type whose description is long has a number, so a list's description names it rather than
+    /// writing it out: 40 levels of types each held by two lists of the next would be 2^40 parts.
+    /// A short one is written out, as its number would keep it in every image.
+    #[test]
+    fn a_type_that_takes_long_to_describe_is_named_by_number_in_a_lists() {
+        let field = |name: &str, ty: Type| (name.to_owned(), ty, None);
+        let list = |level: usize| Type::List(Box::new(Type::Named(format!("Level{level}"))));
+        let mut definitions = vec![("Level0".to_owned(), Written::Struct(vec![field("n", Type::Int)]))];
+        for level in 1..=40 {
+            let fields = vec![field("left", list(level - 1)), field("right", list(level - 1))];
+            definitions.push((format!("Level{level}"), Written::Struct(fields)));
+        }
+        let layouts = Layouts::from_definitions(&definitions);
+        let numbered: Vec<usize> = (0..=40)
+            .filter(|level| {
+                layouts.id(&format!("Level{level}")).and_then(|id| layouts.through_lists(id)).is_some()
+            })
+            .collect();
+        // Every fifth is the first past the limit, and one named by number counts as one part.
+        assert_eq!(numbered, [4, 9, 14, 19, 24, 29, 34, 39]);
+        let registry = Registry::new(&layouts);
+        assert_eq!(registry.finish().elements.len(), layouts.all_through_lists().len());
     }
 
     #[test]

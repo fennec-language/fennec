@@ -672,7 +672,8 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
     if !changed {
         return None;
     }
-    let parsed = fennec_syntax::parse_prelude(SORTED_IN_ORDER).ok()?;
+    lend_lowering::past_std_written(&routed);
+    let parsed = lend_lowering::parsed_as_std(SORTED_IN_ORDER)?;
     routed.items.extend(parsed.items);
     // Checked as it is, and left unresolved for what checks it next: resolving makes some of it,
     // like `list[Score]()` turned into `[]`, what can't be checked twice.

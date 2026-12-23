@@ -15,6 +15,10 @@ impl Span {
     /// program's own text ends before it, or what it wrote would read as the compiler's.
     pub const WRITTEN: u32 = Span::PRELUDE - (1 << 28);
 
+    /// Where the spans of text the compiler writes for a program and reads as the standard
+    /// library's start, as the functions that save a type: past the library's own text.
+    pub const STD_WRITTEN: u32 = Span::PRELUDE + (1 << 28);
+
     /// Where the spans of copies of the standard library's text the compiler writes in start, far
     /// past the end of the library's own text.
     pub const STD_COPIES: u32 = Span::PRELUDE + (1 << 30);

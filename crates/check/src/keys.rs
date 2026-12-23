@@ -92,27 +92,27 @@ fn keys_in(ty: &Type, keys: &mut Vec<Type>) {
     }
 }
 
-/// Why a type can't be a key, if it can't. `open` holds the types being looked at, since a type
-/// can hold itself.
-fn key_problem(cx: &mut FnCx<'_>, ty: &Type, open: &mut Vec<String>) -> Option<String> {
+/// Why a type can't be a key, if it can't. `seen` holds the types looked inside, each once: a
+/// type can hold itself, and one held in many places has nothing new there.
+fn key_problem(cx: &mut FnCx<'_>, ty: &Type, seen: &mut Vec<String>) -> Option<String> {
     // A union hashes by which type it holds and then that value, so each type has to be a key.
     if let Type::Union(members) = ty {
         return members.iter().find_map(|member| {
-            let problem = key_problem(cx, member, open)?;
+            let problem = key_problem(cx, member, seen)?;
             Some(format!("`{member}` is one of its types, and {problem}"))
         });
     }
     let name = match ty {
         Type::Named(name) => name,
         Type::Generic(name, args) => {
-            if let Some(problem) = args.iter().find_map(|arg| key_problem(cx, arg, open)) {
+            if let Some(problem) = args.iter().find_map(|arg| key_problem(cx, arg, seen)) {
                 return Some(problem);
             }
             name
         }
-        _ => return ty.children().into_iter().find_map(|child| key_problem(cx, child, open)),
+        _ => return ty.children().into_iter().find_map(|child| key_problem(cx, child, seen)),
     };
-    if open.contains(name) {
+    if seen.contains(name) {
         return None;
     }
     let info = cx.checker.program.type_info(name)?;
@@ -123,18 +123,17 @@ fn key_problem(cx: &mut FnCx<'_>, ty: &Type, open: &mut Vec<String>) -> Option<S
     if cx.checker.program.method(name, "==").is_some() {
         return Some(format!("`{name}` has its own `==`"));
     }
-    open.push(name.clone());
+    seen.push(name.clone());
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
     let mut found = None;
     for (case, field) in fields.chain(in_cases) {
         let held = cx.checker.field_type(name, case, &field.name);
-        found = key_problem(cx, &held, open);
+        found = key_problem(cx, &held, seen);
         if found.is_some() {
             break;
         }
     }
-    open.pop();
     found
 }

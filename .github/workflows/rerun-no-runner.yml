@@ -1,9 +1,9 @@
 name: Rerun jobs that got no runner
 
-# When a run fails only because GitHub never gave some of its jobs a runner, those jobs run again
-# every half hour, up to 23 times: GitHub's Arm Macs run short, for hours at a time. On 2026-12-22
-# one job got a machine on its ninth try, five and a half hours after its first. It looks at main's
-# newest `CI Windows and macOS` run, and at the newest `CI` run of each open pull request from this
+# When a run fails only because GitHub never gave some of its jobs a runner, those jobs run again,
+# up to 23 times: GitHub's Arm Macs run short, for hours at a time. On 2026-12-22 one job got a
+# machine on its ninth try, five and a half hours after its first. It looks at main's newest
+# `CI Windows and macOS` run, and at the newest `CI` run of each open pull request from this
 # repository's own branches, as one that touches macOS' own code can't merge without a Mac.
 #
 # A run with any other failure is never run again (see `rerun-no-runner.sh`), and "CI passed" says
@@ -12,6 +12,16 @@ name: Rerun jobs that got no runner
 on:
   schedule:
     - cron: "13,43 * * * *"
+  # GitHub can skip a schedule's starts: it made one of this one's in its first eight hours, on
+  # 2026-12-22. So each test run that finishes has it look as well, at the same runs, taking nothing
+  # from the one that finished.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI, CI Windows and macOS]
+    types: [completed]
+
+# One at a time, so two don't run the same jobs again.
+concurrency:
+  group: rerun-no-runner
 
 permissions:
   contents: read

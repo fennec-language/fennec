@@ -125,6 +125,7 @@ pub(crate) fn generate(module: &mut Module) {
             break;
         }
     }
+    crate::lend_lowering::past_std_written(module);
     let mut written = Written::default();
     let mut made = Vec::new();
     let made_for = types.iter().filter(|def| generated.contains(&def.name) || load_only.contains(&def.name));
@@ -631,7 +632,7 @@ fn pair_for(
         text,
         "extend {OWNER}{bounds}:\n    def deserialize(ref src__: Deserializer) -> Self fails ParseError:\n{loading}"
     );
-    let mut parsed = fennec_syntax::parse_prelude(&text).ok()?;
+    let mut parsed = crate::lend_lowering::parsed_as_std(&text)?;
     for item in &mut parsed.items {
         if let Item::Extend(extension) = item {
             name.clone_into(&mut extension.name);
@@ -1024,13 +1025,15 @@ pub(crate) fn what_stops_saving(
     stops_in(checker, &name, &name, &mut Vec::new())
 }
 
+/// `what_stops_saving` for the type named `name`, reached at `path`. `seen` holds the types looked
+/// inside, each once: a type can hold itself, and one held in many places has nothing new there.
 fn stops_in(
     checker: &mut Checker,
     name: &str,
     path: &str,
-    open: &mut Vec<String>,
+    seen: &mut Vec<String>,
 ) -> Option<(String, String, String, String)> {
-    if open.iter().any(|seen| seen == name) || has_both(checker, name) {
+    if seen.iter().any(|before| before == name) || has_both(checker, name) {
         return None;
     }
     // Asked of the type itself, as `pack.loads[File]` asks: one that holds a handle is what stops.
@@ -1042,7 +1045,7 @@ fn stops_in(
         let place = format!("{path}.{}", field.name);
         return Some((place, PRIVATE_WITHOUT_DEFAULT.to_owned(), field.name.clone(), name.to_owned()));
     }
-    open.push(name.to_owned());
+    seen.push(name.to_owned());
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
@@ -1052,12 +1055,11 @@ fn stops_in(
     for (case, field) in all {
         let ty = checker.field_type(name, case, &field.name);
         let place = format!("{path}.{}", field.name);
-        found = field_stops(checker, &ty, &place, (&field.name, name), open);
+        found = field_stops(checker, &ty, &place, (&field.name, name), seen);
         if found.is_some() {
             break;
         }
     }
-    open.pop();
     found
 }
 
@@ -1066,7 +1068,7 @@ fn field_stops(
     ty: &Type,
     place: &str,
     (field, owner): (&str, &str),
-    open: &mut Vec<String>,
+    seen: &mut Vec<String>,
 ) -> Option<(String, String, String, String)> {
     let stop = |what: String| Some((place.to_owned(), what, field.to_owned(), owner.to_owned()));
     match ty {
@@ -1086,13 +1088,13 @@ fn field_stops(
             crate::types::a(ty)
         )),
         Type::List(inner) | Type::Set(inner) | Type::Optional(inner) | Type::Table(inner) => {
-            field_stops(checker, inner, place, (field, owner), open)
+            field_stops(checker, inner, place, (field, owner), seen)
         }
-        Type::Dict(key, value) => field_stops(checker, key, place, (field, owner), open)
-            .or_else(|| field_stops(checker, value, place, (field, owner), open)),
+        Type::Dict(key, value) => field_stops(checker, key, place, (field, owner), seen)
+            .or_else(|| field_stops(checker, value, place, (field, owner), seen)),
         Type::Function(_) | Type::Arrow(..) => stop("a function".to_owned()),
         Type::Union(members) if members.iter().all(tested_by_name) => {
-            members.iter().find_map(|member| field_stops(checker, member, place, (field, owner), open))
+            members.iter().find_map(|member| field_stops(checker, member, place, (field, owner), seen))
         }
         Type::Named(name) | Type::Generic(name, _) if holds_handle(&checker.program, name) => {
             stop(handle_named(name))
@@ -1102,7 +1104,7 @@ fn field_stops(
             stop(what.to_owned())
         }
         Type::Named(name) | Type::Generic(name, _) if checker.program.type_info(name).is_some() => {
-            stops_in(checker, name, place, open)
+            stops_in(checker, name, place, seen)
         }
         other => stop(crate::types::a(other)),
     }
@@ -1151,6 +1153,40 @@ mod tests {
         let listed: std::collections::BTreeSet<String> =
             super::NET_SAVING.into_iter().map(String::from).collect();
         assert_eq!(net, listed, "`std.net`'s functions taking a type to save or load are `NET_SAVING`");
+    }
+
+    /// Each type's saving functions, a tuple's too, are at spans of their own, and none in the
+    /// standard library's text. What the check finds is kept by its span, so in some programs with
+    /// many saved types an enum's functions were given what was found for another's.
+    #[test]
+    fn saving_functions_share_no_spans() {
+        let source = "from std import json\n\nstruct Point:\n    x: int\n    y: int\n\nstruct Place:\n    x: int\n    y: int\n\n\
+            enum Kind:\n    Off\n    On(x: int, y: int)\n\nenum Mode:\n    Off\n    On(x: int, y: int)\n";
+        let mut module = fennec_syntax::parse(source).unwrap();
+        super::generate(&mut module);
+        let tuple = |item: &str| {
+            crate::types::Type::Tuple(vec![crate::types::Type::named(item), crate::types::Type::Int])
+        };
+        let tuples = std::collections::BTreeSet::from([tuple("Point"), tuple("Place")]);
+        assert!(crate::tuple_lowering::lower(&mut module, &tuples));
+        let mut taken: Vec<(u32, u32)> = Vec::new();
+        for item in module.items {
+            let made = matches!(item, fennec_syntax::Item::Extend(_) | fennec_syntax::Item::Function(_));
+            let only = fennec_syntax::Module { items: vec![item], ..fennec_syntax::Module::default() };
+            let (mut start, mut end) = (u32::MAX, 0);
+            fennec_syntax::read::exprs(&only, &mut |expr| {
+                start = start.min(expr.span.start);
+                end = end.max(expr.span.end);
+            });
+            if made {
+                assert!(start >= fennec_syntax::Span::STD_WRITTEN, "{:?}", only.items);
+                taken.push((start, end));
+            }
+        }
+        taken.sort_unstable();
+        // A pair for each of the four types, and two functions for each tuple.
+        assert_eq!(taken.len(), 12, "{taken:?}");
+        assert!(taken.windows(2).all(|two| matches!(two, [one, next] if one.1 <= next.0)), "{taken:?}");
     }
 
     /// Std's private `int` fields with no default that aren't handles: plain numbers std's own code

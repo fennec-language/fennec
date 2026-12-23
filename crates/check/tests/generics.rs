@@ -1263,6 +1263,79 @@ fn a_generic_that_comes_back_to_itself_with_a_bigger_type_is_refused() {
     assert_eq!(problems(fine), empty);
 }
 
+/// A generic type that holds itself with a bigger type each time can't be built, as a generic
+/// function can't: building one never ended. The check refuses it at the field, whether it holds
+/// itself or comes back through another type. One that holds itself with the same type, or another
+/// type with a bigger one, is fine.
+#[test]
+fn a_generic_type_that_holds_itself_with_a_bigger_type_is_refused() {
+    let main = "\ndef main(stdout: Stdout):\n    stdout.print(1)\n";
+    let itself = format!("struct Node[T]:\n    value: T\n    next: list[Node[list[T]]]\n{main}");
+    assert_eq!(
+        problems(&itself),
+        [
+            "`Node` holds itself with a bigger type each time: here `Node`'s `T` is `list[T]`, so it would need a type for every size, and can't be built @ list[Node[list[T]]]"
+        ]
+    );
+    let through = format!(
+        "enum Tree[T]:\n    Leaf(value: T)\n    Fork(sides: list[Pair[T]])\n\n\
+         struct Pair[U]:\n    left: Tree[(U, U)]\n{main}"
+    );
+    assert_eq!(
+        problems(&through),
+        [
+            "`Pair` holds itself through `Tree` with a bigger type each time: here `Tree`'s `T` is `(U, U)`, so it would need a type for every size, and can't be built @ Tree[(U, U)]"
+        ]
+    );
+    let fine = format!(
+        "struct Node[T]:\n    value: T\n    next: list[Node[T]]\n\n\
+         struct Wide[T]:\n    node: Node[list[T]]\n    ends: Node[Node[T]]\n{main}"
+    );
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&fine), empty);
+}
+
+/// The standard library's type parameters are its own, whatever a program names its types: one that
+/// declares a generic `T`, or an interface `K`, still sorts and saves.
+#[test]
+fn a_programs_types_can_have_the_names_of_the_standard_librarys_type_parameters() {
+    let used = "def main(stdout: Stdout):\n    counts = {\"b\": 1, \"a\": 2}\n    \
+        stdout.print(sorted(counts.items()), max([1.5, 2.5]), [n for n in reversed([1, 2])])\n";
+    let empty: [&str; 0] = [];
+    for name in ["T", "K", "V", "N", "E", "P"] {
+        let generic = format!("struct {name}[A]:\n    held: A\n\n{used}");
+        assert_eq!(problems(&generic), empty, "struct {name}");
+        let interface = format!("interface {name}:\n    def go(self) -> int\n\n{used}");
+        assert_eq!(problems(&interface), empty, "interface {name}");
+    }
+}
+
+/// Types that each hold the one before twice are looked into once each, however many ways there
+/// are to reach one: 40 levels of them have 2^40, which no check would get through. What's asked
+/// of the last one looks for a secret, a function, a `shared` value, a file and a key inside it.
+#[test]
+fn types_that_hold_each_other_twice_are_looked_into_once() {
+    let mut program = String::from("struct S0:\n    a: int\n    b: str\n\n");
+    for level in 1..=40 {
+        let before = level - 1;
+        program.push_str("struct S");
+        program.push_str(&level.to_string());
+        for field in ["a", "b"] {
+            program.push_str(if field == "a" { ":\n    a: S" } else { "\n    b: S" });
+            program.push_str(&before.to_string());
+        }
+        program.push_str("\n\n");
+    }
+    program.push_str(
+        "struct Keep[T]:\n    value: T\n\n\
+         def show(value: S40, stdout: Stdout) -> str:\n    mut seen: dict[S40, int] = {}\n    seen[value] = 1\n    \
+         kept = Keep(value=value)\n    stdout.print(value, kept, value == value, len(seen))\n    return str(value)\n\n\
+         def main(stdout: Stdout):\n    stdout.print(1)\n",
+    );
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&program), empty);
+}
+
 /// A tuple saves when each of its items does, but not one of a single item yet.
 #[test]
 fn a_tuple_saves_when_its_items_do() {

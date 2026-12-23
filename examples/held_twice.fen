@@ -1,0 +1,60 @@
+# Types that each hold the one before in two lists. Written out in full, what the last one holds
+# doubles at every level, so the compiler looks into each type once and names it after that.
+from std import json
+
+struct Leaf:
+    name: str
+    size: int
+
+struct Twig:
+    left: list[Leaf]
+    right: list[Leaf]
+
+struct Branch:
+    left: list[Twig]
+    right: list[Twig]
+
+struct Bough:
+    left: list[Branch]
+    right: list[Branch]
+
+struct Trunk:
+    left: list[Bough]
+    right: list[Bough]
+
+struct Tree:
+    left: list[Trunk]
+    right: list[Trunk]
+
+struct Grove:
+    left: list[Tree]
+    right: list[Tree]
+
+struct Forest:
+    left: list[Grove]
+    right: list[Grove]
+
+def planted(name: str) -> Forest:
+    twig = Twig(left=[Leaf(name=name, size=1)], right=[])
+    bough = Bough(left=[Branch(left=[twig], right=[twig])], right=[])
+    tree = Tree(left=[], right=[Trunk(left=[bough], right=[])])
+    return Forest(left=[Grove(left=[tree], right=[])], right=[])
+
+def main(stdout: Stdout) fails ParseError:
+    oak = planted("an oak whose name is too long to be held inline")
+    mut grown = oak
+    grown.left[0].left[0].right[0].left[0].left[0].left[0].left[0].size = 7
+    stdout.print(oak)
+    stdout.print(oak == grown, oak == planted("elm"))
+
+    saved = json.dumps(grown)
+    stdout.print(saved)
+    stdout.print(json.loads[Forest](saved)? == grown)
+
+    forests = [oak, grown, planted("elm")]
+    names = [
+        forest.left[0].left[0].right[0].left[0].left[0].right[0].left[
+            0
+        ].name for forest in parallel(forests)
+    ]
+    stdout.print(names)

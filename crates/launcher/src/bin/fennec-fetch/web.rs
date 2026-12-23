@@ -318,6 +318,7 @@ fn tls(
     tcp: TcpStream,
     host: &str,
 ) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, String> {
+    #[expect(deprecated, reason = "`Cargo.toml` says why it's `ring`")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier =
         rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(|err| err.to_string())?;

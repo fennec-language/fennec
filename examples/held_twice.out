@@ -1,0 +1,5 @@
+Forest(left=[Grove(left=[Tree(left=[], right=[Trunk(left=[Bough(left=[Branch(left=[Twig(left=[Leaf(name="an oak whose name is too long to be held inline", size=1)], right=[])], right=[Twig(left=[Leaf(name="an oak whose name is too long to be held inline", size=1)], right=[])])], right=[])], right=[])])], right=[])], right=[])
+False False
+{"left": [{"left": [{"left": [], "right": [{"left": [{"left": [{"left": [{"left": [{"name": "an oak whose name is too long to be held inline", "size": 7}], "right": []}], "right": [{"left": [{"name": "an oak whose name is too long to be held inline", "size": 1}], "right": []}]}], "right": []}], "right": []}]}], "right": []}], "right": []}
+True
+["an oak whose name is too long to be held inline", "an oak whose name is too long to be held inline", "elm"]

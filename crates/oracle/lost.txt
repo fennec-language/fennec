@@ -22,7 +22,7 @@ a launch was lost | the scopes' lock is poisoned only by a panic while it's held
 # its call pushed it, and it's popped only once every round has ended.
 a `parallel` call was lost | its lock is poisoned only by a panic, and its scope is there from before its first round to after its last | 9
 # A task's number is where it was pushed onto the scheduler's tasks, which are never taken out.
-a task was lost | a task's number is its place among the tasks, which only grow | 5
+a task was lost | a task's number is its place among the tasks, which only grow | 4
 # A `with` pushes its source before its body runs and pops it after, however the body ended, so the
 # `with`s inside leave the sources as they found them.
 a `with` lost its source | a `with` pushes its source before its body and pops it after, however the body ends | 2

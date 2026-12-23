@@ -488,6 +488,8 @@ fn a_wait_takes_back_its_own_note_and_no_other_worker_s_under_the_same_token() {
 
 static CUT: AtomicI64 = AtomicI64::new(0);
 static CUT_SHORT: AtomicI64 = AtomicI64::new(-1);
+static STOPPED_AS: AtomicI64 = AtomicI64::new(-1);
+static BLOCK_GAVE: AtomicI64 = AtomicI64::new(-1);
 
 extern "C" fn fails_at_once(_env: i64, _thread: i64) -> i64 {
     crate::embed::fail_with(Diagnostic::new("the task failed", Span::default()));
@@ -495,106 +497,81 @@ extern "C" fn fails_at_once(_env: i64, _thread: i64) -> i64 {
 }
 
 /// Launches a task that fails, and waits for a message that never comes. The new task is put on
-/// this one's worker, so it runs, and fails, only once this one is parked.
+/// this one's worker, so it runs, and fails, only once this one is parked. Whether the wait failed
+/// as stopped is noted, and that failure taken back, as the block's end puts the task's in its
+/// place.
 extern "C" fn waits_on_a_task_that_fails(_env: i64, _thread: i64) -> i64 {
     let task = launch(fails_at_once);
     let mut value = 0;
     CUT_SHORT.store(channel_receive(CUT.load(Ordering::SeqCst), PATIENCE, &mut value), Ordering::SeqCst);
+    let stopped = failure().is_some_and(|message| message == crate::embed::STOPPED_FAILURE);
+    STOPPED_AS.store(i64::from(stopped), Ordering::SeqCst);
+    crate::embed::set_failed(0);
     let mut failure = 0;
-    launch_end(task, FOREVER, 0, &mut failure);
+    BLOCK_GAVE.store(launch_end(task, FOREVER, 0, &mut failure), Ordering::SeqCst);
     0
 }
 
-/// A parked wait that's ended by a task it launched failing is woken by the failure, not through
-/// its note, and takes the note back too.
+/// A parked wait whose code is stopped by a task it launched failing is woken by the failure, not
+/// through its note, fails as stopped, and takes the note back too. The block's end then gives the
+/// task's crash.
 #[test]
-fn a_parked_wait_cut_short_by_a_task_that_failed_takes_its_note_back() {
+fn a_parked_wait_stopped_by_a_task_that_failed_takes_its_note_back() {
     begin();
     let quiet = channel_new(1);
     CUT.store(quiet, Ordering::SeqCst);
     let task = launch(waits_on_a_task_that_fails);
     assert_eq!(end(task), 0);
-    assert_eq!(CUT_SHORT.load(Ordering::SeqCst), CLOSED, "the failure ended the wait as a close would");
+    assert_eq!(BLOCK_GAVE.load(Ordering::SeqCst), 1, "the crash came out of its block");
+    assert_eq!(CUT_SHORT.load(Ordering::SeqCst), DONE, "the wait was cut short");
+    assert_eq!(STOPPED_AS.load(Ordering::SeqCst), 1, "failing as stopped");
     assert_eq!(noted(quiet), (0, 0));
     channel_free(quiet);
     finish();
 }
 
-/// After a crash, the ranges of a call waiting on channels beside a task still at work each tell
-/// their caller once, as they start waiting, and wait on when another's telling wakes them. Before,
-/// each one woken told again, waking the others, for as long as the task worked: thousands of wakes
-/// in this test's 300 ms, and half a core for 64 ranges.
+/// A wait on a thread of its own, as `main`'s, beside a task still at work, isn't stopped while
+/// none of its code's tasks has failed: it times out as it would.
 #[test]
-fn ranges_waiting_after_a_crash_beside_a_task_at_work_wake_each_other_only_as_they_start() {
-    use super::super::threads::{Calling, Launcher, range_off_its_caller_ends, range_off_its_caller_starts};
+fn a_wait_beside_a_task_at_work_is_not_stopped() {
+    use super::super::threads::Launcher;
     begin();
     let caller = Launcher::here();
-    let at_work = Launcher::under(&caller, false, None);
-    let crashed = Launcher::under(&caller, false, None);
-    crashed.ended(true);
-    let mut calling = Calling::here();
-    calling.waits();
-    let ranges: Vec<_> = (0..3)
-        .map(|_| {
-            let calling = calling.clone();
-            std::thread::spawn(move || {
-                begin();
-                let range = range_off_its_caller_starts(&calling);
-                let channel = channel_new(1);
-                let got = receive(channel, 300 * MILLISECOND);
-                channel_free(channel);
-                range_off_its_caller_ends(range);
-                finish();
-                got
-            })
-        })
-        .collect();
-    let got: Vec<(i64, i64)> = ranges.into_iter().map(|range| range.join().unwrap()).collect();
-    let woken = caller.waits_woken();
-    caller.crash_said(&crashed);
+    let at_work = Launcher::under(&caller);
+    let channel = channel_new(1);
+    let got = receive(channel, 50 * MILLISECOND);
+    assert_eq!(got, (TIMED_OUT, 0));
+    assert_eq!(failure(), None);
     at_work.ended(false);
-    assert_eq!(got, [(TIMED_OUT, 0); 3], "nothing came, and the task at work kept their waits going");
-    assert!(woken < 20, "{woken} wakes");
+    channel_free(channel);
     finish();
 }
 
-/// The same ranges all waiting on one channel, as those taking work from one queue do. Waking one
-/// tells the channel's condition, which wakes them all, and so does a wake that comes late, for a
-/// wait just over. Each one woken for no change of its own took it for a change, and told its
-/// caller again, waking the others, who each told in turn: main's Windows tests saw 440 wakes in
-/// the 300 ms, from late ones alone.
+/// A wait on a thread of its own, as `main`'s, is woken and cut short as soon as a task its code
+/// launched fails, failing as stopped, while another of its tasks is still at work: the code stops
+/// at once, rather than wait to hear from the others.
 #[test]
-fn ranges_waiting_on_one_channel_after_a_crash_wake_each_other_only_as_they_start() {
-    use super::super::threads::{Calling, Launcher, range_off_its_caller_ends, range_off_its_caller_starts};
+fn a_wait_is_stopped_at_once_by_a_failure_beside_a_task_at_work() {
+    use super::super::threads::Launcher;
     begin();
     let caller = Launcher::here();
-    let at_work = Launcher::under(&caller, false, None);
-    let crashed = Launcher::under(&caller, false, None);
-    crashed.ended(true);
-    let mut calling = Calling::here();
-    calling.waits();
+    let at_work = Launcher::under(&caller);
+    let failing = Launcher::under(&caller);
+    let fails = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        failing.ended(true);
+    });
     let channel = channel_new(1);
-    let ranges: Vec<_> = (0..8)
-        .map(|_| {
-            let calling = calling.clone();
-            std::thread::spawn(move || {
-                begin();
-                let range = range_off_its_caller_starts(&calling);
-                let got = receive(channel, 300 * MILLISECOND);
-                range_off_its_caller_ends(range);
-                finish();
-                got
-            })
-        })
-        .collect();
-    let got: Vec<(i64, i64)> = ranges.into_iter().map(|range| range.join().unwrap()).collect();
-    let woken = caller.waits_woken();
-    caller.crash_said(&crashed);
+    let started = Instant::now();
+    let got = receive(channel, PATIENCE);
+    fails.join().unwrap();
+    assert_eq!(got.0, DONE, "cut short");
+    assert!(started.elapsed() < Duration::from_secs(5), "woken by the failure");
+    assert_eq!(failure().as_deref(), Some(crate::embed::STOPPED_FAILURE));
+    assert!(caller.waits_woken() >= 1);
+    caller.failure_said();
     at_work.ended(false);
     channel_free(channel);
-    assert_eq!(got, [(TIMED_OUT, 0); 8], "nothing came, and the task at work kept their waits going");
-    // Each tells the seven others at most once.
-    assert!(woken <= 8 * 7, "{woken} wakes");
     finish();
 }
 

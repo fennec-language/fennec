@@ -773,7 +773,9 @@ fn a_crashing_task_s_cleanup_ends_where_it_fails_and_says_so() -> std::io::Resul
 
 /// When two tasks of one `with` line fail, the first launched's failure comes out, and the other's
 /// is a note on it: the outer block's task's failure takes the place of the inner one's as it
-/// passes, and carries it. The inner one's was once dropped.
+/// passes, and carries it. The inner one's was once dropped. Each task computes and then fails
+/// with no wait between, so neither is stopped before it fails, and the block's code is stopped in
+/// its sleep.
 #[test]
 fn two_failed_tasks_give_the_first_launched_s_failure_with_the_other_s_as_a_note() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
@@ -793,17 +795,21 @@ error Second:
     def message(self) -> str:
         return "the second task failed"
 
-def first(clock: Clock) fails First:
-    clock.sleep(20ms)
+def first(stdout: Stdout) fails First:
+    total = sum(k % 3 for k in range(2_000_000))
+    if total < 0:
+        stdout.print(total)
     fail First()
 
-def second(clock: Clock) fails Second:
-    clock.sleep(10ms)
+def second(stdout: Stdout) fails Second:
+    total = sum(k % 3 for k in range(1_000_000))
+    if total < 0:
+        stdout.print(total)
     fail Second()
 
 def both(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
-    with launch(() => first(clock))?, launch(() => second(clock))?:
-        clock.sleep(200ms)
+    with launch(() => first(stdout))?, launch(() => second(stdout))?:
+        clock.sleep(10s)
         stdout.print("the block's code is done")
 
 def main(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
@@ -822,7 +828,7 @@ def main(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&output).output_within()?;
         let err = String::from_utf8_lossy(&ran.stderr);
-        assert_eq!(String::from_utf8_lossy(&ran.stdout), "the block's code is done\n", "{how:?}: {err}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "", "{how:?}: {err}");
         assert!(err.starts_with("error: `main` failed: the first task failed\n"), "{how:?}: {err}");
         let notes: Vec<&str> = err.lines().filter(|line| line.starts_with("note: ")).collect();
         assert_eq!(notes, ["note: the second task failed"], "{how:?}: {err}");

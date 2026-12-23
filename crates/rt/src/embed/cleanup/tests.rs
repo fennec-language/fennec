@@ -228,3 +228,132 @@ fn a_cleanup_s_failure_is_noted_on_the_crash_and_let_go_of() {
     }
     finish();
 }
+
+extern "C" fn crashes_at_once(_env: i64, _thread: i64) -> i64 {
+    crash("the task crashed");
+    1
+}
+
+/// Sleeping in the block of a task that crashes, the code is woken and fails as stopped. In the
+/// block's crash cleanup, its end gives back the crash, and the stop ends there: nothing goes on,
+/// and the cleanup's over.
+#[test]
+fn a_stop_from_a_task_s_crash_ends_at_its_block() {
+    begin();
+    let task = launch_on(pool(), crashes_at_once, 0);
+    clock_sleep(10 * SECONDS);
+    assert_eq!(failure().as_deref(), Some(super::super::STOPPED_FAILURE), "the sleep was cut short");
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(task, -1, 1, &mut value), 1, "it crashed");
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, 0, &mut notes), 1, "caught at the block");
+    assert_eq!(notes, 0, "nothing noted");
+    assert!(!failed());
+    assert_eq!(failure(), None);
+    assert!(!threads::cleaning_up(), "the cleanup's over");
+    finish();
+}
+
+/// A cleanup that really crashes while the stop unwinds isn't caught at the block: its crash takes
+/// the stop's place, and goes on.
+#[test]
+fn a_cleanup_that_crashes_while_a_stop_unwinds_is_not_caught() {
+    begin();
+    let task = launch_on(pool(), crashes_at_once, 0);
+    clock_sleep(10 * SECONDS);
+    assert_eq!(failure().as_deref(), Some(super::super::STOPPED_FAILURE));
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(task, -1, 1, &mut value), 1);
+    crash("the cleanup crashed");
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, 0, &mut notes), 0, "not caught");
+    assert_eq!(notes, 0);
+    assert!(failed());
+    assert_eq!(failure().as_deref(), Some("the cleanup crashed"));
+    finish();
+}
+
+/// A crash that isn't a stop is never caught at a block, though its task failed too.
+#[test]
+fn a_real_crash_in_a_block_whose_task_crashed_goes_on() {
+    begin();
+    let task = launch_on(pool(), crashes_at_once, 0);
+    // Its crash has stopped this code by the time the block crashes, as it would have to be.
+    let waited = std::time::Instant::now();
+    while !threads::stopped() && waited.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    crash("the block crashed");
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(task, -1, 1, &mut value), 1);
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, 0, &mut notes), 0);
+    assert!(failed());
+    assert_eq!(failure().as_deref(), Some("the block crashed"));
+    finish();
+}
+
+/// What a cleanup said is a note on a crash nothing catches, as `fennec_crash_note` makes it, and
+/// let go of, with nothing noted, on one caught at the block.
+#[test]
+fn what_a_cleanup_said_is_noted_only_on_a_crash_that_goes_on() {
+    begin();
+    crash("the block crashed");
+    let held = crash_hold();
+    let said = with(|state| super::super::heap::text_address(state, "the well is dry"));
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, said, &mut notes), 0);
+    assert_eq!(failure().as_deref(), Some("the block crashed\nnote: the cleanup failed: the well is dry"));
+    finish();
+
+    begin();
+    let task = launch_on(pool(), crashes_at_once, 0);
+    clock_sleep(10 * SECONDS);
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(task, -1, 1, &mut value), 1);
+    let said = with(|state| super::super::heap::text_address(state, "the task crashed"));
+    assert_eq!(crash_caught(held, said, &mut notes), 1);
+    assert_eq!(notes, 0, "what it said isn't a note on itself");
+    assert_eq!(failure(), None);
+    finish();
+}
+
+/// Crashes once it's computed for a tenth of a second, with no wait a stop would cut short.
+extern "C" fn crashes_after_computing(_env: i64, _thread: i64) -> i64 {
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    crash("the task crashed");
+    1
+}
+
+/// Two blocks' tasks crash: the stop passes the inner block, its task's failure unsaid at the outer
+/// one, and carries the inner task's failure as a note of its own, not a cleanup's. The outer block
+/// catches it, and hands that note back.
+#[test]
+fn a_stop_passing_an_inner_block_carries_its_task_s_failure_as_a_plain_note() {
+    begin();
+    let outer = launch_on(pool(), crashes_after_computing, 0);
+    let inner = launch_on(pool(), crashes_at_once, 0);
+    clock_sleep(10 * SECONDS);
+    assert_eq!(failure().as_deref(), Some(super::super::STOPPED_FAILURE));
+    // The outer task crashes too, as it's computing, not waiting, so nothing stops it.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let held = crash_hold();
+    let mut value = 0;
+    assert_eq!(launch_end(inner, -1, 1, &mut value), 1);
+    let said = with(|state| super::super::heap::text_address(state, "the inner task crashed"));
+    let mut notes = -1;
+    assert_eq!(crash_caught(held, said, &mut notes), 0, "the outer task's crash is unsaid");
+    assert!(failed());
+    let held = crash_hold();
+    assert_eq!(launch_end(outer, -1, 1, &mut value), 1);
+    let said = with(|state| super::super::heap::text_address(state, "the outer task crashed"));
+    assert_eq!(crash_caught(held, said, &mut notes), 1, "caught at the outer block");
+    let text =
+        with(|state| state.heap.block(u64::try_from(notes).unwrap_or(0)).map(super::super::heap::block_text));
+    assert_eq!(text.as_deref(), Some("the inner task crashed"));
+    finish();
+}

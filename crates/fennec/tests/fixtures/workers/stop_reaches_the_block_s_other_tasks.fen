@@ -1,0 +1,76 @@
+# A task's failure stops its block's other tasks at once, while the code that launched them all is
+# still computing: one asleep is cut short, and one waiting at its own block's end stops the task it
+# launched too. Their cleanups get a second to finish in, and no longer.
+from std.concurrent import Closed, Crashed
+from std.time import Duration
+
+error Refused:
+    code: int
+
+def refusing(clock: Clock) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=1)
+
+def kept(clock: Clock, stdout: Stdout, cleanup: Duration) -> with int:
+    lend 1 except:
+        clock.sleep(cleanup)
+        stdout.print("cleaned up after", cleanup)
+
+def ticking(clock: Clock, stdout: Stdout, cleanup: Duration):
+    with kept(clock, stdout=stdout, cleanup=cleanup) as one:
+        clock.sleep(700ms)
+        stdout.print("never ticked", one)
+
+def handing_on(clock: Clock, stdout: Stdout) fails Crashed:
+    with launch(() => ticking(clock, stdout=stdout, cleanup=60ms))?:
+        pass
+
+# Works for `length` without a wait.
+def busy(clock: Clock, length: Duration):
+    start = clock.now()
+    while clock.now() - start < length:
+        pass
+
+def beside(clock: Clock, stdout: Stdout, cleanup: Duration) fails Crashed | Refused:
+    with launch(() => refusing(clock))?:
+        with launch(() => ticking(clock, stdout=stdout, cleanup=cleanup))?:
+            busy(clock, length=1500ms)
+            stdout.print("computed")
+
+def above(clock: Clock, stdout: Stdout) fails Crashed | Refused:
+    with launch(() => refusing(clock))?:
+        with launch(() => handing_on(clock, stdout))?:
+            busy(clock, length=1500ms)
+            stdout.print("computed")
+
+# A block that fails by itself comes out with its own failure, though the code's already stopped by
+# another task's: the stop shows at the next wait.
+def closing(clock: Clock) fails Closed | Crashed:
+    with launch(() => clock.sleep(1ms))?:
+        busy(clock, length=200ms)
+        fail Closed()
+
+def around(clock: Clock, stdout: Stdout) fails Crashed | Refused:
+    with launch(() => refusing(clock))?:
+        closing(clock) except why:
+            stdout.print(f"inside: {why}")
+        clock.sleep(700ms)
+        stdout.print("never slept")
+
+# The end of a block that doesn't fail is such a wait.
+def past(clock: Clock, stdout: Stdout) fails Crashed | Refused:
+    with launch(() => refusing(clock))?:
+        with launch(() => clock.sleep(1ms))?:
+            busy(clock, length=200ms)
+        stdout.print("never past")
+
+def main(clock: Clock, stdout: Stdout):
+    for cleanup in [50ms, 5s]:
+        beside(clock, stdout=stdout, cleanup=cleanup) except why:
+            stdout.print(f"beside: {why}")
+    above(clock, stdout) except why:
+        stdout.print(f"above: {why}")
+    around(clock, stdout) except why:
+        stdout.print(f"around: {why}")
+    past(clock, stdout) except why:
+        stdout.print(f"past: {why}")

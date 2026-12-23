@@ -295,14 +295,14 @@ def tell(teller: Teller):
         pass
 
 def told(teller: Teller) fails Crashed:
-    with launch(() => tell(teller)) as task:
+    with launch(() => tell(teller))? as task:
         pass
 
 def deep_quiet(n: int):
     _ = deep(n, item(1))
 
 def deep_in_a_task(n: int) fails Crashed:
-    with launch(() => deep_quiet(n)) as task:
+    with launch(() => deep_quiet(n))? as task:
         pass
 
 def main(stdout: Stdout):

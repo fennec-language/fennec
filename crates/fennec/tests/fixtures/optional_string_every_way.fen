@@ -32,7 +32,7 @@ def in_a_task(out: shared list[str], one: str?):
     return
 
 def tasked(out: shared list[str], one: str?) fails Crashed:
-    with launch(() => in_a_task(out, one)):
+    with launch(() => in_a_task(out, one))?:
         pass
 
 def fails_after(c: shared Holder, which: int, one: str?) fails Nope:

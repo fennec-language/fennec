@@ -207,7 +207,7 @@ def main(stdout: Stdout, args: Args) fails Crashed:
             pair = (at, texts[at])
             box.sender().send(pair) except Closed():
                 pass
-            with launch(() => echo_text(box.sender(), pair)):
+            with launch(() => echo_text(box.sender(), pair))?:
                 pass
         got = [box.receive() else (9, "closed") for at in range(8)]
         stdout.print(got)
@@ -217,7 +217,7 @@ def main(stdout: Stdout, args: Args) fails Crashed:
     with channel[Maybes](size=4) as box:
         box.sender().send(nothing) except Closed():
             pass
-        with launch(() => echo_all(box.sender(), nothing)):
+        with launch(() => echo_all(box.sender(), nothing))?:
             pass
         box.sender().send(empty) except Closed():
             pass
@@ -232,15 +232,15 @@ def main(stdout: Stdout, args: Args) fails Crashed:
     shared lists = list[list[int]?]()
     shared dicts = list[dict[str, int]?]()
     shared alls = list[Maybes]()
-    with launch(() => put_list(lists, no_list)):
+    with launch(() => put_list(lists, no_list))?:
         pass
     put_list(lists, no_list)
     put_list(lists, [])
-    with launch(() => put_dict(dicts, no_dict)):
+    with launch(() => put_dict(dicts, no_dict))?:
         pass
     put_dict(dicts, no_dict)
     put_dict(dicts, {})
-    with launch(() => put_all(alls, nothing)):
+    with launch(() => put_all(alls, nothing))?:
         pass
     put_all(alls, nothing)
     put_all(alls, empty)
@@ -867,7 +867,7 @@ def ran(done: Sender[str], at: int) -> str:
     return "ended"
 
 def launched(done: Sender[str], at: int) fails Crashed:
-    with launch(() => job(done, at)) as task:
+    with launch(() => job(done, at))? as task:
         pass
 
 def main(stdout: Stdout):
@@ -1191,7 +1191,7 @@ fn a_program_that_launches_is_refused_without_the_threads_runtime() -> std::io::
     let program = dir.join("launching.fen");
     std::fs::write(
         &program,
-        "def main(stdout: Stdout):\n    with launch(() => stdout.print(\"in a task\")):\n        pass\n",
+        "def main(stdout: Stdout):\n    with launch(() => stdout.print(\"in a task\"))?:\n        pass\n",
     )?;
     let built = crate::executables::fennec_command()
         .args(["build", &program.to_string_lossy(), "-o", &dir.join("launching").to_string_lossy()])
@@ -1404,7 +1404,7 @@ def in_a_task(stdout: Stdout):
     stdout.print("ran on past the stop")
 
 def launched(stdout: Stdout) fails Crashed:
-    with launch(() => in_a_task(stdout)):
+    with launch(() => in_a_task(stdout))?:
         pass
 
 def main(stdout: Stdout):
@@ -2368,7 +2368,7 @@ fn a_launched_task_reads_its_caller_s_names() -> std::io::Result<()> {
     let program = dir.join("names.fen");
     std::fs::write(
         &program,
-        "def main(stdout: Stdout):\n    stop_after = 5\n    with launch(() => stdout.print(stop_after)) as task:\n        pass\n",
+        "def main(stdout: Stdout):\n    stop_after = 5\n    with launch(() => stdout.print(stop_after))? as task:\n        pass\n",
     )?;
     let executable = dir.join("names");
     let mut command = crate::executables::fennec_command();

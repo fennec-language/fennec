@@ -131,7 +131,7 @@ def went(which: int, value: int, limits: list[int], shelf: shared Shelf):
 
 def ran(which: int, value: int, shelf: shared Shelf) fails Crashed:
     limits = [1, 2]
-    with launch(() => went(which, value=value, limits=limits, shelf=shelf)) as task:
+    with launch(() => went(which, value=value, limits=limits, shelf=shelf))? as task:
         pass
     return
 

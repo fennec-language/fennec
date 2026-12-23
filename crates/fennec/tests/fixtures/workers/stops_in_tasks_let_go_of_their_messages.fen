@@ -35,19 +35,19 @@ def picked(lowest: int, highest: int, stdout: Stdout):
     stdout.print(value, picker.drawn)
 
 def expected_in_a_task(text: str, stdout: Stdout) fails Crashed:
-    with launch(() => expected(text, stdout)):
+    with launch(() => expected(text, stdout))?:
         pass
 
 def noted_in_a_task(text: str, stdout: Stdout) fails Crashed:
-    with launch(() => expected_with_notes(text, stdout)):
+    with launch(() => expected_with_notes(text, stdout))?:
         pass
 
 def sized_in_a_task(hundreds: int, stdout: Stdout) fails Crashed:
-    with launch(() => sized(hundreds, stdout)):
+    with launch(() => sized(hundreds, stdout))?:
         pass
 
 def picked_in_a_task(lowest: int, highest: int, stdout: Stdout) fails Crashed:
-    with launch(() => picked(lowest, highest=highest, stdout=stdout)):
+    with launch(() => picked(lowest, highest=highest, stdout=stdout))?:
         pass
 
 def main(stdout: Stdout):

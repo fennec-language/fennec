@@ -40,7 +40,7 @@ def ran(done: Sender[str], code: int) -> str:
     return "ended"
 
 def launched(done: Sender[str], code: int) fails Crashed:
-    with launch(() => job(done, code)) as task:
+    with launch(() => job(done, code))? as task:
         pass
 
 def main(stdout: Stdout):

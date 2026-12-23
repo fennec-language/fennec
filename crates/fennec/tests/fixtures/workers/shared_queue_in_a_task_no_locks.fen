@@ -14,7 +14,7 @@ def worker(queue: shared Queue):
     pass
 
 def run(queue: shared Queue) fails Crashed:
-    with launch(() => worker(queue)) as task:
+    with launch(() => worker(queue))? as task:
         pass
 
 def main(stdout: Stdout) fails Crashed:

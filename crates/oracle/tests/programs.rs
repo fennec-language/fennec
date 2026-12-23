@@ -5075,7 +5075,7 @@ const SEND_OF_NO_TIME_BESIDE_A_TAKER: &str = "
         def main(stdout: Stdout) fails Closed | Crashed:
             with channel[int](size=1) as box:
                 box.send(5)?
-                with launch(() => taking(box.inbox())):
+                with launch(() => taking(box.inbox()))?:
                     box.send_within(6, 0ms) except why:
                         case TimedOut():
                             stdout.print('full')
@@ -5332,7 +5332,7 @@ const BEHIND: &str = "
             stdout.print('took', got)
 
         def reading(hits: Inbox[int], count: int, stdout: Stdout) fails Crashed:
-            with launch(() => took(hits, count=count, stdout=stdout)):
+            with launch(() => took(hits, count=count, stdout=stdout))?:
                 pass
 
         def skipping(hits: Channel[int], replies: Sender[int], gate: Channel[int], stdout: Stdout) fails Closed:
@@ -6018,7 +6018,7 @@ fn a_deadlock_the_runtime_finds_stops_the_program_after_what_it_printed() {
     );
     assert_eq!(sent, ("sent one\n".to_owned(), Ended::Stopped(DEADLOCK.to_owned())));
     let ended = stuck(
-        "                with launch(() => drained(jobs, stdout)) as task:
+        "                with launch(() => drained(jobs, stdout))? as task:
                     pass",
     );
     assert_eq!(ended, ("task waits\n".to_owned(), Ended::Stopped(DEADLOCK.to_owned())));

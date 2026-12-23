@@ -1456,7 +1456,7 @@ def read(hits: Inbox[int], stdout: Stdout):
         stdout.print(\"took\", hit)
 
 def reading(hits: Inbox[int], stdout: Stdout) fails Crashed:
-    with launch(() => read(hits, stdout)) as task:
+    with launch(() => read(hits, stdout))? as task:
         pass
 
 def main(stdout: Stdout) fails Closed:

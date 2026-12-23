@@ -4259,7 +4259,7 @@ fn an_error_and_a_struct_holding_a_str_optional_are_held_one_way_everywhere() ->
     )?;
     assert_eq!(
         counts_of("optional_texts_one_way_counts", OPTIONAL_TEXTS_ONE_WAY)?,
-        "copies 21 copied_bytes 1936 largest_copy 320 allocations 72 allocated_bytes 6720 live 0"
+        "copies 21 copied_bytes 1936 largest_copy 320 allocations 74 allocated_bytes 6784 live 0"
     );
     Ok(())
 }
@@ -4295,7 +4295,7 @@ def main(stdout: Stdout):
     shared out = list[Holder]()
     for at in [3, 2]:
         given = holders[at]
-        with launch(() => put(out, given)):
+        with launch(() => put(out, given))?:
             pass
     lock out as held:
         kept = held[0].maybe else return

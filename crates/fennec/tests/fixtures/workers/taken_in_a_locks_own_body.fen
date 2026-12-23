@@ -27,7 +27,7 @@ def appended(shelf: shared Shelf, count: int, limits: list[int], by_name: bool):
 
 def ran(shelf: shared Shelf, count: int, by_name: bool) fails Crashed:
     limits = [0, 1, 2]
-    with launch(() => appended(shelf, count=count, limits=limits, by_name=by_name)) as task:
+    with launch(() => appended(shelf, count=count, limits=limits, by_name=by_name))? as task:
         pass
     return
 

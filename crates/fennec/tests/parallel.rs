@@ -605,7 +605,7 @@ def reach(n: int, stdout: Stdout):
     stdout.print(f\"the task reached {depth(n)}\")
 
 def in_a_task(n: int, stdout: Stdout) fails Crashed:
-    with launch(() => reach(n, stdout)):
+    with launch(() => reach(n, stdout))?:
         pass
     return
 

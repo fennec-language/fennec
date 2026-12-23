@@ -77,28 +77,43 @@ fn a_with_takes_only_a_source() {
             "to change `total`, change it where it is, as `total += 1`, or give it another name for several changes with `ref running = total`"
         ]
     );
-    // A task can crash. In a function whose failure has nowhere to go, one that says no `fails`
-    // and isn't `main`, a `with launch(...)` with no `?` is refused where it's written: it stopped
-    // the compiler, saying the function's own signature was wrong (first-hour pass 3).
-    let launched = "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
-                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        pass\n";
-    assert_eq!(problems(launched), Vec::<String>::new());
-    let helper = |fails: &str, written: &str| {
+}
+
+/// A task's crash is a failure, and one passes up only with `?`, so a `with launch(...)` without it
+/// is refused wherever it's written: in `main`, in a function that says it fails or doesn't, and in
+/// a test (#3118).
+#[test]
+fn a_launch_needs_its_question_mark_everywhere() {
+    let program = |inside: &str, written: &str| {
         format!(
             "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
-             def watched(){fails}:\n    with {written}:\n        pass\n\ndef main() fails Crashed:\n    watched(){}\n",
-            if fails.is_empty() { "" } else { "?" }
+             {inside}:\n    with {written}:\n        pass\n"
         )
     };
+    let refused = "a task can crash, and its failure passes up only with `?` @ launch(() => work())";
+    let write = "write `with launch(...)?:`: `fennec fix` makes this change";
+    let say = "add `?`, as `with launch(...)?:`, and say `fails Crashed` on `watched`";
+    for (inside, help) in [
+        ("def main()", write),
+        ("def main() fails Crashed", write),
+        ("def watched() fails Crashed", write),
+        ("def watched()", say),
+        ("test \"watched\"", write),
+    ] {
+        let unmarked = program(inside, "launch(() => work())");
+        assert_eq!(problems(&unmarked), [refused], "{inside}");
+        assert_eq!(crate::helps(&unmarked), [help], "{inside}");
+        if help == write {
+            assert_eq!(problems(&program(inside, "launch(() => work())?")), Vec::<String>::new(), "{inside}");
+        }
+    }
+    // Inside another `with`, in a `main` with no `fails`, it stopped the compiler.
+    let within = "from std.concurrent import channel\n\ndef main(stdout: Stdout):\n    with channel[int](size=1) as made:\n        \
+                  with launch(() => 1):\n            pass\n";
     assert_eq!(
-        problems(&helper("", "launch(() => work())")),
-        ["a task can crash, and its failure passes up only with `?` @ launch(() => work())"]
+        problems(within),
+        ["a task can crash, and its failure passes up only with `?` @ launch(() => 1)"]
     );
-    assert_eq!(
-        crate::helps(&helper("", "launch(() => work())")),
-        ["add `?`, as `with launch(...)?:`, and say `fails Crashed` on `watched`"]
-    );
-    assert_eq!(problems(&helper(" fails Crashed", "launch(() => work())?")), Vec::<String>::new());
 }
 
 /// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where

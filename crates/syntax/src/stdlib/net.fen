@@ -935,8 +935,14 @@ enum BodyRead:
     Refused(status: int, reason: str)
 
 ## A request's body, as long as its `content-length`, `written`, says, read a piece at a time
-## under the room every server's bodies have, as `read_pieces` reads it.
-def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRead fails NetError:
+## under the room every server's bodies have, as `read_pieces` reads it. A client that `waits` is
+## told to go on first.
+def read_body(
+    connection: Connection,
+    written: str,
+    waits: bool,
+    timeout: Duration,
+) -> BodyRead fails NetError:
     if not only_digits(written):
         return .Refused(status=400, reason="the content length isn't a number")
     length = int(written) except InvalidValue(): return .Refused(
@@ -944,12 +950,18 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
         reason="the content length isn't a number",
     )
     if length > MOST_BODY: return .Refused(status=413, reason="the body is too big")
+    if waits and length > 0:
+        connection.write(GO_ON, timeout=timeout)?
     mut body = bytes([])
     pieces = read_pieces(connection, ref body, length, timeout)?
     match pieces:
         case .All: return .Read(body=body)
         case .NoRoom: return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
         case .Ended: return .Refused(status=400, reason="the body ended early")
+
+## What a client that sent `expect: 100-continue` waits for before it sends the body, as curl does
+## with one over 1 MB: left without it, it sends the body a second later.
+GO_ON = "HTTP/1.1 100 Continue\r\n\r\n"
 
 ## The most of a body read at once, and so the most room it takes for bytes that haven't come.
 BODY_PIECE = 65_536
@@ -989,17 +1001,19 @@ def read_pieces(
 ## `coding`, as a request of HTTP `version` may frame it. Both, or a coding that isn't plainly
 ## `chunked`, is where two servers in a row disagree on where the body ends: one goes by the
 ## length and one by the chunks, and a request hides in what's left. HTTP/1.0 has no
-## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1).
+## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1). A client that `waits` is
+## told to go on once its framing is taken, so one whose body would be refused never sends it.
 def framed_body(
     connection: Connection,
     version: str,
     written: str?,
     coding: str?,
+    waits: bool,
     timeout: Duration,
 ) -> BodyRead fails NetError:
     if coding is None:
         if written is None: return .Read(body=bytes([]))
-        return read_body(connection, written, timeout)?
+        return read_body(connection, written, waits, timeout)?
     if written is not None:
         return .Refused(status=400, reason="there's both a transfer-encoding and a content-length")
     if version != "HTTP/1.1":
@@ -1010,6 +1024,8 @@ def framed_body(
             return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
         case .Unframed:
             return .Refused(status=400, reason="a request's transfer-encoding ends with `chunked`")
+    if waits:
+        connection.write(GO_ON, timeout=timeout)?
     read = read_chunked(connection, timeout) except error:
         match error:
             case .Other(reason=reason):
@@ -1228,12 +1244,19 @@ def read_request(
             headers[name] = headers[name] + joiner + value
         else:
             headers[name] = value
+    # Only a request with a body can wait to send it, so no other looks for the header.
+    waits = (
+        (sent_length is not None or coding is not None)
+        and start_line.version == "HTTP/1.1"
+        and (headers.get("expect") else "").lower() == "100-continue"
+    )
     mut body = bytes([])
     match framed_body(
         connection,
         start_line.version,
         written=sent_length,
         coding=coding,
+        waits=waits,
         timeout=timeout,
     )?:
         case .Read(read): body = read

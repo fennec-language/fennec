@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A server answers `expect: 100-continue`,** which curl sends with an upload over 1 MB. It was passed over, so each of those waited a second before its body came.
 - **A server's 204 and 304 answers have no body,** as HTTP has it. One given a body sent it, and a client took it for the start of its next answer. A status that can't be an answer's, as 99 or 1000, is a 500.
 - **A string with a quote in it can go inside an f-string's `{}`,** as `f"{tag("a \"b\" c")}"`. Two `\"`s in one were taken for a mistake.
 - **Security: `html.render` checks a link whole, whichever part of it a value is.** `<a href="{scheme}://{host}">` let a `scheme` of `javascript` make a link that ran a script, as did a value inside a `javascript:` link of the template's, one after the first in an animation's `values`, and a refresh like `0 url=javascript:...`. Each is refused now.

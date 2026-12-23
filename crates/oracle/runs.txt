@@ -81,6 +81,7 @@ generic_pairs_saved.fen
 graph.fen
 held_twice.fen
 hello.fen
+http_expect.fen
 http_no_body.fen
 http_server.fen
 http_strict.fen

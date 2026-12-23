@@ -226,9 +226,12 @@ impl Masks {
     }
 
     /// Gives `found` each block the items hold, in the order [`addresses`] finds them.
+    ///
+    /// `chunks` rather than `chunks_exact`, which divides to find where the last whole item ends: a
+    /// tenth of what freeing a short list costs.
     #[inline]
     pub(super) fn each_block(&self, items: &[u64], stride: usize, mut found: impl FnMut(u64)) {
-        for item in items.chunks_exact(stride) {
+        for item in items.chunks(stride) {
             let case = if self.by_case { case_of(&self.cases, item) } else { Some(0) };
             let Some(mask) = case.and_then(|case| self.cases.get(case)) else { continue };
             for at in places_set(mask.blocks) {

@@ -103,8 +103,11 @@ rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled
 # process group of its own, and the group is killed at its timeout, which the standard library
 # can't do without `unsafe`. rustix is already here under cap-std; this is its safe call for it.
 # The build daemon also takes a build's printing into files for the command that asked for it, by
-# putting a file in standard output's and error's place for the build (`stdio`), safely.
-rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std", "stdio"] }
+# putting a file in standard output's and error's place for the build (`stdio`), safely. On Linux an
+# executable starts its program's thread on the core already awake, by `sched_setaffinity` (`thread`).
+# `use-libc-auxv` finds the system's quick "which core is this" through the C library: without it
+# rustix asks Linux itself, and crashes a program run under valgrind, which moves what that names.
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std", "stdio", "thread", "use-libc-auxv"] }
 # On macOS, being told when a program `process.run` started has ended, by kqueue's `EVFILT_PROC`,
 # so a task waiting for it parks until then rather than looking. rustix reaches `kevent` only
 # through an `unsafe` call, and nix's `Kqueue` is safe. It's already here under ctrlc. Under MIT.

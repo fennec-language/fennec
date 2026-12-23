@@ -136,15 +136,10 @@ impl Emit<'_, '_, '_> {
         dict
     }
 
-    /// A key's hash. `key` is a number, or the address of a string or a plain struct.
+    /// A key's hash. `key` is a number, or the address of a plain struct: a string's bytes are hashed
+    /// where it's looked for.
     fn hash(&mut self, word: Word, key: &str) -> String {
         let mixed = match word {
-            Word::Str => {
-                self.string_hash_helper();
-                let held = self.temp();
-                self.line(&format!("{held} = call i64 @fen_text_hash(ptr {key})"));
-                held
-            }
             Word::Plain(id) => {
                 let words = self.module.layouts.words_held(id);
                 let (seed, mut hash) = (self.hash_seed(), self.temp());
@@ -158,7 +153,16 @@ impl Emit<'_, '_, '_> {
                 }
                 hash
             }
-            _ => {
+            Word::Int
+            | Word::Bool
+            | Word::U64
+            | Word::Float
+            | Word::F32
+            | Word::Str
+            | Word::Text
+            | Word::Block(_)
+            | Word::InPlace(_)
+            | Word::Nothing => {
                 let (seed, seeded) = (self.hash_seed(), self.temp());
                 self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
                 self.fold_helper("fen_fold_int", INT_MIX);
@@ -222,18 +226,6 @@ impl Emit<'_, '_, '_> {
         );
     }
 
-    fn string_hash_helper(&mut self) {
-        self.strong_hash_helpers();
-        self.declare("@fennec_hash_seed = external dso_local global i64");
-        self.module.add_helper(
-            "fen_text_hash",
-            format!(
-                "define internal i64 @fen_text_hash(ptr %text) #0 {{\nentry:\n  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n{SEEDED_LENGTH}  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %first = getelementptr inbounds i8, ptr %text, i64 {TEXT}\n  br label %head\nhead:\n  %hash = phi i64 [ %seeded, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %words\n  br i1 %more, label %body, label %done\nbody:\n  %place = getelementptr inbounds i64, ptr %first, i64 %at\n  %word = load i64, ptr %place\n  %xored = xor i64 %hash, %word\n  %mixed = call i64 @fen_fold(i64 %xored)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  ret i64 %hash\n}}\n\n"
-            ),
-        );
-        self.fold_helper("fen_fold", MIX);
-    }
-
     /// The address of a key's entry, or zero, in a dict of these keys and values. A dict that
     /// holds its values in the entry has wider entries, so its lookups are functions of their own.
     fn find(&mut self, dict: &str, (word, value): (Word, Word), key: &str) -> String {
@@ -272,17 +264,6 @@ impl Emit<'_, '_, '_> {
         }
         let hash = self.hash(word, key);
         let (name, key_type) = match word {
-            Word::Str => {
-                self.declare("declare i8 @fennec_box_equal(ptr, ptr) nounwind");
-                let strong = format!(
-                    "  %length_at = getelementptr inbounds i8, ptr %key, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n  %text_at = getelementptr inbounds i8, ptr %key, i64 {TEXT}\n  %strong_hash = call i64 @fen_strong_bytes(ptr %text_at, i64 %length)\n"
-                );
-                let name = named_for("fen_find_text", width, usual);
-                let mut text = find_start_wide(&name, "ptr", width, &strong);
-                text += "  %other = load ptr, ptr %other_at\n  %same = icmp eq ptr %other, %key\n  br i1 %same, label %found, label %text\ntext:\n  %equal = call i8 @fennec_box_equal(ptr %other, ptr %key)\n  %is = icmp ne i8 %equal, 0\n  br i1 %is, label %found, label %next\n}\n\n";
-                self.module.add_helper(&name, text);
-                (name, "ptr")
-            }
             Word::Plain(id) => {
                 let words = self.module.layouts.words_held(id);
                 let name = named_for(&format!("fen_find_words{words}"), width, usual);
@@ -303,7 +284,16 @@ impl Emit<'_, '_, '_> {
                 self.module.add_helper(&name, text);
                 (name, "ptr")
             }
-            _ => {
+            Word::Int
+            | Word::Bool
+            | Word::U64
+            | Word::Float
+            | Word::F32
+            | Word::Str
+            | Word::Text
+            | Word::Block(_)
+            | Word::InPlace(_)
+            | Word::Nothing => {
                 let name = named_for("fen_find_int", width, usual);
                 let mut text = find_start_wide(&name, "i64", width, STRONG_WORD);
                 text += "  %other = load i64, ptr %other_at\n  %same = icmp eq i64 %other, %key\n  br i1 %same, label %found, label %next\n}\n\n";

@@ -70,6 +70,9 @@ pub(crate) fn lower(module: &mut Module, declared: &BTreeMap<(u32, u32), Type>) 
         .collect();
     lowering.made.retain(|name, _| !declared.contains(name));
     let changed = lowering.changed || !lowering.made.is_empty();
+    if !lowering.made.is_empty() {
+        crate::lend_lowering::past_std_written(module);
+    }
     for (name, held) in lowering.made {
         let value = Field {
             name: "value".to_owned(),
@@ -98,7 +101,7 @@ pub(crate) fn lower(module: &mut Module, declared: &BTreeMap<(u32, u32), Type>) 
 /// waits on a lock its own thread holds.
 fn shown() -> Option<FnDef> {
     let text = "struct Shown:\n    def str(self, ref out: StrWriter):\n        out.value(self.value)\n";
-    let parsed = fennec_syntax::parse_prelude(text).ok()?;
+    let parsed = crate::lend_lowering::parsed_as_std(text)?;
     match parsed.items.into_iter().next()? {
         Item::Struct(mut def) => def.methods.pop(),
         _ => None,

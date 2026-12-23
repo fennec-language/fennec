@@ -969,18 +969,18 @@ impl<'c> FnCx<'c> {
 
     /// Whether a value of this type is, or holds, a function that gives back a generator that can
     /// fail, or a function that does: an arrow function, a function by name, a generator function
-    /// that can fail, or a generic type holding a function, given one as its type. `open` holds
-    /// the functions by name being looked into, so one giving back itself is looked into once.
-    pub(crate) fn makes_a_failing_generator(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
+    /// that can fail, or a generic type holding a function, given one as its type. `seen` holds
+    /// the functions by name looked into, each once: one can give back itself.
+    pub(crate) fn makes_a_failing_generator(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
         let ty = self.checker.settled(ty);
         match &ty {
             Type::Arrow(_, returns) => {
                 let returns = self.checker.settled(returns);
                 !returns.held_generator_failures().is_empty()
-                    || self.makes_a_failing_generator(&returns, open)
+                    || self.makes_a_failing_generator(&returns, seen)
             }
             Type::Function(key) => {
-                if open.contains(key) {
+                if seen.contains(key) {
                     return false;
                 }
                 let Some(returns) =
@@ -991,14 +991,12 @@ impl<'c> FnCx<'c> {
                 if !returns.held_generator_failures().is_empty() {
                     return true;
                 }
-                open.push(key.clone());
-                let makes = self.makes_a_failing_generator(&returns, open);
-                open.pop();
-                makes
+                seen.push(key.clone());
+                self.makes_a_failing_generator(&returns, seen)
             }
             Type::Generic(_, given) if self.checker.holds_function_value(&ty, &mut Vec::new()) => {
                 given.iter().any(|given| {
-                    !given.held_generator_failures().is_empty() || self.makes_a_failing_generator(given, open)
+                    !given.held_generator_failures().is_empty() || self.makes_a_failing_generator(given, seen)
                 })
             }
             other => other
@@ -1007,7 +1005,7 @@ impl<'c> FnCx<'c> {
                 .cloned()
                 .collect::<Vec<_>>()
                 .iter()
-                .any(|child| self.makes_a_failing_generator(child, open)),
+                .any(|child| self.makes_a_failing_generator(child, seen)),
         }
     }
 

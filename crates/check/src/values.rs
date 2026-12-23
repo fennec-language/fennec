@@ -144,29 +144,29 @@ impl Checker {
         self.handle_where(ty, &|found| found == kind).is_some()
     }
 
-    /// [`Checker::handle_where`], with `open` holding the types being looked inside, since a type
-    /// can hold itself.
+    /// [`Checker::handle_where`], with `seen` holding the types looked inside, each once: a type can
+    /// hold itself, and one held in many places has nothing new there.
     fn handle_within(
         &mut self,
         ty: &Type,
         wanted: &dyn Fn(Handle) -> bool,
-        open: &mut Vec<String>,
+        seen: &mut Vec<String>,
     ) -> Option<Handle> {
         let ty = self.settled(ty);
         if let Some(kind) = self.handle_of(&ty).filter(|kind| wanted(*kind)) {
             return Some(kind);
         }
         for child in ty.children() {
-            if let Some(kind) = self.handle_within(&child.clone(), wanted, open) {
+            if let Some(kind) = self.handle_within(&child.clone(), wanted, seen) {
                 return Some(kind);
             }
         }
         let (Type::Named(name) | Type::Generic(name, _)) = &ty else { return None };
-        if open.contains(name) || handle_type(name).is_some() {
+        if seen.contains(name) || handle_type(name).is_some() {
             return None;
         }
         let def = self.program.type_info(name)?.def.clone();
-        open.push(name.clone());
+        seen.push(name.clone());
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
             .cases
@@ -175,12 +175,11 @@ impl Checker {
         let mut found = None;
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
-            found = self.handle_within(&held, wanted, open);
+            found = self.handle_within(&held, wanted, seen);
             if found.is_some() {
                 break;
             }
         }
-        open.pop();
         found
     }
 }

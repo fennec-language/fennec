@@ -277,6 +277,8 @@ struct Room {
     /// The next span for a copy of the program's text that stays the program's, counting down
     /// from just below the spans lowering writes, and the lowest it can be, past the program's text.
     program_copies: std::cell::Cell<(u32, u32)>,
+    /// The next span for text written for the program and read as the standard library's.
+    std_written: std::cell::Cell<u32>,
     /// Whether a copy among the program's text found no room this round.
     program_copies_ran_out: std::cell::Cell<bool>,
     /// Whether a copy of the standard library's text found no room this round.
@@ -295,6 +297,7 @@ impl Room {
             generators: std::cell::RefCell::new(BTreeSet::new()),
             pending: std::cell::RefCell::new(Vec::new()),
             program_copies: std::cell::Cell::new((WRITTEN_FROM - 1, 0)),
+            std_written: std::cell::Cell::new(Span::STD_WRITTEN),
             program_copies_ran_out: std::cell::Cell::new(false),
             std_copies_ran_out: std::cell::Cell::new(false),
         }
@@ -687,6 +690,33 @@ pub(crate) fn start_program() {
     });
 }
 
+/// Starts the spans [`parsed_as_std`] gives past every one `module` holds already.
+pub(crate) fn past_std_written(module: &Module) {
+    let mut end = None;
+    fennec_syntax::read::exprs(module, &mut |expr| {
+        if (Span::STD_WRITTEN..STD_WRITTEN_END).contains(&expr.span.start) {
+            end = end.max(Some(expr.span.end));
+        }
+    });
+    // A text ends past its last expression, as with a `pass`, but never this far.
+    let next = end.map_or(Span::STD_WRITTEN, |end| end.saturating_add(1 << 8));
+    ROOM.with(|room| room.std_written.set(next));
+}
+
+/// Parses `text`, written for a program and read as the standard library's, at spans no other
+/// text has: what the check finds is kept by its span, so of two types' saving functions at the
+/// same ones, one was given the other's.
+pub(crate) fn parsed_as_std(text: &str) -> Option<Module> {
+    let length = u32::try_from(text.len()).ok()?.checked_add(1)?;
+    let base = ROOM.with(|room| {
+        let base = room.std_written.get();
+        let next = base.checked_add(length).filter(|next| *next <= STD_WRITTEN_END)?;
+        room.std_written.set(next);
+        Some(base)
+    })?;
+    fennec_syntax::parse_prelude_at(text, base).ok()
+}
+
 /// Reserves `length` spans in a row for text written in, giving the lowest.
 pub(crate) fn reserved(length: u32) -> u32 {
     ROOM.with(|room| {
@@ -699,6 +729,10 @@ pub(crate) fn reserved(length: u32) -> u32 {
 /// The lowest a span a lowering writes can be: well above any program's text, and below the
 /// standard library's.
 const WRITTEN_FROM: u32 = Span::WRITTEN;
+
+/// Where the spans of text written for a program and read as the standard library's end: where
+/// those lowering bakes values at start.
+const STD_WRITTEN_END: u32 = Span::PRELUDE + (1 << 29);
 
 /// Whether lowering wrote what's at `span` in, rather than a program or the standard library.
 pub(crate) fn written_in(span: Span) -> bool {

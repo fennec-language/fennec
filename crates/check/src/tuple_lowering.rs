@@ -91,6 +91,7 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
             _ => None,
         })
         .collect();
+    crate::lend_lowering::past_std_written(module);
     let mut made = Vec::new();
     for tuple in &tuples {
         let (save, load) = (saving_function("serialize", tuple), saving_function("deserialize", tuple));
@@ -215,7 +216,7 @@ fn functions_for(tuple: &Type) -> Option<(FnDef, FnDef)> {
     }
     let made = if count == 1 { format!("({},)", made.join(", ")) } else { format!("({})", made.join(", ")) };
     let _ = write!(out, "    src.end_items()?\n    return {made}\n");
-    let parsed = fennec_syntax::parse_prelude(&out).ok()?;
+    let parsed = crate::lend_lowering::parsed_as_std(&out)?;
     let slots: Vec<(&str, Type)> = slots.iter().map(|(slot, ty)| (slot.as_str(), ty.clone())).collect();
     // A program's own type checked under another name is shown as it's written.
     let shown = fennec_syntax::rename::shown_key(&tuple.source()?);
@@ -275,7 +276,7 @@ fn union_functions(union: &Type) -> Option<(FnDef, FnDef)> {
         labels.push((label, fennec_syntax::rename::shown_key(&member.source()?)));
     }
     saving.push_str("    out.end_member()\n\n");
-    let parsed = fennec_syntax::parse_prelude(&(saving + &loading)).ok()?;
+    let parsed = crate::lend_lowering::parsed_as_std(&(saving + &loading))?;
     let slots: Vec<(&str, Type)> = slots.iter().map(|(slot, ty)| (slot.as_str(), ty.clone())).collect();
     let mut functions = parsed.items.into_iter().filter_map(|item| match item {
         Item::Function(def) => Some(def),

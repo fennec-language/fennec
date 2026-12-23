@@ -1,0 +1,11 @@
+from std.collections import Deque, Grid, Heap, SortedSet
+
+def main(stdout: Stdout):
+    grid = Grid.filled(2, 2, 0)
+    queue = Deque.of([1, 2])
+    mut heap = Heap.of([1, 2])
+    mut order = SortedSet.of([1, 2])
+    stdout.print(grid.width, grid.hieght, queue.length)
+    heap.append(3)
+    order.push(3)
+    stdout.print(heap, order, 3 * 24h)

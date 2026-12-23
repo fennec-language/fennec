@@ -442,6 +442,10 @@ def unknown_type(name: str, span: Span) -> Diagnostic:
         help = "write `?` after the type, like `Enemy?`"
     elif name == "Self":
         help = "`Self` means the type a method belongs to, so it goes in a method of a type or an interface"
+    # `csv.Problem`, where the module has no such type.
+    dot = name.rfind(".")
+    if dot is not None:
+        help = f"check the spelling: `{name[:dot]}` has no type of that name"
     return Diagnostic(message=f"`{name}` isn't a type", span=span, help=help)
 
 ## An extension of a type that isn't one of the program's own.

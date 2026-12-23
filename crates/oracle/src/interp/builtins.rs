@@ -112,6 +112,7 @@ impl Interp {
             }
             "int" | "i64" => match self.one(&mut given, name)? {
                 Value::Int(n) => Ok(Value::Int(n)),
+                Value::Bool(truth) => Ok(Value::Int(i64::from(truth))),
                 Value::Float(x) => float_to_int(x, span).map(Value::Int),
                 Value::F32(x) => float_to_int(f64::from(x), span).map(Value::Int),
                 Value::Str(text) => parsed_int(&text, span),
@@ -128,6 +129,7 @@ impl Interp {
             },
             "float" | "f64" => match self.one(&mut given, name)? {
                 Value::Int(n) => Ok(Value::Float(text::int_as_float(n))),
+                Value::Bool(truth) => Ok(Value::Float(f64::from(truth))),
                 Value::Float(x) => Ok(Value::Float(x)),
                 Value::F32(x) => Ok(Value::Float(f64::from(x))),
                 Value::Str(text) => parsed_float(&text, span),

@@ -11,9 +11,10 @@ use crate::snapshot::Snapshot;
 /// ignored, since the way trees are hashed may have changed.
 const HEADER: &str = concat!("fennec snapshot ", env!("CARGO_PKG_VERSION"));
 
-/// Fennec's folder: `$FENNEC_HOME`, or `.fennec` in the home folder.
+/// Fennec's folder: `$FENNEC_HOME`, or `.fennec` in the home folder. Set to nothing, it says nothing:
+/// taken as a path, it was the folder a command ran in, which filled with caches.
 pub fn fennec_home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("FENNEC_HOME") {
+    if let Some(home) = std::env::var_os("FENNEC_HOME").filter(|home| !home.is_empty()) {
         return Some(PathBuf::from(home));
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;

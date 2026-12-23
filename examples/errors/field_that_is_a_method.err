@@ -1,0 +1,47 @@
+error: `Grid` has no field `width`
+ --> examples/errors/field_that_is_a_method.fen:8:18
+  |
+8 |     stdout.print(grid.width, grid.hieght, queue.length)
+  |                  ^^^^^^^^^^
+  |
+  = help: `width` is a method: call it, as `.width()`
+
+error: `Grid` has no field `hieght`
+ --> examples/errors/field_that_is_a_method.fen:8:30
+  |
+8 |     stdout.print(grid.width, grid.hieght, queue.length)
+  |                              ^^^^^^^^^^^
+  |
+  = help: did you mean `height`?
+
+error: `Deque` has no field `length`
+ --> examples/errors/field_that_is_a_method.fen:8:43
+  |
+8 |     stdout.print(grid.width, grid.hieght, queue.length)
+  |                                           ^^^^^^^^^^^^
+  |
+  = help: `Deque`'s methods are `append`, `appendleft`, `clear`, `first`, `items`, `last`, `pop` and `popleft`
+
+error: a Heap has no method `append`
+ --> examples/errors/field_that_is_a_method.fen:9:5
+  |
+9 |     heap.append(3)
+  |     ^^^^^^^^^^^^^^
+  |
+  = help: `Heap`'s methods are `clear`, `peek`, `pop` and `push`
+
+error: a SortedSet has no method `push`
+  --> examples/errors/field_that_is_a_method.fen:10:5
+   |
+10 |     order.push(3)
+   |     ^^^^^^^^^^^^^
+   |
+   = help: `SortedSet`'s methods are `add`, `between`, `ceiling`, `clear`, `difference`, `discard`, `first`, `floor`, `intersection`, `is_subset`, `items`, `last`, `remove` and `union`
+
+error: can't use `*` on an int and a Duration
+  --> examples/errors/field_that_is_a_method.fen:11:31
+   |
+11 |     stdout.print(heap, order, 3 * 24h)
+   |                               ^^^^^^^
+   |
+   = help: put the number after the duration, as `24h * days`

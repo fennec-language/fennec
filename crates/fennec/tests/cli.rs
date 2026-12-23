@@ -11537,3 +11537,25 @@ fn a_folder_linked_into_itself_is_walked_once() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `FENNEC_HOME` set to nothing is as good as not set: caches go in the home folder. Taken for a
+/// path, it was the folder the command ran in, which filled with `cache`, `work` and `llvm-tools`.
+#[test]
+fn an_empty_fennec_home_leaves_the_folder_it_runs_in_alone() {
+    let (home, runs_in) = (scratch("empty-home").unwrap(), scratch("empty-home-runs").unwrap());
+    std::fs::write(runs_in.join("one.fen"), "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_fennec"))
+        .args(["check", "one.fen"])
+        .current_dir(&*runs_in)
+        .env("FENNEC_HOME", "")
+        .env("HOME", &*home)
+        .env("USERPROFILE", &*home)
+        .env("FENNEC_NO_DAEMON", "1")
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let left: Vec<_> =
+        std::fs::read_dir(&*runs_in).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert_eq!(left, ["one.fen"]);
+    assert!(home.join(".fennec").is_dir(), "nothing was kept in the home folder");
+}

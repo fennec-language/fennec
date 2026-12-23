@@ -11,7 +11,7 @@ pub use stored::stored_stages;
 
 use crate::Span;
 use crate::ast::{Arg, BinOp, CompKind, Expr, ExprKind, FnDef, Stmt, StmtKind};
-use crate::visit;
+use crate::{read, visit};
 
 /// Copies of a yield function's body this big or bigger stay generators.
 const MOST_COPIED: usize = 400;
@@ -39,20 +39,20 @@ fn binding(name: &str, value: Expr, declare_mut: bool) -> Stmt {
 
 /// Whether a function is a generator: it has a `yield` of its own.
 pub fn has_yield(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Yield(_) => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| has_yield(body)) || otherwise.as_deref().is_some_and(has_yield)
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => has_yield(body),
-        StmtKind::Expr(value) | StmtKind::Assign { value, .. } => match &value.kind {
-            ExprKind::Match { arms, .. } => arms.iter().any(|arm| has_yield(&arm.body)),
-            _ => false,
-        },
-        _ => false,
+    body.iter().any(|stmt| {
+        read::line_cases(stmt).into_iter().any(has_yield)
+            || match &stmt.kind {
+                StmtKind::Yield(_) => true,
+                StmtKind::If { branches, otherwise } => {
+                    branches.iter().any(|(_, body)| has_yield(body))
+                        || otherwise.as_deref().is_some_and(has_yield)
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::With { body, .. }
+                | StmtKind::OnFailure { body, .. } => has_yield(body),
+                _ => false,
+            }
     })
 }
 
@@ -403,6 +403,7 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
     while at < body.len() {
         let Some(stmt) = body.get_mut(at) else { return };
         let span = stmt.span;
+        visit::line_cases(stmt, &mut |cases| rewrite_exits(cases, stop));
         match &mut stmt.kind {
             StmtKind::Continue => stmt.kind = StmtKind::Break,
             StmtKind::Break => {
@@ -420,14 +421,7 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
                     rewrite_exits(body, stop);
                 }
             }
-            StmtKind::With { body, .. } => rewrite_exits(body, stop),
-            StmtKind::Expr(value) | StmtKind::Assign { value, .. } => {
-                if let ExprKind::Match { arms, .. } = &mut value.kind {
-                    for arm in arms {
-                        rewrite_exits(&mut arm.body, stop);
-                    }
-                }
-            }
+            StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => rewrite_exits(body, stop),
             _ => {}
         }
         at += 1;
@@ -604,21 +598,21 @@ fn size(body: &[Stmt]) -> usize {
     count
 }
 
-/// Whether a loop's body has a `break` or `continue` of its own. Copied inside the yield
-/// function's loops, those would mean something else.
+/// Whether a loop's body has a `break` or `continue` of its own, on a line or written in one, as
+/// `item = first(items) else continue`. Copied inside the yield function's loops, those would mean
+/// something else.
 fn exits_loop(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Break | StmtKind::Continue => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| exits_loop(body))
-                || exits_loop(otherwise.as_deref().unwrap_or_default())
-        }
-        StmtKind::With { body, .. } => exits_loop(body),
-        StmtKind::Expr(value) | StmtKind::Assign { value, .. } => match &value.kind {
-            ExprKind::Match { arms, .. } => arms.iter().any(|arm| exits_loop(&arm.body)),
-            _ => false,
-        },
-        _ => false,
+    body.iter().any(|stmt| {
+        read::line_cases(stmt).into_iter().any(exits_loop)
+            || match &stmt.kind {
+                StmtKind::Break | StmtKind::Continue => true,
+                StmtKind::If { branches, otherwise } => {
+                    branches.iter().any(|(_, body)| exits_loop(body))
+                        || otherwise.as_deref().is_some_and(exits_loop)
+                }
+                StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => exits_loop(body),
+                _ => false,
+            }
     })
 }
 
@@ -657,5 +651,59 @@ fn replace_yields(body: &mut Vec<Stmt>, names: &[String], run: &[Stmt], stop: Op
             at += 1;
         }
         at += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Item, Stmt};
+
+    /// The statements of a loop's body, written as a function's.
+    fn body(lines: &str) -> Vec<Stmt> {
+        let source = format!("def f():\n{lines}");
+        let module = crate::parse(&source).unwrap();
+        let Some(Item::Function(def)) = module.items.into_iter().next() else {
+            panic!("no function: {source}")
+        };
+        def.body
+    }
+
+    /// A way out counts wherever it's written in a line, and one inside another loop's body, or in
+    /// an arrow function, is that one's own.
+    #[test]
+    fn a_way_out_is_seen_wherever_its_written() {
+        let exits = |lines: &str| super::exits_loop(&body(lines));
+        assert!(exits("    if a:\n        break\n"));
+        assert!(exits("    with a() as b:\n        continue\n"));
+        assert!(exits("    x = a() else continue\n"));
+        assert!(exits("    print(1, (a() else break) + 2)\n"));
+        assert!(exits("    if (a() else break) > 1:\n        pass\n"));
+        assert!(exits("    for x in range(a() else break):\n        pass\n"));
+        assert!(exits("    while (a() else continue) > 1:\n        pass\n"));
+        assert!(exits(
+            "    match a:\n        case 1:\n            x = b() else break\n        case _:\n            pass\n"
+        ));
+        assert!(!exits("    x = a() else 1\n"));
+        assert!(!exits("    x = a() else return\n"));
+        assert!(!exits("    for x in a:\n        y = b() else break\n        continue\n"));
+        assert!(!exits("    while a:\n        break\n"));
+    }
+
+    /// In the one-time loop a body is copied into, each `continue` leaves it, and each `break` says
+    /// to stop first. A `continue` written in a line stayed one, and went round for ever.
+    #[test]
+    fn every_way_out_leaves_the_one_time_loop() {
+        let written = |lines: &str| {
+            let mut copy = body(lines);
+            super::rewrite_exits(&mut copy, "stop");
+            let shown = format!("{copy:?}");
+            let count = |what: &str| shown.matches(what).count();
+            (count("kind: Continue"), count("Name(\"stop\")"), count("kind: Break"))
+        };
+        assert_eq!(written("    x = a() else continue\n"), (0, 0, 1));
+        assert_eq!(written("    x = a() else break\n"), (0, 1, 1));
+        assert_eq!(written("    if (a() else break) > (b() else continue):\n        break\n"), (0, 2, 3));
+        assert_eq!(written("    for x in range(a() else break):\n        continue\n"), (1, 1, 1));
+        assert_eq!(written("    with a() as b:\n        continue\n"), (0, 0, 1));
     }
 }

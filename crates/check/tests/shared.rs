@@ -1009,6 +1009,25 @@ fn a_failing_else_with_a_leading_dot_case_is_written_in() {
     assert!(resolved.is_ok(), "{:?}", resolved.err());
 }
 
+/// A `lock` in a source used by another source is written in twice, its name hidden each time, and
+/// is a `lock` still where a build checks what was written in: it was taken for a `with` on a
+/// `shared` value, so the program checked and then didn't build.
+#[test]
+fn a_lock_in_a_source_inside_another_is_still_a_lock() {
+    let source = "def noted(name: str, log: shared list[str]) -> with str:\n    \
+        lock log as ref lines: lines.append(name)\n    \
+        lend name except:\n        lock log as ref lines: lines.append(\"lost\")\n\n\
+        def twice(log: shared list[str]) -> with str:\n    \
+        with noted(\"a\", log) as _, noted(\"b\", log) as _:\n        lend \"both\"\n\n\
+        def main(stdout: Stdout):\n    shared log = list[str]()\n    \
+        with twice(log) as kept:\n        stdout.print(kept)\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    let written = fennec_check::check_to_build(&mut module);
+    assert!(written.is_ok(), "{:?}", written.err());
+    let again = fennec_check::check_to_emit(&module);
+    assert!(again.is_ok(), "{:?}", again.err());
+}
+
 /// One `with` opens several handles, each with its name, and a source that lends a tuple
 /// splits it into a name each: `with conn.split() as reader, writer:`.
 #[test]

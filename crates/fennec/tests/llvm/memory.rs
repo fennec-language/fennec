@@ -198,7 +198,9 @@ fn a_program_built_for_a_heap_audit_is_checked_as_it_ends() -> std::io::Result<(
 /// message it stops with is let go of once the runtime has its text, and so is what the error's
 /// `message()` gave. Both were left counted once and held by nothing (#2577). It's checked for an
 /// error shown as its raw value, one that says a long string it holds, one whose message is made,
-/// and one that comes up through a call, which says its call chain.
+/// and one that comes up through a call, which says its call chain. A `main` that gives an exit code
+/// ends in its own way, so it's checked too, for one error and for one of two: the block its result
+/// was put in for the runtime to read was never let go of.
 #[test]
 fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
     if !ready() || !crate::executables::audited_runtimes_built() {
@@ -228,6 +230,24 @@ fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
                  return value * 2\n\ndef main(stdout: Stdout) fails Small:\n    stdout.print(checked(-2)?)\n"
             ),
             "Small(value=-2)",
+        ),
+        (
+            "with_a_code",
+            "error Small:\n    why: str\n\ndef checked(why: str) -> int fails Small:\n    if len(why) > 0: fail Small(why)\n    \
+             return 2\n\ndef main(stdout: Stdout) -> int:\n    \
+             stdout.print(checked(\"a reason long enough to need a block of its own\")?)\n    return 0\n"
+                .to_owned(),
+            "Small(why=\"a reason long enough to need a block of its own\")",
+        ),
+        (
+            "one_of_two_with_a_code",
+            format!(
+                "{small}error Big:\n    value: int\n\n    def message(self) -> str:\n        return f\"too big: {{self.value}}\"\n\n\
+                 def checked(value: int) -> int fails Small | Big:\n    if value < 0: fail Small(value=value)\n    \
+                 if value > 9: fail Big(value=value)\n    return value\n\n\
+                 def main(stdout: Stdout) -> int fails Small | Big:\n    stdout.print(checked(12)?)\n    return 0\n"
+            ),
+            "too big: 12",
         ),
     ];
     let dir = folder("failing_main_audited")?;

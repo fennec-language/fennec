@@ -4,8 +4,8 @@
 #
 # A job GitHub never gave a runner, as happens when its macOS runners are short, is said plainly,
 # apart from the code's failures, so nobody chases it as one: it was cancelled with no runner and
-# no steps, and its check says "not acquired by Runner". It still fails the run, a pull request's
-# too: nothing merges that a system hasn't checked. `rerun-no-runner.yml` runs such a job again.
+# no steps, and its check says "not acquired by Runner". It still fails the run. A pull request has
+# no macOS job, so it never waits for a Mac, and `rerun-no-runner.yml` runs main's again.
 #
 #   NEEDS='{"lint":{"result":"success"},...}' EVENT=push RUN_ID=... RUN_ATTEMPT=1 \
 #     GITHUB_REPOSITORY=owner/name .github/scripts/ci-passed.sh
@@ -64,11 +64,11 @@ while read -r job result; do
     && [ "$EVENT" != schedule ] && [ "$EVENT" != workflow_dispatch ]; then
     continue
   fi
-  # What a pull request leaves to main, as each job's `if` says: the sanitizers and the Intel Mac
-  # always, and the benchmarks and budgets when nothing they measure changed.
+  # What a pull request leaves to main, as each job's `if` says: the sanitizers always, and the
+  # benchmarks and budgets when nothing they measure changed. macOS it leaves out by `PLATFORMS`.
   if [ "$result" = skipped ] && [ "$EVENT" = pull_request ]; then
     case "$job" in
-      asan | llvm-asan | worker-sanitizers | tsan-programs | parked-sanitizers | server-sanitizers | x86-mac) continue ;;
+      asan | llvm-asan | worker-sanitizers | tsan-programs | parked-sanitizers | server-sanitizers) continue ;;
       bench | budgets) [ "$MEASURED_CHANGED" = false ] && continue ;;
     esac
   fi

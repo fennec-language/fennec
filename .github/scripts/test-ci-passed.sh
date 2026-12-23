@@ -61,7 +61,7 @@ not_acquired() {
 decide() {
   local event=$1 needs=$2
   : > "$work/summary"
-  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" PLATFORMS=all COVERED="${COVERED:-false}" MEASURED_CHANGED="${MEASURED:-}" \
+  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" PLATFORMS="${PLATFORMS:-all}" COVERED="${COVERED:-false}" MEASURED_CHANGED="${MEASURED:-}" \
     RUN_ID=7 RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY="$work/summary" \
     "$here/ci-passed.sh" > "$work/said" 2>&1
 }
@@ -132,9 +132,10 @@ COVERED=true decide schedule '{"changes":{"result":"success"},"test":{"result":"
 COVERED=false decide schedule "$covered_needs" && fail "a scheduled run no push covers passed with its jobs skipped"
 COVERED=true decide push "$covered_needs" && fail "a push passed with its jobs skipped as covered"
 
-# A pull request leaves the sanitizers and the Intel Mac to main, and the benchmarks and budgets
-# when nothing they measure changed. It passes without those, and without no other job. The same
-# skips on a push fail it.
+# A pull request leaves the sanitizers and macOS to main, and the benchmarks and budgets when
+# nothing they measure changed. It passes without those, and without no other job. The same skips
+# on a push fail it.
+PLATFORMS=others
 left_to_main() {
   echo "{\"changes\":{\"result\":\"success\"},\"test\":{\"result\":\"success\"},\"x86-mac\":{\"result\":\"skipped\"},\"asan\":{\"result\":\"skipped\"},\"llvm-asan\":{\"result\":\"skipped\"},\"worker-sanitizers\":{\"result\":\"skipped\"},\"tsan-programs\":{\"result\":\"skipped\"},\"parked-sanitizers\":{\"result\":\"skipped\"},\"server-sanitizers\":{\"result\":\"skipped\"},\"bench\":{\"result\":\"$1\"},\"budgets\":{\"result\":\"$1\"},\"lint\":{\"result\":\"$2\"}}"
 }

@@ -73,7 +73,11 @@ impl FnCx<'_> {
         if nested_match(name, body).is_some() {
             return;
         }
-        if let Some(span) = unused_way_out(body, name, handler.span) {
+        // What lowering writes in after a `with`'s block takes its way out again, which was looked at
+        // as written.
+        if !self.checker.again
+            && let Some(span) = unused_way_out(body, name, handler.span)
+        {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
             let help = match self.only_failure(value) {
                 // Leaving without the failure is written by naming it, on the line.

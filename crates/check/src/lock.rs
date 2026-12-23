@@ -21,9 +21,14 @@ pub(crate) fn held(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Whether a `with` is a `lock` lowering wrote in, by the names it gives what it holds.
+/// Whether a `with` is a `lock` lowering wrote in, by the names it gives what it holds. One in a
+/// `with` source's body is hidden where the source is written in, once for each source it's inside,
+/// as `lines__lock__lend3`, and is a `lock` still.
 pub(crate) fn lowered(names: &[WithName]) -> bool {
-    !names.is_empty() && names.iter().all(|held| held.name.ends_with(crate::lock_lowering::HELD))
+    !names.is_empty()
+        && names
+            .iter()
+            .all(|held| crate::lend_lowering::before_hidden(&held.name).ends_with(crate::lock_lowering::HELD))
 }
 
 /// `shared T` for what a plain value of type `held` is.

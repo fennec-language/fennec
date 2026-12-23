@@ -478,14 +478,25 @@ fn read_only(
 
 /// The character `c` as it starts a word, as `docs/language.md`'s `title` and `capitalize` write
 /// it: upper case, but for a letter whose upper case is two, like `ß`'s `SS`, only the first is,
-/// as `Ss`, and the four letters that are two Latin ones, like `ǆ`, have a title case of their
-/// own, `ǅ`.
+/// as `Ss`. The letters that are two Latin ones, like `ǆ`, and the Greek ones with a small iota
+/// under them, like `ᾳ`, have a title case of their own, `ǅ` and `ᾼ`, and a Georgian letter is its
+/// own title case.
 fn title_case(c: char) -> String {
     match c {
         'ǆ' | 'Ǆ' | 'ǅ' => "ǅ".to_owned(),
         'ǉ' | 'Ǉ' | 'ǈ' => "ǈ".to_owned(),
         'ǌ' | 'Ǌ' | 'ǋ' => "ǋ".to_owned(),
         'ǳ' | 'Ǳ' | 'ǲ' => "ǲ".to_owned(),
+        'ŉ' => "ʼN".to_owned(),
+        '\u{10d0}'..='\u{10ff}' => c.to_string(),
+        // Each row of 16 is 8 small letters, then their title cases in the same order.
+        '\u{1f80}'..='\u{1faf}' => char::from_u32(u32::from(c) | 8).map(String::from).unwrap_or_default(),
+        'ᾳ' | 'ᾼ' => "ᾼ".to_owned(),
+        'ῃ' | 'ῌ' => "ῌ".to_owned(),
+        'ῳ' | 'ῼ' => "ῼ".to_owned(),
+        'ᾲ' | 'ᾴ' | 'ᾷ' | 'ῂ' | 'ῄ' | 'ῇ' | 'ῲ' | 'ῴ' | 'ῷ' => {
+            c.to_uppercase().map(|part| if part == 'Ι' { '\u{345}' } else { part }).collect()
+        }
         _ => {
             let mut upper = c.to_uppercase();
             let first = upper.next().map(String::from).unwrap_or_default();
@@ -494,26 +505,33 @@ fn title_case(c: char) -> String {
     }
 }
 
-/// `text.capitalize()`: its first character in title case and the rest lower.
+/// `text.capitalize()`: its first character in title case and the rest lower, as the whole text's
+/// lower case has it, since a `Σ` is lower case by what's around it.
 fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => title_case(first) + &chars.as_str().to_lowercase(),
+    match text.chars().next() {
+        Some(first) => {
+            let lowered = first.to_lowercase().count();
+            title_case(first) + &text.to_lowercase().chars().skip(lowered).collect::<String>()
+        }
         None => String::new(),
     }
 }
 
 /// `text.title()`: each word's first letter in title case and its others lower, a word being
-/// letters after anything else, a letter being a character whose upper and lower case differ.
+/// letters after anything else, a letter being a character whose upper and lower case differ. Its
+/// lower case is the whole text's there, as a `Σ`'s goes by what's around it.
 fn titled(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut after_letter = false;
+    let lowered = text.to_lowercase();
+    let mut lowered = lowered.chars();
     for c in text.chars() {
-        let letter = c.to_uppercase().ne(c.to_lowercase());
+        let lower: String = lowered.by_ref().take(c.to_lowercase().count()).collect();
+        let letter = c.to_uppercase().ne(lower.chars());
         if !letter {
             out.push(c);
         } else if after_letter {
-            out.extend(c.to_lowercase());
+            out.push_str(&lower);
         } else {
             out.push_str(&title_case(c));
         }

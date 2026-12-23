@@ -2669,8 +2669,11 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             if let InstKind::GetIndex { index, .. } = &inst.kind {
                 let homes = from_field.get(&source.0).cloned().unwrap_or_else(|| vec![(source, Vec::new())]);
                 let nearest = homes.first().map_or(source, |(at, _)| *at);
+                let mut home: Vec<LocalId> = homes.iter().map(|(at, _)| *at).collect();
+                home.push(source);
                 for next in later {
                     match &next.kind {
+                        stored if stores_any(stored, &home, known) => break,
                         InstKind::SetIndex { object, path, index: put_at, value: Operand::Local(put) }
                             if put_at == index
                                 && *put == dest
@@ -2718,6 +2721,7 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             }
             for next in later {
                 match &next.kind {
+                    stored if stores_any(stored, &[source], known) => break,
                     InstKind::SetField { object, path, value: Operand::Local(put) }
                         if *object == source
                             && *put == dest
@@ -2756,6 +2760,21 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                 }
             }
         }
+    }
+}
+
+/// Whether an instruction stores one of these, or a copy that's the same value, inside something:
+/// an item's own list stored in it, as `many[0].kids = many` is, has two owners from then on. The
+/// item put back where it was then would leave the list inside itself.
+fn stores_any(inst: &InstKind, homes: &[LocalId], known: &Analysis) -> bool {
+    let is_home = |value: &Operand| {
+        matches!(value, Operand::Local(held)
+            if homes.contains(held) || known.alias(*held).is_some_and(|whole| homes.contains(&whole)))
+    };
+    match inst {
+        InstKind::SetField { value, .. } | InstKind::SetIndex { value, .. } => is_home(value),
+        InstKind::Builtin { args, changes: true, .. } => args.iter().skip(1).any(is_home),
+        _ => false,
     }
 }
 

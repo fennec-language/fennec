@@ -364,6 +364,15 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
+        // Stored inside itself, as `one.kids[0] = one` is, it has another owner before it changes,
+        // so what changes is a copy: the value as it was goes inside, not the one holding it.
+        let value = if value == Operand::Local(local) && !steps.is_empty() {
+            let as_it_was = self.temporary(self.local_type(local));
+            self.emit(InstKind::Copy { dest: as_it_was, value }, span);
+            Operand::Local(as_it_was)
+        } else {
+            value
+        };
         let first_index =
             steps.iter().position(|step| matches!(step, Step::Index(_) | Step::Inside | Step::Member(_)));
         let Some(at) = first_index else {

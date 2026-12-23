@@ -1,0 +1,7 @@
+a[a[|] b[|]|] b[|]
+a[a[|] b[|]|] b[a[a[|] b[|]|]|all=c[a[a[|] b[|]|] b[a[a[|] b[|]|]|]|]]
+x[|x=x[|]]
+one[one[two[|]|]|]
+one[one[two[|]|]|me=one[one[two[|]|]|]]
+one[one[two[one[two[|]|]|]|]|me=one[one[two[|]|]|]]
+top[top[top[top[|]|] top[top[top[|]|]|]|] top[top[top[|]|]|]|]

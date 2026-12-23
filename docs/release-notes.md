@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A value can be stored inside itself,** as `many[0].folders = many` or `one.folders[0] = one`: what goes in is the value as it was. It went in as the same value that held it, so printing it never ended, and it was never let go of.
 - **An index is checked against every list it goes into.** In `grid[0][at] + grid[1][at]` only the first row was checked, so a shorter second row was read, or written, past its end. The same went for a list in a dict's values, a struct's field or an enum's case.
 - **A place a function gives another value keeps its changes to itself.** After `give(ref names, others)`, where `give` does `place = value`, `names.append("c")` could change `others` too. So could a change to a struct that holds one of its own kind.
 - **A list copied out of another value never changes with it.** `kept = [many[0].items]` could change when a function was given `ref many[0].items[0]`, and a `for ref` loop over a list held in two places could read the other one's changes.

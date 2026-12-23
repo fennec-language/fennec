@@ -223,6 +223,7 @@ std_url.fen
 std_url_hostile.fen
 std_uuid.fen
 stderr.fen
+stored_inside_itself.fen
 string_building.fen
 strings.fen
 struct_keys_native.fen

@@ -73,7 +73,8 @@ pub struct Layouts {
     /// that reach themselves through a list or a dict, and those that take long to describe.
     through_lists: Vec<u32>,
     /// The types a dict holds in its entries, in the order each was first asked for, which is the
-    /// number a dict's value word names one by here: a plain struct, or a string as its header.
+    /// number a dict's key or value word names one by here: a plain struct, or a string as its
+    /// header.
     /// The runtime's tables give each the kind of item that many after the types laid out through
     /// lists (see `Registry::numbered`).
     dict_values: std::cell::RefCell<Vec<Ty>>,
@@ -85,6 +86,9 @@ pub struct Layouts {
     /// The structs with no words at all: no fields, or only fields that are such structs. A dict
     /// keeps a value of one in a block, as before, since an entry has nowhere to hold it.
     wordless: BTreeSet<String>,
+    /// The types whose words say what's equal: held in place, of whole numbers and bools only,
+    /// however deep. A dict holds a key of one in its entry, and one of any other type in a block.
+    equal_by_words: BTreeSet<String>,
     /// The types decided to be blocks before anything was laid out, when they were (see
     /// [`boxed_types`]): no pass lays one of them out in place, and every other is.
     decided: Option<BTreeSet<String>>,
@@ -165,6 +169,7 @@ impl Layouts {
             in_place: InPlace { counted_fields: true, results: true },
             decided: Some(boxed.clone()),
             wordless: wordless(definitions),
+            equal_by_words: equal_by_words(definitions, boxed),
             ..Layouts::default()
         };
         for (name, def) in definitions {
@@ -718,10 +723,11 @@ impl Layouts {
         Some(Word::Str)
     }
 
-    /// The number a type goes by here as a dict's value held in the entry, a plain struct or a
-    /// string as its header: its place in the order such types were first asked for. It's asked for while types are still being laid
-    /// out, so it can't lean on how many are laid out through lists; the runtime's number for it
-    /// is worked out from this one once they all are (`dict_value_for_runtime`).
+    /// The number a type goes by here as a dict's key or value held in the entry, a plain struct or
+    /// a string as its header: its place in the order such types were first asked for. It's asked
+    /// for while types are still being laid out, so it can't lean on how many are laid out through
+    /// lists; the runtime's number for it is worked out from this one once they all are
+    /// (`dict_word_for_runtime`).
     pub(crate) fn dict_value_number(&self, value: Ty) -> Option<u32> {
         self.noted(AskedNow::DictValue(value));
         let mut values = self.dict_values.borrow_mut();
@@ -767,6 +773,7 @@ impl Layouts {
             noting: _,
             reading: _,
             wordless,
+            equal_by_words,
             decided,
             problem,
         } = self;
@@ -776,7 +783,8 @@ impl Layouts {
         let by_name: BTreeMap<&String, &u32> = by_name.iter().collect();
         let owners: BTreeMap<&String, &Vec<String>> = owners.iter().collect();
         let _ = writeln!(out, "{by_name:?}\n{owners:?}\n{:?}\n{through_lists:?}", blocks.borrow());
-        let _ = writeln!(out, "{:?}\n{wordless:?}\n{decided:?}\n{problem:?}", dict_values.borrow());
+        let _ = writeln!(out, "{:?}\n{wordless:?}\n{equal_by_words:?}", dict_values.borrow());
+        let _ = writeln!(out, "{decided:?}\n{problem:?}");
         out
     }
 
@@ -860,12 +868,12 @@ impl Layouts {
         self.dict_values.borrow().get(usize::try_from(number).ok()?).copied()
     }
 
-    /// A dict's value word as the runtime knows it: one held in the entry goes by its kind of
+    /// A dict's key or value word as the runtime knows it: one held in the entry goes by its kind of
     /// item's number in the runtime's tables, which come after the types laid out through lists
     /// (see `Registry::numbered`). Any other word is the same there as here.
     #[must_use]
-    pub fn dict_value_for_runtime(&self, value: Word) -> Word {
-        match value {
+    pub fn dict_word_for_runtime(&self, word: Word) -> Word {
+        match word {
             Word::InPlace(number) => {
                 let after = u32::try_from(self.through_lists.len()).unwrap_or(u32::MAX);
                 Word::InPlace(after.saturating_add(number))
@@ -943,6 +951,34 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
                 !found.contains(name)
                     && matches!(def, Written::Struct(fields) | Written::Tuple(fields)
                         if fields.iter().all(|(_, ty, _)| has_no_words(ty, &found)))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
+}
+
+/// The types among `definitions` whose words say what's equal, as [`Layouts::equal_by_words`] has
+/// them: those held in place with only whole numbers, bools and such types in them. A float's
+/// don't, as `0.0` equals `-0.0`, and nor does a block's address.
+fn equal_by_words(definitions: &[(String, Written)], boxed: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    loop {
+        let more: Vec<String> = definitions
+            .iter()
+            .filter(|(name, def)| {
+                !found.contains(name)
+                    && !boxed.contains(name)
+                    && matches!(def, Written::Struct(_) | Written::Tuple(_) | Written::Enum(_))
+                    && written_fields(def).all(|(_, ty, _)| match ty {
+                        Type::Int | Type::Bool => true,
+                        Type::Sized(num) => *num != fennec_check::Num::F32,
+                        Type::Named(inner) => found.contains(inner),
+                        _ => false,
+                    })
             })
             .map(|(name, _)| name.clone())
             .collect();
@@ -1320,8 +1356,9 @@ fn sized_word(num: fennec_check::Num) -> Word {
     }
 }
 
-/// How a dict holds keys of a type: numbers, strings, plain structs and enums, and, by its block,
-/// anything held by one, like a list. `held` is how a value of a type is held where the dict is.
+/// How a dict holds keys of a type: numbers, strings, structs and enums whose words say what's
+/// equal, all in the entry, and by its block any other struct or enum, and anything held by one,
+/// like a list. `held` is how a value of a type is held where the dict is.
 fn key_word(layouts: &Layouts, key: &Type, held: &dyn Fn(&Type) -> Ty) -> Option<Word> {
     match key {
         Type::Int => Some(Word::Int),
@@ -1334,8 +1371,13 @@ fn key_word(layouts: &Layouts, key: &Type, held: &dyn Fn(&Type) -> Ty) -> Option
         // A string key is held in the entry as its header.
         Type::Str => Some(Word::Text),
         _ => match held(key) {
-            // Keys are compared and hashed by their words, which only numbers can be, unless the
-            // runtime does it by what they hold.
+            value @ Ty::Struct(_)
+                if layouts.native_buffers
+                    && matches!(key, Type::Named(name) if layouts.equal_by_words.contains(name)) =>
+            {
+                layouts.dict_value_number(value).map(Word::InPlace)
+            }
+            // The runtime hashes and compares these by what they hold.
             Ty::Struct(id) => {
                 (layouts.native_buffers || !layouts.holds_counted(id)).then_some(Word::Plain(id))
             }
@@ -1444,7 +1486,7 @@ mod tests {
     use fennec_check::Type;
     use fennec_rt::embed::layout::{FIELDS, GEN_FAILURE, GEN_ITEM, GEN_PC, GEN_RESUME, GEN_STARTED};
 
-    use super::{Layouts, Written, generator_definition};
+    use super::{Layouts, Word, Written, generator_definition};
     use crate::{Block, ListItem, Registry, Ty};
 
     fn fields(names: &[(&str, Type)]) -> Vec<super::WrittenField> {
@@ -1624,5 +1666,52 @@ mod tests {
             ))))
         );
         assert_eq!(Layouts::default().ty(&list(list(Type::Int))), Ty::Obj);
+    }
+
+    /// A dict holds a key in its entry when the key's words say what's equal: whole numbers and
+    /// bools, however deep. A float's don't, as `0.0` equals `-0.0`, nor does a string's or a
+    /// list's address, and a type inside itself is a block.
+    #[test]
+    fn a_dict_holds_keys_equal_by_their_words_in_its_entries() {
+        let named = |name: &str| Type::Named(name.to_owned());
+        let of = |name: &str, ty: Type| (name.to_owned(), Written::Struct(fields(&[("it", ty)])));
+        let definitions = vec![
+            of("Whole", Type::Int),
+            of("Byte", Type::Sized(fennec_check::Num::U8)),
+            // Before what it holds, so finding both takes two passes.
+            of("Around", named("Turn")),
+            (
+                "Turn".to_owned(),
+                Written::Enum(vec![
+                    ("Left".to_owned(), Vec::new()),
+                    ("By".to_owned(), fields(&[("steps", Type::Int), ("fast", Type::Bool)])),
+                ]),
+            ),
+            ("Marker".to_owned(), Written::Struct(Vec::new())),
+            of("Half", Type::Float),
+            of("Small", Type::Sized(fennec_check::Num::F32)),
+            of("AroundHalf", named("Half")),
+            of("Name", Type::Str),
+            of("Row", Type::List(Box::new(Type::Int))),
+        ];
+        let layouts = Layouts::from_definitions(&definitions);
+        let in_entry: Vec<&str> = definitions
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .filter(|name| {
+                let dict = layouts.ty(&Type::Dict(Box::new(named(name)), Box::new(Type::Int)));
+                let Ty::Dict(key, _) = dict else { panic!("{name}: {dict:?}") };
+                matches!(key, Word::InPlace(_))
+            })
+            .collect();
+        assert_eq!(in_entry, ["Whole", "Byte", "Around", "Turn", "Marker"]);
+        let inside = vec![(
+            "Chain".to_owned(),
+            Written::Enum(vec![
+                ("End".to_owned(), Vec::new()),
+                ("Link".to_owned(), fields(&[("n", Type::Int), ("rest", named("Chain"))])),
+            ]),
+        )];
+        assert!(Layouts::from_definitions(&inside).equal_by_words.is_empty());
     }
 }

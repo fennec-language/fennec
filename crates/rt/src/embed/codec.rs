@@ -9,6 +9,7 @@ use fennec_syntax::Sources;
 pub use fennec_syntax::codec::{Decode, Encode, Reader, Writer};
 
 use super::Tables;
+use super::dicts::Word;
 use crate::packed::Element;
 
 impl Encode for Element {
@@ -80,6 +81,47 @@ impl Decode for Element {
     }
 }
 
+impl Encode for Word {
+    fn encode(&self, to: &mut Writer) {
+        let (tag, number) = match self {
+            Word::Int => (0, None),
+            Word::Float => (1, None),
+            Word::Bool => (2, None),
+            Word::Str => (3, None),
+            Word::Nothing => (4, None),
+            Word::Text => (5, None),
+            Word::U64 => (6, None),
+            Word::F32 => (7, None),
+            Word::Plain(number) => (8, Some(number)),
+            Word::Block(number) => (9, Some(number)),
+            Word::InPlace(number) => (10, Some(number)),
+        };
+        to.tag(tag);
+        if let Some(number) = number {
+            number.encode(to);
+        }
+    }
+}
+
+impl Decode for Word {
+    fn decode(from: &mut Reader<'_>) -> Option<Self> {
+        Some(match from.tag()? {
+            0 => Word::Int,
+            1 => Word::Float,
+            2 => Word::Bool,
+            3 => Word::Str,
+            4 => Word::Nothing,
+            5 => Word::Text,
+            6 => Word::U64,
+            7 => Word::F32,
+            8 => Word::Plain(Decode::decode(from)?),
+            9 => Word::Block(Decode::decode(from)?),
+            10 => Word::InPlace(Decode::decode(from)?),
+            _ => return None,
+        })
+    }
+}
+
 /// What a compiled executable carries: its program, the files to show failures in, and
 /// the tables its native code refers to by number.
 pub struct Image {
@@ -102,6 +144,7 @@ impl Image {
         tables.shapes.encode(&mut to);
         tables.cells.encode(&mut to);
         tables.blocks.encode(&mut to);
+        tables.dicts.encode(&mut to);
         tables.str_shape.encode(&mut to);
         self.literals.encode(&mut to);
         to.into_bytes()
@@ -120,6 +163,7 @@ impl Image {
             shapes: Decode::decode(from)?,
             cells: Decode::decode(from)?,
             blocks: Decode::decode(from)?,
+            dicts: Decode::decode(from)?,
             str_shape: Decode::decode(from)?,
             ..Tables::default()
         };
@@ -130,7 +174,7 @@ impl Image {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decode, Encode, Image, Reader, Writer};
+    use super::{Decode, Encode, Image, Reader, Word, Writer};
     use crate::packed::Element;
 
     fn round_trip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) {
@@ -179,6 +223,21 @@ mod tests {
             fields: vec![("_0".into(), Element::Int), ("_1".into(), Element::Float)],
             tuple: true,
         });
+        for word in [
+            Word::Int,
+            Word::Float,
+            Word::Bool,
+            Word::Str,
+            Word::Nothing,
+            Word::Text,
+            Word::U64,
+            Word::F32,
+            Word::Plain(1),
+            Word::Block(2),
+            Word::InPlace(3),
+        ] {
+            round_trip(&(word, Word::Int));
+        }
         round_trip(&Element::Boxed(4));
         round_trip(&Element::Maybe(std::rc::Rc::new(Element::Str)));
     }

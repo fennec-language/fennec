@@ -100,14 +100,29 @@ impl std::fmt::Write for Written {
 /// as a `def str` that divides by zero does: what's after it isn't written, and the failure is there
 /// for what called this.
 pub(in crate::embed) fn shown(address: u64) -> String {
-    let mut out = with(|state| {
+    finished(with(|state| {
         let mut out = Written::default();
         match state.heap.block(address) {
             Some(block) if is_text(state, block) => out.push_str(&block_text(block)),
             _ => whole(state, address, &mut out),
         }
         out
-    });
+    }))
+}
+
+/// `shown` for a value that's in no block, given as its words: a dict's key held in place, which
+/// holds no blocks.
+pub(in crate::embed) fn shown_in_place(element: &Element, words: &[u64]) -> String {
+    finished(with(|state| {
+        let mut out = Written::default();
+        item(state, element, &mut words.iter(), &mut out);
+        out
+    }))
+}
+
+/// Text with what native code has to write in its place. What's noted is only that: a block has
+/// been written by `whole` already.
+fn finished(mut out: Written) -> String {
     let mut text = String::new();
     for (before, later) in out.done.drain(..) {
         text.push_str(&before);

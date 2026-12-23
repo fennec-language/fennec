@@ -6,7 +6,8 @@ name: Fuzzing
 # fault of whichever change happens to be running.
 on:
   schedule:
-    - cron: "43 4 * * *"
+    # With the other nightly runs, for the reasons in `proofs.yml`.
+    - cron: "43 21 * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,18 +26,24 @@ defaults:
 jobs:
   fuzz:
     name: Fuzz (${{ matrix.name }})
+    # One of the six machines the nightly runs share: see `proofs.yml`.
+    concurrency:
+      group: night-${{ matrix.night }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
         include:
           # Optimized for speed, keeping the checks that catch a mistake in the arithmetic.
           - name: checked
+            night: 1
             toolchain: ""
             flags: -C overflow-checks=on -C debug-assertions=on
             target: ""
             only: ""
           # AddressSanitizer needs a nightly compiler, and the standard library built for it.
           - name: AddressSanitizer
+            night: 1
             toolchain: nightly
             flags: -Zsanitizer=address -C overflow-checks=on -C debug-assertions=on
             target: x86_64-unknown-linux-gnu
@@ -47,6 +54,7 @@ jobs:
           # edited a piece at a time must check and build, reusing what the build before kept, as
           # it does from nothing.
           - name: LLVM
+            night: 3
             toolchain: ""
             flags: ""
             target: ""
@@ -56,6 +64,7 @@ jobs:
           # Postgres's messages, the Router's paths, the values a page renders, numbers, times and
           # base64.
           - name: Readers
+            night: 4
             toolchain: ""
             flags: ""
             target: ""
@@ -63,6 +72,7 @@ jobs:
           # Random, well-typed programs, each built as a dev build and with --release, which have to
           # print the same as each other and as a reference evaluator.
           - name: Programs
+            night: 4
             toolchain: ""
             flags: ""
             target: ""
@@ -75,6 +85,7 @@ jobs:
           # one. And a recording changed where the input says, which has to replay or be said to be
           # damaged, never crash or get stuck.
           - name: Replay
+            night: 3
             toolchain: ""
             flags: ""
             target: ""

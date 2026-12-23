@@ -809,7 +809,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failing_input_says_why() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("fennec-fuzz-why-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let worker = dir.join("worker");
@@ -820,8 +819,7 @@ mod tests {
             printf '\\001\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\n\
             echo 'why input 1 failed' >&2\n\
             exit 3\n";
-        std::fs::write(&worker, script).unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_worker(&worker, script);
         let run = super::Run {
             fennec_fuzz: &worker,
             target: &crate::targets::UTF8,
@@ -837,6 +835,18 @@ mod tests {
         assert!(said.ends_with("why input 1 failed\n"), "{said:?}");
     }
 
+    /// Writes a script for a test to run as its worker, by a shell of its own. Were it written here, a
+    /// process another test starts meanwhile would take a copy of the open file with it, and Linux
+    /// refuses to run a file something can still write: "Text file busy".
+    #[cfg(unix)]
+    fn write_worker(path: &std::path::Path, script: &str) {
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .args([path.as_os_str(), script.as_ref()])
+            .status();
+        assert!(written.unwrap().success());
+    }
+
     /// Only inputs a worker finished are counted: every one when it notes the end, those before the
     /// one it was stopped in at the deadline, and none when it ends having noted nothing, as a
     /// worker that dies at its start does. The one stopped at the deadline starts in the run's
@@ -845,15 +855,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn only_inputs_a_worker_finished_are_counted() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("fennec-fuzz-counted-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let note =
             |number: u8| format!("printf '\\{number:03o}\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\n");
         let counted = |name: &str, body: &str, seconds: Option<u64>| {
             let worker = dir.join(name);
-            std::fs::write(&worker, format!("#!/bin/sh\n{body}")).unwrap();
-            std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_worker(&worker, &format!("#!/bin/sh\n{body}"));
             let run = super::Run {
                 fennec_fuzz: &worker,
                 target: &crate::targets::UTF8,

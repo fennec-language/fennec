@@ -258,6 +258,9 @@ pub struct Tables {
     pub cells: Vec<u64>,
     /// The kinds of block a dict's values can be, by the number `dicts::Word::Block` has.
     pub blocks: Vec<Rc<crate::packed::Element>>,
+    /// The keys and values of each kind of dict whose keys are held in place, by the number its
+    /// shape goes by (see `dicts::numbered_shape`).
+    pub dicts: Vec<(dicts::Word, dicts::Word)>,
     /// The shape number strings' blocks have.
     pub str_shape: u64,
     /// Blocks that live for the whole run, like string literals, made while compiling so
@@ -710,9 +713,6 @@ struct State {
     /// What it was given on its command line, as `args`.
     arguments: Vec<String>,
     failure: Option<Diagnostic>,
-    /// For each of the program's shapes, whether a plain key of it is hashed by what it holds,
-    /// as its floats and blocks, rather than by its words: what a dict asks of every key.
-    keys_by_value: Box<[bool]>,
     /// The calls the failure has left so far on its way out, innermost first: where each called
     /// what it came out of. Started again by each new failure.
     trace: Trace,
@@ -723,6 +723,9 @@ struct State {
     /// time a dict of values in place asks: its width is a walk over the kind's type, which every
     /// call for such a dict would otherwise make.
     value_widths: std::cell::OnceCell<Box<[usize]>>,
+    /// How each kind of dict in `Tables::dicts` lays out its entries, worked out the first time
+    /// one asks: `None` for one whose kinds the tables don't have.
+    numbered_dicts: std::cell::OnceCell<Box<[Option<dicts::Layout>]>>,
     /// Where each kind's words name blocks when it's sent or taken as a message's words, worked
     /// out the first time a message is (see `channels::words`): `None` for a kind that isn't flat.
     message_plans: std::cell::OnceCell<Box<[Option<channels::MessagePlan>]>>,
@@ -826,7 +829,6 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
     let name_ids = tables.names.iter().zip(0_i64..).map(|(name, id)| (name.clone(), id)).collect();
     set_failed(0);
     threads::run_starts();
-    let keys_by_value = tables.shapes.iter().map(|shape| dicts::by_what_it_holds(shape)).collect();
     STATE.set(Some(State {
         output,
         regexes: crate::stdlib::re::Regexes::default(),
@@ -841,10 +843,10 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
         arguments,
         tables,
         failure: None,
-        keys_by_value,
         trace: Trace::default(),
         dict_value: std::cell::OnceCell::new(),
         value_widths: std::cell::OnceCell::new(),
+        numbered_dicts: std::cell::OnceCell::new(),
         message_plans: std::cell::OnceCell::new(),
         message_lists: (Vec::new(), Vec::new()),
     }));

@@ -599,7 +599,7 @@ mod tests {
         // Entry `n`'s address and its value, three words wide: hash, key, value.
         let entry = |dict: i64, n: i64| {
             let slots = i64::try_from(word(dict, 32).unwrap()).unwrap() + 1;
-            dict + 8 * (i64::try_from(DICT_HEADER_WORDS).unwrap() + slots + 3 * n)
+            dict + 8 * (i64::try_from(DICT_HEADER_WORDS).unwrap() + slots / 2 + 3 * n)
         };
         let value = |dict: i64, n: i64| word(dict, i32::try_from(entry(dict, n) - dict).unwrap() + 16);
         let marked = lists::MARKED | 1;

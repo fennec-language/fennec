@@ -172,3 +172,8 @@ crates/lint/src/flow.rs
 replace < with <= in chained_compare
 let one_chain = |lhs: &Expr, rhs: &Expr| rhs.span.start < lhs.span.end;
 The two sides of an `and` written out have ` and ` between them, and a chain's share what's in the middle, so one never starts just where the other ends.
+
+crates/rt/src/embed/dicts.rs
+replace > with >= in shape_kinds
+if shape > BELOW_COUNTED_DOWN {
+Changes only the shape just below every dict's that's counted down from the top, which is no dict's: it's far past every pair counted up from the string shape, so either way there's no kind to give.

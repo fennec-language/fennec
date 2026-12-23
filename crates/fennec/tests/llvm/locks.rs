@@ -2396,7 +2396,8 @@ def main(net: Net, stdout: Stdout):
     let ask = |path: &str| -> std::io::Result<String> {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
         stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes())?;
+        stream
+            .write_all(format!("GET {path} HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n").as_bytes())?;
         let mut heard = String::new();
         let _ = stream.read_to_string(&mut heard);
         let status = heard.split(' ').nth(1).unwrap_or_default();

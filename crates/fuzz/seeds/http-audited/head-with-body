@@ -2,6 +2,7 @@ GET /ok HTTP/1.1
 Host: h
 
 HEAD / HTTP/1.1
+Host: h
 Content-Length: 2
 
 abGET /ok HTTP/1.1

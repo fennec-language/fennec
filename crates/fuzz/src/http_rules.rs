@@ -303,6 +303,10 @@ fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
         Err(Early::Refused(status)) => return refused(status),
         Err(Early::Stop(stop)) => return Err(stop),
     };
+    // Every HTTP/1.1 request names its host, a whole URL's too.
+    if *version == "HTTP/1.1" && !headers.iter().any(|(name, _)| name == "host") {
+        return refused(400);
+    }
     if let Some(host) = host {
         headers.retain(|(name, _)| name != "host");
         headers.push(("host".to_owned(), host));
@@ -821,9 +825,12 @@ mod tests {
         assert_eq!(answers_before_end(b"GET"), Vec::<bool>::new());
         assert_eq!(wanted(b"GET").0.len(), 1);
         assert_eq!(answers_before_end(b"GET / HTTP/1.1\r\nHost: h"), Vec::<bool>::new());
-        assert_eq!(answers_before_end(b"POST / HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"), Vec::<bool>::new());
         assert_eq!(
-            answers_before_end(&[ok.as_slice(), b"HEAD / HTTP/1.1\r\n\r\nGET / HT"].concat()),
+            answers_before_end(b"POST / HTTP/1.1\r\nhost: h\r\nContent-Length: 5\r\n\r\nab"),
+            Vec::<bool>::new()
+        );
+        assert_eq!(
+            answers_before_end(&[ok.as_slice(), b"HEAD / HTTP/1.1\r\nhost: h\r\n\r\nGET / HT"].concat()),
             [false, true]
         );
         assert_eq!(answers_before_end(b"GET / HTTP/1.1\nHost: h\r\n\r\n"), [false]);
@@ -832,7 +839,7 @@ mod tests {
             ok.as_slice(),
             b"GET",
             b"GET / HTTP/1.1\r\nHost: h",
-            b"GET / HTTP/1.1\r\n\r\nPOST / HTTP/1.1\r\n",
+            b"GET / HTTP/1.1\r\nhost: h\r\n\r\nPOST / HTTP/1.1\r\nhost: h\r\n",
         ] {
             let all: Vec<bool> =
                 wanted(input).0.iter().map(|wanted| matches!(wanted, Wanted::Head)).collect();
@@ -855,14 +862,14 @@ mod tests {
             let bare_first = format!("{}\n\n", "G".repeat(MOST_HEADER_BYTES + past));
             assert_eq!(refused(bare_first.as_bytes()), Some(414), "{past}");
             let bare_header =
-                format!("GET / HTTP/1.1\r\nx-a: {}\n\r\n", "b".repeat(MOST_HEADER_BYTES + past));
+                format!("GET / HTTP/1.1\r\nhost: h\r\nx-a: {}\n\r\n", "b".repeat(MOST_HEADER_BYTES + past));
             assert_eq!(refused(bare_header.as_bytes()), Some(431), "{past}");
         }
         // Before the input's end, a line that hasn't ended is refused once it's past the room.
         let unended_first = "a".repeat(MOST_HEADER_BYTES + 10);
         assert_eq!(answers_before_end(unended_first.as_bytes()), [false]);
         let unended_header = format!(
-            "GET / HTTP/1.1\r\nHost: x\r\n\r\nPOST /echo HTTP/1.1\r\nContent{}",
+            "GET / HTTP/1.1\r\nHost: x\r\n\r\nPOST /echo HTTP/1.1\r\nhost: h\r\nContent{}",
             "9".repeat(MOST_HEADER_BYTES)
         );
         assert_eq!(answers_before_end(unended_header.as_bytes()), [false, false]);
@@ -874,7 +881,7 @@ mod tests {
     /// data a 400, and a trailer past what's left of the framing's 1 MiB a 431.
     #[test]
     fn a_chunked_bodys_framing_line_is_refused_once_its_past_its_most() {
-        let head = "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let head = "POST / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n";
         let refused = |input: &[u8]| match wanted(input).0.as_slice() {
             [Wanted::Refused(status)] => Some(*status),
             _ => None,
@@ -927,8 +934,9 @@ mod tests {
         assert_eq!(headers, &[("host".to_owned(), "h".to_owned()), ("x-y".to_owned(), "z".to_owned())]);
         assert_eq!(body, b"hi");
         // A whole URL's host stands for the `host` header, and its path is the path.
-        let (answers, _) =
-            wanted(b"GET HTTP://h:8/a?b=c HTTP/1.1\r\nHost: other\r\n\r\nGET http://h HTTP/1.1\r\n\r\n");
+        let (answers, _) = wanted(
+            b"GET HTTP://h:8/a?b=c HTTP/1.1\r\nHost: other\r\n\r\nGET http://h HTTP/1.1\r\nhost: h\r\n\r\n",
+        );
         let [Wanted::Echoed { path, query, headers, .. }, Wanted::Echoed { path: bare, .. }] =
             answers.as_slice()
         else {
@@ -941,8 +949,8 @@ mod tests {
         // A header sent twice has its values joined, `cookie`'s with `; `, and `connection` is a
         // list, so `keep-alive, close` closes and nothing after it is answered.
         let (answers, _) = wanted(
-            b"GET / HTTP/1.1\r\nX-A: 1\r\nCookie: a=1\r\nX-A: 2\r\nCookie: b=2\r\n\
-              Connection: keep-alive, close\r\n\r\nGET /next HTTP/1.1\r\n\r\n",
+            b"GET / HTTP/1.1\r\nhost: h\r\nX-A: 1\r\nCookie: a=1\r\nX-A: 2\r\nCookie: b=2\r\n\
+              Connection: keep-alive, close\r\n\r\nGET /next HTTP/1.1\r\nhost: h\r\n\r\n",
         );
         let [Wanted::Echoed { headers, .. }] = answers.as_slice() else {
             assert_eq!(answers.len(), 1, "{answers:?}");
@@ -957,32 +965,34 @@ mod tests {
         assert_eq!(answers.len(), 2, "{answers:?}");
         // A first line longer than a whole head may be, and one of a mebibyte, more than the
         // runtime reads into any line, whatever ends it.
-        let long_target = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MOST_HEADER_BYTES));
+        let long_target = format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "a".repeat(MOST_HEADER_BYTES));
         let long_line = format!("{}\n", "G".repeat((1 << 20) + 3));
         for (asked, status) in [
-            (&b"GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx"[..], 400),
-            (b"GET / HTTP/1.1\r\nAuthorization: a\r\nauthorization: b\r\n\r\n", 400),
+            (&b"GET / HTTP/1.1\r\nhost: h\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx"[..], 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nAuthorization: a\r\nauthorization: b\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\nHost: a\r\nHost: a\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", 501),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nX-A: 1\r\n\r\n", 400),
+            (b"GET http://h/ HTTP/1.1\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", 501),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", 400),
             (b"GET / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab", 413),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3 x\r\nabc\r\n0\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nno colon\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\n folded\r\n\r\n", 400),
-            (b"GET  / HTTP/1.1\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab", 413),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n3 x\r\nabc\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nno colon\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\n folded\r\n\r\n", 400),
+            (b"GET  / HTTP/1.1\r\nhost: h\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\nHost : h\r\n\r\n", 400),
-            (b"GET / HTTP/1.1\r\nContent-Length: +1\r\n\r\nx", 400),
+            (b"GET / HTTP/1.1\r\nhost: h\r\nContent-Length: +1\r\n\r\nx", 400),
             (b"GET / HTTP/1.1\nHost: a\r\n\r\n", 400),
-            (b"\nGET / HTTP/1.1\r\n\r\n", 400),
+            (b"\nGET / HTTP/1.1\r\nhost: h\r\n\r\n", 400),
             (long_target.as_bytes(), 414),
-            (b"GET abc HTTP/1.1\r\n\r\n", 400),
-            (b"GET * HTTP/1.1\r\n\r\n", 400),
-            (b"GET http://u@h/ HTTP/1.1\r\n\r\n", 400),
-            (b"GET http:///a HTTP/1.1\r\n\r\n", 400),
-            (b"GET ftp://h/a HTTP/1.1\r\n\r\n", 400),
+            (b"GET abc HTTP/1.1\r\nhost: h\r\n\r\n", 400),
+            (b"GET * HTTP/1.1\r\nhost: h\r\n\r\n", 400),
+            (b"GET http://u@h/ HTTP/1.1\r\nhost: h\r\n\r\n", 400),
+            (b"GET http:///a HTTP/1.1\r\nhost: h\r\n\r\n", 400),
+            (b"GET ftp://h/a HTTP/1.1\r\nhost: h\r\n\r\n", 400),
             (long_line.as_bytes(), 414),
         ] {
             let (answers, _) = wanted(asked);

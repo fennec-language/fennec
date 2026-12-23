@@ -172,3 +172,8 @@ crates/lint/src/flow.rs
 replace < with <= in chained_compare
 let one_chain = |lhs: &Expr, rhs: &Expr| rhs.span.start < lhs.span.end;
 The two sides of an `and` written out have ` and ` between them, and a chain's share what's in the middle, so one never starts just where the other ends.
+
+crates/oracle/src/interp/expr.rs
+delete ! in Interp::eval
+if !matches!(left, Value::Instance(_))
+Chooses only whether what `in` looks in is read where it is or worked out first. Read where it is, a list that holds a struct goes to the same search as one worked out, and nothing else equals a struct, so either way finds the same.

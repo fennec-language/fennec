@@ -176,7 +176,7 @@ fn send(server: &Server, kept: &mut Option<TcpStream>, kind: &str, n: usize) -> 
         "hangup" => {
             let mut stream = connect()?;
             stream
-                .write_all(b"POST /note?n=1 HTTP/1.1\r\ncontent-length: 100\r\n\r\nhalf")
+                .write_all(b"POST /note?n=1 HTTP/1.1\r\nhost: h\r\ncontent-length: 100\r\n\r\nhalf")
                 .map_err(during("writing half a request"))?;
             drop(stream);
             // A hangup waits for nothing, so on a loaded machine the client could open connections

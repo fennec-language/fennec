@@ -491,22 +491,19 @@ jobs:
   # here, and every LLVM test, the examples' output among them, has to pass. It runs through
   # `ci-windows-macos.yml`, or by hand, and not on a pull request.
   #
-  # The LLVM tests run in three parts, by the first letter of their names: "a", "b" to "p", and
-  # the rest. On 2026-11-17 they took 21 to 29 minutes in one job, 33% apart on the same commit,
-  # and the runtimes and the tests 9 to 12 more to build, so 4 of 20 runs on main ran out of 40
-  # minutes. Split in two halves, "a" and the rest, the rest grew to 17 to 23 minutes of tests on
-  # 2026-11-18 and ran out of 40 minutes on a slow runner while still passing; "a" took 8 to 12.
-  # By when each test finished in those runs, "b" to "p" take 9 to 14 minutes, and the rest, with
-  # the long `tuples_` tests, 7 to 11, so a slow runner's 2 to set up, 3 to 13 to build the
-  # runtimes and 2 to 6 to build the tests leave each part a few minutes inside the limit.
+  # The LLVM tests run in four parts, each taking every fourth name of the list, so the parts stay
+  # even as tests are added. Split by the first letter of their names, "a" grew from 8 to 12 minutes
+  # on 2026-11-18 to 500 of 811 tests, and on 2026-12-23, on a slow runner that took 22 minutes to
+  # build with no cache, it ran out of 40 minutes with 410 of them passed and none failed. The other
+  # two parts took 7 and 9 minutes of tests that night, so a quarter of all of it is about 10.
   x86-mac:
-    name: Native code on x86-64 macOS (${{ matrix.part }})
+    name: Native code on x86-64 macOS (part ${{ matrix.part }} of 4)
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.intel_mac == 'true' && needs.changes.outputs.covered != 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: ['llvm::a', 'llvm::b to p', 'the rest']
+        part: [1, 2, 3, 4]
     runs-on: macos-15-intel
     timeout-minutes: 40
     env:
@@ -529,10 +526,7 @@ jobs:
             cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
             cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
           done
-      # Each `llvm::` test is in a module, as `llvm::locks::a_lock_block_gives_its_last_line`, and
-      # the parts go by the first letter of its own name, after the module: those starting with
-      # `a`; those starting with `b` to `p`; and every other, so a test whose name starts with any
-      # other letter still runs in one of them. They're listed, then run by their whole names.
+      # They're listed, then every fourth is run by its whole name, counting from the part's number.
       - name: Run its part of the LLVM tests
         shell: bash
         env:
@@ -540,18 +534,10 @@ jobs:
         run: |
           listed=$(cargo test --locked -p fennec --test fennec -- --list 'llvm::' | sed -n 's/: test$//p')
           part=()
+          at=0
           while IFS= read -r name; do
-            first=${name##*::}
-            first=${first:0:1}
-            case "$PART" in
-              'llvm::a') [ "$first" = a ] || continue ;;
-              'llvm::b to p') case "$first" in [b-p]) ;; *) continue ;; esac ;;
-              'the rest') case "$first" in [a-p]) continue ;; esac ;;
-              *)
-                echo "there's no part $PART of the LLVM tests"
-                exit 1
-                ;;
-            esac
+            at=$((at + 1))
+            [ $((at % 4)) = $((PART % 4)) ] || continue
             part+=("$name")
           done <<< "$listed"
           [ ${#part[@]} -gt 0 ] || { echo "part $PART of the LLVM tests has none"; exit 1; }

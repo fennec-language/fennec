@@ -169,9 +169,7 @@ every-borrow-lives-in-block | refused | docs/claims/what-a-with-lends-cant-escap
 typical-game-uses-none-beyond | explains | read
 shared-t-type-goes-in | runs | docs/claims/shared-in-fields-and-collections.fen examples/locks.fen
 works-any-type | runs | docs/claims/shared-in-fields-and-collections.fen
-not-built-yet-shared-value | not built
-compile-error-says-write-type | refused | docs/claims/shared-type-parameter-refused.fen crates/check/tests/shared.rs::a_shared_value_of_a_type_parameter_isnt_built_yet
-generic-struct-may-still-hold | runs | docs/claims/generic-struct-holds-a-written-out-shared.fen
+that-type-may-hold-parameter | runs | docs/claims/shared-of-a-type-parameter.fen docs/claims/generic-struct-holds-a-written-out-shared.fen
 shared-value-made-in-function | runs | docs/claims/shared-is-one-value.fen docs/claims/generic-struct-holds-a-written-out-shared.fen docs/claims/no-top-level-shared-refused.fen
 there-no-top-level-shared | refused | docs/claims/no-top-level-shared-refused.fen docs/claims/top-level-shared-name-refused.fen
 making-one-from-plain-value | refused | docs/claims/plain-value-never-becomes-shared-refused.fen

@@ -174,7 +174,13 @@ fn large_hostile_inputs_run_clean() {
     let _beside = beside_others();
     // A packed `list[int]`'s header, up to where the count of its items starts, from its seed.
     let ints = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("seeds/pack/ints.bin")).unwrap();
-    let inputs = [large_data(ints.get(..16).unwrap_or_default()), large_messages(), large_text()].concat();
+    let inputs = [
+        large_data(ints.get(..16).unwrap_or_default()),
+        large_messages(),
+        large_postgres_messages(),
+        large_text(),
+    ]
+    .concat();
     let dir = std::env::temp_dir().join(format!("fennec-fuzz-large-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for (at, (target, what, input)) in inputs.iter().enumerate() {
@@ -304,49 +310,62 @@ fn large_data(header: &[u8]) -> Vec<(&'static str, &'static str, Vec<u8>)> {
     ]
 }
 
-/// Large inputs for the readers of what comes over a connection: HTTP both ways and Postgres.
+/// Large inputs for the readers of what comes over an HTTP connection, both ways.
 fn large_messages() -> Vec<(&'static str, &'static str, Vec<u8>)> {
     vec![
         ("http-server", "a million blank lines", "\r\n".repeat(1_000_000).into_bytes()),
         (
             "http-server",
             "10,000 headers",
-            format!("GET / HTTP/1.1\r\n{}\r\n", "x-a: b\r\n".repeat(10_000)).into_bytes(),
+            format!("GET / HTTP/1.1\r\nhost: h\r\n{}\r\n", "x-a: b\r\n".repeat(10_000)).into_bytes(),
         ),
-        ("http-server", "20,000 requests in a row", "GET / HTTP/1.1\r\n\r\n".repeat(20_000).into_bytes()),
+        (
+            "http-server",
+            "20,000 requests in a row",
+            "GET / HTTP/1.1\r\nhost: h\r\n\r\n".repeat(20_000).into_bytes(),
+        ),
         (
             "http-server",
             "a header line of a million bytes",
-            format!("GET / HTTP/1.1\r\nx-a: {}\r\n\r\n", "b".repeat(1_000_000)).into_bytes(),
+            format!("GET / HTTP/1.1\r\nhost: h\r\nx-a: {}\r\n\r\n", "b".repeat(1_000_000)).into_bytes(),
         ),
         (
             "http-server",
             "a request line of a million bytes",
-            format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(1_000_000)).into_bytes(),
+            format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "a".repeat(1_000_000)).into_bytes(),
         ),
         (
             "http-server",
             "a body said to be 2^63 bytes",
-            b"POST / HTTP/1.1\r\nContent-Length: 9223372036854775807\r\n\r\nab".to_vec(),
+            b"POST / HTTP/1.1\r\nhost: h\r\nContent-Length: 9223372036854775807\r\n\r\nab".to_vec(),
         ),
         (
             "http-server",
             "a body said to be 2^64 bytes",
-            b"POST / HTTP/1.1\r\nContent-Length: 18446744073709551616\r\n\r\nab".to_vec(),
+            b"POST / HTTP/1.1\r\nhost: h\r\nContent-Length: 18446744073709551616\r\n\r\nab".to_vec(),
         ),
-        ("http-server", "a negative length", b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\nab".to_vec()),
+        (
+            "http-server",
+            "a negative length",
+            b"POST / HTTP/1.1\r\nhost: h\r\nContent-Length: -1\r\n\r\nab".to_vec(),
+        ),
         (
             "http-server",
             "two lengths",
-            b"POST / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc".to_vec(),
+            b"POST / HTTP/1.1\r\nhost: h\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc".to_vec(),
         ),
         (
             "http-server",
             "a chunk said to be 2^72 bytes",
-            b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab".to_vec(),
+            b"POST / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab"
+                .to_vec(),
         ),
-        ("http-server", "a header that isn't UTF-8", b"GET / HTTP/1.1\r\nx-a: \xff\xfe\r\n\r\n".to_vec()),
-        ("http-server", "a path that isn't UTF-8", b"GET /\xff\xfe HTTP/1.1\r\n\r\n".to_vec()),
+        (
+            "http-server",
+            "a header that isn't UTF-8",
+            b"GET / HTTP/1.1\r\nhost: h\r\nx-a: \xff\xfe\r\n\r\n".to_vec(),
+        ),
+        ("http-server", "a path that isn't UTF-8", b"GET /\xff\xfe HTTP/1.1\r\nhost: h\r\n\r\n".to_vec()),
         (
             "http-client",
             "a status line of a million bytes",
@@ -372,6 +391,12 @@ fn large_messages() -> Vec<(&'static str, &'static str, Vec<u8>)> {
             "a chunk said to be 2^72 bytes",
             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab".to_vec(),
         ),
+    ]
+}
+
+/// Large inputs for the reader of what a Postgres server sends.
+fn large_postgres_messages() -> Vec<(&'static str, &'static str, Vec<u8>)> {
+    vec![
         ("postgres", "a message said to be 2 GB", b"R\x7f\xff\xff\xff".to_vec()),
         ("postgres", "a message said to be -1 bytes", b"R\xff\xff\xff\xff".to_vec()),
     ]

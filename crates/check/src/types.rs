@@ -371,6 +371,11 @@ impl Type {
         }
     }
 
+    /// How deep the types in it nest: 1 for an `int`, 3 for a `list[list[int]]`.
+    pub(crate) fn depth(&self) -> usize {
+        1 + self.children().into_iter().map(Type::depth).max().unwrap_or(0)
+    }
+
     /// The types directly inside this one.
     pub(crate) fn children(&self) -> Vec<&Type> {
         match self {

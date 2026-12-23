@@ -122,16 +122,16 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n/a";
     // Kept alive, answered, and then waiting for a next request.
     let mut idle = connected(port)?;
-    idle.write_all(b"GET /a HTTP/1.1\r\n\r\n")?;
+    idle.write_all(b"GET /a HTTP/1.1\r\nhost: h\r\n\r\n")?;
     let mut first = vec![0; answer.len()];
     idle.read_exact(&mut first)?;
     assert_eq!(first, answer);
     // Partway through a request, finished after the stop.
     let mut partway = connected(port)?;
-    partway.write_all(b"GET /b HTTP/1.1\r\n")?;
+    partway.write_all(b"GET /b HTTP/1.1\r\nhost: h\r\n")?;
     // Partway through one it never finishes.
     let mut stuck = connected(port)?;
-    stuck.write_all(b"GET /c HTTP/1.1\r\n")?;
+    stuck.write_all(b"GET /c HTTP/1.1\r\nhost: h\r\n")?;
     // The server has taken each before it's asked to stop, as its live count says.
     serving(&dir.join("live"), 3);
     terminate(&server)?;
@@ -213,9 +213,9 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     let mut busy = connected(port)?;
-    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut crashed = connected(port)?;
-    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut answered = String::new();
     crashed.read_to_string(&mut answered)?;
     assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
@@ -287,9 +287,9 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     let mut busy = connected(port)?;
-    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut crashed = connected(port)?;
-    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut answered = String::new();
     crashed.read_to_string(&mut answered)?;
     assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
@@ -311,7 +311,7 @@ fn a_server_asked_to_stop_mid_answer_says_it_closes() -> std::io::Result<()> {
     }
     let (dir, server, port, printed) = stopping_server("server_until_mid_answer", "60s")?;
     let mut working = connected(port)?;
-    working.write_all(b"GET /slow HTTP/1.1\r\n\r\n")?;
+    working.write_all(b"GET /slow HTTP/1.1\r\nhost: h\r\n\r\n")?;
     // The handler's at work before the stop, and answers only once the server has taken it. Timed
     // instead, a slow machine could send the stop after the answer (2026-12-23).
     until("the handler to start", || dir.join("working").exists());
@@ -1168,12 +1168,13 @@ def main(net: Net, stdout: Stdout):
     };
     // A body far bigger than the server takes, still being sent when it answers.
     let mut big = connect()?;
-    big.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")?;
+    big.write_all(b"POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: 99999999\r\n\r\n")?;
     let _ = big.write_all(&vec![b'x'; 4 << 20]);
     let too_big = heard(&mut big);
     // Answers first, then a refusal, with the rest of what was sent unread.
     let mut pipelined = connect()?;
-    pipelined.write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\nNOT HTTP\r\n\r\n")?;
+    pipelined
+        .write_all(b"GET /a HTTP/1.1\r\nhost: h\r\n\r\nGET /b HTTP/1.1\r\nhost: h\r\n\r\nNOT HTTP\r\n\r\n")?;
     let _ = pipelined.write_all(&vec![b'y'; 1 << 20]);
     let refused_after = heard(&mut pipelined);
     drop(server);
@@ -1239,7 +1240,7 @@ fn body_client(port: u16) -> std::io::Result<std::net::TcpStream> {
 fn small_body(port: u16) -> std::io::Result<String> {
     use std::io::{Read as _, Write as _};
     let mut stream = body_client(port)?;
-    stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
+    stream.write_all(b"POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
     let mut heard = Vec::new();
     let _ = stream.read_to_end(&mut heard);
     Ok(String::from_utf8_lossy(&heard).into_owned())
@@ -1297,7 +1298,9 @@ fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<
     for head in 0..26 {
         let mut stream = body_client(port)?;
         let length = if head < 25 { MOST_BODY } else { 6_291_456 };
-        stream.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {length}\r\n\r\n").as_bytes())?;
+        stream.write_all(
+            format!("POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: {length}\r\n\r\n").as_bytes(),
+        )?;
         heads.push(stream);
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1311,9 +1314,9 @@ fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<
         let mut stream = body_client(port)?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
         let head = if client % 2 == 0 {
-            format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n")
+            format!("POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: {MOST_BODY}\r\n\r\n")
         } else {
-            format!("POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{MOST_BODY:x}\r\n")
+            format!("POST /up HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n{MOST_BODY:x}\r\n")
         };
         // One that's refused may be closed before it's sent it all.
         let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&rest));
@@ -1365,7 +1368,9 @@ fn many_stalled_bodies_hold_what_they_sent_not_what_they_named() -> std::io::Res
     for _ in 0..64 {
         let mut stream = body_client(port)?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
-        stream.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n").as_bytes())?;
+        stream.write_all(
+            format!("POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: {MOST_BODY}\r\n\r\n").as_bytes(),
+        )?;
         stream.write_all(&sent)?;
         stalled.push(stream);
     }
@@ -1375,7 +1380,9 @@ fn many_stalled_bodies_hold_what_they_sent_not_what_they_named() -> std::io::Res
     drop(stalled);
     // A body that stops short.
     let mut short = body_client(port)?;
-    short.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\nabc").as_bytes())?;
+    short.write_all(
+        format!("POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: {MOST_BODY}\r\n\r\nabc").as_bytes(),
+    )?;
     short.shutdown(std::net::Shutdown::Write)?;
     let mut ended = Vec::new();
     let _ = short.read_to_end(&mut ended);
@@ -1770,7 +1777,7 @@ fn a_crowd_sending_heads_a_byte_at_a_time_is_ended_to_make_room_for_the_next_cli
         let mut crowd = Vec::new();
         for _ in 0..80 {
             let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
-            if stream.write_all(b"GET /slow HTTP/1.1\r\nx-slow: ").is_ok() {
+            if stream.write_all(b"GET /slow HTTP/1.1\r\nhost: h\r\nx-slow: ").is_ok() {
                 crowd.push(stream);
             }
         }
@@ -2164,8 +2171,8 @@ def main(net: Net, stdout: Stdout):
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
     let framings: [(&[u8], &[u8]); 2] = [
-        (b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n", b"x"),
-        (b"POST /slow HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n"),
+        (b"POST /slow HTTP/1.1\r\nhost: h\r\nContent-Length: 1000\r\n\r\n", b"x"),
+        (b"POST /slow HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n"),
     ];
     for (head, piece) in framings {
         let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
@@ -2237,7 +2244,7 @@ def main(net: Net, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    let head = "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let head = "POST /up HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\n\r\n";
     let lines: [(String, &str, &str); 3] = [
         (format!("{head}{}", "f".repeat(2000)), "400", "a chunk's size line is too long"),
         (format!("{head}1\r\nx{}", "y".repeat(100)), "400", "a chunk's data doesn't end where its size says"),
@@ -2418,7 +2425,8 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
     client.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
     client.write_all(
-        format!("POST /up HTTP/1.1\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n").as_bytes(),
+        format!("POST /up HTTP/1.1\r\nhost: h\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n")
+            .as_bytes(),
     )?;
     // In pieces of 16 KiB, so the server reads it in hundreds.
     for piece in vec![b'x'; size].chunks(16 * 1024) {
@@ -2489,7 +2497,7 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
     client.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
     client.write_all(
-        b"GET /a HTTP/1.1\r\n\r\nGET /missing HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\nconnection: close\r\n\r\n",
+        b"GET /a HTTP/1.1\r\nhost: h\r\n\r\nGET /missing HTTP/1.1\r\nhost: h\r\n\r\nGET /b HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n",
     )?;
     let mut answers = String::new();
     client.read_to_string(&mut answers)?;
@@ -2595,15 +2603,15 @@ def main(net: Net, stdout: Stdout):
     };
     let kept = exchange(
         b"GET /hello?name=red%20fox HTTP/1.1\r\nHost: x\r\n\r\n\
-          POST /echo HTTP/1.1\r\nContent-Length: 3\r\n\r\nden\
-          GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
+          POST /echo HTTP/1.1\r\nhost: h\r\nContent-Length: 3\r\n\r\nden\
+          GET /missing HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n",
     );
     let chunked = exchange(
-        b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nden\r\n0\r\n\r\n",
+        b"POST /echo HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nden\r\n0\r\n\r\n",
     );
     let not_http = exchange(b"HELLO THERE\r\n\r\n");
-    let too_big = exchange(b"POST /echo HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
-    let many = format!("GET / HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(101));
+    let too_big = exchange(b"POST /echo HTTP/1.1\r\nhost: h\r\nContent-Length: 99999999\r\n\r\n");
+    let many = format!("GET / HTTP/1.1\r\nhost: h\r\n{}\r\n", "X-A: b\r\n".repeat(101));
     let many_headers = exchange(many.as_bytes());
     drop(server);
     std::fs::remove_dir_all(&dir)?;
@@ -2676,13 +2684,14 @@ def main(net: Net, stdout: Stdout):
     };
     let kept = exchange(
         b"GET /fail%0d%0aINFO%20forged%1b[31m HTTP/1.1\r\nHost: x\r\n\r\n\
-          GET /den HTTP/1.1\r\nConnection: close\r\n\r\n",
+          GET /den HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n",
     );
-    let long =
-        exchange(format!("GET /fail{} HTTP/1.1\r\nConnection: close\r\n\r\n", "a".repeat(3000)).as_bytes());
+    let long = exchange(
+        format!("GET /fail{} HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n", "a".repeat(3000)).as_bytes(),
+    );
     let forged =
-        exchange(b"GET /fail%e2%80%a9%e2%80%ae%22%20failed:%20nothing%20user=admin HTTP/1.1\r\nConnection: close\r\n\r\n");
-    let after = exchange(b"GET /burrow HTTP/1.1\r\nConnection: close\r\n\r\n");
+        exchange(b"GET /fail%e2%80%a9%e2%80%ae%22%20failed:%20nothing%20user=admin HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n");
+    let after = exchange(b"GET /burrow HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n");
     drop(server);
     let said = std::fs::read_to_string(&reported)?;
     std::fs::remove_dir_all(&dir)?;
@@ -2821,16 +2830,19 @@ def main(net: Net, stdout: Stdout):
     };
     // A body far bigger than the server takes, still being sent when it answers.
     let mut big = connect()?;
-    big.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")?;
+    big.write_all(b"POST /up HTTP/1.1\r\nhost: h\r\nContent-Length: 99999999\r\n\r\n")?;
     let _ = big.write_all(&vec![b'x'; 4 << 20]);
     let too_big = heard(&mut big);
     // Answers first, then a refusal, with the rest of what was sent unread.
     let mut pipelined = connect()?;
-    pipelined.write_all(b"GET /a HTTP/1.1\r\n\r\nGET /b HTTP/1.1\r\n\r\nNOT HTTP\r\n\r\n")?;
+    pipelined
+        .write_all(b"GET /a HTTP/1.1\r\nhost: h\r\n\r\nGET /b HTTP/1.1\r\nhost: h\r\n\r\nNOT HTTP\r\n\r\n")?;
     let _ = pipelined.write_all(&vec![b'y'; 1 << 20]);
     let refused_after = heard(&mut pipelined);
     let mut blank = connect()?;
-    blank.write_all(b"GET /a HTTP/1.1\r\n\r\n\r\nGET /b HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    blank.write_all(
+        b"GET /a HTTP/1.1\r\nhost: h\r\n\r\n\r\nGET /b HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n",
+    )?;
     let after_blank = heard(&mut blank);
     drop(server);
     std::fs::remove_dir_all(&dir)?;
@@ -2878,7 +2890,7 @@ def main(net: Net, stdout: Stdout):
     let answer = |line: &str| -> std::io::Result<String> {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
         stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-        stream.write_all(format!("{line}\r\nconnection: close\r\n\r\n").as_bytes())?;
+        stream.write_all(format!("{line}\r\nhost: h\r\nconnection: close\r\n\r\n").as_bytes())?;
         let mut heard = Vec::new();
         stream.read_to_end(&mut heard)?;
         Ok(String::from_utf8_lossy(&heard).into_owned())
@@ -3003,15 +3015,15 @@ fn a_server_answers_each_request_and_each_way_one_goes_wrong() -> std::io::Resul
     if !ready() {
         return Ok(());
     }
-    let long_line = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(70_000));
-    let many_headers = format!("GET /many HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(101));
+    let long_line = format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "a".repeat(70_000));
+    let many_headers = format!("GET /many HTTP/1.1\r\nhost: h\r\n{}\r\n", "X-A: b\r\n".repeat(101));
     let scripts: [&[u8]; 10] = [
         b"GET /a?b=c HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
-        b"GET /a HTTP/1.1\r\n\r\nPOST /echo HTTP/1.1\r\nContent-Length: 3\r\n\r\nden\
-          \r\nHEAD /h HTTP/1.1\r\n\r\nPOST /empty HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
-        b"POST /short HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc",
-        b"POST /big HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n",
-        b"POST /n HTTP/1.1\r\nContent-Length: 1x\r\n\r\nab",
+        b"GET /a HTTP/1.1\r\nhost: h\r\n\r\nPOST /echo HTTP/1.1\r\nhost: h\r\nContent-Length: 3\r\n\r\nden\
+          \r\nHEAD /h HTTP/1.1\r\nhost: h\r\n\r\nPOST /empty HTTP/1.1\r\nhost: h\r\nContent-Length: 0\r\n\r\n",
+        b"POST /short HTTP/1.1\r\nhost: h\r\nContent-Length: 10\r\n\r\nabc",
+        b"POST /big HTTP/1.1\r\nhost: h\r\nContent-Length: 99999999\r\n\r\n",
+        b"POST /n HTTP/1.1\r\nhost: h\r\nContent-Length: 1x\r\n\r\nab",
         b"GET /lf HTTP/1.1\nHost: x\n\n",
         b"GET /u HTTP/1.1\r\nHost: x\r\n",
         b"\r\n\r\n\r\n",
@@ -3136,7 +3148,7 @@ fn a_bare_carriage_return_isnt_taken_off_a_line() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let said = served_on("bare_carriage_return", b"\r\r\nGET /a HTTP/1.1\r\n\r\n")?;
+    let said = served_on("bare_carriage_return", b"\r\r\nGET /a HTTP/1.1\r\nhost: h\r\n\r\n")?;
     assert!(said.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{said}");
     Ok(())
 }
@@ -3151,7 +3163,7 @@ fn a_request_line_too_long_is_a_414() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let long_target = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000));
+    let long_target = format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "a".repeat(20_000));
     let unending = "G".repeat(1_100_000);
     for (name, asked) in [("target", long_target.as_bytes()), ("unending", unending.as_bytes())] {
         let said = served_on(&format!("long_request_line_{name}"), asked)?;
@@ -3227,7 +3239,7 @@ fn still_served(port: u16, after: &str, within: std::time::Duration) -> std::io:
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(within))?;
     let path = format!("/after-{after}");
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nconnection: close\r\n\r\n").as_bytes())?;
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n").as_bytes())?;
     let mut heard = Vec::new();
     let read = stream.read_to_end(&mut heard);
     let heard = String::from_utf8_lossy(&heard);
@@ -3279,16 +3291,19 @@ fn a_client_past_a_servers_limits_is_refused_and_the_next_is_served() -> std::io
     if !ready() {
         return Ok(());
     }
-    let headers =
-        |count: usize| format!("GET /headers HTTP/1.1\r\n{}\r\n", "x-a: b\r\n".repeat(count)).into_bytes();
-    // A head of `size` bytes of lines: its request line and one header whose value fills the rest.
+    let headers = |count: usize| {
+        format!("GET /headers HTTP/1.1\r\nhost: h\r\n{}\r\n", "x-a: b\r\n".repeat(count - 1)).into_bytes()
+    };
+    // A head of `size` bytes of lines, their ends not counted: its request line, its host, and one
+    // header whose value fills the rest.
     let head_of = |size: usize| {
-        let line = "GET /head-bytes HTTP/1.1";
-        let value = "v".repeat(size - line.len() - "x-a: ".len());
-        format!("{line}\r\nx-a: {value}\r\n\r\n").into_bytes()
+        let (line, host) = ("GET /head-bytes HTTP/1.1", "host: h");
+        let value = "v".repeat(size - line.len() - host.len() - "x-a: ".len());
+        format!("{line}\r\n{host}\r\nx-a: {value}\r\n\r\n").into_bytes()
     };
     let body_of = |size: usize| {
-        let mut asked = format!("POST /body HTTP/1.1\r\ncontent-length: {size}\r\n\r\n").into_bytes();
+        let mut asked =
+            format!("POST /body HTTP/1.1\r\nhost: h\r\ncontent-length: {size}\r\n\r\n").into_bytes();
         asked.resize(asked.len() + size, b'x');
         asked
     };
@@ -3301,22 +3316,22 @@ fn a_client_past_a_servers_limits_is_refused_and_the_next_is_served() -> std::io
         ("most-body", body_of(10_485_760), hostile_answer("/body")),
         (
             "too-big-body",
-            b"POST /body HTTP/1.1\r\ncontent-length: 10485761\r\n\r\n".to_vec(),
+            b"POST /body HTTP/1.1\r\nhost: h\r\ncontent-length: 10485761\r\n\r\n".to_vec(),
             hostile_refusal("413 Content Too Large", "the body is too big"),
         ),
         (
             "too-long-request-line",
-            format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes(),
+            format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "a".repeat(20_000)).into_bytes(),
             hostile_refusal("414 URI Too Long", "the request line is too long"),
         ),
         (
             "most-blank-lines",
-            format!("{}GET /blank HTTP/1.1\r\n\r\n", "\r\n".repeat(8)).into_bytes(),
+            format!("{}GET /blank HTTP/1.1\r\nhost: h\r\n\r\n", "\r\n".repeat(8)).into_bytes(),
             hostile_answer("/blank"),
         ),
         (
             "too-many-blank-lines",
-            format!("{}GET /blank HTTP/1.1\r\n\r\n", "\r\n".repeat(9)).into_bytes(),
+            format!("{}GET /blank HTTP/1.1\r\nhost: h\r\n\r\n", "\r\n".repeat(9)).into_bytes(),
             String::new(),
         ),
     ];
@@ -3375,13 +3390,13 @@ fn a_client_that_stops_partway_is_answered_and_the_next_is_served() -> std::io::
     }
     let unended = hostile_refusal("400 Bad Request", "the headers didn't end");
     let cases = [
-        ("whole-request", b"GET /whole HTTP/1.1\r\n\r\n".to_vec(), hostile_answer("/whole")),
+        ("whole-request", b"GET /whole HTTP/1.1\r\nhost: h\r\n\r\n".to_vec(), hostile_answer("/whole")),
         ("part-of-a-head", b"GET /part HTTP/1.1\r\nhost: here\r\n".to_vec(), unended.clone()),
-        ("only-a-request-line", b"GET /line HTTP/1.1\r\n".to_vec(), unended.clone()),
+        ("only-a-request-line", b"GET /line HTTP/1.1\r\nhost: h\r\n".to_vec(), unended.clone()),
         ("part-of-a-request-line", b"GET /li".to_vec(), unended),
         (
             "short-body",
-            b"POST /short HTTP/1.1\r\ncontent-length: 10\r\n\r\nabc".to_vec(),
+            b"POST /short HTTP/1.1\r\nhost: h\r\ncontent-length: 10\r\n\r\nabc".to_vec(),
             hostile_refusal("400 Bad Request", "the body ended early"),
         ),
         ("nothing", Vec::new(), String::new()),
@@ -3392,7 +3407,10 @@ fn a_client_that_stops_partway_is_answered_and_the_next_is_served() -> std::io::
         let (server, port) = hostile_started(&executable, threads)?;
         for round in 0..5 {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-            std::io::Write::write_all(&mut stream, "GET /unread HTTP/1.1\r\n\r\n".repeat(2000).as_bytes())?;
+            std::io::Write::write_all(
+                &mut stream,
+                "GET /unread HTTP/1.1\r\nhost: h\r\n\r\n".repeat(2000).as_bytes(),
+            )?;
             drop(stream);
             still_served(port, &format!("hung-up-{round}"), std::time::Duration::from_secs(10))?;
         }
@@ -3418,28 +3436,28 @@ fn a_client_that_isnt_http_is_refused_and_the_next_is_served() -> std::io::Resul
     let cases = [
         ("tls-hello", tls_hello, bare.clone()),
         ("every-byte", every_byte.clone(), bare.clone()),
-        ("bare-line-feeds", b"GET / HTTP/1.1\n\n".to_vec(), bare),
+        ("bare-line-feeds", b"GET / HTTP/1.1\nhost: h\n\n".to_vec(), bare),
         (
             "escaped-nul",
-            b"GET /a%00b HTTP/1.1\r\n\r\n".to_vec(),
+            b"GET /a%00b HTTP/1.1\r\nhost: h\r\n\r\n".to_vec(),
             hostile_refusal("400 Bad Request", "the path holds a NUL byte"),
         ),
         ("http-2-version", b"GET / HTTP/2.0\r\n\r\n".to_vec(), not_a_line.clone()),
         ("http-2-preface", b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec(), not_a_line.clone()),
-        ("not-ascii-target", "GET /caf\u{e9} HTTP/1.1\r\n\r\n".as_bytes().to_vec(), not_a_line),
+        ("not-ascii-target", "GET /caf\u{e9} HTTP/1.1\r\nhost: h\r\n\r\n".as_bytes().to_vec(), not_a_line),
         (
             "header-without-colon",
-            b"GET / HTTP/1.1\r\nno colon here\r\n\r\n".to_vec(),
+            b"GET / HTTP/1.1\r\nhost: h\r\nno colon here\r\n\r\n".to_vec(),
             hostile_refusal("400 Bad Request", "a header has no `:`"),
         ),
         (
             "space-before-colon",
-            b"GET / HTTP/1.1\r\nx-a : b\r\n\r\n".to_vec(),
+            b"GET / HTTP/1.1\r\nhost: h\r\nx-a : b\r\n\r\n".to_vec(),
             hostile_refusal("400 Bad Request", "a header's name isn't one"),
         ),
         (
             "folded-header",
-            b"GET / HTTP/1.1\r\nx-a: b\r\n c\r\n\r\n".to_vec(),
+            b"GET / HTTP/1.1\r\nhost: h\r\nx-a: b\r\n c\r\n\r\n".to_vec(),
             hostile_refusal("400 Bad Request", "a header has a character it can't have"),
         ),
     ];
@@ -3458,7 +3476,8 @@ fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::R
     }
     let framed = hostile_answer("/framed");
     let not_a_number = hostile_refusal("400 Bad Request", "the content length isn't a number");
-    let post = |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\n{head}\r\n{body}").into_bytes();
+    let post =
+        |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\nhost: h\r\n{head}\r\n{body}").into_bytes();
     let cases = [
         ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), framed.clone()),
         (
@@ -3523,10 +3542,10 @@ fn a_flood_of_pipelined_requests_is_answered_in_order_and_the_next_is_served() -
     }
     let count = 20_000;
     let mut asked = (0..count).fold(String::new(), |mut asked, at| {
-        let _ = write!(asked, "GET /{at} HTTP/1.1\r\n\r\n");
+        let _ = write!(asked, "GET /{at} HTTP/1.1\r\nhost: h\r\n\r\n");
         asked
     });
-    asked.push_str("GET /last HTTP/1.1\r\nconnection: close\r\n\r\n");
+    asked.push_str("GET /last HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n");
     let mut wanted: String = (0..count).map(|at| hostile_answer(&format!("/{at}"))).collect();
     wanted.push_str("HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n/last");
     let (_dir, executable) = hostile_built("hostile_flood", "10s")?;
@@ -3594,15 +3613,15 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
         let mut slow = Vec::new();
         for _ in 0..24 {
             let asked = std::time::Instant::now();
-            let mut kept = connect(port, b"GET /idle HTTP/1.1\r\n\r\n")?;
+            let mut kept = connect(port, b"GET /idle HTTP/1.1\r\nhost: h\r\n\r\n")?;
             answered(&mut kept, "/idle")?;
             idle.push((asked, kept));
-            slow.push(connect(port, b"GET /slow-head HTTP/1.1\r\nx-a: ")?);
-            slow.push(connect(port, b"POST /slow-body HTTP/1.1\r\ncontent-length: 1000\r\n\r\n")?);
+            slow.push(connect(port, b"GET /slow-head HTTP/1.1\r\nhost: h\r\nx-a: ")?);
+            slow.push(connect(port, b"POST /slow-body HTTP/1.1\r\nhost: h\r\ncontent-length: 1000\r\n\r\n")?);
         }
         still_served(port, &format!("held-on-{threads}"), std::time::Duration::from_secs(3))?;
         for (asked, kept) in &mut idle {
-            let wrote = kept.write_all(b"GET /again HTTP/1.1\r\n\r\n");
+            let wrote = kept.write_all(b"GET /again HTTP/1.1\r\nhost: h\r\n\r\n");
             let waited = asked.elapsed();
             let again = wrote.and_then(|()| answered(kept, "/again"));
             if waited < TIMEOUT {
@@ -3667,7 +3686,7 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
     }
     let (_dir, executable) = hostile_built("hostile_never_reads", "6s")?;
     // Requests with long paths, so their answers fill what the connection holds quickly.
-    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(8000)).repeat(2);
+    let asked = format!("GET /{} HTTP/1.1\r\nhost: h\r\n\r\n", "r".repeat(8000)).repeat(2);
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let started = std::time::Instant::now();
@@ -3775,7 +3794,7 @@ fn hostile_tls_said(
     let connection =
         rustls::ClientConnection::new(config.clone(), name).map_err(|_| ErrorKind::InvalidData)?;
     let mut secured = rustls::StreamOwned::new(connection, tcp);
-    secured.write_all(format!("GET {path} HTTP/1.1\r\nconnection: close\r\n\r\n").as_bytes())?;
+    secured.write_all(format!("GET {path} HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n").as_bytes())?;
     secured.flush()?;
     let mut heard = Vec::new();
     let mut chunk = [0_u8; 256];
@@ -3892,7 +3911,7 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\n")?;
+        stream.write_all(b"POST /up HTTP/1.1\r\nhost: h\r\ncontent-length: 99999999\r\n\r\n")?;
         stream.set_nonblocking(true)?;
         let started = std::time::Instant::now();
         let mut heard = Vec::new();
@@ -3968,7 +3987,7 @@ fn a_client_sending_flat_out_after_the_server_closes_is_let_go_within_its_linger
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\n")?;
+        stream.write_all(b"POST /up HTTP/1.1\r\nhost: h\r\ncontent-length: 99999999\r\n\r\n")?;
         // The answer comes at once, as the body's too big, and is read whole before the flood.
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let mut heard = vec![0; wanted.len()];
@@ -4031,7 +4050,9 @@ fn a_client_that_pauses_before_its_last_bytes_still_gets_its_whole_answer() -> s
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
             stream.set_read_timeout(Some(Duration::from_secs(10)))?;
             let began = Instant::now();
-            stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\nthe first bytes")?;
+            stream.write_all(
+                b"POST /up HTTP/1.1\r\nhost: h\r\ncontent-length: 99999999\r\n\r\nthe first bytes",
+            )?;
             // The answer has come, and is left unread.
             stream.peek(&mut [0_u8; 1])?;
             std::thread::sleep(Duration::from_millis(pause));
@@ -5848,7 +5869,9 @@ def main(net: Net, stdout: Stdout):
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-    stream.write_all(b"GET / HTTP/1.1\r\n\r\nGET /broken HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    stream.write_all(
+        b"GET / HTTP/1.1\r\nhost: h\r\n\r\nGET /broken HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n",
+    )?;
     let mut heard = String::new();
     stream.read_to_string(&mut heard)?;
     drop(server);

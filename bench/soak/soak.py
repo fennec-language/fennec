@@ -98,7 +98,7 @@ def client(port, until, totals, seed, notes):
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as raw:
                     reset_on_close(raw)
-                    raw.sendall(b"POST /note?n=1 HTTP/1.1\r\ncontent-length: 100\r\n\r\nhalf")
+                    raw.sendall(b"POST /note?n=1 HTTP/1.1\r\nhost: h\r\ncontent-length: 100\r\n\r\nhalf")
                 totals.add(kind, "sent")
             except OSError as err:
                 totals.wrong(f"hangup: {err}")

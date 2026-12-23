@@ -38,7 +38,7 @@ test "what could lead out is refused":
 def served(net: Net, target: str) -> str fails NetError:
     with net.listen(0)? as server:
         with net.connect("localhost", server.port)? as client:
-            client.write(f"GET {target} HTTP/1.1\r\nconnection: close\r\n\r\n")?
+            client.write(f"GET {target} HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?
             server.serve(respond)
             lines = list(client.lines()?)
             if lines[0] != "HTTP/1.1 200 OK": return lines[0]

@@ -99,10 +99,10 @@ struct Bound {
 /// Each function that captures a `shared` value and may be stored in one, refused where it is.
 pub(crate) fn refused(checker: &mut Checker) -> Vec<Diagnostic> {
     let held: Vec<Type> = checker.shared_values.values().cloned().collect();
-    if !held.iter().any(|ty| checker.holds_a_function(ty)) {
+    let mut walk = Walk::new(checker);
+    if !held.iter().any(|ty| walk.may_hold(ty)) {
         return Vec::new();
     }
-    let mut walk = Walk::new(checker);
     walk.program();
     walk.found()
 }

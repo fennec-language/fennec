@@ -96,7 +96,9 @@ jobs:
         run: |
           grep -q '^+++ b/crates/fuzz/' changes.diff || exit 0
           # With `std-private`, so `fennec-std-tests`, which the `postgres` reader is built with, is too.
-          cargo build --locked -p fennec -p fennec-runtime --features fennec/std-private
+          # Each on its own: with both named, Cargo turns the feature on but leaves that program out.
+          cargo build --locked -p fennec-runtime
+          cargo build --locked -p fennec --features std-private
           for features in threads audit threads,audit; do
             dir="target/${features//,/-}"
             name="fennec_runtime_${features//,/_}"

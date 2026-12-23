@@ -135,6 +135,14 @@ fn format_file(path: &Path, check: bool) -> Result<Done, ()> {
             eprintln!("  this is a bug in `fennec fmt`; please report it with the file");
             return Err(());
         }
+        Err(fennec_fmt::Error::TooDeep) => {
+            eprintln!(
+                "error: formatted, {shown} would nest more than {} deep, so it was left alone",
+                fennec_syntax::NESTING_LIMIT
+            );
+            eprintln!("  put a part of what nests in a variable or a function of its own");
+            return Err(());
+        }
     };
     if formatted == source {
         return Ok(Done::Kept);

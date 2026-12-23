@@ -246,6 +246,17 @@ pub(crate) struct Parser {
 /// deep. A thousand is far past that, and reads in well under the stack every reader has.
 pub const NESTING_LIMIT: usize = 1_000;
 
+/// What a program that nests past `NESTING_LIMIT` is told.
+fn too_deep() -> String {
+    format!("this nests more than {NESTING_LIMIT} deep")
+}
+
+/// Whether reading stopped at `problem` because the program nests past `NESTING_LIMIT`.
+#[must_use]
+pub fn nests_too_deep(problem: &Diagnostic) -> bool {
+    problem.message == too_deep()
+}
+
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
         let end = tokens.last().map_or_else(Span::default, |token| token.span);
@@ -265,7 +276,7 @@ impl Parser {
     /// `self.depth -= 1`; `nested` does both.
     fn deeper(&mut self) -> Result<(), Diagnostic> {
         if self.depth >= NESTING_LIMIT {
-            return Err(Diagnostic::new(format!("this nests more than {NESTING_LIMIT} deep"), self.span())
+            return Err(Diagnostic::new(too_deep(), self.span())
                 .with_help("put a part of it in a variable or a function of its own, and use that"));
         }
         self.depth += 1;

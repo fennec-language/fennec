@@ -29,6 +29,9 @@ pub enum Error {
     /// Formatting would have changed the file's meaning or comments. This is a bug in the
     /// formatter; the file is left alone.
     WouldChange(&'static str),
+    /// Formatted, the file would nest deeper than one that parses may, as the brackets around a
+    /// line that breaks are one level more. The file is left alone.
+    TooDeep,
 }
 
 /// Formats a whole `.fen` file.
@@ -109,7 +112,9 @@ fn one_form(source: &str, tokens: &[fennec_syntax::SourceToken]) -> String {
 /// Checks formatting kept the syntax tree and every comment. A failure here is a bug in the
 /// formatter, so the file is left alone.
 fn check_same(source: &str, before: &fennec_syntax::Module, formatted: &str) -> Result<(), Error> {
-    let after = fennec_syntax::parse(formatted).map_err(|_| Error::WouldChange("meaning"))?;
+    let after = fennec_syntax::parse(formatted).map_err(|problem| {
+        if fennec_syntax::nests_too_deep(&problem) { Error::TooDeep } else { Error::WouldChange("meaning") }
+    })?;
     if !same_shape(before, &after) {
         return Err(Error::WouldChange("meaning"));
     }

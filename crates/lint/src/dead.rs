@@ -291,9 +291,9 @@ fn changed_by_statements(stmts: &[Stmt], found: &mut HashSet<String>) {
     }
 }
 
-/// The locals `body` reads by position, as `queue[0]` or `game.queue[0]` does. A type whose `[]` is
-/// a `def [](ref self, ...)`, as a `Deque`'s is, gives that only from a `mut` value, and which
-/// locals hold one isn't known here. One given a list, a dict or the like as it's written doesn't,
+/// The locals `body` reads by position, as `ring[0]` or `game.ring[0]` does. A type whose only `[]`
+/// is a `def [](ref self, ...)` gives that only from a `mut` value, and which locals hold one isn't
+/// known here. One given a list, a dict or the like as it's written doesn't,
 /// though what's in it may.
 fn read_by_position(body: &[Stmt]) -> HashSet<String> {
     let mut plain = HashSet::new();

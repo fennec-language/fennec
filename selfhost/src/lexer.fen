@@ -561,7 +561,7 @@ struct Lexer:
                             .Text(formatted=letter == "f" or letter == "t", raw=letter == "r"),
                         )
                     elif c == "}" and brackets == 0:
-                        open.pop()
+                        _ = open.pop()
                         if len(open) == 0: return at, spec
                     elif c in "([{":
                         open[-1] = .Brace(brackets + 1)

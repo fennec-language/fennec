@@ -56,7 +56,7 @@ def main(stdout: Stdout) fails Refused:
     stdout.print(rule.check(12)?, rule.check(3)?)
     negative = rule.check(-1) except Refused(): False
     stdout.print(negative)
-    rule.check(-2) except why:
+    _ = rule.check(-2) except why:
         stdout.print(rule.name, "refused:", why.why)
 
     mut board = Board(scored=(score, points) => score + points * 10)

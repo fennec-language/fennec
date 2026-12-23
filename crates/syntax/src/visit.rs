@@ -400,7 +400,79 @@ pub fn fields_called(module: &mut Module, spans: &BTreeSet<(u32, u32)>) -> bool 
         whole.kind = ExprKind::Match { subject, arms: vec![arm] };
         written = true;
     });
+    if written {
+        stmts_mut(module, &mut thrown_away_inside);
+    }
     written
+}
+
+/// `_ = button.check(at) except why:` as [`fields_called`] leaves it, `_ = match button.check:`, with
+/// the `_ =` put in the case, beside the call: an `except` block on it needn't give a value there.
+fn thrown_away_inside(each: &mut Stmt) {
+    let StmtKind::Assign { target, op: None, value, .. } = &mut each.kind else { return };
+    if !matches!(&target.kind, ExprKind::Name(name) if name == "_" || name.starts_with(&format!("_{HIDDEN}")))
+    {
+        return;
+    }
+    let ExprKind::Match { arms, .. } = &mut value.kind else { return };
+    let [MatchArm { pattern: Pattern::Bind(held), body, .. }] = arms.as_mut_slice() else { return };
+    let [inner] = body.as_mut_slice() else { return };
+    if !held.contains(&format!("{HIDDEN}at")) || !matches!(inner.kind, StmtKind::Expr(_)) {
+        return;
+    }
+    let nothing = || Expr { kind: ExprKind::Bool(false), span: each.span };
+    let mut whole = std::mem::replace(value, nothing());
+    let ExprKind::Match { arms, .. } = &mut whole.kind else { return };
+    let Some(inner) = arms.first_mut().and_then(|arm| arm.body.first_mut()) else { return };
+    let StmtKind::Expr(call) = &mut inner.kind else { return };
+    let call = std::mem::replace(call, nothing());
+    let mut assigned = std::mem::replace(&mut each.kind, StmtKind::Expr(nothing()));
+    if let StmtKind::Assign { value, .. } = &mut assigned {
+        *value = call;
+    }
+    inner.kind = assigned;
+    each.kind = StmtKind::Expr(whole);
+}
+
+/// Calls `edit` on every statement of `module`, those in its functions, its tests and the cases of
+/// its `match`es, outer ones first.
+fn stmts_mut(module: &mut Module, edit: &mut dyn FnMut(&mut Stmt)) {
+    fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut Stmt)) {
+        for each in body {
+            edit(each);
+            match &mut each.kind {
+                StmtKind::If { branches, otherwise } => {
+                    for (_, body) in branches {
+                        nested(body, edit);
+                    }
+                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
+                }
+                StmtKind::OnFailure { cleanup, body, .. } => {
+                    nested(cleanup, edit);
+                    nested(body, edit);
+                }
+                StmtKind::Def(def) => nested(&mut def.body, edit),
+                StmtKind::With { body, .. }
+                | StmtKind::While { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::Lend { otherwise: body, .. } => nested(body, edit),
+                _ => {}
+            }
+        }
+    }
+    functions_mut(module, &mut |def| nested(&mut def.body, edit));
+    for item in &mut module.items {
+        if let Item::Test(test) = item {
+            nested(&mut test.body, edit);
+        }
+    }
+    exprs_mut(module, &mut |value| {
+        if let ExprKind::Match { arms, .. } = &mut value.kind {
+            for arm in arms {
+                nested(&mut arm.body, edit);
+            }
+        }
+    });
 }
 
 /// The call an expression is, or the one its `except`s handle.

@@ -671,6 +671,7 @@ fn an_unused_item_goes_whole_whatever_is_at_the_margin() {
         "## Fast.\n@hot\ndef quick(n: int) -> int:\n    return n\n",
         "struct Pair:\n    a: int\n\n# Both.\n    b: int\n\n    def sum(\n        self,\n) -> int:\n        return self.a + self.b\n",
         "def short() -> int: return 1\n",
+        "def short() -> int:\n    return 1  # why\n",
     ];
     for item in unused {
         let fixed = |source: &str| fixed_by(source, &|rule| rule == "unused-item");
@@ -681,12 +682,18 @@ fn an_unused_item_goes_whole_whatever_is_at_the_margin() {
             "{item}"
         );
     }
-    // The last line of the string above isn't the doc of the item below it.
-    let above = "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n## a\n## b\"\"\")\n";
-    assert_eq!(
-        fixed_by(&format!("{above}def spare() -> int:\n    return 1\n"), &|rule| rule == "unused-item"),
-        above
-    );
+    // The last line of the string above isn't the doc of the item below it, nor what's marked on it,
+    // and neither is an item on the line above.
+    for above in [
+        "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n## a\n## b\"\"\")\n",
+        "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n@a\n@b\"\"\")\n",
+        "def main(stdout: Stdout):\n    stdout.print(MOST)\n\nMOST = 3\n",
+    ] {
+        assert_eq!(
+            fixed_by(&format!("{above}def spare() -> int:\n    return 1\n"), &|rule| rule == "unused-item"),
+            above
+        );
+    }
 }
 
 /// A span leaves out a bracket its expression starts or ends with, so a fix that puts something in

@@ -148,22 +148,22 @@ fn walked(hashes: impl Iterator<Item = u64>) -> usize {
 
 /// Ints in a row, as ids and counters are, hardly land on each other's slots, and ints any other
 /// distance apart do little more than keys at random, whatever a run's seed. The dicts here are as
-/// full as they get before they grow, where keys at random walk about 500 slots past their own, all
-/// together. With the multiplier that words are mixed by, ints in a row walked 474.
+/// full as they get before they grow, where keys at random walk about 90 slots past their own, all
+/// together. With the multiplier that words are mixed by, ints in a row walked 83.
 #[test]
 fn ints_hardly_land_on_each_other_s_slots() {
     const SEEDS: u64 = 64;
     let walked_on_average = |apart: u64| {
-        let of_a_seed = |seed: u64| walked((0..1026).map(|at| super::hash_int((at * apart) ^ seed)));
+        let of_a_seed = |seed: u64| walked((0..514).map(|at| super::hash_int((at * apart) ^ seed)));
         let all: usize = (1..=SEEDS).map(|seed| of_a_seed(super::folded(seed))).sum();
         all / usize::try_from(SEEDS).unwrap()
     };
     let in_a_row = walked_on_average(1);
-    assert!(in_a_row < 200, "ints in a row walked {in_a_row}");
+    assert!(in_a_row < 20, "ints in a row walked {in_a_row}");
     let powers = (1..=48).map(|shift| 1 << shift);
     for apart in powers.chain([3, 5, 7, 10, 24, 60, 100, 250, 1000, 1597, 3600, 10_946, 86_400, 1_000_000]) {
         let walked = walked_on_average(apart);
-        assert!(walked < 3_000, "ints {apart} apart walked {walked}");
+        assert!(walked < 1_000, "ints {apart} apart walked {walked}");
     }
 }
 
@@ -192,15 +192,60 @@ fn keys_that_differ_in_a_few_bits_spread_over_a_dict_s_slots() {
 }
 
 /// A table is never full, so a lookup for a key it doesn't hold always ends, and past the smallest
-/// ones it's never much more than half full, which keeps lookups short.
+/// ones it's never much more than a quarter full, which keeps lookups short.
 #[test]
-fn a_table_grows_when_half_full() {
+fn a_table_grows_when_a_quarter_full() {
     assert_eq!(super::capacity(super::MIN_SLOTS), 6);
-    for power in 3..40 {
+    for power in 4..40 {
         let slots = 1 << power;
         assert!(super::capacity(slots) < slots, "{slots} slots");
-        assert_eq!(super::capacity(slots), slots / 2 + 2);
+        assert_eq!(super::capacity(slots), slots / 4 + 2);
     }
+}
+
+/// A table gets the fewest slots that have room for what's asked, and past what a slot can count to,
+/// as many as there can be. Only a dict with too many keys for those is too big.
+#[test]
+fn a_table_has_room_for_what_s_asked_up_to_what_a_slot_counts_to() {
+    assert_eq!(super::slots_for(0, 0), Some(16));
+    assert_eq!(super::slots_for(5, 6), Some(16));
+    assert_eq!(super::slots_for(6, 0), Some(16));
+    assert_eq!(super::slots_for(5, 7), Some(32));
+    assert_eq!(super::slots_for(7, 0), Some(32));
+    let most = 1 << 33;
+    assert_eq!(super::slots_for(1 << 30, super::capacity(most)), Some(most));
+    assert_eq!(super::slots_for(1 << 30, super::capacity(most) + 1), Some(most));
+    assert_eq!(super::slots_for(super::capacity(most) - 1, 1 << 40), Some(most));
+    assert_eq!(super::slots_for(super::capacity(most), 0), Some(most));
+    assert_eq!(super::slots_for(super::capacity(most), 1 << 40), None);
+}
+
+/// A dict's block has room for its header, its slots and its entries, and not a word more.
+#[test]
+fn a_table_takes_no_more_memory_than_it_needs() {
+    started();
+    for (room, slots) in [(0, 16), (7, 32), (100, 512)] {
+        let (block, given) = with(|state| super::with_room(state, 3, 0, room));
+        assert_eq!(given, slots);
+        assert_eq!(block.len(), super::DICT_HEADER_WORDS + slots / 2 + super::capacity(slots) * 3);
+    }
+    finish();
+}
+
+/// A slot has half a word, and its other half is another slot's: taking one leaves its neighbour as
+/// it was, and an entry's number is read back whole, the biggest there is included.
+#[test]
+fn two_slots_share_a_word() {
+    let mut block = [0; super::DICT_HEADER_WORDS + 2];
+    let biggest = usize::try_from(u32::MAX - 1).unwrap();
+    for (slot, entry) in [(1, 0), (2, biggest), (3, 7)] {
+        assert_eq!(super::slot_entry(&block, slot), None, "slot {slot}");
+        super::take_slot(&mut block, slot, entry).unwrap();
+        assert_eq!(super::slot_entry(&block, slot), Some(entry), "slot {slot}");
+    }
+    assert_eq!([0, 1, 2].map(|slot| super::slot_entry(&block, slot)), [None, Some(0), Some(biggest)]);
+    assert_eq!(block[super::DICT_HEADER_WORDS..], [1 << 32, 8 << 32 | u64::from(u32::MAX)]);
+    assert_eq!(super::take_slot(&mut block, 4, 0), None, "past the block");
 }
 
 /// A fixed seed, as a test or a replay has, fixes only the fast hash's: the strong hash's key is
@@ -442,6 +487,24 @@ fn a_dict_of_numbers_to_numbers_in_place_holds_no_blocks_to_free() {
     finish();
 }
 
+/// The entry a one-word key is found at starts with the key's hash, then has the key.
+#[test]
+fn a_key_found_by_what_it_holds_is_at_its_own_entry() {
+    started();
+    let dict =
+        made(Word::Int, 4, &dict_of((0..100).map(|at| (Value::Int(at * 7), a_visit(at, at - 1))).collect()));
+    for key in [0, 7, 350, 693] {
+        let entry = usize::try_from((super::find_by_value(signed(dict), key) - signed(dict)) / 8).unwrap();
+        let hash =
+            with(|state| Some(super::hash_key(state, Word::Int, &[unsigned(key)], super::Hashing::Fast)));
+        let found = (word(signed(dict), entry), word(signed(dict), entry + 1));
+        assert_eq!(found, (signed(hash.unwrap()), key));
+    }
+    assert_eq!(super::find_by_value(signed(dict), 1), 0);
+    let_go(dict);
+    finish();
+}
+
 #[test]
 fn the_places_a_dict_holds_blocks_at_are_the_blocks_it_frees() {
     started();
@@ -648,6 +711,59 @@ fn a_call_for_one_word_values_on_a_dict_of_values_in_place_stops_the_program() {
     for held in [dict, by_text, unsigned(text)] {
         let_go(held);
     }
+    assert_eq!(live(), before);
+    finish();
+}
+
+/// The short way in for a short string takes every key there's room for, and leaves a key with no
+/// room, one held in a block and a dict something else holds too to the long way, changing nothing.
+#[test]
+fn a_short_string_is_set_the_short_way_while_the_dict_has_room() {
+    started();
+    let before = live();
+    let text = shape(0, Word::Text, Word::Int).unwrap();
+    let written = |pairs| unsigned(with(|state| super::write(state, text, &dict_of(pairs))).unwrap());
+    let set = |dict, name: &str, value| {
+        let key = super::super::text::inline(name.as_bytes());
+        with(|state| super::set_inline(state, signed(dict), key, value))
+    };
+    let different = ["a", "b", "ab", "", "twenty-two bytes long.", "f"].map(str::to_owned).to_vec();
+    // Six that all belong in the last slot walk past each other, and on round from the first.
+    let in_the_last_slot = |name: &String| {
+        let key = super::super::text::inline(name.as_bytes());
+        with(|state| Some(super::hash_header(state, &key, super::Hashing::Fast) % 16 == 15)).unwrap()
+    };
+    let crowded: Vec<String> = (0..).map(|n: u32| n.to_string()).filter(in_the_last_slot).take(6).collect();
+    for names in [different, crowded] {
+        assert_eq!(names.len(), super::capacity(super::MIN_SLOTS));
+        let dict = written(Vec::new());
+        // Each but the last is set twice.
+        for (name, value) in names[..5].iter().zip(1..).chain(names.iter().zip(11..)) {
+            assert_eq!(set(dict, name, value), Some(signed(dict)), "{name:?}");
+        }
+        let full = names.iter().zip(11..).map(|(name, value)| (Value::str(name), Value::Int(value)));
+        let full = dict_of(full.collect());
+        assert_eq!(read(dict), full);
+        assert_eq!(set(dict, "one more", 9), None);
+        assert_eq!(read(dict), full);
+        assert_eq!(with(|state| state.heap.block(dict)?.get(2).copied()).unwrap(), 6);
+        for (name, value) in names.iter().zip(11..) {
+            let [a, b, c] = super::super::text::inline(name.as_bytes());
+            assert_eq!(unsigned(super::pop_header(signed(dict), a, b, c, 0, 0)), dict);
+            assert_eq!(super::popped(), value, "{name:?}");
+        }
+        let_go(dict);
+    }
+
+    let dict = written(vec![(Value::str("k"), Value::Int(2))]);
+    let long = key_header(LONG);
+    assert_eq!(with(|state| super::set_inline(state, signed(dict), long, 3)), None);
+    let_go(super::super::text::block_of(&long).unwrap());
+    with(|state| heap::retain(state, dict));
+    assert_eq!(set(dict, "k", 3), None);
+    assert_eq!(read(dict), dict_of(vec![(Value::str("k"), Value::Int(2))]));
+    let_go(dict);
+    let_go(dict);
     assert_eq!(live(), before);
     finish();
 }
@@ -1478,6 +1594,8 @@ fn keys_in_place_are_put_found_and_taken_out_by_their_words() {
                     let shape = super::numbered_shape(number).unwrap();
                     let layout = super::shape_layout(state, shape).unwrap();
                     super::strengthen(state, at, layout).unwrap();
+                    let block = state.heap.block(at).unwrap();
+                    assert_eq!(super::Hashing::of(block), super::Hashing::Strong);
                 }
             });
         }
@@ -1587,7 +1705,7 @@ fn keys_in_place_put_under_a_locks_log_go_back_on_a_crash_and_stay_at_an_end() {
         let (cell, dict) = locked_with(signed(keyed(0, &was)));
         // Where the second entry is: after the header, the slots and an entry of four words.
         let slots = word(dict, 4) + 1;
-        let second = dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + slots + 4);
+        let second = dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + slots / 2 + 4);
         buffer_key(3, 4);
         assert_eq!(with(|state| super::set_at_entry(state, dict, second, &[3, 4], 21)), Some(dict));
         assert_eq!(super::set_by_key(dict, second, 22), dict);
@@ -1617,7 +1735,8 @@ fn keys_in_place_put_under_a_locks_log_go_back_on_a_crash_and_stay_at_an_end() {
 fn a_value_put_where_an_int_key_was_found_is_written_there() {
     let was = dict_of(vec![(Value::Int(7), Value::Int(10)), (Value::Int(8), Value::Int(20))]);
     let changed = |last| dict_of(vec![(Value::Int(7), Value::Int(10)), (Value::Int(8), Value::Int(last))]);
-    let second = |dict| dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + word(dict, 4) + 1 + 3);
+    let second =
+        |dict| dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + (word(dict, 4) + 1) / 2 + 3);
     let plain = shape(1, Word::Int, Word::Int).unwrap();
     for crashed in [true, false] {
         started_with_a_holder_of(plain);

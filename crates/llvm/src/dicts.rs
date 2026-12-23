@@ -74,7 +74,7 @@ fn named_for(name: &str, width: usize, usual: usize) -> String {
 fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> String {
     let header = header_bytes();
     format!(
-        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i64, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i64, ptr %slots, i64 %at\n  %taken = load i64, ptr %slot\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %number = add i64 %taken, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\nnext:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
+        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i32, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i32, ptr %slots, i64 %at\n  %held = load i32, ptr %slot\n  %taken = zext i32 %held to i64\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %number = add i64 %taken, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\nnext:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
     )
 }
 
@@ -1593,8 +1593,8 @@ room:
   %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}
   %mask = load i64, ptr %mask_at
   %count = add i64 %mask, 1
-  %half = lshr i64 %count, 1
-  %holds = add nuw i64 %half, 2
+  %quarter = lshr i64 %count, 2
+  %holds = add nuw i64 %quarter, 2
   %fits = icmp ult i64 %used, %holds
   br i1 %fits, label %add, label %no
 add:
@@ -1603,9 +1603,9 @@ add:
   br label %probe
 probe:
   %at = phi i64 [ %first, %add ], [ %after, %taken ]
-  %slot = getelementptr inbounds i64, ptr %slots, i64 %at
-  %held = load i64, ptr %slot
-  %empty = icmp eq i64 %held, 0
+  %slot = getelementptr inbounds i32, ptr %slots, i64 %at
+  %held = load i32, ptr %slot
+  %empty = icmp eq i32 %held, 0
   br i1 %empty, label %place, label %taken
 taken:
   %stepped = add i64 %at, 1
@@ -1616,8 +1616,9 @@ taken:
   br i1 %too_far, label %no, label %probe
 place:
   %number = add i64 %used, 1
-  store i64 %number, ptr %slot
-  %entries = getelementptr inbounds i64, ptr %slots, i64 %count
+  %number_held = trunc i64 %number to i32
+  store i32 %number_held, ptr %slot
+  %entries = getelementptr inbounds i32, ptr %slots, i64 %count
   %added = getelementptr inbounds [{width} x i64], ptr %entries, i64 %used
   store i64 %hash, ptr %added
   %a_to = getelementptr inbounds i64, ptr %added, i64 1
@@ -1688,12 +1689,13 @@ start:
   %slots = getelementptr inbounds i8, ptr %d, i64 {header}
   %count = add i64 %mask, 1
   %first = and i64 %probe_hash, %mask
-  %entries = getelementptr inbounds i64, ptr %slots, i64 %count
+  %entries = getelementptr inbounds i32, ptr %slots, i64 %count
   br label %head
 head:
   %at = phi i64 [ %first, %start ], [ %after, %next ]
-  %slot = getelementptr inbounds i64, ptr %slots, i64 %at
-  %taken = load i64, ptr %slot
+  %slot = getelementptr inbounds i32, ptr %slots, i64 %at
+  %held = load i32, ptr %slot
+  %taken = zext i32 %held to i64
   %empty = icmp eq i64 %taken, 0
   br i1 %empty, label %none, label %check
 none:
@@ -2465,7 +2467,7 @@ found:
         self.line(&format!("{used} = load i64, ptr {used_at}"));
         let slots = self.temp();
         self.line(&format!("{slots} = getelementptr inbounds i8, ptr {dict}, i64 {}", header_bytes()));
-        self.line(&format!("{entries} = getelementptr inbounds i64, ptr {slots}, i64 {count}"));
+        self.line(&format!("{entries} = getelementptr inbounds i32, ptr {slots}, i64 {count}"));
         let written = self.counter();
         let (at, end) = self.loop_begin(&used);
         let (entry, hash, removed) = (self.temp(), self.temp(), self.temp());
@@ -2529,7 +2531,7 @@ found:
         self.line(&format!("{used_at} = getelementptr inbounds i8, ptr {dict}, i64 {USED}"));
         self.line(&format!("{used} = load i64, ptr {used_at}"));
         self.line(&format!("{slots} = getelementptr inbounds i8, ptr {dict}, i64 {}", header_bytes()));
-        self.line(&format!("{entries} = getelementptr inbounds i64, ptr {slots}, i64 {count}"));
+        self.line(&format!("{entries} = getelementptr inbounds i32, ptr {slots}, i64 {count}"));
         (entries, used)
     }
 
@@ -2754,8 +2756,8 @@ room:
   %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}
   %mask = load i64, ptr %mask_at
   %count = add i64 %mask, 1
-  %half = lshr i64 %count, 1
-  %holds = add nuw i64 %half, 2
+  %quarter = lshr i64 %count, 2
+  %holds = add nuw i64 %quarter, 2
   %fits = icmp ult i64 %used, %holds
   br i1 %fits, label %add, label %no
 add:
@@ -2764,9 +2766,9 @@ add:
   br label %probe
 probe:
   %at = phi i64 [ %first, %add ], [ %after, %taken ]
-  %slot = getelementptr inbounds i64, ptr %slots, i64 %at
-  %held = load i64, ptr %slot
-  %empty = icmp eq i64 %held, 0
+  %slot = getelementptr inbounds i32, ptr %slots, i64 %at
+  %held = load i32, ptr %slot
+  %empty = icmp eq i32 %held, 0
   br i1 %empty, label %place, label %taken
 taken:
   %stepped = add i64 %at, 1
@@ -2777,8 +2779,9 @@ taken:
   br i1 %too_far, label %no, label %probe
 place:
   %number = add i64 %used, 1
-  store i64 %number, ptr %slot
-  %entries = getelementptr inbounds i64, ptr %slots, i64 %count
+  %number_held = trunc i64 %number to i32
+  store i32 %number_held, ptr %slot
+  %entries = getelementptr inbounds i32, ptr %slots, i64 %count
   %added = getelementptr inbounds [{width} x i64], ptr %entries, i64 %used
   store i64 %hash, ptr %added
 {key}{written}  %keys_at = getelementptr inbounds i8, ptr %d, i64 {KEYS}

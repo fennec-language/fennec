@@ -167,7 +167,7 @@ def computes(size: int) -> int:
     return sum(k * k % 7 for k in range(size))
 
 def waited(answer: Channel[int], ref said: str) fails Closed | Crashed:
-    with launch(() => answers(answer.sender()))? as broken:
+    with launch(() => answers(answer.sender()))?:
         got = answer.receive()
         said = f"heard {got is not None}"
 
@@ -237,10 +237,10 @@ def computes(size: int) -> int:
     return sum(k * k % 7 for k in range(size))
 
 def waited(net: Net, port: int, answer: Channel[int], ref said: str) fails Closed | Crashed | NetError:
-    with launch(() => crasher())? as broken, launch(
+    with launch(() => crasher())?, launch(
         () => reads(net, port),
         stop_after=200ms,
-    )? as reader:
+    )?:
         got = answer.receive()
         said = f"heard {got is not None}"
 
@@ -3729,6 +3729,7 @@ fn hostile_tls_client() -> std::io::Result<std::sync::Arc<rustls::ClientConfig>>
     {
         roots.add(certificate.map_err(|_| std::io::ErrorKind::InvalidData)?).map_err(unusable)?;
     }
+    #[expect(deprecated, reason = "`Cargo.toml` says why it's `ring`")]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

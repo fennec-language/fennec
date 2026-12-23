@@ -837,7 +837,7 @@ fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() 
          def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
          for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
          test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
-         with launch(() => echo(server), stop_after=1s)? as _:\n            \
+         with launch(() => echo(server), stop_after=1s)?:\n            \
          with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
          first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
          with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \

@@ -581,10 +581,10 @@ def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
 
 def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
     if both:
-        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
+        with launch(() => crash_after_handing(one, two=two, n=n))?:
             pass
     else:
-        with launch(() => crash_after_adding(one, n=n)) as task:
+        with launch(() => crash_after_adding(one, n=n))?:
             pass
 
 def shown(shelf: shared Shelf) -> str:
@@ -645,7 +645,7 @@ def crash_in_a_call(purse: shared Purse, n: int):
         change(ref held.notes, ref held.numbers, ref held.names, n=n)
 
 def crashed(purse: shared Purse, n: int) fails Crashed:
-    with launch(() => crash_in_a_call(purse, n=n)) as task:
+    with launch(() => crash_in_a_call(purse, n=n))?:
         pass
 
 def main(stdout: Stdout):
@@ -1489,9 +1489,9 @@ def main(stdout: Stdout, args: Args):
     for at in range(len(texts)):
         one = texts[at]
         pair = (at, one)
-        with launch(() => put(out, pair)):
+        with launch(() => put(out, pair))?:
             pass
-        with launch(() => put_one(ones, one)):
+        with launch(() => put_one(ones, one))?:
             pass
         put(out, pair)
         put_one(ones, one)

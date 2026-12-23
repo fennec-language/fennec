@@ -17,7 +17,7 @@ def crasher():
 
 # Takes a link once a task it launched has crashed.
 def borrowed(links: Pool[Link], clock: Clock, stdout: Stdout) fails Crashed | PoolError:
-    with launch(() => crasher())? as broken:
+    with launch(() => crasher())?:
         clock.sleep(Duration(nanos=100_000_000))
         with links.take()? as link:
             stdout.print("took", link.number)

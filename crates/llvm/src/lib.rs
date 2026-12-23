@@ -763,7 +763,7 @@ def main(stdout: Stdout):
     shared out = list[Holder]()
     for at in [3, 2]:
         given = holders[at]
-        with launch(() => put(out, given)):
+        with launch(() => put(out, given))?:
             pass
     lock out as held:
         kept = held[0].maybe else return

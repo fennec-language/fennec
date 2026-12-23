@@ -26,7 +26,7 @@ def worker(queue: shared Queue):
             _ = held.items.pop() else 0
 
 def run(queue: shared Queue) fails Crashed:
-    with launch(() => worker(queue)) as task:
+    with launch(() => worker(queue))?:
         pass
 
 def main(stdout: Stdout) fails Crashed:

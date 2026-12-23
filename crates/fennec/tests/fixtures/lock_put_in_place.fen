@@ -50,7 +50,7 @@ def crash_after(table: shared Table, key: int):
         held.counts[key + 1] = values[key]
 
 def crashed(table: shared Table, key: int) fails Crashed:
-    with launch(() => crash_after(table, key)) as task:
+    with launch(() => crash_after(table, key))?:
         pass
 
 def show(table: shared Table) -> str:

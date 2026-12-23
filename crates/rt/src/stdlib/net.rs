@@ -4412,7 +4412,7 @@ pub(crate) mod tests {
         const KEY: &[u8] = include_bytes!("testdata/tls-test-key.pem");
 
         fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-            Arc::new(rustls::crypto::ring::default_provider())
+            Arc::new(http::tls::provider())
         }
 
         /// A client that trusts only the tests' own certificate authority.

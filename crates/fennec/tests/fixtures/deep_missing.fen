@@ -49,7 +49,7 @@ def attempted(which: str, stdout: Stdout):
     return
 
 def in_a_task(which: str, stdout: Stdout) fails Crashed:
-    with launch(() => attempted(which, stdout)):
+    with launch(() => attempted(which, stdout))?:
         pass
     return
 

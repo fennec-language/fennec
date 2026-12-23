@@ -503,42 +503,50 @@ impl FnCx<'_> {
             self.locked_types = outer_types;
             return flow;
         }
-        for ((held, ty), item) in names.iter().zip(types).zip(&items) {
-            let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
-            self.declare_with_name((held, item), ty, origin, body);
-            self.note_to_every(&held.name, item);
-        }
-        let flow = self.with_body((value, names), body, used);
+        self.declare_with_names(names, types, &items, body);
+        let flow = self.stmts(body, used);
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;
         flow
     }
 
-    /// `with launch(...)` with no `?` in a function whose failure has nowhere to go: one that says
-    /// no `fails`, and isn't `main`, a test or what the compiler writes in, which may leave theirs
-    /// unwritten. The task's crash passed up there anyway, and stopped the compiler, saying its
-    /// own signature was wrong. Elsewhere it still passes up unmarked, for now (#3118's sweep).
+    /// `with launch(...)` with no `?` is refused: a task's crash is a failure, and one passes up only
+    /// with `?`. What the compiler writes in passes its own up as it needs to.
     fn launch_takes_a_try(&mut self, item: &Expr) {
         let ExprKind::Call { callee, .. } = &item.kind else { return };
         if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") {
             return;
         }
-        let Some(entry) = self.checker.program.functions.get(&self.key) else { return };
-        let test = self.key.starts_with("test \"") || self.key.starts_with("test:");
-        let def = &entry.def;
-        if def.fails.is_some()
-            || def.name == "main"
-            || test
-            || crate::lend_lowering::not_written_by_hand(def.span)
-        {
+        // A test isn't among the functions. It and `main` may leave their failures unsaid.
+        let def = self.checker.program.functions.get(&self.key).map(|entry| &entry.def);
+        if def.is_some_and(|def| crate::lend_lowering::not_written_by_hand(def.span)) {
             return;
         }
-        let name = def.name.clone();
+        let help = match def {
+            Some(def) if def.fails.is_none() && def.name != "main" => {
+                format!("add `?`, as `with launch(...)?:`, and say `fails Crashed` on `{}`", def.name)
+            }
+            _ => "write `with launch(...)?:`: `fennec fix` makes this change".to_owned(),
+        };
+        let end = Span { start: item.span.end, end: item.span.end };
         self.error(
             Diagnostic::new("a task can crash, and its failure passes up only with `?`", item.span)
-                .with_help(format!("add `?`, as `with launch(...)?:`, and say `fails Crashed` on `{name}`")),
+                .with_help(help)
+                .with_fix(end, "?"),
         );
+    }
+
+    /// The names a `with` gives what it opens, each for its own value.
+    fn declare_with_names(&mut self, names: &[WithName], types: Vec<Type>, items: &[&Expr], body: &[Stmt]) {
+        let nothing = self.names_no_inbox(names, items, body);
+        for (((held, ty), item), nothing) in names.iter().zip(types).zip(items).zip(nothing) {
+            // Said once, where it's named, and not again at each read.
+            let ty = if nothing { Type::Unknown } else { ty };
+            let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
+            self.declare_with_name((held, item), ty, origin, body);
+            self.note_to_every(&held.name, item);
+        }
     }
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's

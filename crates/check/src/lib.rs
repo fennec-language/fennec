@@ -1308,6 +1308,7 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
         shared_values,
         sources,
         widened_values,
+        widened_lends,
         generic_sources,
         union_sources,
         opened_apart,
@@ -1674,7 +1675,7 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     // `shared T` and `lock` written in as today's `shared` types and `with` blocks are checked
     // again, so the signatures and types given back are those of what runs.
     let nested = lend_lowering::nest(module, &checked.opened_apart);
-    let sources = cases_named(&checked.sources, &checked.cases);
+    let sources = sources_found(checked);
     let test_fails = tests_failing(module, (&checked.test_errors, &checked.signatures));
     let sources_written =
         lend_lowering::lower(module, &sources, &checked.launches, (&checked.ref_matches, &test_fails));
@@ -1810,16 +1811,16 @@ fn sources_copied(module: &mut Module, checked: &Checked) -> bool {
 
 /// Each source with its leading-dot cases named, as the program's own text was above: what
 /// lowering writes in comes from the source as it was checked, where `fail .Stuck(...)` can sit
-/// where its enum isn't known any more, as a note's text.
-fn cases_named(
-    sources: &BTreeMap<(u32, u32), lend_lowering::Source>,
-    cases: &BTreeMap<(u32, u32), String>,
-) -> BTreeMap<(u32, u32), lend_lowering::Source> {
-    let mut named = sources.clone();
-    if cases.is_empty() {
-        return named;
-    }
+/// where its enum isn't known any more, as a note's text. With it is whether it lends a copy.
+fn sources_found(checked: &Checked) -> BTreeMap<(u32, u32), lend_lowering::Source> {
+    let cases = &checked.cases;
+    let mut named = checked.sources.clone();
     for source in named.values_mut() {
+        source.lends_copy = lend_lowering::lent_value(&source.def.body)
+            .is_some_and(|value| checked.widened_lends.contains(&(value.span.start, value.span.end)));
+        if cases.is_empty() {
+            continue;
+        }
         let def = std::sync::Arc::make_mut(&mut source.def);
         fennec_syntax::visit::in_function(def, &mut |expr| {
             if let Some(owner) = cases.get(&(expr.span.start, expr.span.end)) {
@@ -1894,6 +1895,13 @@ impl Checked {
                 .is_some_and(|signature| signature.params.iter().any(|param| param.default.holds_span(hit)))
     }
 
+    /// The names lent as copies, by their spans: what each one's source lends is of a wider type
+    /// than the name holds.
+    #[must_use]
+    pub fn lent_as_copies(&self) -> &BTreeSet<(u32, u32)> {
+        &self.widened_lends
+    }
+
     /// The signatures, holding the type of every expression too, for compilers to use.
     fn into_signatures(self) -> Signatures {
         Signatures { types: self.types, ..self.signatures }.without_literal()
@@ -1957,6 +1965,8 @@ pub struct Checked {
     sources: BTreeMap<(u32, u32), lend_lowering::Source>,
     /// Each function named where one failing more ways goes, written in as an arrow calling it.
     widened_values: BTreeMap<(u32, u32), usize>,
+    /// Each name lent as a wider type than it holds, which lends a copy.
+    widened_lends: BTreeSet<(u32, u32)>,
     /// Each generic function that calls a `with` source an interface gives its type parameter.
     generic_sources: BTreeSet<String>,
     /// Each call to a generic function, with the types its type parameters are there.

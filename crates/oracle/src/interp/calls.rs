@@ -340,7 +340,7 @@ impl Interp {
         // Type arguments written in brackets, as `layout_unless_locked[T]()`, which may name a type
         // nothing else in the call settles.
         if let ExprKind::Index { index, .. } = &callee.kind {
-            let written = super::packing::types_written(index);
+            let written = super::packing::type_arguments(index);
             if written.len() == def.generics.len() {
                 for (generic, written) in def.generics.iter().zip(written) {
                     if let Ok(ty) = self.type_argument(written) {

@@ -292,8 +292,8 @@ fn match_binds_the_fields_of_each_case() {
             "can't use `+` on a str and an int @ label + count",
             "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra):",
             "this pattern is a tuple, but the value is an int @ case (a, b):",
-            "this case can't match: the value is an int, and this is `Circle` @ case Circle(r):",
-            "this case can't match: the value is an int, and this is `Missing` @ case Missing(name):",
+            "this case can't match: the value is an int, never `Circle` @ case Circle(r):",
+            "this case can't match: the value is an int, never `Missing` @ case Missing(name):",
             "can't use `+` on a str and an int @ name + 1",
             "can't mix int and float in `+` @ value + 1.5",
         ]
@@ -1097,14 +1097,14 @@ fn a_case_that_cant_match_is_refused() {
         problems(program),
         [
             "this case can't match: an int has no cases, so it's never `.Off` @ case .Off:",
-            "this case can't match: the value is an int, and this is `Point` @ case Point(_):",
+            "this case can't match: the value is an int, never `Point` @ case Point(_):",
             "this case can't match: a list[int] has no cases, so it's never `.Late` @ case .Late(_):",
-            "this case can't match: the value is a Point, and this is `Other` @ case Other(_):",
-            "this case can't match: the value is a Kind, and this is `Point` @ case Point(_):",
+            "this case can't match: the value is a Point, never `Other` @ case Other(_):",
+            "this case can't match: the value is a Kind, never `Point` @ case Point(_):",
             "`.Late` is a case of a Kind, and the value here can be another type too @ case .Late(_):",
-            "this case can't match: the value is a Kind | int, which is never `Gone` @ case Gone(_):",
+            "this case can't match: the value is a Kind | int, never `Gone` @ case Gone(_):",
             "this case can't match: an int has no cases, so it's never `.Off` @ case (.Off, Point(_)):",
-            "this case can't match: the value is a Point, and this is `Other` @ case (_, Other(_)):",
+            "this case can't match: the value is a Point, never `Other` @ case (_, Other(_)):",
         ]
     );
 }

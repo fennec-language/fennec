@@ -1,0 +1,59 @@
+# A generic enum's case shows what it holds as it shows alone, a type with a `def str` of its own
+# included. Three enums here have a case called `Line`: the type beside each says which is meant.
+
+from std.collections import Counter, Deque
+from std.crypto import Secret
+
+enum Route[T]:
+    Nowhere
+    Line(stops: Deque[T])
+
+enum Tally[T]:
+    Nothing
+    Line(seen: Counter[T], own: T?)
+
+enum Login[T]:
+    Guest
+    Line(password: Secret[T])
+
+struct Mark:
+    size: int
+
+    def str(self, ref out: StrWriter):
+        out.write("*" * self.size)
+
+# The return type says which `Line` this is.
+def between(first: str, last: str) -> Route[str]:
+    mut stops = Deque[str]()
+    stops.append(first)
+    stops.append(last)
+    return .Line(stops=stops)
+
+def stops_of(route: Route[str]) -> int:
+    match route:
+        case .Line(stops): return len(stops)
+        case .Nowhere: return 0
+
+def show[A](value: A, stdout: Stdout):
+    stdout.print(value)
+
+def main(stdout: Stdout):
+    route = between("Oslo", "Bergen")
+    stdout.print(route)
+    stdout.print(str(route), f"{route}", [route, .Nowhere])
+
+    mut marks = Deque[Mark]()
+    marks.append(Mark(size=3))
+    marked: Route[Mark] = .Line(stops=marks)
+    stdout.print({"marked": marked})
+
+    mut seen = Counter[str]()
+    seen["a"] += 2
+    tally: Tally[str]? = .Line(seen=seen, own="b")
+    stdout.print(tally)
+
+    # A secret stays one inside a generic enum, printed by a function that takes any type.
+    login: Login[str] = .Line(password=Secret.of("hush"))
+    show(login, stdout)
+
+    stdout.print(stops_of(route), stops_of(.Line(stops=Deque[str]())), stops_of(.Nowhere))

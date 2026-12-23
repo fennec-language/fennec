@@ -580,14 +580,11 @@ impl FnCx<'_> {
         let dotted = *dotted;
         let said = self.checker.diagnostics.len();
         let owner = self.variant_owner(name, dotted, target, span);
+        if !dotted {
+            self.another_types_pattern(name, target, span);
+        }
         if self.checker.diagnostics.len() == said {
-            self.case_that_cant_match(
-                name,
-                dotted,
-                owner.as_ref().map(|(owner, _)| owner.as_str()),
-                target,
-                span,
-            );
+            self.case_that_cant_match(name, dotted, target, span);
         }
         let fields = owner.as_ref().map(|(owner, case)| self.field_names(owner, case.as_deref()));
         // A generic type's fields are of the types its parameters are in what's matched, as
@@ -652,26 +649,20 @@ impl FnCx<'_> {
         }
     }
 
-    /// Reports a case of a type that what's matched never is, as `.Late(by)` or `Point(x, y)` over an
-    /// `int`: `owner` is the type it's of, where that's known.
-    fn case_that_cant_match(
-        &mut self,
-        name: &str,
-        dotted: bool,
-        owner: Option<&str>,
-        target: &Type,
-        span: Span,
-    ) {
+    /// Reports an enum's case written over a value that can never be it, as `.Late(by)` over an `int`,
+    /// or that can be another type too, as over a `Kind | int`.
+    fn case_that_cant_match(&mut self, name: &str, dotted: bool, target: &Type, span: Span) {
         let value = self.checker.settled(target).without_none();
         let case = name.rsplit_once('.').map_or(name, |(_, case)| case);
         let (message, help) = match &value {
             // A mistake said already, or what's worked out where it's known. An error's own cases
-            // are looked up by the name of each it can be.
+            // are looked up by the name of each it can be, and a type's by `variant_owner`.
             Type::Unknown | Type::Var(_) | Type::Param(_) | Type::Errors(_) | Type::Result(..) => return,
-            Type::Named(held) | Type::Generic(held, _) if owner == Some(held) => return,
-            // Where two members have the name, as `Box` in `Box[int] | Box[str]`, the `match` is told
-            // it leaves them out.
-            Type::Union(members) if members.iter().any(|held| held.type_name() == Some(name)) => return,
+            Type::Named(held) | Type::Generic(held, _)
+                if self.checker.program.type_info(held).is_none_or(|info| !info.def.cases.is_empty()) =>
+            {
+                return;
+            }
             Type::Union(members) => {
                 let having = members.iter().find(|member| {
                     let info = member.type_name().and_then(|held| self.checker.program.type_info(held));
@@ -685,20 +676,53 @@ impl FnCx<'_> {
                         ),
                         format!("check which it is first, as `if value is {member}:`, and `match` it there"),
                     ),
-                    None => (
-                        format!("this case can't match: the value is {}, which is never `{name}`", a(&value)),
+                    None if dotted => (
+                        format!(
+                            "this case can't match: the value is {}, which is never `.{case}`",
+                            a(&value)
+                        ),
                         "write one of its types here instead, or `case _:` for anything else".to_owned(),
                     ),
+                    None => return,
                 }
             }
             _ if dotted => (
                 format!("this case can't match: {} has no cases, so it's never `.{case}`", a(&value)),
                 format!("write {} here instead, or `case _:` for anything else", a(&value)),
             ),
-            _ => (
-                format!("this case can't match: the value is {}, and this is `{name}`", a(&value)),
-                format!("write {} here instead, or `case _:` for anything else", a(&value)),
-            ),
+            _ => return,
+        };
+        self.error(Diagnostic::new(message, span).with_help(help));
+    }
+
+    /// Reports a pattern that names a type the value never is, as `case Circle(_)` over a `Square`,
+    /// or `except NotFound():` on a call that fails with a `ParseError`.
+    fn another_types_pattern(&mut self, name: &str, target: &Type, span: Span) {
+        let target = self.checker.settled(target).without_none();
+        let owners = match &target {
+            Type::Named(owner) | Type::Generic(owner, _) => vec![owner.clone()],
+            Type::Errors(owners) => owners.clone(),
+            Type::Union(members) => {
+                members.iter().filter_map(|member| member.type_name().map(str::to_owned)).collect()
+            }
+            Type::Unknown | Type::Param(_) => return,
+            _ => Vec::new(),
+        };
+        let (written, case) = name.rsplit_once('.').unwrap_or((name, name));
+        let fits = owners.iter().any(|owner| {
+            let Some(info) = self.checker.program.type_info(owner) else { return true };
+            owner == name || owner == written || info.def.cases.iter().any(|known| known.name == case)
+        });
+        if fits {
+            return;
+        }
+        let message = format!("this case can't match: the value is {}, never `{name}`", a(&target));
+        let help = match owners
+            .iter()
+            .find(|owner| self.checker.program.type_info(owner).is_some_and(|info| info.def.cases.is_empty()))
+        {
+            Some(owner) => format!("write one it can be, as `{owner}()`, or take the case out"),
+            None => "take the case out, or write one the value can be".to_owned(),
         };
         self.error(Diagnostic::new(message, span).with_help(help));
     }

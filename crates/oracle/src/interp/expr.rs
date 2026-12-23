@@ -101,8 +101,10 @@ impl Interp {
                 self.comprehension(*kind, (elem, value.as_deref()), names, iter, cond.as_deref())
             }
             // A `-` in front of a written number is part of the number, so the least of a size,
-            // as `least: i8 = -128`, is held to that size whole, not as `128` first.
-            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(_)) => {
+            // as `least: i8 = -128`, is held to that size whole, not as `128` first. `-0` is worked
+            // out as any `-` is, since where a `float` goes it's `-0.0`.
+            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(n) if n != 0) =>
+            {
                 let ExprKind::Int(n) = inner.kind else { return unsupported("a written number") };
                 // Where a float goes, `-0` is `-0.0`, as every whole number there has its `.0`.
                 match self.int_literal(-i128::from(n), inner.span)? {
@@ -1391,13 +1393,20 @@ pub(crate) fn dict_insert(pairs: &mut Vec<(Value, Value)>, key: Value, value: Va
 
 /// Adds an item to a set, unless it's there.
 pub(crate) fn set_insert(items: &mut Vec<Value>, item: Value) -> Run<()> {
-    for held in items.iter() {
-        if super::show::plain_equal(held, &item)? {
-            return Ok(());
+    if !set_holds(items, &item)? {
+        items.push(item);
+    }
+    Ok(())
+}
+
+/// Whether a set's items have this one among them.
+pub(crate) fn set_holds(items: &[Value], item: &Value) -> Run<bool> {
+    for held in items {
+        if super::show::plain_equal(held, item)? {
+            return Ok(true);
         }
     }
-    items.push(item);
-    Ok(())
+    Ok(false)
 }
 
 /// Every name an expression reads, and the names inside it that it binds: more than it needs,

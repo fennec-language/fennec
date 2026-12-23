@@ -254,6 +254,8 @@ impl FnCx<'_> {
             types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
             "ints and floats don't mix: convert the int with `float(...)`"
+        } else if types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Generic(..))) {
+            "write the type they go in, as `boxes: list[Box[int?]] = [...]` says, and each is built as one of it"
         } else if functions {
             "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {

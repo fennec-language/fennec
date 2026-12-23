@@ -303,7 +303,7 @@ fn a_generic_enums_cases_take_their_types_as_a_generic_structs_fields_do() {
         problems(wrong),
         [
             "this `match` doesn't handle `Choice.Nothing` @ choice",
-            "`kept` should be a Choice[str], but this is a Choice[int] @ Choice.Picked(value=7)",
+            "`value` should be a str, but this is an int @ 7",
             "`value` should be a str, but this is an int @ 7",
         ]
     );

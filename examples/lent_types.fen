@@ -1,0 +1,49 @@
+# What a source lends is of the type it says, whatever it's written as.
+def byte() -> with u8:
+    lend 7
+
+def level() -> with float:
+    lend 2
+
+def ratios() -> with list[float]:
+    lend [1, 0.5]
+
+def perhaps(known: bool) -> with int?:
+    lend (3 if known else None)
+
+def grown(stdout: Stdout) -> with int | str:
+    mut held = 3
+    lend held
+    held += 1
+    stdout.print("the source still holds", held)
+
+def found(stdout: Stdout) -> with int?:
+    held = 5
+    lend held
+    stdout.print("and", held)
+
+def sized(names: list[str?], count: int) -> with int:
+    # The `?` in a type isn't one that can fail.
+    lend (len(names) if count > 2 else len(list[str?]()))
+
+def main(stdout: Stdout):
+    with byte() as small:
+        stdout.print(small, small.wrapping_add(255))
+    with level() as speed:
+        stdout.print(speed, speed + 1, 1 / speed)
+    with ratios() as both:
+        stdout.print(both, both[0] / 4)
+    with perhaps(True) as three:
+        stdout.print(three else 0)
+    with perhaps(False) as none:
+        stdout.print(none else 0)
+    with grown(stdout) as ref value:
+        stdout.print(value is int, value)
+        value = "a text"
+        stdout.print(value)
+    with found(stdout) as ref value:
+        value = None
+        stdout.print(value)
+    with sized([None, "a"], 3) as count:
+        other = len(list[int?]()) if count > 5 else count
+        stdout.print(count, other)

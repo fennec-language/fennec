@@ -124,9 +124,12 @@ impl Interp {
         };
         // A name lent is lent by name: the block's changes are what the source sees after, its
         // cleanup included, as compiled code's are.
+        // One whose type is narrower than what's lent is copied, as it can't hold what the block may
+        // give it.
         // Rests on: unpromised lend-source-sees-block-changes.
+        let copied = self.program.lent_as_copies.contains(&(value.span.start, value.span.end));
         let place = match &value.kind {
-            ExprKind::Name(_) => self.place_of(value)?,
+            ExprKind::Name(_) if !copied => self.place_of(value)?,
             _ => None,
         };
         let lent = self.eval(value)?;

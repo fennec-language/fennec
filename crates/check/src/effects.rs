@@ -141,7 +141,7 @@ fn expression(expr: &Expr, effects: &mut Effects) {
 
 /// What a call's callee is written through when it names a type with its parameters, as
 /// `loaded[int?]` or `SortedMap[str, int?].of`: the name the types are given to.
-fn typed_through(callee: &Expr) -> Option<&Expr> {
+pub(crate) fn typed_through(callee: &Expr) -> Option<&Expr> {
     let indexed = match &callee.kind {
         ExprKind::Attr { object, .. } => object,
         _ => callee,

@@ -13,6 +13,7 @@ builtins.fen
 bytes.fen
 calculator.fen
 case_guards.fen
+cases_by_value.fen
 cases_of_optionals.fen
 channel_drop_oldest.fen
 channel_to_every.fen
@@ -70,7 +71,9 @@ game_math_f32.fen
 generators.fen
 generators_failing_pipeline.fen
 generators_fused.fen
+generic_cases_shown.fen
 generic_methods.fen
+generic_pairs_saved.fen
 graph.fen
 held_twice.fen
 hello.fen
@@ -95,13 +98,18 @@ json_rules.fen
 json_sized_ints.fen
 json_u64.fen
 json_unions.fen
+keys_by_type.fen
+keys_that_hold_others.fen
+lent_types.fen
 list_building.fen
 list_loops.fen
 list_room.fen
 list_values.fen
 lists.fen
 lists_of_strings.fen
+literals_where_they_go.fen
 lock_in_a_with_source.fen
+lock_swap.fen
 locks.fen
 loop_flags.fen
 loops.fen

@@ -536,6 +536,29 @@ fn builtin_types_are_built_the_right_way() {
     );
 }
 
+/// An arrow given for a field takes its parameters' types from the field's function type.
+#[test]
+fn an_arrow_takes_its_types_from_the_field_it_fills() {
+    let program = "
+        struct Step:
+            change: (int, str) -> int
+
+        struct Holder[T]:
+            value: T
+
+        def main(stdout: Stdout):
+            step = Step(change=(n, text) => n + len(text))
+            change = step.change
+            held: Holder[(int) -> int] = Holder(value=n => n + 1)
+            value = held.value
+            stdout.print(change(3, \"ab\"), value(3))
+            wrong = Step(change=(n, text) => n + text)
+            kept = wrong.change
+            stdout.print(kept(1, \"a\"))
+    ";
+    assert_eq!(problems(program), ["can't use `+` on an int and a str @ n + text"]);
+}
+
 #[test]
 fn values_held_in_names_can_be_called() {
     let program = "

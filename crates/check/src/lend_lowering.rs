@@ -39,6 +39,8 @@ pub(crate) struct Source {
     /// A `with launch(...)`'s task, written in where its placeholder is once the source's own
     /// names are hidden, so its own are the caller's.
     pub(crate) task: Option<crate::launch::Task>,
+    /// Whether the name it lends holds less than what it says it lends, so what's lent is a copy.
+    pub(crate) lends_copy: bool,
 }
 
 /// The fields each `match` with `ref` cases binds by name, by its case, found by the `match`'s span.
@@ -1224,7 +1226,7 @@ impl Lowering<'_> {
         // apart from the source's hidden ones.
         let lent_as = format!("{}__lent{}", held.name, self.made);
         let declared = copied_for_call(source, call.span, (&mut written, &mut body), &lent_as)?;
-        let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
+        let in_place = !source.lends_copy && lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
         let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
         if !replace_lend(&mut body, &mut |value, otherwise| {
@@ -1814,11 +1816,17 @@ fn lends_function(def: &FnDef) -> bool {
 
 /// The name a source's body lends, when what it lends is a name.
 fn lent_name(body: &[Stmt]) -> Option<String> {
+    match lent_value(body)?.kind {
+        ExprKind::Name(lent) => Some(lent),
+        _ => None,
+    }
+}
+
+/// What a source's body lends.
+pub(crate) fn lent_value(body: &[Stmt]) -> Option<Expr> {
     let mut found = None;
     replace_lend(&mut body.to_vec(), &mut |value, _| {
-        if let ExprKind::Name(lent) = value.kind {
-            found = Some(lent);
-        }
+        found = Some(value);
         Some(Vec::new())
     });
     found

@@ -1,0 +1,1 @@
+Shelf(label="right", books=[]) Shelf(label="left", books=["Emma", "Ulysses"]) 5 1

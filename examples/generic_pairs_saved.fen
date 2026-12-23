@@ -1,0 +1,32 @@
+# A generic type that holds a tuple of its type parameter saves and loads for any type that does.
+
+from std import json, pack
+
+struct Ranked[A]:
+    best: (A, int)
+    others: list[(A, int)]
+    by_name: dict[str, (int, A)]
+
+enum Found[A, B]:
+    Nothing
+    Both(pair: (A, B))
+    Many(pairs: list[(A, (B, B))])
+
+struct Point:
+    x: float
+    y: float
+
+def main(stdout: Stdout) fails ParseError:
+    ranked = Ranked(best=("Ana", 9), others=[("Bo", 7), ("Cy", 4)], by_name={"last": (4, "Cy")})
+    text = json.dumps(ranked)
+    stdout.print(text)
+    stdout.print(json.loads[Ranked[str]](text)? == ranked)
+    stdout.print(pack.loads[Ranked[str]](pack.dumps(ranked))? == ranked)
+
+    both: Found[Point, (int, bool)] = .Both(pair=(Point(x=0.5, y=1.5), (3, True)))
+    many: Found[Point, (int, bool)] = .Many(pairs=[(Point(x=2.0, y=4.0), ((1, True), (2, False)))])
+    for found in [both, many, .Nothing]:
+        said = json.dumps(found)
+        stdout.print(said)
+        stdout.print(json.loads[Found[Point, (int, bool)]](said)? == found)
+        stdout.print(pack.loads[Found[Point, (int, bool)]](pack.dumps(found))?)

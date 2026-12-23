@@ -17,7 +17,7 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         let ty = self.expr(object);
-        let at = self.expr(index);
+        let at = self.looked_up(index, &ty, &["[]", "[]mut"]);
         match &ty {
             Type::Unknown | Type::Var(_) => Type::Unknown,
             Type::Result(..) => {

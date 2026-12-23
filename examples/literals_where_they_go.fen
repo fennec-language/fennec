@@ -1,0 +1,64 @@
+# What's written out takes its type from where it goes: a number its size, a case its enum, `None`
+# what it's missing, and an arrow function its parameters' types.
+
+enum Paint:
+    Red
+    Blue
+
+enum Light:
+    Red
+    Green
+
+enum Choice[T]:
+    Nothing
+    Picked(value: T)
+
+struct Rule:
+    change: (int) -> int
+
+def first() -> Choice[u8]?:
+    return .Picked(7)
+
+def label_of(shown: Light | str) -> str:
+    if shown is str: return "text"
+    return "a light"
+
+def is_there[T](value: T) -> bool:
+    given: T? = value
+    return given is not None
+
+def main(stdout: Stdout):
+    # A list added to one, on either side.
+    mut lights: list[Light] = [.Green]
+    lights += [.Red]
+    stdout.print(lights + [.Green], [.Red] + lights)
+    small: list[u8] = [1]
+    stdout.print(small + [2], [0] + small)
+    sizes: list[int?] = [4]
+    stdout.print(sizes + [None], [None] + sizes)
+
+    # What's looked for, and what it's looked for in.
+    light = lights[0]
+    stdout.print(light in [.Red, .Green], (.Red, 1) == (lights[1], 1))
+    count = len(lights) + 2
+    stdout.print(count in [None, 4], count not in [None, 5], None in sizes)
+
+    # A generic enum's case, and a union's.
+    either: Choice[int | str] = .Picked("a")
+    stdout.print(either, first(), label_of(.Green), label_of("sign"))
+
+    # A function given for a field.
+    rule = Rule(change=(n) => n * 2)
+    change = rule.change
+    stdout.print(change(count))
+
+    # An optional where one of something wider goes, and where a type parameter is one.
+    found = count if light == .Green else None
+    wider: (int | str)? = found
+    stdout.print(wider, count == wider, is_there(found), (count, "a") == (found, "a"))
+
+    # A whole number where a float goes, below zero and at it.
+    low: float = -0
+    stdout.print(low, [-0, 0.5, -3], -0)
+    width: f32 = 3
+    stdout.print([width, 1], [0.5, width], {"a": width, "b": 2}, width if low < 0 else 0.25)

@@ -1,7 +1,7 @@
 //! Getting a program to run: its source parsed and checked by the compiler's own parser and
 //! checker, and what the oracle needs to find quickly gathered into tables.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use fennec_check::{Place, Type};
@@ -110,6 +110,8 @@ pub struct Program {
     /// The type the checker gave each expression of the program, and of the standard library code
     /// it reaches, by its span.
     pub(crate) types_at: HashMap<(u32, u32), Type>,
+    /// Each name a source lends as a copy, since what it lends is of a wider type, by its span.
+    pub(crate) lent_as_copies: BTreeSet<(u32, u32)>,
     pub(crate) main: &'static FnDef,
     /// The type each method is of, by where its definition is.
     pub(crate) owners: HashMap<usize, String>,
@@ -256,6 +258,7 @@ fn load_module(module: Module, sources: Sources) -> Result<&'static Program, Ref
     let module: &'static Module = Box::leak(Box::new(module));
     let mut program = tables(module, sources, types_at)?;
     (program.field_types, program.case_types) = typed;
+    program.lent_as_copies.clone_from(checked.lent_as_copies());
     Ok(Box::leak(Box::new(program)))
 }
 
@@ -542,6 +545,7 @@ fn tables(
         imported,
         from_std,
         types_at,
+        lent_as_copies: BTreeSet::new(),
         main,
         owners,
         owner_generics,

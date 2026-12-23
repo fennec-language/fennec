@@ -1,0 +1,57 @@
+# A key written where it's looked up is of the type the collection is looked up by: `.Red` is the
+# enum its keys are, though two enums have a `Red`, and `7` takes the size its keys have.
+
+from std.collections import Counter, SortedMap
+
+enum Paint:
+    Red
+    Blue
+
+enum Light:
+    Red
+    Green
+
+# How long each light stays on.
+struct Signal:
+    seconds: list[int]
+
+    def [](self, light: Light) -> int:
+        match light:
+            case .Red: return self.seconds[0]
+            case .Green: return self.seconds[1]
+
+    def []=(ref self, light: Light, seconds: u8):
+        at = 0 if light == .Red else 1
+        self.seconds[at] = int(seconds)
+
+    def in(self, light: Light) -> bool:
+        return self[light] > 0
+
+def main(stdout: Stdout):
+    mut tins: dict[Paint, int] = {.Red: 2}
+    tins[.Blue] = 5
+    tins[.Blue] += 1
+    stdout.print(tins[.Red], tins[.Blue], .Red in tins, tins)
+
+    shelves: dict[(Paint, u8), str] = {(.Red, 1): "top"}
+    stdout.print(shelves[(.Red, 1)], (.Blue, 1) in shelves)
+
+    mut signal = Signal(seconds=[30, 0])
+    stdout.print(signal[.Red], .Green in signal)
+    signal[.Green] = 45
+    stdout.print(signal[.Green], .Green in signal, .Red not in signal)
+
+    floors: dict[u8, str] = {1: "ground", 7: "roof"}
+    stdout.print(floors[7], 7 in floors, 8 in floors)
+
+    mut heights = SortedMap[u8, f32]()
+    heights[7] = 21.5
+    heights[1] = 0.0
+    stdout.print(heights[7], 7 in heights, 2 in heights, heights)
+
+    mut used = Counter[Paint]()
+    used[.Red] += 2
+    stdout.print(used[.Red], used[.Blue])
+
+    levels: array[u8, 3] = [1, 2, 3]
+    stdout.print(2 in levels, 9 in levels)

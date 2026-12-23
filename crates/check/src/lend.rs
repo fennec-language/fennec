@@ -43,6 +43,9 @@ impl FnCx<'_> {
             let message = format!("`{}` lends {}, but this is {}", self.name, a(&lends), a(&ty));
             self.error(Diagnostic::new(message, value.span));
         }
+        if matches!(value.kind, ExprKind::Name(_)) && self.lends_wider(&lends, &ty) {
+            self.checker.widened_lends.insert((value.span.start, value.span.end));
+        }
         self.lent += 1;
         self.lent_here = Lending::Lent;
         if self.loops > 0 {
@@ -65,6 +68,13 @@ impl FnCx<'_> {
             self.pop();
         }
         Flow::unit()
+    }
+
+    /// Whether a source that lends a `lends` is given a name that holds less, as an `int` where it
+    /// lends an `int?` or an `int | str`.
+    fn lends_wider(&self, lends: &Type, held: &Type) -> bool {
+        let (lends, held) = (self.checker.settled(lends), self.checker.settled(held).without_literal());
+        matches!(lends, Type::Optional(_) | Type::Union(_)) && lends != held && held != Type::Unknown
     }
 
     /// Keeps a call to a source, by its span, for lowering to write in where it's used.
@@ -91,6 +101,7 @@ impl FnCx<'_> {
                 gives: gives.clone(),
                 generics,
                 task: None,
+                lends_copy: false,
             };
             self.checker.sources.insert((span.start, span.end), source);
         }
@@ -264,8 +275,11 @@ fn conditional_try(value: &Expr, conditional: bool) -> Option<Span> {
         }
         ExprKind::Match { subject, arms } => conditional_try(subject, conditional)
             .or_else(|| arms.iter().find_map(|arm| unplaced_try(&arm.body))),
-        ExprKind::Call { callee, args } => conditional_try(callee, conditional)
-            .or_else(|| each(&mut args.iter().map(|arg| &arg.value), conditional)),
+        // The `?` in `list[str?]()` is part of a type.
+        ExprKind::Call { callee, args } => {
+            conditional_try(crate::effects::typed_through(callee).unwrap_or(callee), conditional)
+                .or_else(|| each(&mut args.iter().map(|arg| &arg.value), conditional))
+        }
         ExprKind::Attr { object, .. } | ExprKind::Unary { expr: object, .. } => {
             conditional_try(object, conditional)
         }

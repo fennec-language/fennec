@@ -663,7 +663,7 @@ impl Lowering<'_> {
     }
 
     /// Makes both sides of `==` one type: a value and an optional compare as optionals.
-    fn one_type(&mut self, lhs: Operand, rhs: Operand, span: Span) -> Lowered<(Operand, Operand)> {
+    pub(super) fn one_type(&mut self, lhs: Operand, rhs: Operand, span: Span) -> Lowered<(Operand, Operand)> {
         // A number written out beside a sized one is of its size, as the checker found.
         let sized = |operand: &Operand| matches!(type_in(&self.locals, operand), Some(Type::Sized(_)));
         let written = |operand: &Operand| matches!(operand, Operand::Int(_) | Operand::Float(_));
@@ -685,13 +685,18 @@ impl Lowering<'_> {
         if member_of(&left, &right) {
             return Ok((lhs, self.as_type(rhs, &left, span)?));
         }
+        // Tuples and collections are compared as what holds every item of both, so `(4, "x")` and an
+        // `(int?, str)` are the same on either side.
+        if let Some(both) = both_held(&left, &right) {
+            return Ok((self.as_type(lhs, &both, span)?, self.as_type(rhs, &both, span)?));
+        }
         if fits(&right, &left) && !fits(&left, &right) {
             let lhs = self.as_type(lhs, &right, span)?;
             return Ok((lhs, rhs));
         }
-        // A value compared with an optional of its type, as in `"kit" == found`, is compared as
-        // that optional, as it is when it's on the right.
-        if matches!(&right, Type::Optional(inner) if **inner == left) {
+        // A value compared with an optional of its type, as in `"kit" == found`, or of a union it's in,
+        // is compared as that optional, as it is when it's on the right.
+        if either(&left, &right).as_ref() == Some(&right) {
             return Ok((self.as_type(lhs, &right, span)?, rhs));
         }
         let rhs = self.as_type(rhs, &left, span)?;
@@ -794,5 +799,48 @@ impl Lowering<'_> {
                 BinOp::And | BinOp::Or | BinOp::In | BinOp::NotIn | BinOp::Is | BinOp::IsNot => false,
             };
         if fits { Ok(()) } else { Err(format!("it uses `{}` in a way that isn't lowered yet", op.symbol())) }
+    }
+}
+
+/// The tuple or collection type that holds every value of two others, as `(int?, str)` does for
+/// `(int, str)` and `(None, str)`, or `None` when they aren't two of one kind.
+fn both_held(left: &Type, right: &Type) -> Option<Type> {
+    let boxed = |left: &Type, right: &Type| either(left, right).map(Box::new);
+    Some(match (left, right) {
+        (Type::Tuple(lefts), Type::Tuple(rights)) if lefts.len() == rights.len() => Type::Tuple(
+            lefts.iter().zip(rights).map(|(left, right)| either(left, right)).collect::<Option<_>>()?,
+        ),
+        (Type::List(left), Type::List(right)) => Type::List(boxed(left, right)?),
+        (Type::Set(left), Type::Set(right)) => Type::Set(boxed(left, right)?),
+        (Type::Array(left, size), Type::Array(right, other)) if size == other => {
+            Type::Array(boxed(left, right)?, *size)
+        }
+        (Type::Dict(key, left), Type::Dict(other, right)) if key == other => {
+            Type::Dict(key.clone(), boxed(left, right)?)
+        }
+        _ => return None,
+    })
+}
+
+/// The type that holds a value of either type: an optional where one side may be missing, and a union
+/// where one side is a member of the other.
+fn either(left: &Type, right: &Type) -> Option<Type> {
+    if left == right {
+        return Some(left.clone());
+    }
+    let holds = |union: &Type, member: &Type| match (union, member) {
+        (Type::Union(members), Type::Union(some)) => some.iter().all(|one| members.contains(one)),
+        (Type::Union(members), one) => members.contains(one),
+        _ => false,
+    };
+    match (left, right) {
+        (Type::None, some) | (some, Type::None) => Some(Type::Optional(Box::new(some.clone()))),
+        (Type::Optional(left), Type::Optional(right)) => Some(Type::Optional(Box::new(either(left, right)?))),
+        (Type::Optional(held), some) | (some, Type::Optional(held)) => {
+            Some(Type::Optional(Box::new(either(held, some)?)))
+        }
+        _ if holds(left, right) => Some(left.clone()),
+        _ if holds(right, left) => Some(right.clone()),
+        _ => both_held(left, right),
     }
 }

@@ -121,18 +121,24 @@ impl FnCx<'_> {
             ExprKind::Try { value, context } => self.try_value(value, context.as_deref(), span),
             ExprKind::Call { callee, args } => self.call(callee, args, span),
             ExprKind::Attr { object, name, optional } => self.read_attr(object, name, *optional, span),
-            ExprKind::Index { object, index } => self.index(object, index, span),
+            ExprKind::Index { object, index } => {
+                let ty = self.index(object, index, span);
+                self.known_in_place(expr).unwrap_or(ty)
+            }
             ExprKind::Slice { object, start, end } => {
                 self.slice(object, start.as_deref(), end.as_deref(), span)
             }
-            ExprKind::Lambda { params, body } => self.lambda(params, body, &[], span),
+            ExprKind::Lambda { params, body } => self.lambda(params, body, (&[], None), span),
             ExprKind::Match { subject, arms } => self.match_expr(subject, arms, span, None),
         }
     }
 
-    /// An f-string, or a collection written out or built by a comprehension.
+    /// An f-string, or a collection written out or built by a comprehension. A function by name in
+    /// one is held as its function type, so another that takes and gives back the same can go where
+    /// it is.
     fn written_out(&mut self, expr: &Expr) -> Type {
         let ty = self.written_out_kind(expr);
+        let ty = self.checker.with_function_types(&ty);
         if let Some(problem) = crate::program::optional_inside(&self.checker.settled(&ty), expr.span) {
             self.error(problem);
         }
@@ -170,32 +176,43 @@ impl FnCx<'_> {
             }
             ExprKind::Comprehension { kind, elem, value, names, iter, cond } => {
                 let parts = (elem.as_ref(), value.as_deref(), cond.as_deref());
-                let kept =
-                    *kind == CompKind::Generator && !self.worked_out_here.contains(&(span.start, span.end));
-                self.kept_generators += usize::from(kept);
-                let failed_before = self.errors.len();
-                let (elem, value) = self.comprehension(parts, names, iter, span, kept);
-                self.kept_generators -= usize::from(kept);
-                match kind {
-                    CompKind::List => Type::list(elem),
-                    CompKind::Generator => {
-                        // It fails as what it loops over does, and as each `?` inside it does,
-                        // when it's asked for an item. Each item may be a generator that can fail,
-                        // or hold one, which it can loop over: it fails as that does too.
-                        let mut failures = self.errors.get(failed_before..).unwrap_or_default().to_vec();
-                        let looped = self.recorded(iter.span).map(|ty| self.checker.settled(&ty));
-                        failures.extend(looped.iter().flat_map(Type::held_generator_failures).cloned());
-                        let failure =
-                            (!failures.is_empty()).then(|| self.joined(&failures, span, "fails with"));
-                        let shown = Type::iterator(elem.clone()).to_string();
-                        self.checker.generator_types.insert((span.start, span.end), shown);
-                        Type::generating(elem, failure)
-                    }
-                    CompKind::Set => Type::Set(Box::new(elem)),
-                    CompKind::Dict => Type::Dict(Box::new(elem), Box::new(value)),
-                }
+                self.comprehension_value(*kind, parts, (names, iter), (None, None), span)
             }
             _ => Type::Unknown,
+        }
+    }
+
+    /// A comprehension's type. Where its items go, if that's known, is `goes`: a dict's keys and
+    /// values, or any other's items first.
+    pub(crate) fn comprehension_value(
+        &mut self,
+        kind: CompKind,
+        parts: (&Expr, Option<&Expr>, Option<&Expr>),
+        (names, iter): (&[String], &Expr),
+        goes: (Option<&Type>, Option<&Type>),
+        span: Span,
+    ) -> Type {
+        let kept = kind == CompKind::Generator && !self.worked_out_here.contains(&(span.start, span.end));
+        self.kept_generators += usize::from(kept);
+        let failed_before = self.errors.len();
+        let (elem, value) = self.comprehension(parts, (names, iter), goes, span, kept);
+        self.kept_generators -= usize::from(kept);
+        match kind {
+            CompKind::List => Type::list(elem),
+            CompKind::Generator => {
+                // It fails as what it loops over does, and as each `?` inside it does, when it's
+                // asked for an item. Each item may be a generator that can fail, or hold one,
+                // which it can loop over: it fails as that does too.
+                let mut failures = self.errors.get(failed_before..).unwrap_or_default().to_vec();
+                let looped = self.recorded(iter.span).map(|ty| self.checker.settled(&ty));
+                failures.extend(looped.iter().flat_map(Type::held_generator_failures).cloned());
+                let failure = (!failures.is_empty()).then(|| self.joined(&failures, span, "fails with"));
+                let shown = Type::iterator(elem.clone()).to_string();
+                self.checker.generator_types.insert((span.start, span.end), shown);
+                Type::generating(elem, failure)
+            }
+            CompKind::Set => Type::Set(Box::new(elem)),
+            CompKind::Dict => Type::Dict(Box::new(elem), Box::new(value)),
         }
     }
 
@@ -274,8 +291,8 @@ impl FnCx<'_> {
         }
     }
 
-    /// A name read above the line that gives it its value, or one a Python programmer reaches for
-    /// that Fennec spells another way: what to write instead.
+    /// A name read above the line that gives it its value, or after the block one was given it in,
+    /// or one a Python programmer reaches for that Fennec spells another way: what to write instead.
     fn newcomer_name(&self, name: &str, span: Span) -> Option<Diagnostic> {
         if let Some((_, at)) = self.assigned.iter().find(|(given, at)| given == name && at.start > span.start)
         {
@@ -283,6 +300,20 @@ impl FnCx<'_> {
                 Diagnostic::new(format!("`{name}` is used before it's given a value"), span)
                     .with_help(format!("give `{name}` its value above this line"))
                     .also_at_the(fennec_syntax::Also::GivenValue, *at),
+            );
+        }
+        // One read in the line that gives it its value has none yet, in a block or not.
+        if let Some((_, at)) = self.assigned.iter().find(|(given, at)| given == name && at.end <= span.start)
+        {
+            return Some(
+                Diagnostic::new(
+                    format!("`{name}` is given a value only inside a block that has ended"),
+                    span,
+                )
+                .with_help(format!(
+                    "give it one before the block, as `mut {name} = ...`, for the block to change"
+                ))
+                .also_at_the(fennec_syntax::Also::GivenValue, *at),
             );
         }
         let help = match name {
@@ -591,8 +622,9 @@ impl FnCx<'_> {
             .with_hint_edits("write `float(...)` around the int", edits)
     }
 
-    /// `a if c else b`, each side narrowed by the condition. Where a `LiteralStr` is `expected`,
-    /// each side is checked as one, and it's one when both are.
+    /// `a if c else b`, each side narrowed by the condition, and checked as what's `expected`: a
+    /// `LiteralStr` when both are, `.Two` a case of the enum that goes there, and `255` a `u8`. A
+    /// case may still be written with its enum's name on a side.
     pub(crate) fn cond_value(
         &mut self,
         (then, cond, otherwise): (&Expr, &Expr, &Expr),
@@ -605,10 +637,7 @@ impl FnCx<'_> {
         let side = |cx: &mut Self, value: &Expr, holds: bool| {
             cx.narrow(&not_none(cond, holds));
             cx.narrow_members(&crate::stmt::members(cond, holds));
-            let ty = match expected {
-                Some(expected) => cx.expr_as(value, expected),
-                None => cx.expr(value),
-            };
+            let ty = cx.expr_where(value, expected);
             cx.restore(&before);
             ty
         };
@@ -786,11 +815,7 @@ impl FnCx<'_> {
         let Some(name) = left.method_owner() else { return false };
         let Some((key, _)) = self.checker.program.method(name, "==") else { return false };
         self.secrets_compared(left, span);
-        let returns = self.call_operator(left, &key, right, at);
-        if !matches!(returns, Type::Bool | Type::Unknown) {
-            let message = format!("`{name}`'s `def ==` gives back {}, so `==` can't use it", a(&returns));
-            self.error(Diagnostic::new(message, span).with_help("make `def ==` give back a bool"));
-        }
+        self.call_operator(left, &key, right, at);
         if op == BinOp::NotEq {
             self.checker.not_equals.insert((span.start, span.end));
         }
@@ -856,11 +881,7 @@ impl FnCx<'_> {
         if let Some(name) = collection.type_name()
             && let Some((key, _)) = self.checker.program.method(name, "in")
         {
-            let found = self.call_operator(collection, &key, item, span);
-            if !matches!(found, Type::Bool | Type::Unknown) {
-                let message = format!("`{name}.in` gives back {}, but `in` needs a bool", a(&found));
-                self.error(Diagnostic::new(message, span).with_help("make `def in` return `bool`"));
-            }
+            self.call_operator(collection, &key, item, span);
             return;
         }
         let held = match collection {
@@ -1341,8 +1362,8 @@ impl FnCx<'_> {
     fn comprehension(
         &mut self,
         parts: (&Expr, Option<&Expr>, Option<&Expr>),
-        names: &[String],
-        iter: &Expr,
+        (names, iter): (&[String], &Expr),
+        goes: (Option<&Type>, Option<&Type>),
         span: Span,
         kept: bool,
     ) -> (Type, Type) {
@@ -1363,39 +1384,32 @@ impl FnCx<'_> {
             self.track(cond);
             self.narrow(&not_none(cond, true));
         }
-        let elem = self.expr(elem);
-        let value = value.map_or(Type::Unit, |value| self.expr(value));
+        let elem = self.expr_where(elem, goes.0);
+        let value = value.map_or(Type::Unit, |value| self.expr_where(value, goes.1));
         self.value_functions -= 1;
         self.pop();
         self.restore(&before);
         (elem, value)
     }
 
-    /// What a name was declared to hold, as an optional or not: `f32` for `found: f32?`.
-    fn declared_inside(&mut self, value: &Expr) -> Option<Type> {
+    /// What a name was declared to hold, if it isn't `None`: `f32` for `found: f32?`.
+    fn declared_held(&mut self, value: &Expr) -> Option<Type> {
         let ExprKind::Name(name) = &value.kind else { return None };
         let declared = self.declared_type(name)?;
         Some(self.checker.settled(&declared).without_none())
     }
 
-    /// The value after `else` that isn't a block. `speed else 0.5` on an `f32?`: a number written
-    /// out takes the size it stands in for. `light else .Red` on a `Light?`: a case written with a
-    /// leading dot is of the enum it stands in for.
+    /// The value after `else` that isn't a block, which goes where what's before it does: `speed
+    /// else 0.5` on an `f32?` is an `f32`, and `found else .One` on a `Kind?` is a `Kind`.
     fn default_value(&mut self, value: &Type, value_expr: &Expr, default: &Expr) -> Type {
-        let number = crate::expect::number_literal(default);
-        if !number && !crate::expect::gives_case(default) {
-            return self.expr(default);
-        }
-        let inside = match self.checker.settled(value) {
-            Type::Optional(inner) | Type::Result(inner, _) => Some(self.checker.settled(&inner)),
+        match self.checker.settled(value) {
+            Type::Optional(inner) | Type::Result(inner, _) => self.expr_where(default, Some(&inner)),
             // A name known to be `None` here, as `found: f32? = None` is, still stands for what
-            // it was declared to hold, so what's written takes that type, as it would with
-            // nothing known.
-            Type::None => self.declared_inside(value_expr),
-            _ => None,
-        };
-        match inside {
-            Some(inside) if !number || matches!(inside, Type::Sized(_)) => self.expr_as(default, &inside),
+            // it was declared to hold, so the default is that, as it would be with nothing known.
+            Type::None => {
+                let held = self.declared_held(value_expr);
+                self.expr_where(default, held.as_ref())
+            }
             _ => self.expr(default),
         }
     }
@@ -1581,7 +1595,13 @@ impl FnCx<'_> {
 
     /// An arrow function. Its parameters' types come from where it's passed, so it has to
     /// be passed straight to something that says what it receives.
-    pub(crate) fn lambda(&mut self, params: &[String], body: &Expr, types: &[Type], span: Span) -> Type {
+    pub(crate) fn lambda(
+        &mut self,
+        params: &[String],
+        body: &Expr,
+        (types, returned): (&[Type], Option<&Type>),
+        span: Span,
+    ) -> Type {
         self.push(true);
         let mut known = Vec::new();
         for (at, param) in params.iter().enumerate() {
@@ -1606,7 +1626,12 @@ impl FnCx<'_> {
         self.arrows_open.push((span.start, span.end));
         // What its `?`s pass up is the arrow's own failure, not the function's around it.
         let around = std::mem::take(&mut self.errors);
-        let mut returns = self.expr(body);
+        // What it gives back goes where the function type's own result does.
+        let returned = returned.map(|returned| match self.checker.settled(returned) {
+            Type::Result(value, _) => *value,
+            returned => returned,
+        });
+        let mut returns = self.expr_where(body, returned.as_ref());
         let errors = std::mem::replace(&mut self.errors, around);
         self.arrows_open.pop();
         self.arrows -= 1;
@@ -1623,8 +1648,14 @@ impl FnCx<'_> {
                     .with_fix(end, "?"),
             );
         } else if !errors.is_empty() {
-            let error = self.checker.join_all(&errors).unwrap_or(Type::Unknown);
-            returns = Type::Result(Box::new(returns), Box::new(error));
+            // A task's call can fail itself, and a `?` in what it's given can too: the task fails
+            // with either.
+            let (value, own) = match self.checker.settled(&returns) {
+                Type::Result(value, own) => (*value, Some(*own)),
+                _ => (returns, None),
+            };
+            let error = self.checker.join_all(own.iter().chain(&errors)).unwrap_or(Type::Unknown);
+            returns = Type::Result(Box::new(value), Box::new(error));
         }
         self.note_arrow_made(span, params, body, &known);
         let ty = Type::Arrow(known, Box::new(returns));

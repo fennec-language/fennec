@@ -16,7 +16,7 @@
 //! written: lowering writes each `with` over a source in as the source's own body, and the program
 //! checked again (`Checker::again`) has no `with` names left.
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind};
+use fennec_syntax::{CompKind, Diagnostic, Expr, ExprKind};
 
 use crate::function::{FnCx, Origin};
 use crate::types::Type;
@@ -30,8 +30,20 @@ struct LentRead {
     lent: Type,
     /// The scope of the `with` block that lent it, counting out from the function's own.
     block: usize,
-    /// Whether an arrow function reads it, which holds it whatever the arrow's type.
-    by_arrow: bool,
+    /// Whether what reads it isn't of a type that holds it, but a function or a generator that uses
+    /// it when it runs, or a value holding one.
+    later: bool,
+}
+
+/// How a type can hold what a `with` lent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// As a value of its own type.
+    Itself,
+    /// Or in a function or an iterator, which are given what they use, but not one in a field.
+    GivenBack,
+    /// Or in a function or an iterator anywhere in it.
+    Later,
 }
 
 impl FnCx<'_> {
@@ -79,9 +91,10 @@ impl FnCx<'_> {
         let iter_ty = self.recorded(iter.span).unwrap_or(Type::Unknown);
         let at = self.innermost_scope();
         for read in self.lent_reads(iter, &iter_ty) {
+            let reach = if read.later { Reach::Later } else { Reach::Itself };
             for name in names {
                 let item = self.lookup(name).map(|(item, _)| self.checker.settled(&item));
-                if item.is_some_and(|item| self.can_hold(&item, &read.lent, &mut Vec::new())) {
+                if item.is_some_and(|item| self.can_hold(&item, &read.lent, reach)) {
                     self.hold_lent(at, name, (read.lent.clone(), read.block));
                 }
             }
@@ -123,9 +136,8 @@ impl FnCx<'_> {
         let place_ty = self.recorded(place.span).map(|held| self.checker.settled(&held));
         for read in reads {
             // A place that can't hold it, as an `int` given with `ref` beside it, isn't given it.
-            if !read.by_arrow
-                && place_ty.as_ref().is_some_and(|held| !self.can_hold(held, &read.lent, &mut Vec::new()))
-            {
+            let reach = if read.later { Reach::Later } else { Reach::Itself };
+            if place_ty.as_ref().is_some_and(|held| !self.can_hold(held, &read.lent, reach)) {
                 continue;
             }
             // What a lock gives is a `shared` value's, made wherever that was and reached by every
@@ -154,64 +166,135 @@ impl FnCx<'_> {
     /// The names `value`, of type `ty`, reads that may hold what a `with` lent, where what they give
     /// it can hold that too (see `lent_parts`).
     fn lent_reads(&mut self, value: &Expr, ty: &Type) -> Vec<LentRead> {
+        if self.checker.again || !self.any_lent() {
+            return Vec::new();
+        }
+        self.lent_parts(value, Some(ty))
+    }
+
+    /// The names `value` reads that may hold what a `with` lent and that it can hold, worked out
+    /// part by part, each by its own type: `Tx(log=tx.log)` holds no `tx`, and neither does
+    /// `pick(tx.id)`, which is given only a number. `ty` is `value`'s type, where it isn't the one
+    /// recorded for it.
+    fn lent_parts(&mut self, value: &Expr, ty: Option<&Type>) -> Vec<LentRead> {
         let mut found = Vec::new();
-        if !self.checker.again && self.any_lent() {
-            self.lent_parts(value, Some(ty.clone()), &mut found);
+        match &value.kind {
+            ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
+                self.lent_in_each(items, &mut found);
+                return found;
+            }
+            ExprKind::Dict(pairs) => {
+                self.lent_in_each(pairs.iter().flat_map(|(key, item)| [key, item]), &mut found);
+                return found;
+            }
+            ExprKind::Cond { then, otherwise, .. } => {
+                self.lent_in_each([then.as_ref(), otherwise.as_ref()], &mut found);
+                return found;
+            }
+            ExprKind::Call { callee, args } if self.builds_value(callee) => {
+                self.lent_in_each(args.iter().map(|arg| &arg.value), &mut found);
+                return found;
+            }
+            // A call can give back what it's given, and what its method is called on.
+            ExprKind::Call { callee, args } => {
+                let called = match &callee.kind {
+                    ExprKind::Attr { object, .. } => object,
+                    _ => callee,
+                };
+                let given = std::iter::once(called.as_ref()).chain(args.iter().map(|arg| &arg.value));
+                self.lent_in_each(given, &mut found);
+            }
+            ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => {
+                found = self.lent_parts(object, None);
+                // What's read out of what was lent is a copy, though it's a function, but a
+                // function read out of a value that isn't what was lent may be what holds it.
+                let ty = self.type_of(value, ty);
+                found.retain(|read| read.later || self.can_hold(&ty, &read.lent, Reach::Itself));
+            }
+            ExprKind::Comprehension { kind, elem, value: item, iter, .. } if *kind != CompKind::Generator => {
+                let parts = [Some(elem.as_ref()), item.as_deref(), Some(iter.as_ref())];
+                self.lent_in_each(parts.into_iter().flatten(), &mut found);
+            }
+            // Its body runs later, with every name it reads.
+            ExprKind::Lambda { .. } | ExprKind::Comprehension { .. } => {
+                found = self.lent_to_later(&names_read(value));
+            }
+            ExprKind::Else { value: tried, default, .. } => {
+                found = self.lent_parts(tried, None);
+                if !default.leaves() {
+                    let ty = self.type_of(value, ty);
+                    found.extend(self.lent_parts(default, Some(&ty)));
+                }
+            }
+            // A `match`'s arms are statements, so it's taken to hold whatever's read in it.
+            ExprKind::Name(_) | ExprKind::Match { .. } => {
+                for name in names_read(value) {
+                    let held = self.lookup(&name).map(|(held, _)| self.checker.settled(&held));
+                    self.add_lent(&name, &held.unwrap_or(Type::Unknown), &mut found);
+                }
+            }
+            _ => self.lent_in_each(fennec_syntax::read::children(value), &mut found),
+        }
+        let ty = self.type_of(value, ty);
+        found.retain_mut(|read| {
+            let itself = self.can_hold(&ty, &read.lent, Reach::Itself);
+            // What's given the value itself can keep it in a function or an iterator it gives
+            // back. One deep in a struct it gives back is taken not to hold it, as most don't.
+            let held = itself
+                || self.can_hold(&ty, &read.lent, if read.later { Reach::Later } else { Reach::GivenBack });
+            read.later = !itself;
+            held
+        });
+        found
+    }
+
+    /// Adds what each of `parts` holds that a `with` lent.
+    fn lent_in_each<'e>(&mut self, parts: impl IntoIterator<Item = &'e Expr>, found: &mut Vec<LentRead>) {
+        for part in parts {
+            for read in self.lent_parts(part, None) {
+                if !found.iter().any(|had| had.name == read.name && had.block == read.block) {
+                    found.push(read);
+                }
+            }
+        }
+    }
+
+    /// Adds to `found` what `name`, of type `held`, may hold that a `with` lent.
+    fn add_lent(&mut self, name: &str, held: &Type, found: &mut Vec<LentRead>) {
+        let Some(scope) = self.scope_of(name) else { return };
+        for (lent, block) in self.lent_in(scope, name) {
+            let later = !self.can_hold(held, &lent, Reach::Itself);
+            if !found.iter().any(|had| had.name == name && had.block == block) {
+                found.push(LentRead { name: name.to_owned(), lent, block, later });
+            }
+        }
+    }
+
+    /// What a function or a generator that reads `names` when it runs holds that a `with` lent.
+    fn lent_to_later(&mut self, names: &[String]) -> Vec<LentRead> {
+        let mut found = Vec::new();
+        for name in names {
+            self.add_lent(name, &Type::Unknown, &mut found);
         }
         found
     }
 
-    /// Adds to `found` the names `value` reads that may hold what a `with` lent and that it can
-    /// hold. A value built of parts, a list, tuple, set or dict, or a struct being made, is judged
-    /// part by part by each part's own type, so `Tx(log=tx.log)` holds no `tx`. Anything else
-    /// holds whatever it reads, where its type can hold what's lent: a call can give back what
-    /// it's given. An arrow function holds whatever it reads, whatever its type.
-    fn lent_parts(&mut self, value: &Expr, ty: Option<Type>, found: &mut Vec<LentRead>) {
-        match &value.kind {
-            ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
-                for item in items {
-                    self.lent_parts(item, None, found);
-                }
-                return;
-            }
-            ExprKind::Dict(pairs) => {
-                for (key, item) in pairs {
-                    self.lent_parts(key, None, found);
-                    self.lent_parts(item, None, found);
-                }
-                return;
-            }
-            ExprKind::Call { callee, args } if self.builds_value(callee) => {
-                for arg in args {
-                    self.lent_parts(&arg.value, None, found);
-                }
-                return;
-            }
-            _ => {}
+    /// `def name` in a function, just declared, which reads `names` from around it: it holds what a
+    /// `with` lent that they do, as an arrow function does.
+    pub(crate) fn lent_to_nested(&mut self, name: &str, names: &[String]) {
+        if self.checker.again || !self.any_lent() {
+            return;
         }
-        let ty =
-            ty.or_else(|| self.recorded(value.span)).map_or(Type::Unknown, |ty| self.checker.settled(&ty));
-        let mut read = Vec::new();
-        let mut captured = Vec::new();
-        fennec_syntax::read::in_expr(value, &mut |expr| match &expr.kind {
-            ExprKind::Name(name) => read.push(name.clone()),
-            ExprKind::Lambda { body, .. } => fennec_syntax::read::in_expr(body, &mut |inner| {
-                if let ExprKind::Name(name) = &inner.kind {
-                    captured.push(name.clone());
-                }
-            }),
-            _ => {}
-        });
-        let named = read.into_iter().map(|name| (name, false));
-        for (name, by_arrow) in named.chain(captured.into_iter().map(|name| (name, true))) {
-            let Some(scope) = self.scope_of(&name) else { continue };
-            for (lent, block) in self.lent_in(scope, &name) {
-                let held = by_arrow || self.can_hold(&ty, &lent, &mut Vec::new());
-                if held && !found.iter().any(|had| had.name == name && had.block == block) {
-                    found.push(LentRead { name: name.clone(), lent, block, by_arrow });
-                }
-            }
+        let Some(at) = self.scope_of(name) else { return };
+        for read in self.lent_to_later(names) {
+            self.hold_lent(at, name, (read.lent, read.block));
         }
+    }
+
+    /// The type of `value`: `ty` if it's known already, or what was recorded for it.
+    fn type_of(&mut self, value: &Expr, ty: Option<&Type>) -> Type {
+        let ty = ty.cloned().or_else(|| self.recorded(value.span));
+        ty.map_or(Type::Unknown, |ty| self.checker.settled(&ty))
     }
 
     /// Whether a call to `callee` makes a value of what it's given: a struct, an error or an enum's
@@ -233,32 +316,41 @@ impl FnCx<'_> {
     }
 
     /// Whether a value of type `ty` can hold one of type `lent`: it is one, or one is among its
-    /// items, members or fields, however deep. `seen` stops a type that holds itself.
-    fn can_hold(&mut self, ty: &Type, lent: &Type, seen: &mut Vec<String>) -> bool {
+    /// items, members or fields, however deep. `reach` says whether a function or an iterator counts, whose type doesn't say what it uses.
+    fn can_hold(&mut self, ty: &Type, lent: &Type, reach: Reach) -> bool {
+        self.can_hold_past(ty, lent, reach, &mut Vec::new())
+    }
+
+    /// `can_hold`, past the types in `seen`, which stops one that holds itself.
+    fn can_hold_past(&mut self, ty: &Type, lent: &Type, reach: Reach, seen: &mut Vec<String>) -> bool {
         if ty == lent {
             return true;
         }
         match ty {
+            Type::Function(_) | Type::Arrow(..) | Type::Iterator(..) if reach != Reach::Itself => true,
             Type::List(item)
             | Type::Array(item, _)
             | Type::Set(item)
             | Type::Optional(item)
             | Type::Iterator(item, _)
-            | Type::Table(item) => self.can_hold(item, lent, seen),
+            | Type::Table(item) => self.can_hold_past(item, lent, reach, seen),
             Type::Dict(key, value) | Type::Result(key, value) => {
-                self.can_hold(key, lent, seen) || self.can_hold(value, lent, seen)
+                self.can_hold_past(key, lent, reach, seen) || self.can_hold_past(value, lent, reach, seen)
             }
             Type::Tuple(items) | Type::Union(items) => {
-                items.iter().any(|item| self.can_hold(item, lent, seen))
+                items.iter().any(|item| self.can_hold_past(item, lent, reach, seen))
             }
             // A generic type is taken to hold what its type's arguments are, as a channel's
             // messages, held where its fields can't show them.
-            Type::Generic(_, args) if args.iter().any(|arg| self.can_hold(arg, lent, seen)) => true,
+            Type::Generic(_, args) if args.iter().any(|arg| self.can_hold_past(arg, lent, reach, seen)) => {
+                true
+            }
             Type::Named(owner) | Type::Generic(owner, _) => {
                 if seen.contains(owner) {
                     return false;
                 }
                 seen.push(owner.clone());
+                let reach = if reach == Reach::GivenBack { Reach::Itself } else { reach };
                 let Some(info) = self.checker.program.type_info(owner) else { return false };
                 let mut fields: Vec<(Option<String>, String)> =
                     info.def.fields.iter().map(|field| (None, field.name.clone())).collect();
@@ -271,7 +363,7 @@ impl FnCx<'_> {
                 fields.into_iter().any(|(case, field)| {
                     let held = self.checker.field_type(owner, case.as_deref(), &field).substitute(&args);
                     let held = self.checker.settled(&held);
-                    self.can_hold(&held, lent, seen)
+                    self.can_hold_past(&held, lent, reach, seen)
                 })
             }
             _ => false,
@@ -294,4 +386,15 @@ fn has_own_type(ty: &Type) -> bool {
         Type::Tuple(items) | Type::Union(items) => items.iter().any(has_own_type),
         _ => false,
     }
+}
+
+/// The names `value` reads, those in its arrow functions' bodies too.
+fn names_read(value: &Expr) -> Vec<String> {
+    let mut names = Vec::new();
+    fennec_syntax::read::in_expr(value, &mut |expr| {
+        if let ExprKind::Name(name) = &expr.kind {
+            names.push(name.clone());
+        }
+    });
+    names
 }

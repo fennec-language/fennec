@@ -494,9 +494,46 @@ impl Lowering<'_> {
         if let Some(split) = self.split_of(object) {
             return self.split_part(split, index, (expr.span, object.span));
         }
-        let ty = self.ty(expr)?;
+        let read = self.ty(expr)?;
         let held = self.type_at(object.span);
-        if let (Some(Type::Tuple(items)), ExprKind::Int(at)) = (&held, &index.kind)
+        // An item a `ref` name stands for, which a check has shown holds a value or one member of
+        // its union, is read as it's held, then as what it's known to be.
+        let known = self.item_held(held.as_ref(), index).filter(|item| *item != read);
+        let ty = known.clone().unwrap_or_else(|| read.clone());
+        let item = self.get_item(expr, (object, index), held.as_ref(), &ty)?;
+        match known {
+            Some(from) => self.narrowed_as(item, (&from, read), expr.span),
+            None => Ok(item),
+        }
+    }
+
+    /// The type an item is held as, where a check can show it holds something narrower.
+    fn item_held(&self, held: Option<&Type>, index: &Expr) -> Option<Type> {
+        let item = match (held?, &index.kind) {
+            (Type::List(item) | Type::Array(item, _) | Type::Dict(_, item) | Type::Table(item), _) => {
+                item.as_ref().clone()
+            }
+            (Type::Tuple(items), ExprKind::Int(at)) => items.get(usize::try_from(*at).ok()?)?.clone(),
+            (Type::Named(owner), _) => {
+                let (_, found) = self.resolve(&format!("{owner}.[]"), &[held.cloned()], None)?;
+                found.returns
+            }
+            _ => return None,
+        };
+        let item = self.held(&item)?;
+        matches!(item, Type::Optional(_) | Type::Union(_) | Type::Errors(_)).then_some(item)
+    }
+
+    /// `object[index]`, an item held as `ty` by an object of type `held`.
+    fn get_item(
+        &mut self,
+        expr: &Expr,
+        (object, index): (&Expr, &Expr),
+        held: Option<&Type>,
+        ty: &Type,
+    ) -> Lowered<Operand> {
+        let ty = ty.clone();
+        if let (Some(Type::Tuple(items)), ExprKind::Int(at)) = (held, &index.kind)
             && let Some(at) = usize::try_from(*at).ok().filter(|at| items.get(*at) == Some(&ty))
         {
             let value = self.expr(object)?;
@@ -504,12 +541,15 @@ impl Lowering<'_> {
             self.emit(InstKind::GetTupleItem { dest, value, at }, expr.span);
             return Ok(Operand::Local(dest));
         }
-        if let Some(Type::Tuple(items)) = &held {
+        if let Some(Type::Tuple(items)) = held {
             return self.tuple_item_at(items, (object, index), &ty, expr.span);
         }
-        let key = match &held {
+        let key = match held {
             Some(Type::List(_) | Type::Array(..) | Type::Str | Type::Bytes | Type::Tuple(_)) => Type::Int,
-            Some(Type::Dict(key, _)) => *key.clone(),
+            Some(Type::Dict(key, _)) => {
+                self.own_texts_within(key, &mut Vec::new(), index.span)?;
+                *key.clone()
+            }
             Some(Type::Table(item)) => Type::Id(item.clone()),
             Some(Type::Named(name)) if name == "Args" => {
                 let object = self.expr(object)?;
@@ -519,7 +559,7 @@ impl Lowering<'_> {
                 return Ok(Operand::Local(dest));
             }
             Some(Type::Named(owner)) => {
-                let found = self.resolve(&format!("{owner}.[]"), std::slice::from_ref(&held), Some(&ty));
+                let found = self.resolve(&format!("{owner}.[]"), &[held.cloned()], Some(&ty));
                 if found.is_none() && self.has_mut_form(owner) {
                     let place = self.place_of(expr)?;
                     return self.read_steps(place.local, &place.steps, expr.span);
@@ -538,7 +578,7 @@ impl Lowering<'_> {
             },
             expr.span,
         )?;
-        Ok(Operand::Local(self.read_item(held.as_ref().unwrap_or(&ty), object, index, &ty, expr.span)))
+        Ok(Operand::Local(self.read_item(held.unwrap_or(&ty), object, index, &ty, expr.span)))
     }
 
     /// A tuple's item at a position worked out as the program runs, as `pair[at]`, where its items
@@ -636,7 +676,7 @@ impl Lowering<'_> {
         // A list of a type with its own `==` is asked item by item, each compared as `==` compares
         // it.
         if let Some(Type::List(held)) = self.type_at(items.span).and_then(|ty| self.held(&ty))
-            && self.context.signatures.own_equality(&held)
+            && self.own_equality(&held)
         {
             let sought = self.expr(item)?;
             let sought = self.coerce(sought, &held, item.span)?;
@@ -716,13 +756,19 @@ impl Lowering<'_> {
     /// are the types looked at.
     fn holds(&self, held: &Type, seen: &mut Vec<Type>, wanted: &dyn Fn(&Self, &Type) -> bool) -> bool {
         match held {
-            Type::List(item) | Type::Set(item) | Type::Optional(item) | Type::Table(item) => {
+            Type::List(item)
+            | Type::Array(item, _)
+            | Type::Set(item)
+            | Type::Optional(item)
+            | Type::Table(item) => {
                 return self.holds(item, seen, wanted);
             }
             Type::Dict(first, second) | Type::Result(first, second) => {
                 return self.holds(first, seen, wanted) || self.holds(second, seen, wanted);
             }
-            Type::Tuple(items) => return items.iter().any(|item| self.holds(item, seen, wanted)),
+            Type::Tuple(items) | Type::Union(items) => {
+                return items.iter().any(|item| self.holds(item, seen, wanted));
+            }
             Type::Named(_) | Type::Generic(..) => {}
             _ => return false,
         }
@@ -749,14 +795,18 @@ impl Lowering<'_> {
     /// for the runtime to call as it writes the value. `seen` are the types looked at already.
     pub(super) fn own_texts_within(&mut self, held: &Type, seen: &mut Vec<Type>, span: Span) -> Lowered<()> {
         match held {
-            Type::List(item) | Type::Set(item) | Type::Optional(item) | Type::Table(item) => {
+            Type::List(item)
+            | Type::Array(item, _)
+            | Type::Set(item)
+            | Type::Optional(item)
+            | Type::Table(item) => {
                 return self.own_texts_within(item, seen, span);
             }
             Type::Dict(first, second) | Type::Result(first, second) => {
                 self.own_texts_within(first, seen, span)?;
                 return self.own_texts_within(second, seen, span);
             }
-            Type::Tuple(items) => {
+            Type::Tuple(items) | Type::Union(items) => {
                 return items.iter().try_for_each(|item| self.own_texts_within(item, seen, span));
             }
             Type::Named(_) | Type::Generic(..) => {}
@@ -790,7 +840,7 @@ impl Lowering<'_> {
         }
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut made = Lowering::new(&instance, self.context, self.body, Type::Str);
+        let mut made = self.lifting(&instance, Type::Str);
         let value = made.declare("value", held.clone());
         made.scopes.push(HashMap::new());
         let writer = Type::Named("StrWriter".to_owned());
@@ -850,7 +900,7 @@ impl Lowering<'_> {
             _ => iter,
         };
         if !is_mut && let Some(expansion) = self.expanded(names, iter, body) {
-            return self.fused(expansion);
+            return self.fused(names, expansion);
         }
         if let (true, [name], Some(Type::Named(owner))) = (is_mut, names, self.type_at(iter.span))
             && self.has_mut_form(&owner)
@@ -960,7 +1010,7 @@ impl Lowering<'_> {
         }
         let value = self.expr(iter)?;
         if let Type::Iterator(item, _) = &ty {
-            let known = known_generator(iter, &|key| self.context.generators.contains_key(key));
+            let known = known_generator(iter, &|key| self.context.names_a_generator(key));
             // `for x in made()? from Wrap(...)`: what the generator fails with is wrapped too.
             let wrap = match &iter.kind {
                 ExprKind::Try { context, .. } => context.as_deref(),
@@ -1890,7 +1940,7 @@ impl Lowering<'_> {
                     ExprKind::Try { value, .. } => value.as_ref(),
                     _ => &arg.value,
                 };
-                known_generator(call, &|key| self.context.generators.contains_key(key))
+                known_generator(call, &|key| self.context.names_a_generator(key))
             });
             let value = self.expr(&arg.value)?;
             let held = match value {

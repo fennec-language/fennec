@@ -453,6 +453,10 @@ impl Interp {
             (Value::Sized(num, a), Value::Sized(other, b)) if num == other => {
                 sized_arithmetic(op, num, a, b, span)
             }
+            // A sized number is shifted by an int too.
+            (Value::Sized(num, a), Value::Int(b)) if matches!(op, BinOp::ShiftLeft | BinOp::ShiftRight) => {
+                sized_arithmetic(op, num, a, i128::from(b), span)
+            }
             (Value::Float(a), Value::Float(b)) => float_arithmetic(op, a, b, span),
             (Value::F32(a), Value::F32(b)) => f32_arithmetic(op, a, b, span),
             (Value::Str(a), Value::Str(b)) if op == BinOp::Add => {

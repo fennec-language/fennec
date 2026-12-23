@@ -7,8 +7,8 @@ use crate::executables::Within;
 
 use super::common::{
     SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
-    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within,
-    ready, same_as_expected_in_both_builds, same_as_pinned,
+    printed_by, prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left_within, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value
@@ -2292,9 +2292,488 @@ fn what_is_written_where_its_type_is_known_takes_that_type() -> std::io::Result<
     if !ready() {
         return Ok(());
     }
-    super::common::prints_holding_nothing(
+    prints_holding_nothing(
         "written_where_known",
         include_str!("../fixtures/written_where_its_type_is_known.fen"),
         include_str!("../fixtures/written_where_its_type_is_known.out"),
     )
+}
+
+/// A function by name goes wherever any that takes and gives back the same does: in a list, a
+/// tuple, a dict and a generic's field that later hold others, in a `mut` name, in one first given
+/// `None`, and through a `T` whose value is called at once.
+#[test]
+fn a_function_by_name_is_held_as_any_like_it_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "function_by_name",
+        r#"struct Cell[T]:
+    held: T
+
+def one() -> int:
+    return 1
+
+def two() -> int:
+    return 2
+
+def same[T](value: T) -> T:
+    return value
+
+def main(stdout: Stdout):
+    mut steps = []
+    steps.append(one)
+    steps.append(two)
+    stdout.print([step() for step in steps])
+    first, second = (one, two)
+    stdout.print(first(), second())
+    mut named = {"a": one}
+    named["b"] = two
+    stdout.print([step() for step in named.values()])
+    mut cell = Cell(held=one)
+    cell.held = two
+    held = cell.held
+    stdout.print(held())
+    base = 4
+    mut turn = one
+    stdout.print(turn())
+    turn = () => base + 1
+    stdout.print(turn())
+    mut last = None
+    last = two
+    if last is not None:
+        stdout.print(last())
+    def job() -> int:
+        return base + 2
+    kept = same(job)
+    stdout.print(same(job)(), kept(), same(two)())
+"#,
+        "[1, 2]\n1 2\n[1, 2]\n2\n1\n5\n2\n6 6 2\n",
+    )
+}
+
+/// A function capturing an optional lets go of what it holds, if it holds anything: a text, a list,
+/// a dict, a struct and a function, there and `None`. Letting go of one that captured a `None` read
+/// the block at no address, and one that captured a text read its header as a block's.
+#[test]
+fn a_function_that_captures_an_optional_lets_go_of_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "captured_optionals",
+        r#"struct Row:
+    name: str
+    marks: list[int]
+
+struct Point:
+    x: int
+    y: int
+
+struct Held:
+    note: str?
+    tag: str
+
+def text(n: int) -> str?:
+    return f"a text too long to be held inside its header, {n}" if n % 2 == 0 else None
+
+def numbers(n: int) -> list[int]?:
+    return [n, n + 1] if n % 2 == 0 else None
+
+def counts(n: int) -> dict[str, int]?:
+    return {"a": n} if n % 2 == 0 else None
+
+def row(n: int) -> Row?:
+    return Row(name="a name too long to be held inside its header", marks=[n]) if n % 2 == 0 else None
+
+def point(n: int) -> Point?:
+    return Point(x=n, y=2) if n % 2 == 0 else None
+
+def held(n: int) -> Held?:
+    return Held(note=text(n), tag="t") if n < 3 else None
+
+def told(note: str?) -> () -> str:
+    return () => note else "none"
+
+def one() -> int:
+    return 1
+
+def main(stdout: Stdout):
+    for n in range(4):
+        note = text(n)
+        some = numbers(n)
+        by_name = counts(n)
+        found = row(n)
+        at = point(n)
+        kept = held(n)
+        size = () => len(note else "")
+        def all() -> int:
+            marks = found.marks else list[int]()
+            return len(some else list[int]()) + len(by_name else dict[str, int]()) + len(marks)
+        def places() -> int:
+            tag = kept.tag else ""
+            return (at.x else -1) + len(tag)
+        stdout.print(size(), all(), places())
+    mut jobs = [told(text(0)), told(None), told("short")]
+    stdout.print([job() for job in jobs])
+    _ = jobs.pop()
+    jobs.append(told(text(2)))
+    stdout.print([job() for job in jobs])
+    mut step = None
+    if len(jobs) == 3:
+        step = one
+    def stepped() -> int:
+        return step() if step is not None else 0
+    stdout.print(stepped())
+"#,
+        "47 4 1\n0 0 0\n47 4 3\n0 0 -1\n[\"a text too long to be held inside its header, 0\", \"none\", \"short\"]\n[\"a text too long to be held inside its header, 0\", \"none\", \"a text too long to be held inside its header, 2\"]\n1\n",
+    )
+}
+
+/// An optional whose `None` is no block crosses a channel, there and `None`: a text, short and
+/// long, and a list. One never taken goes with the channel. None of these built.
+#[test]
+fn an_optional_text_or_list_crosses_a_channel() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "sent_optionals",
+        r#"from std.concurrent import Channel, Closed, Crashed, Inbox, channel
+
+def told(inbox: Inbox[str?], total: shared list[str]):
+    for held in inbox:
+        lock total as ref t:
+            t.append(held else "none")
+
+def counted(inbox: Inbox[list[str]?], total: shared list[str]):
+    for held in inbox:
+        lock total as ref t:
+            t.append("none" if held is None else str(len(held)))
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    shared total = list[str]()
+    with launch((inbox) => told(inbox, total))? as box:
+        box.send("a text too long to be held in a header itself")?
+        box.send(None)?
+        box.send("short")?
+        box.send("")?
+    lock total as t:
+        stdout.print(t)
+    shared sizes = list[str]()
+    with launch((inbox) => counted(inbox, sizes))? as box:
+        box.send(["a text too long to be held in a header itself", "b"])?
+        box.send(None)?
+        box.send([])?
+    lock sizes as t:
+        stdout.print(t)
+    with channel[str?](size=4) as kept:
+        kept.send("never taken, and long enough to be in a block")?
+        kept.send(None)?
+"#,
+        "[\"a text too long to be held in a header itself\", \"none\", \"short\", \"\"]\n[\"2\", \"none\", \"0\"]\n",
+    )
+}
+
+/// A constant can be of any type a local name can: a generic struct or enum, a sized number, one
+/// that may be `None`, a list of a union, or an array. A `Box[int]` checked and didn't build.
+#[test]
+fn a_constant_can_be_of_any_type() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "constants_of_any_type",
+        r#"struct Box[T]:
+    held: T
+
+    def shown(self) -> str:
+        return f"<{self.held}>"
+
+enum Tree[T]:
+    Leaf
+    Node(held: T, below: list[Tree[T]])
+
+A: Box[int] = Box(held=1)
+B = Box(held="text that is long enough to be on the heap")
+C: Box[u8?] = Box(held=None)
+D: Box[int | str] = Box(held="an owned text, " + "long enough for a block")
+E: list[Box[u8]] = [Box(held=1), Box(held=255)]
+F: dict[str, Box[list[str]]] = {"a": Box(held=["one", "two"])}
+G = Box(held=Box(held=[1, 2]))
+H: Tree[str] = .Node("top " + "of a tree that's on the heap", [.Leaf, .Node("low", [])])
+I: Box[int]? = None
+J: (Box[int], str) = (Box(held=2), "two")
+K = [Box(held=n) for n in range(3)]
+L: Box[f32?] = Box(held=0.5)
+
+LIMIT: u8 = 255
+LEVELS: list[u8?] = [1, None]
+MIXED: list[int | str] = [1, "a"]
+ROOMS: array[int, 2] = [1, 2]
+HALF: f32? = 0.5
+
+def pass_on(box: Box[int]) -> int:
+    return box.held
+
+def main(stdout: Stdout):
+    stdout.print(A, B, C, D, E, F, G, H, I, J, K, L)
+    stdout.print(A.shown(), B.shown(), E[1].held, G.held.held[1], J[0].shown(), pass_on(A))
+    mut mine = F
+    mine["a"].held.append("three")
+    stdout.print(mine, F)
+    tell = () => D.held
+    stdout.print(tell(), [each.held for each in K], L.held else 1.0)
+    stdout.print(LIMIT - 1, LEVELS, MIXED, ROOMS[1], HALF else 1.5)
+"#,
+        r#"Box(held=1) Box(held="text that is long enough to be on the heap") Box(held=None) Box(held="an owned text, long enough for a block") [Box(held=1), Box(held=255)] {"a": Box(held=["one", "two"])} Box(held=Box(held=[1, 2])) Tree.Node(held="top of a tree that's on the heap", below=[Tree.Leaf, Tree.Node(held="low", below=[])]) None (Box(held=2), "two") [Box(held=0), Box(held=1), Box(held=2)] Box(held=0.5)
+<1> <text that is long enough to be on the heap> 255 2 <2> 1
+{"a": Box(held=["one", "two", "three"])} {"a": Box(held=["one", "two"])}
+an owned text, long enough for a block [0, 1, 2] 0.5
+254 [1, None] [1, "a"] 2 0.5
+"#,
+    )
+}
+
+/// A function that takes or gives a generic struct is passed, sorted by and kept by its name: it's
+/// lowered as a copy, which its name as a value didn't ask for.
+#[test]
+fn a_function_of_a_generic_struct_is_a_value() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_function_of_a_generic_struct_is_a_value",
+        r#"struct Cell[T]:
+    held: T
+
+struct Pair[A, B]:
+    left: A
+    right: B
+
+def read(cell: Cell[str]) -> str:
+    return cell.held
+
+def made(n: int) -> Cell[int]:
+    return Cell(held=n)
+
+def turned(pair: Pair[int, str]) -> Pair[str, int]:
+    return Pair(left=pair.right, right=pair.left)
+
+def filled(cells: list[Cell[int]?]) -> int:
+    return sum([0 if cell is None else cell.held for cell in cells])
+
+def twice[T, U](value: T, change: (T) -> U) -> list[U]:
+    return [change(value), change(value)]
+
+def main(stdout: Stdout):
+    cells = [Cell(held="b"), Cell(held="a")]
+    stdout.print(sorted(cells, key=read), twice(4, made), twice(Pair(left=1, right="one"), turned))
+    steps = [turned, turned]
+    stdout.print([step(Pair(left=2, right="two")) for step in steps])
+    count = filled
+    stdout.print(count([Cell(held=3), None, Cell(held=4)]))
+"#,
+        r#"[Cell(held="a"), Cell(held="b")] [Cell(held=4), Cell(held=4)] [Pair(left="one", right=1), Pair(left="one", right=1)]
+[Pair(left="two", right=2), Pair(left="two", right=2)]
+7
+"#,
+    )
+}
+
+/// A `case` names a generic struct without its arguments, `Box(one)` for a `Box[str]`, on its own,
+/// in an optional and as a member of a union, and what it binds has the type the arguments give.
+/// It checked on its own and didn't build, and in a union it was said not to handle `Box[str]`.
+#[test]
+fn a_case_takes_a_generic_struct_by_its_name() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing("generic_struct_cases", GENERIC_STRUCT_CASES, GENERIC_STRUCT_CASES_PRINT)
+}
+
+const GENERIC_STRUCT_CASES: &str = r#"struct Box[T]:
+    one: T
+
+struct Two[A, B]:
+    first: A
+    second: B
+
+struct Point:
+    x: int
+
+enum Pick[T]:
+    One(of: T)
+    Neither
+
+type Item = Box[str] | Two[int, list[str]] | Point | Pick[int]
+
+def said(it: Item) -> str:
+    match it:
+        case Box(one) if len(one) > 20: return f"a long box, {it.one}"
+        case Box(one): return f"a box of {one}"
+        case Two(first=0, second=_): return "two from nothing"
+        case Two(first, second): return f"two, {first} and {second}, {len(it.second)}"
+        case Point(x): return f"a point at {x + it.x}"
+        case _: return f"{it}"
+
+def count(it: Item) -> int:
+    return match it:
+        case Box(_) | Point(_): 1
+        case _: 2
+
+def alone(it: Two[Box[int], str]) -> int:
+    match it:
+        case Two(Box(3), _): return 0
+        case Two(Box(one), second): return one + len(second)
+        case _: return -1
+
+def missing(it: (Box[int] | Point)?) -> int:
+    match it:
+        case None: return 0
+        case Box(one): return one
+        case Point(x): return -x
+        case _: return 9
+
+def held(it: Box[int]?) -> int:
+    match it:
+        case Box(one): return one + 1
+        case _: return 0
+
+def main(stdout: Stdout):
+    items: list[Item] = [
+        Box("kit"), Box("a text long enough for a block of its own"), Two(0, ["a"]), Two(2, ["b", "c"]), Point(4), Pick.One(5),
+    ]
+    stdout.print([said(it) for it in items])
+    stdout.print([count(it) for it in items])
+    stdout.print(alone(Two(Box(3), "a")), alone(Two(Box(4), "ab")))
+    stdout.print(missing(None), missing(Box(3)), missing(Point(3)))
+    stdout.print(held(None), held(Box(3)))
+"#;
+
+const GENERIC_STRUCT_CASES_PRINT: &str = r#"["a box of kit", "a long box, a text long enough for a block of its own", "two from nothing", "two, 2 and [\"b\", \"c\"], 2", "a point at 8", "Pick.One(of=5)"]
+[1, 1, 2, 2, 1, 2]
+0 6
+0 3 -3
+0 4
+"#;
+
+const PLACES_CHECKED: &str = r#"struct Dot:
+    at: int
+
+type Either = int | Dot
+
+def seen(dot: Dot) -> int:
+    return dot.at
+
+def both(one: int, two: int) -> int:
+    return one + two
+
+def turn(ref either: Either):
+    either = 1
+
+def named(stdout: Stdout):
+    mut row: list[Either] = [Dot(at=4), 5]
+    mut maybe: list[int?] = [4, None]
+    mut words: list[str?] = ["a", None]
+    ref item = maybe[0]
+    if item is not None:
+        item += 1
+        stdout.print(both(item, item))
+    ref other = maybe[1]
+    if other is None:
+        other = 7
+    stdout.print(both(other, 1))
+    other = None
+    ref dot = row[0]
+    if dot is Dot:
+        dot.at += 1
+        stdout.print(seen(dot))
+        turn(ref dot)
+        match dot:
+            case Dot(at=_): stdout.print("still a dot")
+            case _: stdout.print("turned", dot)
+    ref word = words[0]
+    if word is not None:
+        word += " longer than a text kept in place"
+        stdout.print(len(word))
+    stdout.print(row, maybe, words)
+
+def looped(stdout: Stdout):
+    mut row: list[Either] = [Dot(at=4), 5]
+    mut maybe: list[int?] = [4, None]
+    for ref item in maybe:
+        if item is None: continue
+        item += len(maybe)
+        stdout.print(both(item, 1))
+    for ref item in row:
+        if item is not Dot:
+            item = Dot(at=item + len(row))
+        stdout.print(seen(item))
+    mut keyed: dict[str, Either] = {"a": 4, "b": Dot(at=6)}
+    for key, ref value in keyed.items():
+        match value:
+            case Dot(at=_): stdout.print(key, seen(value))
+            case _: value = Dot(at=value + 1)
+    stdout.print(row, maybe, keyed)
+
+def locked(row: list[Either], maybe: int?, stdout: Stdout):
+    shared cell = maybe
+    lock cell as ref held:
+        if held is not None and both(held, 1) > 0:
+            held += 1
+            stdout.print(both(held, held))
+        held = None
+    shared one = row[0]
+    lock one as ref held:
+        if held is Dot:
+            stdout.print(seen(held))
+            held = 4
+        match held:
+            case Dot(at): stdout.print("dot", at)
+            case _:
+                held += 2
+                stdout.print(both(held, held))
+
+def main(stdout: Stdout):
+    named(stdout)
+    looped(stdout)
+    locked([Dot(at=4), 5], maybe=4, stdout=stdout)
+    mut held: Either = Dot(at=1)
+    stdout.print(held)
+    held = 4
+    match held:
+        case Dot(at): stdout.print("dot", at)
+        case _: stdout.print(both(held, 1))
+"#;
+
+const PLACES_CHECKED_PRINT: &str = r#"10
+8
+5
+turned 1
+34
+[1, 5] [5, None] ["a longer than a text kept in place", None]
+7
+4
+7
+b 6
+[Dot(at=4), Dot(at=7)] [6, None] {"a": Dot(at=5), "b": Dot(at=6)}
+10
+4
+12
+Dot(at=1)
+5
+"#;
+
+/// An item a `ref` name stands for, or what a `lock` holds, is what a check of the name has shown:
+/// a value after `is not None`, and one member of its union after `is` or in its case. Each is
+/// written in as the place it is, which the check didn't reach, so a program using it as what it
+/// was shown to be didn't build. So is a name matched against a member it wasn't last given.
+#[test]
+fn a_place_is_what_a_check_of_its_name_has_shown() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing("places_checked", PLACES_CHECKED, PLACES_CHECKED_PRINT)
 }

@@ -86,6 +86,10 @@ impl Lowering<'_> {
                     return Ok(place);
                 }
                 let key = self.key_type(&ty).ok_or("it changes an item of something that has none")?;
+                // A key that isn't there is shown in the failure, as printing shows it.
+                if matches!(ty, Type::Dict(..)) {
+                    self.own_texts_within(&key, &mut Vec::new(), index.span)?;
+                }
                 let lowered = self.expr(index)?;
                 place.steps.push(Step::Index(self.coerce(lowered, &key, index.span)?));
                 Ok(place)
@@ -457,6 +461,8 @@ impl Lowering<'_> {
                 Some(read) => read,
                 None => self.read_steps(place.local, &place.steps, at)?,
             };
+            // An item a `ref` name stands for, checked to hold something, is added to as that.
+            let read = self.narrowed(read, target)?;
             // A text growing in a field is one local read, added to and put back, as a local's
             // `+=` is, so a backend can grow it where it is.
             if let (BinOp::Add, Type::Str, Operand::Local(dest)) = (op, &held, &read) {
@@ -464,7 +470,8 @@ impl Lowering<'_> {
                 self.emit(InstKind::Binary { dest, op, lhs: read, rhs: value }, span);
                 return self.store(place.local, &place.steps, Operand::Local(dest), at);
             }
-            value = self.operate(op, (read, value), &held, span)?;
+            let ty = crate::type_in(&self.locals, &read).ok_or("a value has no type")?;
+            value = self.operate(op, (read, value), &ty, span)?;
         }
         let value = self.coerce(value, &held, span)?;
         self.store(place.local, &place.steps, value, at)

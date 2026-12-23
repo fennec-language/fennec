@@ -1,0 +1,10 @@
+def count(jobs: shared list[() -> int]) -> int:
+    lock jobs as held:
+        return len(held)
+
+def main(stdout: Stdout):
+    shared jobs = list[() -> int]()
+    waiting = () => count(jobs)
+    lock jobs as ref held:
+        held.append(waiting)
+    stdout.print(count(jobs))

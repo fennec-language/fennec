@@ -1111,6 +1111,7 @@ impl<'p> Module<'_, 'p> {
             start_symbol,
             sites: Vec::new(),
             made_for_body: Vec::new(),
+            held_pieces: Vec::new(),
             self_target,
             taken_at: BTreeMap::new(),
             found_entries: Vec::new(),
@@ -1290,6 +1291,8 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// `max` and `min` their keys. A failure that leaves the function meanwhile lets go of them
     /// on its way out (`leave_if`); the code that noted them lets go of them otherwise.
     pub(crate) made_for_body: Vec<Vec<(String, String)>>,
+    /// The texts made so far for one being put together, which go if making the next one fails.
+    pub(crate) held_pieces: Vec<crate::text::Owned>,
     self_target: Option<&'e str>,
     /// Where each item taken out of a list to change was, to put it back without looking again.
     pub(crate) taken_at: BTreeMap<usize, String>,
@@ -1422,9 +1425,10 @@ impl Emit<'_, '_, '_> {
     }
 
     /// What `write` writes, as text for a function of its own that may run on any thread,
-    /// leaving the one being written as it was.
+    /// leaving the one being written as it was. What it keeps on the stack comes first.
     pub(crate) fn written_apart(&mut self, write: impl FnOnce(&mut Self)) -> String {
         let (hot, current) = (std::mem::take(&mut self.out), self.current.clone());
+        let around = std::mem::take(&mut self.allocas);
         let runs = std::mem::replace(&mut self.runs, Runs::Anywhere);
         // What's written apart reads no flag of this function's.
         let owed = self.free_owed;
@@ -1432,7 +1436,8 @@ impl Emit<'_, '_, '_> {
         self.free_owed = owed;
         self.runs = runs;
         self.current = current;
-        std::mem::replace(&mut self.out, hot)
+        let kept = std::mem::replace(&mut self.allocas, around);
+        kept + &std::mem::replace(&mut self.out, hot)
     }
 
     /// Adds a block away from the hot path.
@@ -2036,12 +2041,16 @@ impl Emit<'_, '_, '_> {
         self.start_block(&done);
     }
 
-    /// A one-word optional as the enum a list's items hold it as, with an owner of its own.
-    fn optional_as_enum(&mut self, value: &str, held: &Kind, kind: &Kind) -> Result<(String, bool), String> {
+    /// A one-word optional as the enum a list's items hold it as. What it holds keeps the owner it has.
+    pub(crate) fn optional_as_enum(
+        &mut self,
+        value: &str,
+        held: &Kind,
+        kind: &Kind,
+    ) -> Result<(String, bool), String> {
         let (some, fields) = self.case_of(kind, "Some")?;
         let (none, _) = self.case_of(kind, "None")?;
         let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-        self.retain_value(value, held);
         // A local holds an optional string as a header, all zero for `None`.
         let missing = if *held == Kind::Str {
             "false".to_owned()
@@ -2076,7 +2085,8 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn value_for(&mut self, operand: &Operand, kind: &Kind) -> Result<(String, bool), String> {
         if *operand != Operand::None {
             let (value, held) = self.operand(operand)?;
-            if matches!(held, Kind::Maybe(_) | Kind::MaybeText | Kind::Str) && self.is_optional(kind) {
+            if self.is_enum_there(&held, kind) {
+                self.retain_value(&value, &held);
                 return self.optional_as_enum(&value, &held, kind);
             }
             if self.widens(&held, kind) {
@@ -2099,6 +2109,43 @@ impl Emit<'_, '_, '_> {
             Kind::Boxed(id) => Ok((self.new_block(*id)?, true)),
             other => Err(format!("it uses `None` as a {other}, which the compiler can't build yet")),
         }
+    }
+
+    /// A value taken out of a place of this kind to change, as it goes back there: the place takes
+    /// over the owner the local had meanwhile. An optional a list holds as an enum was owned again as
+    /// it went back, and never let go of.
+    pub(crate) fn value_going_back(
+        &mut self,
+        taken: &Operand,
+        kind: &Kind,
+    ) -> Result<(String, bool), String> {
+        let (value, held) = self.operand(taken)?;
+        if self.is_enum_there(&held, kind) {
+            return self.optional_as_enum(&value, &held, kind);
+        }
+        self.value_for(taken, kind)
+    }
+
+    /// A value for a dict's entry, with the owner its local has: whoever stores it counts its own. A
+    /// generic type given an optional, as `PriorityQueue[str?, int]`, has a dict of them, held as an
+    /// enum there.
+    pub(crate) fn value_for_entry(&mut self, operand: &Operand, kind: &Kind) -> Result<String, String> {
+        if *operand == Operand::None && matches!(kind, Kind::Enum(_)) {
+            return Ok(self.value_for(operand, kind)?.0);
+        }
+        let (value, held) = self.operand(operand)?;
+        if !self.is_enum_there(&held, kind) {
+            return Ok(value);
+        }
+        if matches!(kind, Kind::Boxed(_)) {
+            return Err(format!("it puts a {held} in a dict, which the compiler can't build yet"));
+        }
+        Ok(self.optional_as_enum(&value, &held, kind)?.0)
+    }
+
+    /// Whether what a local holds as one optional word, or as a text, goes in as an enum.
+    fn is_enum_there(&self, held: &Kind, kind: &Kind) -> bool {
+        matches!(held, Kind::Maybe(_) | Kind::MaybeText | Kind::Str) && self.is_optional(kind)
     }
 
     /// Whether this function can run on one of `parallel`'s threads, so a block it's handed may
@@ -2439,10 +2486,14 @@ impl Emit<'_, '_, '_> {
         // Blocks made for the call that may have failed, which no local holds, go on the way out:
         // let go of only once the call's result is read, they'd be left for good.
         let made: Vec<(String, String)> = self.made_for_body.iter().flatten().cloned().collect();
-        if !made.is_empty() {
+        let pieces = self.held_pieces.clone();
+        if !made.is_empty() || !pieces.is_empty() {
             return self.leave_if_after(failed, |emit| {
                 for (block, owned) in &made {
                     emit.let_go_text_block(block, owned);
+                }
+                for piece in &pieces {
+                    emit.let_go_of_piece(piece);
                 }
             });
         }
@@ -3921,9 +3972,7 @@ impl Emit<'_, '_, '_> {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
                 let made = kind == Kind::Str;
                 let block = if made { self.owned_text_block(&value) } else { value };
-                self.declare("declare ptr @fennec_block_text(ptr) nounwind");
-                let text = self.temp();
-                self.line(&format!("{text} = call ptr @fennec_block_text(ptr {block})"));
+                let text = self.text_of_block(&block, &Kind::Str, |_| {});
                 // The runtime copies the message, so the blocks made for it are let go of before
                 // leaving: a stop in a launched task ends only that task, and the program goes on.
                 self.stop_letting_go(&text, span, |emit| {
@@ -4593,8 +4642,11 @@ impl Emit<'_, '_, '_> {
         for operand in reads {
             let Operand::Local(mut local) = operand else { continue };
             done_with.push(local);
-            // With a borrow finished, what it borrowed from is finished too.
-            while let Some(lender) = self.known.lender(local) {
+            // With a borrow finished, what it borrowed from is finished too. One a loop reads again
+            // isn't: an array gone over a turn at a time read as empty after its first item.
+            while self.known.read_once(local)
+                && let Some(lender) = self.known.lender(local)
+            {
                 done_with.push(lender);
                 local = lender;
             }
@@ -6128,6 +6180,24 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// A value holding many blocks in place is counted by a function of its own, written once, where
+    /// it's copied and let go of, and one holding a few is counted where it is. Written out on every
+    /// way out, a function of thirty lines came to 224,000 of LLVM.
+    #[test]
+    fn a_big_value_held_in_place_is_counted_by_a_function() -> Result<(), String> {
+        let fields = (0..16).map(|at| format!("    part{at}: str\n")).collect::<Vec<_>>().concat();
+        let source = format!(
+            "struct Few:\n    one: str\n    two: str\n\nstruct Many:\n{fields}\ndef many(name: str) -> Many:\n    return Many({})\n\ndef few(name: str) -> Few:\n    return Few(name, name)\n\ndef main(stdout: Stdout):\n    one = many(\"a text long enough for a block of its own\")\n    two = few(\"another text long enough for a block\")\n    held = [one, one]\n    stdout.print(one, two, [two], held)\n",
+            vec!["name"; 16].join(", ")
+        );
+        let (units, _, _) = emit(&lowered(&source)?)?;
+        let text: String = units.iter().map(|unit| unit.text.as_str()).collect();
+        assert!(text.contains("define internal void @\"fen_let_go_inline_Many\"(ptr %value)"), "{text}");
+        assert!(text.contains("call void @\"fen_let_go_inline_Many\"(ptr "), "{text}");
+        assert!(!text.contains("_inline_Few"), "{text}");
+        Ok(())
+    }
+
     /// A build that watches native blocks, as a dev build does, tells the runtime of each one it
     /// makes and frees, for it to stop if it's ever given one.
     #[test]
@@ -6557,33 +6627,25 @@ def main(stdout: Stdout):
         Ok(())
     }
 
-    /// What stops a build names each function the compiler can't build yet and what it does, with
-    /// the type as the program writes it rather than as Rust prints it, and a nearby form that
-    /// builds, then says once that it's the compiler's limit (#2820).
+    /// What stops a build names each function the compiler can't build yet, one it went into by
+    /// inlining too, and what it does, then says once that it's the compiler's limit (#2820).
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
-        // Sorting lists of a type with its own `<` isn't built natively yet, as that `<` can fail
-        // where the runtime's sort has nowhere to say so; by a key giving an int, it is.
-        let source = "struct Money:\n    cents: int\n\n    def <(self, other: Money) -> bool:\n        return self.cents < other.cents\n\ndef f() -> int:\n    xs = sorted([[Money(cents=2)], [Money(cents=1)]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
-        let error = emit(&lowered(source)?).err().unwrap_or_default();
+        let source = "def f(names: list[str]) -> int:\n    return len(names)\n\ndef main(stdout: Stdout):\n    stdout.print(f([\"a\"]))\n";
+        let mut program = lowered(source)?;
+        // A builtin the backend has no code for, as a new one is until it's written here.
+        let function = program.functions.iter_mut().find(|function| function.name == "f");
+        for inst in function.ok_or("no `f`")?.blocks.iter_mut().flat_map(|block| &mut block.insts) {
+            if let InstKind::Builtin { name, .. } = &mut inst.kind {
+                "list.unknown".clone_into(name);
+            }
+        }
+        let error = emit(&program).err().unwrap_or_default();
         let lines: Vec<&str> = error.lines().collect();
-        assert_eq!(
-            lines.get(..2),
-            Some(
-                &[
-                    "`f`: it orders `list[Money]` values, which the compiler can't build yet",
-                    "  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `sorted(items, key=(item) => ...)`",
-                ][..]
-            ),
-            "{error}"
-        );
+        let said = "`f`: it calls `list.unknown`, which the compiler can't build yet";
+        assert_eq!(lines.first().copied(), Some(said), "{error}");
         assert_eq!(lines.last().copied(), Some(CANT_BUILD_YET_HELP), "{error}");
         assert_eq!(lines.iter().filter(|line| **line == CANT_BUILD_YET_HELP).count(), 1, "{error}");
-        let keyed = source.replace(
-            "sorted([[Money(cents=2)], [Money(cents=1)]])",
-            "sorted([[Money(cents=2)], [Money(cents=1)]], key=(row) => row[0].cents)",
-        );
-        emit(&lowered(&keyed)?)?;
         Ok(())
     }
 }

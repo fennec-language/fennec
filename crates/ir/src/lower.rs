@@ -20,6 +20,7 @@ mod order;
 mod parallel;
 mod places;
 mod positions;
+mod sorting;
 mod structs;
 pub use structs::SHARED_IN_STD;
 mod tuples;
@@ -33,8 +34,8 @@ use fennec_check::{Body, Signatures, Type};
 use fennec_syntax::{Arg, BinOp, Expr, ExprKind, FnDef, Item, Module, Span, Stmt, StmtKind, UnaryOp, fuse};
 
 use crate::{
-    Block, BlockId, EnumDef, FormatPart, Function, Inst, InstKind, Local, LocalId, NotLowered, Operand,
-    Program, Terminator, type_in,
+    Block, BlockId, EnumDef, Function, Inst, InstKind, Local, LocalId, NotLowered, Operand, Program,
+    Terminator, type_in,
 };
 
 /// How a backend wants a program lowered. The default is the plain lowering the analyses read.
@@ -155,7 +156,8 @@ fn lower_from(
     failure::stop_on_failed_main(&mut program, &functions, options);
     program.external = calls::external(&program);
     let (mut defs, mut enums) = (defs.clone(), enums.iter().map(|def| (*def).clone()).collect::<Vec<_>>());
-    structs::add_copies(&context, &mut defs, &mut enums);
+    let mut errors = errors.clone();
+    structs::add_copies(&context, (&mut defs, &mut errors), &mut enums);
     take_what_was_found(&mut program, &context);
     (program.structs, program.enums, program.errors) = (defs, enums, errors);
     crate::arrays::spill_big_arrays(&mut program);
@@ -454,7 +456,9 @@ impl Context<'_> {
     fn arrow_of(&self, key: &str) -> Option<Type> {
         let signature = self.signatures.get(key)?;
         let params = signature.params.iter().map(|param| param.ty.clone()).collect();
-        let ty = Type::Arrow(params, Box::new(signature.returns.clone()));
+        // A generic type it takes or gives, as `Cell[str]`, is its copy.
+        let written = Type::Arrow(params, Box::new(signature.returns.clone()));
+        let ty = self.concrete(&written, &generics::Subst::new());
         self.holds(&ty).then_some(ty)
     }
 
@@ -506,9 +510,9 @@ struct Lowering<'a> {
     context: &'a Context<'a>,
     body: &'a Body,
     returns: Type,
-    /// Each function lifted out of this one, by its kind and where it starts, in the order
-    /// they're lowered: one's place among those of its kind is the number in its name.
-    lifted_at: Vec<(&'static str, u32)>,
+    /// The kind of each function lifted out of this one, in the order they're lowered: one's place
+    /// among those of its kind is the number in its name.
+    lifted_kinds: Vec<&'static str>,
     locals: Vec<Local>,
     blocks: Vec<Open>,
     current: BlockId,
@@ -544,8 +548,11 @@ struct Lowering<'a> {
     copied: Vec<(String, &'a Body, Option<generics::Subst>)>,
     /// The types of the hidden names a copied yield function's parameters are bound to.
     bound: HashMap<String, Type>,
-    /// What each yield function whose copy is being lowered yields, innermost last.
-    yielded: Vec<Option<Type>>,
+    /// The names each stage being lowered gives its items in, innermost last, with what it yields
+    /// when it's a yield function's copy.
+    yielded: Vec<(Vec<String>, Option<Type>)>,
+    /// How much code the outermost loop being fused has been fused into so far.
+    fused_size: usize,
     /// The types written in brackets at the call being lowered.
     written_types: Vec<Type>,
     /// Set while lowering a `list.pop()` whose list is known not to be empty.
@@ -666,25 +673,19 @@ impl<'a> Lowering<'a> {
     /// The name of a function lifted out of this one: this one's name, its kind, and its number
     /// among those of its kind here, as `main.parallel#0`. Not where it is in the source: text
     /// added above it would rename it, and every function that names it, which a build then
-    /// compiles again for nothing. The same one lowered again, by where it starts, keeps its
-    /// number.
-    fn lifted_name(&mut self, kind: &'static str, at: u32) -> String {
-        let same = |(known, _): &&(&str, u32)| *known == kind;
-        let known = self.lifted_at.iter().filter(same).position(|(_, known)| *known == at);
-        let number = known.unwrap_or_else(|| {
-            let number = self.lifted_at.iter().filter(same).count();
-            self.lifted_at.push((kind, at));
-            number
-        });
+    /// compiles again for nothing. It's new each time, even from the same place in the source: a
+    /// loop's body is lowered once for each `yield` of what it goes over, and an arrow in it takes
+    /// what that copy holds.
+    fn lifted_name(&mut self, kind: &'static str) -> String {
+        let number = self.lifted_kinds.iter().filter(|known| **known == kind).count();
+        self.lifted_kinds.push(kind);
         format!("{}.{kind}#{number}", self.name)
     }
 
-    /// The name of a function lifted out of this one that's new each time it's lowered, even
-    /// from the same place in the source, as each `with launch` written in from the same one is.
-    fn fresh_lifted_name(&mut self, kind: &'static str) -> String {
-        let number = self.lifted_at.iter().filter(|(known, _)| *known == kind).count();
-        self.lifted_at.push((kind, u32::MAX));
-        format!("{}.{kind}#{number}", self.name)
+    /// The lowering of a function lifted out of this one. It's written here, so it reads the types
+    /// this one does: those of the yield functions copied in among them.
+    fn lifting(&self, instance: &generics::FunctionInstance, returns: Type) -> Self {
+        Lowering { copied: self.copied.clone(), ..Lowering::new(instance, self.context, self.body, returns) }
     }
 
     fn new(
@@ -700,7 +701,7 @@ impl<'a> Lowering<'a> {
             context,
             body,
             returns,
-            lifted_at: Vec::new(),
+            lifted_kinds: Vec::new(),
             locals: Vec::new(),
             blocks: vec![Open::default()],
             current: BlockId(0),
@@ -720,6 +721,7 @@ impl<'a> Lowering<'a> {
             copied: Vec::new(),
             bound: HashMap::new(),
             yielded: Vec::new(),
+            fused_size: 0,
             written_types: Vec::new(),
             popping: false,
             given_args: None,
@@ -785,7 +787,18 @@ impl<'a> Lowering<'a> {
             lowering.main_shown(error, def.span)?;
         }
         let plain = lowering.returns == Type::Unit;
+        // A `shared` value is shown by its declaration's `str`, called from the program's code and
+        // from the runtime's, for one inside another value: it takes the lock itself.
+        let shown =
+            signature.params.first().filter(|param| def.name == "str" && context.is_handle(&param.ty));
+        let shown = shown.map(|_| Operand::Local(LocalId(captures.len())));
+        if let Some(handle) = &shown {
+            lowering.emit(InstKind::Lock { handle: handle.clone(), write: false }, def.span);
+        }
         lowering.stmts(&stmts, if plain { Tail::Drop } else { Tail::Return })?;
+        if let Some(handle) = shown {
+            lowering.emit(InstKind::Unlock { handle }, def.span);
+        }
         lowering.end_function(def.span)?;
         // A `shared` handle is never copied back: it's the same handle after the call.
         let mut_params = signature
@@ -856,46 +869,25 @@ impl<'a> Lowering<'a> {
     /// holds takes the handle's lock to read, around just that instruction.
     fn emit(&mut self, kind: InstKind, span: Span) {
         self.note_change(&kind);
-        let handles = self.read_through(&kind);
+        let handle = self.read_through(&kind);
         let Some(block) = self.blocks.get_mut(self.current.0) else { return };
-        for handle in &handles {
+        if let Some(handle) = &handle {
             let lock = InstKind::Lock { handle: handle.clone(), write: false };
             block.insts.push(Inst::at(lock, span));
         }
         block.insts.push(Inst::at(kind, span));
-        for handle in handles.into_iter().rev() {
+        if let Some(handle) = handle {
             block.insts.push(Inst::at(InstKind::Unlock { handle }, span));
         }
     }
 
-    /// The `shared` handles an instruction reads the cell of, and that aren't locked already. A
-    /// builtin given a handle only to hold it, as `rooms.append(room)` is, reads nothing it holds:
-    /// a handle's own count is the runtime's, so it takes no lock, which could wait on another
-    /// task's or one held already under another name.
-    fn read_through(&self, kind: &InstKind) -> Vec<Operand> {
-        let read: Vec<&Operand> = match kind {
-            InstKind::GetField { object, .. } => vec![object],
-            InstKind::Builtin { name, args, .. } => {
-                let held = calls::item_argument(name);
-                args.iter().enumerate().filter(|(at, _)| Some(*at) != held).map(|(_, arg)| arg).collect()
-            }
-            InstKind::Format { parts, .. } => parts
-                .iter()
-                .filter_map(|part| match part {
-                    FormatPart::Value { value, .. } => Some(value),
-                    FormatPart::Text(_) => None,
-                })
-                .collect(),
-            _ => return Vec::new(),
-        };
-        let mut handles: Vec<Operand> = Vec::new();
-        for operand in read {
-            let is_handle = type_in(&self.locals, operand).is_some_and(|ty| self.context.is_handle(&ty));
-            if is_handle && !self.locked_already(operand) && !handles.contains(operand) {
-                handles.push(operand.clone());
-            }
-        }
-        handles
+    /// The `shared` handle an instruction reads the cell of, if its lock isn't held already. A
+    /// builtin given a handle, as `rooms.append(room)` or `stdout.print(room)` is, reads nothing it
+    /// holds: showing one is its declaration's `str`, which takes the lock.
+    fn read_through(&self, kind: &InstKind) -> Option<Operand> {
+        let InstKind::GetField { object, .. } = kind else { return None };
+        let is_handle = type_in(&self.locals, object).is_some_and(|ty| self.context.is_handle(&ty));
+        (is_handle && !self.locked_already(object)).then(|| object.clone())
     }
 
     /// Whether a handle's lock is held already: it's `self`, in one of its own methods, which
@@ -1049,7 +1041,12 @@ impl<'a> Lowering<'a> {
         span: Span,
     ) -> Lowered<()> {
         if let ExprKind::Tuple(targets) = &target.kind {
-            return self.assign_unpacking(targets, value, span);
+            // What a `yield` copied into a loop gives, whose names are new.
+            return if declares && target.span == value.span {
+                self.bind_yielded(targets, value, span)
+            } else {
+                self.assign_unpacking(targets, value, span)
+            };
         }
         if op.is_none() && !declares && self.replaces_its_source(target, value, span)? {
             return Ok(());
@@ -1100,9 +1097,12 @@ impl<'a> Lowering<'a> {
         // A name made while fusing a stage is new, and holds what it's first given.
         let binds_item = declares && target.span == value.span && op.is_none();
         if binds_item || (name.starts_with('\0') && self.lookup(name).is_none()) {
-            let ty = match self.bound.get(name) {
-                Some(ty) => ty.clone(),
-                None => self.yielded_as(self.fused_type(value)?),
+            // One a yield function declares holds what the checker has it hold, as `mut last: str? =
+            // None` does, not what it's first given.
+            let held = if binds_item { None } else { self.copied_name_at(target.span) };
+            let ty = match self.bound.get(name).cloned().or(held) {
+                Some(ty) => ty,
+                None => self.yielded_as(name, self.fused_type(value)?),
             };
             let value = self.expr(value)?;
             let value = self.coerce(value, &ty, span)?;

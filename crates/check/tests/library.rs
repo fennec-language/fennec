@@ -717,6 +717,19 @@ fn a_case_two_enums_share_is_named_by_an_enum_the_program_never_imported() {
     assert_eq!(fennec_check::check_to_emit(&module).err(), None);
 }
 
+/// A field or a parameter whose default is a case more than one enum has says its type, as the dot
+/// doesn't. Resolved, the case has its enum's name written in, and the build then said the type
+/// wasn't needed.
+#[test]
+fn a_default_case_two_enums_share_still_checks_once_resolved() {
+    let source = "enum Light:\n    On\n    Off\n\nenum Door:\n    Off\n    Shut\n\n\
+        struct Room:\n    light: Light = .Off\n    door: Door = .Off\n\n\
+        def main(stdout: Stdout):\n    stdout.print(Room())\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check_to_emit(&module).err(), None);
+}
+
 #[test]
 fn a_channel_opens_through_its_generic_source() {
     let source = "from std.concurrent import Closed, Inbox, Sender, TimedOut, channel\n\n\

@@ -1,0 +1,72 @@
+from std.concurrent import Crashed
+
+error Oops:
+    Empty
+
+struct Spot:
+    at: int
+    name: str
+
+struct World:
+    spots: list[Spot]
+    count: int
+
+    def held(ref self, by: int) -> with int:
+        self.count += by
+        lend self.count except:
+            self.count = -100
+        self.count += by
+
+struct Game:
+    world: World
+    turns: int
+
+def renamed(ref here: str, stdout: Stdout) -> with str:
+    before = here
+    here += "!"
+    lend here except:
+        here = before
+        stdout.print("undone")
+    here += "?"
+
+def pick(stdout: Stdout) -> int:
+    stdout.print("picked")
+    return 1
+
+def use(ref game: Game, given: int, stdout: Stdout) -> int fails Oops:
+    with renamed(ref game.world.spots[pick(stdout)].name, stdout) as lent:
+        stdout.print(lent)
+        if given == 0: fail .Empty
+        if given == 1: return 7
+    with game.world.held(3) as count:
+        stdout.print(count)
+        if given == 2: fail .Empty
+        for index in range(2):
+            with renamed(ref game.world.spots[index].name, stdout) as again:
+                if index == 1: break
+                stdout.print(again)
+    return game.world.count
+
+def crash(game: shared Game, stdout: Stdout) -> int:
+    lock game as ref inside:
+        inside.turns += 1
+        with renamed(ref inside.world.spots[0].name, stdout) as lent:
+            with inside.world.held(1) as more:
+                stdout.print(lent, more)
+                if more > 1: return 1 // (more - more)
+    return 0
+
+def tried(game: shared Game, stdout: Stdout) fails Crashed:
+    with launch(() => stdout.print(crash(game, stdout)))?:
+        pass
+
+def main(stdout: Stdout):
+    start = Game(World([Spot(1, "ada"), Spot(2, "bo")], 0), 0)
+    for given in range(4):
+        mut game = start
+        got = use(ref game, given, stdout) except .Empty: -1
+        stdout.print(got, game)
+    shared held = start
+    tried(held, stdout) except why: stdout.print(why)
+    lock held as now:
+        stdout.print(now)

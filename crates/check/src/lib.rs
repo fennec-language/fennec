@@ -38,6 +38,7 @@ pub use shapes::SavedAs;
 mod fields;
 mod function;
 pub use fields::{each_field_type, fields_of};
+pub use lock_lowering::held_name;
 mod generic;
 mod generic_copies;
 mod gone;
@@ -45,6 +46,7 @@ mod holds;
 mod imports;
 mod index;
 mod infer;
+mod kept_functions;
 mod keys;
 mod launch;
 mod lend;
@@ -465,18 +467,20 @@ pub fn builtin_method_params(ty: &Type, name: &str) -> Option<Vec<Type>> {
 /// start of `0.0` written in. Running a module needs this, since what runs it doesn't know
 /// types.
 pub fn check_and_resolve(module: &mut Module) -> Result<Signatures, Vec<Diagnostic>> {
-    checked_and_resolved_in(module, checker::Scope::Everything)
+    checked_and_resolved_in(module, checker::Scope::Everything, false)
 }
 
-/// Like `check_and_resolve`, checking as much of the library as `scope` says.
+/// Like `check_and_resolve`, checking as much of the library as `scope` says, and saying whether
+/// the module is one lowering rewrote (`Checker::again`).
 fn checked_and_resolved_in(
     module: &mut Module,
     scope: checker::Scope,
+    again: bool,
 ) -> Result<Signatures, Vec<Diagnostic>> {
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    let checked = checked_typed_in(module, scope).map_err(|problems| as_written(problems, &names))?;
+    let checked = checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names))?;
     refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     resolved(module, checked, scope)
 }
@@ -500,7 +504,8 @@ pub fn route_natively(module: &mut Module) -> Routed {
     if !sorts && !formats {
         return Routed::Unchanged(None);
     }
-    let Ok(checked) = checked_typed_in(module, checker::Scope::ReachedWithFields) else {
+    // As `check_to_emit` checks it: it's as lowering left it.
+    let Ok(checked) = checked_typed_as(module, checker::Scope::ReachedWithFields, true) else {
         return Routed::Unchanged(None);
     };
     let sorted = if sorts { route_sorts_natively(module, &checked) } else { None };
@@ -560,7 +565,7 @@ fn route_formats_natively(module: &mut Module, checked: &Checked) -> bool {
             }
         }
     });
-    if checked_and_resolved_in(&mut routed, checker::Scope::ReachedWithFields).is_err() {
+    if checked_and_resolved_in(&mut routed, checker::Scope::ReachedWithFields, true).is_err() {
         return false;
     }
     *module = routed;
@@ -671,7 +676,7 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
     routed.items.extend(parsed.items);
     // Checked as it is, and left unresolved for what checks it next: resolving makes some of it,
     // like `list[Score]()` turned into `[]`, what can't be checked twice.
-    let again = checked_typed_in(&routed, checker::Scope::ReachedWithFields).ok()?;
+    let again = checked_typed_as(&routed, checker::Scope::ReachedWithFields, true).ok()?;
     *module = routed;
     Some(again)
 }
@@ -2033,6 +2038,15 @@ impl Body {
     /// reading it there.
     pub fn name(&self, declared_at: Span, name: &str) -> Option<&Type> {
         self.names.get(&((declared_at.start, declared_at.end), name.to_owned()))
+    }
+
+    /// The type of the name declared at a span, whatever it's called: a copy of the code can have
+    /// given it another name.
+    pub fn declared_at(&self, span: Span) -> Option<&Type> {
+        let at = (span.start, span.end);
+        let (_, ty) =
+            self.names.range((at, String::new())..).next().filter(|((found, _), _)| *found == at)?;
+        Some(ty)
     }
 
     /// Every expression's span and type, in source order.

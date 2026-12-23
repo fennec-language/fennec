@@ -1,0 +1,7 @@
+error: this stores a function in a `shared` value, and the function captures `jobs`, which is `shared` too
+ --> examples/errors/function_stored_in_what_it_captures.fen:9:21
+  |
+9 |         held.append(waiting)
+  |                     ^^^^^^^
+  |
+  = help: a function holds what it captures, so the two could hold each other and never be freed: have the function take the `shared` value as a parameter, and pass it where it's called

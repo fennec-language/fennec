@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
     apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A `shared` value is shown as what it holds, read under its lock: printed, in an f-string, by
@@ -2460,6 +2460,88 @@ fn values_of_a_type_with_its_own_equality_are_compared_through_it() -> std::io::
     same_as_expected_in_both_builds("own_equal", OWN_EQUAL)
 }
 
+/// A type with its own `==` is compared through it inside a generic type's copy, an array and a
+/// union too. A copy such as `Box[Near]` was compared word for word, so two that are equal weren't,
+/// and one was missed by `in`, `count` and `index`; an array or a union of them didn't build.
+#[test]
+fn generic_types_arrays_and_unions_compare_what_they_hold_by_its_own_equality() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("held_by_own_equality", HELD_BY_OWN_EQUALITY);
+    prints_holding_nothing(name, source, HELD_BY_OWN_EQUALITY_PRINTS)
+}
+
+const HELD_BY_OWN_EQUALITY: &str = r#"struct Near:
+    n: int
+
+    def ==(self, other: Near) -> bool:
+        return self.n // 3 == other.n // 3
+
+struct Box[T]:
+    one: T
+
+struct Two[A, B]:
+    one: A
+    two: B
+
+struct Plain:
+    one: Near
+
+enum Pick[T]:
+    One(of: T)
+    Neither
+
+def same[T: Eq](a: T, b: T) -> bool:
+    return a == b
+
+struct Fold:
+    text: str
+
+    def ==(self, other: Fold) -> bool:
+        return self.text.lower() == other.text.lower()
+
+def either(n: int) -> Near | Fold:
+    if n < 5: return Near(n)
+    return Fold("A" if n % 2 == 0 else "a")
+
+def main(stdout: Stdout):
+    stdout.print(Near(0) == Near(1), Box(Near(0)) == Box(Near(1)), Plain(Near(0)) == Plain(Near(1)), Box(Box(Near(0))) == Box(Box(Near(1))))
+    stdout.print([Box(Near(0))] == [Box(Near(1))], (Box(Near(0)), 1) == (Box(Near(1)), 1), Box([Near(0)]) == Box([Near(1)]), Box((Near(0), 1)) == Box((Near(1), 1)))
+    stdout.print(Two(1, Near(0)) == Two(1, Near(1)), Two(Near(1), 2) != Two(Near(0), 2))
+    a: Pick[Near] = .One(Near(0))
+    b: Pick[Near] = .One(Near(1))
+    stdout.print(a == b, a != b, [a] == [b], b in [a])
+    stdout.print(same(Box(Near(0)), Box(Near(1))), same(Near(0), Near(1)), same([Near(0)], [Near(1)]), same(a, b))
+    c: Box[Near]? = Box(Near(0))
+    d: Box[Near]? = Box(Near(1))
+    stdout.print(c == d, [c] == [d], {1: Box(Near(0))} == {1: Box(Near(1))}, {1: Near(0)} == {1: Near(1)})
+    e: array[Near, 2] = [Near(0), Near(3)]
+    f: array[Near, 2] = [Near(1), Near(5)]
+    g: array[Near, 2] = [Near(1), Near(6)]
+    stdout.print(e == f, e == g, e != f, [e] == [f], Near(4) in e, Near(9) in e, Box(e) == Box(f), (e, 1) == (f, 1))
+    all = [Box(Near(0)), Box(Near(1)), Box(Near(5))]
+    stdout.print(all.count(Box(Near(2))), Box(Near(2)) in all, all.index(Box(Near(4))))
+    stdout.print([a, b].count(b), [e, f, g].count(e), [c, d, None].count(c))
+    stdout.print(either(0) == either(1), either(1) == either(3), either(5) == either(6), either(1) == either(6), [either(0)] == [either(2)], either(5) in [either(1), either(6)])
+    mut rest = all
+    rest.discard(Box(Near(2)))
+    stdout.print(rest)
+"#;
+
+const HELD_BY_OWN_EQUALITY_PRINTS: &str = r"True True True True
+True True True True
+True False
+True False True True
+True True True True
+True True True True
+True False False True True False True True
+2 True 2
+2 2 2
+True False True False True True
+[Box(one=Near(n=1)), Box(one=Near(n=5))]
+";
+
 /// Dicts holding a type with its own `==` are compared value by value through it: as long as each
 /// other, and each key of one in the other with a value equal to its own, whatever order they were
 /// put in. A key missing from the other, dicts of different lengths, empty dicts, a dict inside a
@@ -2639,4 +2721,478 @@ def main(stdout: Stdout):
     stdout.print(a.n, kept[0].n)
 ",
     )
+}
+
+/// What the next test runs: one task for each way of changing what's behind a lock, each crashing.
+const CHANGES_CUT_SHORT: &str = r#"from std.concurrent import Crashed
+
+struct Row:
+    name: str
+    at: int
+
+    def <(self, other: Row) -> bool:
+        assert other.at != 3 or self.at != 2
+        return self.at < other.at
+
+struct Shelf:
+    items: list[str]
+    rows: list[Row]
+    nested: list[list[str]]
+    named: dict[str, list[str]]
+    counts: dict[str, int]
+
+def long(n: int) -> str:
+    return f"{n} is long enough for a block of its own"
+
+def stops(x: str) -> bool:
+    assert x != long(3)
+    return x == long(0)
+
+def key(x: str) -> int:
+    assert x != long(3)
+    return -len(x)
+
+def change(ref items: list[str]):
+    items.append("more")
+    items.remove_where(stops)
+
+def cut(shelf: shared Shelf, way: int):
+    lock shelf as ref s:
+        match way:
+            case 0: s.items.remove_where(stops)
+            case 1: s.items.sort(key=key)
+            case 2: s.rows.sort(key=(row) => (key(row.name), row.at))
+            case 3: s.nested[1].remove_where(stops)
+            case 4: s.named["k"].remove_where(stops)
+            case 5: change(ref s.items)
+            case 6: change(ref s.nested[0])
+            case 7: change(ref s.named["k"])
+            case 8:
+                for ref x in s.items:
+                    x = f"{x}!"
+                    assert x != long(2) + "!"
+            case 9:
+                for ref some in s.nested:
+                    some.reverse()
+                    some.remove_where(stops)
+            case 10:
+                s.items.extend([long(9)])
+                s.items.insert(0, long(8))
+                _ = s.items.pop(2)
+                s.items.clear()
+                assert len(s.items) == 1
+            case 11:
+                s.items.remove_where((x) => x == long(1))
+                s.items.remove_where(stops)
+            case 12:
+                s.rows.sort(key=(row) => key(row.name))
+            case 13:
+                mut mine = s.items
+                mine.remove_where((x) => x == long(1))
+                s.items = mine
+                s.items.remove_where(stops)
+            case 14:
+                s.counts["a"] += 1
+                s.counts["z"] = 3
+                _ = s.counts.pop("b")
+                s.counts.clear()
+                assert len(s.counts) == 1
+            case _:
+                s = Shelf(items=[], rows=[], nested=[], named={}, counts={})
+                assert len(s.items) == 1
+
+def tried(shelf: shared Shelf, way: int) fails Crashed:
+    with launch(() => cut(shelf, way))?:
+        pass
+
+def main(stdout: Stdout):
+    items = [long(n) for n in range(5)]
+    first = Shelf(items=items, rows=[Row(name=long(n), at=4 - n) for n in range(5)], nested=[items, items], named={"k": items, "j": []}, counts={"a": 1, "b": 2})
+    for way in range(16):
+        shared shelf = Shelf(items=[long(n) for n in range(5)], rows=[Row(name=long(n), at=4 - n) for n in range(5)], nested=[[long(n) for n in range(5)], items], named={"k": [long(n) for n in range(5)], "j": []}, counts={"a": 1, "b": 2})
+        tried(shelf, way) except Crashed():
+            stdout.print("crashed")
+        lock shelf as s:
+            stdout.print(way, s.items == first.items, s.rows == first.rows, s.nested == first.nested, s.named == first.named, s.counts == first.counts)
+"#;
+
+/// Each way of changing a list or a dict in place under a `lock`, alone and in a function it's handed
+/// to, puts back what was there when it crashes partway or after. `remove_where` had an item in two
+/// places as it moved the rest down, and a test that crashed then let go of it twice.
+#[test]
+fn a_crash_partway_through_a_change_puts_it_back() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_crash_partway_through_a_change_puts_it_back",
+        CHANGES_CUT_SHORT,
+        r"crashed
+0 True True True True True
+crashed
+1 True True True True True
+crashed
+2 True True True True True
+crashed
+3 True True True True True
+crashed
+4 True True True True True
+crashed
+5 True True True True True
+crashed
+6 True True True True True
+crashed
+7 True True True True True
+crashed
+8 True True True True True
+crashed
+9 True True True True True
+crashed
+10 True True True True True
+crashed
+11 True True True True True
+crashed
+12 True True True True True
+crashed
+13 True True True True True
+crashed
+14 True True True True True
+crashed
+15 True True True True True
+",
+    )
+}
+
+/// A `shared` value inside a list, a tuple, a dict or a struct is shown as what it holds in a
+/// program with tasks too, read under its lock. It was shown as `None`, or read with no lock, as
+/// its block is in a table of its own there.
+#[test]
+fn a_shared_value_inside_another_is_shown_where_tasks_run() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "Room(names=[\"a\", \"b\"], log=[Node(name=\"a long name that needs a block of its own\", next=Node(name=\"b\", next=None))]) [[\"a\", \"b\"]] ([\"a\", \"b\"], 1)\n\
+        True True\n\
+        Room(names=[\"a\", \"b\", \"c\"], log=[Node(name=\"a long name that needs a block of its own\", next=Node(name=\"b\", next=None))]) {\"x\": [\"a\", \"b\", \"c\"]}\n";
+    prints_holding_nothing("shared_shown_with_tasks", SHARED_SHOWN_WITH_TASKS, wanted)
+}
+
+const SHARED_SHOWN_WITH_TASKS: &str = r#"struct Node:
+    name: str
+    next: Node?
+
+struct Room:
+    names: shared list[str]
+    log: list[shared Node]
+
+def show(room: Room) -> str:
+    return f"{room} {[room.names]} {(room.names, 1)}"
+
+def main(stdout: Stdout):
+    shared names = ["a", "b"]
+    shared node = Node("a long name that needs a block of its own", Node("b", None))
+    room = Room(names=names, log=[node])
+    texts = [show(room) for _ in parallel(list(range(8)))]
+    stdout.print(texts[0])
+    stdout.print(all(text == texts[0] for text in texts), show(room) == texts[0])
+    lock names as ref held:
+        held.append("c")
+    stdout.print(room, {"x": names})
+"#;
+
+const NUMBERS_LENT_FROM_DICTS: &str = r#"from std.concurrent import Crashed
+
+error Lost:
+    n: int
+
+enum Color:
+    Red
+    Blue
+
+struct State:
+    counts: dict[str, int]
+    parts: dict[int, float]
+    seen: dict[str, bool]
+    small: dict[int, f32]
+    colors: dict[str, Color]
+
+def add(ref count: int): count += 7
+def halve(ref part: float): part /= 2.0
+def turn(ref seen: bool): seen = not seen
+def grow(ref part: f32): part = part + f32(1)
+def paint(ref color: Color): color = .Blue
+
+def all_of_it(ref held: State):
+    add(ref held.counts["a"])
+    halve(ref held.parts[1])
+    turn(ref held.seen["a"])
+    grow(ref held.small[1])
+    paint(ref held.colors["a"])
+
+def here(state: shared State, n: int) -> int fails Lost:
+    lock state as ref held:
+        add(ref held.counts["a"])
+        halve(ref held.parts[1])
+        turn(ref held.seen["a"])
+        grow(ref held.small[1])
+        paint(ref held.colors["a"])
+        if n == 1: fail Lost(n)
+        return 12 // n
+
+def in_a_call(state: shared State, n: int) -> int fails Lost:
+    lock state as ref held:
+        all_of_it(ref held)
+        if n == 1: fail Lost(n)
+        return 12 // n
+
+def in_loops(state: shared State, n: int) -> int fails Lost:
+    lock state as ref held:
+        for _, ref count in held.counts.items(): add(ref count)
+        for _, ref part in held.parts.items(): halve(ref part)
+        for _, ref seen in held.seen.items(): turn(ref seen)
+        for _, ref part in held.small.items(): grow(ref part)
+        for _, ref color in held.colors.items(): paint(ref color)
+        if n == 1: fail Lost(n)
+        return 12 // n
+
+def tried(run: () -> int fails Lost, stdout: Stdout) fails Crashed | Lost:
+    with launch(() => stdout.print("gave", run()?))?:
+        pass
+
+def main(stdout: Stdout):
+    for work in [here, in_a_call, in_loops]:
+        for n in [1, 0, 2]:
+            shared state = State({"a": 1, "b": 2}, {1: 3.0}, {"a": False}, {1: f32(2)}, {"a": .Red})
+            tried(() => work(state, n)?, stdout) except why: stdout.print("stopped", why)
+            lock state as held:
+                stdout.print(held)
+"#;
+
+/// A number, a bool or an enum's case that a dict holds, lent by `ref` in a lock that then fails or
+/// crashes, is put back, as everything else the lock changed is. Each kept what the lock had set,
+/// with nothing said of it.
+#[test]
+fn a_number_lent_from_a_dict_is_put_back_when_the_lock_fails() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let before = "State(counts={\"a\": 1, \"b\": 2}, parts={1: 3.0}, seen={\"a\": False}, \
+                  small={1: 2.0}, colors={\"a\": Color.Red})\n";
+    let wanted = [2, 2, 9].map(|b| {
+        format!(
+            "stopped Lost(n=1)\n{before}stopped the task crashed\n{before}gave 6\n\
+             State(counts={{\"a\": 8, \"b\": {b}}}, parts={{1: 1.5}}, seen={{\"a\": True}}, \
+             small={{1: 3.0}}, colors={{\"a\": Color.Blue}})\n"
+        )
+    });
+    prints_holding_nothing("numbers_lent_from_dicts", NUMBERS_LENT_FROM_DICTS, &wanted.concat())
+}
+
+const FUNCTIONS_IN_A_LOCK: &str = r#"struct Score:
+    points: int?
+    names: list[str]
+    rank: dict[str, int]
+
+def twice(work: () -> int) -> int:
+    return work() + work()
+
+def main(stdout: Stdout):
+    shared score = Score(points=1, names=["bo", "ana"], rank={"ana": 1, "bo": 2})
+    shared count = 4
+    mut kept = () => 0
+    lock score as held:
+        stdout.print(sorted(held.names, key=(name) => held.rank[name]))
+        stdout.print(max(held.names, key=(name) => held.rank[name]))
+    lock score as ref held, count as ref counted:
+        held.names.sort(key=(name) => held.rank[name])
+        stdout.print(twice(() => len(held.names) + counted))
+        kept = () => counted
+        counted += 1
+        points = held.points
+        if points is not None:
+            held.points = twice(() => points + 1)
+        stdout.print(held, counted)
+    lock count as counted:
+        def above(more: int) -> int:
+            if more == 0:
+                return counted
+            return above(more - 1) + 1
+        def raise_it(ref more: int):
+            more += counted
+        mut start = 1
+        raise_it(ref start)
+        stdout.print(above(3), start)
+    stdout.print(kept())
+"#;
+
+/// A function written in a lock's body reads a copy of what the lock holds, made where it's written.
+/// It took the lock again, which stopped the program, as sorting by a key that reads what's locked
+/// did, and one kept past the lock read what the value held by then.
+#[test]
+fn a_function_in_a_lock_reads_what_the_lock_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "[\"ana\", \"bo\"]\nbo\n12\n\
+                  Score(points=4, names=[\"ana\", \"bo\"], rank={\"ana\": 1, \"bo\": 2}) 5\n8 6\n4\n";
+    prints_holding_nothing("functions_in_a_lock", FUNCTIONS_IN_A_LOCK, wanted)
+}
+
+/// A `shared` parameter's type says what an alias in it stands for, and a union's kinds in any
+/// order, as what's given to it is held. The program was refused as a mistake in the compiler.
+const SHARED_BY_ALIAS: &str = r"
+struct Dot:
+    at: int
+
+type Either = int | Dot
+type Maybe = Either?
+type Rows = list[Either]
+
+struct Room:
+    rows: shared Rows
+
+def turn(cell: shared Maybe, stdout: Stdout):
+    lock cell as ref held:
+        stdout.print(held)
+        held = None
+
+def put(room: Room):
+    lock room.rows as ref held:
+        held.append(4)
+
+def put_too(rows: shared list[int | Dot], more: shared list[Dot | int]):
+    lock rows as ref held, more as other:
+        held.extend(other)
+
+def some(n: int) -> Maybe:
+    return n
+
+def main(stdout: Stdout):
+    shared cell = some(4)
+    turn(cell, stdout)
+    lock cell as held:
+        stdout.print(held)
+    rows: Rows = [Dot(at=1)]
+    shared kept = rows
+    shared more = rows
+    put(Room(rows=kept))
+    put_too(kept, more)
+    lock kept as held:
+        stdout.print(held)
+";
+
+#[test]
+fn a_shared_type_can_be_written_with_an_alias() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing("shared_by_alias", SHARED_BY_ALIAS, "4\nNone\n[Dot(at=1), 4, Dot(at=1)]\n")
+}
+
+const LISTS_READ_IN_A_LOCK: &str = r#"
+struct Pair:
+    at: int?
+    many: list[int]
+
+enum Held:
+    One(names: dict[str, str], pair: Pair)
+    Two
+
+def noted(cell: shared Held) -> int:
+    mut kept = [3]
+    mut seen: list[(str, Pair)] = [("a", Pair(at=8, many=[1]))]
+    lock cell as ref held:
+        kept = list[int]()
+        match held:
+            case .One(names, pair):
+                seen.extend([("b", pair) for one in kept])
+            case .Two:
+                pass
+    return len(seen)
+
+def main(stdout: Stdout):
+    shared cell = Held.Two
+    with launch(() => stdout.print(noted(cell)))?:
+        pass
+    items = [Held.Two]
+    shared more = [Held.One({"a": "b"}, Pair(at=None, many=[2])), items[0]]
+    lock more as ref held:
+        held[1] = held[0]
+        stdout.print(held)
+"#;
+
+/// A list given to a name inside a lock and gone over there is let go of once. What went over it
+/// stood for it, and emptied it at the lock's end with nothing letting go of what it held. A
+/// `shared` value made from a case by its enum's name builds too.
+#[test]
+fn a_list_replaced_in_a_lock_and_gone_over_is_let_go_of() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let one = r#"Held.One(names={"a": "b"}, pair=Pair(at=None, many=[2]))"#;
+    let wanted = &format!("1\n[{one}, {one}]\n");
+    prints_holding_nothing("list_read_in_a_lock", LISTS_READ_IN_A_LOCK, wanted)
+}
+
+const ARRAY_READ_IN_A_LOCK: &str = r#"
+struct Point:
+    at: int
+    name: str
+
+def last(items: list[Point]) -> Point:
+    return items[-1]
+
+def turn(cell: shared array[Point, 2], stdout: Stdout):
+    lock cell as ref inside:
+        inside[1] = last(list(inside))
+        for point in inside:
+            stdout.print(point)
+        names = [point.name for point in inside]
+        inside[0].at += len(names)
+
+def main(stdout: Stdout):
+    points: array[Point, 2] = [Point(at=1, name="a"), Point(at=2, name="b")]
+    shared cell = points
+    with launch(() => turn(cell, stdout))?:
+        pass
+    lock cell as held:
+        stdout.print(held)
+"#;
+
+/// An array gone over in a lock keeps its items for every turn. Its last read was taken to be the
+/// lock's end letting go of it, so the loop did that on its first turn, and the rest read nothing.
+#[test]
+fn an_array_gone_over_in_a_lock_keeps_its_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "Point(at=1, name=\"a\")\nPoint(at=2, name=\"b\")\n\
+                  [Point(at=3, name=\"a\"), Point(at=2, name=\"b\")]\n";
+    prints_holding_nothing("array_read_in_a_lock", ARRAY_READ_IN_A_LOCK, wanted)
+}
+
+const LISTS_MISSING_AND_OF_MISSING: &str = r"
+def nothing() -> list[int]?:
+    return None
+
+def some(first: int?) -> list[int?]:
+    return [first, None]
+
+def main(stdout: Stdout):
+    shared whole = nothing()
+    shared items = some(4)
+    lock whole as ref held, items as others:
+        held = [len(others)]
+    lock whole as held, items as others:
+        stdout.print(held, others)
+";
+
+/// Two `shared` types written with the same letters and different marks, as `list[int]?` and
+/// `list[int?]` are, are two types. They were made into one, which held only the first.
+#[test]
+fn shared_types_that_differ_only_in_their_marks_are_two() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing("shared_marks", LISTS_MISSING_AND_OF_MISSING, "[2] [4, None]\n")
 }

@@ -64,10 +64,15 @@ impl Checker {
         self.vars.get(usize::try_from(id).ok()?)
     }
 
+    /// Gives a type to be worked out what it turned out to be, and says whether it could.
+    ///
+    /// A function by name is bound as its function type, so what's worked out from one, as a `T`
+    /// given `job`, holds any function that takes and gives back the same, and is built as such.
     fn bind(&mut self, id: u32, ty: &Type) -> bool {
         if *ty == Type::Var(id) {
             return true;
         }
+        let ty = &self.with_function_types(ty);
         if ty.mentions(id) {
             return false;
         }

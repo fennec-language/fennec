@@ -28,6 +28,11 @@ pub(crate) enum InlinePart {
 /// block that's never freed (`IMMORTAL`, 2^48), so a count off by one now and then stays above it.
 const SHARED_CASE_COUNT: u64 = fennec_rt::embed::heap::IMMORTAL << 14;
 
+/// How many blocks an inline value can hold with counting them written out where it's copied or let
+/// go of. One holding more is counted by a function of its own: written out everywhere, a function
+/// with a few such values came to 200,000 lines of LLVM and half a minute of building.
+const COUNTED_IN_PLACE: usize = 12;
+
 impl InlinePart {
     fn shifted(self, by: u32) -> InlinePart {
         match self {
@@ -137,6 +142,46 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
+    /// What an optional held as an enum is as one word: what its `Some` holds, where, and how it's
+    /// read. As `None` never writes that word, it's null for `None`.
+    pub(crate) fn word_of_optional<'a>(
+        &mut self,
+        kind: &Kind,
+        at: &str,
+        access: &'a str,
+    ) -> Result<(Option<Kind>, String, &'a str), String> {
+        let (_, fields) = self.case_of(kind, "Some")?;
+        let (_, offset, field) = fields.first().cloned().ok_or("an optional with nothing in it")?;
+        let (base, inner) = if matches!(kind, Kind::Boxed(_)) {
+            let block = self.temp();
+            self.line(&format!("{block} = load ptr, ptr {at}{access}"));
+            (self.fields_at(&block, kind), "")
+        } else {
+            (at.to_owned(), access)
+        };
+        Ok((field, self.offset(&base, offset), inner))
+    }
+
+    /// An optional at `at` in a list, a dict or a table, as the `T??` it goes into holds it: that has
+    /// it as one word, where they have it as an enum. `None` for anything both hold the same way.
+    pub(crate) fn word_for_optional(
+        &mut self,
+        held: &Kind,
+        optional: &Kind,
+        at: &str,
+        access: &str,
+    ) -> Result<Option<(Kind, String)>, String> {
+        let Some(word @ (Kind::Maybe(_) | Kind::MaybeText)) = self.some_kind(optional) else {
+            return Ok(None);
+        };
+        if !self.is_optional(held) {
+            return Ok(None);
+        }
+        let (_, place, access) = self.word_of_optional(held, at, access)?;
+        let value = self.load_field(&word, &place, access);
+        Ok(Some((word, value)))
+    }
+
     /// Reads a value inside something into a local, with an owner if it needs one.
     pub(crate) fn read_into(
         &mut self,
@@ -146,29 +191,19 @@ impl Emit<'_, '_, '_> {
         access: &str,
     ) -> Result<(), String> {
         let wanted = self.kind_of(dest)?.clone();
-        // A list's items hold an optional as an enum, where a local holds it as one word: what a
-        // `Some` holds, and as `None` never writes that word, it's null for `None`.
+        // A list's items hold an optional as an enum, where a local holds it as one word.
         let (kind, at, access) =
             if matches!(wanted, Kind::Maybe(_) | Kind::MaybeText) && self.is_optional(kind) {
-                let (_, fields) = self.case_of(kind, "Some")?;
-                let (_, offset, field) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-                let (base, inner) = if matches!(kind, Kind::Boxed(_)) {
-                    let block = self.temp();
-                    self.line(&format!("{block} = load ptr, ptr {at}{access}"));
-                    (self.fields_at(&block, kind), "")
-                } else {
-                    (at.to_owned(), access)
-                };
+                let (field, place, inner) = self.word_of_optional(kind, at, access)?;
                 // A header in the enum and in the local: `None` leaves it all zero.
                 if field == Some(Kind::Str) && wanted == Kind::MaybeText {
-                    let place = self.offset(&base, offset);
                     let header = self.load_field(&Kind::Str, &place, inner);
-                    if !self.known.is_borrowed(dest) {
+                    if !self.known.is_borrowed(dest) && !self.known.is_taken(dest) {
                         self.retain_text(&header);
                     }
                     return self.assign(dest, &header);
                 }
-                (wanted.clone(), self.offset(&base, offset), inner)
+                (wanted.clone(), place, inner)
             } else {
                 (kind.clone(), at.to_owned(), access)
             };
@@ -269,21 +304,13 @@ impl Emit<'_, '_, '_> {
                 }
             }
             InlinePart::Enum(offset, id) => {
-                let (base, tag, done) = (self.offset(at, offset), self.temp(), self.label("counted"));
-                self.line(&format!("{tag} = load i64, ptr {base}"));
-                for (number, parts) in self.case_parts(id) {
-                    let (this, next, same) = (self.label("case"), self.label("not_case"), self.temp());
-                    self.line(&format!("{same} = icmp eq i64 {tag}, {number}"));
-                    self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
-                    self.start_block(&this);
-                    for part in parts {
-                        self.count_part(part, &base, more);
-                    }
-                    self.line(&format!("br label %{done}"));
-                    self.start_block(&next);
+                let base = self.offset(at, offset);
+                let whole = [InlinePart::Enum(0, id)];
+                if self.counted_apart(&whole) {
+                    self.count_by_call((id, &whole), &base, more);
+                } else {
+                    self.count_case(id, &base, more);
                 }
-                self.line(&format!("br label %{done}"));
-                self.start_block(&done);
             }
             InlinePart::Items(offset, count, stride, parts) => {
                 let base = self.offset(at, offset);
@@ -300,6 +327,25 @@ impl Emit<'_, '_, '_> {
                 .unwrap_or_default();
             }
         }
+    }
+
+    /// Counts what the enum of layout `id` at `base` holds, by the case it's in now.
+    fn count_case(&mut self, id: u32, base: &str, more: bool) {
+        let (tag, done) = (self.temp(), self.label("counted"));
+        self.line(&format!("{tag} = load i64, ptr {base}"));
+        for (number, parts) in self.case_parts(id) {
+            let (this, next, same) = (self.label("case"), self.label("not_case"), self.temp());
+            self.line(&format!("{same} = icmp eq i64 {tag}, {number}"));
+            self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
+            self.start_block(&this);
+            for part in parts {
+                self.count_part(part, base, more);
+            }
+            self.line(&format!("br label %{done}"));
+            self.start_block(&next);
+        }
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
     }
 
     /// Marks each block a constant held in place holds as living for the whole run, as a constant
@@ -376,15 +422,83 @@ impl Emit<'_, '_, '_> {
 
     /// One more owner for each block an inline struct or enum at `at` holds.
     pub(crate) fn retain_inline(&mut self, kind: &Kind, at: &str) {
-        for part in self.inline_parts(kind) {
-            self.count_part(part, at, true);
-        }
+        self.count_inline(kind, at, true);
     }
 
     /// One owner fewer for each block an inline struct or enum at `at` holds.
     pub(crate) fn release_inline(&mut self, kind: &Kind, at: &str) {
-        for part in self.inline_parts(kind) {
-            self.count_part(part, at, false);
+        self.count_inline(kind, at, false);
+    }
+
+    fn count_inline(&mut self, kind: &Kind, at: &str, more: bool) {
+        let parts = self.inline_parts(kind);
+        // An enum is counted apart, or not, as a part of what holds it.
+        if let Kind::Struct(id) = kind
+            && self.counted_apart(&parts)
+        {
+            return self.count_by_call((*id, &parts), at, more);
+        }
+        for part in parts {
+            self.count_part(part, at, more);
+        }
+    }
+
+    /// Whether what `parts` hold is counted by a function of its own, called: when that's a lot of
+    /// text to write at every place a value is copied or let go of, on every way out of a function.
+    fn counted_apart(&self, parts: &[InlinePart]) -> bool {
+        self.blocks_held(parts) > COUNTED_IN_PLACE
+    }
+
+    /// How many blocks counting `parts` is written for, an enum's in every case.
+    fn blocks_held(&self, parts: &[InlinePart]) -> usize {
+        parts
+            .iter()
+            .map(|part| match part {
+                InlinePart::Block(..) => 1,
+                InlinePart::Enum(_, id) => {
+                    self.case_parts(*id).iter().map(|(_, held)| self.blocks_held(held)).sum()
+                }
+                InlinePart::Items(.., held) => self.blocks_held(held),
+            })
+            .sum()
+    }
+
+    /// Counts an inline value of layout `id` at `at` by calling the function that does, written
+    /// once in this module and named for the layout.
+    fn count_by_call(&mut self, (id, parts): (u32, &[InlinePart]), at: &str, more: bool) {
+        let named = self.module.layouts.get(id).map(|layout| layout.name.clone()).unwrap_or_default();
+        let helper = format!("@\"{}_{named}\"", if more { "fen_keep_inline" } else { "fen_let_go_inline" });
+        if !self.module.has_helper(&helper) {
+            let body = self.written_apart(|emit| {
+                "entry".clone_into(&mut emit.current);
+                for part in parts.iter().cloned() {
+                    match part {
+                        InlinePart::Enum(0, held) if held == id => emit.count_case(held, "%value", more),
+                        part => emit.count_part(part, "%value", more),
+                    }
+                }
+            });
+            let text =
+                format!("define internal void {helper}(ptr %value) #0 {{\nentry:\n{body}  ret void\n}}\n\n");
+            self.module.add_helper(&helper, text);
+        }
+        self.line(&format!("call void {helper}(ptr {at})"));
+        if !more && !parts.iter().all(|part| self.part_goes_quietly(part)) {
+            self.owe_free_check();
+        }
+    }
+
+    /// Whether letting go of what a part holds can't run program code, as
+    /// [`Self::lets_go_quietly`] says of a kind.
+    fn part_goes_quietly(&self, part: &InlinePart) -> bool {
+        match part {
+            InlinePart::Block(_, held) => self.lets_go_quietly(held),
+            InlinePart::Enum(_, id) => self
+                .case_parts(*id)
+                .iter()
+                .flat_map(|(_, held)| held)
+                .all(|held| self.part_goes_quietly(held)),
+            InlinePart::Items(.., held) => held.iter().all(|held| self.part_goes_quietly(held)),
         }
     }
 
@@ -794,7 +908,7 @@ impl Emit<'_, '_, '_> {
     }
 
     fn store_place(&mut self, value: LocalId, (at, kind, access): (&str, &Kind, &str)) -> Result<(), String> {
-        let (held, _) = self.value_for(&Operand::Local(value), kind)?;
+        let (held, _) = self.value_going_back(&Operand::Local(value), kind)?;
         if kind.counted() {
             let text = self.text_of(kind);
             self.line(&format!("store {text} {held}, ptr {at}{access}"));
@@ -844,7 +958,11 @@ impl Emit<'_, '_, '_> {
             self.taken_is_back(value);
         }
         let field_kind = self.place_kind(object, path)?;
-        let (value, fresh) = self.value_for(value, &field_kind)?;
+        let (value, fresh) = if put_back {
+            self.value_going_back(value, &field_kind)?
+        } else {
+            self.value_for(value, &field_kind)?
+        };
         let mut place = self.slot(object);
         let mut kind = self.kind_of(object)?.clone();
         let mut in_block = false;
@@ -1026,15 +1144,17 @@ impl Emit<'_, '_, '_> {
         })
     }
 
+    /// Whether this is one of several error types, laid out with a case for each, named for it. A
+    /// `Table[int | Point]` has the same mark in its name, and no cases.
     pub(crate) fn is_one_of_several(&self, kind: &Kind) -> bool {
         let (Kind::Enum(id) | Kind::Boxed(id)) = kind else { return false };
         self.module.layouts.get(*id).is_some_and(|layout| {
             layout.name.contains(" | ")
-                && layout
-                    .cases
-                    .iter()
-                    .flatten()
-                    .all(|case| matches!(case.fields.as_slice(), [field] if field.name == "error"))
+                && layout.cases.as_ref().is_some_and(|cases| {
+                    cases
+                        .iter()
+                        .all(|case| matches!(case.fields.as_slice(), [field] if field.name == "error"))
+                })
         })
     }
 
@@ -1413,6 +1533,11 @@ impl Emit<'_, '_, '_> {
                         }
                         Kind::Str => {
                             let order = self.on_blocks([&x, &y], |emit, [a, b]| emit.text_order(&a, &b));
+                            self.line(&format!("{less} = icmp slt i64 {order}, 0"));
+                            self.line(&format!("{more} = icmp sgt i64 {order}, 0"));
+                        }
+                        Kind::Bytes => {
+                            let order = self.bytes_order(&x, &y);
                             self.line(&format!("{less} = icmp slt i64 {order}, 0"));
                             self.line(&format!("{more} = icmp sgt i64 {order}, 0"));
                         }
@@ -2518,7 +2643,8 @@ impl Emit<'_, '_, '_> {
         let index_operand = index;
         let (index, _) = self.operand(index)?;
         let value_operand = value;
-        let (value, fresh) = self.value_for(value, &held)?;
+        let (value, fresh) =
+            if put_back { self.value_going_back(value, &held)? } else { self.value_for(value, &held)? };
         let memory = held.memory(self.module.layouts);
         let at = if let Some(at) = from_here {
             at

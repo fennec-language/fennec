@@ -37,7 +37,7 @@ impl Lowering<'_> {
         // A type with its own `==` is compared by that: so is anything holding one, part by part.
         // A `shared` value is never compared: the checker refuses it.
         if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(left) = left.filter(|left| self.context.signatures.own_equality(left))
+            && let Some(left) = left.filter(|left| self.own_equality(left))
         {
             // Both sides as one type first, as a value beside an optional of it is an optional.
             let (lhs, rhs) = self.one_type(lhs, rhs, span)?;
@@ -52,9 +52,16 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
+    /// Whether `==` on values of this type calls a type's own `def ==`. A copy of a generic type is
+    /// asked about as it's written, `Box[Name]`, since the signatures don't know the copy's name.
+    pub(super) fn own_equality(&self, ty: &Type) -> bool {
+        self.context.signatures.own_equality(&self.context.as_written(ty))
+    }
+
     /// `==` or `!=` on values holding a type with its own `def ==`, compared part by part: a struct
-    /// by its fields, a list by its items, an enum by its case and that case's fields, an optional and a tuple by what's in
-    /// them, a dict by its values. Each part is compared with [`Self::operate`], so a type's own `==`
+    /// by its fields, a list or an array by its items, an enum by its case and that case's fields, a union
+    /// by its member and that member's value, an optional and a tuple by what's in
+    /// them, a dict by its values, a `Table` by its slots and its items. Each part is compared with [`Self::operate`], so a type's own `==`
     /// is called where it has one. A set holding one isn't lowered yet.
     fn parts_equal(
         &mut self,
@@ -74,10 +81,24 @@ impl Lowering<'_> {
                 self.emit(InstKind::Call { dest: Some(same), function, args }, span);
                 same
             }
-            Type::List(item) => self.lists_equal((first, second), item, span)?,
+            Type::List(item) => {
+                let lengths = (self.length(first, span), self.length(second, span));
+                let same = self.temporary(Type::Bool);
+                let (lhs, rhs) = (Operand::Local(lengths.0), Operand::Local(lengths.1));
+                self.emit(InstKind::Binary { dest: same, op: BinOp::Eq, lhs, rhs }, span);
+                self.items_equal(same, (first, second), (item, Operand::Local(lengths.0)), span)?
+            }
+            Type::Array(item, size) => {
+                let same = self.temporary(Type::Bool);
+                self.emit(InstKind::Copy { dest: same, value: Operand::Bool(true) }, span);
+                let size = Operand::Int(i64::try_from(*size).map_err(|_| OWN_EQUALITY)?);
+                self.items_equal(same, (first, second), (item, size), span)?
+            }
             Type::Optional(inner) => self.optionals_equal((first, second), inner, span)?,
             Type::Tuple(items) => self.tuples_equal((first, second), items, span)?,
             Type::Dict(key, value) => self.dicts_equal((first, second), (key, value), span)?,
+            Type::Table(item) => self.tables_equal((first, second), item, span)?,
+            Type::Union(members) => self.unions_equal((first, second), members, span)?,
             _ => return Err(OWN_EQUALITY.to_owned()),
         };
         if op == BinOp::Eq {
@@ -100,7 +121,7 @@ impl Lowering<'_> {
         }
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut made = Lowering::new(&instance, self.context, self.body, Type::Bool);
+        let mut made = self.lifting(&instance, Type::Bool);
         // No names a program can write.
         let pair = (made.declare("\0first", ty.clone()), made.declare("\0second", ty.clone()));
         made.scopes.push(std::collections::HashMap::new());
@@ -225,6 +246,45 @@ impl Lowering<'_> {
         Ok(same)
     }
 
+    /// Two values of a union: the same member, and what each holds of it equal.
+    fn unions_equal(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        members: &[Type],
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let same = self.temporary(Type::Bool);
+        self.emit(InstKind::Copy { dest: same, value: Operand::Bool(false) }, span);
+        let done = self.new_block();
+        for (member, ty) in members.iter().enumerate() {
+            let is_member = |lowering: &mut Self, value: LocalId| {
+                let dest = lowering.temporary(Type::Bool);
+                lowering.emit(InstKind::IsMember { dest, value: Operand::Local(value), member }, span);
+                Operand::Local(dest)
+            };
+            let mine = is_member(self, first);
+            let (this, next) = (self.new_block(), self.new_block());
+            self.finish(Terminator::Branch { cond: mine, then: this, otherwise: next });
+            self.current = this;
+            // The other holding another member: they differ, and nothing more is read.
+            let theirs = is_member(self, second);
+            let both = self.new_block();
+            self.finish(Terminator::Branch { cond: theirs, then: both, otherwise: done });
+            self.current = both;
+            self.emit(InstKind::Copy { dest: same, value: Operand::Bool(true) }, span);
+            let (held_mine, held_theirs) = (self.temporary(ty.clone()), self.temporary(ty.clone()));
+            for (value, dest) in [(first, held_mine), (second, held_theirs)] {
+                self.emit(InstKind::GetMember { dest, value: Operand::Local(value), member }, span);
+            }
+            self.and_equal(same, (Operand::Local(held_mine), Operand::Local(held_theirs)), done, span)?;
+            self.finish(Terminator::Jump(done));
+            self.current = next;
+        }
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(same)
+    }
+
     /// Whether a list holds an item equal to `sought`, compared part by part: for a list of a
     /// type with its own `==`, which `in` asks about. The first item
     /// that's equal ends the search.
@@ -273,24 +333,23 @@ impl Lowering<'_> {
         Ok(found)
     }
 
-    /// Two lists: as long as each other, and each item equal to the one at its place, up to the
-    /// first that isn't.
-    fn lists_equal(
+    /// A list's length, in a local of its own.
+    fn length(&mut self, list: LocalId, span: Span) -> LocalId {
+        let dest = self.temporary(Type::Int);
+        let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
+        self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+        dest
+    }
+
+    /// Two lists or two arrays, each of `count` items when `same` holds that they're as long as each
+    /// other: whether each item is equal to the one at its place, in `same`, up to the first that isn't.
+    fn items_equal(
         &mut self,
+        same: LocalId,
         (first, second): (LocalId, LocalId),
-        item: &Type,
+        (item, count): (&Type, Operand),
         span: Span,
     ) -> Lowered<LocalId> {
-        let length = |lowering: &mut Self, list: LocalId| {
-            let dest = lowering.temporary(Type::Int);
-            let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
-            lowering.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
-            dest
-        };
-        let (mine, theirs) = (length(self, first), length(self, second));
-        let same = self.temporary(Type::Bool);
-        let lengths = (Operand::Local(mine), Operand::Local(theirs));
-        self.emit(InstKind::Binary { dest: same, op: BinOp::Eq, lhs: lengths.0, rhs: lengths.1 }, span);
         // Items are read only from lists of one length.
         let (items, done) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: Operand::Local(same), then: items, otherwise: done });
@@ -300,7 +359,7 @@ impl Lowering<'_> {
         let counting = super::lists::Counting {
             names: &names,
             first: Operand::Int(0),
-            limit: Operand::Local(mine),
+            limit: count,
             down: false,
             items: None,
             back: None,
@@ -566,6 +625,38 @@ impl Lowering<'_> {
             lowering.emit(InstKind::GetIndex { dest: theirs, object: Operand::Local(second), index }, span);
             lowering.and_equal(same, (Operand::Local(mine), Operand::Local(theirs)), out, span)
         })?;
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(same)
+    }
+
+    /// Two `Table`s: the same slots in use, with the same tags, and equal items in them.
+    fn tables_equal(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        item: &Type,
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let read = |lowering: &mut Self, table: LocalId, name: &str, held: Type| {
+            let dest = lowering.temporary(Type::List(Box::new(held)));
+            let (name, args) = (name.to_owned(), vec![Operand::Local(table)]);
+            lowering.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+            Operand::Local(dest)
+        };
+        let slots =
+            |lowering: &mut Self, table| read(lowering, table, "intrinsics.table_slot_tags", Type::Int);
+        let same = self.temporary(Type::Bool);
+        let (lhs, rhs) = (slots(self, first), slots(self, second));
+        self.emit(InstKind::Binary { dest: same, op: BinOp::Eq, lhs, rhs }, span);
+        // Items are read only from tables with the same slots in use.
+        let (items, done) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(same), then: items, otherwise: done });
+        self.current = items;
+        let pair = (
+            read(self, first, "Table.values", item.clone()),
+            read(self, second, "Table.values", item.clone()),
+        );
+        self.and_equal(same, pair, done, span)?;
         self.finish(Terminator::Jump(done));
         self.current = done;
         Ok(same)

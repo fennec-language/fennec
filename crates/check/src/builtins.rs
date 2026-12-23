@@ -764,7 +764,7 @@ impl FnCx<'_> {
                 continue;
             }
             let expected = self.checker.settled(expected);
-            self.error(mismatch(&format!("`{name}`'s argument"), &expected, actual, *at));
+            self.mismatched(&format!("`{name}`'s argument"), &expected, actual, *at);
         }
         // `get` has no default of its own, since an optional's `else` says it.
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
@@ -803,7 +803,11 @@ impl FnCx<'_> {
         let mut position = 0;
         for arg in args {
             let reported = self.reported;
-            let ty = self.arg_as(arg, receives, cased_param(arg, params, &mut position));
+            let goes = cased_param(arg, params, &mut position);
+            if goes.is_some() && !crate::expect::written_with_cases(&arg.value) {
+                self.cases_may_be_named(&arg.value);
+            }
+            let ty = self.arg_as(arg, receives, goes);
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {
                     let message = format!("`{name}` doesn't take `key`");
@@ -854,18 +858,12 @@ impl FnCx<'_> {
                 }
                 Some("tls") if named.contains(&"tls") => self.tls_option(name, &ty, arg.value.span),
                 Some(option @ ("crlf" | "durable" | "reverse")) if named.contains(&option) => {
-                    if !self.checker.fits(&Type::Bool, &ty) {
-                        self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
-                    }
+                    self.option_is(option, &Type::Bool, &ty, arg.value.span);
                 }
                 Some(
                     option
                     @ ("indent" | "level" | "port" | "most_output" | "most_body" | "most" | "max_line"),
-                ) if named.contains(&option) => {
-                    if !self.checker.fits(&Type::Int, &ty) {
-                        self.error(mismatch(&format!("`{option}`"), &Type::Int, &ty, arg.value.span));
-                    }
-                }
+                ) if named.contains(&option) => self.option_is(option, &Type::Int, &ty, arg.value.span),
                 Some(option @ ("names" | "extra")) if named.contains(&option) => {
                     self.json_option(option, &ty, arg.value.span);
                 }
@@ -896,6 +894,13 @@ impl FnCx<'_> {
             if method == "_connect" { Type::Bool } else { Type::optional(Type::named("Certificate")) };
         if !self.checker.fits(&wanted, ty) {
             self.error(mismatch("`tls`", &wanted, ty, span));
+        }
+    }
+
+    /// `ty` has to be what `option=` takes.
+    fn option_is(&mut self, option: &str, wanted: &Type, ty: &Type, span: Span) {
+        if !self.checker.fits(wanted, ty) {
+            self.error(mismatch(&format!("`{option}`"), wanted, ty, span));
         }
     }
 
@@ -1081,11 +1086,29 @@ impl FnCx<'_> {
             Type::Optional(inner) => *inner,
             item => item,
         };
+        self.asks_for_own_order(name, &item, false);
         if item.is_known()
             && let Err((why, fix)) = self.fits_bound(&item, "Ordered")
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             self.error(Diagnostic::new(message, span).with_help(fix));
+        }
+    }
+
+    /// Has the standard library's functions that order by a type's own `<` checked, for what's
+    /// ordered to be lowered to calls of, unless `ordered` is ordered without one. A type that
+    /// isn't known yet, or that a type parameter stands for, may turn out to need them.
+    fn asks_for_own_order(&mut self, name: &str, ordered: &Type, keyed: bool) {
+        if plainly_ordered(ordered) {
+            return;
+        }
+        let wanted: &[&str] = match name {
+            "min" | "max" => &["list._best"],
+            _ => &["list._order", "list._at"],
+        };
+        let keys = keyed.then_some(&"list._keys");
+        for key in wanted.iter().chain(keys) {
+            self.checker.signature(key);
         }
     }
 
@@ -1098,6 +1121,7 @@ impl FnCx<'_> {
         if matches!(gives, Type::Result(..)) {
             return;
         }
+        self.asks_for_own_order(name, &gives, true);
         if gives == Type::Unit {
             let message = format!("`{name}` compares what `key=` gives with `<`, but it gives nothing");
             let help = "give back what to compare, as `key=(item) => item.name`";
@@ -1461,6 +1485,17 @@ impl FnCx<'_> {
     }
 }
 
+/// Whether values of a type are ordered with no type's own `<`: numbers, text, bytes, and tuples
+/// and lists of those.
+fn plainly_ordered(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Float | Type::Sized(_) | Type::Str | Type::Bytes | Type::Bool => true,
+        Type::List(item) => plainly_ordered(item),
+        Type::Tuple(items) => items.iter().all(plainly_ordered),
+        _ => false,
+    }
+}
+
 /// The item type of a value looped over, without reporting anything.
 fn peek_item(ty: &Type) -> Type {
     match ty {
@@ -1490,7 +1525,8 @@ fn named_help(given: &str, options: &[&str], otherwise: &str) -> String {
 
 /// The parameter's type a builtin method's argument is given, for a leading-dot case or a
 /// collection written with one, which is a case of the enum that type says, as `.Broken("bulb")`
-/// is for a `list[Light]`'s `append`; and for an arrow function, which is a value kept, as an item
+/// is for a `list[Light]`'s `append`; for any other collection or tuple written out, whose numbers
+/// take their sizes from it, as `[1, 2]` does for a `list[list[u8]]`'s; and for an arrow function, which is a value kept, as an item
 /// a `list[() -> int fails Shut]`'s `append` keeps, and fails as that type says (#2730). A function
 /// a builtin calls, as `remove_where`'s, isn't among its parameters: it's what the method
 /// `receiving`. Counts `position` along the positional arguments.
@@ -1504,7 +1540,8 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     let arrow = matches!(arg.value.kind, ExprKind::Lambda { .. });
     // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
     // `list[LiteralStr]` (`literal.rs`).
-    params.get(*position - 1).filter(|param| cased || arrow || sized(param) || param.has_literal())
+    let whole = !crate::expect::parts_written_out(&arg.value).is_empty();
+    params.get(*position - 1).filter(|param| cased || whole || arrow || sized(param) || param.has_literal())
 }
 
 /// `counts.get("a", 0)`: `get` takes only a key, and an optional's `else` gives the default. In

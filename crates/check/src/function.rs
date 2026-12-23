@@ -149,7 +149,7 @@ pub(crate) struct FnCx<'c> {
     /// worked out yet, looked at again once the function's types are.
     pub(crate) pending_generators: Vec<PendingGenerator>,
     /// Every expression's type and every declared name's, as they're found.
-    exprs: Vec<(Span, Type)>,
+    pub(crate) exprs: Vec<(Span, Type)>,
     pub(crate) names: Vec<(Span, String, Type)>,
     /// The first type variable this check made.
     first_var: usize,
@@ -166,6 +166,8 @@ pub(crate) struct FnCx<'c> {
     pub(crate) handle_closures: std::collections::HashSet<String>,
     /// The generators right inside what uses all of their items, by span.
     pub(crate) worked_out_here: std::collections::HashSet<(u32, u32)>,
+    /// The cases that may be written with their enum's name where their type is known.
+    pub(crate) named_cases: std::collections::HashSet<(u32, u32)>,
     /// The `/`s between two ints, which give a float, so a mix with an int there can say `//`.
     pub(crate) int_divisions: std::collections::HashSet<(u32, u32)>,
     /// Each `Err(...)` a `return` gives back, by span, with the `return`'s span: `fennec fix`
@@ -267,6 +269,7 @@ impl<'c> FnCx<'c> {
             read_from: std::collections::HashMap::new(),
             handle_closures: std::collections::HashSet::new(),
             worked_out_here: std::collections::HashSet::new(),
+            named_cases: std::collections::HashSet::new(),
             int_divisions: std::collections::HashSet::new(),
             returned_errs: std::collections::HashMap::new(),
             kept_generators: 0,
@@ -308,6 +311,7 @@ impl<'c> FnCx<'c> {
             .map(|(span, name, ty)| (((span.start, span.end), name.clone()), ty.clone()))
             .collect();
         crate::keys::check_dict_keys(&mut self, &exprs);
+        crate::keys::check_no_optionals_held(&mut self, &exprs);
         let mut all: Vec<Type> = exprs.values().chain(names.values()).cloned().collect();
         all.extend(extra.iter().cloned());
         if self.reported == 0 {
@@ -799,7 +803,7 @@ impl<'c> FnCx<'c> {
         let actual = if field.ty.is_some() { self.expr_as(default, &expected) } else { self.expr(default) };
         if !self.checker.fits(&expected, &actual) {
             let what = format!("`{}`", field.name);
-            self.error(crate::messages::mismatch(&what, &expected, &actual, default.span));
+            self.mismatched(&what, &expected, &actual, default.span);
         }
         // A field whose type its default doesn't show has been reported already.
         self.reported += usize::from(expected == Type::Unknown);
@@ -821,6 +825,13 @@ impl<'c> FnCx<'c> {
             self.reported += 1;
             self.checker.diagnostics.push(diagnostic);
         }
+    }
+
+    /// Says a value doesn't fit where it goes, with what a function by name takes and gives back
+    /// rather than only that it's a function.
+    pub(crate) fn mismatched(&mut self, what: &str, expected: &Type, actual: &Type, span: Span) {
+        let actual = self.checker.with_function_types(actual);
+        self.error(crate::messages::mismatch(what, expected, &actual, span));
     }
 
     /// An expression's type, without reporting anything about it.
@@ -1054,8 +1065,10 @@ impl<'c> FnCx<'c> {
     }
 
     /// Declares a name by assigning to it. A name first given `None` holds an optional of a
-    /// type still to be worked out, from what's given to it later.
+    /// type still to be worked out, from what's given to it later. A `mut` one given a function by
+    /// name holds any that takes and gives back the same.
     pub(crate) fn declare_assigned(&mut self, name: &str, ty: Type, is_mut: bool, at: Span) {
+        let ty = if is_mut { self.checker.with_function_types(&ty) } else { ty };
         let declared = match self.checker.settled(&ty) {
             Type::None => Type::Optional(Box::new(self.checker.fresh(at, Hole::None))),
             other => other,
@@ -1229,7 +1242,14 @@ impl<'c> FnCx<'c> {
             .rev()
             .flat_map(|scope| scope.bindings.iter().rev())
             .find(|binding| binding.name == name)
-            .map(|binding| binding.origin)
+            .map(|binding| {
+                // The cleanup of a `with` source written in inside a `lock` is a function too, for a
+                // crash to run, and it changes what the lock holds as the block does.
+                let locked = binding.origin == Origin::Captured
+                    && self.checker.again
+                    && crate::lend_lowering::before_hidden(name).ends_with(crate::lock_lowering::HELD);
+                if locked { Origin::Locked } else { binding.origin }
+            })
     }
 
     /// The arrow function the local name in sight was declared with, by span, when it isn't
@@ -1367,14 +1387,40 @@ impl<'c> FnCx<'c> {
     /// so they can be narrowed like names.
     pub(crate) fn track(&mut self, cond: &Expr) {
         for path in not_none(cond, true).into_iter().chain(not_none(cond, false)) {
-            if path.contains('.') && self.lookup(&path).is_none() {
+            if path.contains('.') && !crate::stmt::stands_for_name(&path) && self.lookup(&path).is_none() {
                 let ty = self.path_type(&path);
                 self.declare(&path, ty, false, cond.span);
             }
         }
+        for place in crate::stmt::checked_places(cond) {
+            self.track_place(place);
+        }
+    }
+
+    /// Starts following a place a name stood for before it was written in, by the path it is, so
+    /// a check narrows it as it did the name.
+    pub(crate) fn track_place(&mut self, place: &Expr) {
+        if let Some(path) = path(place).filter(|path| crate::stmt::stands_for_name(path))
+            && self.lookup(&path).is_none()
+        {
+            let ty = self.peek_type(place);
+            self.declare(&path, ty, false, place.span);
+        }
+    }
+
+    /// What a place a name stood for holds, as far as it's known, when it's followed.
+    pub(crate) fn known_in_place(&self, place: &Expr) -> Option<Type> {
+        let path = path(place).filter(|path| crate::stmt::stands_for_name(path))?;
+        self.lookup(&path).map(|(ty, _)| ty)
     }
 
     fn path_type(&mut self, path: &str) -> Type {
+        // An item's type is what its holder's says, whatever happened to it.
+        if crate::stmt::stands_for_name(path)
+            && let Some(declared) = self.declared_type(path)
+        {
+            return declared;
+        }
         let report = std::mem::replace(&mut self.report, false);
         let mut fields = path.split('.');
         let root = fields.next().unwrap_or_default();
@@ -1512,7 +1558,7 @@ impl<'c> FnCx<'c> {
 
     /// The union a name or field path holds, by the type it was declared with, since what was
     /// last given to it may have narrowed it to one member already.
-    fn union_of(&mut self, name: &str) -> Option<Type> {
+    pub(crate) fn union_of(&mut self, name: &str) -> Option<Type> {
         let binding = self
             .scopes
             .iter()

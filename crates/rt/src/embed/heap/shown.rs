@@ -95,7 +95,9 @@ impl std::fmt::Write for Written {
 }
 
 /// A value's text as printing shows it: a string as it is, and anything else as `quoted` writes
-/// it. Runs what native code has to write, so nothing of the runtime can be in use.
+/// it. Runs what native code has to write, so nothing of the runtime can be in use. That can fail,
+/// as a `def str` that divides by zero does: what's after it isn't written, and the failure is there
+/// for what called this.
 pub(in crate::embed) fn shown(address: u64) -> String {
     let mut out = with(|state| {
         let mut out = Written::default();
@@ -110,6 +112,9 @@ pub(in crate::embed) fn shown(address: u64) -> String {
         text.push_str(&before);
         if let Later::Own(write, at) = later {
             write(at);
+            if crate::embed::failed() {
+                return text;
+            }
             text.push_str(&HANDED_OVER.take());
         }
     }
@@ -161,6 +166,22 @@ fn own_value((name, size): (&str, usize), words: &mut dyn Iterator<Item = &u64>,
     let at = mine.next().map_or(0, |first| std::ptr::from_ref(first).addr());
     mine.for_each(drop);
     out.done.push((std::mem::take(&mut out.text), Later::Own(write, i64::try_from(at).unwrap_or(0))));
+    true
+}
+
+/// Notes a `shared` value by its handle, whose declaration's `str` reads it under its lock. A
+/// handle's block is in the value's own table, where only a thread holding its lock finds it, so
+/// what it's of comes from what holds it, not from its block. Says whether it was one.
+fn shared_value(state: &State, shape: usize, address: u64, out: &mut Written) -> bool {
+    if !u64::try_from(shape).is_ok_and(|shape| state.tables.cells.contains(&shape)) {
+        return false;
+    }
+    let Some(Element::Struct { name, .. }) = state.tables.shapes.get(shape).map(Rc::as_ref) else {
+        return false;
+    };
+    let Some(write) = own_writer(name) else { return false };
+    let fields = address + u64::try_from(HEADER_WORDS * 8).unwrap_or(0);
+    out.done.push((std::mem::take(&mut out.text), Later::Own(write, fields.cast_signed())));
     true
 }
 
@@ -235,17 +256,22 @@ pub(in crate::embed) fn item(
         }
         Element::F32 => out.push_str(&crate::format::float32(f64::from_bits(word(words)))),
         Element::Bool => out.push_str(if word(words) == 0 { "False" } else { "True" }),
-        Element::Boxed(_) | Element::Str | Element::Object | Element::List(_) | Element::ListOf(_) => {
-            held(word(words), out);
+        Element::Boxed(shape) => {
+            let address = word(words);
+            if !shared_value(state, *shape, address, out) {
+                held(address, out);
+            }
         }
+        Element::Str | Element::Object | Element::List(_) | Element::ListOf(_) => held(word(words), out),
         Element::Text => header(state, [word(words), word(words), word(words)], out),
         element if element.is_optional_text() => match [word(words), word(words), word(words)] {
             [0, 0, 0] => out.push_str("None"),
             held => header(state, held, out),
         },
-        Element::Maybe(inner) => match word(words) {
-            0 => out.push_str("None"),
-            address => item(state, inner, &mut std::iter::once(&address), out),
+        // By the word where it is, as a value with its own `str` is noted by its place.
+        Element::Maybe(inner) => match words.next() {
+            None | Some(0) => out.push_str("None"),
+            Some(address) => item(state, inner, &mut std::iter::once(address), out),
         },
         Element::Struct { name, fields, .. } if is_array(name) => {
             out.push('[');

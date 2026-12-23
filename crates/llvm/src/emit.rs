@@ -2682,22 +2682,28 @@ impl Emit<'_, '_, '_> {
 
     /// Checks that each address a parameter has alone, which a build that doesn't check proofs
     /// tells LLVM is `noalias` (the place a value is given back in, and each `ref` parameter), is
-    /// no other parameter's address.
+    /// no other parameter's address. A value that takes no room is never read or written, so
+    /// where it is may be another's place too.
     fn addresses_apart(&mut self, span: Span) -> Result<(), String> {
         let function = self.function;
+        let layouts = self.module.layouts;
         let mut alone = Vec::new();
         let mut addresses = Vec::new();
-        if self.module.kind(&function.returns)?.in_memory() {
+        let returned = self.module.kind(&function.returns)?;
+        if returned.in_memory() && returned.size(layouts) > 0 {
             alone.push("%ret".to_owned());
             addresses.push("%ret".to_owned());
         }
         for (at, local) in function.locals.iter().take(function.params).enumerate() {
             let kind = self.module.kind(&local.ty)?;
+            if kind.size(layouts) == 0 {
+                continue;
+            }
             let by_address = function.mut_params.contains(&at);
             if by_address {
                 alone.push(format!("%p{at}"));
             }
-            if by_address || kind.in_memory() || kind.slot(self.module.layouts) == "ptr" {
+            if by_address || kind.in_memory() || kind.slot(layouts) == "ptr" {
                 addresses.push(format!("%p{at}"));
             }
         }

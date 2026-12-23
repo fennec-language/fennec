@@ -31,3 +31,4 @@ def main(stdout: Stdout):
     stdout.print(len(listed), listed)
     seen = {Marker(), Marker()}
     stdout.print(len(seen), Marker() in seen)
+    stdout.print(marks.setdefault(3, Marker()), marks.setdefault(40, Marker()), len(marks))

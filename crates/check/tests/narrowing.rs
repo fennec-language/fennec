@@ -292,6 +292,8 @@ fn match_binds_the_fields_of_each_case() {
             "can't use `+` on a str and an int @ label + count",
             "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra):",
             "this pattern is a tuple, but the value is an int @ case (a, b):",
+            "this case can't match: the value is an int, never `Circle` @ case Circle(r):",
+            "this case can't match: the value is an int, never `Missing` @ case Missing(name):",
             "can't use `+` on a str and an int @ name + 1",
             "can't mix int and float in `+` @ value + 1.5",
         ]

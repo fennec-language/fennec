@@ -1378,3 +1378,81 @@ fn a_one_line_excepts_case_is_dotted_where_it_is() {
     let made = fixed_from_text(source);
     assert!(made.contains("except .Bad(why=_) | .Worse: abs(100)\n    second = risky(3) except .Bad(why=_) | .Worse: abs(100)"), "{made}");
 }
+
+/// A pattern that names a type the value never is, or one that isn't there at all, can't match: it
+/// was taken as matching everything where it had no parts.
+#[test]
+fn a_case_of_a_type_the_value_never_is_cant_match() {
+    let source = "
+        error Mine:
+            x: int
+
+        error Other:
+            y: int
+
+        error Cased:
+            Bad(x: int)
+            Worse
+
+        struct Point:
+            x: int
+
+        struct Square:
+            side: int
+
+        type Shape = Point | Square
+
+        def mine() -> int fails Mine: fail Mine(x=1)
+
+        def either() -> int fails Mine | Other: fail Other(y=1)
+
+        def cased() -> int fails Cased: fail .Worse
+
+        def main(stdout: Stdout):
+            one = mine() except Other(): 6
+            two = mine() except Mispelled(): 6
+            stdout.print(one, two)
+            point = Point(x=1)
+            match point:
+                case Other(): stdout.print(1)
+                case _: stdout.print(2)
+            shape: Shape = Square(side=2)
+            match shape:
+                case Cased(): stdout.print(3)
+                case Point(x): stdout.print(x)
+                case Square(side): stdout.print(side)
+    ";
+    assert_eq!(
+        problems(source),
+        [
+            "this case can't match: the value is a Mine, never `Other` @ except Other()",
+            "this case can't match: the value is a Mine, never `Mispelled` @ except Mispelled()",
+            "this case can't match: the value is a Point, never `Other` @ case Other():",
+            "this case can't match: the value is a Point | Square, never `Cased` @ case Cased():",
+        ]
+    );
+    let taken = "
+        error Mine:
+            x: int
+
+        error Other:
+            y: int
+
+        error Cased:
+            Bad(x: int)
+            Worse
+
+        def mine() -> int fails Mine: fail Mine(x=1)
+
+        def either() fails Mine | Cased: fail .Worse
+
+        def main(stdout: Stdout):
+            one = mine() except Mine(): 6
+            stdout.print(one)
+            either() except why:
+                case Mine(x): stdout.print(x)
+                case .Bad(x): stdout.print(x)
+                case .Worse: stdout.print(0)
+    ";
+    assert_eq!(problems(taken), Vec::<String>::new());
+}

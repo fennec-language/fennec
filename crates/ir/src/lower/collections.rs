@@ -121,7 +121,14 @@ impl Lowering<'_> {
         };
         for (at, (target, ty)) in targets.iter().zip(types).enumerate() {
             let ExprKind::Name(name) = &target.kind else {
-                return Err("it unpacks into something other than names".to_owned());
+                // `ana, ben = ben, ana` in a `lock`, whose names stand for what's in the values.
+                let part = self.temporary(ty);
+                self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
+                let place = self.place_of(target)?;
+                let wanted = self.steps_type(&place)?;
+                let part = self.coerce(Operand::Local(part), &wanted, span)?;
+                self.store(place.local, &place.steps, part, target.span)?;
+                continue;
             };
             // A name made while fusing a stage is new, and holds the item it's given.
             let dest = if name.starts_with('\0') && self.lookup(name).is_none() {

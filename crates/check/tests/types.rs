@@ -177,6 +177,34 @@ fn a_whole_number_written_out_is_a_float_where_one_goes() {
     );
 }
 
+/// A number written out beside an `f32` is one, whole or not, and before it or after: one held in a
+/// name isn't.
+#[test]
+fn a_number_written_beside_an_f32_is_one() {
+    let taken = "
+        def main(stdout: Stdout):
+            size: f32 = 3
+            sizes: list[f32] = [size, 1, 2.5]
+            others: list[f32] = [1, 2.5, size]
+            stdout.print(sizes, others, [size, 1], [0.5, size], {\"a\": 1, \"b\": size})
+            stdout.print(size if size > 2 else 1, 0.5 if size > 2 else size)
+    ";
+    assert_eq!(problems(taken), Vec::<String>::new());
+    let refused = "
+        def main(stdout: Stdout):
+            size: f32 = 3
+            wide = 2.5
+            stdout.print([size, wide], [0.5, wide, size])
+    ";
+    assert_eq!(
+        problems(refused),
+        [
+            "this list mixes an f32 and a float @ [size, wide]",
+            "this list mixes a float and an f32 @ [0.5, wide, size]",
+        ]
+    );
+}
+
 /// `u8(x)` makes an integer of another size this one, and `int(x)` and `float(x)` take any integer
 /// size; text goes through `.parse`, so `u8(text)` says so.
 #[test]

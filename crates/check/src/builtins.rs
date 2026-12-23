@@ -1530,9 +1530,10 @@ fn named_help(given: &str, options: &[&str], otherwise: &str) -> String {
 /// The parameter's type a builtin method's argument is given, for a leading-dot case or a
 /// collection written with one, which is a case of the enum that type says, as `.Broken("bulb")`
 /// is for a `list[Light]`'s `append`; for any other collection or tuple written out, whose numbers
-/// take their sizes from it, as `[1, 2]` does for a `list[list[u8]]`'s; and for an arrow function, which is a value kept, as an item
-/// a `list[() -> int fails Shut]`'s `append` keeps, and fails as that type says (#2730). A function
-/// a builtin calls, as `remove_where`'s, isn't among its parameters: it's what the method
+/// take their sizes from it, as `[1, 2]` does for a `list[list[u8]]`'s; for a generic type built, as
+/// `Box(value=1)` for a `list[Box[int?]]`'s; and for an arrow function, which is a value kept, as an
+/// item a `list[() -> int fails Shut]`'s `append` keeps, and fails as that type says (#2730). A
+/// function a builtin calls, as `remove_where`'s, isn't among its parameters: it's what the method
 /// `receiving`. Counts `position` along the positional arguments.
 fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Option<&'p Type> {
     if arg.name.is_some() {
@@ -1546,7 +1547,15 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
     // `list[LiteralStr]` (`literal.rs`).
     let whole = !crate::expect::parts_written_out(&arg.value).is_empty();
-    params.get(*position - 1).filter(|param| cased || whole || arrow || sized(param) || param.has_literal())
+    // `Box(value=1)`, a generic type built, takes its types from the parameter's.
+    let built = |param: &&Type| {
+        matches!(param, Type::Generic(..))
+            && matches!(&arg.value.kind, ExprKind::Call { callee, .. }
+                if matches!(callee.kind, ExprKind::Name(_) | ExprKind::Attr { .. }))
+    };
+    params
+        .get(*position - 1)
+        .filter(|param| cased || whole || arrow || sized(param) || built(param) || param.has_literal())
 }
 
 /// `counts.get("a", 0)`: `get` takes only a key, and an optional's `else` gives the default. In

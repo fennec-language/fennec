@@ -895,6 +895,13 @@ fn a_with_source_lends_once_to_a_with_block() {
         ),
         ["a `?` that might not run isn't built yet in a source's block"]
     );
+    // The `?` of a type isn't one.
+    assert_eq!(
+        found(
+            "def one() -> with int:\n    lend 1\n\ndef f(b: bool) -> int:\n    with one() as n:\n        return n if b else len(list[int?]())\n"
+        ),
+        empty
+    );
 }
 
 /// A source called outside a `with` is said to be once, with the `with` written out: its call as

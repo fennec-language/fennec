@@ -248,3 +248,139 @@ fn case_underscore_reads_the_error_the_cases_before_it_left() {
         problems(&early).iter().filter_map(|said| said.split(" @ ").next().map(str::to_owned)).collect();
     assert_eq!(said, ["an error has no method `said`"]);
 }
+
+/// `Choice[int]` is a type as `Tok` is, whichever of its parameters are written.
+#[test]
+fn a_generic_enum_chooses_its_case() {
+    let program = "
+        enum Choice[T]:
+            Int(value: T)
+            Eof
+
+        def first() -> Choice[str]:
+            return .Int(\"one\")
+
+        def value_of(choice: Choice[str]) -> str:
+            match choice:
+                case .Int(value): return value
+                case .Eof: return \"\"
+
+        def main(stdout: Stdout):
+            choice: Choice[int] = .Int(1)
+            maybe: Choice[int]? = .Eof
+            many: list[Choice[int]] = [.Eof, .Int(value=2)]
+            stdout.print(choice, maybe, many, first(), value_of(.Int(\"two\")), choice == .Eof)
+    ";
+    assert_eq!(with_enums(program), Vec::<String>::new());
+}
+
+const LOOKED_UP: &str = "
+    from std.collections import SortedMap
+
+    enum Paint:
+        Red
+        Blue
+
+    enum Light:
+        Red
+        Green
+
+    struct Signal:
+        seconds: int
+
+        def [](self, light: Light) -> int:
+            return self.seconds if light == .Red else 0
+
+        def []=(ref self, light: Light, seconds: u8):
+            if light == .Red: self.seconds = int(seconds)
+
+        def in(self, light: Light) -> bool:
+            return light == .Red
+";
+
+/// What `held[key]` and `key in held` look up is of the type `held` is looked up by.
+#[test]
+fn what_its_looked_up_in_chooses_a_keys_type() {
+    let program = "
+        def main(stdout: Stdout):
+            mut tins: dict[Paint, int] = {.Red: 2}
+            tins[.Blue] = 5
+            tins[.Blue] += 1
+            stdout.print(tins[.Red], tins[Paint.Red], .Red in tins, .Blue not in tins)
+            pairs: dict[(Paint, u8), str] = {(.Red, 1): \"top\"}
+            stdout.print(pairs[(.Red, 1)], pairs[(Paint.Red, 1)], (.Blue, 1) in pairs)
+            mut signal = Signal(seconds=3)
+            signal[.Green] = 45
+            stdout.print(signal[.Green], .Green in signal)
+            floors: dict[u8, str] = {1: \"ground\"}
+            stdout.print(floors[1], 1 in floors, 1 in {u8(1)})
+            mut heights = SortedMap[u8, f32]()
+            heights[7] = 21.5
+            stdout.print(heights[7], 7 in heights)
+    ";
+    assert_eq!(
+        problems(&format!("{}\n{}", crate::dedent(LOOKED_UP), crate::dedent(program))),
+        Vec::<String>::new()
+    );
+}
+
+/// A key too big for its size, or of a case the keys' enum doesn't have, is still refused.
+#[test]
+fn a_key_that_doesnt_fit_is_refused() {
+    let program = "
+        def main(stdout: Stdout):
+            floors: dict[u8, str] = {1: \"ground\"}
+            stdout.print(floors[300])
+            tins: dict[Paint, int] = {.Red: 2}
+            stdout.print(tins[.Green])
+            stdout.print(tins[7])
+    ";
+    let found = problems(&format!("{}\n{}", crate::dedent(LOOKED_UP), crate::dedent(program)));
+    let wanted = [
+        "300 doesn't fit in u8 @ 300",
+        "this is looked up by a Paint, not a Light @ .Green",
+        "this is looked up by a Paint, not an int @ 7",
+    ];
+    assert_eq!(found, wanted);
+}
+
+/// A generic enum's case takes its types from where it goes, as a generic struct does, not only from
+/// what it's given.
+#[test]
+fn a_generic_enums_case_takes_its_types_from_where_it_goes() {
+    let program = "
+        enum Choice[T]:
+            Nil
+            Picked(value: T)
+            Many(values: list[T], other: T?)
+
+        def first() -> Choice[u8]?:
+            return .Picked(7)
+
+        def is_nil(choice: Choice[int | str]) -> bool:
+            return choice == .Nil
+
+        def main(stdout: Stdout):
+            small: Choice[u8] = .Many([1, 2], other=3)
+            either: Choice[int | str] = .Picked(\"a\")
+            optional: Choice[int?] = .Picked(None)
+            step: Choice[(int) -> int] = .Picked(n => n + 1)
+            stdout.print(small, either, optional, first(), is_nil(.Picked(1)))
+            match step:
+                case .Picked(value): stdout.print(value(1))
+                case _: pass
+    ";
+    assert_eq!(problems(&crate::dedent(program)), Vec::<String>::new());
+    let wrong = "
+        enum Choice[T]:
+            Nil
+            Picked(value: T)
+
+        def main(stdout: Stdout):
+            small: Choice[u8] = .Picked(700)
+            text: Choice[str] = .Picked(7)
+            stdout.print(small, text)
+    ";
+    let wanted = ["700 doesn't fit in u8 @ 700", "`value` should be a str, but this is an int @ 7"];
+    assert_eq!(problems(&crate::dedent(wrong)), wanted);
+}

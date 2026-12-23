@@ -39,6 +39,8 @@ pub(crate) struct Source {
     /// A `with launch(...)`'s task, written in where its placeholder is once the source's own
     /// names are hidden, so its own are the caller's.
     pub(crate) task: Option<crate::launch::Task>,
+    /// Whether the name it lends holds less than what it says it lends, so what's lent is a copy.
+    pub(crate) lends_copy: bool,
 }
 
 /// The fields each `match` with `ref` cases binds by name, by its case, found by the `match`'s span.
@@ -1225,14 +1227,16 @@ impl Lowering<'_> {
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
         // apart from the source's hidden ones.
         let lent_as = format!("{}__lent{}", held.name, self.made);
-        let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
+        let in_place = !source.lends_copy && lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
+        // Its type is written with it, as `lend 7` in a source that gives a `with u8` lends a `u8`.
+        let lent_type = crate::lend::lent(&source.gives).and_then(written_type).map(|(written, _)| written);
         let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
         if !replace_lend(&mut body, &mut |value, otherwise| {
             let mut block = block.to_vec();
             let (place, binding) = match &value.kind {
                 ExprKind::Name(place) if in_place => (place.clone(), None),
-                _ => (lent_as.clone(), Some(assign(&lent_as, value, true, None))),
+                _ => (lent_as.clone(), Some(assign(&lent_as, value, true, lent_type.clone()))),
             };
             given_as(&mut block, (split, names), &held.name, &place, at);
             // A generator let go at a `yield` in the block goes on once, to leave by `return`,
@@ -1770,11 +1774,17 @@ fn lends_function(def: &FnDef) -> bool {
 
 /// The name a source's body lends, when what it lends is a name.
 fn lent_name(body: &[Stmt]) -> Option<String> {
+    match lent_value(body)?.kind {
+        ExprKind::Name(lent) => Some(lent),
+        _ => None,
+    }
+}
+
+/// What a source's body lends.
+pub(crate) fn lent_value(body: &[Stmt]) -> Option<Expr> {
     let mut found = None;
     replace_lend(&mut body.to_vec(), &mut |value, _| {
-        if let ExprKind::Name(lent) = value.kind {
-            found = Some(lent);
-        }
+        found = Some(value);
         Some(Vec::new())
     });
     found

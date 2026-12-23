@@ -482,6 +482,7 @@ pub(crate) fn source(launch: &Launch) -> Option<crate::lend_lowering::Source> {
         gives: Type::Generic(crate::lend::WITH.to_owned(), vec![lent]),
         generics: Vec::new(),
         task: Some(task),
+        lends_copy: false,
     })
 }
 

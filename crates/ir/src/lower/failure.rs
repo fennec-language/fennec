@@ -99,6 +99,14 @@ impl Lowering<'_> {
             return Ok(Operand::Float(nearest_f32(*written)));
         }
         match to {
+            // An optional where an optional of something wider goes, as an `int?` where an
+            // `(int | str)?` goes. Where an `int??` goes it's a value, `None` or not, held as one.
+            Type::Optional(wanted)
+                if let Type::Optional(held) = &from
+                    && !matches!(**wanted, Type::Optional(_)) =>
+            {
+                self.optional_as_optional(value, (held, wanted), span)
+            }
             Type::Optional(inner) => {
                 let value = self.coerced_inside(value, inner, span)?;
                 let dest = self.temporary(to.clone());
@@ -183,6 +191,33 @@ impl Lowering<'_> {
             return Ok(Operand::Local(held));
         }
         Ok(value)
+    }
+
+    /// An optional remade as an optional of something wider: `None` as it is, and a value made to fit.
+    fn optional_as_optional(
+        &mut self,
+        value: Operand,
+        (held, wanted): (&Type, &Type),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let to = Type::Optional(Box::new(wanted.clone()));
+        let dest = self.temporary(to.clone());
+        let missing = self.temporary(Type::Bool);
+        self.emit(InstKind::IsNone { dest: missing, value: value.clone() }, span);
+        let (absent, present, join) = (self.new_block(), self.new_block(), self.new_block());
+        let cond = Operand::Local(missing);
+        self.finish(Terminator::Branch { cond, then: absent, otherwise: present });
+        self.current = absent;
+        self.emit(InstKind::Copy { dest, value: Operand::None }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = present;
+        let inside = self.temporary(held.clone());
+        self.emit(InstKind::GetSome { dest: inside, value }, span);
+        let fitted = self.coerce(Operand::Local(inside), &to, span)?;
+        self.emit(InstKind::Copy { dest, value: fitted }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = join;
+        Ok(Operand::Local(dest))
     }
 
     /// A list remade as a list of wider items, each item read out and made to fit where it goes.

@@ -233,6 +233,7 @@ tables! {
     shared_values: BTreeMap<(u32, u32), Type>,
     sources: BTreeMap<(u32, u32), crate::lend_lowering::Source>,
     widened_values: BTreeMap<(u32, u32), usize>,
+    widened_lends: BTreeSet<(u32, u32)>,
     generic_sources: BTreeSet<String>,
     generic_calls: BTreeMap<(u32, u32), crate::generic_copies::Call>,
     generic_method_calls: BTreeMap<(u32, u32), crate::generic_copies::Call>,
@@ -450,6 +451,9 @@ pub(crate) struct Checker {
     /// Each name of a function passed where one failing more ways goes, by its span, with how many
     /// parameters it takes: it's written in as an arrow calling it, which fails all those ways.
     pub(crate) widened_values: BTreeMap<(u32, u32), usize>,
+    /// Each name lent as a wider type than it holds, by its span, as an `int` where a source lends
+    /// an `int?`: what's lent is a copy, since the block may give it what the name can't hold.
+    pub(crate) widened_lends: BTreeSet<(u32, u32)>,
     /// Each generic function that calls a `with` source an interface gives its type parameter,
     /// which is copied for each type it's called with, where that type's own source is written in.
     pub(crate) generic_sources: BTreeSet<String>,
@@ -673,6 +677,7 @@ impl Checker {
             shared_values: BTreeMap::new(),
             sources: BTreeMap::new(),
             widened_values: BTreeMap::new(),
+            widened_lends: BTreeSet::new(),
             generic_sources: BTreeSet::new(),
             generic_calls: BTreeMap::new(),
             generic_method_calls: BTreeMap::new(),
@@ -1219,6 +1224,7 @@ impl Checker {
             shared_values: self.shared_values,
             sources,
             widened_values: self.widened_values,
+            widened_lends: self.widened_lends,
             generic_sources: self.generic_sources,
             generic_calls,
             union_sources: self.union_sources,

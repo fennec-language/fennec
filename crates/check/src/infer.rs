@@ -289,7 +289,16 @@ impl Checker {
                 Type::Arrow(params.clone(), returns.clone())
             }
             (Type::Generic(n1, a), Type::Generic(n2, b)) if n1 == n2 && a.len() == b.len() => {
-                Type::Generic(n1.clone(), self.join_each(a, b)?)
+                // Neither is made into the other, so a `Box[int]` and a `Box[None]` aren't a
+                // `Box[int?]`: each is built as one where that's what's expected.
+                let both = Type::Generic(n1.clone(), self.join_each(a, b)?);
+                let is_both = |checker: &mut Self, types: &[Type]| {
+                    checker.fits(&both, &Type::Generic(n1.clone(), types.to_vec()))
+                };
+                if !is_both(self, a) || !is_both(self, b) {
+                    return None;
+                }
+                both
             }
             _ => return self.error_union(&a, &b),
         })

@@ -1,0 +1,8 @@
+2 6 True {Paint.Red: 2, Paint.Blue: 6}
+top False
+30 False
+45 True False
+roof True False
+21.5 True False SortedMap({1: 0.0, 7: 21.5})
+2 0
+True False

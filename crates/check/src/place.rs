@@ -39,8 +39,11 @@ impl FnCx<'_> {
         self.record(at, &ty);
         // A `ref` to text written in the source is given only such text (`literal.rs`).
         let ty = if self.holds_literal(place) { Type::LiteralStr } else { ty };
+        // Worked out before the name is there, which could be that of one it's from.
+        let path = crate::stmt::path(place);
+        let also = path.as_ref().map(|path| self.also_at(path)).unwrap_or_default();
+        let stands_at = path.into_iter().chain(also).collect();
         self.declare(name, ty, true, at);
-        let stands_at = crate::stmt::path(place);
         if let Some(binding) = self.binding_mut(name) {
             binding.stands_at = stands_at;
         }
@@ -443,7 +446,7 @@ impl FnCx<'_> {
             mut_at: Some(at.start),
             to_every: false,
             param_of: None,
-            stands_at: None,
+            stands_at: Vec::new(),
             arrow: None,
             alias: None,
         };

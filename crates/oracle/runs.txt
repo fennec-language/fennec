@@ -172,6 +172,7 @@ projects/packages
 projects/shadowing
 quoted_text_in_any_language.fen
 quotes_in_fstring_braces.fen
+ref_field_checked.fen
 ref_items_kept.fen
 ref_names_swapped.fen
 ref_places.fen

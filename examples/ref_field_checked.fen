@@ -1,0 +1,54 @@
+# A `ref` name for a field that may hold nothing, or one of several types: what a check of it
+# shows, or a value given to it, is known from there on, and the field holds what it was given.
+
+struct Seat:
+    guest: str? = None
+    bill: int | str = 0
+
+struct Room:
+    host: str?
+    seats: list[Seat]
+    best: Seat? = None
+
+def main(stdout: Stdout):
+    mut room = Room(host=None, seats=[Seat(guest="Alan"), Seat()])
+
+    ref host = room.host
+    if room.seats[0].guest is None:
+        host = "nobody"
+    else:
+        host = "Ada"
+    stdout.print(host.upper())
+
+    ref second = room.seats[1].guest
+    for tries in range(3):
+        if second is None:
+            second = "guest"
+        else:
+            second += f" {tries}"
+    stdout.print(second else "no one")
+
+    for ref seat in room.seats:
+        ref bill = seat.bill
+        if bill is int:
+            bill = f"{bill + len(room.seats)} coins"
+        stdout.print(bill.upper())
+
+    room.best = Seat(guest="Edsger")
+    ref best = room.best
+    if best is not None:
+        ref guest = best.guest
+        match guest:
+            case None: guest = "someone"
+            case "Edsger": guest = "Dijkstra"
+            case _: pass
+        # `best.guest` is the same place, so it holds what `guest` was given.
+        stdout.print(guest else "no one", best.guest else "no one")
+
+    # A check of the place itself no longer holds once it's changed through a name for it.
+    ref first = room.seats[0]
+    ref named = first.guest
+    if first.guest is not None:
+        named = None
+        stdout.print(first.guest else "gone")
+    stdout.print(room)

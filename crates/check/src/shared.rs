@@ -27,6 +27,10 @@ struct Held {
 /// How deep a type's arguments nest before what's in them isn't looked for a cycle.
 const MOST_NESTED: usize = 24;
 
+/// How many types are written in one before what's in it isn't looked for a cycle. A type given
+/// `(U, U)` each time it holds itself is twice as big at each, long before it nests too deep.
+const MOST_WRITTEN: usize = 500;
+
 /// Whether a type is a capability, through which all I/O goes: one of the eleven in
 /// `values::HANDLE_TYPES`.
 pub(crate) fn is_capability(name: &str) -> bool {
@@ -340,7 +344,7 @@ impl Checker {
         // A generic type that holds itself with a bigger type each time is refused where it's
         // declared, so what's past any real type's nesting isn't looked at.
         let seen = (ty.clone(), inside.is_some());
-        if ty.depth() > MOST_NESTED || found.seen.contains(&seen) {
+        if ty.depth() > MOST_NESTED || ty.size() > MOST_WRITTEN || found.seen.contains(&seen) {
             return;
         }
         found.seen.push(seen);

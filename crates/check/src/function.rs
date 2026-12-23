@@ -34,9 +34,10 @@ pub(crate) struct Binding {
     /// The function whose parameter it is, by key, when it's one: kept when a nested function
     /// captures it, so the nested function calling it is a call of that function's parameter.
     pub(crate) param_of: Option<String>,
-    /// The field path a `ref` name was given, as `held.leaf` for `leaf` in `ref leaf = held.leaf`:
-    /// what changes through the name changes what's known of that path too.
-    pub(crate) stands_at: Option<String>,
+    /// The field paths a `ref` name stands for, as `held.leaf` for `leaf` in `ref leaf = held.leaf`,
+    /// with those by any `ref` name that's from: what changes through it changes what's known of
+    /// each too.
+    pub(crate) stands_at: Vec<String>,
     /// The arrow function, by span, a name that isn't `mut` was given where it's declared: all it
     /// can hold, so calling it does what the arrow's own body does. It ends with the name's scope,
     /// as a name declared again after it holds something else.
@@ -1079,7 +1080,7 @@ impl<'c> FnCx<'c> {
                 mut_at: None,
                 to_every: false,
                 param_of,
-                stands_at: None,
+                stands_at: Vec::new(),
                 arrow: None,
                 alias: None,
             },
@@ -1105,7 +1106,7 @@ impl<'c> FnCx<'c> {
             mut_at: Some(at.start),
             to_every: false,
             param_of: None,
-            stands_at: None,
+            stands_at: Vec::new(),
             arrow: None,
             alias: None,
         };
@@ -1547,44 +1548,56 @@ impl<'c> FnCx<'c> {
         self.forget(place, true, at);
     }
 
-    /// A path under the place a `ref` name stands for, by the path that place was given as, and
-    /// whether it's all of that place: `held.leaf.spare` for `leaf.spare` after
-    /// `ref leaf = held.leaf`, and for `held.@leaf.spare`, which that's written in as.
-    fn stood_for_by(&mut self, path: &str) -> Option<(String, bool)> {
-        if let Some((held, rest)) = path.rsplit_once(".@") {
-            return Some((format!("{held}.{rest}"), !rest.contains('.')));
+    /// The other paths to what `path` is, when it's reached by a `ref` name: `held.leaf.spare` for
+    /// `leaf.spare` after `ref leaf = held.leaf`, and for `held.@leaf.spare`, which that's written
+    /// in as.
+    pub(crate) fn also_at(&self, path: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut written_in = path.to_owned();
+        while let Some((held, rest)) = written_in.rsplit_once(".@") {
+            written_in = format!("{held}.{rest}");
+            found.push(written_in.clone());
         }
         let (name, rest) = path.split_once('.').map_or((path, None), |(name, rest)| (name, Some(rest)));
-        let held = self.binding_mut(name)?.stands_at.clone()?;
-        Some((rest.map_or_else(|| held.clone(), |rest| format!("{held}.{rest}")), rest.is_none()))
+        let binding = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.bindings.iter().rev().find(|binding| binding.name == name));
+        for place in binding.into_iter().flat_map(|binding| &binding.stands_at) {
+            found.push(rest.map_or_else(|| place.clone(), |rest| format!("{place}.{rest}")));
+        }
+        found
     }
 
-    /// Records what a name or a followed path holds now that it's been given something, and
-    /// forgets what a check of the place itself showed, when it's a `ref` name for one and what's
-    /// there now might not be that: after `ref spot = held.at` and `if held.at is not None:`,
+    /// Records what a name or a followed path holds now that it's been given something. When a
+    /// `ref` name reaches it, what a check of the place itself showed is forgotten too, unless
+    /// what's there now is that still: after `ref spot = held.at` and `if held.at is not None:`,
     /// `spot = None` leaves nothing at `held.at`.
     pub(crate) fn holds_now(&mut self, path: &str, ty: Type, at: Span) {
-        self.set_type(path, ty.clone());
-        self.changed_through(path, &ty, at);
-    }
-
-    fn changed_through(&mut self, path: &str, ty: &Type, at: Span) {
-        let Some((place, _)) = self.stood_for_by(path) else { return };
-        match self.lookup(&place) {
-            Some((known, _)) if place.contains('.') && !self.checker.fits(&known, ty) => {
-                self.forget_from(&place, at);
+        for place in self.also_at(path) {
+            let known = self.lookup(&place).map(|(known, _)| known);
+            if known.is_some_and(|known| !self.checker.fits(&known, &ty)) {
+                self.forget_one(&place, true, at);
+            } else {
+                self.forget_one(&place, false, at);
             }
-            _ => self.forget_under(&place, at),
         }
-        self.changed_through(&place, ty, at);
+        self.set_type(path, ty);
     }
 
+    /// Forgets what was learned under `place`, and of it when `itself`, by every path to it.
     fn forget(&mut self, place: &str, itself: bool, at: Span) {
-        // What's under a `ref` name is under the place it stands for too. What the name itself is
-        // given, `holds_now` compares with what's known of that place.
-        if let Some((stood_for, whole)) = self.stood_for_by(place) {
-            self.forget(&stood_for, itself && !whole, at);
+        // What a `ref` name itself is given, `holds_now` compares with what's known of its place.
+        let whole =
+            !place.contains('.') || place.rsplit_once('.').is_some_and(|(_, last)| last.starts_with('@'));
+        for path in self.also_at(place) {
+            self.forget_one(&path, itself && !whole, at);
         }
+        self.forget_one(place, itself, at);
+    }
+
+    fn forget_one(&mut self, place: &str, itself: bool, at: Span) {
         let prefix = format!("{place}.");
         let paths: Vec<(String, Type)> = self
             .scopes

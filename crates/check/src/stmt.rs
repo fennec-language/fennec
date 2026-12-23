@@ -996,7 +996,7 @@ impl FnCx<'_> {
             mut_at: None,
             to_every: false,
             param_of: None,
-            stands_at: None,
+            stands_at: Vec::new(),
             arrow: None,
             alias: None,
         });

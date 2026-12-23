@@ -1302,3 +1302,64 @@ fn what_was_learned_of_a_field_ends_where_it_might_have_changed() {
         ]
     );
 }
+
+/// A `ref` name and what it stands for are one place: what changes through the name changes what
+/// a check of the place showed, however many names there are on the way.
+#[test]
+fn a_change_through_a_ref_name_changes_the_place() {
+    let program = "
+        def through_its_field(first: Page):
+            mut page = first
+            ref theme = page.theme
+            if page.theme is not None and page.theme.title is not None and theme is not None:
+                theme.title = None
+                _ = page.theme.title.upper()
+
+        def through_itself(first: Theme):
+            mut theme = first
+            ref title = theme.title
+            if theme.title is not None:
+                title = None
+                _ = theme.title.upper()
+
+        def as_what_it_was(first: Theme):
+            mut theme = first
+            ref title = theme.title
+            if theme.title is not None:
+                title = 'night'
+                _ = theme.title.upper()
+
+        def through_two(first: Page):
+            mut page = first
+            ref theme = page.theme
+            if theme is None: return
+            if theme.title is None: return
+            ref title = theme.title
+            title = 'day'
+            _ = theme.title.upper()
+
+        def through_a_call(first: Theme):
+            mut theme = first
+            ref tags = theme.tags
+            if theme.tags is not None:
+                dropped(ref tags)
+                _ = theme.tags[0]
+
+        def round_again(first: Theme):
+            mut theme = first
+            ref tags = theme.tags
+            if theme.tags is not None:
+                for _ in range(2):
+                    _ = theme.tags[0]
+                    tags = None
+    ";
+    assert_eq!(
+        with_nested(program),
+        [
+            "this might be None @ page.theme.title",
+            "this might be None @ theme.title",
+            "this might be None @ theme.tags[0]",
+            "this might be None @ theme.tags[0]",
+        ]
+    );
+}

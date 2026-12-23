@@ -687,7 +687,7 @@ impl FnCx<'_> {
                     // whole place.
                     self.record(arg.value.span, &goes);
                     // It holds any of what it was declared to again, once it's passed.
-                    if let Some(name) = &crate::stmt::followed(&arg.value)
+                    if let Some(name) = &path(&arg.value)
                         && let Some(declared) = self.declared_type(name)
                     {
                         self.holds_now(name, declared, arg.value.span);

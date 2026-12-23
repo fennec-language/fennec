@@ -112,6 +112,31 @@ fn a_case_that_reads_badly_on_one_line_stays_a_block() {
     );
 }
 
+/// A comment between a `case`'s column and its body's isn't in the body, so the body joins its
+/// `case` the first time, and formatting again changes nothing.
+#[test]
+fn a_comment_short_of_the_body_is_after_it() {
+    let head = "def main(stdout: Stdout):\n    match x:\n        case _:\n            one()\n";
+    check(
+        &format!("{head}          # short\n"),
+        "def main(stdout: Stdout):\n    match x:\n        case _: one()\n        # short\n",
+    );
+}
+
+/// A line as deep as a program may nest can't break: the brackets it breaks in are one level more.
+/// That's said for what it is, not as a bug in the formatter.
+#[test]
+fn a_line_with_no_room_to_nest_is_left_alone() {
+    let source =
+        |depth: usize| format!("def main():\n    _ = world {}enemies.remove(near)\n", "- ".repeat(depth));
+    let deepest = (900..fennec_syntax::NESTING_LIMIT)
+        .rev()
+        .map(source)
+        .find(|source| fennec_syntax::parse(source).is_ok())
+        .expect("one of these parses");
+    assert_eq!(fennec_fmt::format(&deepest), Err(fennec_fmt::Error::TooDeep));
+}
+
 /// `case` arms under `except why:` are a match's arms, formatted exactly as they are under
 /// `match`, and each form of `except` keeps its form, spaced as the rest are.
 #[test]

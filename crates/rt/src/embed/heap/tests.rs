@@ -385,6 +385,10 @@ fn each_thread_s_run_of_tags_has_a_place_of_its_own_that_stays_put() {
 /// and whose room may hold what the block did; a block asked for as zeros is all zeros. Only so many
 /// words are kept, and what nothing takes between two looks goes back.
 #[test]
+#[cfg_attr(
+    feature = "sanitize",
+    ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+)]
 fn big_freed_blocks_are_reused_and_given_back() {
     let mut heap = super::Heap::default();
     let size = super::SPARE_WORDS + 44;

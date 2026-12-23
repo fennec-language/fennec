@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    for power in [0.0, 1-10]:
+        stdout.print(power)

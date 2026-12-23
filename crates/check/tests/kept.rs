@@ -479,3 +479,27 @@ fn one_dev_build_in_eight_compares() {
     let compared = (0..64u64).filter(|inputs| fennec_check::compares_kept_check(*inputs)).count();
     assert_eq!(compared, if cfg!(debug_assertions) { 8 } else { 0 });
 }
+
+/// A constant is checked once, inside whichever function reads it first. What that found is kept
+/// when that function is checked again in the same build, as `main` is here, once the function
+/// written into `kept_from` turns out new.
+#[test]
+fn a_constants_findings_outlast_a_second_check_of_what_reads_it() {
+    for (constant, shown) in [
+        ("LIMIT: float = 9", "LIMIT"),
+        ("LIMIT: list[float] = [1, 2.5]", "LIMIT"),
+        ("enum Shade:\n    Dark\n    Light\n\nLIMIT: Shade = .Dark", "LIMIT == .Light"),
+    ] {
+        let source = format!(
+            "{constant}\n\n\
+             def lent(ref n: int) -> with int:\n    lend n except:\n        def less(value: int) -> int:\n            return value + 1\n        n = less(n)\n\n\
+             def kept_from(ref n: int) -> int:\n    with lent(ref n) as at:\n        return at\n\n\
+             def main(stdout: Stdout):\n    mut n = 1\n    stdout.print(kept_from(ref n), {shown}, n, 3)\n"
+        );
+        let (_, kept) = kept_build(&source, None);
+        assert!(kept.is_some(), "{constant}");
+        let edited = with_a_number_changed(&source).unwrap();
+        let (found, _) = kept_build(&edited, kept);
+        assert_eq!(found, cold_build(&edited), "{constant}");
+    }
+}

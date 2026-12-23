@@ -907,6 +907,12 @@ impl Lowering<'_> {
         Some(kept)
     }
 
+    /// Whether the function a block is in gives back an optional: the `None` its `returned` starts
+    /// with is then a value it can give back too, not that it gave none.
+    fn returns_optional(&self) -> bool {
+        self.returns.last().and_then(Option::as_ref).is_some_and(|ty| ty.optional)
+    }
+
     /// The type a failure leaving a block is held in, until its cleanup has run: what the
     /// function it's in fails with, or `None`.
     fn held_failure(&self) -> Option<TypeExpr> {
@@ -1165,7 +1171,12 @@ impl Lowering<'_> {
         body.push(put_back);
         // A matched case's body always runs, so one that always fails always leaves by failing,
         // through the put-back.
-        body.extend(left_again((always, true), ways, (&exit, &returned, &failed), at));
+        body.extend(left_again(
+            (always, true),
+            (ways, self.returns_optional()),
+            (&exit, &returned, &failed),
+            at,
+        ));
         arm.body = body;
         Some(())
     }
@@ -1210,27 +1221,9 @@ impl Lowering<'_> {
         }
         // The caller's name for what's lent: the source's own name for it, when it lends one,
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
-        // apart from the source's hidden ones. That one has the type the source says it lends,
-        // written at the call and copied as its parameters' are: `lend 1` is a `u8` where that's lent.
+        // apart from the source's hidden ones.
         let lent_as = format!("{}__lent{}", held.name, self.made);
-        let lends = def.ret.as_ref().and_then(|with| with.args.first()).cloned();
-        written.push(assign(&lent_as, name(&lent_as, at), true, lends));
-        typed_for_call(source, &mut written, &mut body)?;
-        // Types are found by span, and each call gives the body types of its own, as `None` for a
-        // parameter one call leaves out and another gives, or a member of a union a parameter is
-        // narrowed to, so each written-in copy of a source's text gets spans of its own: the
-        // standard library's and the program's (#2056).
-        let region = moved_apart(&mut written, &mut body);
-        // A source from the standard library fails, in its copy, where the program calls it.
-        if let Some((at, len)) = region.filter(|_| def.span.in_prelude()) {
-            ROOM.with(|room| room.std_calls.borrow_mut().push(SourceCopy { at, len, call: call.span }));
-        }
-        let before = copies_made();
-        copied_apart(Region::Program, &mut [&mut written, &mut body])?;
-        own_copies_noted(def, call.span, &before);
-        let Some(StmtKind::Assign { ty: lends, .. }) = written.pop().map(|each| each.kind) else {
-            return None;
-        };
+        let declared = copied_for_call(source, call.span, (&mut written, &mut body), &lent_as)?;
         let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
         let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
@@ -1238,7 +1231,7 @@ impl Lowering<'_> {
             let mut block = block.to_vec();
             let (place, binding) = match &value.kind {
                 ExprKind::Name(place) if in_place => (place.clone(), None),
-                _ => (lent_as.clone(), Some(assign(&lent_as, value, true, lends.clone()))),
+                _ => (lent_as.clone(), Some(declared_as(&declared, &lent_as, value))),
             };
             given_as(&mut block, (split, names), &held.name, &place, at);
             // A generator let go at a `yield` in the block goes on once, to leave by `return`,
@@ -1286,7 +1279,7 @@ impl Lowering<'_> {
         let ways = caller.ways;
         written.extend(self.ways_kept(ways, (&exit, &returned, &failed), at)?);
         written.extend(body);
-        written.extend(left_again(always, ways, (&exit, &returned, &failed), at));
+        written.extend(left_again(always, (ways, self.returns_optional()), (&exit, &returned, &failed), at));
         Some(written)
     }
 }
@@ -1395,6 +1388,43 @@ fn retype_written(body: &mut [Stmt], given: &BTreeMap<String, (TypeExpr, Expr)>)
             _ => {}
         }
     }
+}
+
+/// `value` given to `lent_as`, with the type `declared` has.
+fn declared_as(declared: &Stmt, lent_as: &str, value: Expr) -> Stmt {
+    let ty = match &declared.kind {
+        StmtKind::Assign { ty, .. } => ty.clone(),
+        _ => None,
+    };
+    assign(lent_as, value, true, ty)
+}
+
+/// A source's parameters and body, made the call's own copy: with its types and spans of its own.
+/// Gives what declares `lent_as`, the caller's name for what's lent, with the type the source says it
+/// lends, copied as its parameters' types are: `lend 1` is a `u8` where that's lent.
+fn copied_for_call(
+    source: &Source,
+    call: Span,
+    (written, body): (&mut Vec<Stmt>, &mut Vec<Stmt>),
+    lent_as: &str,
+) -> Option<Stmt> {
+    let def = source.def.as_ref();
+    let lends = def.ret.as_ref().and_then(|with| with.args.first()).cloned();
+    written.push(assign(lent_as, name(lent_as, call), true, lends));
+    typed_for_call(source, written, body)?;
+    // Types are found by span, and each call gives the body types of its own, as `None` for a
+    // parameter one call leaves out and another gives, or a member of a union a parameter is
+    // narrowed to, so each written-in copy of a source's text gets spans of its own: the
+    // standard library's and the program's (#2056).
+    let region = moved_apart(written, body);
+    // A source from the standard library fails, in its copy, where the program calls it.
+    if let Some((at, len)) = region.filter(|_| def.span.in_prelude()) {
+        ROOM.with(|room| room.std_calls.borrow_mut().push(SourceCopy { at, len, call }));
+    }
+    let before = copies_made();
+    copied_apart(Region::Program, &mut [written, body])?;
+    own_copies_noted(def, call, &before);
+    written.pop()
 }
 
 /// A generic source's text, written in at a call: its type parameters are the call's types here.
@@ -1553,13 +1583,21 @@ fn hidden_in_source(
 /// other is taken without asking which it was, since none of the others was.
 fn left_again(
     (always, fails): (bool, bool),
-    ways: Ways,
+    (ways, optional): (Ways, bool),
     (exit, returned, failed): (&str, &str, &str),
     at: Span,
 ) -> Vec<Stmt> {
     let mut written = Vec::new();
     let loops = ways.broke || ways.continued;
     match ways.returned {
+        // `returned` is as the function gives it back, `None` or not.
+        Some(true) if optional => {
+            let back = StmtKind::Return(Some(name(returned, at)));
+            if always && !loops {
+                return vec![stmt(back, at)];
+            }
+            written.push(dispatch(exit, RETURNED, back, at));
+        }
         Some(true) if always && !loops => return returned_always(returned, at),
         Some(true) => {
             // `if returned is not None: return returned`, where it always is.

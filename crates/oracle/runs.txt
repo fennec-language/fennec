@@ -229,6 +229,7 @@ where_rules.fen
 whole_numbers.fen
 with_in_an_except_block.fen
 with_left_from_a_loop.fen
+with_returning_none.fen
 with_several.fen
 word_counts.fen
 write_it_there.fen

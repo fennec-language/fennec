@@ -86,3 +86,5 @@ def main(stdout: Stdout):
     zeros: list[float] = [0 for _ in range(3)]
     stdout.print(zeros, 2 ** 0.5, 7 // 2.0, distance % 3, float(3) + 1, -(1 + 2) * 0.5)
     stop(ref speed) except why: stdout.print(why, speed)
+    below: f32 = -0
+    stdout.print([1.5, -0, 0], below, max(-0, -1.5), -0)

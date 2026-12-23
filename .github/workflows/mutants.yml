@@ -88,6 +88,24 @@ jobs:
           files=$(sort -u <<< "$files")
           mapfile -t mutated <<< "$files"
           [ "$mutants" -eq 0 ] || git diff HEAD^1 -- "${mutated[@]}" > changes.diff
+      # `fennec-fuzz`'s tests build programs with a `fennec` and runtime libraries beside it, which
+      # a run of its own tests alone builds none of, so every one that needs them failed (#3353). A
+      # mutant in it changes neither, so they're built once, here, and named by `FENNEC`.
+      - name: Build the compiler that fennec-fuzz's tests build programs with
+        if: steps.listed.outputs.mutants != '0'
+        run: |
+          grep -q '^+++ b/crates/fuzz/' changes.diff || exit 0
+          cargo build --locked -p fennec -p fennec-runtime
+          for features in threads audit threads,audit; do
+            dir="target/${features//,/-}"
+            name="fennec_runtime_${features//,/_}"
+            cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
+            cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
+          done
+          # In a folder of its own: the baseline's build could put another `fennec` in Cargo's.
+          mkdir "$RUNNER_TEMP/fennec"
+          cp target/debug/fennec target/debug/libfennec_runtime*.a "$RUNNER_TEMP/fennec"
+          echo "FENNEC=$RUNNER_TEMP/fennec/fennec" >> "$GITHUB_ENV"
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
         if: steps.listed.outputs.mutants != '0'

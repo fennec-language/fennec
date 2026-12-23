@@ -1,0 +1,15 @@
+struct Room:
+    wide: int
+    long = 0
+    tall = 0
+
+enum Shape:
+    Box(wide: int, tall: int)
+
+def total(first: int, last: int) -> int:
+    return first + last
+
+def main(stdout: Stdout):
+    stdout.print(Room(5, tall=3))
+    stdout.print(total(5, last=3))
+    stdout.print(Shape.Box(5, tall=3))

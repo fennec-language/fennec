@@ -519,34 +519,20 @@ impl FnCx<'_> {
         }
     }
 
-    /// Has an argument written by position run as `name=...`, so what runs the program puts it
-    /// where the check did.
-    fn goes_by_name(&mut self, arg: &Arg, name: &str) {
-        let place = (arg.value.span.start, arg.value.span.end);
-        self.checker.field_args.insert(place, name.to_owned());
-    }
-
     /// `bind_args`, all but what's lent.
     fn bind_args_to(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
         let mut given = vec![false; params.len()];
         let mut unmatched_args = false;
-        let mut next = 0;
-        for (written, arg) in args.iter().enumerate() {
-            let at = if let Some(name) = &arg.name {
-                params.iter().position(|param| &param.name == name)
-            } else {
-                next += 1;
-                Some(next - 1)
+        for (position, arg) in args.iter().enumerate() {
+            let at = match &arg.name {
+                Some(name) => params.iter().position(|param| &param.name == name),
+                None => Some(position),
             };
             let found = at.and_then(|at| params.get(at).map(|param| (at, param)));
-            if let (None, Some((at, param))) = (&arg.name, found) {
-                // One after an argument given by name, as the 1 in `drawn(color="red", 1)`.
-                if at != written {
-                    self.goes_by_name(arg, &param.name);
-                }
-                if param.default.is_some() {
-                    self.error(passed_by_name(&param.name, &arg.value));
-                }
+            if let (None, Some((_, param))) = (&arg.name, found)
+                && param.default.is_some()
+            {
+                self.error(passed_by_name(&param.name, &arg.value));
             }
             // An arrow function passed for a function parameter receives its parameters' types,
             // as it does for a union's one function member.
@@ -1978,19 +1964,20 @@ impl FnCx<'_> {
         let settable: Vec<usize> = (0..fields.len())
             .filter(|&at| !(outside && fields.get(at).is_some_and(|field| field.name.starts_with('_'))))
             .collect();
-        let mut by_position = settable.iter().copied();
         for (position, arg) in args.iter().enumerate() {
             let at = match &arg.name {
                 Some(name) => fields.iter().position(|field| &field.name == name),
-                None => by_position.next(),
+                None => settable.get(position).copied(),
             };
-            // A value given by position after one by name, or that skips a `_` field, is written
-            // in by its field's name, so what runs the program puts it where the check did.
+            // A value given by position that skips a `_` field is written in by its field's name,
+            // so what runs the program puts it where the check did.
             if arg.name.is_none()
                 && at != Some(position)
                 && let Some(field) = at.and_then(|at| fields.get(at))
             {
-                self.goes_by_name(arg, &field.name);
+                self.checker
+                    .field_args
+                    .insert((arg.value.span.start, arg.value.span.end), field.name.clone());
             }
             let expected = at
                 .and_then(|at| fields.get(at))

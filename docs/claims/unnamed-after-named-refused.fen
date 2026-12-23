@@ -1,0 +1,20 @@
+# An argument without a name comes after one with a name, in a function's call, a struct's and a case's.
+struct Three:
+    a: int
+    b = 0
+    c = 0
+
+enum Shape:
+    Box(wide: int, tall: int)
+
+def total(first: int, last: int) -> int:
+    return first + last
+
+def main(stdout: Stdout):
+    # error: this argument has no name, so it goes before `c=`
+    # help: put it before `c=`, or give it its own name
+    stdout.print(Three(c=3, 5))
+    # error: this argument has no name, so it goes before `last=`
+    stdout.print(total(last=3, 5))
+    # error: this argument has no name, so it goes before `tall=`
+    stdout.print(Shape.Box(tall=3, 5))

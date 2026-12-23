@@ -1065,6 +1065,7 @@ copy_file(source, backup, overwrite=True)
   An empty collection's default is its constructor: `items = list[str]()`. <!-- claim: empty-collection-default-constructor-items -->
 - When a call passes two or more arguments by position, a bare `True` or `False` among them is passed by name: it's a compile error whose fix writes the name. <!-- claim: some-positional-arguments-compile-error -->
   A call through a function value is left as it is, as a function value has no parameter names to write. <!-- claim: call-through-function-value-left -->
+- Arguments without a name go before those with one, as in Python, for a function's parameters and a type's fields alike: `Three(c=3, 5)` is a compile error. <!-- claim: arguments-without-name-first -->
 
 ## Operators
 

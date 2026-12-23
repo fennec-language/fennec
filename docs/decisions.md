@@ -454,6 +454,9 @@ roll = rng.randint(1, 6)
 Neighbors of one type passed by position are a hint, `same-typed-arguments`, which never fails a build. The exemptions by name are gone: for the first argument, for parameters named `a`, `b`, `c` and `d`, and the unwritten one for a method two types have with different parameters, which let an unrelated type change whether a call compiled. A bare `True` or `False` is refused there too, and its fix writes the name when every such method takes the same one.
 *Why:* A bare `True` or `False` never says what it's for, and a reader can tell from the call alone that the rule applies. The neighbors half was decided three times (2026-11-29, #2796; 2026-12-01; 2026-12-03, #2963), each time with a carve-out after newcomers tripped on it, until whether a call compiled turned on the names in the `def` and at the call, and std named parameters `a` and `b` to get the exemption. A swap of two arguments of one type is still worth knowing about, so it's a hint.
 
+**Arguments without a name go before those with one (2026-12-23).** `Three(c=3, 5)` is a compile error, for a function, a type's fields and an enum's case alike, as in Python.
+*Why:* It was allowed, and the 5 went in the first field, or in the second for a struct, though it reads as if it went in the one after `c`. Asked about it, Chris called it "bizarre and unreadable".
+
 **A function on a type is called with its brackets, even one that takes nothing (2026-12-07).** From the 2026-12-07 health check.
 ```fennec
 velocity = Vec3.zero()
@@ -1973,7 +1976,7 @@ def brighten(i: int, ref pixels: GpuBuffer[f32], amount: f32):
 
 def main(stdout: Stdout, gpu: Gpu):
     mut image = gpu.upload(load_pixels())
-    gpu.run(brighten, count=len(image), ref image, 0.2)
+    gpu.run(brighten, ref image, 0.2, count=len(image))
     pixels = gpu.download(image)            # waits for the GPU here
 ```
 - A kernel can't allocate, recurse, use capabilities, or use strings, lists or dicts. It works on numbers, `Simd` values, structs of numbers and `GpuBuffer`s.

@@ -7,6 +7,7 @@ mod doc_examples;
 #[doc(hidden)]
 pub mod dump;
 pub mod fixed_sum;
+pub mod format;
 pub mod fuse;
 mod lexer;
 mod modules;

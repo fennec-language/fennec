@@ -5,7 +5,7 @@ import tools
 
 def main(stdout: Stdout):
     total = tools.total([1, 2, 3])
-    first, scale = (tools.first([4, 5]), 2)
+    first, scale = tools.first([4, 5]), 2
     stdout.print(total, first * scale)
     stdout.print([count * 2 for count in [1, 2]])
     stdout.print(sorted([3, 1, 2], key=(size) => -size))

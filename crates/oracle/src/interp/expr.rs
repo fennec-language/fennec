@@ -307,6 +307,15 @@ impl Interp {
                     match spec.as_deref() {
                         None | Some("") => out.push_str(&self.display(&value)?),
                         Some(spec) => {
+                            let (width, spec) = text::split_width(spec);
+                            let is_number = matches!(
+                                value,
+                                Value::Int(_) | Value::Float(_) | Value::F32(_) | Value::Sized(..)
+                            );
+                            if spec.is_empty() {
+                                out.push_str(&text::widened(self.display(&value)?, width, is_number));
+                                continue;
+                            }
                             let number = match value {
                                 Value::Int(n) => Number::Int(n),
                                 Value::Float(x) => Number::Float(x),
@@ -325,7 +334,7 @@ impl Interp {
                                 }
                             };
                             match text::with_spec(&number, spec) {
-                                Some(shown) => out.push_str(&shown),
+                                Some(shown) => out.push_str(&text::widened(shown, width, true)),
                                 None => return unsupported(format!("the format spec `{spec}`")),
                             }
                         }
@@ -472,6 +481,17 @@ impl Interp {
                     return super::past_budget("ran too long: a string too long");
                 }
                 Ok(Value::Str(Text::from(a.repeat(times))))
+            }
+            (Value::List(a), Value::Int(times)) if op == BinOp::Mul => {
+                let times = usize::try_from(times).unwrap_or(0);
+                if a.len().saturating_mul(times) > MOST_ITEMS {
+                    return super::past_budget("ran too long: a list too long");
+                }
+                let mut made = Vec::with_capacity(a.len().saturating_mul(times));
+                for _ in 0..times {
+                    made.extend(a.iter().cloned());
+                }
+                Ok(Value::List(Held::new(made)))
             }
             (Value::List(mut a), Value::List(b)) if op == BinOp::Add => {
                 a.extend(b);

@@ -161,15 +161,15 @@ def escape_of(b: int) -> str:
 ## What a dict's key is, for deciding how to write it: JSON's object keys are text, and an int
 ## is written as its digits. Anything else makes the dict an array of `[key, value]` pairs.
 struct JsonKey:
-    text = ""
+    written = ""
     fits = False
 
     def int(ref self, value: int):
-        self.text = str(value)
+        self.written = str(value)
         self.fits = True
 
     def u64(ref self, value: u64):
-        self.text = str(value)
+        self.written = str(value)
         self.fits = True
 
     def float(ref self, value: float):
@@ -182,7 +182,7 @@ struct JsonKey:
         pass
 
     def text(ref self, value: str):
-        self.text = value
+        self.written = value
         self.fits = True
 
     def bytes(ref self, value: bytes):
@@ -440,7 +440,7 @@ struct JsonWriter:
                 mut name = JsonKey()
                 key.serialize(ref name)
                 self._entry()
-                self.text(name.text)
+                self.text(name.written)
                 self._text += ": "
                 value.serialize(ref self)
             self._close("}")
@@ -738,7 +738,7 @@ struct TableFinder:
         for key, value in pairs:
             mut name = JsonKey()
             key.serialize(ref name)
-            self._path.append(f"[{quoted(name.text)}]" if name.fits else "[...]")
+            self._path.append(f"[{quoted(name.written)}]" if name.fits else "[...]")
             key.serialize(ref self)
             value.serialize(ref self)
             _ = self._path.pop()
@@ -1033,7 +1033,7 @@ def ended_by(what: str) -> str:
 ## saved slot for slot, given each slot's tag as `table_slot_tags` gives them: so it can be saved
 ## as its slot, and finds the same item after the load.
 def saved_exactly(slot_tags: dict[str, list[int]], id: (str, int, int)) -> bool:
-    (kind, key, tag) = id
+    kind, key, tag = id
     slot = key >> 32
     tags = slot_tags.get(kind) else list[int]()
     return slot < len(tags) and tag != 0 and tags[slot] == tag

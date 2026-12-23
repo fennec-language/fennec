@@ -12,17 +12,17 @@ struct Bank:
 def transfer(bank: Bank, from_id: str, to_id: str, amount: int) -> bool:
     source = bank.accounts[from_id]
     target = bank.accounts[to_id]
-    lock source, target as ref payer, ref payee:
-        if payer.balance < amount: return False
-        payer.balance -= amount
-        payee.balance += amount
+    lock ref source, ref target:
+        if source.balance < amount: return False
+        source.balance -= amount
+        target.balance += amount
     lock bank.audit as ref log:
         log.append(f"{from_id} -> {to_id}: {amount}")
     return True
 
 def balance(account: shared Account) -> int:
-    lock account as current:
-        return current.balance
+    lock account:
+        return account.balance
 
 test "a transfer moves money":
     shared ana = Account(owner="ana", balance=10)
@@ -43,5 +43,5 @@ def main(stdout: Stdout):
         transfer(bank, from_id="bo", to_id="ana", amount=9),
     )
     stdout.print(balance(ana), balance(bob))
-    lock log as lines:
-        stdout.print(lines)
+    lock log:
+        stdout.print(log)

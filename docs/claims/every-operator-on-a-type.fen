@@ -62,7 +62,7 @@ struct Tiles:
         return Tiles(held=self.held | other.held)
 
 def both_or_either[T: Flags](a: T, b: T) -> (T, T):
-    return (a & b, a | b)
+    return a & b, a | b
 
 def main(stdout: Stdout):
     x = Term(text="x")

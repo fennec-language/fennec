@@ -13,10 +13,10 @@ struct Account:
         return self.total
 
 def transfer(source: shared Account, target: shared Account, amount: int) -> bool:
-    lock source, target as ref paying, ref paid:
-        if paying.total < amount: return False
-        paying.total -= amount
-        paid.add(amount)
+    lock ref source, ref target:
+        if source.total < amount: return False
+        source.total -= amount
+        target.add(amount)
     return True
 
 def main(stdout: Stdout):
@@ -27,9 +27,9 @@ def main(stdout: Stdout):
         transfer(savings, target=checking, amount=30),
         transfer(checking, target=savings, amount=50),
     )
-    lock same as ref held:
-        held.add(5)
+    lock ref same:
+        same.add(5)
     mut summary = ""
-    lock savings, checking as seen, other:
-        summary = f"{seen.total} and {other.balance()}"
+    lock savings, checking:
+        summary = f"{savings.total} and {checking.balance()}"
     stdout.print(summary)

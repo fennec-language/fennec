@@ -1,11 +1,11 @@
 //! Walking every expression of a module to change it in place, as the kit loader and the
 //! checker do when they work out which enum a leading-dot case like `.Int(value)` belongs to.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, FStrPart, FnDef, Generic, Item, Module, Pattern, Stmt, StmtKind, TypeDef,
-    TypeExpr, UnaryOp,
+    BinOp, Expr, ExprKind, FStrPart, FnDef, Generic, Item, MatchArm, Module, Pattern, Stmt, StmtKind,
+    TypeDef, TypeExpr, UnaryOp,
 };
 
 /// Calls `change` on every expression in `module`, outer ones before the ones inside them.
@@ -366,6 +366,172 @@ fn stmt_types(body: &mut [Stmt], change: &mut dyn FnMut(&mut TypeExpr)) {
             | StmtKind::Pass => {}
         }
     }
+}
+
+/// Writes in each call of `spans`, of a function a field holds, as one of a name for that function:
+/// `button.on_click(at)` as a `match` over `button.on_click` whose one case names it and calls it.
+/// An `except` after the call goes in the case with it, as it has to follow a call. Whether there
+/// were any.
+pub fn fields_called(module: &mut Module, spans: &BTreeSet<(u32, u32)>) -> bool {
+    if spans.is_empty() {
+        return false;
+    }
+    let mut written = false;
+    exprs_mut(module, &mut |whole| {
+        let Some(call) = handled_call(whole) else { return };
+        let span = call.span;
+        let ExprKind::Call { callee, .. } = &mut call.kind else { return };
+        let ExprKind::Attr { object, name, .. } = &callee.kind else { return };
+        if !spans.contains(&(span.start, span.end)) {
+            return;
+        }
+        // Expressions are told apart by span: what's written in here has those of `.on_click(at)`
+        // and `.on_click`, which nothing else has.
+        let start = object.span.end;
+        let named = crate::Span { start, end: callee.span.end };
+        let held = format!("{name}{HIDDEN}at{start}");
+        let holder = Box::new(Expr { kind: ExprKind::Name(held.clone()), span: named });
+        let subject = std::mem::replace(callee, holder);
+        call.span = crate::Span { start, end: span.end };
+        let inner = crate::Span { start, end: whole.span.end };
+        let kind = std::mem::replace(&mut whole.kind, ExprKind::Bool(false));
+        let body = vec![Stmt { kind: StmtKind::Expr(Expr { kind, span: inner }), span: inner }];
+        let arm = MatchArm { pattern: Pattern::Bind(held), guard: None, body, span: inner };
+        whole.kind = ExprKind::Match { subject, arms: vec![arm] };
+        written = true;
+    });
+    if written {
+        stmts_mut(module, &mut thrown_away_inside);
+    }
+    written
+}
+
+/// `_ = button.check(at) except why:` as [`fields_called`] leaves it, `_ = match button.check:`, with
+/// the `_ =` put in the case, beside the call: an `except` block on it needn't give a value there.
+fn thrown_away_inside(each: &mut Stmt) {
+    let StmtKind::Assign { target, op: None, value, .. } = &mut each.kind else { return };
+    if !matches!(&target.kind, ExprKind::Name(name) if name == "_" || name.starts_with(&format!("_{HIDDEN}")))
+    {
+        return;
+    }
+    let ExprKind::Match { arms, .. } = &mut value.kind else { return };
+    let [MatchArm { pattern: Pattern::Bind(held), body, .. }] = arms.as_mut_slice() else { return };
+    let [inner] = body.as_mut_slice() else { return };
+    if !held.contains(&format!("{HIDDEN}at")) || !matches!(inner.kind, StmtKind::Expr(_)) {
+        return;
+    }
+    let nothing = || Expr { kind: ExprKind::Bool(false), span: each.span };
+    let mut whole = std::mem::replace(value, nothing());
+    let ExprKind::Match { arms, .. } = &mut whole.kind else { return };
+    let Some(inner) = arms.first_mut().and_then(|arm| arm.body.first_mut()) else { return };
+    let StmtKind::Expr(call) = &mut inner.kind else { return };
+    let call = std::mem::replace(call, nothing());
+    let mut assigned = std::mem::replace(&mut each.kind, StmtKind::Expr(nothing()));
+    if let StmtKind::Assign { value, .. } = &mut assigned {
+        *value = call;
+    }
+    inner.kind = assigned;
+    each.kind = StmtKind::Expr(whole);
+}
+
+/// Calls `edit` on every statement of `module`, those in its functions, its tests and the cases of
+/// its `match`es, outer ones first.
+fn stmts_mut(module: &mut Module, edit: &mut dyn FnMut(&mut Stmt)) {
+    fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut Stmt)) {
+        for each in body {
+            edit(each);
+            match &mut each.kind {
+                StmtKind::If { branches, otherwise } => {
+                    for (_, body) in branches {
+                        nested(body, edit);
+                    }
+                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
+                }
+                StmtKind::OnFailure { cleanup, body, .. } => {
+                    nested(cleanup, edit);
+                    nested(body, edit);
+                }
+                StmtKind::Def(def) => nested(&mut def.body, edit),
+                StmtKind::With { body, .. }
+                | StmtKind::While { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::Lend { otherwise: body, .. } => nested(body, edit),
+                _ => {}
+            }
+        }
+    }
+    functions_mut(module, &mut |def| nested(&mut def.body, edit));
+    for item in &mut module.items {
+        if let Item::Test(test) = item {
+            nested(&mut test.body, edit);
+        }
+    }
+    exprs_mut(module, &mut |value| {
+        if let ExprKind::Match { arms, .. } = &mut value.kind {
+            for arm in arms {
+                nested(&mut arm.body, edit);
+            }
+        }
+    });
+}
+
+/// The call an expression is, or the one its `except`s handle.
+fn handled_call(expr: &mut Expr) -> Option<&mut Expr> {
+    match &expr.kind {
+        ExprKind::Call { .. } => Some(expr),
+        ExprKind::Else { except: true, .. } => match &mut expr.kind {
+            ExprKind::Else { value, .. } => handled_call(value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Calls `edit` on each written type that has a default beside it: a field's, a case's field's and a
+/// parameter's, a nested function's too.
+pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+    fn params(def: &mut FnDef, edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+        for param in &mut def.params {
+            if let (Some(ty), Some(default)) = (&mut param.ty, &param.default) {
+                edit(ty, default);
+            }
+        }
+        nested(&mut def.body, edit);
+        stmts(&mut def.body, &mut |value| {
+            if let ExprKind::Match { arms, .. } = &mut value.kind {
+                for arm in arms {
+                    nested(&mut arm.body, edit);
+                }
+            }
+        });
+    }
+    fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
+        for each in body {
+            match &mut each.kind {
+                StmtKind::Def(def) => params(def, edit),
+                StmtKind::If { branches, otherwise } => {
+                    for (_, body) in branches {
+                        nested(body, edit);
+                    }
+                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
+                }
+                StmtKind::With { body, .. } | StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
+                    nested(body, edit);
+                }
+                _ => {}
+            }
+        }
+    }
+    for item in &mut module.items {
+        if let Item::Struct(def) | Item::Enum(def) | Item::Error(def) = item {
+            for field in def.fields.iter_mut().chain(def.cases.iter_mut().flat_map(|case| &mut case.fields)) {
+                if let (Some(ty), Some(default)) = (&mut field.ty, &field.default) {
+                    edit(ty, default);
+                }
+            }
+        }
+    }
+    functions_mut(module, &mut |def| params(def, edit));
 }
 
 /// Changes every span in some statements through `moved`: each statement's, each expression's,

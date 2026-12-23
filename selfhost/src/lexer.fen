@@ -199,6 +199,9 @@ struct Lexer:
             self.push(.Name(word), start)
 
     def number(ref self, start: int) fails Diagnostic:
+        if self.peek(0) == "0" and (self.peek(1) == "x" or self.peek(1) == "b"):
+            self.based_number(start, is_hex=self.peek(1) == "x")?
+            return
         self.digits()
         mut is_float = False
         if self.peek(0) == "." and is_digit(self.peek(1)):
@@ -238,12 +241,43 @@ struct Lexer:
             self.push(.Float(value), start)
         else:
             value = int.parse(text) except InvalidValue():
-                fail Diagnostic(
-                    message="this number is too big for an int",
-                    span=self.span(start),
-                    help="ints are 64-bit: the largest is 9_223_372_036_854_775_807",
-                )
+                fail too_big(self.span(start))
             self.push(.Int(value), start)
+
+    ## `0xFF8800`, a whole number in hex, or `0b1010`, in binary, with `_` between digits where it
+    ## helps.
+    def based_number(ref self, start: int, is_hex: bool) fails Diagnostic:
+        self.pos += 2
+        while is_letter(self.peek(0)) or is_digit(self.peek(0)) or self.peek(0) == "_":
+            self.pos += 1
+        help = f"a {"hex" if is_hex else "binary"} number is written like `{"0xFF8800" if is_hex else "0b1010"}`"
+        base = 16 if is_hex else 2
+        mut value = 0
+        mut count = 0
+        mut fits = True
+        for at in range(start + 2, self.pos):
+            c = self.chars[at]
+            if c == "_": continue
+            digit = "0123456789abcdef".find(c.lower()) else base
+            if digit >= base:
+                fail Diagnostic(
+                    message=f"`{c}` isn't a digit of a {"hex" if is_hex else "binary"} number",
+                    span=Span(start=self.offset(at), end=self.offset(at) + 1),
+                    help=help,
+                )
+            count += 1
+            if value > (9223372036854775807 - digit) // base:
+                fits = False
+            else:
+                value = value * base + digit
+        if count == 0:
+            fail Diagnostic(
+                message=f"`{self.text(start, self.pos)}` has no digits after it",
+                span=self.span(start),
+                help=help,
+            )
+        if not fits: fail too_big(self.span(start))
+        self.push(.Int(value), start)
 
     ## The letters of a duration's unit, like `ms`.
     def unit(ref self) -> str:
@@ -415,10 +449,10 @@ struct Lexer:
         mut newline = end - 1
         while newline >= content and self.char_at(newline) != "\n":
             newline -= 1
-        if newline < content: return (0, end)
+        if newline < content: return 0, end
         for at in range(newline + 1, end):
-            if self.char_at(at) != " ": return (0, end)
-        return (end - newline - 1, newline + 1)
+            if self.char_at(at) != " ": return 0, end
+        return end - newline - 1, newline + 1
 
     ## A string between `"""`s, which may span lines, after the letter `kind` of `r"""`, `f"""` or
     ## `t"""`, or none. Read as `triple` in `crates/syntax/src/lexer.rs` reads it.
@@ -463,7 +497,7 @@ struct Lexer:
                 text += character
                 self.pos += 2
             elif formatted and character == "{":
-                self.brace_on_its_line()?
+                if self.brace_end(self.pos + 1) is None: fail self.brace_not_closed(self.pos)
                 mut part = self.fstring_code(start)?
                 # `{hp=}` shows what's written and then its value: `hp=100`.
                 match part:
@@ -494,22 +528,6 @@ struct Lexer:
             parts.append(FPart.Text(text))
         self.push(.TStr(parts) if kind == "t" else .FStr(parts), start)
 
-    ## A `{` in a `"""` string closes on its own line and holds no `"`, as in a string on one line.
-    def brace_on_its_line(self) fails Diagnostic:
-        mut nesting = 0
-        mut at = self.pos + 1
-        while not (self.char_at(at) == "}" and nesting == 0):
-            character = self.char_at(at)
-            if character == "" or character == "\n":
-                fail self.brace_not_closed(self.pos)
-            elif character == "\"":
-                fail self.quote_in_braces(self.pos, quote=at)
-            elif character in "([{":
-                nesting += 1
-            elif character in ")]}" and nesting > 0:
-                nesting -= 1
-            at += 1
-
     ## A `{` at character `brace` that isn't closed on its line.
     def brace_not_closed(self, brace: int) -> Diagnostic:
         return Diagnostic(
@@ -518,46 +536,68 @@ struct Lexer:
             help="close it with `}` on the same line, or write `{{` for a brace",
         )
 
-    ## A `"` at character `quote` inside the `{}` that opens at character `brace`. Where the `{}`
-    ## closes on its line, reading the `"`s in it as strings, the help names its value before
-    ## the string: `{found["squares"]}` gives `squares = found["squares"]`. Where it doesn't, the
-    ## `"` ended the string before any `}`, so the `{` is what's said.
-    def quote_in_braces(self, brace: int, quote: int) -> Diagnostic:
-        written = self.braced_with_quotes(brace + 1)
-        if written is None: return self.brace_not_closed(brace)
-        name = quoted_name(written) else "value"
-        return Diagnostic(
-            message="a `\"` can't go inside `{}` in a string",
-            span=Span(start=self.offset(quote), end=self.offset(quote) + 1),
-            help=f"give the value a name before the string, as `{name} = {written}`, and write `{{{name}}}` in it",
-        )
-
-    ## What's written in the `{}` whose text starts at character `inside`, up to its `}` or its
-    ## format's `:`, reading `"`s as strings. None where the `}` isn't on the same line.
-    def braced_with_quotes(self, inside: int) -> str?:
-        mut nesting = 0
-        mut quoted = False
-        mut spec = None
+    ## Where the `{}` whose text starts at character `inside` ends, and its format's `:` if it has
+    ## one: at its `}`, past any string in it, as in `{names["fox"]}`, whatever that string holds.
+    ## None where the line ends first.
+    def brace_end(self, inside: int) -> (int, int?)?:
+        mut open = [Open.Brace(0)]
+        mut spec: int? = None
         mut at = inside
         while self.char_at(at) != "" and self.char_at(at) != "\n":
-            character = self.char_at(at)
-            if character == "\"":
-                quoted = not quoted
-            elif quoted:
-                pass
-            elif character in "([{":
-                nesting += 1
-            elif character in ")]" and nesting > 0:
-                nesting -= 1
-            elif character == ":" and nesting == 0 and spec is None:
-                spec = at
-            elif character == "}" and nesting == 0:
-                # A `"` written `\"`, as a string escapes one, is a `"` here too.
-                return self.text(inside, spec else at).strip().replace("\\\"", "\"")
-            elif character == "}":
-                nesting -= 1
+            c = self.char_at(at)
+            next = self.char_at(at + 1)
+            match open[-1]:
+                case .Brace(brackets):
+                    if c == "\\" and next == "\"":
+                        return None
+                    elif c == "\"":
+                        # The letter before a string says what it is, unless it ends a longer word.
+                        mut letter = self.char_at(at - 1) if at > inside else ""
+                        if at - 1 > inside:
+                            before = self.char_at(at - 2)
+                            if is_letter(before) or is_digit(before) or before == "_":
+                                letter = ""
+                        open.append(
+                            .Text(formatted=letter == "f" or letter == "t", raw=letter == "r"),
+                        )
+                    elif c == "}" and brackets == 0:
+                        _ = open.pop()
+                        if len(open) == 0: return at, spec
+                    elif c in "([{":
+                        open[-1] = .Brace(brackets + 1)
+                    elif c in ")]}":
+                        open[-1] = .Brace(max(brackets - 1, 0))
+                    elif c == ":" and brackets == 0 and len(open) == 1 and spec is None:
+                        spec = at
+                case .Text(formatted, raw):
+                    if c == "\"":
+                        open.pop()
+                    elif c == "\\" and not raw and next != "\n":
+                        at += 1
+                    elif c == "{" and formatted and next == "{":
+                        at += 1
+                    elif c == "{" and formatted:
+                        open.append(.Brace(0))
             at += 1
         return None
+
+    ## A `\"` in the `{}` whose text is `written`, from character `inside`: a string there is
+    ## written as it is anywhere else.
+    def escaped_quotes(self, inside: int, written: str) -> Diagnostic?:
+        mut quoted = False
+        mut first = None
+        for at, c in enumerate(written):
+            if c == "\\" and first is None and not quoted and written[at + 1:at + 2] == "\"":
+                first = inside + at
+            elif c == "\"":
+                quoted = not quoted
+        if first is None: return None
+        plain = written.replace("\\\"", "\"")
+        return Diagnostic(
+            message="a string inside `{}` needs no `\\` before its `\"`s",
+            span=Span(start=self.offset(first), end=self.offset(first) + 1),
+            help=f"write `{{{plain}}}`",
+        )
 
     ## A `"""` with no `"""` after it, named by the line it's on, which may be far above where the
     ## file ends.
@@ -678,41 +718,38 @@ struct Lexer:
 
     ## Reads `{expression}` or `{expression:spec}` inside an f-string.
     def fstring_code(ref self, start: int) -> FPart fails Diagnostic:
-        self.pos += 1
-        code_start = self.pos
-        mut nesting = 0
-        mut spec_start = None
-        while not (self.peek(0) == "}" and nesting == 0):
-            c = self.peek(0)
-            if c == "" or c == "\n":
-                fail self.unterminated(start)
-            elif c == "\"":
-                # The `{` is the character before the code.
-                fail self.quote_in_braces(code_start - 1, quote=self.pos)
-            elif c in "([{":
-                nesting += 1
-            elif c in ")]}" and nesting > 0:
-                nesting -= 1
-            elif c == ":" and nesting == 0 and spec_start is None:
-                spec_start = self.pos
-            self.pos += 1
-        end = self.pos
-        self.pos += 1
-        code_end = spec_start else end
+        brace = self.pos
+        code_start = brace + 1
+        ends = self.brace_end(code_start)
+        if ends is None:
+            mut stop = code_start
+            while self.char_at(stop) != "" and self.char_at(stop) != "\n":
+                stop += 1
+            line = self.text(code_start, stop)
+            escaped = self.escaped_quotes(code_start, line.split("}")[0])
+            if escaped is not None and "}" in line: fail escaped
+            if "\"" in line: fail self.brace_not_closed(brace)
+            fail self.unterminated(start)
+        end, spec_start = ends
+        code = self.text(code_start, spec_start else end)
+        escaped = self.escaped_quotes(code_start, code)
+        if escaped is not None: fail escaped
+        self.pos = end + 1
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
-        return .Code(self.text(code_start, code_end), self.offset(code_start), spec)
+        return .Code(code, self.offset(code_start), spec)
 
-## The text of the first string in `written`, where it would do as a local's name: `squares` in
-## `found["squares"]`.
-def quoted_name(written: str) -> str?:
-    pieces = written.split("\"")
-    if len(pieces) < 2: return None
-    text = pieces[1]
-    lower = "abcdefghijklmnopqrstuvwxyz_"
-    if text == "" or is_keyword(text) or text[0] not in lower: return None
-    for character in text:
-        if character not in lower and character not in "0123456789": return None
-    return text
+def too_big(span: Span) -> Diagnostic:
+    return Diagnostic(
+        message="this number is too big for an int",
+        span=span,
+        help="ints are 64-bit: the largest is 9_223_372_036_854_775_807",
+    )
+
+## What's open while the end of a `{}` in a string is looked for: a brace, with how many brackets
+## are open in it, or a string.
+enum Open:
+    Brace(brackets: int)
+    Text(formatted: bool, raw: bool)
 
 ## What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
 ## expression before the `=`, or `None` for a plain `{expression}`. A `=` that ends `==`, `!=`,

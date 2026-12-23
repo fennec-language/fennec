@@ -1930,7 +1930,7 @@ fn shared_values_inside_other_values_cant_be_compared() -> std::io::Result<()> {
         assert!(said.contains(&format!("{what} {compared}")), "{what}: {said}");
     }
     assert!(said.contains("`index` needs `T` to fit `Eq`, but here `T` is `shared Account`"), "{said}");
-    assert!(said.contains("`lock ana, ben as left, right:` then `left == right`"), "{said}");
+    assert!(said.contains("`lock ana, ben:` then `ana == ben`"), "{said}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

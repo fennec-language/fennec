@@ -2524,6 +2524,47 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// The last line of a function that gives nothing back can take something out and leave it, whether
+/// the function can fail or not, and where nothing else in it is of the type it takes out.
+#[test]
+fn a_last_line_that_takes_something_out_builds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"error Full:
+    Now
+
+struct Person:
+    name: str
+    age: int
+
+def shorter(ref line: list[int]) fails Full:
+    if len(line) == 2: fail .Now
+    line.pop()
+
+def without(ref people: dict[str, Person], name: str):
+    people.pop(name)
+
+def main(stdout: Stdout) fails Full:
+    mut line = [1]
+    shorter(ref line)?
+    mut people = {"ana": Person(name="ana", age=40)}
+    without(ref people, "ana")
+    stdout.print(line, len(people))
+"#;
+    let dir = folder("last_line_takes_out")?;
+    let program = dir.join("last_line_takes_out.fen");
+    std::fs::write(&program, source)?;
+    let (program, output) = (program.to_string_lossy().into_owned(), dir.join("out"));
+    let built = fennec(&["build", &program, "-o", &output.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&output).output_within()?;
+    assert!(ran.status.success());
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "[] 0\n");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// Numbers read from text, with what fails being a value the program holds; and lists and sets of
 /// a string's characters and a list's items.
 #[test]

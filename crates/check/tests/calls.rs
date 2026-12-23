@@ -65,7 +65,7 @@ fn arguments_have_the_parameters_types() {
             speed
 
         def main(stdout: Stdout):
-            _ = scale(1, [1], None)
+            _ = scale(int(1), [1], None)
             _ = scale(1.0, ['a'], 'x')
             _ = scale(1.0, [], 3)
             scale(speed=1.0, items=[1], name=None)
@@ -73,7 +73,7 @@ fn arguments_have_the_parameters_types() {
     assert_eq!(
         problems(program),
         [
-            "`speed` should be a float, but this is an int @ 1",
+            "`speed` should be a float, but this is an int @ int(1)",
             "`items` should be a list[int], but this is a list[str] @ ['a']".replace('\'', "\"").as_str(),
             "`name` should be a str?, but this is an int @ 3",
         ]
@@ -87,8 +87,8 @@ fn arguments_have_the_parameters_types() {
         ["turn it into text with an f-string, as `f\"{count}\"`, or `str(count)`"]
     );
     assert_eq!(
-        helps("def f(n: float):\n    n\n\ndef g():\n    f(1)\n"),
-        ["write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`"]
+        helps("def f(n: float):\n    n\n\ndef g():\n    f(int(1))\n"),
+        ["convert it with `float(...)`: only a whole number written out is a float by itself"]
     );
 }
 
@@ -144,7 +144,7 @@ fn enum_cases_are_built_by_name() {
         .Triangle
         .Point
         Shape.Hexagon(1)
-        _ = .Circle(radius=1)
+        _ = .Circle(radius=int(1))
     ";
     assert_eq!(
         with_types(program),
@@ -154,7 +154,7 @@ fn enum_cases_are_built_by_name() {
             "no enum has a case called `Triangle` @ .Triangle",
             "more than one enum has a case called `Point` @ .Point",
             "`Shape` has nothing called `Hexagon` @ Shape.Hexagon(1)",
-            "`radius` should be a float, but this is an int @ 1",
+            "`radius` should be a float, but this is an int @ int(1)",
         ]
     );
     let help = helps(&format!("{TYPES}\ndef f():\n    Shape()\n    .Point\n"));
@@ -263,6 +263,73 @@ fn fields_exist_on_structs_and_errors() {
             "`Stdout` has no field `name` @ stdout.name",
             "an int has no field `real` @ one.real",
             "an int has no field `real` @ Box().size.real",
+        ]
+    );
+}
+
+#[test]
+fn a_function_in_a_field_is_called_as_a_method_is() {
+    let program = "
+        error Refused:
+            why: str
+
+        struct Button:
+            label: str
+            on_click: (int) -> str
+            on_hover: ((int) -> str)? = None
+            check: ((int) -> bool fails Refused)? = None
+
+        struct Holder:
+            button: Button?
+
+        def main(stdout: Stdout):
+            button = Button(\"ok\", on_click=(at) => f\"at {at + 1}\", on_hover=(at) => \"over\")
+            stdout.print(button.on_click(3).upper())
+            _ = button.on_click(\"three\")
+            _ = button.on_click()
+            _ = button.on_hover(1)
+            _ = button.label(1)
+            if button.on_hover is not None:
+                stdout.print(button.on_hover(1))
+            if button.check is not None:
+                button.check(1)
+            holder = Holder(None)
+            stdout.print(holder.button.on_click(1) else \"none\")
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`argument 1` should be an int, but this is a str @ \"three\"",
+            "`this function` is missing its `argument 1` argument @ button.on_click()",
+            "the function in `on_hover` might be None @ button.on_hover(1)",
+            "`label` is a field of a Button, and a str can't be called @ button.label(1)",
+            "this can fail, but nothing handles it @ button.check(1)",
+            "`holder.button` might be None, and an `else` after the call of a field's function doesn't cover that @ holder.button.on_click(1)",
+        ]
+    );
+}
+
+#[test]
+fn a_method_cant_take_the_name_of_a_field() {
+    let program = "
+        struct Tank:
+            size: int
+
+            def size(self) -> int:
+                return 1
+
+        struct Pipe:
+            wide: int
+
+        extend Pipe:
+            def wide(self) -> int:
+                return 2
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`Tank` has a field called `size`, so no method can be @ def size(self) -> int",
+            "`Pipe` has a field called `wide`, so no method can be @ def wide(self) -> int",
         ]
     );
 }
@@ -786,8 +853,8 @@ fn sums_start_has_to_be_an_item() {
         ["`sum`'s start should be a Money, but this is an int @ 0"]
     );
     assert_eq!(
-        sum_problems("sum([1.5], start=0)"),
-        ["`sum`'s start should be a float, but this is an int @ 0"]
+        sum_problems("sum([1.5], start=int(0))"),
+        ["`sum`'s start should be a float, but this is an int @ int(0)"]
     );
     assert_eq!(sum_problems("sum([1], 2, 3)"), ["`sum` takes 1 to 2 arguments, but this gives it 3 @ 3"]);
 }

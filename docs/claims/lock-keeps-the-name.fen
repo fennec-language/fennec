@@ -1,0 +1,22 @@
+# A `lock` holds a value under the name it has, or under one it's given: in the block, that name is
+# what's held.
+struct Room:
+    seats: int
+
+def main(stdout: Stdout):
+    shared scores = ["ana"]
+    shared count = 1
+    lock ref scores:
+        scores.append("ben")
+        first: str = scores[0]
+        stdout.print(first, len(scores))
+    lock scores, ref count:
+        count += len(scores)
+    lock count:
+        stdout.print(count)
+    shared hall = Room(seats=2)
+    rooms = {"hall": hall}
+    lock rooms["hall"] as ref room:
+        room.seats += 5
+    lock hall as room:
+        stdout.print(room.seats)

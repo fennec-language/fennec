@@ -33,4 +33,4 @@ def main(stdout: Stdout):
     stdout.print(list(zip([1, 2], ["one", "two"])))
 
 def divmod(dividend: int, divisor: int) -> (int, int):
-    return (dividend // divisor, dividend % divisor)
+    return dividend // divisor, dividend % divisor

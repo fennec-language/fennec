@@ -96,7 +96,7 @@ fn written_types_on_names_are_checked() {
 #[test]
 fn values_from_several_places_have_to_fit_together() {
     assert_eq!(in_main("stdout.print([1, 'a'])"), ["this list mixes an int and a str @ [1, \"a\"]"]);
-    assert_eq!(in_main("stdout.print({1, 2.5})"), ["this set mixes an int and a float @ {1, 2.5}"]);
+    assert_eq!(in_main("stdout.print({int(1), 2.5})"), ["this set mixes an int and a float @ {int(1), 2.5}"]);
     assert_eq!(
         in_main("stdout.print({'a': 1, 'b': 'c'})"),
         ["this dict's values mix an int and a str @ {\"a\": 1, \"b\": \"c\"}"]
@@ -116,10 +116,8 @@ fn values_from_several_places_have_to_fit_together() {
     ";
     assert_eq!(in_main(program).len(), 1);
     assert_eq!(
-        helps("def main(stdout: Stdout):\n    stdout.print([1, 2.5])\n"),
-        [
-            "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
-        ]
+        helps("def main(stdout: Stdout):\n    stdout.print([int(1), 2.5])\n"),
+        ["ints and floats don't mix: convert the int with `float(...)`"]
     );
 }
 
@@ -163,8 +161,11 @@ fn comparisons_need_values_that_could_be_equal() {
         Vec::<String>::new()
     );
     assert_eq!(
-        in_main("stdout.print('a' < 1, [1] < [2], 1 < 2.5)"),
-        ["can't order a str and an int with `<` @ \"a\" < 1", "can't mix int and float in `<` @ 1 < 2.5"]
+        in_main("stdout.print('a' < 1, [1] < [2], int(1) < 2.5)"),
+        [
+            "can't order a str and an int with `<` @ \"a\" < 1",
+            "can't mix int and float in `<` @ int(1) < 2.5"
+        ]
     );
     assert_eq!(
         in_main("stdout.print(1 in ['a'], 'a' in {'a': 1}, 2 in 3)"),
@@ -510,22 +511,60 @@ fn an_f_string_format_must_exist_and_fit_its_value() {
     );
 }
 
-/// A format that pads to a width, as Python's, which Fennec has none of, is told the method that
-/// pads the text that way, with the rest of the format kept (the first-hour newcomer pass).
+/// A format can start with a width, which anything shown takes: a side, a character that fills it,
+/// or zeros before a number, and then the rest of the format.
 #[test]
-fn a_format_with_a_width_is_told_how_to_pad_the_text() {
-    let program = "def main(stdout: Stdout):\n    n = 7\n    x = 2.5\n    stdout.print(f'{n:>6}', f'{n:<6}', f'{n:^6}', f'{n:02}', f'{n:6}', f'{x:08.2f}', f'{x:*^10}', f'{n:x}')\n";
-    assert_eq!(
-        helps(program),
-        [
-            "a format has no width: pad the text instead, as `str(value).rjust(6)`",
-            "a format has no width: pad the text instead, as `str(value).ljust(6)`",
-            "a format has no width: pad the text instead, as `str(value).center(6)`",
-            "a format has no width: pad the text instead, as `str(value).zfill(2)`",
-            "a format has no width: pad the text instead, as `str(value).rjust(6)`",
-            "a format has no width: pad the text instead, as `f\"{value:.2f}\".zfill(8)`",
-            "a format has no width: pad the text instead, as `str(value).center(10, fill=\"*\")`",
-            "a format is an optional `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{x:,}`, `{x:.2f}` or `{n:,d}`",
-        ]
-    );
+fn a_format_can_start_with_a_width() {
+    let program = "def main(stdout: Stdout):\n    n = 7\n    x = 2.5\n    stdout.print(f'{n:>6}{n:<6}{n:^6}{n:02}{n:6}{x:08.2f}{x:*^10}{n:>12,}{x:>9.1f}')\n    stdout.print(f'{[n]:>9}{True:<6}{None:4}{(n, x):-^20}')\n";
+    assert_eq!(problems(program), Vec::<String>::new());
+    let wrong = |spec: &str| {
+        let program = format!(
+            "def main(stdout: Stdout):\n    n = 7\n    name = 'Ash'\n    stdout.print(f'{{{spec}}}')\n"
+        );
+        [problems(&program), helps(&program)].concat()
+    };
+    for (spec, said, help) in [
+        (
+            "n:0",
+            "a width is from 1 to 9999 characters, not 0 @ n",
+            "write how many characters it takes at least, as `{name:<12}`",
+        ),
+        (
+            "n:<10000",
+            "a width is from 1 to 9999 characters, not 10000 @ n",
+            "write how many characters it takes at least, as `{name:<12}`",
+        ),
+        (
+            "n:>05",
+            "a `0` before the width already says which side the zeros go @ n",
+            "write `{n:05}` for zeros after the sign, or `{n:0>5}` before it",
+        ),
+        (
+            "n:09,",
+            "zeros and thousands separators don't go together @ n",
+            "fill with spaces, as `{n:9,}`, or drop the `,`",
+        ),
+        (
+            "name:05",
+            "zeros go before a number, and this is a str @ name",
+            "say the side to fill with them, as `{text:0>5}`",
+        ),
+        (
+            "name:<{n}",
+            "a format is written out, with no `{}` in it @ name",
+            "for a width that's worked out, pad the text, as `{str(value).rjust(width)}`, or `ljust` or `center`",
+        ),
+        (
+            "name:<9.2f",
+            "the format `<9.2f` doesn't apply to a str @ name",
+            "drop the format, or read the text as a number first, as `{float.parse(text)?:.2f}`",
+        ),
+        (
+            "n:x",
+            "Fennec has no format `x` @ n",
+            "a format is an optional width, as `<12`, `>8` or `02`, then `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{name:<12}`, `{x:>8.2f}` or `{n:,}`",
+        ),
+    ] {
+        assert_eq!(wrong(spec), [said, help], "{spec}");
+    }
 }

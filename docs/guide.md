@@ -390,20 +390,20 @@ struct Entry:
 
 def record(index: shared dict[str, Entry], path: str, hash: str):
     # one task at a time can change it
-    lock index as ref entries:
-        entries[path] = Entry(path=path, hash=hash)
+    lock ref index:
+        index[path] = Entry(path=path, hash=hash)
 
 def hash_of(index: shared dict[str, Entry], path: str) -> str?:
     # many tasks can read it at once
-    lock index as entries:
-        found = entries.get(path) else return None
+    lock index:
+        found = index.get(path) else return None
         return found.hash
 ```
 
-- `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
-- A crash inside `lock x as ref` puts back what the block changed, so nobody sees half a change.
+- `lock index:` reads, and `lock ref index:` changes. One reached by a path takes a name, as `lock rooms[name] as ref room:`. Any way out of the block releases it.
+- A crash inside `lock ref` puts back what the block changed, so nobody sees half a change.
 - Don't wait inside a lock, on the network or a channel. Wait first, then lock.
-- Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
+- Two values locked together go in one `lock`: `lock ref source, ref target:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
 Each value of a dict changes where it is with `for key, ref value in d.items():`, whether the dict is a `ref` of your own or what a `lock` holds:
@@ -415,8 +415,8 @@ struct Entry:
 
 ## Forgets the hash of each entry under `folder`, so the next save hashes it again.
 def forget(index: shared dict[str, Entry], folder: str):
-    lock index as ref entries:
-        for path, ref entry in entries.items():
+    lock ref index:
+        for path, ref entry in index.items():
             if path.startswith(folder):
                 entry.hash = ""
 ```
@@ -559,23 +559,23 @@ from std.net import Connection, NetError
 
 ## A client listed as here while its round runs, and taken off however the round ends.
 def present(here: shared set[str], peer: str) -> with str:
-    lock here as ref peers:
-        peers.add(peer)
+    lock ref here:
+        here.add(peer)
     # the caller's block runs here
     lend peer except:
         # the block failed, so the lines below won't run
-        lock here as ref peers:
-            peers.discard(peer)
-    lock here as ref peers:
-        peers.discard(peer)
+        lock ref here:
+            here.discard(peer)
+    lock ref here:
+        here.discard(peer)
 
 ## Sends back each line a client sends, with how many clients are here.
 def echo(conn: Connection, here: shared set[str]) fails NetError:
     with present(here, conn.peer) as peer:
         for line in conn.lines(timeout=30s)?:
             mut count = 0
-            lock here as peers:
-                count = len(peers)
+            lock here:
+                count = len(here)
             conn.write(f"{peer}, one of {count}: {line}\n")?
 
 def main(net: Net, stdout: Stdout):

@@ -429,6 +429,10 @@ hash = hash.wrapping_mul(16777619)
   `int` is `i64` and `float` is `f64`. <!-- claim: int-i64-float-f64 -->
   There's no 128-bit type and no platform-sized one, since `int` already indexes. <!-- claim: there-no-128-bit-type -->
 - A literal with nothing to go by is an `int` or a `float`, as today. <!-- claim: literal-with-nothing-go-int -->
+- A whole number written out is a `float` wherever one goes: `speed: float = 5`, `distance > 5`, `16.0 / 9`, `[0, 0.5, 1]` and `case 5:` over a `float`. <!-- claim: whole-number-written-out-float -->
+  Only one written out is: an `int` held in a name never turns into a `float` on its own, so `speed * count` is a compile error that says to write `float(...)` around `count`. <!-- claim: only-one-written-out-int -->
+  A whole number can be written in hex or binary, `0xFF8800` or `0b1010`, with `_` between digits where it helps. <!-- claim: whole-number-can-be-written -->
+  A whole number too big for a `float` to hold exactly is a compile error where a `float` goes. <!-- claim: whole-number-too-big-float -->
 - Mixing types, like `i32 + i64`, is a compile error that says to convert one side. <!-- claim: mixing-types-like-i32-i64 -->
   Widening is written too, as `i64(small)`, and can't fail. <!-- claim: widening-written-too-as-i64 -->
   `/` gives a `float` between integers of any one size, as between ints, and `//` keeps the size. <!-- claim: gives-float-between-integers-any -->
@@ -459,10 +463,9 @@ hash = hash.wrapping_mul(16777619)
   Not built yet: using the compiler's "never NaN" analysis to drop that cost where a value can't be NaN. <!-- claim: not-built-yet-using-compiler -->
 - `std.math`'s `Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3` and `Mat4` are `f32`, with `DVec3` and the other `D` types for doubles. <!-- claim: std-math-vec2-vec3-vec4 -->
   They're concrete types, not generic ones, and a generic version with an `f32` default could come later without breaking anything. <!-- claim: they-re-concrete-types-not -->
-  A number written out goes into them as an `f32`, as in `Vec3(x=1.5) * 2.0`, `max(speed, 0.5)` and `case 0.5:`. <!-- claim: number-written-out-goes-into -->
+  A number written out goes into them as an `f32`, as in `Vec3(x=1.5) * 2`, `max(speed, 0.5)` and `case 0.5:`. <!-- claim: number-written-out-goes-into -->
   Each matches glam's own type bit for bit: `Vec3` glam's `Vec3` worked a part at a time, its `scalar-math` way, since glam's SIMD sums add in a different order on each kind of machine, and `DVec3` glam's `DVec3`. <!-- claim: each-matches-glam-own-type -->
   Numbers written out and joined by arithmetic, like `16.0 / 9.0`, go in the same way wherever one alone would, and are worked out in `f32`. <!-- claim: numbers-written-out-joined-arithmetic -->
-  A float and a whole number written out don't mix: `16.0 / 9` is a compile error that says to write `float(...)` around the whole number, or write `9.0`. <!-- claim: float-whole-number-written-out-dont-mix -->
 
 ## Fixed-size arrays
 
@@ -548,7 +551,7 @@ Tables are for large, flat data. <!-- claim: tables-for-large-flat-data -->
 An `Id` is an index and the tag its `add` took, so it finds the right thing or nothing. <!-- claim: id-index-tag-add-took -->
 
 An `Id` made before a copy of a `Table` works in both copies, and one made after works only in the copy it was made in. <!-- claim: id-made-before-copy-table -->
-Each `add` gives its `Id` a tag no other `Id` has, which the item's slot keeps, so an `Id` finds its item or nothing however the `Table` was copied: changed after a copy, sent to a task, read out of a lock, or put back by a failed `lock ... as ref`. <!-- claim: each-add-gives-id-tag -->
+Each `add` gives its `Id` a tag no other `Id` has, which the item's slot keeps, so an `Id` finds its item or nothing however the `Table` was copied: changed after a copy, sent to a task, read out of a lock, or put back by a failed `lock ref`. <!-- claim: each-add-gives-id-tag -->
 A program never sees a tag: an `Id` doesn't print it, and two can't be ordered. <!-- claim: program-never-sees-tag-id -->
 
 An `Id` is local to its process's `Table`. <!-- claim: id-local-process-table -->
@@ -579,13 +582,13 @@ struct Scores:
 
 def record(scores: shared Scores, name: str, points: int):
     # one task at a time can change it
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 
 def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
-    lock scores as current:
-        return current.best.get(name) else 0
+    lock scores:
+        return scores.best.get(name) else 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -602,10 +605,12 @@ def main(stdout: Stdout):
   There's no top-level shared state, so a function's signature says what shared state it touches. <!-- claim: there-no-top-level-shared -->
 - Making one from a plain value is written out, as `shared scores = Scores()`. <!-- claim: making-one-from-plain-value -->
   A plain value never becomes `shared` at a call. <!-- claim: plain-value-never-becomes-shared -->
-- It's reached only inside `lock x as s:`, to read, or `lock x as ref s:`, to change. <!-- claim: reached-only-inside-lock-x -->
-  `s` takes a whole new value too, as a `ref` parameter does, so a `shared int` is counted with `lock count as ref n:` and `n += 1`. <!-- claim: s-takes-whole-new-value -->
+- It's reached only inside `lock scores:`, to read, or `lock ref scores:`, to change. <!-- claim: reached-only-inside-lock-x -->
+  In the block, `scores` is what it holds. <!-- claim: in-block-name-is-what-lock-holds -->
+  One reached by a path takes a name for the block, `lock rooms[name] as room:` or `lock rooms[name] as ref room:`, and any other may take one too. <!-- claim: one-reached-by-path-takes-name -->
+  What a `ref` holds takes a whole new value too, as a `ref` parameter does, so a `shared int` is counted with `lock ref count:` and `count += 1`. <!-- claim: s-takes-whole-new-value -->
   Any way out of the block releases it, `?`, `fail` and `return` included. <!-- claim: any-way-out-block-releases -->
-  Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash, a `fail` or a `?` leaving `lock ... as ref` undoes them, as When tasks stop or crash says. <!-- claim: leaving-with-return-break-continue -->
+  Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash, a `fail` or a `?` leaving a `lock` that takes it as `ref` undoes them, as When tasks stop or crash says. <!-- claim: leaving-with-return-break-continue -->
 - **No waiting inside a lock:** no channel sends or receives, pool takes, network calls, `clock.sleep`, `parallel`, a `lend`, or the end of a `with launch`. <!-- claim: no-waiting-inside-lock-no -->
   Printing and local files are fine. <!-- claim: printing-local-files-fine -->
   Wait first, then lock. <!-- claim: wait-first-then-lock -->
@@ -627,7 +632,7 @@ def main(stdout: Stdout):
 - It's shown as what it holds, read under its lock: printed, in an f-string, by `str`, and in a failed `assert`, as `Account(total=1)`. <!-- claim: shown-as-what-holds-read -->
 - A `shared` value is never compared, nor a value holding one: `==`, `!=` and `in` on one are compile errors, and so are `index`, `count` and `remove(item)` on a `list[shared T]`, and a generic's `T: Eq` given one. <!-- claim: shared-value-never-compared-nor -->
   What it holds would be read under its lock, and the answer would be old by the time it's used. <!-- claim: what-holds-would-read-under -->
-  Compare where it's true, inside the lock, as `lock ana, ben as left, right:` then `left == right`. <!-- claim: compare-where-true-inside-lock -->
+  Compare where it's true, inside the lock, as `lock ana, ben:` then `ana == ben`. <!-- claim: compare-where-true-inside-lock -->
   To ask whether two are the same one, compare the keys or `Id`s they were found by. <!-- claim: ask-whether-two-same-one -->
 - Inside a lock body nothing shows a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
   Use the name the lock gives, or do it after the block. <!-- claim: use-name-lock-gives-after -->
@@ -672,6 +677,8 @@ SQLite's transactions are sources too, in `std.sqlite`: `with db.transaction()? 
 - A struct holding something borrowed is borrowed too, so a wrapper like `LineProtocol(conn=conn)` works inside the block and can't leak out. <!-- claim: struct-holding-something-borrowed-borrowed -->
 - Several handles in one `with` open left to right and finish innermost first, as one `with` inside another. <!-- claim: several-handles-in-one-with -->
   If one fails to open, the ones already open run their `except:` cleanup. <!-- claim: if-one-fails-open-ones -->
+- Brackets around everything a `with` or a `lock` names, `with (a as x, b as y):`, change nothing and let it take several lines, with a comma after the last if you like. <!-- claim: brackets-around-everything-with-names -->
+  `fennec fmt` writes them when the statement is too long for one line, and gives each its own line. <!-- claim: fmt-writes-with-brackets-when-long -->
 - `conn.reader()` and `conn.writer()` give a connection's read and write sides, for one task reading while another writes. <!-- claim: with-conn-split-as-reader -->
   Several names split what a source lends as a tuple, `-> with (Reader, Writer)`, as `examples/with_several.fen` does. <!-- claim: several-names-split-what-source -->
   Not built yet: `with conn.split() as reader, writer:`, which gives both. <!-- claim: not-built-yet-conn-split -->
@@ -1404,6 +1411,11 @@ user = found else return f"Nobody here is called {name}."
   It's only for tests: anywhere else, a helper a test calls included, it's a compile error that points at `except why:`, which names a failure where it happens. <!-- claim: only-for-tests-anywhere-else -->
 - A one-line `x if condition else y` and a missing value's `else` can't share an expression without parentheses, since `ports.get(name) else 80 if given else 8080` reads two ways: write `ports.get(name) else (80 if given else 8080)`, or give one of them its own line. <!-- claim: one-line-x-if-condition -->
   `fennec fix` writes the parentheses the way it's read. <!-- claim: fennec-fix-writes-parentheses-way -->
+- Several values with commas between them are a tuple after `return`, and where several names are given one each: `return low, high` gives two values, and `front, back = back, front` swaps two. <!-- claim: several-values-with-commas-between -->
+  Brackets around them say the same, and `fennec fmt` takes them out, but it keeps them around a choice or a fallback, and writes them around values too long for one line. <!-- claim: brackets-around-them-say-same -->
+  A tuple kept under one name has its brackets, `point = (3, 4)`, since `point = 3, 4` is easy to write by mistake. <!-- claim: tuple-kept-under-one-name -->
+- `items * n` gives a new list of the items `n` times over, so `[0] * 100` is a hundred zeros. <!-- claim: items-n-gives-new-list -->
+  Each is a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own. <!-- claim: each-copy-own-0-3 -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
   A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->
@@ -1490,6 +1502,9 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. <!-- claim: len-builtin-like-sum-sorted -->
   `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. <!-- claim: len-x-calls-type-def -->
   `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`. <!-- claim: x-len-x-abs-value -->
+- A function a field holds is called as a method is: `button.on_click(3)`, where `on_click: (int) -> str` is a field of `Button`. <!-- claim: function-field-holds-called-as -->
+  One that may be missing is `((int) -> str)?`, and is called once it's been checked, as `if button.on_hover is not None:`. <!-- claim: one-that-may-be-missing -->
+  A type's method can't take the name of one of its fields, so `button.on_click(3)` means one thing. <!-- claim: type-method-cant-take-name -->
 - A function on a type is called with its brackets, even one that takes nothing: `Vec3.zero` is a compile error whose fix writes `Vec3.zero()`, and a name after a type without them is one of its cases, as `Light.Green`. <!-- claim: function-on-type-called-its-brackets -->
 - A value is shown by the name its type is written with, never with type arguments: a generic struct prints as `Holder(item=3)`, not `Holder[int](item=3)`, and a generic enum's case as `Choice.Picked(value=7)`, in `print`, an f-string, `str()` and a failed `assert`. <!-- claim: value-shown-name-type-written -->
 - `abs` is a builtin the same way: `abs(x)` for the numeric types, and for any type with `def abs(self) -> Self`, which `abs(x)` calls. <!-- claim: abs-builtin-same-way-abs -->
@@ -1724,9 +1739,14 @@ greeting = f"""
   A line of nothing but spaces may have fewer, and is empty. <!-- claim: line-nothing-but-spaces-may -->
   Text right after the opening `"""` isn't counted as indented. <!-- claim: text-right-after-opening-isnt -->
   When the closing `"""` comes after text on its line, nothing is taken off. <!-- claim: when-closing-comes-after-text -->
-- Escapes and `{}`s work as in a string on one line: `\n`, `\"` and the rest, and in an f-string each `{}` opens and closes on one line, with no `"` inside. <!-- claim: escapes-work-as-in-string -->
+- Escapes and `{}`s work as in a string on one line: `\n`, `\"` and the rest, and in an f-string each `{}` opens and closes on one line. <!-- claim: escapes-work-as-in-string -->
+  Inside a `{}`, a string is written as anywhere else, as in `f"{names["fox"]} is here"`, with no `\` before its quotes. <!-- claim: inside-string-written-as-anywhere -->
   `\"` writes a quote, so three in a row are written `\"\"\"`. <!-- claim: writes-quote-three-in-row -->
   A `\` can't end a line. <!-- claim: cant-end-line -->
+- A format after a `:` in a `{}` starts with a width if it has one, to line up columns: `{name:<12}` puts the text on the left of 12 characters, `{score:>6}` on the right and `{title:^20}` in the middle. <!-- claim: format-after-starts-with-width -->
+  With no side written, a number goes on the right and anything else on the left. <!-- claim: with-no-side-written-number -->
+  A character before the side fills the rest in place of spaces, as `{title:-^20}` does, and a `0` before the width fills with zeros after a number's sign, as `{day:02}` does. <!-- claim: character-before-side-fills-rest -->
+  Text already as wide is left whole, and the rest of the format goes after the width: `{price:>8.2f}`. <!-- claim: text-already-as-wide-left -->
 - A `"""` that's never closed is a compile error naming the line it opened on, which may be far above where the file ends. <!-- claim: never-closed-compile-error-naming -->
 - `fennec fmt` keeps what's between `"""`s byte for byte, and `fennec lint` and the language server read it as one string. <!-- claim: fennec-fmt-keeps-what-between -->
 

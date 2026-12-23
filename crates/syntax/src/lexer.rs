@@ -265,6 +265,11 @@ impl Lexer<'_> {
     }
 
     fn number(&mut self, start: usize) -> Result<(), Diagnostic> {
+        if self.peek(0) == Some('0')
+            && let Some(base) = self.peek(1).and_then(Base::of)
+        {
+            return self.based_number(start, base);
+        }
         self.digits();
         let mut is_float = false;
         if self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
@@ -306,12 +311,37 @@ impl Lexer<'_> {
                 .map(Tok::Float)
                 .map_err(|_| Diagnostic::new("this isn't a valid number", self.span(start)))?
         } else {
-            text.parse().map(Tok::Int).map_err(|_| {
-                Diagnostic::new("this number is too big for an int", self.span(start))
-                    .with_help("ints are 64-bit: the largest is 9_223_372_036_854_775_807")
-            })?
+            text.parse().map(Tok::Int).map_err(|_| too_big(self.span(start)))?
         };
         self.push(tok, start);
+        Ok(())
+    }
+
+    /// `0xFF8800`, a whole number in hex, or `0b1010`, in binary, with `_` between digits where it
+    /// helps.
+    fn based_number(&mut self, start: usize, base: Base) -> Result<(), Diagnostic> {
+        self.pos += 2;
+        while self.peek(0).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            self.bump();
+        }
+        let written = self.source.get(start..self.offset()).unwrap_or("");
+        let digits: String = written.chars().skip(2).filter(|&c| c != '_').collect();
+        let (name, example) = (base.name(), base.example());
+        if let Some(at) = written.char_indices().skip(2).find(|&(_, c)| c != '_' && !c.is_digit(base.size()))
+        {
+            let place = start + at.0;
+            return Err(Diagnostic::new(
+                format!("`{}` isn't a digit of a {name} number", at.1),
+                Span::new(place, place + 1).shifted(self.base),
+            )
+            .with_help(format!("a {name} number is written like `{example}`")));
+        }
+        if digits.is_empty() {
+            return Err(Diagnostic::new(format!("`{written}` has no digits after it"), self.span(start))
+                .with_help(format!("a {name} number is written like `{example}`")));
+        }
+        let value = i64::from_str_radix(&digits, base.size()).map_err(|_| too_big(self.span(start)))?;
+        self.push(Tok::Int(value), start);
         Ok(())
     }
 
@@ -646,8 +676,9 @@ impl Lexer<'_> {
                 }
                 Some('\\') if kind != Quoted::Raw => text.push(self.escape(start)?),
                 Some('{' | '}') if matches!(kind, Quoted::Formatted | Quoted::Template) => {
-                    if self.peek(0) == Some('{') && self.peek(1) != Some('{') {
-                        self.brace_on_its_line()?;
+                    let opens = self.peek(0) == Some('{') && self.peek(1) != Some('{');
+                    if opens && self.brace_end(self.pos + 1).is_none() {
+                        return Err(self.brace_not_closed(self.pos));
                     }
                     self.fstring_brace(start, &mut text, &mut parts)?;
                 }
@@ -672,24 +703,6 @@ impl Lexer<'_> {
         Ok(())
     }
 
-    /// A `{` in a `"""` string closes on its own line and holds no `"`, as in a string on one line.
-    fn brace_on_its_line(&self) -> Result<(), Diagnostic> {
-        let mut nesting = 0_usize;
-        let mut at = self.pos + 1;
-        loop {
-            match self.char_at(at) {
-                None | Some('\n') => return Err(self.brace_not_closed(self.pos)),
-                Some('"') => return Err(self.quote_in_braces(self.pos, at)),
-                Some('(' | '[' | '{') => nesting += 1,
-                Some(')' | ']') => nesting = nesting.saturating_sub(1),
-                Some('}') if nesting == 0 => return Ok(()),
-                Some('}') => nesting -= 1,
-                Some(_) => {}
-            }
-            at = self.after(at);
-        }
-    }
-
     /// A `{` at byte `brace` that isn't closed on its line.
     fn brace_not_closed(&self, brace: usize) -> Diagnostic {
         let at = Span::new(self.offset_at(brace), self.offset_at(brace)).shifted(self.base);
@@ -697,44 +710,77 @@ impl Lexer<'_> {
             .with_help("close it with `}` on the same line, or write `{{` for a brace")
     }
 
-    /// A `"` at byte `quote` inside the `{}` that opens at byte `brace`. Where the `{}` closes on
-    /// its line, reading the `"`s in it as strings, the help names its value before the string:
-    /// `{found["squares"]}` gives `squares = found["squares"]`. Where it doesn't, the `"` ended
-    /// the string before any `}`, so the `{` is what's said.
-    fn quote_in_braces(&self, brace: usize, quote: usize) -> Diagnostic {
-        let Some(written) = self.braced_with_quotes(brace + 1) else {
-            return self.brace_not_closed(brace);
-        };
-        let name = quoted_name(&written).unwrap_or("value");
-        let at = Span::new(self.offset_at(quote), self.offset_at(quote) + 1).shifted(self.base);
-        Diagnostic::new("a `\"` can't go inside `{}` in a string", at).with_help(format!(
-            "give the value a name before the string, as `{name} = {written}`, and write `{{{name}}}` in it"
-        ))
-    }
-
-    /// What's written in the `{}` whose text starts at byte `inside`, up to its `}` or its
-    /// format's `:`, reading `"`s as strings. None where the `}` isn't on the same line.
-    fn braced_with_quotes(&self, inside: usize) -> Option<String> {
-        let (mut nesting, mut quoted, mut spec) = (0_usize, false, None);
+    /// Where the `{}` whose text starts at byte `inside` ends, and its format's `:` if it has one: at
+    /// its `}`, past any string in it, as in `{names["fox"]}`, whatever that string holds. None
+    /// where the line ends first.
+    fn brace_end(&self, inside: usize) -> Option<(usize, Option<usize>)> {
+        let bytes = self.source.as_bytes();
+        let mut open = vec![Open::Brace(0)];
+        let mut spec = None;
         let mut at = inside;
         loop {
-            match self.char_at(at)? {
-                '\n' => return None,
-                '"' => quoted = !quoted,
-                _ if quoted => {}
-                '(' | '[' | '{' => nesting += 1,
-                ')' | ']' => nesting = nesting.saturating_sub(1),
-                ':' if nesting == 0 && spec.is_none() => spec = Some(at),
-                '}' if nesting == 0 => {
-                    // A `"` written `\"`, as a string escapes one, is a `"` here too.
-                    let written = self.source.get(inside..spec.unwrap_or(at))?.trim();
-                    return Some(written.replace("\\\"", "\""));
+            let byte = *bytes.get(at).filter(|byte| **byte != b'\n')?;
+            let next = bytes.get(at + 1).copied();
+            let depth = open.len();
+            match (open.last_mut()?, byte) {
+                // `\"`, for `escaped_quotes` to say.
+                (Open::Brace(_), b'\\') if next == Some(b'"') => return None,
+                (Open::Brace(_), b'"') => {
+                    // The letter before a string says what it is, unless it ends a longer word.
+                    let letter = at.checked_sub(1).filter(|&before| before >= inside);
+                    let alone = |before: usize| {
+                        before == inside
+                            || !bytes.get(before - 1).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    };
+                    let kind = letter.filter(|&before| alone(before)).and_then(|before| bytes.get(before));
+                    open.push(Open::Text {
+                        formatted: matches!(kind, Some(b'f' | b't')),
+                        raw: kind == Some(&b'r'),
+                    });
                 }
-                '}' => nesting -= 1,
+                (Open::Brace(0), b'}') => {
+                    open.pop();
+                    if open.is_empty() {
+                        return Some((at, spec));
+                    }
+                }
+                (Open::Brace(brackets), b'(' | b'[' | b'{') => *brackets += 1,
+                (Open::Brace(brackets), b')' | b']' | b'}') => *brackets = brackets.saturating_sub(1),
+                (Open::Brace(0), b':') if depth == 1 && spec.is_none() => spec = Some(at),
+                (Open::Text { .. }, b'"') => {
+                    open.pop();
+                }
+                (Open::Text { raw: false, .. }, b'\\') if next != Some(b'\n') => at += 1,
+                (Open::Text { formatted: true, .. }, b'{') if next == Some(b'{') => at += 1,
+                (Open::Text { formatted: true, .. }, b'{') => open.push(Open::Brace(0)),
                 _ => {}
             }
-            at = self.after(at);
+            at += 1;
         }
+    }
+
+    /// A `\"` in the `{}` whose text is `written`, from byte `inside`: a string there is written as
+    /// it is anywhere else.
+    fn escaped_quotes(&self, inside: usize, written: &str) -> Option<Diagnostic> {
+        let mut quoted = false;
+        let mut wrong = Vec::new();
+        for (at, c) in written.char_indices() {
+            match c {
+                '\\' if !quoted || !wrong.is_empty() => {
+                    if written.get(at + 1..).is_some_and(|rest| rest.starts_with('"')) {
+                        wrong.push(inside + at);
+                    }
+                }
+                '"' => quoted = !quoted,
+                _ => {}
+            }
+        }
+        let first = *wrong.first()?;
+        let span = |at: usize| Span::new(at, at + 1).shifted(self.base);
+        let plain = written.replace("\\\"", "\"");
+        let said = Diagnostic::new("a string inside `{}` needs no `\\` before its `\"`s", span(first))
+            .with_help(format!("write `{{{plain}}}`"));
+        Some(wrong.into_iter().fold(said, |said, at| said.with_fix(span(at), "")))
     }
 
     /// A `"""` with no `"""` after it, named by the line it's on, which may be far above where
@@ -764,42 +810,76 @@ impl Lexer<'_> {
 
     /// Reads `{expression}` or `{expression:spec}` inside an f-string.
     fn fstring_expr(&mut self, start: usize) -> Result<FPart, Diagnostic> {
+        let brace = self.pos;
         self.bump();
         let expr_start = self.offset();
-        let mut nesting = 0_usize;
-        let mut spec_start = None;
-        loop {
-            match self.peek(0) {
-                None | Some('\n') => return Err(self.unterminated(start)),
-                // The `{` is the byte before the expression.
-                Some('"') => return Err(self.quote_in_braces(expr_start - 1, self.pos)),
-                Some('(' | '[' | '{') => nesting += 1,
-                Some(')' | ']') => nesting = nesting.saturating_sub(1),
-                Some('}') if nesting == 0 => break,
-                Some('}') => nesting -= 1,
-                Some(':') if nesting == 0 && spec_start.is_none() => spec_start = Some(self.offset()),
-                Some(_) => {}
-            }
-            self.bump();
+        let line = self.source.get(expr_start..).unwrap_or("").lines().next().unwrap_or("");
+        let Some((end, spec_start)) = self.brace_end(expr_start) else {
+            return Err(match self.escaped_quotes(expr_start, line.split('}').next().unwrap_or(line)) {
+                Some(escaped) if line.contains('}') => escaped,
+                _ if line.contains('"') => self.brace_not_closed(brace),
+                _ => self.unterminated(start),
+            });
+        };
+        let source = self.source.get(expr_start..spec_start.unwrap_or(end)).unwrap_or("").to_owned();
+        if let Some(escaped) = self.escaped_quotes(expr_start, &source) {
+            return Err(escaped);
         }
-        let end = self.offset();
-        self.bump();
-        let expr_end = spec_start.unwrap_or(end);
-        let source = self.source.get(expr_start..expr_end).unwrap_or("").to_owned();
+        self.pos = end + 1;
         let spec = spec_start.and_then(|at| self.source.get(at + 1..end)).map(str::to_owned);
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
         Ok(FPart::Expr { source, offset, spec })
     }
 }
 
-/// The text of the first string in `written`, where it would do as a local's name: `squares` in
-/// `found["squares"]`.
-fn quoted_name(written: &str) -> Option<&str> {
-    let text = written.split('"').nth(1)?;
-    let mut chars = text.chars();
-    let starts = chars.next().is_some_and(|first| first.is_ascii_lowercase() || first == '_');
-    let fits = starts && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    (fits && Kw::from_word(text).is_none()).then_some(text)
+fn too_big(span: Span) -> Diagnostic {
+    Diagnostic::new("this number is too big for an int", span)
+        .with_help("ints are 64-bit: the largest is 9_223_372_036_854_775_807")
+}
+
+/// What a number written with a letter after its `0` counts in.
+#[derive(Clone, Copy)]
+enum Base {
+    Hex,
+    Binary,
+}
+
+impl Base {
+    fn of(letter: char) -> Option<Base> {
+        match letter {
+            'x' => Some(Base::Hex),
+            'b' => Some(Base::Binary),
+            _ => None,
+        }
+    }
+
+    fn size(self) -> u32 {
+        match self {
+            Base::Hex => 16,
+            Base::Binary => 2,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Base::Hex => "hex",
+            Base::Binary => "binary",
+        }
+    }
+
+    fn example(self) -> &'static str {
+        match self {
+            Base::Hex => "0xFF8800",
+            Base::Binary => "0b1010",
+        }
+    }
+}
+
+/// What's open while the end of a `{}` in a string is looked for: a brace, with how many brackets
+/// are open in it, or a string.
+enum Open {
+    Brace(usize),
+    Text { formatted: bool, raw: bool },
 }
 
 /// What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
@@ -894,7 +974,7 @@ fn part_nanos(number: &str, per: i128) -> Result<i128, bool> {
 #[cfg(test)]
 mod tests {
     use super::lex;
-    use crate::token::Tok;
+    use crate::token::{FPart, Tok};
 
     #[test]
     fn blocks_still_open_at_the_end_are_closed() {
@@ -995,39 +1075,77 @@ mod tests {
         assert_eq!(said, "a `\\` can't end a line in a string");
         let (said, _) = wrong("x = f\"\"\"\n    {a\n    }\n    \"\"\"\n", "{");
         assert_eq!(said, "this `{` isn't closed on its line");
-        let (said, _) = wrong("x = f\"\"\"\n    {d[\"k\"]}\n    \"\"\"\n", "\"k");
-        assert_eq!(said, "a `\"` can't go inside `{}` in a string");
     }
 
-    /// A `"` in an f-string's `{}` on one line is said where it is, as in a `"""` string, not as a
-    /// string that never ends. The help names the value before the string, by the key where
-    /// that's a name. A `"` before any `}` says the `{` isn't closed.
+    /// What's in an f-string's `{}` is read as code is, so a string goes there, one with a `}` or
+    /// a `:` in it included, and so does another f-string.
     #[test]
-    fn a_quote_in_an_f_string_s_braces_says_to_name_the_value_first() {
+    fn a_string_goes_inside_an_f_strings_braces() {
+        let parts = |source: &str| match lex(source, 0).unwrap().remove(0).tok {
+            Tok::FStr(parts) => parts,
+            other => panic!("{source} isn't an f-string: {other:?}"),
+        };
+        let code = |source: &str, offset: u32, spec: Option<&str>| FPart::Expr {
+            source: source.to_owned(),
+            offset,
+            spec: spec.map(str::to_owned),
+        };
+        assert_eq!(parts("f\"{found[\"a }: b\"]:>5}\""), [code("found[\"a }: b\"]", 3, Some(">5"))]);
+        assert_eq!(
+            parts("f\"{f\"{a}\" + \"}\"}!\""),
+            [code("f\"{a}\" + \"}\"", 3, None), FPart::Text("!".to_owned())]
+        );
+        assert_eq!(parts("f\"{f\"{d[\"k\"]}{{\"}\""), [code("f\"{d[\"k\"]}{{\"", 3, None)]);
+        assert_eq!(parts("f\"{r\"\\\"}\""), [code("r\"\\\"", 3, None)]);
+        assert_eq!(parts("f\"{f(\"a\\\"}\")}\""), [code("f(\"a\\\"}\")", 3, None)]);
+        assert_eq!(
+            parts("f\"\"\"\n    {d[\"k\"]}\"\"\""),
+            [FPart::Text("    ".to_owned()), code("d[\"k\"]", 10, None)]
+        );
+    }
+
+    /// A `{` never closed is said where it is, and a `"` in one written `\"` is told it needs no `\`.
+    #[test]
+    fn a_brace_left_open_or_a_quote_escaped_in_one_says_what_to_write() {
         let wrong = |source: &str, at: &str| {
             let problem = lex(source, 0).unwrap_err();
             let place = u32::try_from(source.find(at).unwrap()).unwrap();
             assert_eq!(problem.span.start, place, "{source}: {}", problem.message);
-            (problem.message, problem.help.unwrap_or_default())
+            (problem.message, problem.help.unwrap_or_default(), problem.fixes.len())
         };
-        let (said, help) = wrong("x = f\"{found[\"squares\"]} squares\"\n", "\"squares");
-        assert_eq!(said, "a `\"` can't go inside `{}` in a string");
-        assert_eq!(
-            help,
-            "give the value a name before the string, as `squares = found[\"squares\"]`, and write `{squares}` in it"
-        );
-        let (_, help) = wrong("x = f\"{found[\"Top score\"]:>5}\"\n", "\"Top");
-        assert!(help.contains("as `value = found[\"Top score\"]`, and write `{value}`"), "{help}");
-        let (_, help) = wrong("x = f\"{found[\"for\"]}\"\n", "\"for");
-        assert!(help.contains("as `value = found[\"for\"]`"), "{help}");
-        let (said, help) = wrong("x = f\"{total\"\n", "{");
+        let (said, help, _) = wrong("x = f\"{total\"\n", "{");
         assert_eq!(said, "this `{` isn't closed on its line");
         assert_eq!(help, "close it with `}` on the same line, or write `{{` for a brace");
-        let (_, help) = wrong("x = f\"\"\"\n    {d[\"k\"]}\n    \"\"\"\n", "\"k");
-        assert!(help.contains("as `k = d[\"k\"]`, and write `{k}`"), "{help}");
-        // A `"` written `\"`, as a string escapes one, is a `"` there too, and is shown as one.
-        let (said, help) = wrong("x = f\"{f(\\\"x\\\")}\"\n", "\"x");
-        assert_eq!(said, "a `\"` can't go inside `{}` in a string");
-        assert!(help.contains("as `x = f(\"x\")`, and write `{x}`"), "{help}");
+        let (said, ..) = wrong("x = f\"{total\n", "f\"");
+        assert_eq!(said, "this string never ends");
+        let (said, ..) = wrong("x = f\"\"\"\n    {total\n    \"\"\"\n", "{");
+        assert_eq!(said, "this `{` isn't closed on its line");
+        // A `"` written `\"`, as a string escapes one.
+        let (said, help, fixes) = wrong("x = f\"{f(\\\"x\\\")} and {y}\"\n", "\\\"x");
+        assert_eq!(said, "a string inside `{}` needs no `\\` before its `\"`s");
+        assert_eq!((help.as_str(), fixes), ("write `{f(\"x\")}`", 2));
+    }
+
+    #[test]
+    fn whole_numbers_are_written_in_hex_and_binary_too() {
+        let number = |source: &str| lex(source, 0).map(|mut tokens| tokens.remove(0).tok);
+        for (source, value) in [
+            ("0xFF8800", 0x00FF_8800),
+            ("0xff_ff", 0xFFFF),
+            ("0b1010", 10),
+            ("0x7fff_ffff_ffff_ffff", i64::MAX),
+        ] {
+            assert_eq!(number(source).unwrap(), Tok::Int(value), "{source}");
+        }
+        for (source, at, message) in [
+            ("0x", 0, "`0x` has no digits after it"),
+            ("0b_", 0, "`0b_` has no digits after it"),
+            ("0xFG", 3, "`G` isn't a digit of a hex number"),
+            ("0b12", 3, "`2` isn't a digit of a binary number"),
+            ("0x8000_0000_0000_0000", 0, "this number is too big for an int"),
+        ] {
+            let problem = number(source).unwrap_err();
+            assert_eq!((problem.span.start, problem.message.as_str()), (at, message), "{source}");
+        }
     }
 }

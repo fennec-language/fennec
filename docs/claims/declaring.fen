@@ -4,11 +4,11 @@ struct Scores:
     best = dict[str, int]()
 
 def record(scores: shared Scores, name: str):
-    lock scores as ref current:
-        current.best[name] = 1
+    lock ref scores:
+        scores.best[name] = 1
 
 def main(stdout: Stdout):
     shared scores = Scores()
     record(scores, name="ana")
-    lock scores as current:
-        stdout.print(current)
+    lock scores:
+        stdout.print(scores)

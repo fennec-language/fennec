@@ -114,7 +114,7 @@ impl FnCx<'_> {
         if let Some(outer) = self.lock.clone() {
             self.error(
                 Diagnostic::new(format!("this `lock` waits for another lock {outer}"), value.span).with_help(
-                    "take them in one `lock`, like `lock a, b as ref x, ref y:`, so they can't be taken in opposite orders",
+                    "take them in one `lock`, like `lock ref a, ref b:`, so they can't be taken in opposite orders",
                 ),
             );
         }
@@ -167,6 +167,9 @@ impl FnCx<'_> {
             };
             let message = format!("this `lock` takes `{path}` twice, but it's one `shared` value");
             let help = match names.get(first) {
+                Some(held) if held.name == path => {
+                    format!("take it once, as `lock ref {path}:`, and use it for both")
+                }
                 Some(held) => format!(
                     "take it once, as `lock {path} as ref {}:`, and use `{}` for both",
                     held.name, held.name
@@ -205,9 +208,14 @@ impl FnCx<'_> {
         }
         let written = fennec_syntax::dotted(object).unwrap_or_else(|| "it".to_owned());
         let message = format!("`{written}` is `shared`, so it's reached inside a `lock`");
-        self.error(Diagnostic::new(message, span).with_help(format!(
-            "write `lock {written} as current:` around this to read it, or `lock {written} as ref current:` to change it"
-        )));
+        let help = if written.contains('.') {
+            format!(
+                "write `lock {written} as current:` around this to read it, or `lock {written} as ref current:` to change it"
+            )
+        } else {
+            format!("write `lock {written}:` around this to read it, or `lock ref {written}:` to change it")
+        };
+        self.error(Diagnostic::new(message, span).with_help(help));
         true
     }
 }

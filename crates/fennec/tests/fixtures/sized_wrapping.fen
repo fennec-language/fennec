@@ -38,7 +38,7 @@ def check_i8(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (i8(x), i8(y))
+            a, b = i8(x), i8(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -96,7 +96,7 @@ def check_i16(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (i16(x), i16(y))
+            a, b = i16(x), i16(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -163,7 +163,7 @@ def check_i32(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (i32(x), i32(y))
+            a, b = i32(x), i32(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -221,7 +221,7 @@ def check_u8(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (u8(x), u8(y))
+            a, b = u8(x), u8(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -279,7 +279,7 @@ def check_u16(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (u16(x), u16(y))
+            a, b = u16(x), u16(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -309,7 +309,7 @@ def u32_wrapping_sub(left: u32, right: u32) -> u32:
 
 def u32_wrapping_mul(left: u32, right: u32) -> u32:
     # In two halves of `right`, so no product is past what an `int` holds.
-    (a, b) = (int(left), int(right))
+    a, b = int(left), int(right)
     high = a * (b >> 16) % 4294967296
     return u32((high * 65536 + a * (b & 65535)) % 4294967296)
 
@@ -326,7 +326,7 @@ def u32_saturating_sub(left: u32, right: u32) -> u32:
     return u32(whole)
 
 def u32_saturating_mul(left: u32, right: u32) -> u32:
-    (a, b) = (int(left), int(right))
+    a, b = int(left), int(right)
     # Checked by division first, so no product is past what an `int` holds.
     if a != 0 and b > 4294967295 // a: return u32(4294967295)
     return u32(a * b)
@@ -340,7 +340,7 @@ def check_u32(stdout: Stdout) -> int:
     mut wrong = 0
     for x in values:
         for y in values:
-            (a, b) = (u32(x), u32(y))
+            a, b = u32(x), u32(y)
             got = [
                 a.wrapping_add(b),
                 a.wrapping_sub(b),
@@ -375,8 +375,8 @@ def u64_wrapping_sub(a: u64, b: u64) -> u64:
 
 def u64_wrapping_mul(a: u64, b: u64) -> u64:
     low = u64(4294967295)
-    (a_low, a_high) = (a & low, a >> 32)
-    (b_low, b_high) = (b & low, b >> 32)
+    a_low, a_high = a & low, a >> 32
+    b_low, b_high = b & low, b >> 32
     crossed = ((a_high * b_low) & low) + ((a_low * b_high) & low)
     return u64_wrapping_add(a_low * b_low, (crossed & low) << 32)
 

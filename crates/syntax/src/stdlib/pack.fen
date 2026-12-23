@@ -398,9 +398,9 @@ export struct Unpacker:
                 fail self._fail(at, "a number is written in more bytes than it needs")
             n = n | ((b & 127) << shift)
             place += 1
-            if b < 128: return (n, place)
+            if b < 128: return n, place
             shift += 7
-        return (0, -1)
+        return 0, -1
 
     ## `None` when what's left ends partway, on a stream that has more to come, and a failure in
     ## bytes that are all there are.

@@ -762,14 +762,24 @@ impl FnCx<'_> {
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
-            let pairs = match over.type_name() {
-                Some("SortedMap") => true,
-                _ => matches!(over, Type::Dict(..)),
+            let place = crate::loops::place_text(iter);
+            let names_text = names.join(", ");
+            let told = match (&over, over.type_name()) {
+                (Type::Dict(..), _) | (_, Some("SortedMap")) => Some((
+                    format!("a loop over {} gives its keys, one name each", crate::types::a(&over)),
+                    format!("go over both with `for {names_text} in {place}.items()`"),
+                )),
+                (Type::Table(_), _) => Some((
+                    format!("a loop over {} gives its items, one name each", crate::types::a(&over)),
+                    format!("go over each `Id` and its item with `for {names_text} in {place}.items()`"),
+                )),
+                (Type::List(held) | Type::Set(held) | Type::Array(held, _), _) => Some((
+                    format!("can't unpack {} into 2 names", crate::types::a(held)),
+                    format!("to count them, write `for {names_text} in enumerate({place})`"),
+                )),
+                _ => None,
             };
-            if pairs {
-                let place = crate::loops::place_text(iter);
-                let message = format!("a loop over {} gives its keys, one name each", crate::types::a(&over));
-                let help = format!("go over both with `for {} in {place}.items()`", names.join(", "));
+            if let Some((message, help)) = told {
                 self.error(Diagnostic::new(message, iter.span).with_help(help));
                 self.bind_names(names, &Type::Unknown, is_mut, (iter.span, span));
                 return;
@@ -808,10 +818,19 @@ impl FnCx<'_> {
                 self.checker.fits(ty, &tuple);
                 return parts;
             }
-            other => self.error(Diagnostic::new(
-                format!("can't unpack {} into {count} names", article(&other.kind())),
-                span,
-            )),
+            other => {
+                let message = format!("can't unpack {} into {count} names", article(&other.kind()));
+                let problem = Diagnostic::new(message, span);
+                self.error(match other {
+                    Type::List(_) | Type::Array(..) => {
+                        problem.with_help("take its items one at a time, as `first = items[0]`")
+                    }
+                    Type::Named(_) | Type::Generic(..) => {
+                        problem.with_help("read its fields by name, as `spot.x`")
+                    }
+                    _ => problem,
+                });
+            }
         }
         vec![Type::Unknown; count]
     }

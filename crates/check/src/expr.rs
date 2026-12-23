@@ -942,6 +942,10 @@ impl FnCx<'_> {
             self.error(mixed_sizes(op, left, right, span));
             return Type::Unknown;
         }
+        if *left == Type::Int && matches!(right, Type::Sized(num) if !num.is_float()) {
+            self.error(mixed_sizes(op, left, right, span));
+            return Type::Unknown;
+        }
         for side in [left, right] {
             if !matches!(side, Type::Int | Type::Unknown) {
                 self.error(not_bits(op, op.symbol(), side, span));
@@ -982,7 +986,15 @@ impl FnCx<'_> {
         }
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
-            let fix = format!("look for {} instead, converting it first, as `str(x)`", a(&held));
+            let convert = match (&held, item) {
+                (Type::Int | Type::Float | Type::Sized(_), Type::Str) => {
+                    format!(", converting it first, as `{held}.parse(text)?`")
+                }
+                (Type::Int | Type::Float | Type::Sized(_), Type::Int | Type::Float | Type::Sized(_))
+                | (Type::Str, _) => format!(", converting it first, as `{held}(x)`"),
+                _ => String::new(),
+            };
+            let fix = format!("look for {} instead{convert}", a(&held));
             self.error(Diagnostic::new(message, span).with_help(fix));
         }
     }

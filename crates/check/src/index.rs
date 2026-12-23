@@ -215,6 +215,9 @@ impl FnCx<'_> {
 /// How to turn `actual` into the `expected` index or key.
 fn convert_help(expected: &Type, actual: &Type) -> String {
     match (expected, actual) {
+        (other, Type::Optional(held)) if **held == *other => {
+            "check with `if x is None:` first, or give a default with `else`".to_owned()
+        }
         (Type::Int, Type::Str | Type::LiteralStr) => {
             "read the text as a number, as `items[int.parse(text)?]`".to_string()
         }

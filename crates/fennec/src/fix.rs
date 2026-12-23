@@ -33,6 +33,7 @@ pub(crate) fn fix(path: &str) -> ExitCode {
             lints.extend(fennec_lint::needless_conversions(&program.module, &program.sources));
             lints.extend(fennec_lint::double_lookups(&program.module, &program.sources));
             lints.extend(fennec_lint::self_compares(&program.module, &program.sources));
+            lints.extend(fennec_lint::needless_elses(&program.module));
             let mut diagnostics: Vec<_> = lints.into_iter().map(|lint| lint.diagnostic).collect();
             program.no_fixes_in_dependencies(&mut diagnostics);
             let changed = program.own_changes(program.sources.fixed(&diagnostics));

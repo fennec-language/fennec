@@ -570,6 +570,37 @@ fn comparing_a_value_with_itself_is_a_mistake() {
     assert_eq!(self_compares(field), ["`unit.size == unit.size` is always True"]);
 }
 
+/// How many `needless-else` finds in a function's body, given `names`, `counts`, `held` and `at`.
+fn needless_elses(body: &str) -> usize {
+    let source = format!(
+        "def f(names: list[str], counts: dict[str, int], held: list[int?], at: int) -> int:\n    {body}\n"
+    );
+    let Ok(module) = parse_at(&source, 0) else { return usize::MAX };
+    assert!(fennec_check::check_typed(&module).is_ok(), "it has to check to say anything: {source}");
+    fennec_lint::needless_elses(&module).len()
+}
+
+#[test]
+fn an_else_after_what_is_never_none_is_a_mistake() {
+    for body in [
+        "return counts[\"a\"] else 0",
+        "return len(names[at] else \"\")",
+        "return max(counts.values()) else 0",
+        "return len(min(names, key=(name) => len(name)) else return 0)",
+        "first = names[0] else return 0\n    return len(first)",
+    ] {
+        assert_eq!(needless_elses(body), 1, "{body}");
+    }
+    for body in [
+        "return counts.get(\"a\") else 0",
+        "return held[at] else 0",
+        "return max(at, 1)",
+        "return counts[\"a\"] if \"a\" in counts else 0",
+    ] {
+        assert_eq!(needless_elses(body), 0, "{body}");
+    }
+}
+
 #[test]
 fn comparing_what_may_differ_says_nothing() {
     for source in [

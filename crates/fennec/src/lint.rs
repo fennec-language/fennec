@@ -531,6 +531,7 @@ fn errors_of(
     whole.extend(fennec_lint::stale_copies(module, sources));
     whole.extend(fennec_lint::double_lookups(module, sources));
     whole.extend(fennec_lint::self_compares(module, sources));
+    whole.extend(fennec_lint::needless_elses(module));
     whole.retain(|lint| program.is_own(lint.diagnostic.span));
     for lint in whole.into_iter().filter(|lint| lint.severity == fennec_lint::Severity::Error) {
         let fixable = !lint.diagnostic.fixes.is_empty();

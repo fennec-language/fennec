@@ -1,0 +1,7 @@
+error: a string can't start with `b`
+ --> examples/errors/bytes_in_quotes.fen:2:12
+  |
+2 |     data = b"abc"
+  |            ^
+  |
+  = help: make bytes from text, as `"abc".encode()`

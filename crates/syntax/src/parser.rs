@@ -452,12 +452,18 @@ impl Parser {
                 self.advance();
                 Ok(name)
             }
-            Tok::Kw(Kw::Reserved(word)) => Err(self.reserved(word)),
-            Tok::Kw(_) => Err(self
-                .unexpected(what)
-                .with_help(format!("{} is a keyword, so it can't be a name", describe(self.peek())))),
+            Tok::Kw(_) => Err(self.keyword(what)),
             _ => Err(self.unexpected(what)),
         }
+    }
+
+    /// A keyword where a name goes.
+    fn keyword(&self, what: &str) -> Diagnostic {
+        if let Tok::Kw(Kw::Reserved(word)) = self.peek() {
+            return self.reserved(word);
+        }
+        self.unexpected(what)
+            .with_help(format!("{} is a keyword, so it can't be a name", describe(self.peek())))
     }
 
     fn reserved(&self, word: &str) -> Diagnostic {
@@ -550,7 +556,10 @@ impl Parser {
             "struct" | "shared" | "enum" | "error" | "interface" | "extend" => {
                 matches!(self.peek_at(1), Tok::Name(_))
             }
-            "type" => matches!((self.peek_at(1), self.peek_at(2)), (Tok::Name(_), Tok::P(Punct::Assign))),
+            "type" => matches!(
+                (self.peek_at(1), self.peek_at(2)),
+                (Tok::Name(_), Tok::P(Punct::Assign | Punct::LBracket))
+            ),
             "test" | "bench" => matches!(self.peek_at(1), Tok::Str(_)),
             _ => false,
         }
@@ -567,6 +576,15 @@ impl Parser {
             "extend" => self.extension(start),
             "type" => {
                 let name = self.name("a type name")?;
+                if self.at_p(Punct::LBracket) {
+                    return Err(Diagnostic::new(
+                        "a type's other name can't have type parameters",
+                        self.span(),
+                    )
+                    .with_help(
+                        "write the type out where it's used, or make it a struct, as `struct Box[T]:`",
+                    ));
+                }
                 self.expect_p(Punct::Assign)?;
                 let ty = self.type_expr()?;
                 let span = start.to(self.prev_span());
@@ -600,6 +618,12 @@ impl Parser {
         let name = self.name("a type name")?;
         let generics = self.generic_params()?;
         let span = start.to(self.prev_span());
+        // Python's `class Circle(Shape):`.
+        if self.at_p(Punct::LParen) {
+            return Err(Diagnostic::new("a type isn't made from another", self.span()).with_help(
+                "take the brackets off: a type fits an interface by having its methods, and holds another type in a field",
+            ));
+        }
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
         let mut def = TypeDef {
@@ -742,6 +766,10 @@ impl Parser {
         while !self.eat(&Tok::Dedent) && !self.at(&Tok::Eof) {
             if !self.eat_kw(Kw::Pass) {
                 methods.push(self.signature()?);
+                if self.at_p(Punct::Colon) {
+                    return Err(Diagnostic::new("an interface's method has no body", self.span())
+                        .with_help("end the line here: each type that fits the interface writes its own"));
+                }
             }
             self.end_line()?;
         }

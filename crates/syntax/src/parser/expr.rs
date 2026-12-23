@@ -147,7 +147,8 @@ impl Parser {
             let at = self.advance().span;
             return self.named_handler(start, (name, at));
         }
-        if self.at_p(Punct::Colon) {
+        // `except:`, or what to do with no failure named, as `except return` and `except 0`.
+        if !matches!(self.peek(), Tok::Name(_) | Tok::P(Punct::Dot | Punct::LParen)) {
             return Err(Diagnostic::new("`except` names the failure it handles", self.span())
                 .with_help("write `except why:` and use `why` in the block, or name one case, as `except InvalidValue(): 8080`"));
         }

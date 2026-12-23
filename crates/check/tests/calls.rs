@@ -47,7 +47,7 @@ fn arguments_match_parameters() {
     assert_eq!(
         problems(program),
         [
-            "`area` takes 2 argument(s) @ 3.0",
+            "`area` takes 2 arguments @ 3.0",
             "`area` is missing its `height` argument @ area(1.0)",
             "`area` is missing its `height` argument @ area(1.0, width=2.0)",
             "`width` is given twice @ 2.0",
@@ -222,7 +222,7 @@ fn named_constructors_and_methods_exist() {
             "`heal` needs a `Enemy` to call it on @ Enemy.heal(1)",
             "`Enemy` has nothing called `at` @ Enemy.at",
             "`heal` is missing its `amount` argument @ a.heal()",
-            "`heal` takes 1 argument(s) @ 2",
+            "`heal` takes 1 argument @ 2",
         ]
     );
 }
@@ -574,10 +574,10 @@ fn values_held_in_names_can_be_called() {
     assert_eq!(
         problems(program),
         [
-            "`double` takes 1 argument(s) @ 2",
+            "`double` takes 1 argument @ 2",
             "can't tell the type of `a` @ (a, b) => a + b",
             "can't tell the type of `b` @ (a, b) => a + b",
-            "`this function` takes 2 argument(s) @ 3",
+            "`this function` takes 2 arguments @ 3",
         ]
     );
 }

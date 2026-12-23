@@ -1,5 +1,7 @@
-error: expected a value, found `=`
- --> examples/errors/keyword_local.fen:2:8
+error: expected a name, found `if`
+ --> examples/errors/keyword_local.fen:2:5
   |
 2 |     if = 1
-  |        ^
+  |     ^^
+  |
+  = help: `if` is a keyword, so it can't be a name

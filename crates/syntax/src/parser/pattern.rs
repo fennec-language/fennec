@@ -156,6 +156,11 @@ impl Parser {
         if self.eat_p(Punct::LParen) {
             while !self.at_p(Punct::RParen) {
                 let start = self.span();
+                if self.at_p(Punct::Dot) && matches!(self.peek_at(1), Tok::P(Punct::Dot)) {
+                    let message = "a pattern doesn't say it leaves fields out";
+                    let help = "name the fields you want, as `case .Moved(x=x):`, or take the brackets off to match the case whatever it holds, as `case .Moved:`";
+                    return Err(Diagnostic::new(message, start).with_help(help));
+                }
                 let named =
                     matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::P(Punct::Assign));
                 if !args.is_empty() && named == fields.is_empty() {

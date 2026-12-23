@@ -1,0 +1,39 @@
+error: can't unpack a str into 2 names
+ --> examples/errors/loop_with_two_names.fen:8:21
+  |
+8 |     for at, name in names:
+  |                     ^^^^^
+  |
+  = help: to count them, write `for at, name in enumerate(names)`
+
+error: a loop over a Table[Unit] gives its items, one name each
+  --> examples/errors/loop_with_two_names.fen:12:21
+   |
+12 |     for id, unit in units:
+   |                     ^^^^^
+   |
+   = help: go over each `Id` and its item with `for id, unit in units.items()`
+
+error: an index must be an int, not an int?
+  --> examples/errors/loop_with_two_names.fen:15:24
+   |
+15 |     stdout.print(names[first])
+   |                        ^^^^^
+   |
+   = help: check with `if x is None:` first, or give a default with `else`
+
+error: can't unpack a list into 2 names
+  --> examples/errors/loop_with_two_names.fen:16:17
+   |
+16 |     low, high = names
+   |                 ^^^^^
+   |
+   = help: take its items one at a time, as `first = items[0]`
+
+error: can't unpack a Unit into 2 names
+  --> examples/errors/loop_with_two_names.fen:17:19
+   |
+17 |     left, right = Unit("kit")
+   |                   ^^^^^^^^^^^
+   |
+   = help: read its fields by name, as `spot.x`

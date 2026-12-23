@@ -680,7 +680,9 @@ impl Interp {
             }
             return unsupported(path);
         }
-        if name == "expect" {
+        // On what can fail, and not a type's own `expect`, called on one of its values.
+        let own = |ty: &Type| !matches!(ty, Type::Result(..) | Type::Unknown);
+        if name == "expect" && !self.program.type_at(object.span).is_some_and(own) {
             return self.expected(object, args, expr).map(Some);
         }
         if name == "serialize"
@@ -738,9 +740,6 @@ impl Interp {
             _ => self.eval(object),
         };
         match ran {
-            Ok(Value::Instance(instance)) if self.program.method(&instance.ty, "expect").is_some() => {
-                unsupported("a type's own `expect`")
-            }
             Ok(value) => {
                 // Worked out whether it's needed or not, as anything a call is given is.
                 self.expect_reason(args)?;

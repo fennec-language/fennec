@@ -136,7 +136,7 @@ impl Lexer<'_> {
                 't' if self.peek(1) == Some('"') => self.fstring(start, true)?,
                 'r' if self.peek(1) == Some('"') => self.raw_string(start)?,
                 '0'..='9' => self.number(start)?,
-                c if c.is_ascii_alphabetic() || c == '_' => self.word(start),
+                c if c.is_ascii_alphabetic() || c == '_' => self.word(start)?,
                 _ => self.punct(start)?,
             }
         }
@@ -255,13 +255,20 @@ impl Lexer<'_> {
         (self.tokens, self.comments)
     }
 
-    fn word(&mut self, start: usize) {
+    fn word(&mut self, start: usize) -> Result<(), Diagnostic> {
         while self.peek(0).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
             self.bump();
         }
         let word = self.source.get(start..self.offset()).unwrap_or("");
+        if self.peek(0) == Some('"')
+            && let Some(help) = python_prefix(word)
+        {
+            let message = format!("a string can't start with `{word}`");
+            return Err(Diagnostic::new(message, self.span(start)).with_help(help));
+        }
         let tok = Kw::from_word(word).map_or_else(|| Tok::Name(word.to_owned()), Tok::Kw);
         self.push(tok, start);
+        Ok(())
     }
 
     fn number(&mut self, start: usize) -> Result<(), Diagnostic> {
@@ -881,6 +888,19 @@ impl Base {
             Base::Binary => "0b1010",
         }
     }
+}
+
+/// What to write for a string that starts with a letter Python has and Fennec doesn't. `None` for
+/// any other word.
+fn python_prefix(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "b" | "B" => "make bytes from text, as `\"abc\".encode()`",
+        "rb" | "br" => "make bytes from text, as `r\"a\\b\".encode()`",
+        "u" | "U" => "every string holds any character: leave it out",
+        "rf" | "fr" => "write an `f` string, with each `\\` doubled",
+        "F" | "R" | "T" => "write it as a small letter",
+        _ => return None,
+    })
 }
 
 /// What's open while the end of a `{}` in a string is looked for: a brace, with how many brackets

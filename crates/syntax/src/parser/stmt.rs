@@ -30,6 +30,7 @@ impl Parser {
 
     pub(super) fn stmt(&mut self) -> Result<Stmt, Diagnostic> {
         match self.peek() {
+            _ if self.names_a_keyword() => Err(self.keyword("a name")),
             Tok::Kw(Kw::If) => self.if_stmt(),
             Tok::Kw(Kw::While) => self.while_stmt(),
             Tok::Kw(Kw::For) => self.for_stmt(),
@@ -50,6 +51,11 @@ impl Parser {
             }
             _ => self.simple_stmt(),
         }
+    }
+
+    /// Whether a keyword is here where a name goes, as in `from = 3`.
+    fn names_a_keyword(&self) -> bool {
+        matches!(self.peek(), Tok::Kw(_)) && matches!(self.peek_at(1), Tok::P(Punct::Assign))
     }
 
     fn simple_stmt(&mut self) -> Result<Stmt, Diagnostic> {
@@ -243,6 +249,9 @@ impl Parser {
 
     fn mut_declaration(&mut self) -> Result<StmtKind, Diagnostic> {
         self.advance();
+        if self.names_a_keyword() {
+            return Err(self.keyword("a name"));
+        }
         let target = self.expr()?;
         if !matches!(target.kind, ExprKind::Name(_)) {
             return Err(Diagnostic::new("`mut` declares a new name, like `mut count = 0`", target.span));
@@ -302,7 +311,13 @@ impl Parser {
             _ => false,
         };
         if !assignable {
-            return Err(Diagnostic::new("this can't be assigned to", target.span));
+            let problem = Diagnostic::new("this can't be assigned to", target.span);
+            return Err(match &target.kind {
+                ExprKind::Slice { .. } => problem.with_help(
+                    "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`",
+                ),
+                _ => problem,
+            });
         }
         let value = match (&op, &target.kind) {
             (None, ExprKind::Tuple(_)) if !self.at_lock() && !self.at(&Tok::Kw(Kw::If)) => {

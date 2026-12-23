@@ -21,6 +21,10 @@ const FLAG_READS: [&str; 2] = ["load ptr, ptr @fennec_failed,", "load ptr, ptr @
 /// The blocks a failure leaves by.
 const WAYS_OUT: [&str; 4] = ["prop", "left_traced", "let_go", "gone"];
 
+/// Helpers that give a runtime call's failure back as a number below zero, which what the call gives
+/// says itself, with no flag to read: each call of one is checked by a test of what it gave.
+const GIVE_FAILURES_BACK: [&str; 1] = ["fen_char_elsewhere"];
+
 /// Calls that only let go of what's held, which may come between a call and its check.
 fn only_lets_go(callee: &str) -> bool {
     callee.starts_with("llvm.")
@@ -49,7 +53,10 @@ pub struct Unchecked {
 /// Each call in `text` to a runtime function not in `never_fail` that nothing checks.
 pub fn unchecked_failures(text: &str, never_fail: &[&str]) -> Vec<Unchecked> {
     let never_fail: BTreeSet<&str> = never_fail.iter().copied().collect();
-    let can_fail = |callee: &str| callee.starts_with("fennec_") && !never_fail.contains(callee);
+    let can_fail = |callee: &str| {
+        (callee.starts_with("fennec_") && !never_fail.contains(callee))
+            || GIVE_FAILURES_BACK.contains(&callee)
+    };
     let mut found = Vec::new();
     for function in functions(text) {
         for (label, lines) in &function.blocks {
@@ -64,6 +71,11 @@ pub fn unchecked_failures(text: &str, never_fail: &[&str]) -> Vec<Unchecked> {
                     in_function_that_cant_fail,
                     said,
                 };
+                if gives_failure_back(&function, line, lines.get(at + 1))
+                    || tests_what_it_gave(line, lines.get(at + 1..).unwrap_or_default())
+                {
+                    continue;
+                }
                 if !function.flagged {
                     found.push(missed(true, format!("in a function that can't fail: {}", line.trim())));
                 } else if let Err(why) = checked_after(&function, label, at + 1) {
@@ -73,6 +85,32 @@ pub fn unchecked_failures(text: &str, never_fail: &[&str]) -> Vec<Unchecked> {
         }
     }
     found
+}
+
+/// Whether `line`, a call in one of [`GIVE_FAILURES_BACK`], is followed by giving back what it gave.
+fn gives_failure_back(function: &Function<'_>, line: &str, next: Option<&&str>) -> bool {
+    GIVE_FAILURES_BACK.contains(&function.name)
+        && result_of(line)
+            .is_some_and(|given| next.is_some_and(|next| next.trim() == format!("ret i64 {given}")))
+}
+
+/// Whether `line`, a call of one of [`GIVE_FAILURES_BACK`], is followed at once by a test for a number
+/// below zero, and leaving when it is.
+fn tests_what_it_gave(line: &str, after: &[&str]) -> bool {
+    let called = callee_of(line).is_some_and(|callee| GIVE_FAILURES_BACK.contains(&callee));
+    let (Some(given), [test, leave, ..]) = (result_of(line), after) else { return false };
+    let Some(failed) = result_of(test) else { return false };
+    called
+        && test.trim() == format!("{failed} = icmp slt i64 {given}, 0")
+        && WAYS_OUT
+            .iter()
+            .chain(&["leaving"])
+            .any(|out| leave.trim().starts_with(&format!("br i1 {failed}, label %{out}")))
+}
+
+/// The name a line gives what it works out.
+fn result_of(line: &str) -> Option<&str> {
+    Some(line.trim().split_once(" = ")?.0)
 }
 
 /// A function's name and its blocks' lines, by label.
@@ -212,6 +250,26 @@ mod tests {
         assert!(missed.len() == 1 && missed[0].in_function_that_cant_fail, "{missed:?}");
         let leaves = "define void @f(i64 %i, ptr swifterror %err) #0 {\nentry:\n  call void @fennec_out_of_range(i64 %i)\n  br label %prop\nprop:\n  ret void\n}\n";
         assert_eq!(unchecked_failures(leaves, &NEVER), []);
+    }
+
+    /// A helper that gives a failure back as a number below zero passes when it does so at once,
+    /// and each call of it needs a test of that number, right after it, that leaves.
+    #[test]
+    fn a_helper_that_gives_a_failure_back_is_tested_where_it_s_called() {
+        let helper = "define internal i64 @fen_char_elsewhere(i64 %a) #0 noinline {\nentry:\n  %said = call i64 @fennec_str_index_char(i64 %a)\n  ret i64 %said\n}\n";
+        assert_eq!(unchecked_failures(helper, &NEVER), []);
+        assert_eq!(unchecked_failures(&helper.replace("ret i64 %said", "ret i64 0"), &NEVER).len(), 1);
+        assert_eq!(unchecked_failures(&helper.replace("fen_char_elsewhere", "fen_other"), &NEVER).len(), 1);
+        let caller = "define void @f(i64 %a, ptr swifterror %err) #0 {\nentry:\n  %one = call i64 @fen_char_elsewhere(i64 %a)\n  %failed = icmp slt i64 %one, 0\n  br i1 %failed, label %prop, label %ok\nok:\n  ret void\nprop:\n  ret void\n}\n";
+        assert_eq!(unchecked_failures(caller, &NEVER), []);
+        for (was, now) in [
+            ("icmp slt i64 %one, 0", "icmp slt i64 %a, 0"),
+            ("label %prop, label %ok", "label %ok, label %prop"),
+            ("br i1 %failed", "br i1 %other"),
+        ] {
+            let missed = unchecked_failures(&caller.replace(was, now), &NEVER);
+            assert!(missed.len() == 1 && missed[0].callee == "fen_char_elsewhere", "{now}: {missed:?}");
+        }
     }
 
     /// The runtime's list of what never fails, read from its source.

@@ -217,6 +217,14 @@ const INLINE_JOINED: &str = "define internal [3 x i64] @fen_inline_joined([3 x i
 /// The most bytes a header holds itself.
 const INLINE_BYTES: usize = 23;
 
+/// What the call for a character not read in place counts for when LLVM weighs up writing the
+/// function it's in into a caller, in instructions: less than nothing, by about as many as the rest
+/// of `text[at]` is. Only a few of those run for any one text, so the read counts as the small step
+/// it is, and a function like a parser's `skip_space`, three lines long, isn't left out as too big.
+/// Much further below, a long function full of reads would count for nothing and be copied into
+/// every caller.
+const COUNTED_FOR_A_CHARACTER: i32 = -60;
+
 /// A literal's header when it fits inline: its bytes, zero after the end, and `0x80 | length`
 /// in byte 23.
 fn inline_words(text: &str) -> Option<[u64; 3]> {
@@ -874,6 +882,40 @@ impl Emit<'_, '_, '_> {
         bytes
     }
 
+    /// Defines `@fen_char_elsewhere(a, b, c, at, from, to)`: the bytes of character `at` of the text
+    /// with this header, as [`Self::char_header`] takes them, for one that isn't simply a byte of
+    /// ASCII: walked to in a block, and read by the runtime in a short text. The runtime also
+    /// records the failure for an index outside the text, at `from` to `to` in the source, and that
+    /// gives -1.
+    ///
+    /// It's called rather than written in, so what a function has of its own for `text[at]` is the
+    /// quick read and little else, and LLVM can write a small function that reads a character into
+    /// its callers. It keeps its caller's registers, so reading ASCII in a loop pays nothing for it.
+    fn char_elsewhere_helper(&mut self) {
+        self.char_index_helper();
+        self.declare("declare i64 @fennec_str_index_char(i64, i64, i64, i64, i64, i64) nounwind");
+        self.module.add_helper(
+            "fen_char_elsewhere",
+            "define internal preserve_mostcc i64 @fen_char_elsewhere(i64 %a, i64 %b, i64 %c, i64 %at, i64 %from, i64 %to) #0 noinline {
+entry:
+  %in_block = icmp sge i64 %c, 0
+  br i1 %in_block, label %walk, label %runtime
+walk:
+  %walked = call preserve_mostcc i64 @fen_char_index(i64 %a, i64 %b, i64 %c, i64 %at)
+  %found = icmp sge i64 %walked, 0
+  br i1 %found, label %there, label %runtime
+there:
+  ret i64 %walked
+runtime:
+  %said = call i64 @fennec_str_index_char(i64 %a, i64 %b, i64 %c, i64 %at, i64 %from, i64 %to)
+  ret i64 %said
+}
+
+"
+            .to_owned(),
+        );
+    }
+
     /// Defines `@fen_char_index(a, b, c, at)`: the bytes of character `at` of the text with this
     /// header, as [`Self::char_header`] takes them, or -1 for one outside it, and for any of a text
     /// held inline, which the runtime reads. It's called only for text in a block, for an index from
@@ -1501,26 +1543,14 @@ done:
         self.line(&format!("{quick} = and i1 {ascii}, {inside}"));
         let (block_byte, block_wide) = (self.label("index_block_byte"), self.label("index_block_wide"));
         self.line(&format!("br i1 {quick}, label %{block_byte}, label %{block_wide}, !prof !8"));
-        // Text that isn't ASCII, or an index from the end. A character in the block's run of ASCII is
-        // read here. Any other is found out of line, and the runtime only says what's wrong with one
-        // outside.
+        // Text that isn't ASCII, or an index from the end: a character in the block's run of ASCII is
+        // read here.
         self.start_block(&block_wide);
         self.char_kept_helper();
-        self.char_index_helper();
         let (from_run, in_run) = (self.temp(), self.temp());
-        let block_walk = self.label("index_block_walk");
         self.line(&format!("{from_run} = call i64 @fen_char_kept(ptr {block}, i64 {at})"));
         self.line(&format!("{in_run} = icmp sge i64 {from_run}, 0"));
-        self.line(&format!("br i1 {in_run}, label %{done}, label %{block_walk}"));
-        self.start_block(&block_walk);
-        let words = [0, 1, 2].map(|word| self.header_word(text, word));
-        let [a, b, c] = &words;
-        let (from_wide, found) = (self.temp(), self.temp());
-        self.line(&format!(
-            "{from_wide} = call preserve_mostcc i64 @fen_char_index(i64 {a}, i64 {b}, i64 {c}, i64 {at})"
-        ));
-        self.line(&format!("{found} = icmp sge i64 {from_wide}, 0"));
-        self.line(&format!("br i1 {found}, label %{done}, label %{slow}"));
+        self.line(&format!("br i1 {in_run}, label %{done}, label %{slow}"));
         self.start_block(&block_byte);
         let start = self.offset(&block, crate::emit::TEXT_START);
         let (byte_at, byte, wide) = (self.temp(), self.temp(), self.temp());
@@ -1544,21 +1574,24 @@ done:
         self.line(&format!("{inline_byte_value} = load i8, ptr {inline_at}"));
         self.line(&format!("{inline_wide} = zext i8 {inline_byte_value} to i64"));
         self.line(&format!("br label %{done}"));
+        // Any other is read out of line, which also says what's wrong with an index outside the text.
         self.start_block(&slow);
-        self.declare("declare i64 @fennec_str_index_char(i64, i64, i64, i64, i64, i64) nounwind");
+        self.char_elsewhere_helper();
         let [a, b, c] = [0, 1, 2].map(|word| self.header_word(text, word));
         let (from, to) = self.place_in_source(span);
-        let from_runtime = self.temp();
+        let (elsewhere, failed) = (self.temp(), self.temp());
         self.line(&format!(
-            "{from_runtime} = call i64 @fennec_str_index_char(i64 {a}, i64 {b}, i64 {c}, i64 {at}, i64 {from}, i64 {to})"
+            "{elsewhere} = call preserve_mostcc i64 @fen_char_elsewhere(i64 {a}, i64 {b}, i64 {c}, i64 {at}, i64 {from}, i64 {to}) \"call-inline-cost\"=\"{COUNTED_FOR_A_CHARACTER}\""
         ));
-        self.leave_if_failed();
-        let runtime_end = self.current.clone();
+        self.line(&format!("{failed} = icmp slt i64 {elsewhere}, 0"));
+        self.note_runtime_check();
+        self.leave_if(&failed);
+        let slow_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let one = self.temp();
         self.line(&format!(
-            "{one} = phi i64 [ {wide}, %{block_byte} ], [ {inline_wide}, %{inline_byte} ], [ {from_run}, %{block_wide} ], [ {from_wide}, %{block_walk} ], [ {from_runtime}, %{runtime_end} ]"
+            "{one} = phi i64 [ {wide}, %{block_byte} ], [ {inline_wide}, %{inline_byte} ], [ {from_run}, %{block_wide} ], [ {elsewhere}, %{slow_end} ]"
         ));
         let header = self.char_header(&one);
         self.assign(dest, &header)

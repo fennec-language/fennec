@@ -5568,6 +5568,19 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// `text[at]` counts for little when LLVM weighs up writing a function into its callers: the call
+    /// for a character not read in place takes off what the rest of the read adds, so a small
+    /// function that reads one isn't left out as too big.
+    #[test]
+    fn reading_a_character_counts_for_little_when_a_function_is_written_into_its_callers()
+    -> Result<(), String> {
+        let source = "def is_space(text: str, at: int) -> bool:\n    return text[at] == \" \"\n\ndef main(stdout: Stdout):\n    stdout.print(is_space(\"a b\", 1))\n";
+        let text = text_of(source, "is_space")?;
+        let read = text.lines().find(|line| line.contains("@fen_char_elsewhere(")).unwrap_or_default();
+        assert!(read.contains("\"call-inline-cost\"=\"-"), "{text}");
+        Ok(())
+    }
+
     /// `+=` grows the text where it is, in a local and in a field. A plain `+` makes a new one.
     #[test]
     fn a_text_grows_where_it_is_when_its_added_to() -> Result<(), String> {

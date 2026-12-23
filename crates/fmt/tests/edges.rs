@@ -262,7 +262,7 @@ fn match_after_an_operator_is_a_name() {
 fn match_before_a_bracket_is_a_match_when_cases_follow() {
     check(
         "def f():\n    match(a, b) :\n        case (0, _): one()\n        case _: two()\n    c = match (a+b)%3:\n        case 0: 1\n        case _: 2\n    match (c)\n    if match (c):\n        d(1)\n",
-        "def f():\n    match (a, b):\n        case (0, _):\n            one()\n        case _:\n            two()\n    c = match (a + b) % 3:\n        case 0:\n            1\n        case _:\n            2\n    match(c)\n    if match(c):\n        d(1)\n",
+        "def f():\n    match (a, b):\n        case (0, _): one()\n        case _: two()\n    c = match (a + b) % 3:\n        case 0: 1\n        case _: 2\n    match(c)\n    if match(c):\n        d(1)\n",
     );
 }
 

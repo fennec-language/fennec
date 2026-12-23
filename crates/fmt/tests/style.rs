@@ -127,9 +127,8 @@ fn a_comment_short_of_the_body_is_after_it() {
 /// That's said for what it is, not as a bug in the formatter.
 #[test]
 fn a_line_with_no_room_to_nest_is_left_alone() {
-    let source = |depth: usize| {
-        format!("def main():\n    _ = world {}enemies.remove(near)\n", "- ".repeat(depth))
-    };
+    let source =
+        |depth: usize| format!("def main():\n    _ = world {}enemies.remove(near)\n", "- ".repeat(depth));
     let deepest = (900..fennec_syntax::NESTING_LIMIT)
         .rev()
         .map(source)

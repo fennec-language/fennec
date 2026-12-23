@@ -4,4 +4,3 @@ def main(stdout: Stdout, fs: Fs):
         stdout.print(why)
         return
     stdout.print(len(text))
-    return

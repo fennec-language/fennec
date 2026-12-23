@@ -1,6 +1,6 @@
 //! Lints that count: nothing to fix automatically, and nothing they can get wrong.
 
-use fennec_syntax::{Diagnostic, FnDef, Item, Module, Param, Sources, Span, Stmt, StmtKind};
+use fennec_syntax::{Diagnostic, ExprKind, FnDef, Item, Module, Param, Sources, Span, Stmt, StmtKind};
 
 use crate::Lint;
 
@@ -48,6 +48,29 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Shows `each` every block of statements in the program's own functions: a body, a branch, a loop's,
+/// or a `case`'s.
+pub(crate) fn own_blocks(module: &Module, each: &mut dyn FnMut(&[Stmt])) {
+    fn block(stmts: &[Stmt], each: &mut dyn FnMut(&[Stmt])) {
+        each(stmts);
+        for inner in stmts.iter().flat_map(blocks) {
+            block(inner, each);
+        }
+    }
+    for def in functions(module).into_iter().filter(|def| !def.span.in_prelude()) {
+        block(&def.body, each);
+    }
+    fennec_syntax::read::exprs(module, &mut |expr| {
+        if let ExprKind::Match { arms, .. } = &expr.kind
+            && !expr.span.in_prelude()
+        {
+            for arm in arms {
+                block(&arm.body, each);
+            }
+        }
+    });
 }
 
 fn nested<'m>(stmts: &'m [Stmt], found: &mut Vec<&'m FnDef>) {

@@ -42,7 +42,7 @@ def source(seed: int) -> str:
             owner = OWNERS[number % len(OWNERS)]
             lines.append(f"    // TODO({owner}): {verb} the {noun} without a copy")
         elif roll < 27:
-            lines.append(f"    log.warn(\"{noun} {verb}: timeout after {state % 900 + 100}ms\")")
+            lines.append(f"""    log.warn("{noun} {verb}: timeout after {state % 900 + 100}ms")""")
         elif roll < 40:
             lines.append(f"    let mask = {state % 65_536}; // {noun} flags")
         elif roll < 55:
@@ -66,7 +66,6 @@ def make_tree(tree: Fs, seed: int) fails IoError:
                 # waiting for the disk, as the twin doesn't, so both do the same work: a file that
                 # must outlast a power cut leaves `durable` out.
                 tree.write_text(f"{here}/file{file}.src", source(state), durable=False)?
-    return
 
 # What the patterns found in the whole tree.
 struct Counts:
@@ -102,7 +101,6 @@ def match_line(
         if at == 0:
             owner = found[1] else ""
             counts.owners[owner] = (counts.owners.get(owner) else 0) + 1
-    return
 
 # Reads one file in chunks, cutting them into lines, and matches every line.
 def grep_file(tree: Fs, patterns: list[Regex], path: str, ref counts: Counts) fails IoError:
@@ -121,7 +119,6 @@ def grep_file(tree: Fs, patterns: list[Regex], path: str, ref counts: Counts) fa
     if len(carry) > 0:
         number += 1
         match_line(patterns, path, number, carry, ref counts, ref seen)
-    return
 
 def main(stdout: Stdout, fs: Fs) fails IoError:
     fs.make_dir(ROOT)?
@@ -159,4 +156,3 @@ def main(stdout: Stdout, fs: Fs) fails IoError:
     for owner in sorted(counts.owners.keys()):
         stdout.print("owner", owner, counts.owners[owner])
     stdout.print("places", counts.places)
-    return

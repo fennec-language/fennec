@@ -11,22 +11,14 @@ def changed(ref items: list[int], how: int) -> int:
         total += items[at] * (at + 1)
         if at == 1:
             match how:
-                case 0:
-                    items.extend([7, 8, 9])
-                case 1:
-                    items += [4, 4]
-                case 2:
-                    _ = items.pop()
-                case 3:
-                    items.discard(items[0])
-                case 4:
-                    items.insert(0, 11)
-                case 5:
-                    items.remove_where((item) => item > 2)
-                case 6:
-                    items.swap(0, -1)
-                case _:
-                    items.reverse()
+                case 0: items.extend([7, 8, 9])
+                case 1: items += [4, 4]
+                case 2: _ = items.pop()
+                case 3: items.discard(items[0])
+                case 4: items.insert(0, 11)
+                case 5: items.remove_where((item) => item > 2)
+                case 6: items.swap(0, -1)
+                case _: items.reverse()
         at += 1
     return total * 100 + len(items)
 

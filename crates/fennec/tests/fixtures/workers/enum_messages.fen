@@ -60,19 +60,14 @@ def long_text(number: int) -> str:
 
 def shown(event: Event) -> str:
     match event:
-        case .Join(user, room):
-            return f"join {user} {room}"
-        case .Say(user, text):
-            return f"say {user} [{text}]"
-        case .Quiet:
-            return "quiet"
+        case .Join(user, room): return f"join {user} {room}"
+        case .Say(user, text): return f"say {user} [{text}]"
+        case .Quiet: return "quiet"
 
 def shape_shown(shape: Shape) -> str:
     match shape:
-        case Circle(radius, label):
-            return f"circle {radius} [{label}]"
-        case Square(side):
-            return f"square {side}"
+        case Circle(radius, label): return f"circle {radius} [{label}]"
+        case Square(side): return f"square {side}"
 
 def events(inbox: Inbox[Event], stdout: Stdout):
     for got in inbox:
@@ -85,10 +80,8 @@ def numbered(inbox: Inbox[Said], stdout: Stdout):
 def wrapped(inbox: Inbox[Wrapped], stdout: Stdout):
     for got in inbox:
         match got:
-            case .Inner(event, tag):
-                stdout.print("wrapped", shown(event), f"[{tag}]")
-            case .Plain(number):
-                stdout.print("plain", number)
+            case .Inner(event, tag): stdout.print("wrapped", shown(event), f"[{tag}]")
+            case .Plain(number): stdout.print("plain", number)
 
 def shapes(inbox: Inbox[Shape], stdout: Stdout):
     for got in inbox:
@@ -105,10 +98,8 @@ def counts(inbox: Inbox[Counted], stdout: Stdout):
 def listings(inbox: Inbox[Listing], stdout: Stdout):
     for got in inbox:
         match got:
-            case .Empty:
-                stdout.print("listing empty")
-            case .Items(items):
-                stdout.print("listing", items)
+            case .Empty: stdout.print("listing empty")
+            case .Items(items): stdout.print("listing", items)
 
 def colors(inbox: Inbox[Color], stdout: Stdout):
     for got in inbox:
@@ -117,14 +108,10 @@ def colors(inbox: Inbox[Color], stdout: Stdout):
 def readings(inbox: Inbox[Reading], stdout: Stdout):
     for got in inbox:
         match got:
-            case .Measured(value, ok, small):
-                stdout.print("measured", value, ok, small)
-            case .Raw(data):
-                stdout.print("raw", len(data), data[:5])
-            case .Named(label):
-                stdout.print("named", label else "no label")
-            case .At(spot, color):
-                stdout.print("at", spot.x, f"[{spot.name}]", color)
+            case .Measured(value, ok, small): stdout.print("measured", value, ok, small)
+            case .Raw(data): stdout.print("raw", len(data), data[:5])
+            case .Named(label): stdout.print("named", label else "no label")
+            case .At(spot, color): stdout.print("at", spot.x, f"[{spot.name}]", color)
 
 def sent(stdout: Stdout) fails Closed | Crashed:
     mut text = long_text(1)

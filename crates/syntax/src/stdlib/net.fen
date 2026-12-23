@@ -43,18 +43,12 @@ export error NetError:
     ## What went wrong, in words.
     def message(self) -> str:
         match self:
-            case .NotFound(host):
-                return f"there's no host called `{host}`"
-            case .Refused(host, port):
-                return f"`{host}` refused a connection on port {port}"
-            case .TimedOut(after):
-                return f"gave up after {after.as_seconds()}s"
-            case .Closed:
-                return "the other side closed the connection"
-            case .Denied(reason) | .Tls(reason) | .Other(reason):
-                return reason
-            case .Status(code):
-                return f"the response's status was {code}"
+            case .NotFound(host): return f"there's no host called `{host}`"
+            case .Refused(host, port): return f"`{host}` refused a connection on port {port}"
+            case .TimedOut(after): return f"gave up after {after.as_seconds()}s"
+            case .Closed: return "the other side closed the connection"
+            case .Denied(reason) | .Tls(reason) | .Other(reason): return reason
+            case .Status(code): return f"the response's status was {code}"
 
 ## What a server answered. A 404 is an answer like any other, so `ok()` says which it was. Its
 ## `text()` gives the body as text, with anything that isn't text replaced.
@@ -74,7 +68,7 @@ export struct Response:
 
     ## Whether the status is one of the 200s.
     def ok(self) -> bool:
-        return self.status >= 200 and self.status < 300
+        return 200 <= self.status < 300
 
     ## The body read as JSON into a `T`, as `json.loads[T]` reads text: what an API sent back.
     ## Text that isn't JSON, or doesn't fit `T`, fails with a `ParseError` saying where.
@@ -530,7 +524,7 @@ def answered[E: Worded](
 ## `/a%20failed:%20nothing` would. The line is cut to `MOST_FAILURE_LINE` characters.
 def tell_failure(log: Log?, request: Request, why: str):
     path = request.path.replace("\"", "%22")
-    whole = f"{request.method} \"{path}\" failed: {why}"
+    whole = f"""{request.method} "{path}" failed: {why}"""
     line = whole if len(whole) <= MOST_FAILURE_LINE else whole[0:MOST_FAILURE_LINE] + "…"
     if log is not None:
         log.error(line)
@@ -953,12 +947,9 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
     mut body = bytes([])
     pieces = read_pieces(connection, ref body, length, timeout)?
     match pieces:
-        case .All:
-            return .Read(body=body)
-        case .NoRoom:
-            return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
-        case .Ended:
-            return .Refused(status=400, reason="the body ended early")
+        case .All: return .Read(body=body)
+        case .NoRoom: return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+        case .Ended: return .Refused(status=400, reason="the body ended early")
 
 ## The most of a body read at once, and so the most room it takes for bytes that haven't come.
 BODY_PIECE = 65_536
@@ -1014,8 +1005,7 @@ def framed_body(
     if version != "HTTP/1.1":
         return .Refused(status=400, reason="an HTTP/1.0 request has no transfer-encoding")
     match coded(coding):
-        case .Chunked:
-            pass
+        case .Chunked: pass
         case .Unknown:
             return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
         case .Unframed:
@@ -1025,8 +1015,7 @@ def framed_body(
             case .Other(reason=reason):
                 if reason == BARE_LINE_FEED:
                     return .Refused(status=400, reason="a line ended without a carriage return")
-            case _:
-                pass
+            case _: pass
         fail error
     return read
 
@@ -1065,10 +1054,8 @@ LINE_TOO_LONG = "a line was longer than "
 ## Whether a read failed on a line longer than it may hold.
 def too_long(error: NetError) -> bool:
     match error:
-        case .Other(reason=reason):
-            return reason.startswith(LINE_TOO_LONG)
-        case _:
-            return False
+        case .Other(reason=reason): return reason.startswith(LINE_TOO_LONG)
+        case _: return False
 
 ## A chunked request body, under a sized body's limits: at most `MOST_BODY` in all, its room among
 ## every server's bodies taken as its bytes come, past which it's refused, and the whole request
@@ -1105,12 +1092,9 @@ def read_chunked(connection: Connection, timeout: Duration) -> BodyRead fails Ne
         # Its room's taken as its bytes come, as a body by its length takes it.
         pieces = read_pieces(connection, ref body, size, timeout)?
         match pieces:
-            case .All:
-                pass
-            case .NoRoom:
-                return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
-            case .Ended:
-                return .Refused(status=400, reason=CHUNKS_ENDED)
+            case .All: pass
+            case .NoRoom: return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+            case .Ended: return .Refused(status=400, reason=CHUNKS_ENDED)
         # The data's followed by its ending alone, so no more than that is read for it.
         ending = connection.read_line(timeout=timeout, crlf=True, max_line=2) except error:
             if too_long(error): return .Refused(status=400, reason=DATA_NOT_ENDED)
@@ -1187,20 +1171,14 @@ def next_request(connection: Connection, timeout: Duration) -> RequestRead fails
             case .Other(reason=reason):
                 if reason == BARE_LINE_FEED:
                     return .Bad(status=400, reason="a line ended without a carriage return")
-            case _:
-                pass
+            case _: pass
         fail error
     return match head:
-        case .Lines(lines=lines):
-            read_request(connection, lines, timeout)?
-        case .Ended:
-            .Done
-        case .Unended:
-            .Bad(status=400, reason="the headers didn't end")
-        case .LongFirst:
-            .Bad(status=414, reason=LONG_REQUEST_LINE)
-        case .TooBig:
-            .Bad(status=431, reason="the headers are too big")
+        case .Lines(lines=lines): read_request(connection, lines, timeout)?
+        case .Ended: .Done
+        case .Unended: .Bad(status=400, reason="the headers didn't end")
+        case .LongFirst: .Bad(status=414, reason=LONG_REQUEST_LINE)
+        case .TooBig: .Bad(status=431, reason="the headers are too big")
 
 ## The request whose head is `lines`, its request line and then its header lines, each within the
 ## head's limits already, read with its body.
@@ -1258,10 +1236,8 @@ def read_request(
         coding=coding,
         timeout=timeout,
     )?:
-        case .Read(read):
-            body = read
-        case .Refused(status, reason):
-            return .Bad(status=status, reason=reason)
+        case .Read(read): body = read
+        case .Refused(status, reason): return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
     keep = keeps(start_line.version, headers.get("connection") else "")
@@ -1419,7 +1395,7 @@ def header_colon(line: str) -> HeaderSplit:
         # A name is mostly lower-case letters and `-`, then capitals, tested here before the rest
         # of a token's bytes.
         if byte < 97 or byte > 122:
-            if byte >= 65 and byte <= 90:
+            if 65 <= byte <= 90:
                 capital = True
             elif byte != 45 and not is_token_byte(byte):
                 return NO_HEADER_SPLIT
@@ -1462,8 +1438,7 @@ def is_token_part(text: str, start: int, end: int) -> bool:
 
 ## Whether `byte` may be in a token.
 def is_token_byte(byte: int) -> bool:
-    if (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57):
-        return True
+    if (97 <= byte <= 122) or (65 <= byte <= 90) or (48 <= byte <= 57): return True
     return (
         byte == 45
         or byte == 95
@@ -1578,42 +1553,24 @@ def is_framing(name: str) -> bool:
 ## own, so no number is made into text for it.
 def status_line(status: int) -> str:
     match status:
-        case 200:
-            return "HTTP/1.1 200 OK\r\n"
-        case 201:
-            return "HTTP/1.1 201 Created\r\n"
-        case 204:
-            return "HTTP/1.1 204 No Content\r\n"
-        case 301:
-            return "HTTP/1.1 301 Moved Permanently\r\n"
-        case 302:
-            return "HTTP/1.1 302 Found\r\n"
-        case 304:
-            return "HTTP/1.1 304 Not Modified\r\n"
-        case 400:
-            return "HTTP/1.1 400 Bad Request\r\n"
-        case 401:
-            return "HTTP/1.1 401 Unauthorized\r\n"
-        case 403:
-            return "HTTP/1.1 403 Forbidden\r\n"
-        case 404:
-            return "HTTP/1.1 404 Not Found\r\n"
-        case 405:
-            return "HTTP/1.1 405 Method Not Allowed\r\n"
-        case 413:
-            return "HTTP/1.1 413 Content Too Large\r\n"
-        case 414:
-            return "HTTP/1.1 414 URI Too Long\r\n"
-        case 431:
-            return "HTTP/1.1 431 Request Header Fields Too Large\r\n"
-        case 500:
-            return "HTTP/1.1 500 Internal Server Error\r\n"
-        case 501:
-            return "HTTP/1.1 501 Not Implemented\r\n"
-        case 503:
-            return "HTTP/1.1 503 Service Unavailable\r\n"
-        case _:
-            return f"HTTP/1.1 {status} Unknown\r\n"
+        case 200: return "HTTP/1.1 200 OK\r\n"
+        case 201: return "HTTP/1.1 201 Created\r\n"
+        case 204: return "HTTP/1.1 204 No Content\r\n"
+        case 301: return "HTTP/1.1 301 Moved Permanently\r\n"
+        case 302: return "HTTP/1.1 302 Found\r\n"
+        case 304: return "HTTP/1.1 304 Not Modified\r\n"
+        case 400: return "HTTP/1.1 400 Bad Request\r\n"
+        case 401: return "HTTP/1.1 401 Unauthorized\r\n"
+        case 403: return "HTTP/1.1 403 Forbidden\r\n"
+        case 404: return "HTTP/1.1 404 Not Found\r\n"
+        case 405: return "HTTP/1.1 405 Method Not Allowed\r\n"
+        case 413: return "HTTP/1.1 413 Content Too Large\r\n"
+        case 414: return "HTTP/1.1 414 URI Too Long\r\n"
+        case 431: return "HTTP/1.1 431 Request Header Fields Too Large\r\n"
+        case 500: return "HTTP/1.1 500 Internal Server Error\r\n"
+        case 501: return "HTTP/1.1 501 Not Implemented\r\n"
+        case 503: return "HTTP/1.1 503 Service Unavailable\r\n"
+        case _: return f"HTTP/1.1 {status} Unknown\r\n"
 
 ## The next connection a server takes, waiting up to `timeout` when there's one.
 def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:

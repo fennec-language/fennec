@@ -33,8 +33,7 @@ test "cases are their names, or objects of their fields":
     orders = [Order.Hold, Order.Move(to=(2, 3)), Order.Guard(around=(1, 1), range=4)]
     text = json.dumps(orders)
     assert (
-        text
-        == "[\"Hold\", {\"Move\": {\"to\": [2, 3]}}, {\"Guard\": {\"around\": [1, 1], \"range\": 4}}]"
+        text == """["Hold", {"Move": {"to": [2, 3]}}, {"Guard": {"around": [1, 1], "range": 4}}]"""
     )
     assert json.loads[list[Order]](text)? == orders
 
@@ -42,7 +41,7 @@ test "a generic struct reads its fields with its type filled in":
     pair = Pair(first=Tile.Wall, second=.Door(locked=True))
     loaded = json.loads[Pair[Tile]](json.dumps(pair))?
     assert loaded == pair
-    assert json.loads[Pair[int]]("{\"first\": 1, \"second\": 2}")? == Pair(first=1, second=2)
+    assert json.loads[Pair[int]]("""{"first": 1, "second": 2}""")? == Pair(first=1, second=2)
 
 test "a whole level saves and loads with one call":
     mut tiles = Grid.filled(width=3, height=2, value=Tile.Floor)
@@ -66,20 +65,20 @@ test "a whole level saves and loads with one call":
 
 test "a case that doesn't exist says where":
     assert (
-        failure(() => json.loads[list[Order]]("[\"Hold\", \"Run\"]")?)
-        == "`[1]` is \"Run\", which isn't a case of `Order`"
+        failure(() => json.loads[list[Order]]("""["Hold", "Run"]""")?)
+        == """`[1]` is "Run", which isn't a case of `Order`"""
     )
     assert (
         failure(() => json.loads[Order]("\"Move\"")?)
         == "the text is `Order.Move`, which needs its fields"
     )
     assert (
-        failure(() => json.loads[Order]("{\"Move\": {\"to\": [1, 2], \"fast\": true}}")?)
-        == "`Order.Move` has no field \"fast\", but the text has one"
+        failure(() => json.loads[Order]("""{"Move": {"to": [1, 2], "fast": true}}""")?)
+        == """`Order.Move` has no field "fast", but the text has one"""
     )
     assert failure(() => json.loads[Order]("3")?) == "the text should be an Order, but it's an int"
     assert (
-        failure(() => json.loads[Order]("{\"Hold\": 1, \"Move\": 2}")?)
+        failure(() => json.loads[Order]("""{"Hold": 1, "Move": 2}""")?)
         == "the text should be an Order, but it's an object"
     )
 

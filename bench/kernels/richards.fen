@@ -72,20 +72,17 @@ struct Scheduler:
 
     def run(ref self, at: int) -> int:
         mut packet = NONE
-        if self.tasks[at].suspended and self.tasks[at].runnable:
-            packet = self.tasks[at].queue
-            self.tasks[at].queue = self.packets[packet].link
-            self.tasks[at].suspended = False
-            self.tasks[at].runnable = self.tasks[at].queue != NONE
+        ref task = self.tasks[at]
+        if task.suspended and task.runnable:
+            packet = task.queue
+            task.queue = self.packets[packet].link
+            task.suspended = False
+            task.runnable = task.queue != NONE
         match self.tasks[at].kind:
-            case .Idle:
-                return self.run_idle(at)
-            case .Worker:
-                return self.run_worker(at, packet=packet)
-            case .Handler:
-                return self.run_handler(at, packet=packet)
-            case .Device:
-                return self.run_device(at, packet=packet)
+            case .Idle: return self.run_idle(at)
+            case .Worker: return self.run_worker(at, packet=packet)
+            case .Handler: return self.run_handler(at, packet=packet)
+            case .Device: return self.run_device(at, packet=packet)
 
     def release(ref self, id: int) -> int:
         self.tasks[id].held = False

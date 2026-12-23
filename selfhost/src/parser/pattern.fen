@@ -76,12 +76,9 @@ extend Parser:
                     args, fields = self.pattern_args()?
                     return .Variant(name, dotted=False, args=args, fields=fields)
                 return .Bind(name)
-            case .Int(value):
-                return literal(.Int(value), token.span)
-            case .Float(value):
-                return literal(.Float(value), token.span)
-            case .Str(text):
-                return literal(.Str(text), token.span)
+            case .Int(value): return literal(.Int(value), token.span)
+            case .Float(value): return literal(.Float(value), token.span)
+            case .Str(text): return literal(.Str(text), token.span)
             case .Keyword(word):
                 if word == "True" or word == "False":
                     return literal(.Bool(word == "True"), token.span)
@@ -90,8 +87,7 @@ extend Parser:
                 if word == "ref": return .RefBind(self.name("a name after `ref`")?)
                 self.pos -= 1
                 fail self.unexpected("a pattern")
-            case .Punct(text):
-                return self.punct_pattern(text, token.span)?
+            case .Punct(text): return self.punct_pattern(text, token.span)?
             case _:
                 self.pos -= 1
                 fail self.unexpected("a pattern")
@@ -104,12 +100,9 @@ extend Parser:
             return .Variant(name, dotted=True, args=args, fields=fields)
         if text == "-":
             match self.advance().tok:
-                case .Int(value):
-                    return literal(.Int(-value), span)
-                case .Float(value):
-                    return literal(.Float(-value), span)
-                case _:
-                    fail Diagnostic(message="expected a number after `-`", span=span)
+                case .Int(value): return literal(.Int(-value), span)
+                case .Float(value): return literal(.Float(-value), span)
+                case _: fail Diagnostic(message="expected a number after `-`", span=span)
         if text == "(":
             mut items = []
             while not self.at_punct(")"):
@@ -129,10 +122,8 @@ extend Parser:
             while not self.at_punct(")"):
                 start = self.span()
                 named = match self.peek():
-                    case .Name(_):
-                        self.peek_at(1) == .Punct("=")
-                    case _:
-                        False
+                    case .Name(_): self.peek_at(1) == .Punct("=")
+                    case _: False
                 if len(args) > 0 and named == (len(fields) == 0):
                     fail Diagnostic(
                         message="a pattern names every field it matches, or none of them",

@@ -15,8 +15,7 @@ def click(ref widgets: list[Widget], widget_id: int) fails Broke:
         case .Button(ref clicks):
             clicks += 1
             if clicks > 1: fail .Twice(clicks=clicks)
-        case .Label(_):
-            return
+        case .Label(_): return
 
 def main(stdout: Stdout):
     mut widgets = [Widget(kind=.Button(clicks=0)), Widget(kind=.Label(text="hi"))]

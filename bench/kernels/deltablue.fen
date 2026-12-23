@@ -41,17 +41,13 @@ struct Constraint:
     ## Whether this is a constraint on one variable.
     def unary(self) -> bool:
         match self.kind:
-            case .Stay | .Edit:
-                return True
-            case _:
-                return False
+            case .Stay | .Edit: return True
+            case _: return False
 
     def is_input(self) -> bool:
         match self.kind:
-            case .Edit:
-                return True
-            case _:
-                return False
+            case .Edit: return True
+            case _: return False
 
     def satisfied(self) -> bool:
         return self.direction != UNDECIDED
@@ -159,10 +155,8 @@ struct Planner:
     def execute(ref self, at: int):
         c = self.constraints[at]
         match c.kind:
-            case .Stay | .Edit:
-                pass
-            case .Equal:
-                self.variables[c.output()].value = self.variables[c.input()].value
+            case .Stay | .Edit: pass
+            case .Equal: self.variables[c.output()].value = self.variables[c.input()].value
             case .Scale:
                 scale = self.variables[c.scale].value
                 offset = self.variables[c.offset].value
@@ -222,9 +216,10 @@ struct Planner:
                 into.append(other)
 
     def remove_propagate_from(ref self, place: int) -> list[int]:
-        self.variables[place].determined_by = NONE
-        self.variables[place].walk = WEAKEST
-        self.variables[place].stay = True
+        ref variable = self.variables[place]
+        variable.determined_by = NONE
+        variable.walk = WEAKEST
+        variable.stay = True
         mut unsatisfied = []
         mut todo = [place]
         while True:

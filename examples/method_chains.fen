@@ -16,10 +16,8 @@ enum Kind:
 
     def n(self) -> int:
         match self:
-            case .Count(n):
-                return n
-            case .Empty:
-                return 0
+            case .Count(n): return n
+            case .Empty: return 0
 
 struct Tree:
     left: Tree?

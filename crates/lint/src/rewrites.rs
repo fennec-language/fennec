@@ -194,6 +194,26 @@ fn negated_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
     Some(Lint::new("negated-compare", diagnostic))
 }
 
+/// `"{\"name\": \"fox\"}"` between `"""`s, where a `"` needs no `\`. It's a hint, since a short one
+/// reads well enough as it is.
+fn escaped_quotes(expr: &Expr, sources: &Sources) -> Option<Lint> {
+    if !matches!(expr.kind, ExprKind::Str(_) | ExprKind::FStr(_)) || expr.span.in_prelude() {
+        return None;
+    }
+    // A template is read as a string for each of its parts, every one on the whole template's span.
+    let text = written(sources, expr.span).filter(|text| text.starts_with(['"', 'f']))?;
+    let escaped = text.matches("\\\"").count();
+    // Beside the `"""` at either end, a `"` is still hard to read.
+    let beside_an_end = text.trim_start_matches(['f', '"']).starts_with('\\') || text.ends_with("\\\"\"");
+    if escaped < 2 || beside_an_end || text.contains("\"\"\"") {
+        return None;
+    }
+    let message = format!("this string has {escaped} quotes written `\\\"`");
+    let help =
+        "between `\"\"\"`s a `\"` is written as it is, on one line too: `\"\"\"say \"hi\" twice\"\"\"`";
+    Some(Lint::hint("escaped-quotes", Diagnostic::new(message, expr.span).with_help(help)))
+}
+
 /// `f"ready"` as `"ready"`. Braces read differently in the two, so those are left alone.
 fn plain_fstring(expr: &Expr, sources: &Sources) -> Option<Lint> {
     let ExprKind::FStr(parts) = &expr.kind else { return None };
@@ -298,6 +318,7 @@ fn expressions(module: &Module, sources: &Sources) -> Vec<Lint> {
         found.extend(plain_compare(expr, sources, &bools));
         found.extend(negated_compare(expr, sources));
         found.extend(plain_fstring(expr, sources));
+        found.extend(escaped_quotes(expr, sources));
         found.extend(concat_to_fstring(expr, sources));
     });
     // A chain of `+` holds shorter chains, which the whole one's fix covers.

@@ -29,4 +29,3 @@ def main(stdout: Stdout):
         stdout.print(NUMBERS, NO_NUMBERS, NAMED, NOT_NAMED)
         stdout.print(SHORT, PAIR)
     stdout.print([size(extra) for extra in parallel([1, 2, 3])])
-    return

@@ -42,4 +42,3 @@ def main(stdout: Stdout, args: Args):
         total += at
     total += len(grown)
     stdout.print(total, len(items), items[shift].id, one.name)
-    return

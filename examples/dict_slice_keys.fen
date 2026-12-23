@@ -43,7 +43,6 @@ def add_into(ref target: dict[str, str], line: str):
     colon = line.find(": ") else:
         return
     target[line[:colon]] = line[colon + 2:]
-    return
 
 ## Adds a line under a lock, failing after for a line that starts `Bad`, which undoes it.
 ## A line with no `: ` adds nothing.
@@ -52,12 +51,10 @@ def lock_add(holder: shared Holder, line: str) fails Refused:
         # Through a parameter, so the dict the lock's log marked goes to the slice's own set.
         add_into(ref held.headers, line)
         if line.startswith("Bad"): fail Refused(why="undone")
-    return
 
 def show_held(holder: shared Holder, stdout: Stdout):
     lock holder as held:
         stdout.print(shown(held.headers))
-    return
 
 ## 22, 23 and 24 bytes, so the line is inline, inline at its fullest, and in a block; keys at
 ## either end; an empty key and an empty value; text that isn't ASCII in the key, in the value,
@@ -82,7 +79,6 @@ def lines_of_every_kind(stdout: Stdout):
     headers = from_lines(lines)
     stdout.print(shown(headers))
     stdout.print(read_back(headers, lines))
-    return
 
 ## Many new keys by slices alone, inline and in blocks, past several capacities, then read.
 def grown(stdout: Stdout):
@@ -108,7 +104,6 @@ def grown(stdout: Stdout):
         if line[:colon] in many and (counts.get(line[:colon]) else -1) == count:
             found += 1
     stdout.print(found)
-    return
 
 ## Held twice: the other holder keeps what it had, whether the change is by a slice here,
 ## while it still holds the dict, or through a parameter, while another holder still does.
@@ -125,7 +120,6 @@ def held_twice(stdout: Stdout):
     add_into(ref changed, "Through: a parameter")
     stdout.print(shown(also))
     stdout.print(shown(changed))
-    return
 
 ## A key made whole from a slice's text, not by slicing.
 def whole_key(text: str) -> str:
@@ -170,7 +164,6 @@ def every_slice(stdout: Stdout):
         long_values == made_long,
         read,
     )
-    return
 
 def main(stdout: Stdout):
     lines_of_every_kind(stdout)
@@ -184,4 +177,3 @@ def main(stdout: Stdout):
     lock_add(holder, "Bad: undone") except why:
         stdout.print(why.why)
     show_held(holder, stdout)
-    return

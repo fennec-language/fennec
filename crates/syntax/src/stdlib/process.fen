@@ -60,14 +60,10 @@ export error ProcessError:
     ## ```
     def program(self) -> str:
         match self:
-            case .NotRun(program, _):
-                return program
-            case .LooksLikeAnOption(program, _):
-                return program
-            case .TimedOut(program, _):
-                return program
-            case .TooMuchOutput(program, _):
-                return program
+            case .NotRun(program, _): return program
+            case .LooksLikeAnOption(program, _): return program
+            case .TimedOut(program, _): return program
+            case .TooMuchOutput(program, _): return program
 
     ## What went wrong, in words.
     ## ```fennec
@@ -84,8 +80,7 @@ export error ProcessError:
     ## ```
     def message(self) -> str:
         match self:
-            case .NotRun(_, reason):
-                return reason
+            case .NotRun(_, reason): return reason
             case .LooksLikeAnOption(program, expression):
                 return f"`{{{expression}}}` starts an argument with `-`, so `{program}` would read it as an option: put `--` before it, if `{program}` takes that, to mean it isn't one"
             case .TimedOut(program, after):

@@ -12,10 +12,8 @@ def audio(inbox: Inbox[Sound], clock: Clock, stdout: Stdout):
     for sound in inbox:
         clock.sleep(5ms)
         match sound:
-            case .Play(name, volume):
-                stdout.print("play", name, volume)
-            case .StopAll:
-                stdout.print("stop all")
+            case .Play(name, volume): stdout.print("play", name, volume)
+            case .StopAll: stdout.print("stop all")
     stdout.print("task ended")
 
 def autosave(rooms: list[str], stdout: Stdout):

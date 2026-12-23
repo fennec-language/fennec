@@ -12,4 +12,3 @@ def main(stdout: Stdout, args: Args):
         parts = lines[(at + shift) % 16].split(" ")
         total += len(parts) + len(parts[1])
     stdout.print(total)
-    return

@@ -75,8 +75,7 @@ def respond(request: Request) -> Response:
         case "/hello":
             name = request.query.get("name") else "you"
             Response(status=200, body=f"hello, {name}".encode())
-        case _:
-            Response(status=404, body="nothing here".encode())
+        case _: Response(status=404, body="nothing here".encode())
 
 def main(net: Net):
     with net.listen(8080)? as server:

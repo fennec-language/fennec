@@ -42,4 +42,3 @@ def main(stdout: Stdout, args: Args):
         held[(at + shift) % 16] = one
         total += len(held)
     stdout.print(total, len(items), items[shift].id, one.name)
-    return

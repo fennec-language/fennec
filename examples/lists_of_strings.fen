@@ -6,10 +6,8 @@ enum Tree:
 
 def depth(tree: Tree) -> int:
     match tree:
-        case .Leaf:
-            return 0
-        case .Node(left, _, right):
-            return 1 + max(depth(left), depth(right))
+        case .Leaf: return 0
+        case .Node(left, _, right): return 1 + max(depth(left), depth(right))
 
 def join(parts: list[str]) -> str:
     mut joined = ""

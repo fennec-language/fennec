@@ -122,10 +122,8 @@ export def channel[T](size: int, to: Delivery? = None) -> with Channel[T]:
     mut number = 0
     delivery: Delivery = to else .One
     match delivery:
-        case .One:
-            number = channel_new(size)
-        case .Every:
-            number = channel_new_every(size)
+        case .One: number = channel_new(size)
+        case .Every: number = channel_new_every(size)
     made = Channel[T](_channel=number, _every=delivery == .Every)
     lend made except:
         channel_close(made._channel)
@@ -744,12 +742,9 @@ export error PoolError:
     ## ```
     def message(self) -> str:
         match self:
-            case .TimedOut(after):
-                return f"no value came free in {after.as_seconds()}s"
-            case .Open(reason):
-                return reason
-            case .Closed:
-                return "the pool has ended"
+            case .TimedOut(after): return f"no value came free in {after.as_seconds()}s"
+            case .Open(reason): return reason
+            case .Closed: return "the pool has ended"
 
 ## A pool of up to `size` values, each kept by a task of its own and lent to one `with` block at a
 ## time by `take()`: `with pool[Db](size=10, open=() => connected(net))? as dbs:`. One value is

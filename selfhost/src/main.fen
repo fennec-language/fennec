@@ -42,8 +42,7 @@ def without_engine_declarations(module: Module) -> Module:
             case .Error(type_def):
                 methods = [method for method in type_def.methods if not declared_intrinsic(method)]
                 kept.append(.Error(copy(type_def, methods=methods)))
-            case _:
-                kept.append(item)
+            case _: kept.append(item)
     return Module(items=kept)
 
 ## The standard library as the checker reads it: under each module's name, a line for each
@@ -55,8 +54,7 @@ def dump_library(names: list[str], library: list[Module]) -> str:
         out += f"-- {name}\n"
         for item in module.items:
             match item:
-                case .Function(function):
-                    out += f"{function.name}\n"
+                case .Function(function): out += f"{function.name}\n"
                 case .Extend(extension):
                     for method in extension.methods:
                         out += f"{extension.name}.{method.name}\n"
@@ -69,8 +67,7 @@ def dump_library(names: list[str], library: list[Module]) -> str:
                 case .Error(type_def):
                     for method in type_def.methods:
                         out += f"{type_def.name}.{method.name}\n"
-                case _:
-                    pass
+                case _: pass
     return out
 
 ## Reads its work from standard input: one `tokens <path>`, `tree <path>` or `check <path>`

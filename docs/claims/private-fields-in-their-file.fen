@@ -23,8 +23,7 @@ extend Score:
 
 def read(score: Score) -> int:
     return match score:
-        case Score(points=_, _best=best):
-            best
+        case Score(points=_, _best=best): best
 
 def main(stdout: Stdout):
     mut score = Score(points=1, _best=7)

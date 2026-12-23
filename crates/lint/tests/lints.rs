@@ -1,6 +1,6 @@
 //! What each lint flags, and what `fennec fix` makes of it.
 
-use fennec_lint::{Lint, across_files, lint, positional_arguments, within_files};
+use fennec_lint::{Lint, Severity, across_files, lint, positional_arguments, within_files};
 use fennec_syntax::{Module, Sources, apply_fixes, parse_at};
 
 /// A file to put beside each test's, with lints and definitions of its own, an `extend` among them.
@@ -387,6 +387,46 @@ fn a_conversion_that_makes_a_value_of_a_names_own_stays() {
     );
 }
 
+/// Counting by hand in a dict says how a `Counter` would, wherever it's written, and only where the
+/// dict and the key are the same ones, read by name, and it starts from 0.
+#[test]
+fn counting_by_hand_in_a_dict_is_a_hint_to_a_counter() {
+    let hints = |body: &str| {
+        let source =
+            format!("def f(ref counts: dict[str, int], ref other: dict[str, int], keys: list[str]):\n{body}");
+        let mut sources = Sources::new();
+        let base = sources.add("game.fen", source.as_str());
+        let module = parse_at(&source, base).unwrap();
+        lint(&module, &sources)
+            .into_iter()
+            .filter(|lint| lint.rule == "counted-by-hand")
+            .map(|lint| lint.message().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let said = |short: &str| vec![format!("this counts by hand: on a `Counter`, it's `{short}`")];
+    assert_eq!(hints("    counts[\"a\"] = (counts.get(\"a\") else 0) + 1\n"), said("counts[\"a\"] += 1"));
+    assert_eq!(
+        hints("    for key in keys:\n        counts[key] = (counts.get(key) else 0) + len(key)\n"),
+        said("counts[key] += len(key)")
+    );
+    assert_eq!(
+        hints(
+            "    match len(keys):\n        case 1:\n            counts[keys[0]] = (counts.get(keys[0]) else 0) + 1\n        case _:\n            pass\n"
+        ),
+        said("counts[keys[0]] += 1")
+    );
+    for other in [
+        "counts[\"a\"] = (counts.get(\"a\") else 1) + 1",
+        "counts[\"a\"] = (counts.get(\"b\") else 0) + 1",
+        "counts[\"a\"] = (other.get(\"a\") else 0) + 1",
+        "counts[\"a\"] = (counts.get(\"a\") else 0) - 1",
+        "counts[name()] = (counts.get(name()) else 0) + 1",
+        "counts[\"a\"] = counts[\"a\"] + 1",
+    ] {
+        assert_eq!(hints(&format!("    {other}\n")), Vec::<String>::new(), "{other}");
+    }
+}
+
 /// `double-lookup`'s findings in a source, and the source with its fixes made until none are left.
 fn double_lookups(source: &str) -> (usize, String) {
     let mut text = source.to_owned();
@@ -620,7 +660,6 @@ fn a_last_line_keeps_its_return() {
     for source in [
         "def f() -> int:\n    return 1\n",
         "def f(a: bool) -> int:\n    if a:\n        return 1\n    return 2\n",
-        "def f():\n    g()\n    return\n",
     ] {
         assert_eq!(rules(source), NONE, "{source}");
     }
@@ -691,7 +730,7 @@ fn neighbors_of_one_type_are_a_hint() {
     ] {
         let found = found(&calling(call)).unwrap();
         let hint = found.iter().find(|lint| lint.rule == "same-typed-arguments").expect(call);
-        assert_eq!(hint.severity, fennec_lint::Severity::Hint, "{call}");
+        assert_eq!(hint.severity, Severity::Hint, "{call}");
         assert!(hint.diagnostic.message.contains(&format!("as `{name}=`")), "{call}: {hint:?}");
         assert!(hint.diagnostic.fixes.is_empty(), "{call}: {hint:?}");
     }
@@ -907,7 +946,7 @@ fn printing_inside_a_parallel_loop_is_a_hint_about_order() {
         let found = found(&source).unwrap();
         let hints: Vec<_> = found.iter().filter(|lint| lint.rule == "parallel-print").collect();
         assert_eq!(hints.len(), 1, "{body}");
-        assert_eq!(hints[0].severity, fennec_lint::Severity::Hint, "{body}");
+        assert_eq!(hints[0].severity, Severity::Hint, "{body}");
         assert!(hints[0].diagnostic.message.contains("no fixed order"), "{}", hints[0].diagnostic.message);
         let help = hints[0].diagnostic.help.as_deref().unwrap_or_default();
         assert!(help.contains("for line in (render(x) for x in parallel(xs)): stdout.print(line)"), "{help}");
@@ -952,6 +991,70 @@ fn a_range_test_is_one_chain() {
     assert_eq!(rules(&in_function("0 <= a and x <= 10")), NONE, "they test different things");
     assert_eq!(rules(&in_function("0 <= a < 10")), NONE, "it's a chain already");
     assert_eq!(rules(&in_function("0 <= a < 10 and a > 2")), NONE, "and so is this, with more after");
+    for (written, plain) in [
+        ("a >= 0 and a <= 10", "0 <= a <= 10"),
+        ("a < 10 and a >= -1", "-1 <= a < 10"),
+        ("0 < a and b > a", "0 < a < b"),
+        ("a.x >= \"0\" and a.x <= \"9\"", "\"0\" <= a.x <= \"9\""),
+        ("b and a >= 0 and a <= 10", "b and 0 <= a <= 10"),
+        ("a >= 0 and a <= 10 and b", "0 <= a <= 10 and b"),
+        ("f(b) <= a and a <= g(b)", "f(b) <= a <= g(b)"),
+    ] {
+        assert_eq!(rules(&in_function(written)), ["chained-compare"], "{written}");
+        assert_eq!(fixed(&in_function(written)), in_function(plain), "{written}");
+    }
+    assert_eq!(rules(&in_function("a >= f(b) and a <= g(b)")), NONE, "the calls would change places");
+    assert_eq!(rules(&in_function("a >= 0 and a >= b")), NONE, "nothing is between two ends");
+    assert_eq!(rules(&in_function("f(b) >= 0 and f(b) <= 10")), NONE, "`f` is called twice");
+    assert_eq!(rules(&in_function("(b and a >= 0) and a <= 10")), NONE, "the bracket is in between");
+    assert_eq!(rules(&in_function("(a + 1) < b and b <= 10")), NONE, "it starts inside a bracket");
+    assert_eq!(rules(&in_function("0 <= a and a <= (b + 1)")), NONE, "it ends inside a bracket");
+}
+
+#[test]
+fn longer_spellings_of_what_has_a_short_one_are_hints() {
+    let hints = |source: &str| {
+        let mut sources = Sources::new();
+        let base = sources.add("game.fen", source);
+        let module = parse_at(source, base).unwrap();
+        let found = lint(&module, &sources).into_iter().filter(|lint| lint.severity == Severity::Hint);
+        found.map(|lint| (lint.rule, lint.message().to_owned())).collect::<Vec<_>>()
+    };
+    let head = "def f(ref units: list[Unit], at: int):\n";
+    assert_eq!(
+        hints(&format!("{head}    units[at].x = 1\n    units[at].pos.y += 2\n    units[0].x = 3\n")),
+        [("repeated-place", "`units[at]` is written out for each of these 2 lines".to_owned())]
+    );
+    assert_eq!(hints(&format!("{head}    units[at].x = 1\n    g()\n    units[at].y = 2\n")), []);
+    assert_eq!(hints(&format!("{head}    units[g()].x = 1\n    units[g()].y = 2\n")), []);
+    assert_eq!(hints(&format!("{head}    units[0].x = 1\n    units[1].x = 2\n")), [], "two items");
+    assert_eq!(hints(&format!("{head}    units[at] = 1\n    units[at] = 2\n")), []);
+    assert_eq!(
+        hints("def f() -> str:\n    return \"say \\\"hi\\\" twice\"\n"),
+        [("escaped-quotes", "this string has 2 quotes written `\\\"`".to_owned())]
+    );
+    assert_eq!(hints("def f() -> str:\n    return \"one \\\" alone\"\n"), []);
+    let two = "def f() -> str:\n    return \"one \\\" here\" + \"one \\\" there\"\n";
+    assert_eq!(hints(two), [], "they're in two strings");
+    assert_eq!(hints("def f() -> str:\n    return \"say \\\"hi\\\"\"\n"), [], "it ends in a quote");
+}
+
+#[test]
+fn a_return_the_function_ends_at_anyway_goes() {
+    let before = "def f(a: int):\n    g(a)\n    if a > 1:\n        g(1)\n        return\n    elif a > 0:\n        return\n";
+    let after =
+        "def f(a: int):\n    g(a)\n    if a > 1:\n        g(1)\n        \n    elif a > 0:\n        return\n";
+    assert_eq!(rules("def f():\n    g()\n    return\n"), ["needless-return"]);
+    assert_eq!(rules(before), ["needless-return"]);
+    assert_eq!(fixed(before), after, "one alone in its block stays");
+    let before = "def f(a: int):\n    match a:\n        case 1:\n            g(1)\n            return\n        case _: return\n";
+    let after = "def f(a: int):\n    match a:\n        case 1:\n            g(1)\n            \n        case _: return\n";
+    assert_eq!(rules(before), ["needless-return"]);
+    assert_eq!(fixed(before), after);
+    let kept = "def f(a: int):\n    if a > 1:\n        g(1)\n        return\n    g(2)\n";
+    assert_eq!(rules(kept), NONE, "more comes after the `if`");
+    let kept = "def f(a: int):\n    while a > 1:\n        g(1)\n        return\n";
+    assert_eq!(rules(kept), NONE, "it ends the loop too");
 }
 
 #[test]
@@ -1402,10 +1505,8 @@ fn the_standard_library_is_linted_as_a_kit_is() {
     }
     module.files = sources.spans();
     // Hints, as same-typed arguments are, never fail a kit's lint, so the list leaves them out.
-    let mut lints: Vec<Lint> = lint(&module, &sources)
-        .into_iter()
-        .filter(|found| found.severity == fennec_lint::Severity::Error)
-        .collect();
+    let mut lints: Vec<Lint> =
+        lint(&module, &sources).into_iter().filter(|found| found.severity == Severity::Error).collect();
     lints.extend(fennec_lint::typed_lints(&module, &sources, true));
     let exceptions = std_exceptions();
     let mut excepted = vec![0; exceptions.len()];

@@ -10,23 +10,17 @@ def why(run: () -> str fails IoError) -> str:
 
 def case_of(run: () -> str fails IoError) -> str:
     _ = run() except failed:
-        case .NotFound():
-            return "NotFound"
-        case .PermissionDenied():
-            return "PermissionDenied"
-        case .AlreadyExists():
-            return "AlreadyExists"
-        case .Other():
-            return "Other"
+        case .NotFound(): return "NotFound"
+        case .PermissionDenied(): return "PermissionDenied"
+        case .AlreadyExists(): return "AlreadyExists"
+        case .Other(): return "Other"
     return "read"
 
 ## Which case writing `path` fails with, or "written".
 def written(fs: Fs, path: str) -> str:
     fs.write_text(path, "changed") except failed:
-        case .PermissionDenied():
-            return "PermissionDenied"
-        case _:
-            return failed.message()
+        case .PermissionDenied(): return "PermissionDenied"
+        case _: return failed.message()
     return "written"
 
 test "a narrowed Fs never reaches past its folder, however the path is written"(fs: Fs):

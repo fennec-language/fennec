@@ -135,5 +135,5 @@ def main(stdout: Stdout):
     number_or_text("three", stdout)
     boxed(Boxed(inside=Mark.Line(length=2), many=[Circle(radius=1.0), Mark.Dot]), stdout)
     # A bare member, untagged, isn't one: what's loaded says which member it is.
-    refused("[{\"radius\": 1.5}]", stdout)
-    refused("[{\"Triangle\": {}}]", stdout)
+    refused("""[{"radius": 1.5}]""", stdout)
+    refused("""[{"Triangle": {}}]""", stdout)

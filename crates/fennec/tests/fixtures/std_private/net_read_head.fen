@@ -8,16 +8,11 @@ from std.net import Connection, Head, NetError, read_head
 # What a head read gave, in words.
 def shown(head: Head) -> str:
     match head:
-        case .Lines(lines=lines):
-            return "lines: " + " | ".join(lines)
-        case .Ended:
-            return "ended"
-        case .Unended:
-            return "unended"
-        case .LongFirst:
-            return "long first line"
-        case .TooBig:
-            return "too big"
+        case .Lines(lines=lines): return "lines: " + " | ".join(lines)
+        case .Ended: return "ended"
+        case .Unended: return "unended"
+        case .LongFirst: return "long first line"
+        case .TooBig: return "too big"
 
 # The head a connection was sent, read within 40 bytes, 3 header lines and 2 blank lines before
 # it, and for a whole head, what's left after it.
@@ -30,8 +25,7 @@ def read_sent(conn: Connection) -> str fails NetError:
             if len(left) == 0: return shown(head)
             rest = left.decode() except InvalidValue(): "not text"
             return f"{shown(head)}, then {rest}"
-        case _:
-            return shown(head)
+        case _: return shown(head)
 
 def head_of(net: Net, sent: str) -> str fails NetError:
     with net.listen(0)? as server:

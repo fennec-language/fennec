@@ -27,8 +27,7 @@ def guarded(code: int, stdout: Stdout) -> with int fails Refused | Wrapped:
                 inner_value = inner() except Refused(): -1
                 inner_value2 = inner() except Refused(): -1
                 stdout.print("inner", inner_value)
-            case _:
-                stdout.print("other")
+            case _: stdout.print("other")
         checked = capped(kept, limit=10)? from Wrapped(why="too big")
         stdout.print("ended", checked)
     stdout.print("released", code)

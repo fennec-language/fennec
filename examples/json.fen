@@ -18,8 +18,7 @@ struct Player:
 
 def describe(text: str) -> str:
     numbers = json.loads[list[float]](text) except why:
-        case ParseError(reason=message):
-            return f"couldn't read it: {message}"
+        case ParseError(reason=message): return f"couldn't read it: {message}"
     return f"read {json.dumps(numbers)}"
 
 struct Point:
@@ -40,19 +39,19 @@ test "arrays and objects may nest 500 deep, and no deeper":
         == ("`[0]` should be a float, but it's a list")
     )
     assert why_not(() => json.loads[list[float]]("[" * 501 + "]" * 501)?) == too_deep
-    objects = "{\"a\": " * 500 + "1" + "}" * 500
+    objects = """{"a": """ * 500 + "1" + "}" * 500
     assert why_not(() => json.loads[list[float]](objects)?).startswith(
         "the text should be a list[float]",
     )
-    assert why_not(() => json.loads[list[float]]("{\"a\": " * 501 + "1" + "}" * 501)?).startswith(
+    assert why_not(() => json.loads[list[float]]("""{"a": """ * 501 + "1" + "}" * 501)?).startswith(
         "arrays and objects nest more than 500 deep here",
     )
 
 test "a value passed over counts toward how deep JSON may nest":
     # The object around it is one deep, so 499 arrays inside it make 500.
-    fits = "{\"x\": 1, \"y\": 2, \"z\": " + "[" * 499 + "]" * 499 + "}"
+    fits = """{"x": 1, "y": 2, "z": """ + "[" * 499 + "]" * 499 + "}"
     assert json.loads[Point](fits, extra=.Ignore)? == Point(x=1, y=2)
-    deeper = "{\"x\": 1, \"y\": 2, \"z\": " + "[" * 500 + "]" * 500 + "}"
+    deeper = """{"x": 1, "y": 2, "z": """ + "[" * 500 + "]" * 500 + "}"
     assert why_not(() => json.loads[Point](deeper, extra=.Ignore)?).startswith(
         "arrays and objects nest more than 500 deep here",
     )
@@ -68,23 +67,22 @@ struct Line:
 
 test "a struct's braces close round its fields, wherever it's written":
     assert json.dumps(Blank()) == "{}"
-    assert json.dumps(Point(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
+    assert json.dumps(Point(x=1, y=2)) == """{"x": 1, "y": 2}"""
     assert (
         json.dumps(Line(start=Point(x=1, y=2), end=Point(x=3, y=4)))
-        == "{\"start\": {\"x\": 1, \"y\": 2}, \"end\": {\"x\": 3, \"y\": 4}}"
+        == """{"start": {"x": 1, "y": 2}, "end": {"x": 3, "y": 4}}"""
     )
     assert (
-        json.dumps([Point(x=1, y=2), Point(x=3, y=4)])
-        == "[{\"x\": 1, \"y\": 2}, {\"x\": 3, \"y\": 4}]"
+        json.dumps([Point(x=1, y=2), Point(x=3, y=4)]) == """[{"x": 1, "y": 2}, {"x": 3, "y": 4}]"""
     )
     assert json.dumps([Blank(), Blank()]) == "[{}, {}]"
     assert (
         json.dumps({"a": Point(x=1, y=2), "b": Point(x=3, y=4)})
-        == "{\"a\": {\"x\": 1, \"y\": 2}, \"b\": {\"x\": 3, \"y\": 4}}"
+        == """{"a": {"x": 1, "y": 2}, "b": {"x": 3, "y": 4}}"""
     )
-    assert json.dumps(Point(x=1, y=2), indent=2) == "{\n  \"x\": 1,\n  \"y\": 2\n}"
+    assert json.dumps(Point(x=1, y=2), indent=2) == """{\n  "x": 1,\n  "y": 2\n}"""
     assert json.dumps(Blank(), indent=2) == "{}"
-    assert json.dumps(Point(x=1, y=2), names=.CamelCase) == "{\"x\": 1, \"y\": 2}"
+    assert json.dumps(Point(x=1, y=2), names=.CamelCase) == """{"x": 1, "y": 2}"""
     assert (
         json.loads[Line](json.dumps(Line(start=Point(x=1, y=2), end=Point(x=3, y=4))))?.end.y == 4
     )
@@ -97,17 +95,17 @@ test "a text is written whole, escaped only where it has to be":
     # character, is escaped.
     assert json.dumps("20°") == "\"20°\""
     assert json.dumps("a\u0085b") == "\"a\\u0085b\""
-    assert json.dumps(["x", "y\tz"]) == "[\"x\", \"y\\tz\"]"
+    assert json.dumps(["x", "y\tz"]) == """["x", "y\\tz"]"""
 
 def main(stdout: Stdout):
     text = "\n".join([
         "{",
-        "  \"name\": \"Ash\",",
-        "  \"level\": 7,",
-        "  \"speed\": 2.5,",
-        "  \"items\": [\"torch\", \"rope\"],",
-        "  \"pet\": null,",
-        "  \"alive\": true",
+        """  "name": "Ash",""",
+        """  "level": 7,""",
+        """  "speed": 2.5,""",
+        """  "items": ["torch", "rope"],""",
+        """  "pet": null,""",
+        """  "alive": true""",
         "}",
     ])
     player = json.loads[Player](text)?
@@ -123,13 +121,13 @@ def main(stdout: Stdout):
     stdout.print(json.loads[str]("\"\\u00e9t\\u00e9\"")?)
     settings = json.loads[Settings](json.dumps(Settings()))?
     stdout.print(settings == json.loads[Settings](json.dumps(Settings(), indent=4))?)
-    loud = json.loads[Settings]("{\"volume\": 1}")?
+    loud = json.loads[Settings]("""{"volume": 1}""")?
     stdout.print(loud.volume, loud.keys)
 
     stdout.print(describe("[1, 2.5e3, -0.5]"))
-    stdout.print(describe("[1, \"two\"]"))
+    stdout.print(describe("""[1, "two"]"""))
     stdout.print(describe("[1, 2,]"))
-    stdout.print(describe("{\"a\": 1,\n \"b\" 2}"))
+    stdout.print(describe("""{"a": 1,\n "b" 2}"""))
     stdout.print(describe("\"never ends"))
     stdout.print(describe("tru"))
     _ = json.loads[list[int]]("[\n  1,\n  oops\n]") except why:

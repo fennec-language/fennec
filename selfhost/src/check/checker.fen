@@ -131,8 +131,7 @@ struct Checker:
         names = generic_names(generics)
         for stmt in stmts:
             match stmt.kind:
-                case .Expr(expr):
-                    self.check_expr(expr, generics)
+                case .Expr(expr): self.check_expr(expr, generics)
                 case .Assign(target, _, value, _, ty):
                     self.check_written(ty, names)
                     self.check_expr(target, generics)
@@ -156,19 +155,14 @@ struct Checker:
                 case .Return(value):
                     if value is not None:
                         self.check_expr(value, generics)
-                case .Fail(value):
-                    self.check_expr(value, generics)
+                case .Fail(value): self.check_expr(value, generics)
                 case .Lend(value, otherwise):
                     self.check_expr(value, generics)
                     self.check_body(otherwise, generics)
-                case .Yield(value):
-                    self.check_expr(value, generics)
-                case .Assert(value):
-                    self.check_expr(value, generics)
-                case .Def(function):
-                    self.check_function(function, generics + function.generics)
-                case _:
-                    pass
+                case .Yield(value): self.check_expr(value, generics)
+                case .Assert(value): self.check_expr(value, generics)
+                case .Def(function): self.check_function(function, generics + function.generics)
+                case _: pass
 
     ## The types a call gives in brackets anywhere in `expr`, like `Draft` in
     ## `json.loads[Draft](text)` or `Token` in `list[Token]()`, and the bodies of its `match`es.
@@ -185,23 +179,17 @@ struct Checker:
                     case .Attr(object, _, _):
                         self.check_static_types(object)
                         self.check_expr(callee, generics)
-                    case _:
-                        self.check_expr(callee, generics)
+                    case _: self.check_expr(callee, generics)
                 for arg in args:
                     self.check_expr(arg.value, generics)
             case .FStr(parts):
                 for part in parts:
                     match part:
-                        case .Code(code, _):
-                            self.check_expr(code, generics)
-                        case _:
-                            pass
-            case .List(items):
-                self.check_exprs(items, generics)
-            case .Tuple(items):
-                self.check_exprs(items, generics)
-            case .Set(items):
-                self.check_exprs(items, generics)
+                        case .Code(code, _): self.check_expr(code, generics)
+                        case _: pass
+            case .List(items): self.check_exprs(items, generics)
+            case .Tuple(items): self.check_exprs(items, generics)
+            case .Set(items): self.check_exprs(items, generics)
             case .Dict(pairs):
                 for key, value in pairs:
                     self.check_expr(key, generics)
@@ -213,8 +201,7 @@ struct Checker:
                 self.check_expr(iter, generics)
                 if cond is not None:
                     self.check_expr(cond, generics)
-            case .Unary(_, operand):
-                self.check_expr(operand, generics)
+            case .Unary(_, operand): self.check_expr(operand, generics)
             case .Binary(_, lhs, rhs):
                 self.check_expr(lhs, generics)
                 self.check_expr(rhs, generics)
@@ -229,8 +216,7 @@ struct Checker:
                 self.check_expr(value, generics)
                 if context is not None:
                     self.check_expr(context, generics)
-            case .Attr(object, _, _):
-                self.check_expr(object, generics)
+            case .Attr(object, _, _): self.check_expr(object, generics)
             case .Index(object, index):
                 self.check_expr(object, generics)
                 self.check_expr(index, generics)
@@ -240,16 +226,14 @@ struct Checker:
                     self.check_expr(start, generics)
                 if end is not None:
                     self.check_expr(end, generics)
-            case .Lambda(_, body):
-                self.check_expr(body, generics)
+            case .Lambda(_, body): self.check_expr(body, generics)
             case .Match(subject, arms):
                 self.check_expr(subject, generics)
                 for arm in arms:
                     if arm.guard is not None:
                         self.check_expr(arm.guard, generics)
                     self.check_body(arm.body, generics)
-            case _:
-                pass
+            case _: pass
 
     def check_exprs(ref self, exprs: list[Expr], generics: list[Generic]):
         for expr in exprs:
@@ -278,10 +262,8 @@ struct Checker:
                                     help=f"write one type for each of its parameters, as `{name}[{listed}]`",
                                 ),
                             )
-                    case _:
-                        pass
-            case _:
-                pass
+                    case _: pass
+            case _: pass
 
     ## `for field in fields(T):`, when `fields` is the language's own: `T` has to be a type.
     def check_fields_of(ref self, iter: Expr, generics: list[Generic]):
@@ -301,12 +283,9 @@ struct Checker:
                                         and of not in self.program.aliases
                                     ):
                                         self.diagnostics.append(unknown_type(of, iter.span))
-                                case _:
-                                    pass
-                    case _:
-                        pass
-            case _:
-                pass
+                                case _: pass
+                    case _: pass
+            case _: pass
 
     def takes_types(self, object: Expr) -> bool:
         match object.kind:
@@ -316,10 +295,8 @@ struct Checker:
                     or name[0] >= "A" and name[0] <= "Z"
                     or name in self.program.functions
                 )
-            case .Attr(_, _, _):
-                return True
-            case _:
-                return False
+            case .Attr(_, _, _): return True
+            case _: return False
 
 def generic_names(generics: list[Generic]) -> list[str]:
     return [generic.name for generic in generics]
@@ -340,8 +317,7 @@ def bracket_types(index: Expr) -> list[TypeExpr]:
         # its `(` rather than at its first item.
         case .Tuple(items) if len(items) > 0 and items[0].span.start == index.span.start:
             return as_types(items, sizes=False) else []
-        case _:
-            pass
+        case _: pass
     one = as_type(index)
     if one is None: return []
     return [one]
@@ -351,18 +327,14 @@ def made_type(default: Expr) -> TypeExpr?:
     match default.kind:
         case .Call(callee, _):
             match callee.kind:
-                case .Index(_, _):
-                    return as_type(callee)
-                case _:
-                    return None
-        case _:
-            return None
+                case .Index(_, _): return as_type(callee)
+                case _: return None
+        case _: return None
 
 ## An expression read as a type: `Token`, or `list[Token]`, or `dict[str, int]`.
 def as_type(expr: Expr) -> TypeExpr?:
     match expr.kind:
-        case .Name(name):
-            return TypeExpr(name=name, args=[], optional=False, span=expr.span)
+        case .Name(name): return TypeExpr(name=name, args=[], optional=False, span=expr.span)
         case .Index(object, index):
             match object.kind:
                 case .Name(name):
@@ -381,23 +353,19 @@ def as_type(expr: Expr) -> TypeExpr?:
                             if found is None: return None
                             args.append(found)
                     return TypeExpr(name=name, args=args, optional=False, span=expr.span)
-                case _:
-                    return None
+                case _: return None
         case .Tuple(items):
             found = as_types(items, sizes=False)
             if found is None: return None
             return TypeExpr(name="tuple", args=found, optional=False, span=expr.span)
-        case _:
-            return None
+        case _: return None
 
 ## A type in brackets with others, or a number there: an array's size, `16` in
 ## `array[float, 16]`.
 def as_type_or_size(item: Expr) -> TypeExpr?:
     match item.kind:
-        case .Int(size):
-            return TypeExpr(name=f"{size}", args=[], optional=False, span=item.span)
-        case _:
-            return as_type(item)
+        case .Int(size): return TypeExpr(name=f"{size}", args=[], optional=False, span=item.span)
+        case _: return as_type(item)
 
 def as_types(items: list[Expr], sizes: bool) -> list[TypeExpr]?:
     mut types = []

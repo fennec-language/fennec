@@ -4,10 +4,8 @@ enum Light:
 
 def named(light: Light) -> str:
     match light:
-        case .Gren:
-            return "go"
-        case _:
-            return "stop"
+        case .Gren: return "go"
+        case _: return "stop"
 
 def main(stdout: Stdout):
     stdout.print(named(.Red))

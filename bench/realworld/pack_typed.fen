@@ -37,12 +37,9 @@ struct Unit:
 
 def order(i: int) -> Order:
     match i % 3:
-        case 0:
-            return .Hold
-        case 1:
-            return .Move(x=i, y=-i)
-        case _:
-            return .Say(text=f"unit {i} says \"hello\"\n")
+        case 0: return .Hold
+        case 1: return .Move(x=i, y=-i)
+        case _: return .Say(text=f"""unit {i} says "hello"\n""")
 
 def unit(i: int) -> Unit:
     kinds = [Kind.Player, Kind.Monster, Kind.Trader]
@@ -72,12 +69,9 @@ def score(units: list[Unit]) -> int:
             total += item.count
         for order in unit.orders:
             match order:
-                case .Hold:
-                    total += 1
-                case .Move(x, y):
-                    total += x - y
-                case .Say(text):
-                    total += len(text)
+                case .Hold: total += 1
+                case .Move(x, y): total += x - y
+                case .Say(text): total += len(text)
     return total
 
 def main(stdout: Stdout):

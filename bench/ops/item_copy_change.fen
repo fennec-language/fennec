@@ -41,4 +41,3 @@ def main(stdout: Stdout, args: Args):
         mine.id += at
         total += mine.id + len(mine.name)
     stdout.print(total, len(items), items[shift].id, one.name)
-    return

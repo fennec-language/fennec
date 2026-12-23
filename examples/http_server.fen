@@ -10,8 +10,7 @@ def respond(request: Request) -> Response:
             return text_response(f"hello, {name}")
         case "/echo" if request.method == "POST":
             return Response(status=200, headers={"content-type": "text/plain"}, body=request.body)
-        case _:
-            return text_response("nothing here", status=404)
+        case _: return text_response("nothing here", status=404)
 
 # `respond` is a plain function, so its tests call it directly.
 test "it says hello by name":

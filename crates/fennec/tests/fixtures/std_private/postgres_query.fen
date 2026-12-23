@@ -31,8 +31,7 @@ def main(stdout: Stdout):
             made = rows_of(names, types=types, rows=rows) except .Constraint() | .Busy() | .Column() | .Failed():
                 SqlRows(columns=[], kinds=[], at=[], ints=[], floats=[], texts=[], blobs=[])
             stdout.print(made.columns, made.kinds, made.ints, made.texts)
-        case _:
-            pass
+        case _: pass
     # A broken `unique` rule comes back as `Constraint`, with the server's words and code.
     stdout.print(
         failure_from_fields({

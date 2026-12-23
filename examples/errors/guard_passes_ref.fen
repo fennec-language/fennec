@@ -4,10 +4,8 @@ def grown(ref items: list[int]) -> bool:
 
 def named(count: int, ref items: list[int]) -> str:
     match count:
-        case 0 if grown(ref items):
-            return "zero"
-        case _:
-            return "more"
+        case 0 if grown(ref items): return "zero"
+        case _: return "more"
 
 def main(stdout: Stdout):
     mut items = [1]

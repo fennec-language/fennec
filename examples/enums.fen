@@ -9,24 +9,19 @@ enum Shape:
 
 def area(shape: Shape) -> float:
     match shape:
-        case .Circle(radius):
-            return PI * radius * radius
-        case .Rect(width, height):
-            return width * height
-        case .Point:
-            return 0.0
+        case .Circle(radius): return PI * radius * radius
+        case .Rect(width, height): return width * height
+        case .Point: return 0.0
 
 def describe(shape: Shape) -> str:
     kind = match shape:
-        case .Circle(_):
-            "round"
+        case .Circle(_): "round"
         case .Rect(width, height):
             if width == height:
                 "square"
             else:
                 "rectangle"
-        case _:
-            "tiny"
+        case _: "tiny"
     return f"a {kind} shape with area {area(shape):.2f}"
 
 def main(stdout: Stdout):

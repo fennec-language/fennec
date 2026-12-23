@@ -12,4 +12,3 @@ def main(stdout: Stdout, args: Args):
         number = float.parse(texts[(at + shift) % 16]) except InvalidValue(): -1.0
         total += number
     stdout.print(total)
-    return

@@ -10,10 +10,8 @@ def room(to: Sender[int]) -> int fails Closed:
     mut held = 0
     while True:
         to.send_within(1, 20ms) except why:
-            case TimedOut():
-                return held
-            case _:
-                fail why
+            case TimedOut(): return held
+            case _: fail why
         held += 1
     return held
 

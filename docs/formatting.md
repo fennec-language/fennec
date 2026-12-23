@@ -72,10 +72,15 @@ check fails, the file is left alone and the command reports a bug.
 ## Blocks
 
 - Each block is indented 4 spaces more than the line ending in `:`.
-- A body goes on its own lines, `case` arms included, however it was written.
+- A body goes on its own lines, however it was written, apart from a guard clause's and a short
+  `case`'s.
 - A guard clause stays on one line when it fits: an `if` with no `elif` or `else` whose body is
   a single `return`, `fail`, `break` or `continue`. `if hp <= 0: return`. Written as a block,
   it's joined onto one line when it fits; when it doesn't fit, it's split.
+- A `match`'s `case` whose body is one statement goes on one line the same way, under
+  `except why:` too: `case .Red: "stop"`. It keeps its lines when the statement has a `:` of its
+  own, as a guard clause or a one-line `except` does, or when there's a comment in the body that
+  isn't at the end of the statement's line.
 
 ## Imports
 

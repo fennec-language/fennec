@@ -12,46 +12,31 @@ struct Token:
     line: int
 
 def is_digit(char: str) -> bool:
-    return char >= "0" and char <= "9"
+    return "0" <= char <= "9"
 
 def is_letter(char: str) -> bool:
-    return (char >= "a" and char <= "z") or (char >= "A" and char <= "Z") or char == "_"
+    return ("a" <= char <= "z") or ("A" <= char <= "Z") or char == "_"
 
 def digit(char: str) -> int:
     match char:
-        case "0":
-            return 0
-        case "1":
-            return 1
-        case "2":
-            return 2
-        case "3":
-            return 3
-        case "4":
-            return 4
-        case "5":
-            return 5
-        case "6":
-            return 6
-        case "7":
-            return 7
-        case "8":
-            return 8
-        case _:
-            return 9
+        case "0": return 0
+        case "1": return 1
+        case "2": return 2
+        case "3": return 3
+        case "4": return 4
+        case "5": return 5
+        case "6": return 6
+        case "7": return 7
+        case "8": return 8
+        case _: return 9
 
 def describe(token: Token) -> str:
     match token.tok:
-        case .Name("def"):
-            return "keyword def"
-        case .Name(text):
-            return "name " + text
-        case .Number(value):
-            return f"number {value}"
-        case .Symbol(text):
-            return "op " + text
-        case .Text(body):
-            return f"text {body} ({len(body)} chars)"
+        case .Name("def"): return "keyword def"
+        case .Name(text): return "name " + text
+        case .Number(value): return f"number {value}"
+        case .Symbol(text): return "op " + text
+        case .Text(body): return f"text {body} ({len(body)} chars)"
 
 def tokenize(source: str) -> list[Token]:
     mut tokens = []
@@ -93,7 +78,7 @@ def tokenize(source: str) -> list[Token]:
     return tokens
 
 def main(stdout: Stdout):
-    source = "def area(r) -> float:\n    3 * r * r == 12 <= x_1\nprint(\"héllo wörld\", \"\")"
+    source = """def area(r) -> float:\n    3 * r * r == 12 <= x_1\nprint("héllo wörld", "")"""
     tokens = tokenize(source)
     for token in tokens:
         stdout.print(token.line, describe(token))

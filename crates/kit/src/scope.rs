@@ -465,7 +465,8 @@ impl Resolver<'_> {
             ExprKind::Match { subject, arms } => {
                 self.expr(subject);
                 for arm in arms {
-                    self.pattern(&mut arm.pattern, arm.span);
+                    let header = arm.header();
+                    self.pattern(&mut arm.pattern, header);
                     if let Some(guard) = &mut arm.guard {
                         self.expr(guard);
                     }

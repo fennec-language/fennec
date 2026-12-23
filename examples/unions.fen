@@ -17,10 +17,8 @@ type Shape = Circle | Square
 ## What a shape is, by `match`, which handles each type in the union.
 def named(shape: Shape) -> str:
     match shape:
-        case Circle(radius):
-            return f"a circle of radius {radius}"
-        case Square(side):
-            return f"a square of side {side}"
+        case Circle(radius): return f"a circle of radius {radius}"
+        case Square(side): return f"a square of side {side}"
 
 ## A number one more, or text in capitals: `is` narrows the value to one type.
 def bumped(value: int | str) -> str:

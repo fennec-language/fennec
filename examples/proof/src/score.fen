@@ -3,6 +3,8 @@
 ## Every task could update a `shared Scoreboard` inside a `lock`. This keeps it a plain struct
 ## the tick passes along as `ref`, and the parallel part of a tick only reads.
 
+from std.collections import Counter
+
 from units import Team, World
 
 struct Event:
@@ -10,22 +12,19 @@ struct Event:
     text: str
 
 struct Scoreboard:
-    kills = dict[str, int]()
-    damage = dict[str, int]()
-    healing = dict[str, int]()
+    kills = Counter[str]()
+    damage = Counter[str]()
+    healing = Counter[str]()
     events = list[Event]()
 
     def hit(ref self, team: Team, amount: int):
-        name = team.name()
-        self.damage[name] = (self.damage.get(name) else 0) + amount
+        self.damage[team.name()] += amount
 
     def healed(ref self, team: Team, amount: int):
-        name = team.name()
-        self.healing[name] = (self.healing.get(name) else 0) + amount
+        self.healing[team.name()] += amount
 
     def killed(ref self, team: Team, tick: int, text: str):
-        name = team.name()
-        self.kills[name] = (self.kills.get(name) else 0) + 1
+        self.kills[team.name()] += 1
         self.events.append(Event(tick=tick, text=text))
 
     def note(ref self, tick: int, text: str):
@@ -33,10 +32,7 @@ struct Scoreboard:
 
     def line(self, team: Team) -> str:
         name = team.name()
-        kills = self.kills.get(name) else 0
-        damage = self.damage.get(name) else 0
-        healing = self.healing.get(name) else 0
-        return f"{name}: {kills} kills, {damage} damage, {healing} healed"
+        return f"{name}: {self.kills[name]} kills, {self.damage[name]} damage, {self.healing[name]} healed"
 
 ## The health each team has left, added up across its units at once.
 def health_left(world: World, team: Team) -> int:

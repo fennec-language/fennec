@@ -34,8 +34,7 @@ def matched(kind: Kind, stdout: Stdout) -> with Sink fails NoSink:
         case .Held(sink=held):
             lend held
             stdout.print("matched", held.parts)
-        case .Empty:
-            fail NoSink("it's empty")
+        case .Empty: fail NoSink("it's empty")
 
 def before_an_if(ready: bool, stdout: Stdout) -> with Sink fails NoSink:
     kept = Sink(parts=["before"])

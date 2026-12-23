@@ -13,10 +13,8 @@ def main(stdout: Stdout) fails Closed:
         jobs.send(1)?
         # the channel is full, so this send waits, then gives up
         jobs.send_within(2, 10ms) except why:
-            case TimedOut():
-                stdout.print("no room")
-            case _:
-                fail why
+            case TimedOut(): stdout.print("no room")
+            case _: fail why
 
         next = jobs.receive_within(10ms) except TimedOut(): None
         stdout.print(next)

@@ -4,4 +4,4 @@ error: the dict has no key 3
 4 |     stdout.print(d[3])
   |                  ^^^^
   |
-  = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`
+  = help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`, which starts from 0

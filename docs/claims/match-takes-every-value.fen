@@ -10,49 +10,34 @@ struct Point:
 
 def light(seen: Light) -> str:
     match seen:
-        case .Red:
-            return "stop"
-        case .Amber:
-            return "wait"
-        case .Green:
-            return "go"
+        case .Red: return "stop"
+        case .Amber: return "wait"
+        case .Green: return "go"
 
 def flag(on: bool) -> str:
     match on:
-        case True:
-            return "on"
-        case False:
-            return "off"
+        case True: return "on"
+        case False: return "off"
 
 def size(count: int) -> str:
     match count:
-        case 0:
-            return "none"
-        case other if other > 0:
-            return "some"
-        case _:
-            return "fewer"
+        case 0: return "none"
+        case other if other > 0: return "some"
+        case _: return "fewer"
 
 def word(text: str, pair: tuple[int, int], found: int?, at: Point) -> int:
     mut total = 0
     match text:
-        case "a":
-            total += 1
-        case _:
-            total += 2
+        case "a": total += 1
+        case _: total += 2
     match pair:
-        case (0, 0):
-            total += 10
-        case other:
-            total += other[0]
+        case (0, 0): total += 10
+        case other: total += other[0]
     match found:
-        case None:
-            total += 100
-        case _:
-            total += 200
+        case None: total += 100
+        case _: total += 200
     match at:
-        case _:
-            total += at.x
+        case _: total += at.x
     return total
 
 def main(stdout: Stdout):

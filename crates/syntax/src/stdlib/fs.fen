@@ -191,10 +191,8 @@ export struct Fs:
     ## ```
     def read_text_if_present(self, path: str) -> str? fails IoError:
         text = self.read_text(path) except why:
-            case .NotFound():
-                return None
-            case _:
-                fail why
+            case .NotFound(): return None
+            case _: fail why
         return text
 
     ## The bytes at `path`, or `None` when nothing is there, as `read_text_if_present` does.
@@ -204,10 +202,8 @@ export struct Fs:
     ## ```
     def read_bytes_if_present(self, path: str) -> bytes? fails IoError:
         data = self.read_bytes(path) except why:
-            case .NotFound():
-                return None
-            case _:
-                fail why
+            case .NotFound(): return None
+            case _: fail why
         return data
 
     ## The file at `path` to read, lent for a `with` block: `with fs.open("save.txt")? as file:`.

@@ -94,9 +94,9 @@ struct Visit:
 test "a time saves as RFC 3339 text and a duration as its nanoseconds":
     visit = Visit(at=Time.utc(year=2026, month=11, day=6, hour=21)?, stayed=1h30min)
     text = json.dumps(visit)
-    assert text == "{\"at\": \"2026-11-06T21:00:00Z\", \"stayed\": 5400000000000}"
+    assert text == """{"at": "2026-11-06T21:00:00Z", "stayed": 5400000000000}"""
     assert json.loads[Visit](text)? == visit
-    problem = failure_of(() => json.loads[Visit]("{\"at\": \"yesterday\", \"stayed\": 0}")?)
+    problem = failure_of(() => json.loads[Visit]("""{"at": "yesterday", "stayed": 0}""")?)
     assert problem is not None
     assert problem.message() == "`at` is `yesterday`, which isn't an RFC 3339 time"
 

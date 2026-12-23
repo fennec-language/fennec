@@ -134,7 +134,7 @@ impl FnCx<'_> {
 
     /// Whether `name` is a standard library collection written in its natural shape.
     fn has_shape(&self, name: &str) -> bool {
-        matches!(name, "SortedMap" | "SortedSet" | "Deque" | "Grid")
+        matches!(name, "SortedMap" | "SortedSet" | "Deque" | "Grid" | "Counter")
             && self.checker.program.type_info(name).is_some_and(|info| info.prelude)
     }
 
@@ -266,6 +266,9 @@ impl FnCx<'_> {
             Type::Generic(name, args) if self.has_shape(name) => match (name.as_str(), args.as_slice()) {
                 ("SortedMap", [key, value]) => {
                     self.holds_map(format, ty, (key, value), (span, field, loading), seen)
+                }
+                ("Counter", [item]) => {
+                    self.holds_map(format, ty, (item, &Type::Int), (span, field, loading), seen)
                 }
                 (_, args) => {
                     args.iter().try_for_each(|item| self.holds(format, item, (span, field, loading), seen))

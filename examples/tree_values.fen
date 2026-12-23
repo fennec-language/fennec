@@ -17,32 +17,23 @@ struct Layer:
 
 def count(shape: Shape) -> int:
     match shape:
-        case .Dot(_):
-            return 1
-        case .Group(first, rest):
-            return count(first) + count(rest)
-        case .Moved(_, inner):
-            return count(inner)
+        case .Dot(_): return 1
+        case .Group(first, rest): return count(first) + count(rest)
+        case .Moved(_, inner): return count(inner)
 
 def shift(shape: Shape, offset: int) -> Shape:
     match shape:
-        case .Dot(at):
-            return .Dot(Point(x=at.x + offset, y=at.y))
-        case .Group(first, rest):
-            return .Group(shift(first, offset), rest=shift(rest, offset))
-        case moved:
-            return .Moved(Point(x=offset, y=0), moved)
+        case .Dot(at): return .Dot(Point(x=at.x + offset, y=at.y))
+        case .Group(first, rest): return .Group(shift(first, offset), rest=shift(rest, offset))
+        case moved: return .Moved(Point(x=offset, y=0), moved)
 
 def first_dot(shape: Shape) -> Point:
     mut at = shape
     while True:
         match at:
-            case .Dot(point):
-                return point
-            case .Group(first, _):
-                at = first
-            case .Moved(_, inner):
-                at = inner
+            case .Dot(point): return point
+            case .Group(first, _): at = first
+            case .Moved(_, inner): at = inner
 
 def deepest(shapes: list[Shape], limit: int) -> int:
     mut best = 0
@@ -67,10 +58,8 @@ def main(stdout: Stdout):
     stdout.print(shapes[2])
 
     match shift(row(2), 5):
-        case .Group(.Dot(at), rest):
-            stdout.print(at, count(rest))
-        case other:
-            stdout.print("other", other)
+        case .Group(.Dot(at), rest): stdout.print(at, count(rest))
+        case other: stdout.print("other", other)
 
     mut layer = Layer(depth=1, origin=Point(x=0, y=0), shape=row(2))
     before = layer

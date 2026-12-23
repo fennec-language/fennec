@@ -4,10 +4,10 @@ from span import Diagnostic, Span
 from token import FPart, Tok, Token, is_keyword, is_three_char_punct, is_two_char_punct
 
 def is_digit(c: str) -> bool:
-    return c != "" and c >= "0" and c <= "9"
+    return c != "" and "0" <= c <= "9"
 
 def is_letter(c: str) -> bool:
-    return (c >= "a" and c <= "z") or (c >= "A" and c <= "Z")
+    return ("a" <= c <= "z") or ("A" <= c <= "Z")
 
 ## How many bytes `c` takes in UTF-8.
 def utf8_width(c: str) -> int:
@@ -323,12 +323,12 @@ struct Lexer:
             return Diagnostic(
                 message="a string is written in double quotes",
                 span=Span(start=self.offset(start), end=self.offset(at + 1)),
-                help=f"write `\"{text}\"`",
+                help=f"""write `"{text}"`""",
             )
         return Diagnostic(
             message="a string is written in double quotes",
             span=one,
-            help="write it in `\"`s, as `\"text\"`",
+            help="""write it in `"`s, as `"text"`""",
         )
 
     ## Whether only spaces, tabs and `\r` come between character `at` and the line's end.
@@ -345,8 +345,7 @@ struct Lexer:
             match self.tokens[-1].tok:
                 case .Name(name):
                     help = f"give `{name}` its value on a line of its own first, as `{name} = ...`, then use it"
-                case _:
-                    pass
+                case _: pass
         return Diagnostic(
             message="Fennec doesn't have `:=`",
             span=Span(start=self.offset(start), end=self.offset(start) + 2),
@@ -473,8 +472,7 @@ struct Lexer:
                         if shown is not None:
                             text += source
                             part = .Code(shown, offset, spec)
-                    case .Text(_):
-                        pass
+                    case .Text(_): pass
                 if text != "":
                     parts.append(FPart.Text(text))
                     text = ""
@@ -591,22 +589,14 @@ struct Lexer:
         if c == "" or c == "\n": fail self.unterminated(start)
         if c == "x" or c == "u" or c == "U": return self.code_escape(c, at)?
         replacement = match c:
-            case "n":
-                "\n"
-            case "t":
-                "\t"
-            case "r":
-                "\r"
-            case "0":
-                "\0"
-            case "\\":
-                "\\"
-            case "\"":
-                "\""
-            case "{":
-                "{"
-            case "}":
-                "}"
+            case "n": "\n"
+            case "t": "\t"
+            case "r": "\r"
+            case "0": "\0"
+            case "\\": "\\"
+            case "\"": "\""
+            case "{": "{"
+            case "}": "}"
             case _:
                 fail Diagnostic(
                     message=f"`\\{c}` isn't an escape Fennec knows",
@@ -627,12 +617,9 @@ struct Lexer:
             value = "0123456789abcdef".find(c)
             if c == "" or value is None:
                 example = match letter:
-                    case "x":
-                        "\\x41"
-                    case "u":
-                        "\\u00e9"
-                    case _:
-                        "\\U0001f98a"
+                    case "x": "\\x41"
+                    case "u": "\\u00e9"
+                    case _: "\\U0001f98a"
                 fail Diagnostic(
                     message=f"`\\{letter}` needs {digits} hex digits, like `{example}`",
                     span=self.span(at),
@@ -670,8 +657,7 @@ struct Lexer:
                         if shown is not None:
                             text += source
                             part = .Code(shown, offset, spec)
-                    case .Text(_):
-                        pass
+                    case .Text(_): pass
                 if text != "":
                     parts.append(FPart.Text(text))
                     text = ""
@@ -749,20 +735,13 @@ def shown_as_written(source: str) -> str?:
 ## is never a unit.
 def unit_nanos(unit: str) -> int:
     match unit:
-        case "ns":
-            return 1
-        case "us":
-            return 1_000
-        case "ms":
-            return 1_000_000
-        case "s":
-            return 1_000_000_000
-        case "min":
-            return 60_000_000_000
-        case "h":
-            return 3_600_000_000_000
-        case _:
-            return 0
+        case "ns": return 1
+        case "us": return 1_000
+        case "ms": return 1_000_000
+        case "s": return 1_000_000_000
+        case "min": return 60_000_000_000
+        case "h": return 3_600_000_000_000
+        case _: return 0
 
 ## The nanoseconds a duration literal stands for, from its parts: each a number and a unit,
 ## the largest unit first, worked out from the digits as written.

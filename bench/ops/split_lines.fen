@@ -17,4 +17,3 @@ def main(stdout: Stdout, args: Args):
         lines = texts[(at + shift) % 16].split("\r\n")
         total += len(lines) + len(lines[2])
     stdout.print(total)
-    return

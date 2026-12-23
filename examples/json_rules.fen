@@ -17,21 +17,21 @@ def failure[T](run: () -> T fails ParseError) -> str:
     return "loaded"
 
 test "a value that keeps its rules loads":
-    squad = json.loads[Squad]("{\"units\": [{\"name\": \"ash\", \"health\": 3}]}")?
+    squad = json.loads[Squad]("""{"units": [{"name": "ash", "health": 3}]}""")?
     assert squad.units[0].health == 3
 
 test "a broken rule names the field and where it is":
-    text = "{\"units\": [{\"name\": \"ash\", \"health\": 3}, {\"name\": \"vex\", \"health\": -1}]}"
+    text = """{"units": [{"name": "ash", "health": 3}, {"name": "vex", "health": -1}]}"""
     assert (
         failure(() => json.loads[Squad](text)?)
         == "in `units[1]`, Unit.health is -1, which breaks its `where` rule `health >= 0`, at line 1, column 42"
     )
     assert (
-        failure(() => json.loads[Unit]("{\"name\": \"kit\", \"health\": -5}")?)
+        failure(() => json.loads[Unit]("""{"name": "kit", "health": -5}""")?)
         == "in the text, Unit.health is -5, which breaks its `where` rule `health >= 0`, at line 1, column 1"
     )
 
 def main(stdout: Stdout):
     stdout.print(
-        failure(() => json.loads[Squad]("{\"units\": [{\"name\": \"vex\", \"health\": -1}]}")?),
+        failure(() => json.loads[Squad]("""{"units": [{"name": "vex", "health": -1}]}""")?),
     )

@@ -29,10 +29,8 @@ def why_not[T](run: () -> T fails ParseError) -> str:
 def streamed(data: bytes) -> str:
     mut src = MemoryStream.of(data)
     _ = json.load[Word](ref src) except why:
-        case ParseError(reason=message):
-            return message
-        case _:
-            return f"it couldn't be read: {why}"
+        case ParseError(reason=message): return message
+        case _: return f"it couldn't be read: {why}"
     return "loaded"
 
 test "a key that comes twice fails, naming it, in JSON, TOML and pack alike":

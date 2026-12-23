@@ -28,14 +28,10 @@ def lookup(table: dict[str, str], key: str) -> int fails Missing | ParseError | 
 
 def said(table: dict[str, str], key: str) -> str:
     value = lookup(table, key) except why:
-        case Missing(key):
-            return f"no {key}"
-        case .NotANumber(text):
-            return f"bad {text}"
-        case .Empty:
-            return "empty"
-        case .TooBig(value, limit):
-            return f"{value}>{limit}"
+        case Missing(key): return f"no {key}"
+        case .NotANumber(text): return f"bad {text}"
+        case .Empty: return "empty"
+        case .TooBig(value, limit): return f"{value}>{limit}"
     return f"ok {value}"
 
 ## A level, or -1 for text that isn't one.

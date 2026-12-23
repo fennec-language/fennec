@@ -13,4 +13,3 @@ def main(stdout: Stdout, args: Args):
         counts[keys[(at + shift) % 16]] = at + shift
         total += len(counts)
     stdout.print(total)
-    return

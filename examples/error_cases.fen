@@ -17,12 +17,9 @@ def connect(host: str, port: int) -> int fails DialError:
 
 def described(host: str, port: int) -> str:
     connected = connect(host, port) except why:
-        case .Refused(host, port):
-            return f"refused by {host}:{port}"
-        case .NotFound(host):
-            return f"no host called \"{host}\""
-        case _:
-            return f"failed: {why}"
+        case .Refused(host, port): return f"refused by {host}:{port}"
+        case .NotFound(host): return f"no host called \"{host}\""
+        case _: return f"failed: {why}"
     return f"connected on {connected}"
 
 def main(stdout: Stdout):

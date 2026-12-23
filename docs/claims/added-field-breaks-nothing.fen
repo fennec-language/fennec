@@ -13,12 +13,9 @@ def main(stdout: Stdout):
     first = Before(3, name="a")
     second = After(3, name="a")
     match first:
-        case Before(points=points):
-            stdout.print(points)
+        case Before(points=points): stdout.print(points)
     match second:
-        case After(points=points):
-            stdout.print(points)
+        case After(points=points): stdout.print(points)
     match second:
-        case After():
-            stdout.print("matched without reading a field")
+        case After(): stdout.print("matched without reading a field")
     stdout.print(second.level)

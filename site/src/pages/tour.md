@@ -79,12 +79,9 @@ enum Kind:
 
 def describe(kind: Kind, health: int) -> str:
     speed = match kind:
-        case .Runner:
-            8.0
-        case .Walker:
-            3.0
-        case .Turret:
-            0.0
+        case .Runner: 8.0
+        case .Walker: 3.0
+        case .Turret: 0.0
     label = "boss" if health > 500 else "minion"
     return f"{label} at {speed}"
 ```
@@ -440,21 +437,15 @@ enum Shape:
 
 def area(shape: Shape) -> float:
     match shape:
-        case .Circle(radius):
-            return PI * radius * radius
-        case .Rect(width, height):
-            return width * height
-        case .Dot:
-            return 0.0
+        case .Circle(radius): return PI * radius * radius
+        case .Rect(width, height): return width * height
+        case .Dot: return 0.0
 
 def kind(shape: Shape) -> str:
     match shape:
-        case .Circle(radius) if radius > 10.0:
-            return "a big circle"
-        case .Circle(_) | .Dot:
-            return "round"
-        case .Rect(_, _):
-            return "square-ish"
+        case .Circle(radius) if radius > 10.0: return "a big circle"
+        case .Circle(_) | .Dot: return "round"
+        case .Rect(_, _): return "square-ish"
 ```
 
 The leading dot marks an enum case, and it's required when the type is known. You only write the enum's name if the type isn't known where you write it.
@@ -663,14 +654,14 @@ def main(stdout: Stdout):
 
     mut words = Counter[str]()
     for word in "the fox and the den".split():
-        words.add(word)
+        words[word] += 1
     # the two most common, as (word, count) tuples
     top: list[(str, int)] = words.most_common(2)
     stdout.print(top, words["fox"])
 ```
 
 - `d.pop(key)` takes a key out and gives back its value, or `None` when it isn't there, where `d[key]` stops the program. `d.discard(key)` takes it out if it's there.
-- `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
+- `Counter` counts with `counter[item] += 1`, starting from 0 for an item never seen, gives a count with `counter[item]`, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec
 from std.collections import SortedMap
@@ -931,10 +922,8 @@ enum Sound:
 def audio(inbox: Inbox[Sound], stdout: Stdout):
     for sound in inbox:
         match sound:
-            case .Play(name, volume):
-                stdout.print(f"playing {name} at {volume}")
-            case .StopAll:
-                stdout.print("quiet")
+            case .Play(name, volume): stdout.print(f"playing {name} at {volume}")
+            case .StopAll: stdout.print("quiet")
 
 def main(stdout: Stdout):
     with launch((inbox) => audio(inbox, stdout), stop_after=5s)? as sounds:
@@ -1083,8 +1072,7 @@ def main(stdout: Stdout):
     mut healths = [100, 0]
     for command in on_explosion(healths):
         match command:
-            case .Damage(target, amount):
-                healths[target] -= amount
+            case .Damage(target, amount): healths[target] -= amount
     stdout.print(healths)
 ```
 

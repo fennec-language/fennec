@@ -11,4 +11,3 @@ def main(stdout: Stdout, args: Args):
         text = f"user-{at + shift}"
         total += len(text)
     stdout.print(total)
-    return

@@ -7,8 +7,7 @@ struct Square:
 
 def named(shape: Circle | Square) -> str:
     match shape:
-        case Circle(radius):
-            return f"circle {radius}"
+        case Circle(radius): return f"circle {radius}"
 
 def main(stdout: Stdout):
     stdout.print(named(Square(side=1.0)))

@@ -38,7 +38,7 @@ def main(stdout: Stdout):
     stdout.print(lerp(0.0, end=10.0, amount=0.25), 0.1 + 0.2, 1.0 / 3.0)
 
     evens = sum(i for i in range(10, 0, -2))
-    stdout.print(evens, not True, 3 < 4 and 4 < 3, 3 < 4 or 4 < 3)
+    stdout.print(evens, not True, 3 < 4 < 3, 3 < 4 or 4 < 3)
 
     mut total = 0
     mut i = 0

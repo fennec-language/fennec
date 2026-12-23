@@ -9,14 +9,10 @@ from std.time import Duration
 ## The case of `ProcessError` a run fails with and its message, or "ran".
 def outcome(run: () -> Output fails ProcessError) -> str:
     _ = run() except why:
-        case .NotRun(program=_, reason=reason):
-            return f"not run: {reason}"
-        case .LooksLikeAnOption(program=_, expression=expression):
-            return f"looks like an option: {expression}"
-        case .TimedOut(program=_, after=_):
-            return "timed out"
-        case .TooMuchOutput(program=_, most=most):
-            return f"too much output, past {most}"
+        case .NotRun(reason=reason): return f"not run: {reason}"
+        case .LooksLikeAnOption(expression=expression): return f"looks like an option: {expression}"
+        case .TimedOut(): return "timed out"
+        case .TooMuchOutput(most=most): return f"too much output, past {most}"
     return "ran"
 
 test "shell syntax in a value is one argument, as written"(process: Process):

@@ -506,6 +506,8 @@ fn cpu_seconds(time: &str) -> Option<f64> {
     Some(days * 86_400.0 + seconds)
 }
 
+/// Kills every process in a group. The `--` matters: without it, `kill` on Ubuntu 24.04 reads `-12345`
+/// as `-1`, which is every process there is.
 fn kill_group(group: u32) {
     let _ = Command::new("kill").args(["-9", "--", &format!("-{group}")]).stderr(Stdio::null()).status();
 }

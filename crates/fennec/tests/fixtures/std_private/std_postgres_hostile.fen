@@ -37,8 +37,7 @@ def next_of(data: bytes) -> str:
         return error.message()
     if found is None: return "waiting for more"
     match found:
-        case .Row(cells=cells, present=_):
-            return f"a row of cells {[len(cell) for cell in cells]}"
+        case .Row(cells=cells, present=_): return f"a row of cells {[len(cell) for cell in cells]}"
         case .Columns(names=names, types=_):
             return f"columns named {[len(name) for name in names]} characters long"
         case .Failed(fields=fields):
@@ -47,10 +46,8 @@ def next_of(data: bytes) -> str:
         case .Notice(fields=fields):
             said = fields.get("M") else ""
             return f"a notice saying {len(said)} characters"
-        case .Other(kind=kind):
-            return f"a message of type {kind}, passed over"
-        case _:
-            return "another message"
+        case .Other(kind=kind): return f"a message of type {kind}, passed over"
+        case _: return "another message"
 
 ## What a reader says of a message of type `kind` that says it's `size` bytes long.
 def refused(kind: int, size: int) -> str:
@@ -141,8 +138,7 @@ test "a long row cut into any pieces reads whole, and so does what follows it":
                     case .Row(cells=cells, present=_):
                         same = cells[0] == bytes(cell) or cells[0] == "ok".encode()
                         found.append(f"{len(cells[0])} {same}")
-                    case _:
-                        found.append("another message")
+                    case _: found.append("another message")
         assert found == ["40000 True", "2 True", "40000 True"]
 
 test "many rows read as they come leave nothing behind":

@@ -34,35 +34,26 @@ def shape(which: int, cap: int, stdout: Stdout) -> int fails Refused:
     values = [10, 20, 30]
     with ward(f"shape {which}", stdout) as _:
         match which:
-            case 0:
-                return capped(capped(0, limit=cap - 1)?, limit=1000)?
+            case 0: return capped(capped(0, limit=cap - 1)?, limit=1000)?
             case 1:
                 got = capped(capped(0, limit=cap - 1)?, limit=1000)?
                 return got
-            case 2:
-                return boxed(1, limit=cap)?.value
-            case 3:
-                return values[capped(1, limit=cap)?]
-            case 4:
-                stdout.print(f"made {capped(1, limit=cap)?}")
+            case 2: return boxed(1, limit=cap)?.value
+            case 3: return values[capped(1, limit=cap)?]
+            case 4: stdout.print(f"made {capped(1, limit=cap)?}")
             case 5:
                 items = [capped(1, limit=cap)?, 2]
                 return len(items)
-            case 6:
-                return len(values[capped(1, limit=cap)?:])
+            case 6: return len(values[capped(1, limit=cap)?:])
             case 7:
                 match capped(1, limit=cap)?:
-                    case 1:
-                        return 1
-                    case _:
-                        return 2
-            case 8:
-                return 1 if capped(1, limit=cap)? > 0 else 2
+                    case 1: return 1
+                    case _: return 2
+            case 8: return 1 if capped(1, limit=cap)? > 0 else 2
             case 9:
                 check(capped(0, limit=cap - 1)?, limit=1000)?
                 stdout.print("kept going")
-            case 10:
-                return capped(capped(0, limit=1000)?, limit=cap - 1)?
+            case 10: return capped(capped(0, limit=1000)?, limit=cap - 1)?
             case 11:
                 got = maybe(1, limit=cap)? else fail Refused(code=-1)
                 return got

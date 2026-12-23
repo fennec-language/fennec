@@ -13,19 +13,14 @@ struct Expr:
 
 def literal(tok: Tok) -> ExprKind:
     match tok:
-        case .Int(value):
-            return .Int(value)
-        case .Name(text):
-            return .Name(text)
+        case .Int(value): return .Int(value)
+        case .Name(text): return .Name(text)
 
 def show(expr: Expr) -> str:
     match expr.kind:
-        case .Int(value):
-            return str(value)
-        case .Name(text):
-            return text
-        case .Negative(inner):
-            return "-" + show(inner)
+        case .Int(value): return str(value)
+        case .Name(text): return text
+        case .Negative(inner): return "-" + show(inner)
 
 test "the return type picks the enum":
     assert literal(.Int(2)) == .Int(2)

@@ -19,4 +19,3 @@ def main(stdout: Stdout, args: Args):
         text = json.dumps(orders[(at + shift) % 16])
         total += len(text)
     stdout.print(total)
-    return

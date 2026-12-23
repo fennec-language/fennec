@@ -17,4 +17,3 @@ def main(stdout: Stdout, args: Args):
         spot = Spot(name=names[(at + shift) % 16], x=at + shift, y=at + 1)
         total += spot.x + spot.y + len(spot.name)
     stdout.print(total)
-    return

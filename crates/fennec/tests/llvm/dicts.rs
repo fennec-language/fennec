@@ -1374,7 +1374,7 @@ fn counting_into_a_missing_key_says_how_to_start_it() -> std::io::Result<()> {
         assert!(err.contains("the dict has no key"), "{err}");
         assert!(
             err.contains(
-                "help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`"
+                "help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`, which starts from 0"
             ),
             "{err}"
         );

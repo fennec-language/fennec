@@ -150,7 +150,6 @@ def hub(inbox: Inbox[Event], shards: list[Sender[Message]], out: Sender[HubRepor
     busiest = sorted([(-room.said, name) for name, room in rooms.items()])
     history = sum(len(room.history) for room in rooms.values())
     out.send(HubReport(refused=refused, rooms=busiest[:5], history=history))?
-    return
 
 # A shard: the mailboxes of the users it owns. Sends back what each got once its inbox closes.
 def shard(inbox: Inbox[Message], out: Sender[list[Summary]]) fails Closed:
@@ -178,7 +177,6 @@ def shard(inbox: Inbox[Message], out: Sender[list[Summary]]) fails Closed:
             ),
         )
     out.send(summaries)?
-    return
 
 def main(stdout: Stdout) fails Closed | Crashed:
     sent = events(2026)
@@ -232,4 +230,3 @@ def main(stdout: Stdout) fails Closed | Crashed:
     stdout.print(everyone[0].last)
     stdout.print(everyone[-1].last)
     stdout.print("checksum", checksum)
-    return

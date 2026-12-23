@@ -62,7 +62,7 @@ def twice_key[K](key: K) -> str:
             text += "\\r"
         elif c == "\t":
             text += "\\t"
-        elif code < 32 or (code >= 127 and code < 160):
+        elif code < 32 or (127 <= code < 160):
             text += "\\u{" + hex[code // 16] + hex[code % 16] + "}"
         else:
             text += c

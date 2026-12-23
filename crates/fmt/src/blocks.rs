@@ -44,7 +44,8 @@ pub(crate) struct Driver<'s, 't> {
     tokens: &'t [SourceToken],
     /// Every token with its text.
     all: Vec<Tok<'s>>,
-    /// Tokens already written as part of an earlier line: a guard clause's body, joined on.
+    /// Tokens already written as part of an earlier line: a guard clause's or a short `case`'s
+    /// body, joined on.
     skipped: HashSet<usize>,
     comments: Comments<'s>,
     pub(crate) writer: Writer,
@@ -122,7 +123,7 @@ impl<'s, 't> Driver<'s, 't> {
     }
 
     /// Writes the logical line made of tokens `start..end`, with the comments before it. A
-    /// guard clause written as a block is joined onto one line when it fits.
+    /// guard clause or a short `case` written as a block is joined onto one line when it fits.
     fn line(&mut self, start: usize, end: usize) {
         let level = self.level();
         let kind = self.blocks.last().map_or(BlockKind::Other, |block| block.kind);
@@ -133,7 +134,7 @@ impl<'s, 't> Driver<'s, 't> {
         let entries = self.entries(start, first, level);
         self.write_entries(&entries, level, is_item);
 
-        let joined = self.guard_block(start, end).filter(|&(body_start, body_end)| {
+        let joined = self.short_block(start, end, kind).filter(|&(body_start, body_end)| {
             self.write_line(&[(start, end), (body_start, body_end)], level, kind, body_end + 2, true)
         });
         let last = if let Some((_, body_end)) = joined {
@@ -154,7 +155,7 @@ impl<'s, 't> Driver<'s, 't> {
     }
 
     /// Writes one logical line made of the tokens in `ranges`, at `level`. A body after its
-    /// `:` moves to a line of its own, unless it makes a guard clause that fits; `next` is
+    /// `:` moves to a line of its own, unless the two sit on one line and fit; `next` is
     /// the first token after the statement, to see whether an `else` follows. With `only_if_fits`,
     /// a line that doesn't fit isn't written, and the result says so.
     fn write_line(
@@ -181,7 +182,7 @@ impl<'s, 't> Driver<'s, 't> {
         let split = bodies::inline_body(&toks, kind)
             .filter(|&colon| {
                 let (header, body) = toks.split_at(colon + 1);
-                !(bodies::guards(header, body) && fits && !self.has_else(next))
+                !(bodies::sits_on_one_line(header, body, kind) && fits && !self.has_else(next))
             })
             .or_else(|| {
                 bodies::except_value(&toks).filter(|_| !fits && except_runs_over(&line.shaped(room), level))

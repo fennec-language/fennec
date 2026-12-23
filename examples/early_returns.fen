@@ -27,7 +27,7 @@ def tell(n: int, stdout: Stdout):
     stdout.print("small")
 
 def narrowed(n: int) -> int:
-    if not (n > 5 and n < 10): return n - 9_223_372_036_854_775_807
+    if not (5 < n < 10): return n - 9_223_372_036_854_775_807
     return n + 9_223_372_036_854_775_797
 
 def main(stdout: Stdout):

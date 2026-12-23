@@ -26,8 +26,8 @@ def ash() -> Account:
     return account
 
 test "a skipped field isn't saved":
-    assert json.dumps(ash()) == "{\"uid\": 7, \"display_name\": \"Ash\"}"
-    assert toml.dumps(ash()) == "uid = 7\ndisplay_name = \"Ash\"\n"
+    assert json.dumps(ash()) == """{"uid": 7, "display_name": "Ash"}"""
+    assert toml.dumps(ash()) == """uid = 7\ndisplay_name = "Ash"\n"""
 
 test "loading fills a skipped field in from its default":
     loaded = json.loads[Account](json.dumps(ash()))?
@@ -35,21 +35,19 @@ test "loading fills a skipped field in from its default":
     assert len(loaded.cache) == 0 and len(loaded.seen) == 0
 
 test "a saved name wins over names=":
-    assert json.dumps(ash(), names=.CamelCase) == "{\"uid\": 7, \"displayName\": \"Ash\"}"
-    loaded = json.loads[Account]("{\"uid\": 7, \"displayName\": \"Ash\"}", names=.CamelCase)?
+    assert json.dumps(ash(), names=.CamelCase) == """{"uid": 7, "displayName": "Ash"}"""
+    loaded = json.loads[Account]("""{"uid": 7, "displayName": "Ash"}""", names=.CamelCase)?
     assert loaded.id == 7
 
 test "the field's own name isn't read":
     assert (
-        failure(() => json.loads[Account]("{\"id\": 7, \"display_name\": \"Ash\"}")?)
+        failure(() => json.loads[Account]("""{"id": 7, "display_name": "Ash"}""")?)
         == "`Account` saves `id` as \"uid\", but the text has \"id\""
     )
 
 test "a skipped field in the text is a field it doesn't have":
     assert (
-        failure(
-            () => json.loads[Account]("{\"uid\": 7, \"display_name\": \"Ash\", \"cache\": {}}")?,
-        )
+        failure(() => json.loads[Account]("""{"uid": 7, "display_name": "Ash", "cache": {}}""")?)
         == "`Account` doesn't save `cache`, which has `@skip`, but the text has it"
     )
 

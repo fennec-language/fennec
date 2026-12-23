@@ -444,6 +444,13 @@ impl Lowering<'_> {
             }
             _ => None,
         };
+        if let (Some(BinOp::Add), Some((Step::Index(item), prefix))) = (op, place.steps.split_last())
+            && read_first.is_none()
+            && let Some(add) = self.counters_add(&place, prefix)?
+        {
+            let value = self.expr(value)?;
+            return self.add_to_counter(&place, prefix, add, vec![item.clone(), value], at);
+        }
         let mut value = self.expr(value)?;
         if let Some(op) = op {
             let read = match read_first {
@@ -461,6 +468,39 @@ impl Lowering<'_> {
         }
         let value = self.coerce(value, &held, span)?;
         self.store(place.local, &place.steps, value, at)
+    }
+
+    /// The `add` of std's `Counter`, when that's what `prefix` of a place holds.
+    fn counters_add(&self, place: &Place, prefix: &[Step]) -> Lowered<Option<String>> {
+        let mut ty = self.local_type(place.local);
+        for step in prefix {
+            ty = self.step_type(&ty, step)?;
+        }
+        let Type::Named(owner) = &ty else { return Ok(None) };
+        let key = format!("{owner}.add");
+        // A program's own type of the name is marked apart, with a `'`.
+        if self.context.base_key(&key) != "Counter.add" {
+            return Ok(None);
+        }
+        Ok(self.resolve(&key, &[Some(ty.clone())], None).map(|(name, _)| name))
+    }
+
+    /// `counter[item] += count` on std's `Counter`, through its `add`, which looks the item up
+    /// once where reading the count and writing it back would twice.
+    fn add_to_counter(
+        &mut self,
+        place: &Place,
+        prefix: &[Step],
+        add: String,
+        given: Vec<Operand>,
+        span: Span,
+    ) -> Lowered<()> {
+        let counter = Place { local: place.local, steps: prefix.to_vec() };
+        let mut write_backs = Vec::new();
+        let holder = self.changeable(counter, &mut write_backs, span)?;
+        let args = std::iter::once(holder).chain(given).collect();
+        self.emit(InstKind::Call { dest: None, function: add, args }, span);
+        self.write_back(write_backs, span)
     }
 
     /// Whether the calls in `value` could change what `place` holds. Only a call given something

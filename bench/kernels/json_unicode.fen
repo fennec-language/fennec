@@ -82,14 +82,10 @@ struct Reader:
 
 def printed(value: Json, ref out: list[str]):
     match value:
-        case .Null:
-            out.append("null")
-        case .Flag(flag):
-            out.append("true" if flag else "false")
-        case .Number(number):
-            out.append(str(number))
-        case .Text(text):
-            out.append(f"\"{text}\"")
+        case .Null: out.append("null")
+        case .Flag(flag): out.append("true" if flag else "false")
+        case .Number(number): out.append(str(number))
+        case .Text(text): out.append(f"\"{text}\"")
         case .Items(values):
             out.append("[")
             for at, item in enumerate(values):
@@ -112,9 +108,7 @@ def document(records: int) -> str:
         if i > 0:
             parts.append(", ")
         active = "true" if i % 2 == 0 else "false"
-        parts.append(
-            f"{{\"id\": {i}, \"name\": \"fóx{i}\", \"active\": {active}, \"parent\": null, ",
-        )
+        parts.append(f"""{{"id": {i}, "name": "fóx{i}", "active": {active}, "parent": null, """)
         parts.append(
             f"\"tags\": [\"a\", \"b\", {i % 7}], \"at\": {{\"x\": {i * 3}, \"y\": {i * 5}}}}}",
         )

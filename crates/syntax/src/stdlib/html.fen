@@ -99,11 +99,7 @@ export def render(page: Template[HtmlValue]) -> Html fails HtmlError:
     for at, piece in enumerate(page.strings):
         for c in piece:
             scan.step(c)
-        if scan.refused != "":
-            fail misplaced(
-                scan.refused,
-                reason="a refresh's `url=` has to be `http`, `https` or relative",
-            )
+        if scan.refused != "": fail misplaced(scan.refused, reason=scan.refusal)
         out += piece
         if at < len(page.values):
             expression = page.expressions[at]
@@ -219,8 +215,15 @@ struct PageScan:
     refresh = False
     content = ""
     in_content = ""
-    ## A value that turned out, once its tag ended, to be somewhere it can't go.
+    ## For a link: the first value put in before its scheme was settled, so what's written after
+    ## it, as the `:` in `{scheme}:{rest}`, is checked once the attribute ends, and whether the
+    ## template writes a `&` that early, which a browser may read as any character.
+    in_link = ""
+    coded = False
+    ## A value that turned out, once its attribute or its tag ended, to be somewhere it can't go,
+    ## and why.
     refused = ""
+    refusal = ""
 
     def step(ref self, c: str):
         match self.spot:
@@ -237,7 +240,8 @@ struct PageScan:
                     self.spot = .Declaration
                 elif is_letter(c):
                     self.start_tag(c, closing=False)
-                else:
+                elif c != "<":
+                    # A `<` straight after another can start a tag of its own.
                     self.spot = .Text
             case .EndTagOpen:
                 if is_letter(c):
@@ -284,6 +288,8 @@ struct PageScan:
                     self.attribute = c.lower()
             case .BeforeValue:
                 self.value = ""
+                self.in_link = ""
+                self.coded = False
                 if c == "\"":
                     self.spot = .DoubleQuoted
                 elif c == "'":
@@ -298,13 +304,13 @@ struct PageScan:
                     self.value_ended()
                     self.spot = .BeforeAttribute
                 else:
-                    self.value += c
+                    self.quoted(c)
             case .SingleQuoted:
                 if c == "'":
                     self.value_ended()
                     self.spot = .BeforeAttribute
                 else:
-                    self.value += c
+                    self.quoted(c)
             case .Unquoted:
                 if is_space(c):
                     self.value_ended()
@@ -348,8 +354,29 @@ struct PageScan:
         self.content = ""
         self.in_content = ""
 
-    ## An attribute's value has ended: a `<meta>` keeps what it needs of it.
+    ## A character of the template inside an attribute's quotes.
+    def quoted(ref self, c: str):
+        if c == "&" and not settled(self.value):
+            self.coded = True
+        self.value += c
+
+    ## Whether the attribute being read holds a link.
+    def linked(self) -> bool:
+        return self.attribute in LINKS or (self.tag in ANIMATIONS and self.attribute in ANIMATED)
+
+    ## The links in an attribute's value: one, or for an animation's `values`, one between each `;`.
+    def links(self, value: str) -> list[str]:
+        return value.split(";") if self.attribute == "values" else [value]
+
+    ## An attribute's value has ended: a link with a value in its scheme is checked whole, and a
+    ## `<meta>` keeps what it needs of it.
     def value_ended(ref self):
+        if (
+            self.in_link != ""
+            and (self.coded or not all(followed(link) for link in self.links(self.value)))
+        ):
+            self.refused = self.in_link
+            self.refusal = NOT_A_LINK
         if self.tag != "meta": return
         if self.attribute == "http-equiv":
             self.refresh = self.value.strip().lower() == "refresh"
@@ -366,6 +393,7 @@ struct PageScan:
             and not refreshes_safely(self.content)
         ):
             self.refused = self.in_content
+            self.refusal = "a refresh's `url=` has to be `http`, `https` or relative"
         if not self.closing and (self.tag == "script" or self.tag == "style"):
             self.spot = .RawText
             self.raw = self.tag
@@ -449,12 +477,18 @@ struct PageScan:
                 if self.tag == "meta" and name == "content" and self.in_content == "":
                     self.in_content = expression
                 text = text_of(value)
-                linked = name in LINKS or (self.tag in ANIMATIONS and name in ANIMATED)
-                if linked and not followed(self.value, next=text):
-                    fail misplaced(
-                        expression,
-                        reason="a link has to be `http`, `https`, `mailto` or relative",
-                    )
+                if self.linked():
+                    before = self.links(self.value)[-1]
+                    if runs(before):
+                        fail misplaced(
+                            expression,
+                            reason="a `javascript:` link runs its value as a script",
+                        )
+                    if self.attribute == "values" or not settled(before):
+                        if not all(followed(link) for link in self.links(before + text)):
+                            fail misplaced(expression, reason=NOT_A_LINK)
+                        if self.in_link == "":
+                            self.in_link = expression
                 self.value += text
                 return escape(text)
             case .Unquoted | .BeforeValue:
@@ -494,40 +528,57 @@ def text_of(value: HtmlValue) -> str:
         found = "True" if value else "False"
     return found
 
-## Whether a link whose value so far is `before`, with `next` after it, is one a browser can follow
-## safely: relative, or `http`, `https` or `mailto`. Once the value so far has a `:`, `/`, `?`
-## or `#`, its scheme is settled by what came before, and nothing after can change it.
-def followed(before: str, next: str) -> bool:
-    for c in before:
-        if c == ":" or c == "/" or c == "?" or c == "#": return True
-    # A browser passes over spaces and control characters at the start, and tabs and line breaks
-    # anywhere in a URL, so they're passed over here too.
+NOT_A_LINK = "a link has to be `http`, `https`, `mailto` or relative"
+
+## Whether a link written so far has a `:`, `/`, `?` or `#`, so its scheme is settled, and nothing
+## after can change it.
+def settled(link: str) -> bool:
+    return ":" in link or "/" in link or "?" in link or "#" in link
+
+## A link's scheme in lower case, as `https`, or None for a relative one. A browser passes over
+## spaces and control characters at the start, and tabs and line breaks anywhere in a URL, so
+## they're passed over here too.
+def scheme_of(link: str) -> str?:
     mut scheme = ""
-    for c in before + next:
-        if c == ":":
-            lowered = scheme.lower()
-            return lowered == "http" or lowered == "https" or lowered == "mailto"
-        if c == "/" or c == "?" or c == "#": return True
+    for c in link:
+        if c == ":": return scheme.lower()
+        if c == "/" or c == "?" or c == "#": return None
         if c == "\t" or c == "\n" or c == "\r": continue
         if scheme == "" and c <= " ": continue
         scheme += c
-    return True
+    return None
+
+## Whether a link is one a browser can follow safely: relative, or `http`, `https` or `mailto`.
+def followed(link: str) -> bool:
+    scheme = scheme_of(link)
+    return scheme is None or scheme == "http" or scheme == "https" or scheme == "mailto"
+
+## Whether a browser runs what's in a link as a script.
+def runs(link: str) -> bool:
+    scheme = scheme_of(link)
+    return scheme == "javascript" or scheme == "vbscript"
 
 ## Whether a `<meta>` refresh's `content`, like `5; url=/next`, goes somewhere a browser can go
 ## safely: `http`, `https` or relative. A refresh can't be a `mailto:`, which `followed` allows.
 def refreshes_safely(content: str) -> bool:
+    # The seconds end at a `;`, a `,` or only a space, as a browser reads them.
     mut at = 0
-    while at < len(content) and content[at] != ";" and content[at] != ",":
+    while at < len(content) and is_space(content[at]):
         at += 1
-    mut url = content[at + 1:].strip()
+    while at < len(content) and (content[at].isdigit() or content[at] == "."):
+        at += 1
+    while at < len(content) and is_space(content[at]):
+        at += 1
+    if at < len(content) and (content[at] == ";" or content[at] == ","):
+        at += 1
+    mut url = content[at:].strip()
     if url.lower().startswith("url"):
         rest = url[3:].strip()
         if rest.startswith("="):
             url = rest[1:].strip()
     if url.startswith("'") or url.startswith("\""):
         url = url[1:]
-    if not followed("", next=url): return False
-    return not url.strip().lower().startswith("mailto:")
+    return followed(url) and scheme_of(url) != "mailto"
 
 def is_letter(c: str) -> bool:
     return ("a" <= c <= "z") or ("A" <= c <= "Z")

@@ -66,6 +66,58 @@ test "a link is http, https, mailto or relative, however its scheme is written":
     rest = "script:alert(1)"
     assert made(() => html.render(t"<a href=\"{first}{rest}\">x</a>")?).startswith("refused")
 
+test "a link is checked whole, whichever part of it a value is":
+    scheme = "javascript"
+    rest = "alert(1)"
+    half = "java"
+    # `javascript:` made with the template's own `:`, and with the line comment `//` starts.
+    for page in [
+        made(() => html.render(t"<a href=\"{scheme}:{rest}\">x</a>")?),
+        made(() => html.render(t"<a href=\"{scheme}://{rest}\">x</a>")?),
+        # A value inside a script the template wrote: a browser decodes `&#39;` first.
+        made(() => html.render(t"<a href=\"javascript:go('{rest}')\">x</a>")?),
+    ]:
+        assert page.endswith("can't go there: a `javascript:` link runs its value as a script")
+    for page in [
+        made(() => html.render(t"<a href='{scheme}:alert(1)'>x</a>")?),
+        made(() => html.render(t"<a href='{half}script:alert(1)'>x</a>")?),
+        # `&colon;` is a `:` to a browser.
+        made(() => html.render(t"<a href='{scheme}&colon;alert(1)'>x</a>")?),
+    ]:
+        assert page.endswith("a link has to be `http`, `https`, `mailto` or relative")
+    https = "https"
+    host = "den.example"
+    phone = "555 0100"
+    assert (
+        made(() => html.render(t"<a href='{https}://{host}'>x</a>")?)
+        == "<a href='https://den.example'>x</a>"
+    )
+    # The template's own scheme is the program's to choose.
+    assert (
+        made(() => html.render(t"<a href='tel:{phone}'>x</a>")?) == "<a href='tel:555 0100'>x</a>"
+    )
+    assert made(() => html.render(t"<a href='/find?q={BAD}&amp;n=1'>x</a>")?).startswith(
+        "<a href='/find",
+    )
+
+test "each of an animation's values is a link":
+    listed = "/a;javascript:alert(1)"
+    for page in [
+        made(() => html.render(t"<set attributeName='href' values='{listed}'/>")?),
+        made(() => html.render(t"<set attributeName='href' values='/a;{BAD}'/>")?),
+    ]:
+        assert page.endswith("a link has to be `http`, `https`, `mailto` or relative")
+
+test "a refresh's seconds can end at a space, with no `;`":
+    now = "0 url=javascript:alert(1)"
+    assert made(() => html.render(t"<meta http-equiv='refresh' content='{now}'>")?).startswith(
+        "refused",
+    )
+    later = "5 url=/next"
+    assert made(() => html.render(t"<meta http-equiv='refresh' content='{later}'>")?).startswith(
+        "<meta",
+    )
+
 test "an SVG animation that sets a link is held to what a link is":
     for page in [
         made(() => html.render(t"<svg><a><set attributeName=\"href\" to=\"{BAD}\"/></a></svg>")?),
@@ -116,6 +168,12 @@ test "a comment ends where a browser ends it":
         )
     assert made(() => html.render(t"<!-- {BAD} -->")?).startswith("refused")
     assert made(() => html.render(t"<!-- -> {BAD}")?).startswith("refused")
+
+test "a `<` straight after another starts a tag":
+    assert made(() => html.render(t"<<a onclick='{BAD}'>x</a>")?).startswith("refused")
+    assert made(() => html.render(t"1 <<{BAD}")?).startswith("refused")
+    assert made(() => html.render(t"1 << {BAD}")?) == "1 << javascript:alert(1)"
+    assert made(() => html.render(t"1 < {BAD}")?) == "1 < javascript:alert(1)"
 
 test "where escaping isn't enough, the value is refused, naming why":
     for page, why in [

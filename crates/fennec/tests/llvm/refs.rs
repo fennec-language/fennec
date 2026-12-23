@@ -547,7 +547,7 @@ const GIVEN_MUT: &str = r#"struct Box:
         self.items.append(value)
 
     def fewer(ref self):
-        self.items.pop()
+        _ = self.items.pop()
 
     def renamed(ref self, name: str):
         self.name = name
@@ -589,7 +589,7 @@ def added(ref d: dict[str, int], key: str):
     d[key] = 1
 
 def removed(ref d: dict[str, int], key: str):
-    d.pop(key)
+    _ = d.pop(key)
 
 def rekeyed(ref key: str):
     key = key + "x"

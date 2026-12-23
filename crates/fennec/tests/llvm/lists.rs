@@ -1357,7 +1357,7 @@ fn an_index_is_checked_again_once_its_list_changes() -> std::io::Result<()> {
     items: list[int]
 
     def drop_last(ref self):
-        self.items.pop()
+        _ = self.items.pop()
 
     def swap_in(ref self):
         self.items = [7]

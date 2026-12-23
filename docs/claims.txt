@@ -463,6 +463,7 @@ two-routes-one-router-in | refused | crates/check/tests/library.rs::a_route_name
 each-written-in-as-router | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
 server-serve-takes-one-handler | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
 ignoring-returned-value-error-with | refused | docs/claims/case-dot-required-refused.fen examples/errors/unused_result.fen crates/check/tests/names.rs::a_value_nobody_uses_is_an_error
+one-on-last-line-of-function | refused | docs/claims/last-line-dropped-refused.fen crates/check/tests/returns.rs::a_call_that_changes_something_at_the_end_of_a_def_with_no_arrow_drops_its_value
 case-required-when-type-known | refused | docs/claims/case-dot-required-refused.fen
 when-union-types-share-case | refused | examples/errors/case_both_errors_have.fen
 help-shows-each-type-form | refused | examples/errors/case_both_errors_have.fen

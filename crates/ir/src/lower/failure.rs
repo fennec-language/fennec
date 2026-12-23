@@ -907,11 +907,7 @@ impl Lowering<'_> {
     /// `return value`, or a function's last value. A last line that gives nothing runs, and
     /// the function gives back nothing.
     pub(super) fn return_value(&mut self, expr: &Expr) -> Lowered<()> {
-        let given = self.type_at(expr.span);
-        // The last line of a function that only fails or not can drop what its call gives back.
-        let dropped = matches!(&self.returns, Type::Result(value, _) if **value == Type::Unit)
-            && given.as_ref().is_some_and(|ty| !matches!(ty, Type::Result(..)));
-        if self.generating.is_some() || given == Some(Type::Unit) || dropped {
+        if self.generating.is_some() || matches!(self.type_at(expr.span), Some(Type::Unit)) {
             self.effect(expr)?;
             return self.return_nothing(expr.span);
         }

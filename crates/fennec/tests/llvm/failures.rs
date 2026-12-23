@@ -432,7 +432,7 @@ def main(stdout: Stdout):
     items: list[int]
 
     def fewer(ref self):
-        self.items.pop()
+        _ = self.items.pop()
 
 def main(stdout: Stdout):
     mut box = Box([1, 2, 3])

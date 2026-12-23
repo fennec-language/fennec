@@ -2540,10 +2540,10 @@ struct Person:
 
 def shorter(ref line: list[int]) fails Full:
     if len(line) == 2: fail .Now
-    line.pop()
+    _ = line.pop()
 
 def without(ref people: dict[str, Person], name: str):
-    people.pop(name)
+    _ = people.pop(name)
 
 def main(stdout: Stdout) fails Full:
     mut line = [1]

@@ -534,15 +534,55 @@ fn a_bare_return_cant_stand_for_a_value() {
     assert_eq!(problems_as_written("def g(n: int):\n    if n > 0:\n        return\n"), Vec::<String>::new());
 }
 
+/// A `def` with no arrow gives nothing back, so its last line drops what it gives as any other line
+/// would, and says so. One made for what it changes is told of `_ =`, not of a return type.
 #[test]
-fn a_call_that_changes_something_at_the_end_of_a_def_with_no_arrow_is_a_statement() {
+fn a_call_that_changes_something_at_the_end_of_a_def_with_no_arrow_drops_its_value() {
     let text = "struct Board:\n    scores: list[int]\n\n    def add(ref self, score: int) -> int:\n        \
         self.scores.append(score)\n        return len(self.scores)\n\n\
         def bump(ref items: list[int]) -> int:\n    items.append(1)\n    return len(items)\n\n\
         def record(ref board: Board):\n    board.add(1)\n\n\
         def grow(ref items: list[int]):\n    bump(ref items)\n";
     let empty: [&str; 0] = [];
-    assert_eq!(problems_as_written(text), empty);
+    assert_eq!(
+        problems_as_written(text),
+        [
+            "this gives back an int, and nothing uses it @ board.add(1)",
+            "this gives back an int, and nothing uses it @ bump(ref items)",
+        ]
+    );
+    let thrown =
+        text.replace("    board.add(1)", "    _ = board.add(1)").replace("    bump(", "    _ = bump(");
+    assert_eq!(problems_as_written(&thrown), empty);
+    let declared = "error Full:\n    pass\n\n";
+    for (def, dropped) in [
+        (
+            "def f(ref line: list[int]) fails Full:\n    if len(line) > 3: fail Full()\n    line.pop()\n",
+            "line.pop()",
+        ),
+        ("def f(ref line: list[int]):\n    if len(line) > 3:\n        line.pop()\n", "line.pop()"),
+        ("def f(line: shared list[int]):\n    lock ref line:\n        line.pop()\n", "line.pop()"),
+        ("def f(line: list[int]) -> Iterator[int]:\n    yield 1\n    len(line)\n", "len(line)"),
+        (
+            "def f():\n    def cut(ref line: list[int]):\n        line.pop()\n    mut line = [1]\n    cut(ref line)\n",
+            "line.pop()",
+        ),
+    ] {
+        let program = format!("{declared}{def}");
+        let gives = if dropped == "len(line)" { "an int" } else { "an int?" };
+        let said = format!("this gives back {gives}, and nothing uses it @ {dropped}");
+        assert_eq!(problems_as_written(&program), [said], "{def}");
+        let thrown = program.replace(&format!(" {dropped}"), &format!(" _ = {dropped}"));
+        assert_eq!(problems_as_written(&thrown), empty, "{def}");
+    }
+}
+
+/// `remove` there says what it does anywhere else: that `discard` gives nothing back.
+#[test]
+fn a_remove_at_the_end_of_a_def_with_no_arrow_is_told_of_discard() {
+    let text = "def drop(ref items: list[int]):\n    items.remove(1)\n";
+    let said = helps(text);
+    assert!(said.iter().any(|help| help.contains("write `discard`")), "{said:?}");
 }
 
 #[test]

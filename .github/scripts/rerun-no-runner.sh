@@ -6,9 +6,9 @@
 #
 #   RUN_ID=... RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name .github/scripts/rerun-no-runner.sh
 #
-# `rerun-no-runner.yml` runs it every half hour on main's newest `CI Windows and macOS` run and on each
-# open pull request's newest `CI` run, if that failed. It needs `gh`, with a token that reads the
-# run's jobs and checks and runs jobs again.
+# `rerun-no-runner.yml` runs it, each time a test run finishes and on a schedule, on main's newest
+# `CI Windows and macOS` run and on each open pull request's newest `CI` run, if that failed. It
+# needs `gh`, with a token that reads the run's jobs and checks and runs jobs again.
 set -euo pipefail
 : "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GITHUB_REPOSITORY:?}"
 attempts=${ATTEMPTS:-3}

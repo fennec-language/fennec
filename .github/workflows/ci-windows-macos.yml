@@ -7,8 +7,8 @@ name: CI Windows and macOS
 #
 # Run apart from `ci.yml`'s own runs, it holds nothing up: GitHub has few macOS runners, and on
 # 2026-11-18 main's CI waited over an hour for one, so no newer run could start and a change that
-# broke a Linux test went unseen for two hours. One GitHub never gave a runner runs again every half
-# hour (`rerun-no-runner.yml`).
+# broke a Linux test went unseen for two hours. One GitHub never gave a runner runs again by
+# itself (`rerun-no-runner.yml`).
 on:
   schedule:
     # 5:09 PM in New York, 6:09 in summer: past the hours GitHub's Macs are shortest, and hours

@@ -45,7 +45,9 @@ soak/minutes                        15      minutes         # 60 a night
 fuzz-checked/lexer                  600000  inputs          # 2.4M
 fuzz-checked/parser                 450000  inputs          # 1.8M
 fuzz-checked/formatter              207500  inputs          # 0.83M
+fuzz-checked/formatter/formatted    1       programs        # provisional: about 12 of 100 inputs on 2026-12-23
 fuzz-checked/checker                5500    inputs          # 22k
+fuzz-checked/checker/lowered        1       programs        # provisional: about 7 of 100 inputs on 2026-12-23
 fuzz-checked/regex                  157500  inputs          # 0.63M
 fuzz-checked/runtime                187500  inputs          # 0.75M
 fuzz-checked/parked                 192500  inputs          # 0.77M

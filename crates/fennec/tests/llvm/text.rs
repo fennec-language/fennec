@@ -1614,10 +1614,10 @@ def slices_wrong(text: str) -> int:
 
 def joins_wrong(text: str) -> int:
     mut wrong = 0
-    for a in range(26):
-        for b in range(26):
-            joined = text[:a] + text[a:a + b]
-            if joined != spelled(text, 0, a + b) or len(joined) != a + b:
+    for start in range(26):
+        for end in range(start, start + 26):
+            joined = text[:start] + text[start:end]
+            if joined != spelled(text, start=0, end=end) or len(joined) != end:
                 wrong += 1
     return wrong
 

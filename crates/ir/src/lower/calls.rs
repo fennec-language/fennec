@@ -1176,10 +1176,11 @@ impl Lowering<'_> {
                 Type::Union(_) => read.is_some_and(|read| !matches!(read, Type::Union(_))),
                 _ => false,
             };
+        // An index that isn't there is the place's to show, not the whole call's.
         if !narrowed {
-            return self.changeable(place, write_backs, span);
+            return self.changeable(place, write_backs, expr.span);
         }
-        let read = self.read_steps(place.local, &place.steps, span)?;
+        let read = self.read_steps(place.local, &place.steps, expr.span)?;
         let Operand::Local(held) = self.narrowed(read, expr)? else {
             return Err("it changes something other than a field or item".to_owned());
         };

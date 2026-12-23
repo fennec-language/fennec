@@ -1,0 +1,22 @@
+# The last line of a function that gives nothing back drops what it gives, as any other line does, so
+# it's thrown away with `_ =`.
+def shorten(ref line: list[int]):
+    line.pop()
+    # error: this gives back an int?, and nothing uses it
+
+def shorten_long(ref line: list[int]):
+    if len(line) > 3:
+        line.pop()
+        # error: this gives back an int?, and nothing uses it
+
+def emptied(ref line: list[int]):
+    while len(line) > 0:
+        _ = line.pop()
+    _ = line.pop()
+
+def main(stdout: Stdout):
+    mut line = [1, 2]
+    shorten(ref line)
+    shorten_long(ref line)
+    emptied(ref line)
+    stdout.print(line)

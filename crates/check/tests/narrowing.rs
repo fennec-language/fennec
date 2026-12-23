@@ -409,7 +409,7 @@ fn or_conditions_narrow_when_they_are_false() {
             if first is None or second is None:
                 first.name
                 return
-            first.name + second.name
+            _ = first.name + second.name
     ";
     assert_eq!(problems(&format!("{FIND}\n{}", crate::dedent(program))), ["this might be None @ first.name"]);
 }

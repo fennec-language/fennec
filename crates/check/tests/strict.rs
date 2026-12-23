@@ -122,14 +122,15 @@ fn values_from_several_places_have_to_fit_together() {
 }
 
 #[test]
-fn a_bare_return_drops_the_value_of_the_last_line() {
+fn a_bare_return_says_the_last_line_gives_nothing() {
     let program = "
         def f(items: list[int]):
             if len(items) == 0:
                 return
             items.index(1)
     ";
-    assert_eq!(returns(program, "f"), Ok(Type::Unit));
+    assert_eq!(problems(program), ["this gives back an int?, and nothing uses it @ items.index(1)"]);
+    assert_eq!(returns(&program.replace("items.index", "_ = items.index"), "f"), Ok(Type::Unit));
     let program = "
         error Oops:
             why: str

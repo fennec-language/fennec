@@ -422,7 +422,7 @@ impl<'c> FnCx<'c> {
         cx.main_is_given_capabilities(params, def);
         cx.self_locked(params, def);
         cx.tail = if cx.generator || cx.lends.is_some() { None } else { cx.declared.clone() };
-        let flow = cx.stmts(&def.body, cx.lends.is_none());
+        let mut flow = cx.stmts(&def.body, cx.lends.is_none() && !cx.generator);
         if cx.lends.is_some() {
             cx.source_finished(def, &flow);
         }
@@ -438,9 +438,11 @@ impl<'c> FnCx<'c> {
             cx.check_gives_back(&declared, &flow, def);
         }
         let mut values = cx.returns.clone();
-        // A function that leaves with a bare `return` gives back nothing, so the value its
-        // last line happens to have is dropped.
+        // A function that leaves with a bare `return` gives back nothing.
         let bare = !values.is_empty() && values.iter().all(|ty| *ty == Type::Unit);
+        if cx.declared.is_none() && cx.lends.is_none() && !cx.generator {
+            cx.last_value_unused(&def.body, &mut flow, bare);
+        }
         let unmarked_tail = cx.tail_unmarked(&def.body, &flow.ty, bare);
         if !flow.exits && bare {
             cx.unhandled_at_end(def.body.last(), &flow.ty);

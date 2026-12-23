@@ -7,10 +7,10 @@ struct Log:
     map = Table[str]()
 
     def add(ref self, name: str):
-        self.map.add(name)
+        _ = self.map.add(name)
 
     def drop(ref self, id: Id[str]):
-        self.map.remove(id)
+        _ = self.map.remove(id)
 
 def length(log: shared Log) -> int:
     lock log as held:

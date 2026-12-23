@@ -57,11 +57,7 @@ impl FnCx<'_> {
                         }
                     }
                     _ if is_text_alone(stmt) => self.error(text_alone(stmt.span)),
-                    ty if gives_something(&ty) => match (self.discarding(stmt), self.only_gives(stmt)) {
-                        (Some(name), _) => self.error(removed_unused(&ty, stmt.span, name)),
-                        (None, Some(said)) => self.error(new_value_unused(said, stmt.span)),
-                        (None, None) => self.error(unused(&ty, stmt.span)),
-                    },
+                    ty if gives_something(&ty) => self.value_unused(stmt, &ty),
                     _ => {}
                 }
             }
@@ -78,6 +74,56 @@ impl FnCx<'_> {
             }
         }
         flow
+    }
+
+    /// Reports a statement that gives a value nothing uses.
+    fn value_unused(&mut self, stmt: &Stmt, ty: &Type) {
+        match (self.discarding(stmt), self.only_gives(stmt)) {
+            (Some(name), _) => self.error(removed_unused(ty, stmt.span, name)),
+            (None, Some(said)) => self.error(new_value_unused(said, stmt.span)),
+            (None, None) => self.error(unused(ty, stmt.span)),
+        }
+    }
+
+    /// Reports the value a function's last line gives where the function gives nothing back, as
+    /// `line.pop()` under `def shorten(ref line: list[int]):`. One whose last line only works out a
+    /// value is told to write its return type instead, unless a bare `return` says it has none.
+    pub(crate) fn last_value_unused(&mut self, body: &[Stmt], flow: &mut Flow, bare: bool) {
+        let mut last = body.last();
+        while let Some(StmtKind::With { body, .. }) = last.map(|stmt| &stmt.kind) {
+            last = body.last();
+        }
+        let Some((stmt, expr)) = last.and_then(|stmt| Some((stmt, stmt_expr(stmt)?))) else { return };
+        let ty = self.checker.settled(&flow.ty);
+        if flow.exits || !gives_something(&ty) || matches!(ty, Type::Result(..)) {
+            return;
+        }
+        if bare || self.changes_something(expr) || self.discarding(stmt).is_some() {
+            self.value_unused(stmt, &ty);
+            flow.ty = Type::Unit;
+        }
+    }
+
+    /// Whether a line is a call made for what it changes: one that takes something as `ref`, or a
+    /// method that changes what it's called on, as `board.add(score)` does.
+    fn changes_something(&self, expr: &Expr) -> bool {
+        let (callee, args) = match &expr.kind {
+            ExprKind::Try { value, .. } | ExprKind::Else { value, .. } => {
+                return self.changes_something(value);
+            }
+            ExprKind::Call { callee, args } => (callee, args),
+            _ => return false,
+        };
+        if args.iter().any(|arg| arg.is_mut) {
+            return true;
+        }
+        let ExprKind::Attr { object, name, .. } = &callee.kind else { return false };
+        let Some(ty) = self.recorded(object.span).map(|ty| self.checker.settled(&ty)) else { return false };
+        if let Some(found) = crate::builtins::method(&ty, name) {
+            return found.changes;
+        }
+        let found = ty.type_name().and_then(|owner| self.checker.program.method(owner, name));
+        found.is_some_and(|(_, entry)| entry.def.params.first().is_some_and(|param| param.is_mut))
     }
 
     fn stmt(&mut self, stmt: &Stmt, used: bool) -> Flow {
@@ -364,11 +410,14 @@ impl FnCx<'_> {
             self.restore(&before);
         }
         arms.push((ruled_out, not_members, otherwise));
+        // With no `else`, what a branch ends on goes nowhere. Where a value is wanted, that there's
+        // none is said once, of the whole `if`.
+        let given = used && (otherwise.is_some() || self.tail.is_some());
         for (known, held, body) in arms {
             self.narrow(&known);
             self.narrow_members(&held);
             let flow = match body {
-                Some(body) => self.block(body, used),
+                Some(body) => self.block(body, given),
                 None => Flow::unit(),
             };
             if !flow.exits {

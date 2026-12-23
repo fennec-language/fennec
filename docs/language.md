@@ -1370,6 +1370,7 @@ user = found else return f"Nobody here is called {name}."
   Each is written in as `router.handle("GET /notes/{id}", ...)`, which reads the parameters by place. <!-- claim: each-written-in-as-router -->
   `server.serve` takes one handler type, `(Request) -> Response fails E`, so a router is served as `server.serve((request) => router.respond(request))`. <!-- claim: server-serve-takes-one-handler -->
 - Ignoring a returned value is an error, with `_ = call()` to discard one. <!-- claim: ignoring-returned-value-error-with -->
+  So is one on the last line of a function that gives nothing back, as `line.pop()` under `def shorten(ref line: list[int]):`. <!-- claim: one-on-last-line-of-function -->
 - `.Case` is required when the type is known, in values and in `case` patterns; `fennec fix` writes it. <!-- claim: case-required-when-type-known -->
 - When a union's types share a case name, as `IoError | NetError` both have `NotFound` and `Other`, `.NotFound` is a compile error that names both types, and the fix writes `IoError.NotFound()`. <!-- claim: when-union-types-share-case -->
   The help shows each type's form. <!-- claim: help-shows-each-type-form -->

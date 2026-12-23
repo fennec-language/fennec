@@ -34,6 +34,16 @@ def save(ref ledger: Ledger, full: bool) -> int fails PayError:
         return count
     return 0
 
+# What's lent has the type the signature gives it, however it's written.
+def volume() -> with u8:
+    lend 200
+
+def nobody() -> with str?:
+    lend None
+
+def pair() -> with (list[u8], float):
+    lend ([1, 2], 1.5)
+
 def main(stdout: Stdout):
     mut ledger = Ledger()
     pay_value = pay(ref ledger, "ana", amount=40) except PayError(): -1
@@ -48,3 +58,9 @@ def main(stdout: Stdout):
     stdout.print(save_value2)
     for line in ledger.lines:
         stdout.print(line)
+    with volume() as loud, nobody() as name:
+        loudest: u8 = loud
+        stdout.print(loudest + 50, name else "nobody")
+    with pair() as whole:
+        levels: list[u8] = whole[0]
+        stdout.print(levels, whole)

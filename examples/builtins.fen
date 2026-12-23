@@ -52,3 +52,6 @@ def main(stdout: Stdout):
 
     # Calls that return don't count toward the depth limit.
     stdout.print(sum(square(n) for n in range(2000)))
+
+    # A bool as a number: one for true.
+    stdout.print(int(len("ab") == 2), float(len("ab") == 3))

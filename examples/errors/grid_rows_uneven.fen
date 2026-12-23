@@ -1,0 +1,5 @@
+from std.collections import Grid
+
+def main(stdout: Stdout):
+    board = Grid.of([["#", "."], ["#"]])
+    stdout.print(board)

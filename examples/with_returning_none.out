@@ -1,0 +1,10 @@
+2 None None
+None 9
+None Slot.Full(at=3, to=1)
+5 Slot.Full(at=3, to=5)
+0 None two (None, 1) (2, 2)
+None 4 9
+0
+None
+Bad(n=1)
+None 5 None 2

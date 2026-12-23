@@ -286,7 +286,7 @@ impl Interp {
         let items = match self.eval(call.source)? {
             Value::List(items) => items.into_inner(),
             Value::Table(table) => table.live().map(|(_, item)| item.clone()).collect(),
-            other => return unsupported(format!("`parallel` over a {}", other.kind())),
+            other => self.collect(ArgVal::Value(None, other), call.source.span)?,
         };
         self.parallel_limit(call)?;
         Ok(items)

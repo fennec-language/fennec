@@ -79,7 +79,6 @@ impl FnCx<'_> {
                 | StmtKind::Fail(value)
                 | StmtKind::Yield(value)
                 | StmtKind::Assert(value)
-                | StmtKind::Lend { value, .. }
                 | StmtKind::Return(Some(value)) => self.writes_in_expr(value, writes),
                 StmtKind::If { branches, otherwise } => {
                     for (cond, block) in branches {
@@ -95,7 +94,9 @@ impl FnCx<'_> {
                     self.writes_in_expr(iter, writes);
                     self.writes_in(block, writes);
                 }
-                StmtKind::While { cond: value, body: block } | StmtKind::With { value, body: block, .. } => {
+                StmtKind::While { cond: value, body: block }
+                | StmtKind::With { value, body: block, .. }
+                | StmtKind::Lend { value, otherwise: block, .. } => {
                     self.writes_in_expr(value, writes);
                     self.writes_in(block, writes);
                 }

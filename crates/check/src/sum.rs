@@ -152,6 +152,9 @@ impl FnCx<'_> {
             };
             return start.to_owned();
         };
+        if name == "Duration" {
+            return "0s".to_owned();
+        }
         let Some(info) = self.checker.program.type_info(&name) else { return "...".to_owned() };
         if info.kind != TypeKind::Struct {
             return "...".to_owned();

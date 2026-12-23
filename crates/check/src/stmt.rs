@@ -570,7 +570,7 @@ impl FnCx<'_> {
         } else {
             item
         };
-        self.bind_names(names, &item, is_mut, (iter.span, span));
+        self.bind_looped(names, (iter, &item), is_mut, span);
         self.lent_loop(names, iter);
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.ref_loops.push((names.to_vec(), written));
@@ -743,6 +743,36 @@ impl FnCx<'_> {
         self.pop();
         let after = self.snapshot();
         self.merge(&[before, after]);
+    }
+
+    /// Binds a loop's names to an item of `iter`. `for name, age in ages:` over a dict, which a loop
+    /// goes over the keys of, is told to go over its `items()`.
+    pub(crate) fn bind_looped(
+        &mut self,
+        names: &[String],
+        (iter, item): (&Expr, &Type),
+        is_mut: bool,
+        span: Span,
+    ) {
+        if let [_, _] = names
+            && !matches!(self.checker.settled(item), Type::Tuple(_) | Type::Unknown | Type::Var(_))
+        {
+            let over = self.peek_type(iter);
+            let over = self.checker.settled(&over);
+            let pairs = match over.type_name() {
+                Some("SortedMap") => true,
+                _ => matches!(over, Type::Dict(..)),
+            };
+            if pairs {
+                let place = crate::loops::place_text(iter);
+                let message = format!("a loop over {} gives its keys, one name each", crate::types::a(&over));
+                let help = format!("go over both with `for {} in {place}.items()`", names.join(", "));
+                self.error(Diagnostic::new(message, iter.span).with_help(help));
+                self.bind_names(names, &Type::Unknown, is_mut, (iter.span, span));
+                return;
+            }
+        }
+        self.bind_names(names, item, is_mut, (iter.span, span));
     }
 
     /// Binds a loop's names to an item: one name, or several unpacking a tuple. `spans`

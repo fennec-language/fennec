@@ -7,8 +7,6 @@ cli.fen: [deep-nesting] this is 5 blocks deep in `parse`, and code can go 4
 collections.fen: [assert-outside-tests] `assert` is for tests
 collections.fen: [assert-outside-tests] `assert` is for tests
 collections.fen: [assert-outside-tests] `assert` is for tests
-collections.fen: [assert-outside-tests] `assert` is for tests
-collections.fen: [assert-outside-tests] `assert` is for tests
 csv.fen: [long-function] `rows_in` is 81 lines, and a function can be 80
 csv.fen: [short-name] `c` is too short to say what it is: a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word
 dict.fen: [short-name] `c` is too short to say what it is: a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word

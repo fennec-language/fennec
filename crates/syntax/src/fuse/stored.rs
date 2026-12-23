@@ -43,7 +43,7 @@ impl Declared {
                     }
                     self.walk(otherwise.as_deref().unwrap_or_default());
                 }
-                StmtKind::While { body, .. } => self.walk(body),
+                StmtKind::While { body, .. } | StmtKind::Lend { otherwise: body, .. } => self.walk(body),
                 StmtKind::For { names, is_mut, body, .. } => {
                     self.names.extend(names.iter().cloned());
                     if *is_mut {

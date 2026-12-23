@@ -106,7 +106,12 @@ impl Interp {
             ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(n) if n != 0) =>
             {
                 let ExprKind::Int(n) = inner.kind else { return unsupported("a written number") };
-                self.int_literal(-i128::from(n), inner.span)
+                // Where a float goes, `-0` is `-0.0`, as every whole number there has its `.0`.
+                match self.int_literal(-i128::from(n), inner.span)? {
+                    Value::Float(0.0) => Ok(Value::Float(-0.0)),
+                    Value::F32(0.0) => Ok(Value::F32(-0.0)),
+                    value => Ok(value),
+                }
             }
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.eval(inner)?;

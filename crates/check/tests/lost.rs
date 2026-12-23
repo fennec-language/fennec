@@ -217,3 +217,24 @@ fn a_mut_name_read_from_a_place_is_your_own_copy() {
     );
     assert_eq!(after_units("mut first = units\nfirst.append(Unit())\nstdout.print(first, units)\n"), NONE);
 }
+
+/// What a `with` source's `except:` block reads is read after what's changed above its `lend`, and
+/// a change in the block that nothing reads is lost, as anywhere.
+#[test]
+fn a_lends_except_block_is_read_after_the_lend() {
+    let source = |above: &str, inside: &str| {
+        problems(&format!(
+            "def opening(stdout: Stdout) -> with int:\n    mut kept = [1]\n{above}    lend 1 except:\n{inside}"
+        ))
+    };
+    assert_eq!(source("    kept.append(2)\n", "        stdout.print(kept)\n"), NONE);
+    assert_eq!(source("", "        kept.append(2)\n        stdout.print(kept)\n"), NONE);
+    assert_eq!(
+        source("    stdout.print(kept)\n", "        kept.append(2)\n"),
+        ["this change to `kept` is lost: nothing reads `kept` after this @ kept.append(2)"]
+    );
+    assert_eq!(
+        source("    stdout.print(kept)\n", "        mut own = [1]\n        own.append(2)\n"),
+        ["this change to `own` is lost: nothing reads `own` after this @ own.append(2)"]
+    );
+}

@@ -622,17 +622,34 @@ impl<'a> Lowering<'a> {
         let ty = self.ty(expr)?;
         let Type::Iterator(pair, _) = &ty else { return Err(format!("`zip` gives {ty}")) };
         let Type::Tuple(parts) = &**pair else { return Err(format!("`zip` gives {ty}")) };
-        let [_, wanted] = parts.as_slice() else { return Err(format!("`zip` gives {ty}")) };
+        let [gone_through, wanted] = parts.as_slice() else { return Err(format!("`zip` gives {ty}")) };
         let span = expr.span;
-        let (first_ty, second_ty) = (self.ty(first)?, self.ty(second)?);
-        let args = vec![self.expr(first)?, self.expr(second)?];
+        let first_ty = self.ty(first)?;
+        let first_value = self.expr(first)?;
+        let (first_value, first_ty) = match first_ty {
+            Type::Tuple(_) => self.as_list_of(first_value, gone_through, first.span)?,
+            _ => (first_value, first_ty),
+        };
+        // What's asked for by position is a list: a generator is asked for its next.
+        let (second_value, second_ty) = match self.ty(second)? {
+            ty @ (Type::List(_) | Type::Iterator(..)) => (self.expr(second)?, ty),
+            Type::Named(_) => {
+                let listed = self.expr(&super::consumers::collected(second))?;
+                (listed, Type::List(Box::new(wanted.clone())))
+            }
+            _ => {
+                let value = self.expr(second)?;
+                self.as_list_of(value, wanted, second.span)?
+            }
+        };
+        let args = vec![first_value, second_value];
         let key = self.lifted_name("zip");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
         let mut lifted = self.lifting(&instance, Type::Unit);
         lifted.owner_passes_up = super::lists::owned_name(first);
         lifted.begin_generator((**pair).clone());
-        let params = vec![lifted.declare(FIRST, first_ty), lifted.declare(SECOND, second_ty.clone())];
+        let params = vec![lifted.declare(FIRST, first_ty.clone()), lifted.declare(SECOND, second_ty.clone())];
         let other = params.get(1).copied().ok_or("`zip` lost an argument")?;
         let at = lifted.temporary(Type::Int);
         lifted.emit(InstKind::Copy { dest: at, value: Operand::Int(0) }, span);
@@ -641,6 +658,8 @@ impl<'a> Lowering<'a> {
         }
         let each = "\0each".to_owned();
         let names = [each.clone()];
+        // Read as the type it's held as here, a list where it was written as a tuple.
+        lifted.retyped.push((first.span, first_ty.clone()));
         let read = Expr { kind: ExprKind::Name(FIRST.to_owned()), span: first.span };
         let tuple_ty = (**pair).clone();
         let wanted = wanted.clone();

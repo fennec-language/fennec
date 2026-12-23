@@ -555,6 +555,12 @@ extend Parser:
         mut cond = None
         if self.eat_keyword("if"):
             cond = self.or_expr()?
+        if self.at_keyword("for"):
+            fail Diagnostic(
+                message="a comprehension has one `for`",
+                span=self.span(),
+                help="build it with one loop inside another, adding each item to a list",
+            )
         span = elem.span.to(self.prev_span())
         return Expr(
             kind=.Comprehension(kind, elem=elem, value=value, names=names, iter=iter, cond=cond),

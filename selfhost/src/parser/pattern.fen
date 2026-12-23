@@ -30,6 +30,13 @@ extend Parser:
         start = self.advance().span
         subject = self.or_expr()?
         _ = self.expect_punct(":")?
+        # Inside brackets a line's end and its indent aren't read, so `case` comes right after `:`.
+        if self.at_soft("case"):
+            fail Diagnostic(
+                message="a `match`'s cases can't be read here",
+                span=self.span(),
+                help="a `match` can't go inside brackets: name what it gives first, as `shown = match kind:`, each `case` on a line of its own",
+            )
         self.expect_block_start()?
         arms = self.arms()?
         return Expr(kind=.Match(subject, arms), span=start.to(self.prev_span()))

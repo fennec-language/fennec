@@ -187,7 +187,8 @@ impl Renamer<'_> {
                 }
                 StmtKind::While { body: block, .. }
                 | StmtKind::For { body: block, .. }
-                | StmtKind::With { body: block, .. } => self.stmts(block),
+                | StmtKind::With { body: block, .. }
+                | StmtKind::Lend { otherwise: block, .. } => self.stmts(block),
                 StmtKind::OnFailure { cleanup, body, .. } => {
                     self.stmts(cleanup);
                     self.stmts(body);

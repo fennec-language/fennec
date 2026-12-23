@@ -169,7 +169,7 @@ impl FnCx<'_> {
             return Ok(());
         }
         let fix = match bound {
-            "Ordered" => format!("define `def <(self, other: ...)` for {}", show(ty)),
+            "Ordered" => self.order_help(ty),
             _ => "use a type made of numbers, text, bytes, bools, lists, tuples and structs of those"
                 .to_owned(),
         };
@@ -179,6 +179,35 @@ impl FnCx<'_> {
             _ => "hashed",
         };
         Err((format!("{} can't be {cant}", show(ty)), fix))
+    }
+
+    /// How to give an order to what has none. A tuple or a list is ordered by its items, so it's the
+    /// item without an order that needs one, and only a declared type can be given one.
+    fn order_help(&self, ty: &Type) -> String {
+        let part = self.part_without_order(ty);
+        let declared = part.type_name().is_some_and(|name| self.checker.program.type_info(name).is_some());
+        match (declared, part == ty) {
+            (true, true) => format!("define `def <(self, other: ...)` for {}", show(ty)),
+            (true, false) => {
+                format!("{0} has no order: define `def <(self, other: ...)` for {0}", show(part))
+            }
+            (false, _) => format!(
+                "{} has no order: say what to order by instead, as `key=(item) => item.name` does",
+                show(part)
+            ),
+        }
+    }
+
+    /// The part of a tuple or a list that `<` can't compare, or the type itself.
+    fn part_without_order<'t>(&self, ty: &'t Type) -> &'t Type {
+        match ty {
+            Type::Tuple(items) => items
+                .iter()
+                .find(|item| !self.is_ordered(item))
+                .map_or(ty, |item| self.part_without_order(item)),
+            Type::List(item) => self.part_without_order(item),
+            _ => ty,
+        }
     }
 
     /// Whether values of a type can be put in order with `<`.

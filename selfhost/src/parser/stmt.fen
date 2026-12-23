@@ -144,7 +144,7 @@ extend Parser:
         return Diagnostic(
             message=refused.message,
             span=start,
-            help=f"take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`",
+            help=f"take an item out of a list, or a key out of a dict, with `_ = {held}.pop({at})`",
         )
 
     ## What `del names[at]` takes out of, and where, as they're written, when it's a name and a
@@ -655,7 +655,7 @@ def python_only(word: str, after: str?, span: Span) -> Diagnostic:
     elif word == "nonlocal":
         help = f"a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
     elif word == "del":
-        help = "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`"
+        help = "take an item out of a list, or a key out of a dict, with `_ = items.pop(at)`"
     elif word == "class":
         help = f"write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
     elif word == "async":

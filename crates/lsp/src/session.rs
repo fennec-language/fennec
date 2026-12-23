@@ -12,7 +12,9 @@ use crate::declaration::{declarations, hover_text};
 use crate::definition::{Target, target};
 use crate::inlay;
 use crate::json::Json;
-use crate::references::{enums_with_case, import_at, own, references, renamed, taken, valid_name};
+use crate::references::{
+    called_by_name, enums_with_case, import_at, own, references, renamed, taken, valid_name,
+};
 use crate::signature;
 use crate::symbols::outline;
 use crate::text;
@@ -435,6 +437,9 @@ impl Session {
         }
         if !own(analysis, &found) {
             return Err(format!("`{}` belongs to the standard library", found.name()));
+        }
+        if let Some(why) = called_by_name(analysis, &found, &new_name) {
+            return Err(why);
         }
         if let Some(at) = taken(analysis, &found, &new_name) {
             return Err(format!(

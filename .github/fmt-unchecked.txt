@@ -43,6 +43,7 @@ examples/errors/backslash_continuation.fen	# an example of the syntax error "Fen
 examples/errors/chain_on_next_line.fen	# an example of the syntax error "a chain of calls goes on to the next line only inside brackets", pinned in its .err
 examples/errors/chained_assignment.fen	# an example of the syntax error "Fennec gives one name its value at a time", pinned in its .err
 examples/errors/class.fen	# an example of the syntax error "Fennec doesn't have `class`", pinned in its .err
+examples/errors/comprehension_two_loops.fen	# an example of the syntax error "a comprehension has one `for`", pinned in its .err
 examples/errors/dataclass.fen	# an example of the syntax error "Fennec doesn't have `@dataclass`", pinned in its .err
 examples/errors/default_field_first.fen	# an example of the syntax error "`name` has no default, so it has to come before the ones that do", pinned in its .err
 examples/errors/default_not_plain.fen	# an example of the syntax error "a parameter's default has to be a plain value", pinned in its .err
@@ -67,6 +68,7 @@ examples/errors/keyword_local.fen	# an example of the syntax error "expected a v
 examples/errors/keyword_where_value_expected.fen	# an example of the syntax error "`if` doesn't give a value over several lines", pinned in its .err
 examples/errors/kwargs.fen	# an example of the syntax error "Fennec doesn't have `**options`", pinned in its .err
 examples/errors/lambda.fen	# an example of the syntax error "Fennec doesn't have `lambda`", pinned in its .err
+examples/errors/match_in_brackets.fen	# an example of the syntax error "a `match`'s cases can't be read here", pinned in its .err
 examples/errors/missing_paren.fen	# an example of the syntax error "expected `)`, found `stdout`", pinned in its .err
 examples/errors/mut_at_top_level.fen	# an example of the syntax error "there's no `mut` at the top level of a file, so there's no state shared between functions", pinned in its .err
 examples/errors/mut_named_argument.fen	# an example of the syntax error "expected `)`, found `=`", pinned in its .err

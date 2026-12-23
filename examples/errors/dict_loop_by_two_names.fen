@@ -1,0 +1,8 @@
+from std.collections import SortedMap
+
+def main(stdout: Stdout):
+    ages = {"ana": 31, "bo": 28}
+    for name, age in ages:
+        stdout.print(name, age)
+    levels = SortedMap.of([(1, "low"), (2, "high")])
+    stdout.print([word for number, word in levels])

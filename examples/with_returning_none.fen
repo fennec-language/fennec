@@ -1,0 +1,79 @@
+# `return None` inside a `with` over a source, or a `ref` case, gives back None like any return.
+error Bad:
+    n: int
+
+enum Slot:
+    Empty
+    Full(at: int, to: int?)
+
+def first[T](items: list[T], n: int) -> T:
+    with opened(n) as at:
+        if at < len(items): return items[at]
+    return items[0]
+
+def opened(n: int) -> with int:
+    lend n
+
+def locked(n: int) -> int?:
+    shared count = 3
+    lock count:
+        if count > n: return None
+    return n
+
+def matched(ref slot: Slot, n: int) -> int?:
+    match slot:
+        case .Full(at, ref to):
+            to = n
+            if at > n: return None
+        case _: pass
+    return n
+
+def either(n: int) -> (int | str)?:
+    with opened(n) as at:
+        if at == 1: return None
+        if at == 2: return "two"
+    return n
+
+def pair(n: int) -> (int?, int):
+    with opened(n) as at:
+        if at == 1: return None, 1
+    return n, n
+
+def whole(n: int, given: int?) -> int?:
+    with opened(n) as at, opened(n) as more:
+        for _ in range(2):
+            if more == at == 1: return given
+    return 9
+
+def failing(n: int) -> int? fails Bad:
+    with opened(n) as at:
+        if at == 2: fail Bad(1)
+        if at == 1: return None
+    return n
+
+def in_a_loop(n: int) -> int?:
+    for i in range(3):
+        with opened(i) as at:
+            if at == n: return None
+            if at == n + 1: continue
+    return 5
+
+def always(n: int) -> int?:
+    with opened(n) as at:
+        if at > 1: return at
+        return None
+
+def main(stdout: Stdout):
+    stdout.print(first([1, 2], 1), first([1, None], 1), first([None, 3], 5))
+    stdout.print(locked(1), locked(9))
+    mut slot = Slot.Full(at=3, to=None)
+    stdout.print(matched(ref slot, 1), slot)
+    stdout.print(matched(ref slot, 5), slot)
+    stdout.print(either(0), either(1), either(2), pair(1), pair(2))
+    stdout.print(whole(1, None), whole(1, 4), whole(2, 4))
+    for n in range(3):
+        got = failing(n) except why:
+            stdout.print(why)
+            continue
+        stdout.print(got)
+    stdout.print(in_a_loop(1), in_a_loop(7), always(1), always(2))

@@ -1,0 +1,6 @@
+from std.collections import Deque
+
+def main(stdout: Stdout):
+    mut queue = Deque.of(["ash", "birch"])
+    stdout.print(queue[1])
+    stdout.print(queue[2])

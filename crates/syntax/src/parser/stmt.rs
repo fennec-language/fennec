@@ -93,7 +93,7 @@ impl Parser {
                 let refused = python_only(&word, None, start);
                 return Err(match self.deleted() {
                     Some((held, at)) => refused.with_help(format!(
-                        "take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`"
+                        "take an item out of a list, or a key out of a dict, with `_ = {held}.pop({at})`"
                     )),
                     None => refused,
                 });
@@ -724,7 +724,7 @@ fn python_only(word: &str, name: Option<&str>, span: Span) -> Diagnostic {
         "nonlocal" => format!(
             "a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
         ),
-        "del" => "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`".to_owned(),
+        "del" => "take an item out of a list, or a key out of a dict, with `_ = items.pop(at)`".to_owned(),
         "class" => format!(
             "write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
         ),

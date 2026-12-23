@@ -251,6 +251,47 @@ pub(crate) fn taken(analysis: &Analysis, found: &Target, new_name: &str) -> Opti
     None
 }
 
+/// Why `found` keeps its name, or can't take `new_name`, when the language calls what has either:
+/// the program would still check, and do something else. Printing a value calls its type's `str`
+/// if it has one and shows its fields if not, so renaming that would change what's printed, and so
+/// would giving another method the name. Running a program calls its `main`.
+pub(crate) fn called_by_name(analysis: &Analysis, found: &Target, new_name: &str) -> Option<String> {
+    const CALLED: [(&str, &str); 6] = [
+        ("str", "printing a value calls"),
+        ("message", "printing an error calls"),
+        ("hash", "a dict or a set calls"),
+        ("serialize", "saving a value calls"),
+        ("deserialize", "loading a value calls"),
+        ("is_live", "`for ref` calls"),
+    ];
+    let name = found.name();
+    let keeps = |called: &str, by: &str| {
+        if name == called {
+            format!("{by} `{name}` by its name, so it keeps it")
+        } else {
+            format!("{by} `{called}` by its name, so nothing else takes it")
+        }
+    };
+    let module = analysis.module.as_ref()?;
+    if matches!(found, Target::Global(_)) {
+        return [name, new_name].contains(&"main").then(|| keeps("main", "running the program calls"));
+    }
+    let (called, by) = CALLED.iter().find(|(called, _)| [name, new_name].contains(called))?;
+    let declares = declared(analysis, found);
+    let methods = module.items.iter().flat_map(|item| match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => def.methods.as_slice(),
+        Item::Extend(extension) => extension.methods.as_slice(),
+        _ => &[],
+    });
+    let mut named = methods.filter(|method| method.name == name);
+    // A method's declaration is its name, inside its `def` line.
+    named
+        .any(|method| {
+            declares.iter().any(|(start, end)| method.span.start <= *start && *end <= method.span.end)
+        })
+        .then(|| keeps(called, by))
+}
+
 /// How many enums declare the case `found` is, when it's one written with a leading dot.
 pub(crate) fn enums_with_case(analysis: &Analysis, found: &Target) -> usize {
     match found {

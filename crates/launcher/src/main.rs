@@ -78,7 +78,7 @@ fn ready(asked: &Asked) -> Option<(Launcher, PathBuf)> {
     {
         return None;
     }
-    let home = match std::env::var_os("FENNEC_HOME") {
+    let home = match std::env::var_os("FENNEC_HOME").filter(|home| !home.is_empty()) {
         Some(home) => PathBuf::from(home),
         None => PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?)
             .join(".fennec"),

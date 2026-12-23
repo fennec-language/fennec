@@ -1,0 +1,7 @@
+error: a `match`'s cases can't be read here
+ --> examples/errors/match_in_brackets.fen:8:9
+  |
+8 |         case .Leaf: "leaf"
+  |         ^^^^
+  |
+  = help: a `match` can't go inside brackets: name what it gives first, as `shown = match kind:`, each `case` on a line of its own

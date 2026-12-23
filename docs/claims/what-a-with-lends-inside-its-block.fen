@@ -18,7 +18,7 @@ def number() -> with int:
     lend 7
 
 def words() -> with list[str]:
-    lend["x", "y"]
+    lend ["x", "y"]
 
 def raw() -> with bytes:
     lend bytes([5])

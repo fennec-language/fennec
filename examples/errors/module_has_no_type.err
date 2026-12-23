@@ -1,0 +1,7 @@
+error: `csv.CsvError` isn't a type
+ --> examples/errors/module_has_no_type.fen:3:41
+  |
+3 | def names(text: str) -> list[str] fails csv.CsvError:
+  |                                         ^^^^^^^^^^^^
+  |
+  = help: check the spelling: `csv` has no type of that name

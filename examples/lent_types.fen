@@ -6,10 +6,10 @@ def level() -> with float:
     lend 2
 
 def ratios() -> with list[float]:
-    lend[1, 0.5]
+    lend [1, 0.5]
 
 def perhaps(known: bool) -> with int?:
-    lend(3 if known else None)
+    lend (3 if known else None)
 
 def grown(stdout: Stdout) -> with int | str:
     mut held = 3
@@ -24,7 +24,7 @@ def found(stdout: Stdout) -> with int?:
 
 def sized(names: list[str?], count: int) -> with int:
     # The `?` in a type isn't one that can fail.
-    lend(len(names) if count > 2 else len(list[str?]()))
+    lend (len(names) if count > 2 else len(list[str?]()))
 
 def main(stdout: Stdout):
     with byte() as small:

@@ -41,11 +41,18 @@ impl FnCx<'_> {
         self.declare(name, ty, true, at);
     }
 
-    /// Checks an expression names a place that can change. `what` explains what's wrong
-    /// when it isn't a place at all.
+    /// Checks an expression names a place that can change, and forgets what was learned of the
+    /// fields in it. `what` explains what's wrong when it isn't a place at all.
     pub(crate) fn mut_place(&mut self, expr: &Expr, what: &str) {
+        if let Some(changed) = self.changed_place(expr, what) {
+            self.forget_under(&changed, expr.span);
+        }
+    }
+
+    /// Checks an expression names a place that can change, and gives the path of what changes.
+    fn changed_place(&mut self, expr: &Expr, what: &str) -> Option<String> {
         if self.template_changed(expr) {
-            return;
+            return None;
         }
         if !matches!(expr.kind, ExprKind::Name(_))
             && let Some(handle) = self.through_shared(expr)
@@ -54,7 +61,7 @@ impl FnCx<'_> {
             self.error(Diagnostic::new(message, expr.span).with_help(format!(
                 "a `shared` value's methods take its lock: add a `ref self` method that makes the change, or lock it for a block with `lock {handle} as ref locked:`"
             )));
-            return;
+            return None;
         }
         match root(expr) {
             None => {
@@ -66,18 +73,12 @@ impl FnCx<'_> {
                     problem = problem.with_help("`setdefault` gives a copy: put the value in first, as `if key not in groups: groups[key] = []`, then change it there, as `groups[key].append(item)`");
                 }
                 self.error(problem);
+                None
             }
             Some(name) => {
                 let changed = crate::stmt::changed_path(expr).unwrap_or_else(|| name.to_owned());
-                // A place that stood for a name keeps what's known of it, as a name does: what
-                // it's given, or what it's passed to, says what it holds after.
-                let known = crate::stmt::followed(expr).and_then(|_| self.lookup(&changed));
-                self.forget_under(&changed, expr.span);
-                if let Some((known, _)) = known.filter(|_| crate::stmt::stands_for_name(&changed)) {
-                    self.set_type(&changed, known);
-                }
                 if self.changes_constant(name, expr.span) {
-                    return;
+                    return Some(changed);
                 }
                 if let Some((_, false)) = self.lookup(name) {
                     let mut problem = self.cannot_change(name, expr.span);
@@ -88,6 +89,7 @@ impl FnCx<'_> {
                     }
                     self.error(problem);
                 }
+                Some(changed)
             }
         }
     }
@@ -192,8 +194,12 @@ impl FnCx<'_> {
 
     /// `place = value` and `place += value`, for a field or an item.
     fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
-        let known = self.known_in_place(target);
-        self.mut_place(target, "this can't be assigned to");
+        let changed = self.changed_place(target, "this can't be assigned to");
+        // `order.count += 1` where `order.count` is known not to be None adds to what's there.
+        let known = self.known_in_place(target).or_else(|| match op {
+            Some(_) => self.checked_field(target),
+            None => None,
+        });
         self.own_indexes_can_write(target);
         self.items_held_fixed(target);
         let current = match known {
@@ -229,7 +235,25 @@ impl FnCx<'_> {
             let current = self.checker.settled(&current);
             self.mismatched("this", &current, &ty, value.span);
         }
+        // What's given was worked out before the place changed, so it could still read what was
+        // learned of it, as `order.buyer = Buyer(order.buyer.name)` does.
+        match changed {
+            Some(changed) if op.is_none() && crate::stmt::path(target).as_deref() == Some(&changed) => {
+                self.forget_from(&changed, target.span);
+            }
+            Some(changed) => self.forget_under(&changed, target.span),
+            None => {}
+        }
         self.given_in_place(target, ty);
+    }
+
+    /// What a field a check has shown isn't None holds there.
+    fn checked_field(&mut self, place: &Expr) -> Option<Type> {
+        let (held, _) = self.lookup(&crate::stmt::path(place)?)?;
+        let ExprKind::Attr { object, .. } = &place.kind else { return None };
+        let owner = self.expr(object);
+        (!self.checker.settled(&held).maybe_none() && !self.checker.settled(&owner).maybe_none())
+            .then_some(held)
     }
 
     /// What a place a name stood for was declared to hold, when it's followed.

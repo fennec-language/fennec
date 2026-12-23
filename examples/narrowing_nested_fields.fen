@@ -1,0 +1,84 @@
+# A check for None is believed for a field of a field that was checked itself, as `buyer.email` is
+# once `buyer` is known to be there, and for a constant and its fields. What was learned ends where
+# a part of the path changes.
+struct Address:
+    city: str
+    street: str? = None
+
+struct Buyer:
+    name: str
+    email: str? = None
+    address: Address? = None
+
+struct Order:
+    buyer: Buyer? = None
+    notes = list[str]()
+    tags: list[str]? = None
+    count: int? = None
+
+struct Circle:
+    radius: int
+
+struct Square:
+    side: int
+
+DEFAULT = Order(buyer=Buyer("Ash", email="ash@den.test", address=Address("Oslo")))
+TITLE: str? = "orders"
+MISSING: str? = None
+MARK: Circle | Square = Square(3)
+SHORTEN: ((str) -> str)? = (text) => text[:3]
+
+def street(order: Order) -> str:
+    if (
+        order.buyer is not None
+        and order.buyer.address is not None
+        and order.buyer.address.street is not None
+    ):
+        return order.buyer.address.street.upper()
+    return "no street"
+
+def contact(order: Order) -> str:
+    if order.buyer is None: return "nobody"
+    if order.buyer.email is None: return order.buyer.name
+    return order.buyer.email.lower()
+
+def moved(first: Order) -> list[str]:
+    mut order = first
+    mut said: list[str] = []
+    while order.buyer is not None and order.buyer.email is not None:
+        said.append(order.buyer.email)
+        order.buyer = Buyer("Bo") if order.buyer.name == "Cy" else Buyer("Cy", email="cy@den.test")
+    return said
+
+# A change inside a checked field leaves it there, and what a field is given is worked out before it
+# changes.
+def busier(first: Order) -> Order:
+    mut order = first
+    if order.tags is not None and order.count is not None:
+        order.tags[0] = order.tags[0].upper()
+        order.tags += ["late"]
+        for ref tag in order.tags:
+            tag += "!"
+        for _ in range(3):
+            order.count += 1
+        order.tags = [tag.title() for tag in order.tags] if order.count > 3 else None
+    return order
+
+def main(stdout: Stdout):
+    full = Order(buyer=Buyer("Dee", address=Address("Rome", street="Via Appia")))
+    stdout.print(street(DEFAULT), street(full), street(Order()))
+    stdout.print(contact(DEFAULT), contact(full), contact(Order()))
+    stdout.print(moved(DEFAULT))
+    if DEFAULT.buyer is not None and DEFAULT.buyer.address is not None:
+        stdout.print(DEFAULT.buyer.address.city, DEFAULT.buyer.name)
+        # A constant's method is called through its fields.
+        stdout.print(DEFAULT.buyer.name.upper(), DEFAULT.notes.count("a"))
+    stdout.print(busier(Order(tags=["new"], count=1)), busier(Order()))
+    if TITLE is not None:
+        shout = () => TITLE.upper()
+        stdout.print(shout(), sum([len(TITLE) for _ in parallel(range(4))]))
+    stdout.print(MISSING.upper() if MISSING is not None else "missing")
+    if SHORTEN is not None:
+        stdout.print(SHORTEN("orders"))
+    if MARK is Square:
+        stdout.print(MARK.side)

@@ -357,7 +357,7 @@ impl Interp {
     /// arguments.
     fn holds_items(&self, object: &Expr) -> bool {
         match &object.kind {
-            ExprKind::Name(name) => self.is_bound(name),
+            ExprKind::Name(name) => self.is_bound(name) || self.program.constant_at(name, object.span),
             ExprKind::Attr { .. } => {
                 let held = self.program.type_at(object.span);
                 matches!(held, Some(Type::List(_) | Type::Dict(..) | Type::Tuple(_) | Type::Array(..)))
@@ -502,6 +502,12 @@ impl Interp {
         let name = &*self.type_named(name);
         if let Some(def) = self.program.function_at(name, span) {
             return Ok(Target::plain(def));
+        }
+        // A function kept in a constant, as `DOUBLE: (int) -> int = item => item * 2`.
+        if self.program.constant_at(name, span)
+            && let Some(value) = self.constant(name)?
+        {
+            return self.func_target(value);
         }
         if let Some(declared) = self.program.types.get(name) {
             if declared.kind == Kind::Enum || !declared.def.cases.is_empty() {

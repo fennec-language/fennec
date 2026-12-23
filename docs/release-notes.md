@@ -4,6 +4,11 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Security: a dependency is recorded as receiving everything it's handed,** in `kit.lock`. Four ways went unseen: an arrow function in a kit's constant, one that's a field's default, `held.items.setdefault("a", fs)` and `held.items.update(...)` on a dict in a kit's value, and any of them in a kit with no functions of its own. A check stops at each now.
+- **`if order.buyer is not None and order.buyer.email is not None:` works,** and `order.buyer.email` is read as a `str` inside. A field of a field checked first was refused with "can't work out the type of this". So was any check of a constant or its fields, as `if TITLE is not None:`.
+- **A change inside a checked field leaves it checked:** `order.names[0] = "a"`, `order.count += 1`, `order.names.append("b")` and `for ref name in order.names:` under `if order.names is not None:`, any number of them. `order.buyer = Buyer(order.buyer.name.upper())` reads the old one, checked.
+- **A method can be called on a constant's field,** as `CONFIG.name.upper()`, and a constant can hold a function, on its own or in a list, a dict, a struct or a tuple. Each passed the check, then stopped the build.
+- **`Fs`, `Net` and the others go in any collection and on a channel.** `dict[str, Fs]` and `Table[Place]` with an `Fs` in it passed the check, then stopped the build.
 - **A server answers `expect: 100-continue`,** which curl sends with an upload over 1 MB. It was passed over, so each of those waited a second before its body came.
 - **A server's 204 and 304 answers have no body,** as HTTP has it. One given a body sent it, and a client took it for the start of its next answer. A status that can't be an answer's, as 99 or 1000, is a 500.
 - **A string with a quote in it can go inside an f-string's `{}`,** as `f"{tag("a \"b\" c")}"`. Two `\"`s in one were taken for a mistake.

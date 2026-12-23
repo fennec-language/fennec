@@ -12,6 +12,7 @@ bits.fen
 builtins.fen
 bytes.fen
 calculator.fen
+capability_in_a_collection.fen
 case_guards.fen
 cases_by_value.fen
 cases_of_optionals.fen
@@ -24,6 +25,7 @@ collections_equality.fen
 collections_more.fen
 columns.fen
 comprehensions_native.fen
+constant_functions.fen
 constants_kept.fen
 constants_native.fen
 copies_stay_apart.fen
@@ -127,6 +129,7 @@ method_chains.fen
 multiline_strings.fen
 narrowed_net_and_fs.fen
 narrowing_fields.fen
+narrowing_nested_fields.fen
 nested_functions_native.fen
 nested_functions_that_change.fen
 notes_added.fen

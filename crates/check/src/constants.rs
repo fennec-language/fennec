@@ -58,7 +58,7 @@ impl FnCx<'_> {
         value: &Expr,
         report: bool,
     ) -> Type {
-        let mut cx = FnCx::new(checker, &format!("const {name}"), name, report);
+        let mut cx = FnCx::new(checker, &crate::holds::const_key(name), name, report);
         // Its value takes its type from the one written, as a local name's does.
         let expected = written.and_then(|written| cx.written_type(written));
         let actual = match &expected {

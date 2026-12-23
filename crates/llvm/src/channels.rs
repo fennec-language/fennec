@@ -276,6 +276,7 @@ impl Emit<'_, '_, '_> {
             | Kind::Boxed(_)
             | Kind::Dict(..)
             | Kind::Closure(..)
+            | Kind::Cap
             | Kind::Maybe(_) => {
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {value} to i64"));
@@ -338,6 +339,7 @@ impl Emit<'_, '_, '_> {
             | Kind::Boxed(_)
             | Kind::Dict(..)
             | Kind::Closure(..)
+            | Kind::Cap
             | Kind::Maybe(_) => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));

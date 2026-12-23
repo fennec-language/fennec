@@ -7500,6 +7500,59 @@ fn what_goes_into_a_kits_value_after_its_built_is_handed_to_it() {
     .unwrap();
 }
 
+/// An arrow function a kit keeps in a constant, or as a field's default, is called with what it
+/// takes, though nothing says so where it's called: before, `helper` was handed an `Fs` with nothing
+/// said. So was a kit with no functions at all, only types and constants, and a dict in a kit's
+/// value that `update` or `setdefault` put one in.
+#[test]
+fn what_a_kits_constants_and_defaults_take_is_handed_to_it() {
+    let kits = Kits::new(
+        "holds-constants",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", "")],
+    )
+    .unwrap();
+    let calls = |body: &str| format!("import helper\n\ndef main(fs: Fs, stdout: Stdout):\n    {body}\n");
+    let made = "`helper` makes a function here that takes an `Fs`";
+    let held = "`helper` would now receive an `Fs`";
+    let slots = "export struct Holder:\n    slots = dict[str, Fs]()\n";
+    for (body, lib, says) in [
+        ("stdout.print(helper.RUN(fs))", "export RUN: (Fs) -> int = item => 1\n", made),
+        ("stdout.print(helper.RUNS[0](fs))", "export RUNS: list[(Fs) -> int] = [item => 1]\n", made),
+        (
+            "stdout.print(helper.LAST(fs))",
+            "FIRST: (Fs) -> int = item => 1\nexport LAST: (Fs) -> int = FIRST\n",
+            made,
+        ),
+        (
+            "stdout.print(helper.RUN(fs))",
+            "def take(fs: Fs) -> int:\n    return 1\n\nexport RUN: (Fs) -> int = take\n",
+            "`helper.take` takes an `Fs` and is used here as a value",
+        ),
+        (
+            "job = helper.Job()\n    stdout.print(job.run(fs))",
+            "export struct Job:\n    run: (Fs) -> int = item => 1\n",
+            made,
+        ),
+        (
+            "mut held = helper.Holder()\n    held.slots.update({\"a\": fs})\n    stdout.print(len(held.slots))",
+            slots,
+            held,
+        ),
+        (
+            "mut held = helper.Holder()\n    _ = held.slots.setdefault(\"a\", fs)\n    stdout.print(len(held.slots))",
+            slots,
+            held,
+        ),
+    ] {
+        each_stops(&kits, &[(&calls(body), lib, says)]).unwrap();
+    }
+    // A constant nothing reads makes nothing.
+    kits.write("app", "src/main.fen", &calls("stdout.print(helper.COUNT)")).unwrap();
+    kits.write("helper", "src/lib.fen", "export COUNT = 3\nexport RUN: (Fs) -> int = item => 1\n").unwrap();
+    kits.checks().unwrap();
+}
+
 /// A function a kit hands out is called with what its parameters take, a named one and a nested
 /// `def` too, and a function inside a list, an open network handle, a failure from one of several,
 /// and a generator the program hands over each hold what's in them.

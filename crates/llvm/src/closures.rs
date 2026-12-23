@@ -26,8 +26,8 @@ const LET_GO: u32 = 24;
 const CAPTURES: u32 = 32;
 
 /// Whether a program keeps a closure anywhere the runtime reads: inside a collection, an
-/// optional, a tuple or another value, in a field, in a generator's block, as a launched task, sent
-/// on a channel, or crossing a `shared` value's lock, which the runtime copies. A closure only ever
+/// optional, a tuple or another value, in a field, in a generator's block, in a constant, as a
+/// launched task, sent on a channel, or crossing a `shared` value's lock, which the runtime copies. A closure only ever
 /// held by a local, given as an argument or returned stays with generated code.
 ///
 /// A field counts only in a type the program holds a value of ([`held_types`]). Every type of the
@@ -37,6 +37,11 @@ pub(crate) fn runtime_holds_closures(program: &Program) -> bool {
     let locals = functions.clone().flat_map(|function| function.locals.iter().map(|local| &local.ty));
     let returns = functions.map(|function| &function.returns);
     if locals.chain(returns).any(holds_one) {
+        return true;
+    }
+    // A constant's lives for the whole run and is read by every task, with what it captured: the
+    // runtime marks its block so (`fennec_constant_kept`).
+    if program.constants.iter().any(|constant| has_one(&constant.returns)) {
         return true;
     }
     let held = held_types(program);
@@ -169,7 +174,9 @@ pub(crate) fn closure_layouts(program: &Program, blocks: Option<&Layouts>) -> Ve
     let functions: HashMap<&str, &fennec_ir::Function> =
         program.functions.iter().map(|function| (function.name.as_str(), function)).collect();
     let mut made = std::collections::BTreeMap::new();
-    let insts = program.functions.iter().flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
+    // A constant makes them too, as `STEPS = [walk, run]` does.
+    let makers = program.functions.iter().chain(&program.constants);
+    let insts = makers.flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
     for inst in insts {
         let InstKind::MakeClosure { function, captures, .. } = &inst.kind else { continue };
         let Some(callee) = functions.get(function.as_str()) else { continue };

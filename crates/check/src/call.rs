@@ -494,19 +494,6 @@ impl FnCx<'_> {
         }
     }
 
-    /// Whether calling `method` on a value of type `ty` changes it: a built-in method that does, or
-    /// one that takes `ref self`, its type's own or one the standard library adds to a built-in
-    /// type, as `list.extend`.
-    fn changes_receiver(&self, ty: &Type, method: &str) -> bool {
-        self.changes_value(ty, method)
-            || self
-                .checker
-                .settled(ty)
-                .method_owner()
-                .and_then(|owner| self.checker.program.method(owner, method))
-                .is_some_and(|(_, entry)| entry.def.params.first().is_some_and(|param| param.is_mut))
-    }
-
     /// Matches arguments to parameters, positionally and by name. A place given with `ref` can be
     /// given what the other arguments are, so what a `with` lent among them is held to its block.
     fn bind_args(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
@@ -650,7 +637,7 @@ impl FnCx<'_> {
             // check for `None` or an `is` said before: it holds what it was declared to again. A
             // parameter of the member it's known to hold can only give it back as that member.
             (true, true) => {
-                if let Some(name) = &crate::stmt::followed(&arg.value)
+                if let Some(name) = &path(&arg.value)
                     && let Some(declared) = self.declared_type(name)
                 {
                     let takes = self.checker.settled(&param.ty);
@@ -974,7 +961,7 @@ impl FnCx<'_> {
     fn method_putting(&mut self, call: &MethodCall<'_>, ty: &Type, optional: bool) -> Type {
         let gives = self.method_on(call, ty, optional);
         if self.any_lent()
-            && (self.changes_receiver(ty, call.method) || sends(&self.checker.settled(ty), call.method))
+            && (self.changes_value(ty, call.method) || sends(&self.checker.settled(ty), call.method))
         {
             let values: Vec<&Expr> = call.args.iter().map(|arg| &arg.value).collect();
             self.lent_put(call.object, &values);

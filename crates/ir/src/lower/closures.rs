@@ -307,11 +307,19 @@ impl Lowering<'_> {
         let ty = match &callee.kind {
             // An optional closure known not to be `None` here is read as the closure, and so is a
             // union a `match` or an `is` narrowed to its function member.
-            ExprKind::Name(name) => match self.local_type(self.lookup(name)?) {
-                Type::Optional(_) | Type::Union(_) => {
+            ExprKind::Name(name) => match self.lookup(name).map(|local| self.local_type(local)) {
+                Some(Type::Optional(_) | Type::Union(_)) => {
                     self.closures_for_functions(&self.type_at(callee.span)?)?
                 }
-                held => held,
+                Some(held) => held,
+                // One kept in a constant, as `DOUBLE: (int) -> int = item => item * 2`.
+                None if self.context.constants.contains_key(name.as_str()) => {
+                    match self.type_at(callee.span)? {
+                        Type::Function(key) => self.context.arrow_of(&key)?,
+                        held => held,
+                    }
+                }
+                None => return None,
             },
             // A function taken from a list or a dict, as `steps[0](5)`, or picked by a condition, as
             // `(walk if tired else run)(5)`, is typed as the function it may be, which is called as

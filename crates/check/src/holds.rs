@@ -16,7 +16,8 @@
 //!   everything the program's code holds.
 //! - What the parameters take of another kit's function used as a value, which whoever holds it
 //!   can call with that, and of an arrow function a kit makes, which is called with that: the
-//!   standard library's code calls functions it's handed with values it was handed.
+//!   standard library's code calls functions it's handed with values it was handed. One kept in a
+//!   constant, or as a field's default, is made where the constant's read or the type's built.
 //! - Whatever can be put in what another kit's code gives back and still reaches: what its source
 //!   lends, which it has again once the block ends, and a `shared` value, a channel's end, a pool
 //!   or what a pool lends, however deep in what a call, a function it makes or a generator gives
@@ -241,13 +242,14 @@ impl FnCx<'_> {
     }
 
     /// Whether calling `method` on a value of type `ty` changes it: a builtin's that does, or a
-    /// method that takes `ref self`.
+    /// method that takes `ref self`, its type's own or one the standard library adds to a built-in
+    /// type, as `list.extend` and `dict.update`.
     pub(crate) fn changes_value(&self, ty: &Type, method: &str) -> bool {
         let ty = self.checker.settled(ty);
         if crate::builtins::method(&ty, method).is_some_and(|found| found.changes) {
             return true;
         }
-        ty.type_name()
+        ty.method_owner()
             .and_then(|name| self.checker.program.method(name, method))
             .is_some_and(|(_, entry)| entry.def.params.first().is_some_and(|param| param.is_mut))
     }
@@ -337,6 +339,22 @@ fn maker(value: &fennec_syntax::Expr) -> Option<(u32, u32)> {
     }
 }
 
+/// What a constant's value is checked under, before its name.
+const CONST: &str = "const ";
+
+/// What a type's field defaults are checked under, before its name.
+const FIELDS: &str = "fields of ";
+
+/// The key a constant's value is checked under.
+pub(crate) fn const_key(name: &str) -> String {
+    format!("{CONST}{name}")
+}
+
+/// The key a type's field defaults are checked under.
+pub(crate) fn fields_key(name: &str) -> String {
+    format!("{FIELDS}{name}")
+}
+
 /// Whose code a function is: a kit the program depends on, the program's own, or the standard
 /// library's.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -380,7 +398,9 @@ fn held_as(name: &str) -> Option<&'static str> {
 /// to work this out keeps what it found, for `fennec update` to write, and refuses nothing.
 pub(crate) fn refused(checker: &mut Checker) -> Vec<Diagnostic> {
     // A program with no kit besides its own hands nothing over.
-    if !checker.program.functions.keys().any(|key| key.contains(KIT_MARK)) {
+    let program = &checker.program;
+    let mut names = program.functions.keys().chain(program.types.keys()).chain(program.constants.keys());
+    if !names.any(|name| name.contains(KIT_MARK)) {
         return Vec::new();
     }
     let mut walk = Walk::new(checker);
@@ -559,6 +579,8 @@ struct Walk<'c> {
     methods: BTreeMap<String, Vec<String>>,
     /// The nested functions whose captures are being worked out, so one that calls itself ends.
     capturing: BTreeSet<String>,
+    /// The constants each function, constant or type's fields read, by `const_key`, once looked for.
+    constants: BTreeMap<String, Vec<String>>,
 }
 
 impl<'c> Walk<'c> {
@@ -582,6 +604,7 @@ impl<'c> Walk<'c> {
             seen: BTreeSet::new(),
             methods,
             capturing: BTreeSet::new(),
+            constants: BTreeMap::new(),
         }
     }
 
@@ -598,6 +621,11 @@ impl<'c> Walk<'c> {
         }
         for test in &self.checker.program.tests {
             queue.push((crate::program::test_key(&test.name), Vec::new()));
+        }
+        for (name, entry) in &self.checker.program.constants {
+            if !entry.prelude && kit_by_name(name) == Kit::Own {
+                queue.push((const_key(name), Vec::new()));
+            }
         }
         // Copies of generic functions go by the rules lowering's do (`crate::copies`): one it can't
         // make is never built, so it hands nothing over, and isn't followed. Past the backstop,
@@ -640,12 +668,17 @@ impl<'c> Walk<'c> {
 
     /// Every kit the program depends on, by name.
     fn kits(&self) -> BTreeSet<String> {
-        let kits = self.checker.program.functions.keys().map(|key| self.kit_of(key));
-        kits.filter_map(|kit| match kit {
-            Kit::Named(name) => Some(name),
-            _ => None,
-        })
-        .collect()
+        let program = &self.checker.program;
+        let kits = program.functions.keys().map(|key| self.kit_of(key));
+        let types = program.types.keys().map(|name| self.kit_of_type(name));
+        let constants = program.constants.keys().map(|name| self.kit_of(&const_key(name)));
+        kits.chain(types)
+            .chain(constants)
+            .filter_map(|kit| match kit {
+                Kit::Named(name) => Some(name),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Notes that `kit` receives each of `capabilities` at `span`, as `how` says, keeping the first
@@ -687,6 +720,14 @@ impl<'c> Walk<'c> {
                 self.written((key, given), &from, handed);
                 continue;
             }
+            // What's built has what its fields default to, an arrow function among them.
+            if let To::Type(name) = &handed.to {
+                let args = match self.type_at(key, given, span) {
+                    Some(Type::Generic(_, args)) => args,
+                    _ => Vec::new(),
+                };
+                copies.push((fields_key(name), self.type_given(name, args)));
+            }
             for (to, callee) in self.receivers(key, given, handed) {
                 if let Kit::Named(to) = &to
                     && from != Kit::Named(to.clone())
@@ -712,7 +753,52 @@ impl<'c> Walk<'c> {
         }
         self.functions_as_values(key, given);
         copies.extend(self.named_functions(key, given));
+        copies.extend(self.constants_read(key).into_iter().map(|constant| (constant, Vec::new())));
         copies
+    }
+
+    /// The constants a function, another constant or a type's fields read, by `const_key`: what one
+    /// makes, as an arrow function, is there for whoever reads it.
+    fn constants_read(&mut self, key: &str) -> Vec<String> {
+        if let Some(found) = self.constants.get(key) {
+            return found.clone();
+        }
+        let mut found = BTreeSet::new();
+        let constants = &self.checker.program.constants;
+        self.look_in(key, &mut |expr| {
+            if let ExprKind::Name(name) = &expr.kind
+                && constants.get(name).is_some_and(|entry| !entry.prelude)
+            {
+                found.insert(const_key(name));
+            }
+        });
+        let found: Vec<String> = found.into_iter().collect();
+        self.constants.insert(key.to_owned(), found.clone());
+        found
+    }
+
+    /// Calls `look` on every expression written in a function, a test, a constant's value or a
+    /// type's field defaults, by its key.
+    fn look_in(&self, key: &str, look: &mut dyn FnMut(&fennec_syntax::Expr)) {
+        let program = &self.checker.program;
+        if let Some(entry) = program.functions.get(key) {
+            fennec_syntax::read::in_function(&entry.def, look);
+        } else if let Some(test) = program.test(key) {
+            fennec_syntax::read::in_stmts(&test.body, look);
+        } else if let Some(entry) = key.strip_prefix(CONST).and_then(|name| program.constants.get(name)) {
+            fennec_syntax::read::in_expr(&entry.value, look);
+        } else if let Some(info) = key.strip_prefix(FIELDS).and_then(|name| program.type_info(name)) {
+            let cases = info.def.cases.iter().flat_map(|case| &case.fields);
+            for default in info.def.fields.iter().chain(cases).filter_map(|field| field.default.as_ref()) {
+                fennec_syntax::read::in_expr(default, look);
+            }
+        }
+    }
+
+    /// A type's parameters, as `args` gives them.
+    fn type_given(&self, name: &str, args: Vec<Type>) -> Given {
+        let Some(info) = self.checker.program.type_info(name) else { return Vec::new() };
+        info.def.generics.iter().map(|generic| generic.name.clone()).zip(args).collect()
     }
 
     /// The copies of the methods of each generic type of a kit's that a copy of a function has a
@@ -739,9 +825,7 @@ impl<'c> Walk<'c> {
         }
         let mut copies = Vec::new();
         for (name, args) in made {
-            let Some(info) = self.checker.program.type_info(&name) else { continue };
-            let given: Given =
-                info.def.generics.iter().map(|generic| generic.name.clone()).zip(args).collect();
+            let given = self.type_given(&name, args);
             for method in self.methods.get(&name).into_iter().flatten() {
                 copies.push((method.clone(), given.clone()));
             }
@@ -1080,11 +1164,7 @@ impl<'c> Walk<'c> {
                 naming.insert((expr.span.start, expr.span.end));
             }
         };
-        if let Some(entry) = self.checker.program.functions.get(key) {
-            fennec_syntax::read::in_function(&entry.def, &mut look);
-        } else if let Some(test) = self.checker.program.test(key) {
-            fennec_syntax::read::in_stmts(&test.body, &mut look);
-        }
+        self.look_in(key, &mut look);
         (spans, naming)
     }
 
@@ -1284,10 +1364,18 @@ impl<'c> Walk<'c> {
         held
     }
 
-    /// Whose code a function is, by its key.
+    /// Whose code a function is, by its key, or a constant's value or a type's field defaults, by
+    /// theirs.
     fn kit_of(&self, key: &str) -> Kit {
         if key.starts_with("test \"") {
             return Kit::Own;
+        }
+        if let Some(name) = key.strip_prefix(CONST) {
+            let library = self.checker.program.constants.get(name).is_none_or(|entry| entry.prelude);
+            return if library { Kit::Std } else { kit_by_name(name) };
+        }
+        if let Some(name) = key.strip_prefix(FIELDS) {
+            return self.kit_of_type(name);
         }
         if self.checker.program.functions.get(key).is_some_and(|entry| entry.prelude) {
             return Kit::Std;

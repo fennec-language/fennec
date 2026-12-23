@@ -1427,7 +1427,7 @@ user = found else return f"Nobody here is called {name}."
   `items.get(at)` gives `T?` for a position that may not be there, counting from the end when it's negative as `items[at]` does. <!-- claim: items-get-at-gives-t -->
   `items.insert(at, x)` counts the same way, so `-1` puts `x` before the last item, and a place before the first item or past the end stops the program. <!-- claim: items-insert-at-x-counts -->
 - `if x is not None:` lets `x` be read as what it holds, inside the block, and so does a field path, as `holder.cell`. <!-- claim: if-x-is-not-none -->
-  A path stays checked until something could change it: an assignment to it or to what holds it, a `ref` call given what holds it, or a method taking `ref self` on it. <!-- claim: path-stays-checked-until-something -->
+  A path stays checked until something could change it: an assignment to it or to what holds it, a `ref` call given what holds it, or a method taking `ref self` on what holds it. <!-- claim: path-stays-checked-until-something -->
   A change inside it, as `holder.cell.health += 1`, or to a field beside it leaves it checked. <!-- claim: change-inside-as-holder-cell -->
   Reading it as checked after it might have changed is refused, with a note pointing at the line. <!-- claim: reading-as-checked-after-might -->
   A lock, a `yield` or a task can't change it: nothing else can reach a local's fields, and a `shared` value's are reached only inside its lock. <!-- claim: lock-yield-task-cant-change -->

@@ -1,0 +1,43 @@
+# A capability goes in a list, a dict, a `Deque`, a `Table` or a channel as any value does, one that
+# reaches less among them, and each keeps to what it may do.
+from std.collections import Deque, Table
+from std.concurrent import Closed, channel
+
+struct Place:
+    name: str
+    files: Fs
+
+## Whether `files` can write, tried in the folder the test makes.
+def writes(files: Fs) -> bool:
+    files.write_text("out/kept.txt", "den") except why:
+        return "read" not in why.message()
+    return True
+
+def every_way(files: Fs) -> list[bool]:
+    reading = files.read_only()
+    mut every = [files, reading]
+    every.append(reading)
+    mut by_name = {"all": files}
+    by_name["reads"] = reading
+    by_name.update({"more": reading})
+    waiting = Deque.of([reading, files])
+    mut places = Table[Place]()
+    id = places.add(Place("den", files=reading))
+    mut found = [writes(each) for each in every]
+    found.extend([writes(by_name[name]) for name in ["all", "reads", "more"]])
+    found.extend([writes(waiting[0]), writes(waiting[1]), writes(places[id].files)])
+    with channel[Fs](size=1) as line:
+        line.send(reading) except Closed(): pass
+        got = line.receive()
+        if got is not None:
+            found.append(writes(got))
+    return found
+
+test "each keeps to what it may do"(fs: Fs):
+    fs.make_dir("out")?
+    assert (every_way(fs) == [True, False, False, True, False, False, False, True, False, False])
+
+def main(stdout: Stdout):
+    screens = [stdout, stdout]
+    screens[1].print("two screens")
+    stdout.print(len(screens))

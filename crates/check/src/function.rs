@@ -6,6 +6,7 @@
 //! whatever it held on any path that gets there.
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Field, FnDef, Generic, Span, Stmt, StmtKind, TestDef};
+use std::borrow::Cow;
 
 use crate::ParamType;
 use crate::checker::Checker;
@@ -769,7 +770,7 @@ impl<'c> FnCx<'c> {
         let Some(info) = checker.program.type_info(type_name) else { return };
         let def = info.def.clone();
         let report = checker.reports(info.prelude);
-        let mut cx = FnCx::new(checker, &format!("fields of {type_name}"), type_name, report);
+        let mut cx = FnCx::new(checker, &crate::holds::fields_key(type_name), type_name, report);
         cx.generics.clone_from(&def.generics);
         for field in &def.fields {
             cx.check_field_default(type_name, None, field);
@@ -1342,11 +1343,22 @@ impl<'c> FnCx<'c> {
     }
 
     pub(crate) fn binding_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        let name = self.followed_as(name);
         self.scopes
             .iter_mut()
             .rev()
             .flat_map(|scope| scope.bindings.iter_mut().rev())
-            .find(|b| b.name == name)
+            .find(|b| b.name == *name)
+    }
+
+    /// What a name or path is followed as: itself, or what a constant is (`constant_followed`),
+    /// where a check has started following the constant and no local has its name.
+    pub(crate) fn followed_as<'n>(&self, name: &'n str) -> Cow<'n, str> {
+        if name.contains('.') || self.lookup(name).is_some() {
+            return Cow::Borrowed(name);
+        }
+        let constant = constant_followed(name);
+        if self.lookup(&constant).is_some() { Cow::Owned(constant) } else { Cow::Borrowed(name) }
     }
 
     /// Records what a name holds from now on.
@@ -1404,14 +1416,32 @@ impl<'c> FnCx<'c> {
     /// Starts following the field paths a condition checks for None, like `player.weapon`,
     /// so they can be narrowed like names.
     pub(crate) fn track(&mut self, cond: &Expr) {
+        let members = [true, false].map(|when| crate::stmt::members(cond, when)).into_iter().flatten();
+        for (path, ..) in members {
+            self.track_constant(&path, cond.span);
+        }
         for path in not_none(cond, true).into_iter().chain(not_none(cond, false)) {
+            self.track_constant(&path, cond.span);
             if path.contains('.') && !crate::stmt::stands_for_name(&path) && self.lookup(&path).is_none() {
-                let ty = self.path_type(&path);
+                let ty = self.path_type(&path, cond.span);
                 self.declare(&path, ty, false, cond.span);
             }
         }
         for place in crate::stmt::checked_places(cond) {
             self.track_place(place);
+        }
+    }
+
+    /// Starts following a constant read by its bare name, so a check narrows it as it does a
+    /// local. Nothing changes one, so what's learned of it holds wherever the check does.
+    pub(crate) fn track_constant(&mut self, name: &str, span: Span) {
+        if name.contains('.') || self.binding_mut(name).is_some() {
+            return;
+        }
+        if let Some(constant) = self.named_constant(name, span)
+            && let Some(ty) = self.checker.constant_type(&constant)
+        {
+            self.declare(&constant_followed(name), ty, false, span);
         }
     }
 
@@ -1432,7 +1462,9 @@ impl<'c> FnCx<'c> {
         self.lookup(&path).map(|(ty, _)| ty)
     }
 
-    fn path_type(&mut self, path: &str) -> Type {
+    /// The type a field path written at `at` holds, from a local, a constant, or a constant named
+    /// through its module, as `config.SHOWN.title`.
+    fn path_type(&mut self, path: &str, at: Span) -> Type {
         // An item's type is what its holder's says, whatever happened to it.
         if crate::stmt::stands_for_name(path)
             && let Some(declared) = self.declared_type(path)
@@ -1440,33 +1472,77 @@ impl<'c> FnCx<'c> {
             return declared;
         }
         let report = std::mem::replace(&mut self.report, false);
-        let mut fields = path.split('.');
-        let root = fields.next().unwrap_or_default();
-        let mut ty = self.lookup(root).map_or(Type::Unknown, |(ty, _)| ty);
-        for field in fields {
+        let (mut ty, fields) = self.path_root(path, at);
+        for field in fields.split('.').filter(|field| !field.is_empty()) {
+            // `rule.theme.title`, asked about where `rule.theme` is known not to be None: whether
+            // it still is, is asked where the path is read (`FnCx::attr`).
+            ty = self.checker.settled(&ty);
+            ty = if ty.maybe_none() { ty.without_none() } else { ty };
             ty = self.field_of(&ty, field, false, Span::default());
         }
         self.report = report;
         ty
     }
 
-    /// Forgets what was learned about a place's fields, as `place` changes at `at`: the field paths
-    /// it is, or is the start of, each hold their field's type again. One that was checked for
+    /// What a field path starts from, and the fields after it.
+    fn path_root<'p>(&mut self, path: &'p str, at: Span) -> (Type, &'p str) {
+        let (root, fields) = path.split_once('.').unwrap_or((path, ""));
+        if let Some((ty, _)) = self.lookup(root) {
+            // After `buyer = None`, a path from it is by what it was declared to hold, as a check
+            // of it is (`narrow`).
+            let nothing = self.checker.settled(&ty) == Type::None;
+            return (self.declared_type(root).filter(|_| nothing).unwrap_or(ty), fields);
+        }
+        let through = self
+            .checker
+            .program
+            .modules_at(at)
+            .iter()
+            .filter_map(|(alias, module)| {
+                let member = path.strip_prefix(alias.as_str())?.strip_prefix('.')?;
+                let (name, fields) = member.split_once('.').unwrap_or((member, ""));
+                Some((alias.len(), format!("{module}.{name}"), name, fields))
+            })
+            .max_by_key(|(length, ..)| *length);
+        let (constant, fields) = match through {
+            Some((_, qualified, _, fields)) if self.checker.program.constants.contains_key(&qualified) => {
+                (Some(qualified), fields)
+            }
+            Some((_, _, name, fields)) => (self.named_constant(name, at), fields),
+            None => (self.named_constant(root, at), fields),
+        };
+        let ty = constant.and_then(|constant| self.checker.constant_type(&constant));
+        (ty.unwrap_or(Type::Unknown), fields)
+    }
+
+    /// Forgets what was learned about a place's fields, as what `place` holds changes at `at`: the
+    /// field paths it's the start of each hold their field's type again. One that was checked for
     /// `None` notes where it might have changed (`changed_at`). Paths it doesn't reach keep what
-    /// was learned: `holder.cell.health = 1` and `holder.name = ""` leave `holder.cell` as checked.
+    /// was learned: `holder.cell.health = 1` and `holder.name = ""` leave `holder.cell` as checked,
+    /// and so does `holder.items.append(1)`, which `holder.items` is still there after.
     pub(crate) fn forget_under(&mut self, place: &str, at: Span) {
+        self.forget(place, false, at);
+    }
+
+    /// The same for a place given another value, as `holder.cell = other` gives `holder.cell`: what
+    /// was learned of it goes too.
+    pub(crate) fn forget_from(&mut self, place: &str, at: Span) {
+        self.forget(place, true, at);
+    }
+
+    fn forget(&mut self, place: &str, itself: bool, at: Span) {
         let prefix = format!("{place}.");
         let paths: Vec<(String, Type)> = self
             .scopes
             .iter()
             .flat_map(|scope| &scope.bindings)
             .filter(|binding| {
-                binding.name.starts_with(&prefix) || (place.contains('.') && binding.name == place)
+                binding.name.starts_with(&prefix) || (itself && place.contains('.') && binding.name == place)
             })
             .map(|binding| (binding.name.clone(), binding.ty.clone()))
             .collect();
         for (path, was) in paths {
-            let ty = self.path_type(&path);
+            let ty = self.path_type(&path, at);
             if !self.checker.settled(&was).maybe_none() && self.checker.settled(&ty).maybe_none() {
                 self.changed_at.insert(path.clone(), at);
             }
@@ -1492,8 +1568,10 @@ impl<'c> FnCx<'c> {
     /// anything it was declared to, not just what it held before the loop.
     pub(crate) fn forget_changed_in(&mut self, body: &[Stmt]) {
         for stmt in body {
-            if let StmtKind::Assign { target, .. } = &stmt.kind {
+            if let StmtKind::Assign { target, op, .. } = &stmt.kind {
                 match &target.kind {
+                    // `count += 1` leaves something there.
+                    _ if op.is_some() && self.stays_there(target) => {}
                     ExprKind::Tuple(items) => items.iter().for_each(|item| self.forget_changing(item)),
                     _ => self.forget_changing(target),
                 }
@@ -1540,7 +1618,19 @@ impl<'c> FnCx<'c> {
         if let Some(binding) = self.binding_mut(&name) {
             binding.ty = binding.declared.clone();
         }
-        self.forget_under(&name, target.span);
+        self.forget_from(&name, target.span);
+    }
+
+    /// Whether a place `+=` changes is known to hold something and still does after: an optional
+    /// of one type, since what's added to a union can make it another of its members.
+    fn stays_there(&mut self, target: &Expr) -> bool {
+        let Some(name) = path(target) else { return false };
+        let Some((held, _)) = self.lookup(&name) else { return false };
+        let (held, declared) = (self.checker.settled(&held), self.declared_type(&name));
+        !held.maybe_none()
+            && declared.is_some_and(|declared| {
+                matches!(self.checker.settled(&declared), Type::Optional(inner) if self.checker.settled(&inner) == held)
+            })
     }
 
     /// Records which member of its union each name holds, or doesn't: a name known to hold one
@@ -1550,7 +1640,7 @@ impl<'c> FnCx<'c> {
             let Some(member) = self.member_type(member, Span::default()) else { continue };
             // What's left of the union after an earlier `is`, as after `if s is Circle: return`,
             // is narrowed further; otherwise the union it was declared with.
-            let current = self.lookup(name).map(|(ty, _)| self.checker.settled(&ty));
+            let current = self.lookup(&self.followed_as(name)).map(|(ty, _)| self.checker.settled(&ty));
             let ty = match current {
                 Some(Type::Union(members)) if members.contains(&member) => Type::Union(members),
                 _ => match self.union_of(name) {
@@ -1577,12 +1667,13 @@ impl<'c> FnCx<'c> {
     /// The union a name or field path holds, by the type it was declared with, since what was
     /// last given to it may have narrowed it to one member already.
     pub(crate) fn union_of(&mut self, name: &str) -> Option<Type> {
+        let name = self.followed_as(name);
         let binding = self
             .scopes
             .iter()
             .rev()
             .flat_map(|scope| scope.bindings.iter().rev())
-            .find(|b| b.name == name)?;
+            .find(|b| b.name == *name)?;
         let (ty, declared) = (binding.ty.clone(), binding.declared.clone());
         [declared, ty].into_iter().map(|ty| self.checker.settled(&ty)).find(|ty| matches!(ty, Type::Union(_)))
     }
@@ -1644,6 +1735,12 @@ impl<'c> FnCx<'c> {
             }
         }
     }
+}
+
+/// What a constant is followed as once a check has asked about it: a path no program can write, so
+/// it's never taken for a local of its name.
+fn constant_followed(name: &str) -> String {
+    format!(".{name}")
 }
 
 /// What couldn't be told about a generator that can fail as it was checked, its type not worked

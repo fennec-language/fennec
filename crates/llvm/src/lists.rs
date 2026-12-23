@@ -367,12 +367,19 @@ impl Emit<'_, '_, '_> {
                         self.line(&format!("{header} = load {}, ptr {place}", crate::headers::HEADER));
                         self.header_block(&header)
                     }
-                    Kind::List(_) | Kind::Dict(..) | Kind::Boxed(_) | Kind::Bytes | Kind::Maybe(_) => {
+                    Kind::List(_)
+                    | Kind::Dict(..)
+                    | Kind::Boxed(_)
+                    | Kind::Bytes
+                    | Kind::Closure(..)
+                    // A closure in a field, where a generator is held the same way.
+                    | Kind::Gen
+                    | Kind::Maybe(_) => {
                         let block = self.temp();
                         self.line(&format!("{block} = load ptr, ptr {place}"));
                         block
                     }
-                    // A closure, a generator or a capability: never a constant's.
+                    // A capability: never a constant's.
                     _ => return,
                 };
                 let none = self.temp();

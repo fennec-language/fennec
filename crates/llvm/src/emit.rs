@@ -426,8 +426,8 @@ pub(crate) fn emit_keeping(
     let threads = crate::parallel::uses_parallel(program);
     let native = crate::native::native_types(program, &layouts);
     let waits = crate::waits::may_wait(program, true);
-    let closures =
-        program.functions.iter().flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
+    let makers = program.functions.iter().chain(&program.constants);
+    let closures = makers.flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
     let waiting_closures: BTreeSet<String> = closures
         .filter_map(|inst| match &inst.kind {
             InstKind::MakeClosure { function, .. } if waits.marked.contains_key(function) => {
@@ -4980,6 +4980,8 @@ impl Emit<'_, '_, '_> {
             | Kind::Dict(..)
             | Kind::Boxed(_)
             | Kind::Bytes
+            | Kind::Closure(..)
+            | Kind::Gen
             | Kind::Maybe(_)
             | Kind::TextBlock => held.to_owned(),
             _ => return,

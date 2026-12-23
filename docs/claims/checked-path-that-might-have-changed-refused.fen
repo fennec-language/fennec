@@ -1,5 +1,5 @@
 # Reading a path as checked is refused after what could change it: an assignment to it or to what holds
-# it, a `ref` call given what holds it, or a method taking `ref self` on it.
+# it, a `ref` call given what holds it, or a method taking `ref self` on what holds it.
 struct Cell:
     health: int
 

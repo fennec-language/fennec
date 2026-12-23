@@ -511,7 +511,9 @@ impl FnCx<'_> {
         if let Some(constant) = self.named_constant(name, span)
             && let Some(ty) = self.checker.constant_type(&constant)
         {
-            return ty;
+            // One a check has asked about, as `if TITLE is not None:`, is what it was shown to be.
+            let followed = self.followed_as(name);
+            return if *followed == *name { ty } else { self.lookup(&followed).map_or(ty, |(ty, _)| ty) };
         }
         if name == "PI" {
             return Type::Float;
@@ -1116,7 +1118,12 @@ impl FnCx<'_> {
 
     fn attr(&mut self, object: &Expr, name: &str, optional: bool, span: Span) -> Type {
         match self.module_member(object, name, span) {
-            Some(Member::Name(member)) => return self.name(&member, span),
+            Some(Member::Name(member)) => {
+                let ty = self.name(&member, span);
+                // A constant that's been checked for None through its module, as `config.TITLE`.
+                let checked = path(object).and_then(|path| self.lookup(&format!("{path}.{name}")));
+                return checked.map_or(ty, |(ty, _)| ty);
+            }
             Some(Member::Missing) => return Type::Unknown,
             None => {}
         }
@@ -1135,16 +1142,16 @@ impl FnCx<'_> {
             let type_name = type_name.to_owned();
             return self.written_case(&type_name, index, name, span);
         }
-        // A field path that's been checked for None, like `player.weapon`.
-        if !optional
-            && let Some(path) = path(object)
-            && let Some((ty, _)) = self.lookup(&format!("{path}.{name}"))
-        {
-            // What it's read from still has a type, for compilers to read it through.
-            self.expr(object);
-            return ty;
-        }
         let ty = self.expr(object);
+        // A field path that's been checked for None, like `player.weapon`: what it was shown to be,
+        // while what it's read from is there, as `player` is or `player.weapon` for its `name`.
+        if !optional
+            && !self.checker.settled(&ty).maybe_none()
+            && let Some(path) = path(object)
+            && let Some((checked, _)) = self.lookup(&format!("{path}.{name}"))
+        {
+            return checked;
+        }
         if let Some(field) = self.field_attr(&ty, name, span) {
             return field;
         }
@@ -1795,7 +1802,7 @@ impl FnCx<'_> {
             Type::Unknown => Type::Unknown,
             other => {
                 let help = if other.maybe_none() {
-                    "`?` passes failures up, not None: end the chain with `else` and a default, or check with `if x is None:`"
+                    "`?` passes failures up, not None: take it off and end the chain with `else` and a default, or check with `if x is None:`"
                 } else {
                     "take the `?` off: only something that can fail gives a result to pass up"
                 };

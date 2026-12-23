@@ -62,7 +62,8 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A few seconds, but for a dependency update, which is compiled here first.
+    timeout-minutes: 25
     # `actions: read` for whether a push run covers a scheduled run's commit.
     permissions:
       actions: read
@@ -135,6 +136,16 @@ jobs:
           SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: echo "covered=$(.github/scripts/covered-by-push.sh)" >> "$GITHUB_OUTPUT"
+      # A dependency update nobody has built has to compile, tests and all, and pass the lints before
+      # anything else starts: every other job waits on this one, and is skipped if it fails. On
+      # 2026-12-22 one that never compiled had ten jobs run and fail while other pull requests
+      # waited for a machine.
+      - name: A dependency update compiles before its tests take machines
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.user.login == 'dependabot[bot]'
+          && steps.changes.outputs.measured-changed == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   lint:
     name: Format, lints and docs

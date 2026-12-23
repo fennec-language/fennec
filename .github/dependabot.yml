@@ -2,16 +2,19 @@ version: 2
 
 # Every update waits at least 7 days after release, so a poisoned version is found first.
 #
-# They're opened on Mondays before the day's work, and together: each pull request runs all of CI,
-# and every job in the repository shares one limit. On 2026-12-22 their runs took about half the
-# machines. A major version, which can need code changed, still gets one of its own.
+# They're opened once a week, on Sunday mornings, together, and few at a time: each pull request runs
+# CI, and every job in the repository shares one limit. On 2026-12-22 their runs took about half the
+# machines on a working day. A major version, which can need code changed, still gets one of its own.
+# A security update comes when it's found, outside these times and limits. CI compiles any of them
+# before it starts its tests (`changes` in `ci.yml`).
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
-      day: monday
-      time: "09:00"
+      day: sunday
+      time: "13:00"
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 7
     groups:
@@ -26,8 +29,9 @@ updates:
     directory: /site
     schedule:
       interval: weekly
-      day: monday
-      time: "09:00"
+      day: sunday
+      time: "13:00"
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     groups:
@@ -41,8 +45,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
-      time: "09:00"
+      day: sunday
+      time: "13:00"
+    open-pull-requests-limit: 1
     cooldown:
       default-days: 7
     groups:

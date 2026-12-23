@@ -390,7 +390,11 @@ impl Lowering<'_> {
             .map(|instance| instance.subst)
             .unwrap_or_default();
         subst.extend(raw.generics.iter().cloned().zip(written.iter().cloned()));
-        for (param, given) in raw.params.iter().zip(given) {
+        // What's passed with `ref` is all its type parameter is, so it's read first: a value beside
+        // it may be only one member of that, as the `str` in `put_in("words", ref shape)` is.
+        let (lent, plain): (Vec<_>, Vec<_>) =
+            raw.params.iter().zip(given).partition(|(param, _)| param.is_mut);
+        for (param, given) in lent.into_iter().chain(plain) {
             if let Some(given) = given {
                 context.unify(&param.ty, given, &mut subst);
             }

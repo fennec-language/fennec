@@ -519,6 +519,8 @@ impl FnCx<'_> {
         let mut given = vec![false; params.len()];
         let mut unmatched_args = false;
         let mut next = 0;
+        // The arguments so far, each with its parameter and its type.
+        let mut passed = Vec::new();
         for arg in args {
             let at = if let Some(name) = &arg.name {
                 params.iter().position(|param| &param.name == name)
@@ -549,6 +551,7 @@ impl FnCx<'_> {
             }
             let ty = self.arg_as(arg, &receives, found.map(|(_, param)| &param.ty));
             self.direct_read = outer;
+            let ty = self.widened(params, &mut passed, (found.map(|(at, _)| at), arg, ty));
             self.handle_passed(&arg.value, &ty);
             if arg.is_mut
                 && let Some(callee) = self.calling.last().filter(|callee| !callee.is_empty()).cloned()
@@ -657,7 +660,65 @@ impl FnCx<'_> {
         self.declared_place(place).or_else(|| self.stored_type(place).filter(Type::has_literal))
     }
 
-    /// Checks an argument's type fits its parameter.
+    /// The type an argument goes by, the last of those in `passed` with it. A type parameter is
+    /// what the first argument it's worked out from is known to hold where it's passed. One that
+    /// comes after may not fit that, as in `trade(ref shape, ref text)`, with a `Circle` in one
+    /// name and a `str` in the other, both declared `Circle | str`. So it's then all that a place
+    /// passed with `ref` was declared to hold, as one written `Circle | str` would be (#2873).
+    fn widened<'a>(
+        &mut self,
+        params: &[ParamType],
+        passed: &mut Vec<(usize, &'a Arg, Type)>,
+        (at, arg, ty): (Option<usize>, &'a Arg, Type),
+    ) -> Type {
+        let Some(at) = at else { return ty };
+        passed.push((at, arg, ty.clone()));
+        if params.get(at).is_none_or(|param| self.checker.fits(&param.ty, &ty)) {
+            return ty;
+        }
+        for (at, arg, _) in passed.iter() {
+            let Some(ParamType { ty: Type::Var(id), is_mut: true, .. }) = params.get(*at) else { continue };
+            let Some(declared) = arg.is_mut.then(|| self.declared_place(&arg.value)).flatten() else {
+                continue;
+            };
+            let before = self.checker.settle_again(*id, Some(declared.clone()));
+            let all: Vec<Type> = passed.iter().map(|given| self.goes_by(params, *id, given)).collect();
+            let all_fit = passed.iter().zip(&all).all(|((at, _, _), goes)| {
+                params.get(*at).is_none_or(|param| {
+                    self.checker.fits(&param.ty, goes)
+                        && (!param.is_mut || self.checker.holds_the_same(&param.ty, goes))
+                })
+            });
+            if !all_fit {
+                self.checker.settle_again(*id, before);
+                continue;
+            }
+            for ((at, arg, was), goes) in passed.iter_mut().zip(all) {
+                if arg.is_mut && params.get(*at).is_some_and(|param| param.ty == Type::Var(*id)) {
+                    // Lowering reads the type here to choose the function's copy, and passes the
+                    // whole place.
+                    self.record(arg.value.span, &goes);
+                    // It holds any of what it was declared to again, once it's passed.
+                    if let Some(name) = &crate::stmt::followed(&arg.value)
+                        && let Some(declared) = self.declared_type(name)
+                    {
+                        self.set_type(name, declared);
+                    }
+                }
+                *was = goes;
+            }
+            return passed.last().map_or(ty, |(_, _, goes)| goes.clone());
+        }
+        ty
+    }
+
+    /// The type an argument goes by with type parameter `id` as wide as a place was declared: all
+    /// its own place was, when it's passed with `ref` as that, and otherwise what it is.
+    fn goes_by(&mut self, params: &[ParamType], id: u32, (at, arg, ty): &(usize, &Arg, Type)) -> Type {
+        let is_it = arg.is_mut && params.get(*at).is_some_and(|param| param.ty == Type::Var(id));
+        is_it.then(|| self.declared_place(&arg.value)).flatten().unwrap_or_else(|| ty.clone())
+    }
+
     /// What a place passed with `ref` was declared to hold: a name's declared type, and a field's
     /// or an item's of that, however what's in it is narrowed where it's passed.
     fn declared_place(&mut self, place: &Expr) -> Option<Type> {

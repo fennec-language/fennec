@@ -1551,6 +1551,8 @@ mod unix {
     use std::path::Path;
     use std::process::ExitCode;
 
+    use fennec_daemon::eprintln;
+
     use super::Outcome;
 
     pub(super) const REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);

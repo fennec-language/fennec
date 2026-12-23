@@ -18,8 +18,8 @@
 
 use std::path::Path;
 
-#[cfg(unix)]
 use fennec_daemon::eprintln;
+#[cfg(unix)]
 use fennec_syntax::codec::{Decode, Encode, Reader, Writer};
 
 use crate::aot::Built;

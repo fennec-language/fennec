@@ -3654,6 +3654,41 @@ fn std_collections_runs_from_its_own_source() {
     );
 }
 
+/// A position read through a type's own plain `def []` is worked out once, whatever is read of the
+/// item: its field, a list in it, or that list's length. Before, the oracle worked it out again to
+/// read the item, so `shelf[step(ref n)].name` moved on by two. What it prints is what the compiled
+/// program printed.
+#[test]
+fn a_position_through_a_plain_index_is_worked_out_once() {
+    prints(
+        "
+        struct Job:
+            name: str
+            tags: list[int]
+
+        struct Shelf:
+            jobs: list[Job]
+
+            def [](self, at: int) -> Job:
+                return self.jobs[at]
+
+        def step(ref n: int) -> int:
+            n += 1
+            return n
+
+        def main(stdout: Stdout):
+            shelf = Shelf([Job('a', [1]), Job('b', [2, 3]), Job('c', [4]), Job('d', [])])
+            mut n = -1
+            stdout.print(shelf[step(ref n)].name, n)
+            stdout.print(len(shelf[step(ref n)].tags), n)
+            stdout.print(4 in shelf[step(ref n)].tags, n)
+            shelves = [shelf]
+            stdout.print(shelves[step(ref n) - 3][3].name, n)
+        ",
+        "a 0\n2 1\nTrue 2\nd 3\n",
+    );
+}
+
 /// What's indexed is read before its index, left to right, as `docs/decisions.md` says: an index
 /// that grows a list, or changes a dict's value, reads the list or dict from before. An index too
 /// big for the list as it was stops the program, though the list has grown to hold it. What it

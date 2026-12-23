@@ -9,8 +9,6 @@ use crate::value::Value;
 /// The most keys found by looking through them all.
 const FEW: usize = 16;
 
-const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
-
 /// Where each key is: slots holding a place plus one, or zero, and each place's hash.
 #[derive(Clone, Debug)]
 struct Index {
@@ -131,14 +129,9 @@ pub(crate) fn hash_of(value: &Value) -> u64 {
     hash_with(0, mixed, value)
 }
 
-/// A value's hash from `start`, each word taken in by `mix`.
-pub(crate) fn hash_with(start: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
-    let hash = hash_in(start, mix, value);
-    hash ^ (hash >> 29)
-}
-
+/// One word taken into a hash, as the fast hash does.
 pub(crate) fn mixed(hash: u64, word: u64) -> u64 {
-    (hash.rotate_left(23) ^ word).wrapping_mul(MIX)
+    crate::embed::dicts::folded(hash ^ word)
 }
 
 fn hash_text(hash: u64, mix: fn(u64, u64) -> u64, bytes: &[u8]) -> u64 {
@@ -151,7 +144,8 @@ fn hash_text(hash: u64, mix: fn(u64, u64) -> u64, bytes: &[u8]) -> u64 {
     })
 }
 
-fn hash_in(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
+/// A value's hash from what's been hashed so far, `hash`, each word taken in by `mix`.
+pub(crate) fn hash_with(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
     match value {
         Value::Bool(b) => mix(hash, u64::from(*b) + 1),
         Value::Int(n) => mix(hash, n.cast_unsigned()),
@@ -159,14 +153,14 @@ fn hash_in(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
         Value::Str(text) => hash_text(hash, mix, text.as_bytes()),
         Value::Bytes(data) => hash_text(hash, mix, data),
         Value::List(items) | Value::Tuple(items) => {
-            items.iter().fold(mix(hash, 7), |hash, item| hash_in(hash, mix, item))
+            items.iter().fold(mix(hash, 7), |hash, item| hash_with(hash, mix, item))
         }
         Value::Instance(instance) => {
             let hash = hash_text(hash, mix, instance.type_name.as_bytes());
             let hash = instance.case.as_ref().map_or(hash, |case| hash_text(hash, mix, case.as_bytes()));
-            instance.fields.iter().fold(hash, |hash, (_, field)| hash_in(hash, mix, field))
+            instance.fields.iter().fold(hash, |hash, (_, field)| hash_with(hash, mix, field))
         }
-        Value::Ok(inner) | Value::Err(inner) => hash_in(mix(hash, 11), mix, inner),
+        Value::Ok(inner) | Value::Err(inner) => hash_with(mix(hash, 11), mix, inner),
         // Equal sets or dicts can list their items in different orders, so each item is hashed on
         // its own and the hashes are added up, which no order changes. Hashed by their length
         // alone, every set of one size had one hash, and a dict of keys holding them took as long
@@ -174,13 +168,13 @@ fn hash_in(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
         Value::Set(items) => {
             let start = mix(hash, 17);
             let sum =
-                items.iter().fold(0_u64, |sum, item| sum.wrapping_add(spread(hash_in(start, mix, item))));
+                items.iter().fold(0_u64, |sum, item| sum.wrapping_add(spread(hash_with(start, mix, item))));
             mix(mix(hash, u64::try_from(items.len()).unwrap_or(0)), sum)
         }
         Value::Dict(pairs) => {
             let start = mix(hash, 19);
             let sum = pairs.iter().fold(0_u64, |sum, (key, value)| {
-                sum.wrapping_add(spread(hash_in(hash_in(start, mix, key), mix, value)))
+                sum.wrapping_add(spread(hash_with(hash_with(start, mix, key), mix, value)))
             });
             mix(mix(hash, u64::try_from(pairs.len()).unwrap_or(0)), sum)
         }

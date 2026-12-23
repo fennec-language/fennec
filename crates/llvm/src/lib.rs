@@ -43,6 +43,7 @@ mod capabilities;
 mod channels;
 mod checks_left;
 mod closures;
+mod cold;
 mod conn_calls;
 mod conversions;
 mod copies_made;

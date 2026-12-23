@@ -4668,7 +4668,6 @@ impl Analysis {
         self.aliases.get(&local.0).copied()
     }
 
-    /// Where the list is that a local took an item out of.
     /// Whether a local is a `for mut` item taken out for the whole of the loop's body.
     pub(crate) fn taken_over_loop(&self, local: LocalId) -> bool {
         self.loop_taken.contains(&local.0)
@@ -4696,6 +4695,7 @@ impl Analysis {
         self.field_of.get(&local.0)
     }
 
+    /// Where the list is that a local took an item out of.
     pub(crate) fn item_home(&self, local: LocalId) -> Option<&(LocalId, Vec<String>)> {
         self.items_taken.get(&local.0)
     }

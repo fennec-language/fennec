@@ -229,22 +229,23 @@ fn a_recorded_dict_whose_keys_hash_alike_reads_as_damaged_without_walking_them_a
         encode_result(&Ok(Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs)))), &mut payload);
         decode_result(&payload, Span::default())
     };
-    // An int's hash is its bits times an odd number, then the top 29 shifted over them: each step
-    // undone gives the int hashing to whatever's asked, here a different one with low bits of 0.
-    let mix: u64 = 0x9E37_79B9_7F4A_7C15;
-    let undo_mix = (0..6)
-        .fold(mix, |inverse: u64, _| inverse.wrapping_mul(2_u64.wrapping_sub(mix.wrapping_mul(inverse))));
-    let alike: Vec<Value> = (1..=20_000_u64)
+    // The last int of each is what's been hashed when it's reached, so it undoes it.
+    let alike: Vec<Value> = (1..=20_000)
         .map(|at| {
-            let hash = at << 32;
-            Value::Int((hash ^ (hash >> 29) ^ (hash >> 58)).wrapping_mul(undo_mix).cast_signed())
+            let so_far = crate::pairs::hash_of(&Value::Tuple(Rc::new(vec![Value::Int(at)])));
+            Value::Tuple(Rc::new(vec![Value::Int(at), Value::Int(so_far.cast_signed())]))
         })
         .collect();
     for key in &alike[..3] {
-        assert_eq!(crate::pairs::hash_of(key) & 0xFFFF_FFFF, 0, "{key:?} hashes so");
+        assert_eq!(crate::pairs::hash_of(key), 0, "{key:?} hashes so");
     }
     assert!(decoded(alike).is_none(), "keys made to hash alike read");
     assert!(decoded((0..100_000).map(Value::Int).collect()).is_some());
+    let named = |at: i64| Value::str(&format!("key {at}"));
+    assert!(decoded((0..1_500).map(named).collect()).is_some(), "keys told apart by their last bytes");
+    #[expect(clippy::cast_precision_loss, reason = "small whole numbers")]
+    let float = |at: i64| Value::Float(at as f64);
+    assert!(decoded((0..1_500).map(float).collect()).is_some(), "floats");
     let holding_a_set =
         |at: i64| Value::Tuple(Rc::new(vec![Value::Set(Rc::new(vec![Value::Int(at)])), Value::Int(0)]));
     assert!(

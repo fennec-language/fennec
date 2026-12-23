@@ -31,11 +31,17 @@ pub const TEXT_BYTES: i32 = 16;
 pub const TEXT_CHARS: i32 = 24;
 /// How many bytes a string has room for.
 pub const TEXT_ROOM: i32 = 32;
-/// The last character native code found in a string that isn't ASCII, so reading one in order
-/// takes a step for each: its number in the low 32 bits and where its bytes start in the high 32,
-/// or 0, which is always right. Read and written atomically, as threads may share the string; any
-/// value written is right for it, since its text only ever grows at the end.
+/// A run of ASCII in a string that isn't all ASCII, where native code last read a character, so
+/// reading it in order finds most of them with nothing to walk. From the top: the character the run
+/// starts at, how many more bytes than characters come before it, and how many characters it has.
+/// It's 0 at first, a run of none at the start, which is always right. Read and written atomically,
+/// as threads may share the string; any value written is right for it, since its text only ever
+/// grows at the end.
 pub const TEXT_CURSOR: i32 = 40;
+/// How many of the cursor's bits say how many characters its run has.
+pub const CURSOR_LENGTH_BITS: i32 = 6;
+/// How many of the cursor's bits say how many more bytes than characters come before its run.
+pub const CURSOR_WIDER_BITS: i32 = 28;
 /// Where a string's UTF-8 starts.
 pub const TEXT: i32 = 48;
 
@@ -549,9 +555,9 @@ mod tests {
         assert_eq!(hash_text(0, &[]), 0);
         let word = u64::from_le_bytes(*b"ggta\0\0\0\0");
         let mix: u64 = 0x9E37_79B9_7F4A_7C15;
-        let h = (4_u64.wrapping_mul(mix).rotate_left(23) ^ word).wrapping_mul(mix);
-        assert_eq!(hash_text(4, &[word]), (h ^ (h >> 29)) >> 1);
-        assert_eq!(hash_text(4, &[word]), 0x6b45_6e2d_7b01_4de3);
+        let product = u128::from(4 ^ word) * u128::from(mix);
+        let (low, high) = (product & u128::from(u64::MAX), product >> 64);
+        assert_eq!(u128::from(hash_text(4, &[word])), (low ^ high) >> 1);
     }
 
     #[test]

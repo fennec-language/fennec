@@ -1,10 +1,10 @@
 name: Suite report
 
 # Every kernel built by `fennec build --release` beside its overflow-checked Rust twin:
-# counted with Valgrind on Linux and timed on x86-64 Linux, Arm Linux and Arm macOS, best of ten
-# runs that take turns with the twin, with the median beside it, after each push to main and on
-# demand. Arm Linux keeps the OS of one and the architecture of the other, so a gap between
-# machines shows whether it comes from the code made for x86-64 or from the OS. Its Go and Java
+# counted with Valgrind on Linux and timed on x86-64 Windows, x86-64 Linux, Arm Linux and Arm
+# macOS, best of ten runs that take turns with the twin, with the median beside it, after each push
+# to main and on demand. In that order each machine shares its OS or its architecture with the
+# next, so a gap between two shows whether it comes from the code made for one or from the OS. Its Go and Java
 # twins are timed against it the same way, to show where Fennec stands against them.
 # The scoreboard's eight real programs get a table of their own on the run's summary page, above
 # the one for every kernel, and each push's numbers join `history.jsonl` on the `bench-history`
@@ -34,9 +34,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # A build from nothing takes 10 minutes more on Windows.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +57,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      # Fennec links programs with LLD and MinGW-w64's libraries on Windows, so it's built for them,
+      # and the `llvm` folder a release has beside `fennec` goes beside it here too. The Rust twins
+      # are built by the same toolchain.
+      - name: Use Rust's gnullvm toolchain and llvm-mingw
+        if: runner.os == 'Windows'
+        run: |
+          .github/scripts/windows.sh toolchain
+          .github/scripts/windows.sh folder target/release/llvm
       # The runner's virtual CPU hides the counters perf reads, so Valgrind counts by simulating.
       - name: Install Valgrind
         if: runner.os == 'Linux'
@@ -83,7 +95,9 @@ jobs:
         env:
           OS: ${{ matrix.os }}
         run: ./target/release/fennec-bench realworld --runs 10 --markdown "suite-realworld-$OS.md"
+      # It reads a server's memory from `ps`, which Windows doesn't have.
       - name: Measure a server under load against Rust and Go
+        if: runner.os != 'Windows'
         env:
           OS: ${{ matrix.os }}
         run: ./target/release/fennec-bench server --runs 5 --markdown "suite-server-$OS.md"
@@ -114,14 +128,14 @@ jobs:
           path: runs
           merge-multiple: true
       # The eight first, one column a machine, ordered so each pair of neighbours differs in one
-      # thing: x86-64 and Arm on Linux, then Linux and macOS on Arm.
+      # thing: Windows and Linux on x86-64, x86-64 and Arm on Linux, then Linux and macOS on Arm.
       - name: The scoreboard's eight real programs, on each machine
         run: |
           python3 - runs/*.json <<'EIGHT' >> "$GITHUB_STEP_SUMMARY"
           import json, math, sys
           # The scoreboard's real programs, as `crates/bench/src/build_times.rs` lists them.
           eight = ["game_tick", "chat_server", "api_handler", "log_crunch", "pathfind", "physics", "grep_tool", "data_pipeline"]
-          machines = {"x86_64-linux": "x86-64 Linux", "aarch64-linux": "Arm Linux", "aarch64-macos": "Arm macOS"}
+          machines = {"x86_64-windows": "x86-64 Windows", "x86_64-linux": "x86-64 Linux", "aarch64-linux": "Arm Linux", "aarch64-macos": "Arm macOS"}
           order = list(machines)
           runs = sorted((json.load(open(path)) for path in sys.argv[1:]),
                         key=lambda run: (order.index(run["platform"]) if run["platform"] in order else len(order), run["platform"]))
@@ -163,8 +177,8 @@ jobs:
                 "on how busy the machine is. On x86-64 the instructions column reads low for a program that zeroes or copies big blocks, as Fennec's "
                 "lists and byte builders do when they grow: glibc does that with `rep stosb` and `rep movsb`, and Valgrind counts "
                 "each byte of those as an instruction, where Arm's stores of 64 bytes count once. Arm Linux's instructions are the "
-                "ones to compare. x86-64 Linux beside Arm Linux is a change of architecture alone, and Arm Linux beside "
-                "Arm macOS a change of OS alone. Every kernel is in the table below.\n")
+                "ones to compare. x86-64 Windows beside x86-64 Linux is a change of OS alone, x86-64 Linux beside Arm Linux "
+                "a change of architecture alone, and Arm Linux beside Arm macOS a change of OS alone. Every kernel is in the table below.\n")
           EIGHT
       - name: One table for every machine
         run: |

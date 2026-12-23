@@ -23,6 +23,17 @@ pub(crate) fn workers() -> usize {
 }
 const PIPELINE: &str = "default<O3>";
 
+/// The passes a release's whole program takes after [`PIPELINE`], once everything's inlined. By
+/// then a struct read out of a list, changed by a method and put back is loads and stores LLVM
+/// could have joined or left out, but the passes that do ran before its last loop passes laid
+/// them side by side. `slp-vectorizer` isn't among them: a second look at `spectral_norm` and
+/// `comp_helpers` put pairs of numbers together where that took longer than one at a time.
+///
+/// `instcombine` named here stops `opt` with an error when a function would still change after one
+/// round, which LLVM's own pipelines never ask for: with more inlined, `json`'s build failed on a
+/// function of the runtime's. It's told not to check.
+const CLEANUP: &str = "function(sroa,early-cse<memssa>,instcombine<no-verify-fixpoint>,simplifycfg)";
+
 /// Allocas times blocks past which a function is compiled as written, with `llc -O0`, rather than
 /// optimized. Promoting a function's allocas to registers costs about that product in `opt`, and
 /// `llc`'s register allocation grows faster than the function, so a generated `main` of thousands
@@ -217,12 +228,12 @@ pub fn audited() -> bool {
     std::env::var("FENNEC_AUDIT").as_deref() == Ok("1")
 }
 
-/// The passes `opt` runs.
-fn pipeline() -> String {
+/// The passes `opt` runs: `optimizing`, then the sanitizer's own.
+fn pipeline(optimizing: &str) -> String {
     match sanitizer() {
-        Some("address") => format!("{PIPELINE},asan"),
-        Some(_) => format!("{PIPELINE},tsan-module,function(tsan)"),
-        None => PIPELINE.to_owned(),
+        Some("address") => format!("{optimizing},asan"),
+        Some(_) => format!("{optimizing},tsan-module,function(tsan)"),
+        None => optimizing.to_owned(),
     }
 }
 
@@ -463,7 +474,7 @@ fn one(tools: &Tools, text: &str, work: &Path, name: &str, way: Way) -> Result<V
         }
     };
     let passes = match way {
-        Way::Optimized => Some(pipeline()),
+        Way::Optimized => Some(pipeline(PIPELINE)),
         Way::Quickly => sanitizer_passes().map(str::to_owned),
         Way::AsWritten => None,
     };
@@ -542,10 +553,16 @@ pub fn compile_whole(
     let patterns: Vec<String> = keep.iter().map(|name| as_pattern(name)).collect();
     std::fs::write(&kept, patterns.join("\n") + "\n")
         .map_err(|err| format!("couldn't write {}: {err}", kept.display()))?;
+    let mut stubs = crate::cold::Stubs::default();
     for (at, unit) in together {
         let input = work.join(format!("f{at}.ll"));
-        std::fs::write(&input, marked(&unit.text).as_bytes())
+        std::fs::write(&input, marked(&stubs.called_in(&unit.text)).as_bytes())
             .map_err(|err| format!("couldn't write {}: {err}", input.display()))?;
+        inputs.push(input);
+    }
+    if let Some(module) = stubs.module()? {
+        let input = work.join("cold.ll");
+        std::fs::write(&input, module).map_err(|err| format!("couldn't write {}: {err}", input.display()))?;
         inputs.push(input);
     }
     let entry_at = work.join("entry.ll");
@@ -677,7 +694,7 @@ fn whole_object(
     }
     run(
         Command::new(&tools.opt)
-            .arg(format!("-passes=internalize,{}", pipeline()))
+            .arg(format!("-passes=internalize,{}", pipeline(&format!("{PIPELINE},{CLEANUP}"))))
             .arg(format!("-internalize-public-api-file={}", kept.display()))
             .arg(&whole)
             .arg("-o")
@@ -752,7 +769,7 @@ pub fn has_object(
     cache: &Cache,
     tools: &Tools,
 ) -> Result<(impl Fn(&fennec_blake3::Hash) -> bool, Option<KnownUnder>), String> {
-    let (version, pipeline) = (tools.version()?, pipeline());
+    let (version, pipeline) = (tools.version()?, pipeline(PIPELINE));
     let cache = cache.clone();
     let (known, under) = if crate::kept::keeps_between_builds() {
         let now =
@@ -818,7 +835,7 @@ pub fn hold_objects(cache: &Cache, tools: &Tools, name: &str, units: &[Unit]) ->
 pub fn holding(tools: &Tools, units: &[Unit]) -> Result<Holding, String> {
     Ok(Holding {
         version: tools.version()?,
-        pipeline: pipeline(),
+        pipeline: pipeline(PIPELINE),
         texts: units.iter().map(|unit| unit.hash).collect(),
     })
 }
@@ -863,7 +880,7 @@ pub fn compile(
 ) -> Result<Built, String> {
     std::fs::create_dir_all(work).map_err(|err| format!("couldn't make {}: {err}", work.display()))?;
     let version = tools.version()?;
-    let pipeline = pipeline();
+    let pipeline = pipeline(PIPELINE);
     let threads = workers();
     let next = Mutex::new(0_usize);
     let results: Mutex<Vec<(usize, Compiled)>> = Mutex::new(Vec::with_capacity(units.len()));

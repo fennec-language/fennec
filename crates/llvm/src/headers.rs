@@ -716,16 +716,8 @@ impl Emit<'_, '_, '_> {
     fn char_header_at(&mut self, lead_at: &str, whole_ascii: Option<&str>) -> String {
         let lead = self.temp();
         self.line(&format!("{lead} = load i8, ptr {lead_at}"));
-        // 1 byte below 0xC0, 2 below 0xE0, 3 below 0xF0, else 4.
-        let (two, three, four, size_four, size_three, size) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{two} = icmp ult i8 {lead}, -64"));
-        self.line(&format!("{three} = icmp ult i8 {lead}, -32"));
-        self.line(&format!("{four} = icmp ult i8 {lead}, -16"));
-        self.line(&format!("{size_four} = select i1 {four}, i64 3, i64 4"));
-        self.line(&format!("{size_three} = select i1 {three}, i64 2, i64 {size_four}"));
-        self.line(&format!("{size} = select i1 {two}, i64 1, i64 {size_three}"));
-        // An ASCII character is its byte, with byte 23 saying one byte.
+        // An ASCII character is its byte, with byte 23 saying one byte. It's joined whole with a
+        // wider one's header, so a loop that steps by its length steps by one over ASCII text.
         let (plain, wide) = (self.temp(), self.temp());
         self.line(&format!("{plain} = icmp sge i8 {lead}, 0"));
         self.line(&format!("{wide} = zext i8 {lead} to i64"));
@@ -740,24 +732,148 @@ impl Emit<'_, '_, '_> {
         }
         self.line(&format!("br i1 {plain}, label %{done}, label %{other}"));
         self.start_block(&other);
-        let out = self.place_for_text();
-        self.line(&format!("store {HEADER} zeroinitializer, ptr {out}"));
-        self.small_copy(&out, lead_at, &size);
-        let (tag, byte_tag, tag_at) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{tag} = or i64 {size}, 128"));
-        self.line(&format!("{byte_tag} = trunc i64 {tag} to i8"));
-        self.line(&format!("{tag_at} = getelementptr inbounds i8, ptr {out}, i64 23"));
-        self.line(&format!("store i8 {byte_tag}, ptr {tag_at}"));
-        let wider = self.temp();
-        self.line(&format!("{wider} = load {HEADER}, ptr {out}"));
-        let other_end = self.current.clone();
+        let bytes = self.wide_char(lead_at);
+        let wider = self.char_header(&bytes);
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let header = self.temp();
         let from_ascii: Vec<String> =
             ascii_ends.iter().map(|end| format!("[ {ascii_header}, %{end} ]")).collect();
-        self.line(&format!("{header} = phi {HEADER} {}, [ {wider}, %{other_end} ]", from_ascii.join(", ")));
+        self.line(&format!("{header} = phi {HEADER} {}, [ {wider}, %{other} ]", from_ascii.join(", ")));
         header
+    }
+
+    /// The header of one character, from its bytes as a number, the first lowest: how many there
+    /// are comes from the first, as UTF-8 says it. Made from the bytes alone, a test of it against
+    /// a character comes down to comparing them, with nothing left to say how long it is.
+    fn char_header(&mut self, bytes: &str) -> String {
+        let (lead, two, three, four, plain) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{lead} = and i64 {bytes}, 255"));
+        self.line(&format!("{two} = icmp ult i64 {lead}, 192"));
+        self.line(&format!("{three} = icmp ult i64 {lead}, 224"));
+        self.line(&format!("{four} = icmp ult i64 {lead}, 240"));
+        let tag = |length: i64| i64::MIN | (length << 56);
+        let (size_four, size_three, size_two, last) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{size_four} = select i1 {four}, i64 {}, i64 {}", tag(3), tag(4)));
+        self.line(&format!("{size_three} = select i1 {three}, i64 {}, i64 {size_four}", tag(2)));
+        self.line(&format!("{size_two} = select i1 {two}, i64 {}, i64 {size_three}", tag(1)));
+        self.line(&format!("{plain} = icmp ult i64 {bytes}, 128"));
+        self.line(&format!("{last} = select i1 {plain}, i64 {}, i64 {size_two}", tag(1)));
+        self.header_of([bytes, "0", &last])
+    }
+
+    /// The bytes of the character at `lead_at`, which isn't ASCII, as [`Self::char_header`] takes
+    /// them.
+    fn wide_char(&mut self, lead_at: &str) -> String {
+        self.char_wide_helper();
+        let bytes = self.temp();
+        self.line(&format!("{bytes} = call preserve_mostcc i64 @fen_char_wide(ptr {lead_at})"));
+        bytes
+    }
+
+    /// Defines `@fen_char_index(a, b, c, at)`: the bytes of character `at` of the text with this
+    /// header, as [`Self::char_header`] takes them, or -1 for one outside it, and for any of a text
+    /// held inline, which the runtime reads. It's called only for text in a block, for an index from
+    /// the end or a character outside the block's run of ASCII, and leaves the run where reading in
+    /// order goes next: starting at an ASCII character, or after a wider one. It keeps its caller's
+    /// registers, so reading ASCII in a loop pays nothing for it. It takes what the runtime takes,
+    /// where the runtime takes it.
+    fn char_index_helper(&mut self) {
+        use fennec_rt::embed::layout::{TEXT, TEXT_CHARS};
+        self.char_place_helper();
+        self.char_wide_helper();
+        self.char_run_helper();
+        self.declare("declare i8 @llvm.ctlz.i8(i8, i1)");
+        self.module.add_helper(
+            "fen_char_index",
+            format!(
+                "define internal preserve_mostcc i64 @fen_char_index(i64 %a, i64 %b, i64 %c, i64 %at) #0 noinline {{
+entry:
+  %in_block = icmp sge i64 %c, 0
+  br i1 %in_block, label %block, label %outside
+block:
+  %text = inttoptr i64 %a to ptr
+  %chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
+  %chars = load i64, ptr %chars_at
+  %negative = icmp slt i64 %at, 0
+  %from_end = add i64 %at, %chars
+  %char = select i1 %negative, i64 %from_end, i64 %at
+  %found = icmp ult i64 %char, %chars
+  br i1 %found, label %inside, label %outside
+inside:
+  %place = call i64 @fen_char_place(ptr %text, i64 %char)
+  %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
+  %lead_at = getelementptr inbounds i8, ptr %body, i64 %place
+  %lead = load i8, ptr %lead_at
+  %plain = icmp sge i8 %lead, 0
+  br i1 %plain, label %ascii, label %wide
+ascii:
+  call preserve_mostcc void @fen_char_run(ptr %text, i64 %char, i64 %place)
+  %byte = zext i8 %lead to i64
+  ret i64 %byte
+wide:
+  %flipped = xor i8 %lead, -1
+  %ones = call i8 @llvm.ctlz.i8(i8 %flipped, i1 false)
+  %width = zext i8 %ones to i64
+  %after = add i64 %place, %width
+  %next = add i64 %char, 1
+  call preserve_mostcc void @fen_char_run(ptr %text, i64 %next, i64 %after)
+  %bytes = call preserve_mostcc i64 @fen_char_wide(ptr %lead_at)
+  ret i64 %bytes
+outside:
+  ret i64 -1
+}}
+
+"
+            ),
+        );
+    }
+
+    /// Defines `@fen_char_wide(lead_at)`: the bytes of the character of two to four at `lead_at`, as
+    /// a number, the first lowest. It's called
+    /// rather than written in, and keeps its caller's registers, so a loop reading text that's
+    /// mostly ASCII pays nothing for it.
+    fn char_wide_helper(&mut self) {
+        self.module.add_helper(
+            "fen_char_wide",
+            "define internal preserve_mostcc i64 @fen_char_wide(ptr %at) #0 noinline {
+entry:
+  %lead = load i8, ptr %at
+  %four = icmp uge i8 %lead, -16
+  br i1 %four, label %whole, label %fewer
+whole:
+  %all = load i32, ptr %at, align 1
+  %all_wide = zext i32 %all to i64
+  ret i64 %all_wide
+fewer:
+  %first = zext i8 %lead to i64
+  %one = icmp ult i8 %lead, -64
+  br i1 %one, label %alone, label %pair
+alone:
+  ret i64 %first
+pair:
+  %second_at = getelementptr inbounds i8, ptr %at, i64 1
+  %second = load i8, ptr %second_at
+  %second_wide = zext i8 %second to i64
+  %second_high = shl nuw nsw i64 %second_wide, 8
+  %both = or disjoint i64 %first, %second_high
+  %three = icmp uge i8 %lead, -32
+  br i1 %three, label %more, label %two
+two:
+  ret i64 %both
+more:
+  %third_at = getelementptr inbounds i8, ptr %at, i64 2
+  %third = load i8, ptr %third_at
+  %third_wide = zext i8 %third to i64
+  %third_high = shl nuw nsw i64 %third_wide, 16
+  %three_said = or disjoint i64 %both, %third_high
+  ret i64 %three_said
+}
+
+"
+            .to_owned(),
+        );
     }
 
     /// Whether an inline header's text is all ASCII, so its length counts its characters.
@@ -963,87 +1079,101 @@ impl Emit<'_, '_, '_> {
         header
     }
 
-    /// In a build that checks proofs, the lines that check a string block's cursor is inside it,
-    /// where `%kept_char` and `%kept_byte` are what it holds, `%chars` is the block's count and
-    /// `%text` the block. The helpers take the cursor's byte as an offset into the text, so a
-    /// wrong one would read past it rather than stop. Every writer of a block keeps it right.
-    fn cursor_checked(&mut self) -> String {
-        use fennec_rt::embed::layout::TEXT_BYTES;
+    /// The lines that take a string block's cursor apart, for a helper with the block in `%text`:
+    /// `%run` is the character its run starts at, `%length` how many characters the run has, and
+    /// `%wider` how many more bytes than characters come before it (see `layout::TEXT_CURSOR`).
+    /// In a build that checks proofs, they check the run is inside the text too: the helpers read
+    /// at a place it gives, so a wrong one would read past the text rather than stop. Every writer
+    /// of a block keeps it right.
+    fn cursor_read(&mut self) -> String {
+        use fennec_rt::embed::layout::{
+            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR,
+        };
+        let taken = format!(
+            "  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
+  %cursor = load atomic i64, ptr %cursor_at monotonic, align 8
+  %run = lshr i64 %cursor, {}
+  %length = and i64 %cursor, {}
+  %wider_high = lshr i64 %cursor, {CURSOR_LENGTH_BITS}
+  %wider = and i64 %wider_high, {}
+",
+            CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS,
+            (1_i64 << CURSOR_LENGTH_BITS) - 1,
+            (1_i64 << CURSOR_WIDER_BITS) - 1,
+        );
         if !self.checks_proofs() {
-            return String::new();
+            return taken;
         }
         let said = self.proof_symbol("a string's cursor is inside it");
         format!(
-            "  %cursor_said = load ptr, ptr {said}\n  %cursor_bytes_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %cursor_bytes = load i64, ptr %cursor_bytes_at\n  %char_past = icmp ugt i64 %kept_char, %chars\n  %byte_past = icmp ugt i64 %kept_byte, %cursor_bytes\n  %cursor_wrong = or i1 %char_past, %byte_past\n  call void @fen_proof_held(i1 %cursor_wrong, ptr %cursor_said, i64 0, i64 0)\n"
+            "{taken}  %cursor_said = load ptr, ptr {said}
+  %cursor_chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
+  %cursor_chars = load i64, ptr %cursor_chars_at
+  %cursor_bytes_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}
+  %cursor_bytes = load i64, ptr %cursor_bytes_at
+  %run_end = add i64 %run, %length
+  %run_end_byte = add i64 %run_end, %wider
+  %char_past = icmp ugt i64 %run_end, %cursor_chars
+  %byte_past = icmp ugt i64 %run_end_byte, %cursor_bytes
+  %cursor_wrong = or i1 %char_past, %byte_past
+  call void @fen_proof_held(i1 %cursor_wrong, ptr %cursor_said, i64 0, i64 0)
+"
         )
     }
 
+    /// Defines `@fen_char_kept(text, at)`: the byte of character `at` of a string's block, if it's
+    /// in the block's run of ASCII, or -1. A parser reading in order finds nearly every character
+    /// here, with nothing walked and nothing written.
+    fn char_kept_helper(&mut self) {
+        use fennec_rt::embed::layout::TEXT;
+        let cursor = self.cursor_read();
+        self.module.add_helper(
+            "fen_char_kept",
+            format!(
+                "define internal i64 @fen_char_kept(ptr %text, i64 %at) #2 {{
+entry:
+{cursor}  %into = sub i64 %at, %run
+  %kept = icmp ult i64 %into, %length
+  br i1 %kept, label %inside, label %outside
+inside:
+  %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
+  %place = add nuw nsw i64 %at, %wider
+  %byte_at = getelementptr inbounds i8, ptr %body, i64 %place
+  %byte = load i8, ptr %byte_at
+  %wide = zext i8 %byte to i64
+  ret i64 %wide
+outside:
+  ret i64 -1
+}}
+
+"
+            ),
+        );
+    }
+
     /// Defines `@fen_char_place(text, at)`: where character `at` of a string's block starts, in
-    /// bytes, counting from the end if `at` is negative, or -1 if there's no such character. A
-    /// parser reads the character at the block's cursor, the one before it or the one after it,
-    /// so those are found where it's called. An index leaves the cursor on the character after
-    /// the one it read, which is where reading in order goes next, and the one before is the one
-    /// it read, found a byte back when that's ASCII. Anything else is walked to by
-    /// `@fen_char_walk`, which is marked unlikely, so a loop reading in order keeps its registers.
+    /// bytes, counting from the end if `at` is negative, or -1 if there's no such character. One in
+    /// the block's run of ASCII, or just after it, is as far past the run's start in bytes as in
+    /// characters. Anything else is walked to by `@fen_char_walk`.
     pub(crate) fn char_place_helper(&mut self) {
-        use fennec_rt::embed::layout::{TEXT, TEXT_CHARS, TEXT_CURSOR};
         self.char_walk_helper();
-        let checked = self.cursor_checked();
-        self.declare("declare i8 @llvm.ctlz.i8(i8, i1)");
+        let cursor = self.cursor_read();
         self.module.add_helper(
             "fen_char_place",
             format!(
                 "define internal i64 @fen_char_place(ptr %text, i64 %at) #2 {{
 entry:
-  %chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
-  %chars = load i64, ptr %chars_at
-  %inside = icmp ult i64 %at, %chars
-  br i1 %inside, label %near, label %walk, !prof !8
-near:
-  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
-  %cursor = load atomic i64, ptr %cursor_at monotonic, align 8
-  %kept_char = and i64 %cursor, 4294967295
-  %kept_byte = lshr i64 %cursor, 32
-{checked}  %again = icmp eq i64 %at, %kept_char
-  br i1 %again, label %done, label %back_or_not
-back_or_not:
-  %before = add i64 %kept_char, -1
-  %is_back = icmp eq i64 %at, %before
-  br i1 %is_back, label %back, label %next_or_not
-back:
-  %back_byte = add i64 %kept_byte, -1
-  %back_body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
-  %back_at = getelementptr inbounds i8, ptr %back_body, i64 %back_byte
-  %back_lead = load i8, ptr %back_at
-  %back_top = and i8 %back_lead, -64
-  %back_continues = icmp eq i8 %back_top, -128
-  br i1 %back_continues, label %walk, label %done, !prof !0
-next_or_not:
-  %after = add nuw nsw i64 %kept_char, 1
-  %is_next = icmp eq i64 %at, %after
-  br i1 %is_next, label %next, label %walk
-next:
-  %lead_at = getelementptr inbounds i8, ptr %text, i64 {TEXT}
-  %lead_byte_at = getelementptr inbounds i8, ptr %lead_at, i64 %kept_byte
-  %lead = load i8, ptr %lead_byte_at
-  %flipped = xor i8 %lead, -1
-  %ones = call i8 @llvm.ctlz.i8(i8 %flipped, i1 false)
-  %single = icmp eq i8 %ones, 0
-  %wide = zext i8 %ones to i64
-  %width = select i1 %single, i64 1, i64 %wide
-  %stepped = add nuw nsw i64 %kept_byte, %width
-  %fits = icmp ult i64 %stepped, 4294967296
-  br i1 %fits, label %step, label %walk, !prof !8
-step:
-  %high = shl nuw i64 %stepped, 32
-  %packed = or i64 %high, %at
-  store atomic i64 %packed, ptr %cursor_at monotonic, align 8
+{cursor}  %into = sub i64 %at, %run
+  %near = icmp ule i64 %into, %length
+  br i1 %near, label %inside, label %walk
+inside:
+  %kept = add nuw nsw i64 %at, %wider
   br label %done
 walk:
-  %walked = call i64 @fen_char_walk(ptr %text, i64 %at)
+  %walked = call preserve_mostcc i64 @fen_char_walk(ptr %text, i64 %at)
   br label %done
 done:
-  %place = phi i64 [ %kept_byte, %near ], [ %back_byte, %back ], [ %stepped, %step ], [ %walked, %walk ]
+  %place = phi i64 [ %kept, %inside ], [ %walked, %walk ]
   ret i64 %place
 }}
 
@@ -1052,88 +1182,19 @@ done:
         );
     }
 
-    /// Defines `@fen_char_read(text, at)`: where character `at` of a string's block starts, as
-    /// `@fen_char_place` gives it, for an index, which leaves the block's cursor on the character
-    /// after it. Reading in order asks for that one next, found at the cursor, and reading the
-    /// same one again finds it a byte back when it's ASCII, which changes nothing.
-    pub(crate) fn char_read_helper(&mut self) {
-        use fennec_rt::embed::layout::{TEXT, TEXT_CHARS, TEXT_CURSOR};
-        self.char_walk_helper();
-        let checked = self.cursor_checked();
-        self.declare("declare i8 @llvm.ctlz.i8(i8, i1)");
-        self.module.add_helper(
-            "fen_char_read",
-            format!(
-                "define internal i64 @fen_char_read(ptr %text, i64 %at) #2 {{
-entry:
-  %chars_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CHARS}
-  %chars = load i64, ptr %chars_at
-  %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
-  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
-  %inside = icmp ult i64 %at, %chars
-  br i1 %inside, label %near, label %walk, !prof !8
-near:
-  %cursor = load atomic i64, ptr %cursor_at monotonic, align 8
-  %kept_char = and i64 %cursor, 4294967295
-  %kept_byte = lshr i64 %cursor, 32
-{checked}  %again = icmp eq i64 %at, %kept_char
-  br i1 %again, label %advance, label %back_or_not
-back_or_not:
-  %before = add i64 %kept_char, -1
-  %is_back = icmp eq i64 %at, %before
-  br i1 %is_back, label %back, label %walk
-back:
-  %back_byte = add i64 %kept_byte, -1
-  %back_at = getelementptr inbounds i8, ptr %body, i64 %back_byte
-  %back_lead = load i8, ptr %back_at
-  %back_top = and i8 %back_lead, -64
-  %back_continues = icmp eq i8 %back_top, -128
-  br i1 %back_continues, label %walk, label %done, !prof !0
-walk:
-  %walked = call i64 @fen_char_walk(ptr %text, i64 %at)
-  %found = icmp sge i64 %walked, 0
-  br i1 %found, label %advance, label %done
-advance:
-  %place = phi i64 [ %kept_byte, %near ], [ %walked, %walk ]
-  %lead_at = getelementptr inbounds i8, ptr %body, i64 %place
-  %lead = load i8, ptr %lead_at
-  %flipped = xor i8 %lead, -1
-  %ones = call i8 @llvm.ctlz.i8(i8 %flipped, i1 false)
-  %plain = icmp sge i8 %lead, 0
-  %wide = zext i8 %ones to i64
-  %width = select i1 %plain, i64 1, i64 %wide
-  %end = add nuw nsw i64 %place, %width
-  %counted = icmp sge i64 %at, 0
-  %small = icmp ult i64 %end, 4294967296
-  %keeps = and i1 %counted, %small
-  br i1 %keeps, label %keep, label %done, !prof !8
-keep:
-  %after = add nuw nsw i64 %at, 1
-  %high = shl nuw i64 %end, 32
-  %packed = or i64 %high, %after
-  store atomic i64 %packed, ptr %cursor_at monotonic, align 8
-  br label %done
-done:
-  %result = phi i64 [ %back_byte, %back ], [ %walked, %walk ], [ %place, %advance ], [ %place, %keep ]
-  ret i64 %result
-}}
-
-"
-            ),
-        );
-    }
-
-    /// Defines `@fen_char_walk(text, at)`, which `@fen_char_place` gives anything but the cursor's
-    /// character and the next. It walks from whichever is nearest of the start, the end and the
-    /// block's cursor, and leaves the cursor there, so reading a string in order takes a step for
-    /// each character.
+    /// Defines `@fen_char_walk(text, at)`, which `@fen_char_place` gives a character outside the
+    /// block's run. It walks from whichever is nearest of the start, the end and the run. It leaves
+    /// the run alone unless it walked far, so slicing back over what was just read costs the next
+    /// read nothing, and slicing in order through a long text still takes a step for each
+    /// character. It keeps its caller's registers, as a loop that reads in order seldom calls it.
     fn char_walk_helper(&mut self) {
-        use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR};
-        let checked = self.cursor_checked();
+        use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS};
+        self.char_run_helper();
+        let cursor = self.cursor_read();
         self.module.add_helper(
             "fen_char_walk",
             format!(
-                "define internal i64 @fen_char_walk(ptr %text, i64 %at) #0 {{
+                "define internal preserve_mostcc i64 @fen_char_walk(ptr %text, i64 %at) #0 cold noinline {{
 entry:
   %bytes_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}
   %bytes = load i64, ptr %bytes_at
@@ -1147,14 +1208,14 @@ entry:
 outside:
   ret i64 -1
 find:
-  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
-  %cursor = load atomic i64, ptr %cursor_at monotonic, align 8
-  %kept_char = and i64 %cursor, 4294967295
-  %kept_byte = lshr i64 %cursor, 32
-{checked}  %kept_ahead = icmp ugt i64 %kept_char, %want
+{cursor}  %kept_ahead = icmp ugt i64 %run, %want
+  %after_run = add i64 %run, %length
+  %kept_char = select i1 %kept_ahead, i64 %run, i64 %after_run
+  %kept_byte = add i64 %kept_char, %wider
+  %kept_over = icmp ugt i64 %kept_char, %want
   %kept_up = sub i64 %kept_char, %want
   %kept_down = sub i64 %want, %kept_char
-  %kept_far = select i1 %kept_ahead, i64 %kept_up, i64 %kept_down
+  %kept_far = select i1 %kept_over, i64 %kept_up, i64 %kept_down
   %use_kept = icmp ult i64 %kept_far, %want
   %near_char = select i1 %use_kept, i64 %kept_char, i64 0
   %near_byte = select i1 %use_kept, i64 %kept_byte, i64 0
@@ -1208,18 +1269,93 @@ backward_skipped:
   %b_next = sub i64 %b, 1
   br label %backward
 found:
-  %small = icmp ult i64 %bytes, 4294967296
-  br i1 %small, label %keep, label %done
+  %far = icmp ugt i64 %kept_far, 64
+  br i1 %far, label %keep, label %done
 keep:
-  %high = shl i64 %r, 32
-  %packed = or i64 %high, %want
-  store atomic i64 %packed, ptr %cursor_at monotonic, align 8
+  call preserve_mostcc void @fen_char_run(ptr %text, i64 %want, i64 %r)
   br label %done
 done:
   ret i64 %r
 }}
 
 "
+            ),
+        );
+    }
+
+    /// Defines `@fen_char_run(text, char, place)`, which sets a block's cursor to the run of ASCII
+    /// that starts at a character, given where its bytes are: as many characters as the cursor has
+    /// bits to count, or none. It reads whole words, which a block's text always has, and what's in
+    /// the last one past the text only makes the run shorter. A text too long for the cursor to say
+    /// where the run is keeps the one it had.
+    fn char_run_helper(&mut self) {
+        use fennec_rt::embed::layout::{
+            CURSOR_LENGTH_BITS, CURSOR_WIDER_BITS, TEXT, TEXT_BYTES, TEXT_CURSOR,
+        };
+        let longest = (1_i64 << CURSOR_LENGTH_BITS) - 1;
+        let run_at = CURSOR_LENGTH_BITS + CURSOR_WIDER_BITS;
+        self.declare("declare i64 @llvm.cttz.i64(i64, i1)");
+        self.declare("declare i64 @llvm.umin.i64(i64, i64)");
+        self.module.add_helper(
+            "fen_char_run",
+            format!(
+                "define internal preserve_mostcc void @fen_char_run(ptr %text, i64 %char, i64 %place) #0 noinline {{
+entry:
+  %wider = sub i64 %place, %char
+  %char_fits = icmp ult i64 %char, {}
+  %wider_fits = icmp ult i64 %wider, {}
+  %fits = and i1 %char_fits, %wider_fits
+  br i1 %fits, label %measure, label %done
+measure:
+  %bytes_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}
+  %bytes = load i64, ptr %bytes_at
+  %left = sub i64 %bytes, %place
+  %most = call i64 @llvm.umin.i64(i64 %left, i64 {longest})
+  %limit = add i64 %place, %most
+  %body = getelementptr inbounds i8, ptr %text, i64 {TEXT}
+  %first = and i64 %place, -8
+  %before = and i64 %place, 7
+  %skipped = shl nuw nsw i64 %before, 3
+  %counted = shl i64 -1, %skipped
+  br label %next
+next:
+  %at = phi i64 [ %first, %measure ], [ %after, %plain ]
+  %mask = phi i64 [ %counted, %measure ], [ -1, %plain ]
+  %more = icmp ult i64 %at, %limit
+  br i1 %more, label %look, label %keep
+look:
+  %word_at = getelementptr inbounds i8, ptr %body, i64 %at
+  %word = load i64, ptr %word_at, align 8
+  %tops = and i64 %word, -9187201950435737472
+  %wide = and i64 %tops, %mask
+  %none = icmp eq i64 %wide, 0
+  br i1 %none, label %plain, label %found
+plain:
+  %after = add i64 %at, 8
+  br label %next
+found:
+  %bit = call i64 @llvm.cttz.i64(i64 %wide, i1 true)
+  %byte = lshr i64 %bit, 3
+  %wide_place = add i64 %at, %byte
+  br label %keep
+keep:
+  %end = phi i64 [ %limit, %next ], [ %wide_place, %found ]
+  %clipped = call i64 @llvm.umin.i64(i64 %end, i64 %limit)
+  %length = sub i64 %clipped, %place
+  %run_high = shl i64 %char, {run_at}
+  %wider_high = shl i64 %wider, {CURSOR_LENGTH_BITS}
+  %where = or i64 %run_high, %wider_high
+  %cursor = or i64 %where, %length
+  %cursor_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_CURSOR}
+  store atomic i64 %cursor, ptr %cursor_at monotonic, align 8
+  br label %done
+done:
+  ret void
+}}
+
+",
+                1_i64 << (64 - run_at),
+                1_i64 << CURSOR_WIDER_BITS,
             ),
         );
     }
@@ -1259,44 +1395,32 @@ done:
         self.line(&format!("{quick} = and i1 {ascii}, {inside}"));
         let (block_byte, block_wide) = (self.label("index_block_byte"), self.label("index_block_wide"));
         self.line(&format!("br i1 {quick}, label %{block_byte}, label %{block_wide}, !prof !8"));
-        // Text that isn't ASCII, or an index from the end: where the character starts is found
-        // from the block's cursor, and the runtime only says what's wrong with one outside.
+        // Text that isn't ASCII, or an index from the end. A character in the block's run of ASCII is
+        // read here. Any other is found out of line, and the runtime only says what's wrong with one
+        // outside.
         self.start_block(&block_wide);
-        self.char_read_helper();
-        let (place, found) = (self.temp(), self.temp());
-        self.line(&format!("{place} = call i64 @fen_char_read(ptr {block}, i64 {at})"));
-        self.line(&format!("{found} = icmp sge i64 {place}, 0"));
-        let block_char = self.label("index_block_char");
-        self.line(&format!("br i1 {found}, label %{block_char}, label %{slow}"));
-        self.start_block(&block_char);
-        let wide_start = self.offset(&block, crate::emit::TEXT_START);
-        let lead_at = self.temp();
-        self.line(&format!("{lead_at} = getelementptr inbounds i8, ptr {wide_start}, i64 {place}"));
-        // An ASCII character is its byte, as in ASCII text, on a way of its own, so a test of it
-        // against a character compares the byte.
-        let (lead, plain) = (self.temp(), self.temp());
-        self.line(&format!("{lead} = load i8, ptr {lead_at}"));
-        self.line(&format!("{plain} = icmp sge i8 {lead}, 0"));
-        let (wide_ascii, wide_other) = (self.label("index_wide_ascii"), self.label("index_wide_other"));
-        self.line(&format!("br i1 {plain}, label %{wide_ascii}, label %{wide_other}"));
-        self.start_block(&wide_ascii);
-        let lead_wide = self.temp();
-        self.line(&format!("{lead_wide} = zext i8 {lead} to i64"));
-        let from_ascii = self.header_of([&lead_wide, "0", "-9151314442816847872"]);
-        let ascii_end = self.current.clone();
-        self.line(&format!("br label %{done}"));
-        self.start_block(&wide_other);
-        let from_wide = self.char_header_at(&lead_at, None);
-        let wide_end = self.current.clone();
-        self.line(&format!("br label %{done}"));
+        self.char_kept_helper();
+        self.char_index_helper();
+        let (from_run, in_run) = (self.temp(), self.temp());
+        let block_walk = self.label("index_block_walk");
+        self.line(&format!("{from_run} = call i64 @fen_char_kept(ptr {block}, i64 {at})"));
+        self.line(&format!("{in_run} = icmp sge i64 {from_run}, 0"));
+        self.line(&format!("br i1 {in_run}, label %{done}, label %{block_walk}"));
+        self.start_block(&block_walk);
+        let words = [0, 1, 2].map(|word| self.header_word(text, word));
+        let [a, b, c] = &words;
+        let (from_wide, found) = (self.temp(), self.temp());
+        self.line(&format!(
+            "{from_wide} = call preserve_mostcc i64 @fen_char_index(i64 {a}, i64 {b}, i64 {c}, i64 {at})"
+        ));
+        self.line(&format!("{found} = icmp sge i64 {from_wide}, 0"));
+        self.line(&format!("br i1 {found}, label %{done}, label %{slow}"));
         self.start_block(&block_byte);
         let start = self.offset(&block, crate::emit::TEXT_START);
         let (byte_at, byte, wide) = (self.temp(), self.temp(), self.temp());
         self.line(&format!("{byte_at} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
         self.line(&format!("{byte} = load i8, ptr {byte_at}"));
         self.line(&format!("{wide} = zext i8 {byte} to i64"));
-        let from_block = self.header_of([&wide, "0", "-9151314442816847872"]);
-        let block_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         // Inline: its bytes are in the words.
         self.start_block(&inline_path);
@@ -1313,36 +1437,25 @@ done:
         self.line(&format!("{inline_at} = getelementptr inbounds i8, ptr {place}, i64 {at}"));
         self.line(&format!("{inline_byte_value} = load i8, ptr {inline_at}"));
         self.line(&format!("{inline_wide} = zext i8 {inline_byte_value} to i64"));
-        let from_inline = self.header_of([&inline_wide, "0", "-9151314442816847872"]);
-        let inline_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&slow);
-        self.on_blocks([text], |emit, [block]| {
-            emit.declare(&format!(
-                "declare void @fennec_str_index_text(ptr sret({HEADER}) align 8, ptr, i64, i64, i64) nounwind"
-            ));
-            let place = emit.place_for_text();
-            let (from, to) = emit.place_in_source(span);
-            emit.line(&format!(
-                "call void @fennec_str_index_text(ptr sret({HEADER}) align 8 {place}, ptr {block}, i64 {at}, i64 {from}, i64 {to})"
-            ));
-            // An index past the end fails here, and the block made for the text goes on the way out.
-            emit.leave_if_failed();
-            let one = emit.temp();
-            emit.line(&format!("{one} = load {HEADER}, ptr {place}"));
-            emit.assign(dest, &one)
-        })?;
-        let after = self.label("index_after");
-        self.line(&format!("br label %{after}"));
+        self.declare("declare i64 @fennec_str_index_char(i64, i64, i64, i64, i64, i64) nounwind");
+        let [a, b, c] = [0, 1, 2].map(|word| self.header_word(text, word));
+        let (from, to) = self.place_in_source(span);
+        let from_runtime = self.temp();
+        self.line(&format!(
+            "{from_runtime} = call i64 @fennec_str_index_char(i64 {a}, i64 {b}, i64 {c}, i64 {at}, i64 {from}, i64 {to})"
+        ));
+        self.leave_if_failed();
+        let runtime_end = self.current.clone();
+        self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let one = self.temp();
         self.line(&format!(
-            "{one} = phi {HEADER} [ {from_block}, %{block_end} ], [ {from_inline}, %{inline_end} ], [ {from_ascii}, %{ascii_end} ], [ {from_wide}, %{wide_end} ]"
+            "{one} = phi i64 [ {wide}, %{block_byte} ], [ {inline_wide}, %{inline_byte} ], [ {from_run}, %{block_wide} ], [ {from_wide}, %{block_walk} ], [ {from_runtime}, %{runtime_end} ]"
         ));
-        self.assign(dest, &one)?;
-        self.line(&format!("br label %{after}"));
-        self.start_block(&after);
-        Ok(())
+        let header = self.char_header(&one);
+        self.assign(dest, &header)
     }
 
     /// `text_byte`, `text_size` and `text_part`: a text read by where its bytes are, with no
@@ -1781,37 +1894,61 @@ done:
         let block_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&inline_path);
-        // A byte continues a character when it's 10xxxxxx: count the bytes that aren't.
-        self.declare("declare i64 @llvm.ctpop.i64(i64)");
-        let length = self.inline_length(header);
-        let mut continuing = "0".to_owned();
-        for at in 0..3 {
-            let word = self.header_word(header, at);
-            let word = if at == 2 {
-                let low = self.temp();
-                self.line(&format!("{low} = and i64 {word}, 72057594037927935"));
-                low
-            } else {
-                word
-            };
-            let (shifted, not_next, both, ones, count, sum) =
-                (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-            self.line(&format!("{shifted} = shl i64 {word}, 1"));
-            self.line(&format!("{not_next} = xor i64 {shifted}, -1"));
-            self.line(&format!("{both} = and i64 {word}, {not_next}"));
-            self.line(&format!("{ones} = and i64 {both}, -9187201950435737472"));
-            self.line(&format!("{count} = call i64 @llvm.ctpop.i64(i64 {ones})"));
-            self.line(&format!("{sum} = add i64 {continuing}, {count}"));
-            continuing = sum;
-        }
+        // All ASCII, it has as many characters as bytes. The bytes of any other are counted out of
+        // line, so a loop asking for a length stays small enough to go where it's called.
+        let (length, plain) = (self.inline_length(header), self.inline_ascii(header));
+        let ascii_end = self.current.clone();
+        let wide = self.label("chars_wide");
+        self.line(&format!("br i1 {plain}, label %{done}, label %{wide}"));
+        self.start_block(&wide);
+        self.inline_chars_helper();
+        let [a, b, c] = [0, 1, 2].map(|word| self.header_word(header, word));
         let inline = self.temp();
-        self.line(&format!("{inline} = sub i64 {length}, {continuing}"));
+        self.line(&format!(
+            "{inline} = call preserve_mostcc i64 @fen_inline_chars(i64 {a}, i64 {b}, i64 {c}, i64 {length})"
+        ));
         let inline_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let chars = self.temp();
-        self.line(&format!("{chars} = phi i64 [ {counted}, %{block_end} ], [ {inline}, %{inline_end} ]"));
+        self.line(&format!(
+            "{chars} = phi i64 [ {counted}, %{block_end} ], [ {length}, %{ascii_end} ], [ {inline}, %{inline_end} ]"
+        ));
         chars
+    }
+
+    /// Defines `@fen_inline_chars(a, b, c, length)`: how many characters an inline header's text has,
+    /// given how many bytes: those that don't go on a character, which `10xxxxxx` does in UTF-8. It
+    /// keeps its caller's registers, and its answer comes from the header alone.
+    fn inline_chars_helper(&mut self) {
+        self.declare("declare i64 @llvm.ctpop.i64(i64)");
+        let mut body = String::new();
+        for (at, word) in ["%a", "%b", "%low"].into_iter().enumerate() {
+            let _ = write!(
+                body,
+                "  %shifted_{at} = shl i64 {word}, 1
+  %not_next_{at} = xor i64 %shifted_{at}, -1
+  %high_{at} = and i64 {word}, %not_next_{at}
+  %on_{at} = and i64 %high_{at}, -9187201950435737472
+  %count_{at} = call i64 @llvm.ctpop.i64(i64 %on_{at})
+  %chars_{} = sub i64 {}, %count_{at}
+",
+                at + 1,
+                if at == 0 { "%length".to_owned() } else { format!("%chars_{at}") },
+            );
+        }
+        self.module.add_helper(
+            "fen_inline_chars",
+            format!(
+                "define internal preserve_mostcc i64 @fen_inline_chars(i64 %a, i64 %b, i64 %c, i64 %length) #0 noinline memory(none) {{
+entry:
+  %low = and i64 %c, 72057594037927935
+{body}  ret i64 %chars_3
+}}
+
+"
+            ),
+        );
     }
 
     /// `text.code()` on a header: one ASCII byte inline is its own code, and anything else
@@ -1863,6 +2000,18 @@ done:
             "define internal i1 @fen_digits(ptr %bytes, i64 %length) #0 {\nentry:\n  %any = icmp ne i64 %length, 0\n  br i1 %any, label %next, label %no\nnext:\n  %at = phi i64 [ 0, %entry ], [ %after, %digit ]\n  %place = getelementptr inbounds i8, ptr %bytes, i64 %at\n  %byte = load i8, ptr %place\n  %off = add i8 %byte, -48\n  %is = icmp ult i8 %off, 10\n  br i1 %is, label %digit, label %no\ndigit:\n  %after = add i64 %at, 1\n  %more = icmp ult i64 %after, %length\n  br i1 %more, label %next, label %yes\nyes:\n  ret i1 true\nno:\n  ret i1 false\n}\n\n".to_owned(),
         );
         let (text, _) = self.operand(text)?;
+        // Of one byte, as a character read from a text is, it's a range with nothing in memory.
+        let (one, several, answered) =
+            (self.label("digits_one"), self.label("digits_several"), self.label("digits_done"));
+        let (only, last) = (self.header_word(&text, 0), self.header_word(&text, 2));
+        let (single, past_zero, digit) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{single} = icmp eq i64 {last}, -9151314442816847872"));
+        self.line(&format!("br i1 {single}, label %{one}, label %{several}"));
+        self.start_block(&one);
+        self.line(&format!("{past_zero} = add i64 {only}, -48"));
+        self.line(&format!("{digit} = icmp ult i64 {past_zero}, 10"));
+        self.line(&format!("br label %{answered}"));
+        self.start_block(&several);
         let in_block = self.header_in_block(&text);
         let (block_path, inline_path, join) =
             (self.label("digits_block"), self.label("digits_inline"), self.label("digits_join"));
@@ -1885,7 +2034,11 @@ done:
             "{length} = phi i64 [ {block_length}, %{block_path} ], [ {inline_length}, %{inline_path} ]"
         ));
         self.line(&format!("{digits} = call i1 @fen_digits(ptr {bytes}, i64 {length})"));
-        self.assign(dest, &digits)
+        self.line(&format!("br label %{answered}"));
+        self.start_block(&answered);
+        let answer = self.temp();
+        self.line(&format!("{answer} = phi i1 [ {digit}, %{one} ], [ {digits}, %{join} ]"));
+        self.assign(dest, &answer)
     }
 
     /// `text.startswith(part)`, or `text.endswith(part)` with `at_end`, on two headers: their bytes

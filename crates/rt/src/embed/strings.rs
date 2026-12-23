@@ -144,11 +144,9 @@ pub(super) fn grow_by(
         return Some(text);
     }
     let room = 2 * total.div_ceil(8).max(1);
-    let mut grown = state.heap.fresh(TEXT_HEADER_WORDS + room);
     let used = TEXT_HEADER_WORDS + length.div_ceil(8);
-    for (to, from) in grown.iter_mut().zip(state.heap.block(at)?.get(..used)?) {
-        *to = *from;
-    }
+    let mut grown = state.heap.fresh_written(TEXT_HEADER_WORDS + room, used);
+    grown.get_mut(..used)?.copy_from_slice(state.heap.block(at)?.get(..used)?);
     // What it was copied from may be another thread's, as under a read lock.
     mark_owner(&mut grown, state.heap.owner_bits());
     put_words(&mut grown, length, added, extra);
@@ -242,9 +240,9 @@ pub extern "C" fn index(address: i64, at: i64, start: i64, end: i64) -> i64 {
     byte.map_or(0, |byte| char_at(address, byte))
 }
 
-/// `text[at]` as a header, for native code holding strings as headers: no block is made for the
+/// `text[at]` as a header, for [`index_char`]: no block is made for the
 /// character, as one of four bytes or fewer is always inline, and the block's found only once.
-pub extern "C" fn index_text(address: i64, at: i64, start: i64, end: i64) -> super::text::Text {
+fn index_text(address: i64, at: i64, start: i64, end: i64) -> super::text::Text {
     attempt(|state: &mut State| {
         let found = u64::try_from(address).ok().and_then(|address| state.heap.block(address));
         let block =
@@ -285,6 +283,29 @@ pub extern "C" fn index_text(address: i64, at: i64, start: i64, end: i64) -> sup
         }
         Ok(super::text::Text { words: super::text::inline_word(first, width) })
     })
+}
+
+/// `text[at]` for a text given as its header, for what native code doesn't read itself: a character
+/// of a short text that isn't ASCII, found with no block made, or one outside the text, which
+/// fails. Gives the character's bytes as a number, the first lowest.
+pub extern "C" fn index_char(t0: u64, t1: u64, t2: u64, at: i64, start: i64, end: i64) -> i64 {
+    use super::text::{block, inline_bytes};
+    let Some(bytes) = inline_bytes(&[t0, t1, t2]) else {
+        return index_text(t0.cast_signed(), at, start, end).words[0].cast_signed();
+    };
+    let text = std::str::from_utf8(&bytes).unwrap_or_default();
+    let count = i64::try_from(text.chars().count()).unwrap_or(0);
+    let wanted = usize::try_from(if at < 0 { at + count } else { at });
+    if let Some(found) = wanted.ok().and_then(|wanted| text.chars().nth(wanted)) {
+        let mut bytes = [0; 4];
+        found.encode_utf8(&mut bytes);
+        return i64::from(u32::from_le_bytes(bytes));
+    }
+    // Said from a block, as a longer text's is.
+    let made = block(t0, t1, t2);
+    index_text(made, at, start, end);
+    super::heap::free_plain(made);
+    0
 }
 
 /// The failure for an index past either end of a string, with the language's message.

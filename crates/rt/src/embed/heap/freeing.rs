@@ -362,6 +362,9 @@ fn free_queued(state: &mut State) {
             let number = crate::embed::lists::element_number(state, &block);
             if !number.is_some_and(|number| state.heap.items_hold_nothing(number))
                 && !holds_nothing_now(state, &block, number)
+                && !number.is_some_and(|number| {
+                    release_masked_items(state, &block, number, &mut pending, &mut taken)
+                })
             {
                 free_unplanned(state, &block, &mut pending, &mut taken);
             }
@@ -507,6 +510,33 @@ fn release_child(
     } else if !state.heap.change_lent_owners(child, -1) && crate::embed::guarded::is_handle(child) {
         pending.push(child);
     }
+}
+
+/// Gives up what a list's in-place items hold in one pass, by the masks of their kind: a tree's
+/// lists of nodes, or a list of names. False, having done nothing, for a kind with none, which
+/// [`release_children`] lets go of.
+fn release_masked_items(
+    state: &mut State,
+    block: &[u64],
+    number: usize,
+    pending: &mut Vec<u64>,
+    taken: &mut Vec<Box<[u64]>>,
+) -> bool {
+    if state.heap.item_plans.get(number).is_none_or(|planned| planned.masks.is_none()) {
+        return false;
+    }
+    let direct = !crate::embed::threads::counted_elsewhere() && state.heap.holds_all();
+    // Letting go of a child changes the table, never the plans, so they're set aside meanwhile.
+    let plans = std::mem::take(&mut state.heap.item_plans);
+    if let Some((stride, masks)) =
+        plans.get(number).and_then(|planned| Some((planned.stride, planned.masks.as_ref()?)))
+    {
+        masks.each_block(crate::embed::lists::items(block, stride), stride, |child| {
+            release_child(state, child, direct, pending, taken);
+        });
+    }
+    state.heap.item_plans = plans;
+    true
 }
 
 /// Gives up what a list's in-place items hold, item by item as their kind's plan says, with no

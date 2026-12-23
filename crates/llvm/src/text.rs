@@ -1573,8 +1573,13 @@ tagged:
             }
             // The checker has shown a `match` on an enum takes every case, so nothing's shown.
             Kind::Enum(_) => {
-                self.declare("declare i64 @fennec_unit() nounwind");
-                self.line(&format!("{handle} = call i64 @fennec_unit()"));
+                self.declare("declare void @fennec_no_case(i64, i64) #1");
+                let (from, to) = self.place_in_source(span);
+                self.line(&format!("call void @fennec_no_case(i64 {from}, i64 {to})"));
+                self.next_check(span, None);
+                let failed = self.failed_exit();
+                self.line(&failed);
+                return Ok(());
             }
             other => return Err(format!("it matches on a {other}, which the compiler can't build yet")),
         }

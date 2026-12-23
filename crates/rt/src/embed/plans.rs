@@ -165,11 +165,85 @@ pub(super) fn plan(element: &Element) -> Plan {
 pub(super) struct ItemPlan {
     pub(super) stride: usize,
     pub(super) plan: Plan,
+    /// The same plan as masks, for freeing a list's items in one pass, when they're small enough.
+    pub(super) masks: Option<Masks>,
 }
 
 /// The plan for items of a kind.
 pub(super) fn item_plan(element: &Element) -> ItemPlan {
-    ItemPlan { stride: element.words().max(1), plan: plan(element) }
+    let (stride, plan) = (element.words().max(1), plan(element));
+    let masks = if super::lists::owns_items(element) { None } else { Masks::of(&plan, stride) };
+    ItemPlan { stride, plan, masks }
+}
+
+/// Which words of an item hold blocks, a bit for each word, so letting go of a list's items reads
+/// two numbers for an item that holds none, as most do: an int, or text short enough to be inline.
+pub(super) struct Masks {
+    /// Whether the item's first word says which of `cases` it is. If not, they're all the one.
+    by_case: bool,
+    cases: Box<[Mask]>,
+}
+
+/// One case's words: those holding a block's address, or zero, and those a string's header starts at.
+#[derive(Clone, Copy)]
+struct Mask {
+    blocks: u64,
+    texts: u64,
+}
+
+impl Mask {
+    fn of(blocks: &[usize], texts: &[usize]) -> Mask {
+        let bits = |words: &[usize]| words.iter().fold(0, |bits, at| bits | 1 << at);
+        Mask { blocks: bits(blocks), texts: bits(texts) }
+    }
+}
+
+/// The places of the bits a number has set, lowest first.
+fn places_set(mut bits: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let at = usize::try_from(bits.trailing_zeros()).ok().filter(|_| bits != 0)?;
+        bits &= bits - 1;
+        Some(at)
+    })
+}
+
+impl Masks {
+    /// The masks for a plan's items of `stride` words: `None` when they don't fit in a mask, when an
+    /// enum inside an item says what it holds, or when there's no plan.
+    fn of(plan: &Plan, stride: usize) -> Option<Masks> {
+        if stride > 64 {
+            return None;
+        }
+        let of_holds = |holds: &Holds| holds.fixed().then(|| Mask::of(&holds.blocks, &holds.texts));
+        let (by_case, cases) = match plan {
+            Plan::Fixed(words) => (false, Box::from([Mask::of(words, &[])])),
+            Plan::Cases(cases) => (true, cases.iter().map(|words| Mask::of(words, &[])).collect()),
+            Plan::FixedWithTexts(holds) => (false, Box::from([of_holds(holds)?])),
+            Plan::CasesWithTexts(cases) => (true, cases.iter().map(of_holds).collect::<Option<_>>()?),
+            Plan::Walk => return None,
+        };
+        Some(Masks { by_case, cases })
+    }
+
+    /// Gives `found` each block the items hold, in the order [`addresses`] finds them.
+    #[inline]
+    pub(super) fn each_block(&self, items: &[u64], stride: usize, mut found: impl FnMut(u64)) {
+        for item in items.chunks_exact(stride) {
+            let case = if self.by_case { case_of(&self.cases, item) } else { Some(0) };
+            let Some(mask) = case.and_then(|case| self.cases.get(case)) else { continue };
+            for at in places_set(mask.blocks) {
+                if let Some(block) = item.get(at).filter(|block| **block != 0) {
+                    found(*block);
+                }
+            }
+            for at in places_set(mask.texts) {
+                let header = item.get(at..).and_then(|words| words.first_chunk::<3>());
+                if let Some(block) = header.and_then(super::text::block_of).filter(|block| *block != 0) {
+                    found(block);
+                }
+            }
+        }
+    }
 }
 
 /// The case a value's first word says.
@@ -357,6 +431,64 @@ mod tests {
         found.clear();
         addresses(&plan, &fields, &mut found).unwrap();
         assert_eq!(found, Vec::<u64>::new());
+    }
+
+    /// The blocks a list's items hold are the same by masks as by the plan, item by item: ints and
+    /// inline text give none, a case gives its own, and an item too big or too deep has no masks.
+    #[test]
+    fn masks_find_what_the_plan_does() {
+        let text = |name: &str| (Rc::from(name), Element::Text);
+        let boxed = |name: &str| (Rc::from(name), Element::Boxed(0));
+        let node = Element::Enum {
+            name: Rc::from("Node"),
+            cases: vec![
+                (Rc::from("Gap"), Vec::new()),
+                (Rc::from("Word"), vec![text("said")]),
+                (Rc::from("Pair"), vec![boxed("left"), (Rc::from("n"), Element::Int), boxed("right")]),
+            ],
+            words: 4,
+        };
+        let labelled = Element::Struct {
+            name: Rc::from("Named"),
+            fields: vec![text("name"), boxed("bag")],
+            tuple: false,
+        };
+        let mut nodes = vec![0, 0, 0, 0, 1];
+        nodes.extend(in_block(40));
+        nodes.push(1);
+        nodes.extend(INLINE);
+        nodes.extend([2, 48, 7, 56, 2, 0, 7, 64]);
+        let mut names = in_block(72).to_vec();
+        names.push(80);
+        names.extend(INLINE);
+        names.push(0);
+        for (element, items, wanted) in [
+            (&node, nodes, vec![40, 48, 56, 64]),
+            (&labelled, names, vec![80, 72]),
+            (&Element::Int, vec![8], vec![]),
+        ] {
+            let planned = item_plan(element);
+            let mut by_plan = Vec::new();
+            for item in items.chunks_exact(planned.stride) {
+                addresses(&planned.plan, item, &mut by_plan).unwrap();
+            }
+            let mut by_masks = Vec::new();
+            let masks = planned.masks.as_ref().unwrap();
+            masks.each_block(&items, planned.stride, |block| by_masks.push(block));
+            assert_eq!((&by_plan, &by_masks), (&wanted, &wanted));
+        }
+        let wide = Element::Struct {
+            name: Rc::from("Wide"),
+            fields: (0..65).map(|at| (Rc::from(format!("f{at}")), Element::Boxed(0))).collect(),
+            tuple: false,
+        };
+        assert!(item_plan(&wide).masks.is_none());
+        let holder = Element::Struct {
+            name: Rc::from("Holder"),
+            fields: vec![(Rc::from("node"), node)],
+            tuple: false,
+        };
+        assert!(item_plan(&holder).masks.is_none());
     }
 
     /// A list that names its items by number is one word holding a block, as any list is.

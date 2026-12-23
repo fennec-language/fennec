@@ -30,8 +30,7 @@ enum Shape:
 
 def name_of(shape: Shape) -> str:
     match shape:
-        case .Dot:
-            return "dot"
+        case .Dot: return "dot"
         case .Named(name, parts):
             shown = name else "anon"
             return f"{shown}:{len(parts)}"

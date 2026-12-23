@@ -1179,7 +1179,7 @@ fn ok_err_and_result_are_refused_with_what_to_write() {
         [
             "`Err` is gone: a function fails with `fail error` @ Err(Bad(\"small\"))",
             "`Ok` is gone: a value is given as it is @ Ok(n - 1)",
-            "`Ok` and `Err` are gone: a failure is handled with `except why:` @ case Ok(value): return str(value)\n",
+            "`Ok` and `Err` are gone: a failure is handled with `except why:` @ case Ok(value):",
             "`Result` is gone: what can fail says so with `fails` @ Result[int, Bad]",
         ]
     );

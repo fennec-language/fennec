@@ -12,4 +12,3 @@ def main(stdout: Stdout, args: Args):
         trimmed = texts[(at + shift) % 16].removesuffix("ms")
         total += len(trimmed)
     stdout.print(total)
-    return

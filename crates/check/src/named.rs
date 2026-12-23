@@ -45,7 +45,12 @@ fn in_order(pattern: &mut Pattern, span: Span, fields: &BTreeMap<(u32, u32, Stri
             if named.is_empty() {
                 return;
             }
-            let Some(order) = fields.get(&(span.start, span.end, name.clone())) else { return };
+            // Found by where the case starts: they're kept by its span up to the `:`, and not its
+            // body's end, which may have changed since.
+            let here = (span.start, 0, String::new())..(span.start.saturating_add(1), 0, String::new());
+            let Some((_, order)) = fields.range(here).find(|((.., variant), _)| variant == name) else {
+                return;
+            };
             let mut given: Vec<(String, Pattern)> = named.drain(..).zip(args.drain(..)).collect();
             let mut placed: Vec<Pattern> = order
                 .iter()

@@ -24,49 +24,33 @@ struct Robot:
 
 def turn(dir: Dir) -> Dir:
     match dir:
-        case .North:
-            return .East
-        case .East:
-            return .South
-        case .South:
-            return .West
-        case .West:
-            return .North
+        case .North: return .East
+        case .East: return .South
+        case .South: return .West
+        case .West: return .North
 
 def step(at: Cell, dir: Dir, count: int) -> Cell:
     match dir:
-        case .North:
-            return Cell(row=at.row - count, col=at.col)
-        case .South:
-            return Cell(row=at.row + count, col=at.col)
-        case .East:
-            return Cell(row=at.row, col=at.col + count)
-        case .West:
-            return Cell(row=at.row, col=at.col - count)
+        case .North: return Cell(row=at.row - count, col=at.col)
+        case .South: return Cell(row=at.row + count, col=at.col)
+        case .East: return Cell(row=at.row, col=at.col + count)
+        case .West: return Cell(row=at.row, col=at.col - count)
 
 def next_move(i: int, facing: Dir) -> Move:
     match i % 7:
-        case 0:
-            return .Turn
-        case 1:
-            return .Step(facing, i % 5)
-        case 2:
-            return .Jump(Cell(row=i % 13, col=i % 11))
-        case 3:
-            return .Wait(i % 3)
-        case _:
-            return .Step(turn(facing), 1)
+        case 0: return .Turn
+        case 1: return .Step(facing, i % 5)
+        case 2: return .Jump(Cell(row=i % 13, col=i % 11))
+        case 3: return .Wait(i % 3)
+        case _: return .Step(turn(facing), 1)
 
 def apply(robot: Robot, move: Move) -> Robot:
     match move:
-        case .Step(dir, 0):
-            return Robot(at=robot.at, facing=dir, waited=robot.waited + 1)
+        case .Step(dir, 0): return Robot(at=robot.at, facing=dir, waited=robot.waited + 1)
         case .Step(dir, count):
             return Robot(at=step(robot.at, dir=dir, count=count), facing=dir, waited=robot.waited)
-        case .Jump(to):
-            return Robot(at=to, facing=robot.facing, waited=robot.waited)
-        case .Turn:
-            return Robot(at=robot.at, facing=turn(robot.facing), waited=robot.waited)
+        case .Jump(to): return Robot(at=to, facing=robot.facing, waited=robot.waited)
+        case .Turn: return Robot(at=robot.at, facing=turn(robot.facing), waited=robot.waited)
         case .Wait(turns):
             return Robot(at=robot.at, facing=robot.facing, waited=robot.waited + turns)
 

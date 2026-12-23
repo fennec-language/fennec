@@ -98,14 +98,10 @@ def in_a_struct(value: int, limits: list[int], way: int) -> int:
 
 def changed(ref shelf: Shelf, value: int, limits: list[int], way: int):
     match way:
-        case 0:
-            shelf.fill_list(value, limits=limits)
-        case 1:
-            shelf.list_by_hand(value, limits=limits)
-        case 2:
-            shelf.fill_dict(value, limits=limits)
-        case _:
-            shelf.dict_by_hand(value, limits=limits)
+        case 0: shelf.fill_list(value, limits=limits)
+        case 1: shelf.list_by_hand(value, limits=limits)
+        case 2: shelf.fill_dict(value, limits=limits)
+        case _: shelf.dict_by_hand(value, limits=limits)
     return
 
 ## The struct is what a lock holds: a crash puts back what was there before the lock.

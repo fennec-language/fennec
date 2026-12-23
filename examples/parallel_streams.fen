@@ -21,4 +21,3 @@ def main(stdout: Stdout):
             break
     stdout.print("the first over 1500:", first)
     stdout.print("in all:", sum(part for part in (simulate(seed) for seed in parallel(seeds))))
-    return

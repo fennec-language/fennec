@@ -710,6 +710,18 @@ pub struct MatchArm {
     pub span: Span,
 }
 
+impl MatchArm {
+    /// What an error about the case itself points at: the `case` up to its `:`, and not the body
+    /// that may follow it on the line. The one case of an `except` starts at its `:`, with nothing
+    /// before its body to point at, so there it's all of it.
+    #[must_use]
+    pub fn header(&self) -> Span {
+        let body = self.body.first().map_or(self.span.end, |stmt| stmt.span.start);
+        let end = body.saturating_sub(1);
+        if end > self.span.start.saturating_add(1) { Span { end, ..self.span } } else { self.span }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pattern {
     Wildcard,

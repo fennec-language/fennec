@@ -35,14 +35,10 @@ def every_way(names: list[str], stdout: Stdout) -> int fails Lost | Tired:
         size = find(name) except why:
             with lantern("ways", stdout) as place:
                 match len(names):
-                    case 1:
-                        fail Tired(len(place))
-                    case 2:
-                        return -len(why.name)
-                    case 3:
-                        break
-                    case _:
-                        continue
+                    case 1: fail Tired(len(place))
+                    case 2: return -len(why.name)
+                    case 3: break
+                    case _: continue
         total += size
     return total
 

@@ -431,8 +431,8 @@ pub(crate) struct Checker {
     /// The field each value given by position goes to, by the value's span, where that isn't
     /// the field at its position: from outside a type, the `_` fields are skipped.
     pub(crate) field_args: BTreeMap<(u32, u32), String>,
-    /// The fields, in order, of each pattern written with them by name, by its case's span and
-    /// the variant's name.
+    /// The fields, in order, of each pattern written with them by name, by the span of its case up to
+    /// the `:` and the variant's name.
     pub(crate) named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
     /// What each `shared name = value` holds, by the value's span.
     pub(crate) shared_values: BTreeMap<(u32, u32), Type>,
@@ -2354,7 +2354,8 @@ fn missing_return_type(
 
 /// Whether lowering may call a standard library method that a program never names: an
 /// operator's, a protocol's like `str`, `iter` or `len`, an error's `message`, which printing it
-/// calls, or any of `StrWriter`'s, which a type's own `str` is given.
+/// calls, any of `StrWriter`'s, which a type's own `str` is given, or `Counter`'s `add`, which
+/// `counter[item] += 1` is.
 fn lowering_calls(key: &str, entry: &FnEntry) -> bool {
     const PROTOCOLS: [&str; 11] = [
         "str",
@@ -2369,7 +2370,7 @@ fn lowering_calls(key: &str, entry: &FnEntry) -> bool {
         "own_text",
         "message",
     ];
-    if entry.owner.as_deref() == Some("StrWriter") {
+    if entry.owner.as_deref() == Some("StrWriter") || key == "Counter.add" {
         return true;
     }
     let method = key.rsplit_once('.').map_or(key, |(_, method)| method);

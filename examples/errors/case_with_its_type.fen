@@ -4,10 +4,8 @@ enum Color:
 
 def paint(color: Color) -> str:
     match color:
-        case Red:
-            return "red"
-        case .Blue:
-            return "blue"
+        case Red: return "red"
+        case .Blue: return "blue"
 
 def main(stdout: Stdout):
     stdout.print(paint(Color.Blue))

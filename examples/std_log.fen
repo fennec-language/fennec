@@ -37,10 +37,7 @@ test "values are quoted when they need it"(stdout: Stdout):
     log = Log(out=stdout)
     fields = {"a": "plain", "b": "two words", "c": "x=1", "d": "say \"hi\"", "e": ""}
     log.info("m", fields=fields)
-    assert (
-        stdout.captured()
-        == "INFO m a=plain b=\"two words\" c=\"x=1\" d=\"say \\\"hi\\\"\" e=\"\"\n"
-    )
+    assert (stdout.captured() == """INFO m a=plain b="two words" c="x=1" d="say \\"hi\\"" e=""\n""")
 
 test "an entry stays on one line"(stdout: Stdout):
     log = Log(out=stdout)
@@ -68,18 +65,18 @@ test "with a clock, each entry says when"(stdout: Stdout, clock: Clock):
 
 test "entries can be JSON, one object a line"(stdout: Stdout, clock: Clock):
     log = Log(out=stdout, format=.Json).with_fields({"request": "7"})
-    log.info("saved \"a\"\nnow", fields={"file": "a.txt", "level": "fake"})
+    log.info("""saved "a"\nnow""", fields={"file": "a.txt", "level": "fake"})
     timed = Log(out=stdout, format=.Json, clock=clock)
     clock.sleep(Duration.millis(250))
     timed.warn("late")
     lines = stdout.captured().split("\n")
     assert (
         lines[0]
-        == "{\"level\": \"INFO\", \"message\": \"saved \\\"a\\\"\\nnow\", \"request\": \"7\", \"file\": \"a.txt\"}"
+        == """{"level": "INFO", "message": "saved \\"a\\"\\nnow", "request": "7", "file": "a.txt"}"""
     )
-    assert lines[1] == "{\"time\": 0.250, \"level\": \"WARN\", \"message\": \"late\"}"
+    assert lines[1] == """{"time": 0.250, "level": "WARN", "message": "late"}"""
     entry = json.loads[dict[str, str]](lines[0])?
-    assert entry["message"] == "saved \"a\"\nnow" and entry["level"] == "INFO"
+    assert entry["message"] == """saved "a"\nnow""" and entry["level"] == "INFO"
 
 def main(stdout: Stdout):
     log = Log(out=stdout, level=.Debug).with_fields({"kit": "demo"})

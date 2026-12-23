@@ -16,8 +16,7 @@ def scan(starts: list[int], order: list[int], shapes: list[Shape]) -> str:
     for at in range(starts[0], starts[1]):
         value = order[at]
         match shapes[value]:
-            case .Dot:
-                text += "."
+            case .Dot: text += "."
             case .Line(length):
                 if length > 3: return text + f"|{length}"
                 text += "-"

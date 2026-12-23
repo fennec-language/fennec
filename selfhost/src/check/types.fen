@@ -43,11 +43,7 @@ enum Type:
 ## `T?`, which stays `T` when `T` can already be None or isn't known.
 def optional_type(inner: Type) -> Type:
     match inner:
-        case .Optional(_):
-            return inner
-        case .NoneType:
-            return inner
-        case .Unknown:
-            return inner
-        case _:
-            return .Optional(inner)
+        case .Optional(_): return inner
+        case .NoneType: return inner
+        case .Unknown: return inner
+        case _: return .Optional(inner)

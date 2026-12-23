@@ -17,10 +17,8 @@ def total(rows: list[float]) -> float fails LoadError:
 
 def report(rows: list[float]) -> str:
     found = total(rows) except why:
-        case .BadRow(line):
-            return f"row {line} is negative"
-        case .Missing(name):
-            return f"no {name}"
+        case .BadRow(line): return f"row {line} is negative"
+        case .Missing(name): return f"no {name}"
     return f"total {found}"
 
 def main(stdout: Stdout):

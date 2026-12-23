@@ -22,8 +22,6 @@ def run(net: Net, server: Server, stdout: Stdout) fails NetError | Crashed | Fin
 def main(net: Net, stdout: Stdout) fails NetError | Crashed | Finished:
     with net.listen(0)? as server:
         run(net, server=server, stdout=stdout) except why:
-            case Finished(served):
-                stdout.print("finished after", served)
-            case _:
-                fail why
+            case Finished(served): stdout.print("finished after", served)
+            case _: fail why
     stdout.print("stopped")

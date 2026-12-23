@@ -165,4 +165,3 @@ def main(stdout: Stdout):
     for line in minutes:
         report += line + "\n"
     stdout.write(report)
-    return

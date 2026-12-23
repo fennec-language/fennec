@@ -15,10 +15,8 @@ SERVER_LAST = "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
 ## What a failure says: a `Failed`'s reason, or the message of any other case.
 def reason_of(error: SqlError) -> str:
     match error:
-        case .Failed(reason=reason):
-            return reason
-        case _:
-            return error.message()
+        case .Failed(reason=reason): return reason
+        case _: return error.message()
 
 ## Why `run` fails, or "fine" if it doesn't.
 def why[T](run: () -> T fails SqlError) -> str:

@@ -1,0 +1,67 @@
+# Counting with `Counter`: `+=` on an item never counted starts from 0, wherever the counter is
+# held, and it saves as a dict of its counts does.
+
+from std import json, pack
+from std.collections import Counter
+
+struct Entity:
+    name: str
+    inventory: Counter[str]
+
+struct Score:
+    wins = Counter[str]()
+
+error Refused:
+    pass
+
+def pick_up(ref entity: Entity, item: str, count: int):
+    entity.inventory[item] += count
+
+# The bones the other hand drops while this one counts what it was given.
+def dropped(ref bag: Counter[str]) -> int:
+    bag["bone"] += 10
+    return 2
+
+# A failure under the lock takes back what was counted.
+def play(score: shared Score, who: str, fair: bool) fails Refused:
+    lock score as ref current:
+        current.wins[who] += 1
+        if not fair: fail Refused()
+
+def main(stdout: Stdout):
+    mut entity = Entity(name="fox", inventory=Counter[str]())
+    pick_up(ref entity, "bone", count=1)
+    pick_up(ref entity, "gold", count=30)
+    pick_up(ref entity, "bone", count=1)
+    entity.inventory["gold"] -= 5
+    stdout.print(entity)
+    stdout.print(entity.inventory.values(), sum(entity.inventory.values()), entity.inventory["gem"])
+
+    # Every item in a list of them, and a copy keeps what it had.
+    mut team = [entity, entity]
+    team[1].inventory["bone"] += len(team)
+    stdout.print([member.inventory["bone"] for member in team], entity.inventory["bone"])
+
+    # What's there is read before a call that changes it, as with any `+=`.
+    mut bag = Counter.of(["bone"])
+    bag["bone"] += dropped(ref bag)
+    stdout.print(bag)
+
+    text = json.dumps(entity)
+    stdout.print(text)
+    stdout.print(
+        json.loads[Entity](text)? == entity,
+        pack.loads[Entity](pack.dumps(entity))? == entity,
+    )
+    cells = Counter.of([(1, 2), (3, 4), (1, 2)])
+    stdout.print(json.dumps(cells), json.loads[Counter[(int, int)]](json.dumps(cells))? == cells)
+
+    shared score = Score()
+    play(score, "ana", fair=True) except why:
+        stdout.print(why)
+    play(score, "ana", fair=False) except why:
+        stdout.print(why)
+    play(score, "bo", fair=False) except why:
+        stdout.print(why)
+    lock score as current:
+        stdout.print(current.wins)

@@ -40,4 +40,3 @@ def main(stdout: Stdout, args: Args):
         items[(at + shift) % 16] = one
         total += at
     stdout.print(total, len(items), items[shift].id, one.name)
-    return

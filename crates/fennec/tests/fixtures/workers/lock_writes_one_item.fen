@@ -76,67 +76,42 @@ def filled(entries: int) -> Lobby:
 ## is a lock's value, and the odd one after it is the same write through a method.
 def written(ref current: Lobby, way: int, name: str, at: int, turn: int):
     match way:
-        case 0:
-            current.sessions[current.by_name[name]].pending = turn
-        case 1:
-            current.ask_table(name, turn=turn)
-        case 2:
-            current.by_key[name].pending = turn
-        case 3:
-            current.ask_dict(name, turn=turn)
-        case 4:
-            current.numbers[name] = turn
-        case 5:
-            current.set_number(name, turn=turn)
-        case 6:
-            current.queue[at].pending = turn
-        case 7:
-            current.ask_queue(at, turn=turn)
-        case 8:
-            current.sessions[current.by_name[name]].tags.append(f"tag {turn}")
-        case 9:
-            current.tag_table(name, turn=turn)
-        case 10:
-            current.by_key[name].tags.append(f"tag {turn}")
-        case 11:
-            current.tag_dict(name, turn=turn)
-        case 12:
-            current.groups[name].append(turn)
-        case 13:
-            current.join_group(name, turn=turn)
-        case 14:
-            current.sessions[current.by_name[name]].name = f"{name}, renamed on turn {turn}"
-        case 15:
-            current.rename(name, turn=turn)
+        case 0: current.sessions[current.by_name[name]].pending = turn
+        case 1: current.ask_table(name, turn=turn)
+        case 2: current.by_key[name].pending = turn
+        case 3: current.ask_dict(name, turn=turn)
+        case 4: current.numbers[name] = turn
+        case 5: current.set_number(name, turn=turn)
+        case 6: current.queue[at].pending = turn
+        case 7: current.ask_queue(at, turn=turn)
+        case 8: current.sessions[current.by_name[name]].tags.append(f"tag {turn}")
+        case 9: current.tag_table(name, turn=turn)
+        case 10: current.by_key[name].tags.append(f"tag {turn}")
+        case 11: current.tag_dict(name, turn=turn)
+        case 12: current.groups[name].append(turn)
+        case 13: current.join_group(name, turn=turn)
+        case 14: current.sessions[current.by_name[name]].name = f"{name}, renamed on turn {turn}"
+        case 15: current.rename(name, turn=turn)
         case 16:
             current.sessions[current.by_name[name]] = Session(name=f"{name} again", pending=turn)
-        case 17:
-            current.replace(name, turn=turn)
+        case 17: current.replace(name, turn=turn)
         case 18:
             _ = current.sessions.remove(current.by_name[name])
             current.by_name[name] = current.sessions.add(Session(name=name, pending=turn))
-        case _:
-            current.come_back(name, turn=turn)
+        case _: current.come_back(name, turn=turn)
 
 ## The write under the lock, in the lock's own block for an even `way`. With `stop`, it fails once
 ## the write is made.
 def locked(lobby: shared Lobby, way: int, name: str, at: int, turn: int, stop: bool) fails Stop:
     lock lobby as ref current:
         match way:
-            case 0:
-                current.sessions[current.by_name[name]].pending = turn
-            case 2:
-                current.by_key[name].pending = turn
-            case 4:
-                current.numbers[name] = turn
-            case 6:
-                current.queue[at].pending = turn
-            case 8:
-                current.sessions[current.by_name[name]].tags.append(f"tag {turn}")
-            case 10:
-                current.by_key[name].tags.append(f"tag {turn}")
-            case 12:
-                current.groups[name].append(turn)
+            case 0: current.sessions[current.by_name[name]].pending = turn
+            case 2: current.by_key[name].pending = turn
+            case 4: current.numbers[name] = turn
+            case 6: current.queue[at].pending = turn
+            case 8: current.sessions[current.by_name[name]].tags.append(f"tag {turn}")
+            case 10: current.by_key[name].tags.append(f"tag {turn}")
+            case 12: current.groups[name].append(turn)
             case 14:
                 current.sessions[current.by_name[name]].name = f"{name}, renamed on turn {turn}"
             case 16:
@@ -147,8 +122,7 @@ def locked(lobby: shared Lobby, way: int, name: str, at: int, turn: int, stop: b
             case 18:
                 _ = current.sessions.remove(current.by_name[name])
                 current.by_name[name] = current.sessions.add(Session(name=name, pending=turn))
-            case _:
-                written(ref current, way=way, name=name, at=at, turn=turn)
+            case _: written(ref current, way=way, name=name, at=at, turn=turn)
         if stop: fail Stop(turn=turn)
 
 ## The same write under the lock, crashing once it's made.

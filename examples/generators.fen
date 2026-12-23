@@ -31,8 +31,7 @@ def words(numbers: list[int]) -> Iterator[str]:
                 case 1:
                     yield "one"
                     yield "uno"
-                case _:
-                    yield f"odd {n}"
+                case _: yield f"odd {n}"
         yield f"after {n}"
 
 # A generator can take another.

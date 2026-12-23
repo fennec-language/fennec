@@ -78,10 +78,8 @@ def return_in_nested_if(stdout: Stdout) -> int:
 def return_in_match(stdout: Stdout) -> int:
     with lent(stdout, "return in a match") as one:
         match one:
-            case 1:
-                return 8
-            case _:
-                pass
+            case 1: return 8
+            case _: pass
     return 0
 
 def fail_in_nested_if(stdout: Stdout) -> int fails Missing:

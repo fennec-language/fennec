@@ -9,19 +9,14 @@ enum Order:
 
 def named(name: str) -> Order fails Unknown:
     match name:
-        case "hold":
-            return .Hold
-        case "move":
-            return .Move(steps=1)
-        case _:
-            fail Unknown(name=name)
+        case "hold": return .Hold
+        case "move": return .Move(steps=1)
+        case _: fail Unknown(name=name)
 
 def steps_of(order: Order) -> int:
     match order:
-        case .Hold:
-            return 0
-        case .Move(steps):
-            return steps
+        case .Hold: return 0
+        case .Move(steps): return steps
 
 def main(stdout: Stdout):
     hold = named("hold") except Unknown(): .Hold

@@ -64,35 +64,35 @@ test "a string's escapes read as what they stand for, and others fail":
     assert where(() => json.loads[str]("'single'")?) == "1:1"
 
 test "a struct needs each field once, of its type, and no others":
-    assert json.loads[Point]("{\"x\": 1, \"y\": 2}")? == Point(x=1, y=2)
-    assert what(() => json.loads[Point]("{\"x\": 1}")?) == "`y` is missing"
+    assert json.loads[Point]("""{"x": 1, "y": 2}""")? == Point(x=1, y=2)
+    assert what(() => json.loads[Point]("""{"x": 1}""")?) == "`y` is missing"
     assert (
-        what(() => json.loads[Point]("{\"x\": null, \"y\": 2}")?)
+        what(() => json.loads[Point]("""{"x": null, "y": 2}""")?)
         == "`x` should be an int, but it's null"
     )
     assert (
-        what(() => json.loads[Point]("{\"x\": \"1\", \"y\": 2}")?)
+        what(() => json.loads[Point]("""{"x": "1", "y": 2}""")?)
         == "`x` should be an int, but it's a str"
     )
     assert (
-        what(() => json.loads[Point]("{\"x\": 1, \"x\": 5, \"y\": 2}")?) == "the text has `x` twice"
+        what(() => json.loads[Point]("""{"x": 1, "x": 5, "y": 2}""")?) == "the text has `x` twice"
     )
     assert (
-        what(() => json.loads[Point]("{\"x\": 1, \"y\": 2, \"z\": 3}")?)
-        == "`Point` has no field \"z\", but the text has one"
+        what(() => json.loads[Point]("""{"x": 1, "y": 2, "z": 3}""")?)
+        == """`Point` has no field "z", but the text has one"""
     )
     assert what(() => json.loads[Point]("[1, 2]")?) == "the text should be a Point, but it's a list"
     # A JSON object is called one, as JSON names it.
     assert (
-        what(() => json.loads[list[int]]("{\"x\": 1}")?)
+        what(() => json.loads[list[int]]("""{"x": 1}""")?)
         == "the text should be a list[int], but it's an object"
     )
     assert (
-        what(() => json.loads[Point]("{\"x\": {}, \"y\": 2}")?)
+        what(() => json.loads[Point]("""{"x": {}, "y": 2}""")?)
         == "`x` should be an int, but it's an object"
     )
     # A trailing comma isn't JSON.
-    assert where(() => json.loads[Point]("{\"x\": 1, \"y\": 2,}")?) == "1:17"
+    assert where(() => json.loads[Point]("""{"x": 1, "y": 2,}""")?) == "1:17"
 
 ## A field of each shape: plain, with a default, optional, and optional with a default.
 struct Plain:
@@ -116,15 +116,15 @@ def loaded[T](run: () -> T fails ParseError) -> str:
 test "null is a value, and a default fills only a key that isn't there":
     # A field that isn't optional can't hold null, default or not.
     assert (
-        loaded(() => json.loads[Plain]("{\"x\": null}")?) == "`x` should be an int, but it's null"
+        loaded(() => json.loads[Plain]("""{"x": null}""")?) == "`x` should be an int, but it's null"
     )
     assert (
-        loaded(() => json.loads[Defaulted]("{\"x\": null}")?)
+        loaded(() => json.loads[Defaulted]("""{"x": null}""")?)
         == "`x` should be an int, but it's null"
     )
     # An optional field given null holds None, even with a default.
-    assert loaded(() => json.loads[Maybe]("{\"x\": null}")?) == "Maybe(x=None)"
-    assert loaded(() => json.loads[MaybeDefaulted]("{\"x\": null}")?) == "MaybeDefaulted(x=None)"
+    assert loaded(() => json.loads[Maybe]("""{"x": null}""")?) == "Maybe(x=None)"
+    assert loaded(() => json.loads[MaybeDefaulted]("""{"x": null}""")?) == "MaybeDefaulted(x=None)"
     # Missing means the key isn't there: then a default is taken, None for an optional, and a
     # field with neither fails.
     assert loaded(() => json.loads[Plain]("{}")?) == "`x` is missing"
@@ -135,10 +135,10 @@ test "null is a value, and a default fills only a key that isn't there":
 test "an optional field holding None reads back as None, whatever its default":
     for value in [MaybeDefaulted(x=None), MaybeDefaulted(x=3), MaybeDefaulted()]:
         assert json.loads[MaybeDefaulted](json.dumps(value))? == value
-    assert json.dumps(MaybeDefaulted(x=None)) == "{\"x\": null}"
+    assert json.dumps(MaybeDefaulted(x=None)) == """{"x": null}"""
 
 test "extra=.Ignore skips a key no field has, however deep it goes":
-    text = "{\"x\": 1, \"z\": {\"deep\": [1, {\"deeper\": null}]}, \"y\": 2}"
+    text = """{"x": 1, "z": {"deep": [1, {"deeper": null}]}, "y": 2}"""
     assert json.loads[Point](text, extra=JsonExtra.Ignore)? == Point(x=1, y=2)
     assert json.loads[Point](text) fails ParseError()
 
@@ -146,31 +146,29 @@ test "extra=.Ignore skips a key no field has, however deep it goes":
 def streamed(text: str) -> str:
     mut src = MemoryStream.of(text.encode())
     _ = json.load[Point](ref src) except why:
-        case ParseError(reason=message):
-            return message
+        case ParseError(reason=message): return message
         case .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
             return "it couldn't be read"
     return "read"
 
 test "json.load from a stream takes extra= as loads does":
-    text = "{\"x\": 1, \"y\": 2, \"z\": [3]}"
+    text = """{"x": 1, "y": 2, "z": [3]}"""
     mut kept = MemoryStream.of(text.encode())
     assert json.load[Point](ref kept, extra=.Ignore)? == Point(x=1, y=2)
     # Without it, a key no field has is refused, as loads refuses it.
-    assert streamed(text) == "`Point` has no field \"z\", but the text has one"
+    assert streamed(text) == """`Point` has no field "z", but the text has one"""
 
 test "names= spells fields each way, and reads them back the same way":
     ada = Person(first_name="Ada", age_in_years=36)
     assert (
-        json.dumps(ada, names=JsonNames.CamelCase) == "{\"firstName\": \"Ada\", \"ageInYears\": 36}"
+        json.dumps(ada, names=JsonNames.CamelCase) == """{"firstName": "Ada", "ageInYears": 36}"""
     )
     assert (
-        json.dumps(ada, names=JsonNames.PascalCase)
-        == "{\"FirstName\": \"Ada\", \"AgeInYears\": 36}"
+        json.dumps(ada, names=JsonNames.PascalCase) == """{"FirstName": "Ada", "AgeInYears": 36}"""
     )
     assert (
         json.dumps(ada, names=JsonNames.KebabCase)
-        == "{\"first-name\": \"Ada\", \"age-in-years\": 36}"
+        == """{"first-name": "Ada", "age-in-years": 36}"""
     )
     for names in [
         JsonNames.SnakeCase,
@@ -186,10 +184,10 @@ test "names= spells fields each way, and reads them back the same way":
 test "dumps escapes what a string can't hold, and indent= lays it out":
     odd = Person(first_name="q\"\\\n\t\u0001é", age_in_years=None)
     written = json.dumps(odd)
-    assert written == "{\"first_name\": \"q\\\"\\\\\\n\\t\\u0001é\", \"age_in_years\": null}"
+    assert written == """{"first_name": "q\\"\\\\\\n\\t\\u0001é", "age_in_years": null}"""
     assert json.loads[Person](written)? == odd
     laid_out = json.dumps(Point(x=1, y=2), indent=2)
-    assert laid_out == "{\n  \"x\": 1,\n  \"y\": 2\n}"
+    assert laid_out == """{\n  "x": 1,\n  "y": 2\n}"""
     assert json.loads[Point](laid_out)? == Point(x=1, y=2)
 
 test "floats are written so they read back as the same float":
@@ -209,6 +207,6 @@ test "nesting deeper than 500 fails rather than running out of stack":
 
 def main(stdout: Stdout):
     # Text that isn't JSON says where it goes wrong.
-    _ = json.loads[Point]("{\"x\": 1,}") except why:
+    _ = json.loads[Point]("""{"x": 1,}""") except why:
         stdout.print(why.message())
         Point(x=0, y=0)

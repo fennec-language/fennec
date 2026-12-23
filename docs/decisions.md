@@ -360,8 +360,7 @@ score = load_score(fs, path) except why:
     case .Missing(missing_path):
         stdout.print(f"no save at {missing_path}, starting from 0")
         0
-    case _:
-        fail why
+    case _: fail why
 ```
 - `except` covers only the call it follows. It comes after a whole right side, a bare call or `return`, and never inside a larger expression.
 - `except Case(): value` handles one case on the line. It must cover everything the call fails with, and an or-pattern can, as `except Closed() | TimedOut(): 0`.
@@ -472,10 +471,8 @@ def load(fs: Fs, path: str) -> float fails LoadError:
     return total
 
 total = load(fs, path) except why:
-    case .NotFound(path):
-        return Response(status=404)
-    case _:
-        fail why
+    case .NotFound(path): return Response(status=404)
+    case _: fail why
 ```
 - One `error Name:` can list several cases, so a signature stays short however many ways it can fail. `fennec fix` writes it. A function that can fail and doesn't say so is a compile error, apart from `main`.
 - `?` is required wherever a failure passes up, including in `with` and `for`. `return load(path)` and a last line `load(path)` are compile errors, and `fennec fix` adds the `?`.
@@ -812,6 +809,9 @@ def transaction(self) -> with Transaction fails DbError:
 *Why:* Those tasks always end before the block does, so the borrow can't outlive the resource.
 
 ## Standard library
+
+**`Counter` is how counting is written (2026-12-22).** `inventory["bone"] += 1` on a `Counter[str]` starts from 0, where a dict needs `inventory["bone"] = (inventory.get("bone") else 0) + 1`. It's looked up once, through `Counter`'s `add`, so one held in a struct costs what the dict does. One in a local still costs about a fifth more than a dict there. A `Counter` saves as a dict of its counts does, and has `values()`. Counting by hand in a dict is a hint, `counted-by-hand`, which never fails a build, since a dict a function takes or gives back may have to stay one. A dict itself still stops on `+=` for a key that isn't there.
+*Why:* A default for a missing key belongs in the type, where a reader can see it. A dict made with a default would look like any other, and would lose it when saved and loaded.
 
 **`SortedMap`, `SortedSet`, `Heap`, `Grid` and `Packed` are in `std`,** with `SortedMap` and `SortedSet` on B-trees. All of them hide their internals.
 *Why:* These are the structures people would otherwise reach for stored references to build. Written once in `std`, no program has to rebuild them, and their layout can improve without breaking anyone.
@@ -1381,14 +1381,10 @@ struct Ring:
 **`case` takes or-patterns and guards, as in Python.**
 ```fennec
 kind = match tok:
-    case .Int(_) | .Float(_):
-        "a number"
-    case .Name(word) if is_declaration(word):
-        "a declaration"
-    case .Name(_):
-        "a name"
-    case _:
-        "something else"
+    case .Int(_) | .Float(_): "a number"
+    case .Name(word) if is_declaration(word): "a declaration"
+    case .Name(_): "a name"
+    case _: "something else"
 ```
 - Every alternative of an or-pattern binds the same names, with the same types.
 - A guard is read-only: it can't take `ref` arguments, so it can never change anything.
@@ -1490,7 +1486,7 @@ bench "collide 10k bullets":
 - Lines are at most 100 characters. A bracketed list that doesn't fit puts one item per line, with a trailing comma; a list of plain literals fills its lines instead. A comma after the last item doesn't keep a list broken.
 - A line with nothing to break is wrapped in parentheses and broken before its loosest operators, so 100 is a real limit.
 - Indentation is 4 spaces. There's one blank line around top-level declarations and methods, and at most one anywhere else.
-- A body goes on its own lines, `case` arms included. The exception is a guard clause that fits: `if hp <= 0: return`, an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`.
+- A body goes on its own lines, with two exceptions that sit on one line when they fit: a guard clause, `if hp <= 0: return`, an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`, and a `match`'s `case` with one statement, `case .Red: "stop"`. A `case` whose statement has a `:` of its own, or a comment in it, keeps its lines. Changed 2026-12-22: before, a `case`'s body always went on lines of its own.
 - Imports are sorted: `std` first, then other kits, then the kit's own modules.
 - A trailing comment has two spaces before its `#`, and a comment one space after it. Line endings are always LF.
 
@@ -1518,6 +1514,7 @@ These are default lints, and the Den requires them.
 - A `##` doc comment of at least one line on every exported item, enforced by the linter, which every build runs.
 - Descriptive names. One-letter and abbreviated names are flagged, except a short allowlist: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `dt`, `id`.
 - Limits on nesting depth and function length, as lints rather than language rules.
+- The short way to write what has one (2026-12-22). `char >= "0" and char <= "9"` is `"0" <= char <= "9"`, whichever side `char` is on, and a bare `return` where the function would end anyway goes. Both have a fix that can't change what the program does. Two more are hints: an item written out on line after line, which `ref unit = units[at]` names once, and `\"` in a string that `"""` would hold as it is.
 
 *Why:* A one-line doc comment on every exported item costs little and tells people and AI what each piece of the API is for. Code that reads well is code AI writes well.
 
@@ -1762,12 +1759,9 @@ def play(ref conn: Connection, ref world: World) fails NetError:
     wire.send(Chat(text="hello"))?
     for msg in wire:
         match msg:
-            case Move(unit, to):
-                world.move(unit, to)
-            case Attack(unit, target):
-                world.attack(unit, target)
-            case Chat(text):
-                world.say(text)
+            case Move(unit, to): world.move(unit, to)
+            case Attack(unit, target): world.attack(unit, target)
+            case Chat(text): world.say(text)
 ```
 - It sends each layout once, when it connects.
 - A fingerprint mismatch is `NetError.ProtocolMismatch(ours, theirs)`, a case `NetError` gets with it. The program decides whether to exit, prompt an update or retry.

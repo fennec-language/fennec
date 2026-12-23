@@ -181,7 +181,7 @@ fn start_of(
     let _ = write!(out, "@fennec_image = private constant [{} x i8] c\"", count * 8);
     image_text(&mut out, bytes, count * 8);
     out += "\", align 8\n\n";
-    out += "declare void @fennec_aot_image(i64)\ndeclare i64 @fennec_aot_failed_flag()\ndeclare i64 @fennec_aot_literal(i64)\ndeclare i64 @fennec_aot_ascii()\ndeclare i64 @fennec_counting()\ndeclare ptr @fennec_dict_value_words() nounwind\ndeclare i64 @fennec_tag_run() nounwind\n\n";
+    out += "declare void @fennec_aot_start()\ndeclare void @fennec_aot_image(i64)\ndeclare i64 @fennec_aot_failed_flag()\ndeclare i64 @fennec_aot_literal(i64)\ndeclare i64 @fennec_aot_ascii()\ndeclare i64 @fennec_counting()\ndeclare ptr @fennec_dict_value_words() nounwind\ndeclare i64 @fennec_tag_run() nounwind\n\n";
     Ok((out, count))
 }
 
@@ -285,7 +285,7 @@ fn own_text_thunk(thunk: &str, function: &str, boxed: bool, flagged: bool) -> St
 /// The C `main`: hands the runtime the program's bytes, then has it run with this call.
 fn c_main(count: usize, run: &str) -> String {
     format!(
-        "define i32 @main(i32 %argc, ptr %argv) {{\nstart:\n  br label %head\nhead:\n  %at = phi i64 [ 0, %start ], [ %next, %word ]\n  %more = icmp ult i64 %at, {count}\n  br i1 %more, label %word, label %done\nword:\n  %place = getelementptr [{count} x i64], ptr @fennec_image, i64 0, i64 %at\n  %value = load i64, ptr %place\n  call void @fennec_aot_image(i64 %value)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  %code = call i32 {run}\n  ret i32 %code\n}}"
+        "define i32 @main(i32 %argc, ptr %argv) {{\nstart:\n  call void @fennec_aot_start()\n  br label %head\nhead:\n  %at = phi i64 [ 0, %start ], [ %next, %word ]\n  %more = icmp ult i64 %at, {count}\n  br i1 %more, label %word, label %done\nword:\n  %place = getelementptr [{count} x i64], ptr @fennec_image, i64 0, i64 %at\n  %value = load i64, ptr %place\n  call void @fennec_aot_image(i64 %value)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  %code = call i32 {run}\n  ret i32 %code\n}}"
     )
 }
 

@@ -6,18 +6,14 @@ from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, ch
 
 def sent(jobs: Channel[int], message: int) -> str:
     jobs.send_within(message, 10ms) except why:
-        case TimedOut():
-            return "timed out"
-        case Closed():
-            return "closed"
+        case TimedOut(): return "timed out"
+        case Closed(): return "closed"
     return "sent"
 
 def sent_by(end: Sender[int], message: int) -> str:
     end.send_within(message, 10ms) except why:
-        case TimedOut():
-            return "timed out"
-        case Closed():
-            return "closed"
+        case TimedOut(): return "timed out"
+        case Closed(): return "closed"
     return "sent"
 
 def received(jobs: Channel[int]) -> str:

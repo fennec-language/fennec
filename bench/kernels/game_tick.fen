@@ -67,23 +67,22 @@ def players(out: Sender[Command], seed: int) fails Closed:
             out.send(.Give(who=who, item=a % len(ITEMS), count=b + 1))?
         else:
             out.send(.Heal(who=who, amount=a))?
-    return
 
 def apply(ref entities: Table[Entity], ids: list[Id[Entity]], command: Command):
     match command:
         case .Move(who, vx, vy):
-            entities[ids[who]].vx = vx
-            entities[ids[who]].vy = vy
+            ref entity = entities[ids[who]]
+            entity.vx = vx
+            entity.vy = vy
         case .Give(who, item, count):
             name = ITEMS[item]
-            entities[ids[who]].inventory[name] = (
-                (entities[ids[who]].inventory.get(name) else 0) + count
-            )
-            entities[ids[who]].changed = True
+            ref entity = entities[ids[who]]
+            entity.inventory[name] = (entity.inventory.get(name) else 0) + count
+            entity.changed = True
         case .Heal(who, amount):
-            entities[ids[who]].health = min(100, entities[ids[who]].health + amount)
-            entities[ids[who]].changed = True
-    return
+            ref entity = entities[ids[who]]
+            entity.health = min(100, entity.health + amount)
+            entity.changed = True
 
 # Moves one axis, bouncing off the world's edges.
 def moved(at: int, speed: int) -> (int, int):
@@ -103,7 +102,6 @@ def integrate(ref entities: Table[Entity]):
             entity.y = y
             entity.vy = vy
             entity.changed = True
-    return
 
 # What the entities in one cell take from their neighbours within range: damage from other
 # teams, closer hurting more, and a little healing from their own.
@@ -224,4 +222,3 @@ def main(stdout: Stdout) fails Closed | Crashed:
         health += entity.health
         carried += sum(entity.inventory.values()) * (entity.number % 7 + 1)
     stdout.print(checksum, health, carried)
-    return

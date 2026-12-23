@@ -10,10 +10,8 @@ def build(depth: int) -> Tree:
 
 def count(tree: Tree) -> int:
     match tree:
-        case .Leaf:
-            return 1
-        case .Node(left, right):
-            return 1 + count(left) + count(right)
+        case .Leaf: return 1
+        case .Node(left, right): return 1 + count(left) + count(right)
 
 def main(stdout: Stdout):
     longest = build(14)

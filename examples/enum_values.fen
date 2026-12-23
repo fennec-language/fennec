@@ -33,25 +33,17 @@ struct Robot:
 
 def turn(dir: Dir) -> Dir:
     match dir:
-        case .North:
-            return .East
-        case .East:
-            return .South
-        case .South:
-            return .West
-        case .West:
-            return .North
+        case .North: return .East
+        case .East: return .South
+        case .South: return .West
+        case .West: return .North
 
 def step(at: Cell, dir: Dir, count: int) -> Cell:
     match dir:
-        case .North:
-            return Cell(row=at.row - count, col=at.col)
-        case .South:
-            return Cell(row=at.row + count, col=at.col)
-        case .East:
-            return Cell(row=at.row, col=at.col + count)
-        case .West:
-            return Cell(row=at.row, col=at.col - count)
+        case .North: return Cell(row=at.row - count, col=at.col)
+        case .South: return Cell(row=at.row + count, col=at.col)
+        case .East: return Cell(row=at.row, col=at.col + count)
+        case .West: return Cell(row=at.row, col=at.col - count)
 
 def apply(robot: Robot, move: Move) -> Robot:
     match move:
@@ -59,47 +51,31 @@ def apply(robot: Robot, move: Move) -> Robot:
             return Robot(at=step(robot.at, dir=dir, count=count), facing=dir, last=move)
         case .Jump(Cell(row, col)):
             return Robot(at=Cell(row=row, col=col), facing=robot.facing, last=move)
-        case _:
-            return Robot(at=robot.at, facing=turn(robot.facing), last=move)
+        case _: return Robot(at=robot.at, facing=turn(robot.facing), last=move)
 
 def describe(move: Move) -> str:
     match move:
-        case .Step(.North, 1):
-            return "one step north"
-        case .Step(.North, count):
-            return f"{count} steps north"
-        case .Step(_, 0):
-            return "standing still"
-        case .Step(dir, count):
-            return f"{count} steps {dir}"
-        case .Jump(Cell(0, 0)):
-            return "back home"
-        case .Jump(to):
-            return f"jump to {to.row},{to.col}"
-        case .Wait(turns):
-            return f"wait {turns}"
-        case .Quit:
-            return "quit"
+        case .Step(.North, 1): return "one step north"
+        case .Step(.North, count): return f"{count} steps north"
+        case .Step(_, 0): return "standing still"
+        case .Step(dir, count): return f"{count} steps {dir}"
+        case .Jump(Cell(0, 0)): return "back home"
+        case .Jump(to): return f"jump to {to.row},{to.col}"
+        case .Wait(turns): return f"wait {turns}"
+        case .Quit: return "quit"
 
 def score(tokens: list[Token]) -> int:
     mut total = 0
     mut sign = 1
     for token in tokens:
         match token:
-            case .Number(value):
-                total += sign * value
-            case .Decimal(value):
-                total += sign * int(value * 10.0)
-            case .Flag(True):
-                total *= 2
-            case .Flag(_):
-                pass
-            case .Plus:
-                sign = 1
-            case .Minus:
-                sign = -1
-            case .End:
-                break
+            case .Number(value): total += sign * value
+            case .Decimal(value): total += sign * int(value * 10.0)
+            case .Flag(True): total *= 2
+            case .Flag(_): pass
+            case .Plus: sign = 1
+            case .Minus: sign = -1
+            case .End: break
     return total
 
 def main(stdout: Stdout):

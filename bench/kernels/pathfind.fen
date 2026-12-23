@@ -157,4 +157,3 @@ def main(stdout: Stdout):
             (checksum * 7 + found.cost * 1_009 + found.passed + search_number) % 1_000_000_007
         )
     stdout.print(checksum, steps, looked, stuck)
-    return

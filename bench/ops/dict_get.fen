@@ -15,4 +15,3 @@ def main(stdout: Stdout, args: Args):
         found = counts.get(keys[(at + shift) * 7 % 16]) else 0
         total += found
     stdout.print(total)
-    return

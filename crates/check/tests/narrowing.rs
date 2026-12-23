@@ -251,7 +251,7 @@ fn match_over_an_enum_covers_every_case() {
         [
             "this `match` doesn't handle `Light.Green` or `Light.Blue` @ light",
             "this `match` doesn't handle `Light.Blue` @ light",
-            "`Light` has no case called `Purple` @ case .Purple: 1\n",
+            "`Light` has no case called `Purple` @ case .Purple:",
         ]
     );
     let help = helps("enum L:\n    A\n    B\n    C\n\ndef f(l: L):\n    match l:\n        case .A: 1\n");
@@ -290,8 +290,8 @@ fn match_binds_the_fields_of_each_case() {
         problems(program),
         [
             "can't use `+` on a str and an int @ label + count",
-            "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra): 1\n",
-            "this pattern is a tuple, but the value is an int @ case (a, b): a\n",
+            "this pattern has 2 parts, but the value has 1 fields @ case .Circle(radius, extra):",
+            "this pattern is a tuple, but the value is an int @ case (a, b):",
             "can't use `+` on a str and an int @ name + 1",
             "can't mix int and float in `+` @ value + 1.5",
         ]
@@ -560,7 +560,7 @@ fn match_cases_bind_typed_values() {
             "`T` isn't a type @ T",
             "can't mix int and float in `+` @ r + 1",
             "can't mix int and float in `+` @ dotted + 1",
-            "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c): c\n",
+            "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c):",
         ]
     );
 }
@@ -981,6 +981,21 @@ fn an_else_chain_through_a_failing_step_is_refused() {
     }
     let said = kept("stdout.print(find(1).name)");
     assert_eq!(said, ["this is the result of something that can fail @ find(1).name"]);
+}
+
+/// An error about a `case` points at the `case`, up to its `:`, and not at a body on the same line.
+#[test]
+fn an_error_about_a_case_leaves_out_the_body_beside_it() {
+    let program = "def f(pair: (int, int)) -> int:\n    match pair:\n        case (a, b, c): return a\n        case _: return 0\n";
+    assert_eq!(
+        problems(program),
+        ["this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c):"]
+    );
+    // The one case of an `except` has nothing before its body to point at but the `:`.
+    let program = "error Bad:\n    Empty\n    Long(size: int)\n\n\
+        def load() -> int fails Bad:\n    fail .Empty\n\n\
+        def f() -> int:\n    return load() except Bad(): 0\n";
+    assert_eq!(problems(program), ["`Bad()` takes every case of `Bad`, which drops them all @ : 0\n"]);
 }
 
 /// What an `else:` or `except why:` block sets holds after it only when the block goes on. One that

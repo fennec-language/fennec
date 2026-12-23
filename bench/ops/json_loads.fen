@@ -14,7 +14,7 @@ def main(stdout: Stdout, args: Args) fails ParseError:
     # No arguments are given, so this is 0, but the compiler can't know it.
     shift = len(args)
     texts = [
-        f"{{\"user\": {i}, \"item\": \"arrow-{i}\", \"quantity\": {i + 1}}}" for i in range(
+        f"""{{"user": {i}, "item": "arrow-{i}", "quantity": {i + 1}}}""" for i in range(
             shift,
             shift + 16,
         )
@@ -24,4 +24,3 @@ def main(stdout: Stdout, args: Args) fails ParseError:
         order = json.loads[Order](texts[(at + shift) % 16])?
         total += order.user + order.quantity + len(order.item)
     stdout.print(total)
-    return

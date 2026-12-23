@@ -14,4 +14,3 @@ def main(stdout: Stdout, args: Args):
         if minute == "09:15":
             total += 1
     stdout.print(total)
-    return

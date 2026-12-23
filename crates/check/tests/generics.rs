@@ -1170,7 +1170,7 @@ fn a_type_that_writes_its_own_serialize_is_shaped_by_what_it_saves() {
         let mut module = fennec_syntax::parse(source).unwrap();
         fennec_check::check_and_resolve(&mut module).unwrap().shape(ty)
     };
-    let declared = "from std.collections import Deque, Grid, SortedMap, SortedSet\n\
+    let declared = "from std.collections import Counter, Deque, Grid, SortedMap, SortedSet\n\
         from std.time import Duration, Time\nfrom std.uuid import Uuid\n\n\
         struct Money:\n    cents: int\n\n\
         extend Money:\n    def serialize(self, ref out: Serializer):\n        out.int(self.cents)\n\n    \
@@ -1180,7 +1180,7 @@ fn a_type_that_writes_its_own_serialize_is_shaped_by_what_it_saves() {
         extend Tagged[T: Deserializable]:\n    def deserialize(ref src: Deserializer) -> Self fails ParseError:\n        \
         return Tagged(value=src.value[T]()?, note=\"\")\n\n\
         struct Ledger:\n    wallet: Money\n    queue: Deque[int]\n    at: Time\n    tagged: Tagged[int]\n\n\
-        def kept(id: Uuid, span: Duration, grid: Grid[float], names: SortedMap[str, int], seen: SortedSet[str]):\n    \
+        def kept(id: Uuid, span: Duration, grid: Grid[float], names: SortedMap[str, int], seen: SortedSet[str], votes: Counter[str]):\n    \
         pass\n\ndef main():\n    pass\n";
     let generic = |name: &str, args: Vec<Type>| Type::Generic(name.to_owned(), args);
     let named = |name: &str| Type::Named(name.to_owned());
@@ -1188,6 +1188,7 @@ fn a_type_that_writes_its_own_serialize_is_shaped_by_what_it_saves() {
         (generic("Deque", vec![Type::Int]), "list[int]"),
         (generic("SortedSet", vec![Type::Str]), "list[str]"),
         (generic("SortedMap", vec![Type::Str, Type::Int]), "dict[str, int]"),
+        (generic("Counter", vec![Type::Str]), "dict[str, int]"),
         (generic("Grid", vec![Type::Float]), "list[list[float]]"),
         (named("Time"), "str"),
         (named("Uuid"), "str"),

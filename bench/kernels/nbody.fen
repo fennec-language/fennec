@@ -42,10 +42,10 @@ def advance(ref bodies: list[Body], dt: float):
             bodies[j].vx += dx * mass_i * magnitude
             bodies[j].vy += dy * mass_i * magnitude
             bodies[j].vz += dz * mass_i * magnitude
-    for i in range(count):
-        bodies[i].x += dt * bodies[i].vx
-        bodies[i].y += dt * bodies[i].vy
-        bodies[i].z += dt * bodies[i].vz
+    for ref body in bodies:
+        body.x += dt * body.vx
+        body.y += dt * body.vy
+        body.z += dt * body.vz
 
 def main(stdout: Stdout):
     pi = 3.141592653589793
@@ -97,9 +97,10 @@ def main(stdout: Stdout):
         px += body.vx * body.mass
         py += body.vy * body.mass
         pz += body.vz * body.mass
-    bodies[0].vx = -px / solar_mass
-    bodies[0].vy = -py / solar_mass
-    bodies[0].vz = -pz / solar_mass
+    ref sun = bodies[0]
+    sun.vx = -px / solar_mass
+    sun.vy = -py / solar_mass
+    sun.vz = -pz / solar_mass
     stdout.print(f"{energy(bodies):.9f}")
     for _ in range(200_000):
         advance(ref bodies, 0.01)

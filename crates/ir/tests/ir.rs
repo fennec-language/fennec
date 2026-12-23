@@ -3392,3 +3392,21 @@ fn a_rewritten_std_function_stands_in_for_the_librarys() {
         program.functions.iter().find(|function| function.name == "base64.encode").map(ToString::to_string);
     assert!(encode.as_deref().is_some_and(|text| text.contains("\"rewritten\"")), "{encode:?}");
 }
+
+/// `counter[item] += 1` is `Counter`'s own `add`, which looks the item up once. A program's own
+/// type of that name is read and written back, as any type's `[]` is.
+#[test]
+fn counting_with_plus_equals_looks_the_item_up_once() {
+    let count =
+        "def main():\n    mut seen = Counter[str]()\n    seen[\"fox\"] += 1\n    assert seen[\"fox\"] == 1\n";
+    let std = printed(&format!("from std.collections import Counter\n\n{count}"), "main").unwrap();
+    assert_eq!(std.matches("Counter.add").count(), 1, "{std}");
+    assert_eq!(std.matches("Counter.[]=").count(), 0, "{std}");
+    let own = "struct Counter[T: Hashable]:\n    counts = dict[T, int]()\n\n    \
+        def [](self, item: T) -> int:\n        return self.counts.get(item) else 0\n\n    \
+        def []=(ref self, item: T, count: int):\n        self.counts[item] = count\n\n    \
+        def add(ref self, item: T, count: int):\n        self.counts[item] = -count\n\n";
+    let own = printed(&format!("{own}{count}"), "main").unwrap();
+    assert_eq!(own.matches(".add").count(), 0, "{own}");
+    assert_eq!(own.matches(".[]=").count(), 1, "{own}");
+}

@@ -12,10 +12,8 @@ error SellError:
 
     def message(self) -> str:
         return match self:
-            case .NotFound(item):
-                f"we don't sell {item}"
-            case .OutOfStock(item):
-                f"{item} is out of stock"
+            case .NotFound(item): f"we don't sell {item}"
+            case .OutOfStock(item): f"{item} is out of stock"
 
 error ShelfError:
     Broken(shelf: int)

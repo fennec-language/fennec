@@ -13,7 +13,5 @@ def spawn(name: str, kind: Kind) -> Enemy:
 
 def describe(enemy: Enemy) -> str:
     match enemy.kind:
-        case .Walker:
-            return enemy.name + " walks"
-        case .Flyer(height):
-            return f"{enemy.name} flies at {height}"
+        case .Walker: return enemy.name + " walks"
+        case .Flyer(height): return f"{enemy.name} flies at {height}"

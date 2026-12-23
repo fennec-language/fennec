@@ -53,9 +53,9 @@ def digit(n: int, url: bool) -> int:
 
 ## The six bits a digit stands for, or -1 for a byte that isn't one.
 def bits_of(b: int, url: bool) -> int:
-    if b >= 65 and b <= 90: return b - 65
-    if b >= 97 and b <= 122: return b - 71
-    if b >= 48 and b <= 57: return b + 4
+    if 65 <= b <= 90: return b - 65
+    if 97 <= b <= 122: return b - 71
+    if 48 <= b <= 57: return b + 4
     if b == (45 if url else 43): return 62
     if b == (95 if url else 47): return 63
     return -1

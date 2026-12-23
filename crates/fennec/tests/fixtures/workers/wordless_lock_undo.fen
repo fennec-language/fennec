@@ -18,20 +18,13 @@ def changed(shelf: shared Shelf, which: int, limits: list[int]) fails Stop:
     lock shelf as ref held:
         held.turns += 1
         match which:
-            case 0:
-                held.marks.append(Marker())
-            case 1:
-                held.marks.extend([Marker(), Marker()])
-            case 2:
-                held.marks.insert(1, Marker())
-            case 3:
-                _ = held.marks.pop()
-            case 4:
-                _ = held.marks.pop(0)
-            case 5:
-                held.marks.clear()
-            case 6:
-                held.marks = held.marks + [Marker()]
+            case 0: held.marks.append(Marker())
+            case 1: held.marks.extend([Marker(), Marker()])
+            case 2: held.marks.insert(1, Marker())
+            case 3: _ = held.marks.pop()
+            case 4: _ = held.marks.pop(0)
+            case 5: held.marks.clear()
+            case 6: held.marks = held.marks + [Marker()]
             case 7:
                 for _ in range(40):
                     held.marks.append(Marker())

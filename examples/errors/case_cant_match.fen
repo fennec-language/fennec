@@ -1,9 +1,7 @@
 def named(count: int) -> str:
     match count:
-        case "one":
-            return "1"
-        case _:
-            return "many"
+        case "one": return "1"
+        case _: return "many"
 
 def main(stdout: Stdout):
     stdout.print(named(1))

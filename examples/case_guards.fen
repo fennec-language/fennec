@@ -11,32 +11,22 @@ enum Tok:
 
 def describe(tok: Tok) -> str:
     match tok:
-        case .Int(_) | .Float(_):
-            return "a number"
-        case .Name(word) if word in ["def", "if", "match"]:
-            return "the keyword " + word
-        case .Name(word):
-            return "the name " + word
-        case .Eof:
-            return "the end"
+        case .Int(_) | .Float(_): return "a number"
+        case .Name(word) if word in ["def", "if", "match"]: return "the keyword " + word
+        case .Name(word): return "the name " + word
+        case .Eof: return "the end"
 
 def size(n: int) -> str:
     match n:
-        case 0:
-            return "none"
-        case 1 | 2 | 3:
-            return "a few"
-        case many if many < 0:
-            return "less than none"
-        case _:
-            return "lots"
+        case 0: return "none"
+        case 1 | 2 | 3: return "a few"
+        case many if many < 0: return "less than none"
+        case _: return "lots"
 
 def first_word(found: str?) -> str:
     match found:
-        case text if text is not None and len(text) > 0:
-            return text.split()[0]
-        case _:
-            return "(nothing)"
+        case text if text is not None and len(text) > 0: return text.split()[0]
+        case _: return "(nothing)"
 
 def main(stdout: Stdout):
     for tok in [Tok.Int(1), Tok.Float(2.5), Tok.Name("match"), Tok.Name("fox"), Tok.Eof]:

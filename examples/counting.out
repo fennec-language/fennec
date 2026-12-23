@@ -1,0 +1,10 @@
+Entity(name="fox", inventory=Counter({"bone": 2, "gold": 25}))
+[2, 25] 27 0
+[2, 4] 2
+Counter({"bone": 3})
+{"name": "fox", "inventory": {"bone": 2, "gold": 25}}
+True True
+[[[1, 2], 2], [[3, 4], 1]] True
+Refused()
+Refused()
+Counter({"ana": 1})

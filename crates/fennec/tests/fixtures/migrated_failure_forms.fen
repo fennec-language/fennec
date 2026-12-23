@@ -22,10 +22,8 @@ def ward(name: str, stdout: Stdout) -> with str:
 
 def named(n: int) -> int:
     got = load(n) except why:
-        case .Empty:
-            0
-        case .Long(size):
-            size
+        case .Empty: 0
+        case .Long(size): size
     return got
 
 def dropped(n: int) -> int:

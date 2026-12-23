@@ -12,4 +12,3 @@ def main(stdout: Stdout, args: Args):
         found = lines[(at + shift) % 16].find(": ") else -1
         total += found
     stdout.print(total)
-    return

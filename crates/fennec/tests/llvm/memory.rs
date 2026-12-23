@@ -1516,6 +1516,31 @@ fn a_big_file_hashed_a_chunk_at_a_time_holds_little_memory() -> std::io::Result<
     Ok(())
 }
 
+/// A program that does next to nothing holds next to nothing: its first memory comes from Linux in
+/// small pages. In huge ones, of 2 MB each, it held 6.5 MB, and Linux clearing them took half a
+/// millisecond of every start.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_small_program_holds_little_memory() -> std::io::Result<()> {
+    if !ready() || std::env::var_os("FENNEC_SANITIZE").is_some() {
+        return Ok(());
+    }
+    let dir = folder("small_program_holds_little")?;
+    let program = dir.join("hello.fen");
+    std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"hello\")\n")?;
+    let executable = dir.join("hello");
+    let path = |file: &Path| file.display().to_string();
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let (ran, peak) = with_peak_memory(&executable, &dir)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello\n");
+    if let Some(peak) = measured(peak) {
+        assert!(peak < 5 * 1024 * 1024, "printing one line held {} KB", peak / 1024);
+    }
+    Ok(())
+}
+
 /// What a program printed, and the most memory it held, where `/usr/bin/time` can say.
 fn with_peak_memory(executable: &Path, dir: &Path) -> std::io::Result<(Output, Option<u64>)> {
     peak_memory_of(executable, &[], dir)

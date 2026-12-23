@@ -82,8 +82,7 @@ def written(stdout: Stdout):
             mut longer = through
             longer.append(5)
             stdout.print(through, longer)
-        case .Stay:
-            stdout.print("stayed")
+        case .Stay: stdout.print("stayed")
     return
 
 def stopped(count: int) fails Stop:

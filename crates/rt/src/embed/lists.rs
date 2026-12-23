@@ -484,7 +484,8 @@ fn release_items(state: &mut State, element: &Element, words: &[u64]) {
 
 /// A block owned once holding `count` items laid out as the words `items`, with room for at least
 /// `room`. The count is given, not worked out from the words: an item of no words, as a struct
-/// with no fields, takes none, so any number of them are no words at all (#2911).
+/// with no fields, takes none, so any number of them are no words at all (#2911). The room past the
+/// items holds anything at all, as it does once a list is cleared.
 fn build(
     state: &mut State,
     at: usize,
@@ -493,22 +494,27 @@ fn build(
     room: usize,
 ) -> Box<[u64]> {
     let room = room.max(count).max(MIN_ROOM);
-    // The header and the items are written here, and only the room after them is zeroed.
-    let mut block = state.heap.fresh_written(
-        super::heap::words_for(LIST_HEADER_WORDS, room, stride),
-        LIST_HEADER_WORDS + items.len(),
-    );
-    let number = |n: usize| u64::try_from(n).unwrap_or(0);
-    // Written a word at a time: a few words copied as a slice went through a call to copy them.
-    if let Some([owners, kind, length, room_word]) = block.get_mut(..LIST_HEADER_WORDS) {
-        (*owners, *kind, *length, *room_word) = (1, shape(state, at), number(count), number(room));
-    }
-    if !items.is_empty()
-        && let Some(words) = block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + items.len())
-    {
-        words.copy_from_slice(items);
+    let words = super::heap::words_for(LIST_HEADER_WORDS, room, stride);
+    let header = header(state, at, count, room);
+    state.heap.fresh_with_room(words, &header, items)
+}
+
+/// A block owned once holding `count` items that are all zero, for the caller to fill.
+fn build_zeroed(state: &mut State, at: usize, stride: usize, count: usize) -> Box<[u64]> {
+    let room = count.max(MIN_ROOM);
+    let header = header(state, at, count, room);
+    let words = super::heap::words_for(LIST_HEADER_WORDS, room, stride);
+    let mut block = state.heap.fresh_written(words, LIST_HEADER_WORDS);
+    if let Some(start) = block.first_chunk_mut() {
+        *start = header;
     }
     block
+}
+
+/// The header of a list's block with one owner.
+fn header(state: &State, at: usize, count: usize, room: usize) -> [u64; LIST_HEADER_WORDS] {
+    let number = |n: usize| u64::try_from(n).unwrap_or(0);
+    [1, shape(state, at), number(count), number(room)]
 }
 
 /// The words of a list block's items in use.
@@ -527,11 +533,7 @@ pub extern "C" fn new(element: i64, count: i64) -> i64 {
     super::made_with("fennec_list_new", |state| {
         let Some((at, stride)) = item_words(state, element) else { return 0 };
         let count = usize::try_from(count).unwrap_or(0);
-        // A fresh block is already zero, so only the header is written.
-        let mut block = build(state, at, stride, (&[], 0), count);
-        if let Some(length) = block.get_mut(2) {
-            *length = u64::try_from(count).unwrap_or(0);
-        }
+        let block = build_zeroed(state, at, stride, count);
         state.heap.insert(block)
     })
 }
@@ -544,10 +546,7 @@ pub extern "C" fn constant(element: i64, count: i64) -> i64 {
     super::made_with("fennec_list_constant", |state| {
         let Some((at, stride)) = item_words(state, element) else { return 0 };
         let count = usize::try_from(count).unwrap_or(0);
-        let mut block = build(state, at, stride, (&[], 0), count);
-        if let Some(length) = block.get_mut(2) {
-            *length = u64::try_from(count).unwrap_or(0);
-        }
+        let mut block = build_zeroed(state, at, stride, count);
         if let Some(owners) = block.first_mut() {
             *owners = super::heap::NEVER_FREED_COUNT;
         }
@@ -643,17 +642,17 @@ fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i6
     i64::try_from(address).ok()
 }
 
-/// A number word as an int that orders the same way: floats in the order floats have, with those
-/// that are equal as one, a `u64` with its top bit turned over, and ints and bools as they are.
-fn sort_word(word: u64, kind: i64) -> i64 {
+/// A number word as a `u64` that orders the same way: floats in the order floats have, with those
+/// that are equal as one, ints and bools with their top bit turned over, and a `u64` as it is.
+fn sort_word(word: u64, kind: i64) -> u64 {
     if kind == SORT_U64S {
-        return (word ^ (1 << 63)).cast_signed();
+        return word;
     }
     if kind != SORT_FLOATS {
-        return word.cast_signed();
+        return word ^ (1 << 63);
     }
     let key = crate::value::float_key(f64::from_bits(word));
-    (key ^ ((key.cast_signed() >> 63).cast_unsigned() >> 1)).cast_signed()
+    key ^ ((key.cast_signed() >> 63).cast_unsigned() >> 1) ^ (1 << 63)
 }
 
 /// The places of `keys` in sorted order. Each key's place breaks ties, which keeps the sort
@@ -678,15 +677,7 @@ fn sorted_places(state: &State, keys: &[u64], kind: i64) -> Vec<usize> {
             .collect();
         return text_places(order);
     }
-    // Each key and its place packed in one number that orders the same way, so sorting
-    // compares one number instead of a pair.
-    let packed = |place: usize, key: &u64| {
-        let key = sort_word(*key, kind).cast_unsigned() ^ (1 << 63);
-        u128::from(key) << 64 | u128::from(u64::try_from(place).unwrap_or(u64::MAX))
-    };
-    let mut order: Vec<u128> = keys.iter().enumerate().map(|(place, key)| packed(place, key)).collect();
-    order.sort_unstable();
-    order.into_iter().map(|both| usize::try_from(both & u128::from(u64::MAX)).unwrap_or(0)).collect()
+    numbers::places_in_order(keys.iter().map(|key| sort_word(*key, kind)))
 }
 
 /// A new list owned once of a list's items in the order of `keys`, one for each.
@@ -703,10 +694,14 @@ fn in_places(state: &mut State, list: u64, places: &[usize]) -> Option<i64> {
         usize::try_from(shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?)
             .ok()?;
     let stride = element.words();
-    let old = items(block, stride).to_vec();
+    let old = items(block, stride);
     let mut words = Vec::with_capacity(old.len());
-    for place in places {
-        words.extend_from_slice(old.get(place * stride..(place + 1) * stride)?);
+    if stride == 1 {
+        words.extend(places.iter().filter_map(|place| old.get(*place)));
+    } else {
+        for place in places {
+            words.extend_from_slice(old.get(place * stride..(place + 1) * stride)?);
+        }
     }
     retain_items(state, &element, &words);
     let block = build(state, at, stride, (&words, places.len()), 0);
@@ -726,11 +721,10 @@ fn sorted_ints(state: &mut State, list: u64, kind: i64) -> Option<i64> {
     let at =
         usize::try_from(shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?)
             .ok()?;
-    let numbers = items(block, 1).to_vec();
-    let mut block = build(state, at, 1, (&numbers, numbers.len()), 0);
-    block
-        .get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + numbers.len())?
-        .sort_unstable_by_key(|word| sort_word(*word, kind));
+    // Turning the top bit over puts an int in order and, turned again, back as it was.
+    let numbers = numbers::in_order(items(block, 1).iter().map(|word| sort_word(*word, kind)).collect());
+    let numbers: Vec<u64> = numbers.into_iter().map(|word| sort_word(word, kind)).collect();
+    let block = build(state, at, 1, (&numbers, numbers.len()), 0);
     Some(state.heap.insert(block))
 }
 
@@ -1698,6 +1692,7 @@ pub extern "C" fn out_of_range(at: i64, len: i64, start: i64, end: i64) {
     });
 }
 
+mod numbers;
 #[cfg(test)]
 mod tests;
 

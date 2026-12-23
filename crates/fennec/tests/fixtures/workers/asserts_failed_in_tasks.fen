@@ -23,18 +23,14 @@ def compared(which: int, shelf: shared Shelf):
         case 0:
             text = f"a text long enough for a block of its own, number {which}"
             assert text == "something else entirely, also long enough for a block"
-        case 1:
-            assert [which, which + 1, which + 2] == [9, 9, 9]
-        case 2:
-            assert which * 1000 == 7
+        case 1: assert [which, which + 1, which + 2] == [9, 9, 9]
+        case 2: assert which * 1000 == 7
         case 3:
             lock shelf as ref held:
                 held.names.append(f"added under the lock, long enough for a block {which}")
                 assert held.names[0] == "not what the first name is, long enough for a block"
-        case 4:
-            assert found("a name long enough for a block of its own, given") fails Missing()
-        case _:
-            assert looked(which) == "a text long enough for a block of its own"
+        case 4: assert found("a name long enough for a block of its own, given") fails Missing()
+        case _: assert looked(which) == "a text long enough for a block of its own"
     return
 
 def ran(which: int, shelf: shared Shelf) fails Crashed:

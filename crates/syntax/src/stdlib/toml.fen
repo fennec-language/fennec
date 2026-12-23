@@ -246,13 +246,7 @@ struct TomlParser:
         if b == 39: return self.literal_string()?
         start = self.at
         mut c = b
-        while (
-            (c >= 97 and c <= 122)
-            or (c >= 65 and c <= 90)
-            or (c >= 48 and c <= 57)
-            or c == 95
-            or c == 45
-        ):
+        while ((97 <= c <= 122) or (65 <= c <= 90) or (48 <= c <= 57) or c == 95 or c == 45):
             self.at += 1
             c = self.byte()
         if self.at == start: fail self.bad(f"expected a key, but found {self.found()}")
@@ -269,13 +263,12 @@ struct TomlParser:
         if b == 39: return .Text(text=self.literal_string()?)
         if b == 91: return self.array(depth)?
         if b == 123: return self.inline_table(depth)?
-        if b >= 48 and b <= 57 and self.is_date_or_time(): return .Text(text=self.date_or_time()?)
-        if (b >= 48 and b <= 57) or b == 43 or b == 45 or b == 105 or b == 110:
-            return self.number()?
+        if 48 <= b <= 57 and self.is_date_or_time(): return .Text(text=self.date_or_time()?)
+        if (48 <= b <= 57) or b == 43 or b == 45 or b == 105 or b == 110: return self.number()?
         if b == 116 or b == 102:
             at = self.at
             mut c = b
-            while (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57):
+            while (97 <= c <= 122) or (65 <= c <= 90) or (48 <= c <= 57):
                 self.at += 1
                 c = self.byte()
             word = text_part(self.source, at, self.at)
@@ -402,22 +395,14 @@ struct TomlParser:
             return self.hex_char(4 if b == 117 else 8)?
         self.at += 1
         match b:
-            case 98:
-                return "\x08"
-            case 116:
-                return "\t"
-            case 110:
-                return "\n"
-            case 102:
-                return "\x0c"
-            case 114:
-                return "\r"
-            case 101:
-                return "\x1b"
-            case 34:
-                return "\""
-            case 92:
-                return "\\"
+            case 98: return "\x08"
+            case 116: return "\t"
+            case 110: return "\n"
+            case 102: return "\x0c"
+            case 114: return "\r"
+            case 101: return "\x1b"
+            case 34: return "\""
+            case 92: return "\\"
             case _:
                 self.at -= 1
                 other = self.found()
@@ -429,16 +414,16 @@ struct TomlParser:
         mut code = 0
         for _ in range(digits):
             b = self.byte()
-            if b >= 48 and b <= 57:
+            if 48 <= b <= 57:
                 code = code * 16 + b - 48
-            elif b >= 97 and b <= 102:
+            elif 97 <= b <= 102:
                 code = code * 16 + b - 87
-            elif b >= 65 and b <= 70:
+            elif 65 <= b <= 70:
                 code = code * 16 + b - 55
             else:
                 fail self.bad(f"`\\u` needs {digits} hex digits")
             self.at += 1
-        if code > 1114111 or (code >= 55296 and code < 57344):
+        if code > 1114111 or (55296 <= code < 57344):
             hex = hex_upper(code)
             fail self.bad_at(f"`{hex}` isn't a character", start)
         return text_of_code(code)
@@ -488,7 +473,7 @@ struct TomlParser:
 
     def digit_at(self, place: int) -> bool:
         b = text_byte(self.source, self.at + place)
-        return b >= 48 and b <= 57
+        return 48 <= b <= 57
 
     ## Whether a value starts like a date (`1979-05-27`) or a time (`07:32`).
     def is_date_or_time(self) -> bool:
@@ -511,7 +496,7 @@ struct TomlParser:
             if not self.digit_at(place): return False
             n = n * 10 + text_byte(self.source, self.at + place) - 48
         self.at += width
-        return n >= low and n <= high
+        return low <= n <= high
 
     ## A date, a time, or both, with an optional offset. Kept as written.
     def date_or_time(ref self) -> str fails ParseError:
@@ -559,9 +544,9 @@ struct TomlParser:
         at = self.at
         mut b = self.byte()
         while (
-            (b >= 97 and b <= 122)
-            or (b >= 65 and b <= 90)
-            or (b >= 48 and b <= 57)
+            (97 <= b <= 122)
+            or (65 <= b <= 90)
+            or (48 <= b <= 57)
             or b == 95
             or b == 43
             or b == 45
@@ -629,9 +614,9 @@ def without_underscores(text: str) -> str:
     return out + text_part(text, start, size)
 
 def digit_value(b: int) -> int:
-    if b >= 48 and b <= 57: return b - 48
-    if b >= 97 and b <= 122: return b - 87
-    if b >= 65 and b <= 90: return b - 55
+    if 48 <= b <= 57: return b - 48
+    if 97 <= b <= 122: return b - 87
+    if 65 <= b <= 90: return b - 55
     return 99
 
 ## `code` as four upper-case hex digits, as `U+` writes it.
@@ -727,8 +712,7 @@ def insert(
                 insert(ref last, path, step + 1, keys, value, where)?
                 children.append(last)
                 table.values[place] = .Tables(tables=children)
-            case _:
-                fail parser.bad_at("this table can't be found again", at)
+            case _: fail parser.bad_at("this table can't be found again", at)
         return
     insert_dotted(ref table, keys, 0, value, where)?
 
@@ -757,10 +741,8 @@ def insert_dotted(
             mut child = inner
             insert_dotted(ref child, keys, step + 1, value, where)?
             table.values[place] = .Table(table=child)
-        case .Tables(_):
-            fail no_table(parser, key, at, True, False)
-        case _:
-            fail no_table(parser, key, at, False, False)
+        case .Tables(_): fail no_table(parser, key, at, True, False)
+        case _: fail no_table(parser, key, at, False, False)
 
 ## Starts the table a header names, going through what its path names on the way.
 def define(
@@ -791,8 +773,7 @@ def define(
                 define(ref last, keys, step + 1, array, where)?
                 children.append(last)
                 table.values[held] = .Tables(tables=children)
-            case _:
-                fail no_table(parser, key, at, False, False)
+            case _: fail no_table(parser, key, at, False, False)
         return
     name = joined_keys(keys)
     if place < 0:
@@ -862,20 +843,13 @@ struct TomlReader:
 
     def _found(self) -> str:
         match self._here:
-            case .Text(_):
-                return "a str"
-            case .Int(_):
-                return "an int"
-            case .Float(_):
-                return "a float"
-            case .Bool(_):
-                return "a bool"
-            case .List(_):
-                return "a list"
-            case .Tables(_):
-                return "a list"
-            case .Table(_):
-                return "a table"
+            case .Text(_): return "a str"
+            case .Int(_): return "an int"
+            case .Float(_): return "a float"
+            case .Bool(_): return "a bool"
+            case .List(_): return "a list"
+            case .Tables(_): return "a list"
+            case .Table(_): return "a table"
 
     def _misfit(self, wanted: str) -> ParseError:
         return ParseError(
@@ -886,18 +860,16 @@ struct TomlReader:
 
     def int(ref self) -> int fails ParseError:
         match self._here:
-            case .Int(n):
-                return n
+            case .Int(n): return n
             case .Text(text):
                 if self._in_key:
                     return int(text) except InvalidValue(): fail ParseError(
-                        reason=f"{self._where()} has the key \"{cut_input(text)}\", which isn't an int",
+                        reason=f"""{self._where()} has the key "{cut_input(text)}", which isn't an int""",
                         line=0,
                         column=0,
                     )
                 fail self._misfit("int")
-            case _:
-                fail self._misfit("int")
+            case _: fail self._misfit("int")
 
     ## A u64: an int that isn't negative, or the quoted digits `TomlWriter.u64` writes past the
     ## largest `int`.
@@ -909,17 +881,13 @@ struct TomlReader:
                 if text != "" and text.isdigit():
                     return u64.parse(text) except why: fail self.here(why.message())
                 fail self._misfit("u64")
-            case _:
-                fail self._misfit("u64")
+            case _: fail self._misfit("u64")
 
     def float(ref self) -> float fails ParseError:
         match self._here:
-            case .Float(x):
-                return x
-            case .Int(n):
-                return float(n)
-            case _:
-                fail self._misfit("float")
+            case .Float(x): return x
+            case .Int(n): return float(n)
+            case _: fail self._misfit("float")
 
     def f32(ref self) -> f32 fails ParseError:
         # The document's numbers are read as floats, so an f32 is its float, rounded. An `f32`'s
@@ -935,24 +903,18 @@ struct TomlReader:
                         column=0,
                     )
                 return f32(x)
-            case .Int(n):
-                return f32(n)
-            case _:
-                fail self._misfit("f32")
+            case .Int(n): return f32(n)
+            case _: fail self._misfit("f32")
 
     def bool(ref self) -> bool fails ParseError:
         match self._here:
-            case .Bool(b):
-                return b
-            case _:
-                fail self._misfit("bool")
+            case .Bool(b): return b
+            case _: fail self._misfit("bool")
 
     def text(ref self) -> str fails ParseError:
         match self._here:
-            case .Text(text):
-                return text
-            case _:
-                fail self._misfit("str")
+            case .Text(text): return text
+            case _: fail self._misfit("str")
 
     def bytes(ref self) -> bytes fails ParseError:
         match self._here:
@@ -962,8 +924,7 @@ struct TomlReader:
                     line=0,
                     column=0,
                 )
-            case _:
-                fail self._misfit("bytes")
+            case _: fail self._misfit("bytes")
 
     def none(ref self) -> bool fails ParseError:
         return False
@@ -990,8 +951,7 @@ struct TomlReader:
                     self._here = .Table(table=table)
                     found.append(T.deserialize(ref self)?)
                     _ = self._path.pop()
-            case _:
-                fail self._misfit(f"list[{type_name[T]()}]")
+            case _: fail self._misfit(f"list[{type_name[T]()}]")
         return found
 
     def map[K: Deserializable, V: Deserializable](ref self) -> list[(K, V)] fails ParseError:
@@ -1004,19 +964,17 @@ struct TomlReader:
                     self._in_key = True
                     read = K.deserialize(ref self)?
                     self._in_key = False
-                    self._path.append(f"[\"{cut_input(key)}\"]")
+                    self._path.append(f"""["{cut_input(key)}"]""")
                     self._here = table.values[at]
                     found.append((read, V.deserialize(ref self)?))
                     _ = self._path.pop()
                     at += 1
-            case _:
-                fail self._misfit(f"dict[{type_name[K]()}, {type_name[V]()}]")
+            case _: fail self._misfit(f"dict[{type_name[K]()}, {type_name[V]()}]")
         return found
 
     def record(ref self, name: str) fails ParseError:
         match self._here:
-            case .Table(table):
-                self._frames.append(TomlFrame(table=table, owner=name))
+            case .Table(table): self._frames.append(TomlFrame(table=table, owner=name))
             case _:
                 mut wanted = name
                 at = name.find(".")
@@ -1060,7 +1018,7 @@ struct TomlReader:
                     column=0,
                 )
         fail ParseError(
-            reason=f"{owner} has no field \"{key}\", but {where} has one",
+            reason=f"""{owner} has no field "{key}", but {where} has one""",
             line=0,
             column=0,
         )
@@ -1112,10 +1070,8 @@ struct TomlReader:
 
     def items(ref self, name: str, count: int) fails ParseError:
         match self._here:
-            case .List(items) if len(items) == count:
-                self._tuples.append((items, 0))
-            case _:
-                fail self._misfit(name)
+            case .List(items) if len(items) == count: self._tuples.append((items, 0))
+            case _: fail self._misfit(name)
 
     def item[T: Deserializable](ref self) -> T fails ParseError:
         top = self._tuples.pop() else fail self._misfit("a tuple")
@@ -1148,7 +1104,7 @@ struct TomlReader:
                         return at
                     at += 1
                 fail ParseError(
-                    reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                    reason=f"""{self._where()} is "{key}", which isn't a case of `{name}`""",
                     line=0,
                     column=0,
                 )
@@ -1163,7 +1119,7 @@ struct TomlReader:
                             if case_name == key:
                                 if not has_data and len(fields.keys) > 0:
                                     fail ParseError(
-                                        reason=f"`{name}.{case_name}` has no field \"{cut_input(fields.keys[0])}\", but {self._where()} has one",
+                                        reason=f"""`{name}.{case_name}` has no field "{cut_input(fields.keys[0])}", but {self._where()} has one""",
                                         line=0,
                                         column=0,
                                     )
@@ -1171,14 +1127,12 @@ struct TomlReader:
                                 return at
                             at += 1
                         fail ParseError(
-                            reason=f"{self._where()} is \"{key}\", which isn't a case of `{name}`",
+                            reason=f"""{self._where()} is "{key}", which isn't a case of `{name}`""",
                             line=0,
                             column=0,
                         )
-                    case _:
-                        fail self._misfit(name)
-            case _:
-                fail self._misfit(name)
+                    case _: fail self._misfit(name)
+            case _: fail self._misfit(name)
 
     def end_case(ref self) fails ParseError:
         pass
@@ -1197,12 +1151,11 @@ struct TomlReader:
                         return at
                     at += 1
                 fail ParseError(
-                    reason=f"{self._where()} is \"{key}\", which is none of `{union}`",
+                    reason=f"""{self._where()} is "{key}", which is none of `{union}`""",
                     line=0,
                     column=0,
                 )
-            case _:
-                fail self._misfit(union)
+            case _: fail self._misfit(union)
 
     def end_member(ref self) fails ParseError:
         _ = self._path.pop()
@@ -1405,12 +1358,9 @@ struct TomlWriter:
 
 def key_text(key: TomlValue) -> str:
     match key:
-        case .Text(text):
-            return text
-        case .Int(n):
-            return str(n)
-        case _:
-            return ""
+        case .Text(text): return text
+        case .Int(n): return str(n)
+        case _: return ""
 
 ## A string in double quotes, with the escapes TOML shares with JSON.
 def quoted_text(text: str) -> str:
@@ -1440,33 +1390,21 @@ def table_key(key: str) -> str:
     if size == 0: return quoted_text(key)
     for at in range(size):
         b = text_byte(key, at)
-        if not (
-            (b >= 97 and b <= 122)
-            or (b >= 65 and b <= 90)
-            or (b >= 48 and b <= 57)
-            or b == 95
-            or b == 45
-        ):
+        if not ((97 <= b <= 122) or (65 <= b <= 90) or (48 <= b <= 57) or b == 95 or b == 45):
             return quoted_text(key)
     return key
 
 ## A value written on one line: inside an array or inline table, or after `key =`.
 def one_line(value: TomlValue) -> str:
     match value:
-        case .Text(text):
-            return quoted_text(text)
-        case .Int(n):
-            return str(n)
-        case .Float(x):
-            return float_text(x)
-        case .Bool(b):
-            return "true" if b else "false"
-        case .List(items):
-            return "[" + ", ".join([one_line(item) for item in items]) + "]"
+        case .Text(text): return quoted_text(text)
+        case .Int(n): return str(n)
+        case .Float(x): return float_text(x)
+        case .Bool(b): return "true" if b else "false"
+        case .List(items): return "[" + ", ".join([one_line(item) for item in items]) + "]"
         case .Tables(tables):
             return "[" + ", ".join([one_line(.Table(table=table)) for table in tables]) + "]"
-        case .Table(table):
-            return inline_text(table)
+        case .Table(table): return inline_text(table)
 
 def inline_text(table: TomlTable) -> str:
     if len(table.keys) == 0: return "{}"
@@ -1483,10 +1421,8 @@ def all_tables(items: list[TomlValue]) -> list[TomlTable]?:
     mut tables = list[TomlTable]()
     for item in items:
         match item:
-            case .Table(table):
-                tables.append(table)
-            case _:
-                return None
+            case .Table(table): tables.append(table)
+            case _: return None
     return tables
 
 ## A table's plain keys under its header, then its tables and arrays of tables.
@@ -1504,17 +1440,14 @@ def write_table(ref out: TomlOut, ref path: list[str], table: TomlTable, array: 
     mut at = 0
     for value in table.values:
         match value:
-            case .Table(_):
-                nested.append(at)
-            case .Tables(_):
-                nested.append(at)
+            case .Table(_): nested.append(at)
+            case .Tables(_): nested.append(at)
             case .List(items):
                 if all_tables(items) is None:
                     plain.append(at)
                 else:
                     nested.append(at)
-            case _:
-                plain.append(at)
+            case _: plain.append(at)
         at += 1
     if len(path) > 0 and (array or len(plain) > 0 or len(nested) == 0):
         if out.text != "":
@@ -1534,16 +1467,14 @@ def write_table(ref out: TomlOut, ref path: list[str], table: TomlTable, array: 
     for place in nested:
         path.append(table.keys[place])
         match table.values[place]:
-            case .Table(inner):
-                write_table(ref out, ref path, inner, False)
+            case .Table(inner): write_table(ref out, ref path, inner, False)
             case .Tables(tables):
                 for inner in tables:
                     write_table(ref out, ref path, inner, True)
             case .List(items):
                 for inner in all_tables(items) else list[TomlTable]():
                     write_table(ref out, ref path, inner, True)
-            case _:
-                pass
+            case _: pass
         _ = path.pop()
 
 ## `value` as TOML text, through its own `def serialize`. Each table's header names its whole path,
@@ -1564,8 +1495,7 @@ def native_dumps[T: Serializable](value: T) -> str:
         case .Table(table):
             mut path = list[str]()
             write_table(ref written, ref path, table, False)
-        case _:
-            assert False
+        case _: assert False
     return written.text
 
 ## Whether a `YYYY-MM-DD` that's in range is a day its month really has.

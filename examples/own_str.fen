@@ -26,14 +26,14 @@ test "a type prints the way it says":
 test "a type without one prints its fields, through its fields' own":
     assert (
         str(Hand(owner="ash", cards=[Card(rank=10, suit="♦")]))
-        == "Hand(owner=\"ash\", cards=[10♦])"
+        == """Hand(owner="ash", cards=[10♦])"""
     )
 
 test "the standard library's collections print their items":
     mut scores = SortedMap[str, int]()
     scores["vex"] = 7
     scores["ash"] = 12
-    assert str(scores) == "SortedMap({\"ash\": 12, \"vex\": 7})"
+    assert str(scores) == """SortedMap({"ash": 12, "vex": 7})"""
     assert str(Deque.of([1, 2, 3])) == "Deque([1, 2, 3])"
 
 def main(stdout: Stdout):

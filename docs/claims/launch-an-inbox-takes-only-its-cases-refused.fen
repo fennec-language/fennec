@@ -9,8 +9,7 @@ def audio(inbox: Inbox[Sound], stdout: Stdout):
     for sound in inbox:
         match sound:
             # error: this `match` doesn't handle `Sound.StopAll`
-            case .Play(name):
-                stdout.print("play", name)
+            case .Play(name): stdout.print("play", name)
 
 def main(stdout: Stdout) fails Closed | Crashed:
     with launch((inbox) => audio(inbox, stdout))? as sounds:

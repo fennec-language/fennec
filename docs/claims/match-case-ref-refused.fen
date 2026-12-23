@@ -13,8 +13,7 @@ def click(ref widgets: list[Widget], widget_id: int):
             clicks += 1
             widgets.append(Widget(kind=.Label(text="more")))
             # error: you can't change `widgets` while a `ref` case changes `widgets[widget_id].kind`
-        case .Label(_):
-            return
+        case .Label(_): return
 
 def main(stdout: Stdout):
     mut widgets = [Widget(kind=.Button(clicks=0))]

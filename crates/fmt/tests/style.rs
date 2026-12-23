@@ -78,10 +78,37 @@ fn a_keyword_after_a_dot_is_written_as_a_name() {
 }
 
 #[test]
-fn match_arms_go_on_their_own_lines() {
+fn short_match_arms_sit_on_one_line() {
     check(
         "def area(shape: Shape):\n    match shape :\n        case .Circle(radius):PI*radius*radius\n        case -1 : 0.0\n        case _:\n            0.0\n",
-        "def area(shape: Shape):\n    match shape:\n        case .Circle(radius):\n            PI * radius * radius\n        case -1:\n            0.0\n        case _:\n            0.0\n",
+        "def area(shape: Shape):\n    match shape:\n        case .Circle(radius): PI * radius * radius\n        case -1: 0.0\n        case _: 0.0\n",
+    );
+}
+
+/// What keeps a `case` with one statement a block: a comment in it, a `:` of the statement's own, a
+/// second statement, or a line that doesn't fit.
+#[test]
+fn a_case_that_reads_badly_on_one_line_stays_a_block() {
+    let head = "def f(x: int):\n    match x:\n";
+    for body in [
+        "        case 1:\n            # Said here.\n            one()\n        case _: two()\n",
+        "        case 1:  # Said here.\n            one()\n        case _: two()\n",
+        "        case 1:\n            one()\n            # Said after.\n        case _: two()\n",
+        "        case _:\n            one()\n            # Said after.\n",
+        "        case 1:\n            if ready: return\n        case _: two()\n",
+        "        case 1:\n            one() except .Gone(): return\n        case _: two()\n",
+        "        case 1:\n            one()\n            two()\n        case _: two()\n",
+        "        case 1:\n            match y:\n                case _: two()\n        case _: two()\n",
+    ] {
+        check(&format!("{head}{body}"), &format!("{head}{body}"));
+    }
+    // A comment about the next `case` isn't in the one above it, and one after the statement stays
+    // after it.
+    check(
+        &format!(
+            "{head}        case 1:\n            one()  # why\n        # The rest.\n        case _:\n            two()\n"
+        ),
+        &format!("{head}        case 1: one()  # why\n        # The rest.\n        case _: two()\n"),
     );
 }
 
@@ -95,7 +122,7 @@ fn except_arms_format_as_match_arms() {
             "{head}    got = risky(True)  except  why :\n        case .NotFound():0\n        case   _:\n            stdout.print(why)\n            -1\n    return\n"
         ),
         &format!(
-            "{head}    got = risky(True) except why:\n        case .NotFound():\n            0\n        case _:\n            stdout.print(why)\n            -1\n    return\n"
+            "{head}    got = risky(True) except why:\n        case .NotFound(): 0\n        case _:\n            stdout.print(why)\n            -1\n    return\n"
         ),
     );
     // The same arms under `match` come out the same.
@@ -103,9 +130,7 @@ fn except_arms_format_as_match_arms() {
         &format!(
             "{head}    got = match why :\n        case .NotFound():0\n        case   _:\n            -1\n    return\n"
         ),
-        &format!(
-            "{head}    got = match why:\n        case .NotFound():\n            0\n        case _:\n            -1\n    return\n"
-        ),
+        &format!("{head}    got = match why:\n        case .NotFound(): 0\n        case _: -1\n    return\n"),
     );
     // Any failure named, with a block; one case on the line, giving a value or leaving; a bare
     // call's; and a `with` source's cleanup.
@@ -140,7 +165,7 @@ fn soft_keywords_get_their_spaces() {
     );
     check(
         "def f(x: int):\n    match -x:\n        case(a, b): a\n",
-        "def f(x: int):\n    match -x:\n        case (a, b):\n            a\n",
+        "def f(x: int):\n    match -x:\n        case (a, b): a\n",
     );
 }
 
@@ -347,7 +372,7 @@ fn a_lone_list_argument_hugs_its_call() {
 fn a_body_too_long_for_its_line_moves_below_it() {
     check(
         "def f(x: int):\n    match x:\n        case 1: stdout.print(f\"the problem is on line {line}, column {column}, look there right now!\")\n        case _: pass\n",
-        "def f(x: int):\n    match x:\n        case 1:\n            stdout.print(f\"the problem is on line {line}, column {column}, look there right now!\")\n        case _:\n            pass\n",
+        "def f(x: int):\n    match x:\n        case 1:\n            stdout.print(f\"the problem is on line {line}, column {column}, look there right now!\")\n        case _: pass\n",
     );
 }
 

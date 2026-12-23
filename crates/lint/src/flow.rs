@@ -4,7 +4,7 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind, UnaryOp};
 
 use crate::Lint;
-use crate::rewrites::{operand, replaceable, written};
+use crate::rewrites::{operand, raw, replaceable, written};
 use crate::sizes::{blocks, end_of, functions};
 
 /// Whether code after this statement in its block can never run.
@@ -123,7 +123,7 @@ fn return_bool(body: &[Stmt], sources: &Sources) -> Option<Lint> {
     };
     // A block's span can run on to the end of its last line, which has to stay.
     let whole = Span { start, end: end_of(std::slice::from_ref(last)) };
-    let text = written(sources, whole)?;
+    let text = raw(sources, whole)?;
     let trailing = u32::try_from(text.len() - text.trim_end().len()).ok()?;
     let span = Span { start, end: whole.end - trailing };
     let diagnostic =
@@ -182,7 +182,7 @@ fn same_branches(stmts: &[Stmt], sources: &Sources, found: &mut Vec<Lint>) {
 /// A block's source, to compare it with another at the same depth.
 fn body_text(stmts: &[Stmt], sources: &Sources) -> Option<String> {
     let start = stmts.first()?.span.start;
-    written(sources, Span { start, end: end_of(stmts) })
+    raw(sources, Span { start, end: end_of(stmts) })
 }
 
 /// A comparison read from its smaller side: `x >= 0` is `0 <= x`.
@@ -229,7 +229,7 @@ fn chained_compare(expr: &Expr, sources: &Sources) -> Option<Lint> {
         return None;
     }
     // Brackets around either, or a comment or a line's end between them, are left as they are.
-    if written(sources, Span { start: left.span.end, end: rhs.span.start })? != " and " {
+    if raw(sources, Span { start: left.span.end, end: rhs.span.start })? != " and " {
         return None;
     }
     let ExprKind::Binary { op: first, lhs: low, rhs: middle } = &left.kind else { return None };

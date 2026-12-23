@@ -59,6 +59,10 @@ pub(crate) struct OracleShare {
     forms: std::collections::BTreeMap<String, (usize, usize)>,
 }
 
+/// How many programs using a form the oracle may refuse before the form counts as one it doesn't
+/// model.
+const TRIES: usize = 5;
+
 /// The forms a program is made of: each name its tree is written with, as `Append`, `Summing` or
 /// `Shape`, read from the tree's `Debug`, so a form the generator learns is counted with no list to
 /// keep. A name inside a string the program holds isn't one, nor are `Some` and `None`.
@@ -98,41 +102,69 @@ fn forms(program: &ast::Program) -> std::collections::BTreeSet<String> {
 pub(crate) fn oracle_share(inputs: impl IntoIterator<Item = Vec<u8>>) -> OracleShare {
     let mut share = OracleShare::default();
     for input in inputs {
-        let program = generate::program(&input);
-        let outcome = fennec_oracle::run_source(&source::source(&program), "programs.fen");
-        share.programs += 1;
-        let ran = match outcome.ended {
-            fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why) => {
-                let first = why.lines().next().unwrap_or_default();
-                let kind: String = first.chars().filter(|c| !c.is_ascii_digit()).collect();
-                *share.refused.entry(kind).or_default() += 1;
-                false
-            }
-            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => true,
-            fennec_oracle::Ended::Invalid(why) => {
-                share.broken.push(format!("it doesn't check: {why}"));
-                false
-            }
-            fennec_oracle::Ended::OracleStopped => {
-                share.broken.push("the oracle itself stopped".to_owned());
-                false
-            }
-            fennec_oracle::Ended::OracleLost(what) => {
-                share.broken.push(format!("the oracle itself stopped: {what}"));
-                false
-            }
-        };
-        share.ran += usize::from(ran);
-        for form in forms(&program) {
-            let (used, compared) = share.forms.entry(form).or_default();
-            *used += 1;
-            *compared += usize::from(ran);
-        }
+        share.run(&generate::program(&input));
     }
     share
 }
 
 impl OracleShare {
+    /// Runs one program through the oracle alone and counts it.
+    fn run(&mut self, program: &ast::Program) {
+        let outcome = fennec_oracle::run_source(&source::source(program), "programs.fen");
+        self.programs += 1;
+        let ran = match outcome.ended {
+            fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why) => {
+                let first = why.lines().next().unwrap_or_default();
+                let kind: String = first.chars().filter(|c| !c.is_ascii_digit()).collect();
+                *self.refused.entry(kind).or_default() += 1;
+                false
+            }
+            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => true,
+            fennec_oracle::Ended::Invalid(why) => {
+                self.broken.push(format!("it doesn't check: {why}"));
+                false
+            }
+            fennec_oracle::Ended::OracleStopped => {
+                self.broken.push("the oracle itself stopped".to_owned());
+                false
+            }
+            fennec_oracle::Ended::OracleLost(what) => {
+                self.broken.push(format!("the oracle itself stopped: {what}"));
+                false
+            }
+        };
+        self.ran += usize::from(ran);
+        for form in forms(program) {
+            let (used, compared) = self.forms.entry(form).or_default();
+            *used += 1;
+            *compared += usize::from(ran);
+        }
+    }
+
+    /// Goes on through `more` for the forms the oracle ran no program with, running only the
+    /// programs that use one, until each has been in a program it ran or in `TRIES` it didn't. A
+    /// form a few programs in a thousand use may be in one program of a night's first, and that one
+    /// may be refused for something else, as `IndexMoved` was on 2026-12-14: that says nothing
+    /// about the form. One the oracle doesn't model is refused each time.
+    pub(crate) fn look_for_uncompared(&mut self, more: impl IntoIterator<Item = Vec<u8>>) {
+        for input in more {
+            let wanted: Vec<String> = self
+                .forms
+                .iter()
+                .filter(|(_, (used, compared))| *compared == 0 && *used < TRIES)
+                .map(|(form, _)| form.clone())
+                .collect();
+            if wanted.is_empty() {
+                return;
+            }
+            let program = generate::program(&input);
+            let used = forms(&program);
+            if wanted.iter().any(|form| used.contains(form)) {
+                self.run(&program);
+            }
+        }
+    }
+
     /// How many forms the programs used.
     pub(crate) fn forms_used(&self) -> usize {
         self.forms.len()
@@ -351,6 +383,33 @@ mod tests {
         }
         assert!(sure > 240, "sure of only {sure} of 256");
         assert!(failed > 0, "no program failed, so failures are never compared");
+    }
+
+    /// A form only a refused program used is looked for in further programs, until the oracle has run
+    /// one that uses it. One refused `TRIES` times is left as it is, and nothing is run for it.
+    #[test]
+    fn a_form_only_a_refused_program_used_is_looked_for_further() {
+        let inputs = || {
+            (0_u8..64).map(|seed| -> Vec<u8> {
+                (0_u8..160)
+                    .map(|at| at.wrapping_mul(seed).wrapping_add(seed.rotate_left(5)) ^ at.rotate_left(2))
+                    .collect()
+            })
+        };
+        let form = inputs()
+            .flat_map(|input| forms(&generate::program(&input)))
+            .find(|form| form == "Append")
+            .expect("some program appends");
+        let mut share = super::OracleShare::default();
+        share.forms.insert(form.clone(), (1, 0));
+        share.look_for_uncompared(inputs());
+        assert_eq!(share.forms[&form], (2, 1), "{share}");
+        assert_eq!(share.programs, 1, "a program without the form isn't run");
+
+        let mut refused = super::OracleShare::default();
+        refused.forms.insert(form, (super::TRIES, 0));
+        refused.look_for_uncompared(inputs());
+        assert_eq!(refused.programs, 0, "a form refused so often is one the oracle doesn't model");
     }
 
     /// The least share of random programs, in percent, the oracle has to run. It refuses the rest,

@@ -212,8 +212,17 @@ fn oracle_share(args: &[&str]) -> Result<ExitCode, String> {
     let corpus = target.corpus(&repository());
     let count = if options.inputs == u64::MAX { 200 } else { options.inputs };
     let inputs = (0..count).map(|number| mutate::input(&corpus, target.tokens, options.seed, number));
-    let share = programs::oracle_share(inputs);
+    let mut share = programs::oracle_share(inputs);
     println!("{}: {share}", target.name);
+    // Writing a program is quick and running it isn't, and this runs few, so it looks far.
+    let further = count..count.saturating_mul(50);
+    let broken = share.broken.len();
+    share.look_for_uncompared(
+        further.map(|number| mutate::input(&corpus, target.tokens, options.seed, number)),
+    );
+    if share.broken.len() > broken {
+        println!("{}: with the programs run to look for a form, {share}", target.name);
+    }
     // A form only refused programs used: its programs are built and run, but nothing holds what
     // they print to the oracle, and the newest forms are the likeliest to be both wrong and
     // refused. The share's floor counts programs, so it can't see this.

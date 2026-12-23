@@ -40,6 +40,9 @@ impl Captures {
 pub enum Anchor {
     /// The match can start anywhere.
     Search,
+    /// The match can start anywhere, but one starting where the search does takes at least a
+    /// character: how a search goes on after an empty match there.
+    Past,
     /// The match must start where the search does.
     Start,
     /// The match must start where the search does and run to the end of the text.
@@ -91,15 +94,16 @@ impl Regex {
         vm::run(&self.program, text, start, anchor)
     }
 
-    /// Every match in `text`, left to right, without overlaps. After an empty match the
-    /// next search starts a character later, as Python's `findall` does.
+    /// Every match in `text`, left to right, without overlaps. After an empty match, what's
+    /// looked for next is one that isn't empty there, or any further on, as Python's `findall` does.
     pub fn find_all(&self, text: &str) -> Vec<Captures> {
         let mut found = Vec::new();
         let mut start = 0;
-        while start <= text.len() {
-            let Some(captures) = self.find_at(text, start, Anchor::Search) else { break };
+        let mut anchor = Anchor::Search;
+        while let Some(captures) = self.find_at(text, start, anchor) {
             let (from, to) = captures.whole();
-            start = if to == from { next_boundary(text, to) } else { to };
+            start = to;
+            anchor = if to == from { Anchor::Past } else { Anchor::Search };
             found.push(captures);
         }
         found
@@ -117,9 +121,4 @@ fn commas(n: u64) -> String {
         out.push(digit);
     }
     out
-}
-
-/// The byte offset of the character after the one at `at`, or past the end.
-fn next_boundary(text: &str, at: usize) -> usize {
-    text.get(at..).and_then(|rest| rest.chars().next()).map_or(at + 1, |c| at + c.len_utf8())
 }

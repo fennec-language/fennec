@@ -149,17 +149,18 @@ fn assigned_only(stmts: &[Stmt], counts: &mut HashMap<String, i64>) {
 fn unused_names(stmts: &[Stmt], counts: &HashMap<String, i64>, found: &mut Vec<Lint>) {
     let last = stmts.len().saturating_sub(1);
     for (at, stmt) in stmts.iter().enumerate() {
-        if let StmtKind::Assign { target, op: None, value, .. } = &stmt.kind
-            && let ExprKind::Name(name) = &target.kind
+        if let StmtKind::Assign { target, op: None, .. } = &stmt.kind
+            && let ExprKind::Name(written) = &target.kind
             && at != last
-            && !name.starts_with('_')
-            && counts.get(name).is_some_and(|reads| *reads <= 0)
+            && !written.starts_with('_')
+            && counts.get(written).is_some_and(|reads| *reads <= 0)
         {
             // The value is kept, as `_ = ...`: working it out may do something, as a call that
             // prints does, and a value that isn't used, left alone, doesn't compile.
-            let name_and_equals = Span { start: stmt.span.start, end: value.span.start };
-            let diagnostic = Diagnostic::new(format!("nothing reads `{name}`"), target.span)
-                .with_fix(name_and_equals, "_ = ");
+            // A type written with the name stays, since the value may need it, as `{}` does.
+            let name = Span { start: stmt.span.start, end: target.span.end };
+            let diagnostic =
+                Diagnostic::new(format!("nothing reads `{written}`"), target.span).with_fix(name, "_");
             found.push(Lint::new("unused-name", diagnostic));
         }
         for block in blocks(stmt) {
@@ -294,7 +295,7 @@ fn needless_mut(stmts: &[Stmt], changed: &HashSet<String>, sources: &Sources, fo
             && !changed.contains(name)
         {
             let word = Span { start: stmt.span.start, end: target.span.start };
-            if crate::rewrites::written(sources, word).is_some_and(|text| text.trim_end() == "mut") {
+            if crate::rewrites::raw(sources, word).is_some_and(|text| text.trim_end() == "mut") {
                 let diagnostic =
                     Diagnostic::new(format!("nothing changes `{name}`, so it isn't `mut`"), target.span)
                         .with_fix(word, "");

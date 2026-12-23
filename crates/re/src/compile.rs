@@ -51,7 +51,7 @@ pub(crate) fn size(node: &Node) -> u64 {
             let one = size(node);
             let required = one.saturating_mul(u64::from(*min));
             match max {
-                // A split, the part, and a jump back.
+                // A split, the part, and a jump back or a second split.
                 None => required.saturating_add(one).saturating_add(2),
                 // A split and the part for each optional copy.
                 Some(max) => {
@@ -59,6 +59,18 @@ pub(crate) fn size(node: &Node) -> u64 {
                 }
             }
         }
+    }
+}
+
+/// Whether `node` can match without taking a character.
+fn can_be_empty(node: &Node) -> bool {
+    match node {
+        Node::Empty | Node::Look(_) => true,
+        Node::Char(_) | Node::Any | Node::Class(_) => false,
+        Node::Group(_, inner) => can_be_empty(inner),
+        Node::Concat(parts) => parts.iter().all(can_be_empty),
+        Node::Alt(options) => options.iter().any(can_be_empty),
+        Node::Repeat { node, min, .. } => *min == 0 || can_be_empty(node),
     }
 }
 
@@ -163,7 +175,17 @@ impl Compiler {
             None => {
                 let split = self.push(Inst::Split(0, 0))?;
                 self.node(node)?;
-                self.push(Inst::Jump(split))?;
+                // A time round that took nothing ends the repeat, as in Python. Back at `split`,
+                // which it has been at since the last character, its thread would be dropped for
+                // one the pattern likes less, so a part that can take nothing gets a split of its
+                // own to end at: `(|a)*` takes nothing before an `a`, as `(|a)` does.
+                if can_be_empty(node) {
+                    let again = self.push(Inst::Split(0, 0))?;
+                    let past = self.here();
+                    self.aim(again, split + 1, past, greedy);
+                } else {
+                    self.push(Inst::Jump(split))?;
+                }
                 let past = self.here();
                 self.aim(split, split + 1, past, greedy);
             }

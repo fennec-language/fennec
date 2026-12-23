@@ -192,6 +192,7 @@ pub(crate) fn run(program: &Program, text: &str, start: usize, anchor: Anchor) -
 const SEARCH: u8 = 0;
 const START: u8 = 1;
 const BOTH: u8 = 2;
+const PAST: u8 = 3;
 
 /// [`search_as`] for `anchor`. Each anchor gets a copy of its own, its tests at each position
 /// folded away, as a program calling the engine with one anchor gets: one copy for every exported
@@ -208,11 +209,12 @@ fn search(
         Anchor::Search => search_as::<SEARCH>(scratch, program, text, start),
         Anchor::Start => search_as::<START>(scratch, program, text, start),
         Anchor::Both => search_as::<BOTH>(scratch, program, text, start),
+        Anchor::Past => search_as::<PAST>(scratch, program, text, start),
     }
 }
 
-/// The match the pattern prefers from `start`, anchored as `ANCHOR`, one of [`SEARCH`], [`START`]
-/// and [`BOTH`], says.
+/// The match the pattern prefers from `start`, anchored as `ANCHOR`, one of [`SEARCH`], [`START`],
+/// [`BOTH`] and [`PAST`], says.
 fn search_as<const ANCHOR: u8>(
     scratch: &mut Scratch,
     program: &Program,
@@ -225,15 +227,16 @@ fn search_as<const ANCHOR: u8>(
     next.start(program.insts.len());
     slots.clear();
     slots.resize(width, None);
+    let anywhere = ANCHOR == SEARCH || ANCHOR == PAST;
     let mut matched = false;
     let mut pos = start;
     loop {
-        if !matched && (ANCHOR == SEARCH || pos == start) {
+        if !matched && (anywhere || pos == start) {
             slots.fill(None);
             current.add(program, 0, slots, text, pos);
         }
         // With no thread alive, only a search that hasn't matched yet can still start one.
-        if current.list.is_empty() && (matched || ANCHOR != SEARCH) {
+        if current.list.is_empty() && (matched || !anywhere) {
             break;
         }
         let c = text.get(pos..).and_then(|rest| rest.chars().next());
@@ -241,7 +244,8 @@ fn search_as<const ANCHOR: u8>(
         for (at, pc) in current.list.iter().enumerate() {
             let takes = match (program.insts.get(*pc), c) {
                 (Some(Inst::Match), _) => {
-                    if ANCHOR == BOTH && pos != text.len() {
+                    // At `start`, a match has taken nothing yet.
+                    if (ANCHOR == BOTH && pos != text.len()) || (ANCHOR == PAST && pos == start) {
                         continue;
                     }
                     // Threads after this one are ones the pattern likes less.

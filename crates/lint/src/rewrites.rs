@@ -4,35 +4,101 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use fennec_syntax::{
-    BinOp, Diagnostic, Expr, ExprKind, FStrPart, FnDef, Module, Pattern, Sources, Span, Stmt, StmtKind,
-    UnaryOp,
+    BinOp, Diagnostic, Edit, Expr, ExprKind, FStrPart, FnDef, Module, Pattern, Sources, Span, Stmt, StmtKind,
+    TokenKind, UnaryOp, lex_source,
 };
 
 use crate::Lint;
 use crate::sizes::{blocks, functions};
 
-/// The source an expression was written as.
-pub(crate) fn written(sources: &Sources, span: Span) -> Option<String> {
+/// The source in `span`, as it is.
+pub(crate) fn raw(sources: &Sources, span: Span) -> Option<String> {
     let (_, text, base) = sources.file_at(span)?;
     let start = usize::try_from(span.start.checked_sub(base)?).ok()?;
     let end = usize::try_from(span.end.checked_sub(base)?).ok()?;
     Some(text.get(start..end)?.to_owned())
 }
 
-/// Whether an expression's source can be replaced whole. Spans leave out the brackets around a
-/// leading or trailing operand, so `(a or b) == True` starts inside its bracket. Those are left
-/// alone rather than broken.
-pub(crate) fn replaceable(sources: &Sources, expr: &Expr) -> bool {
-    written(sources, expr.span).is_some_and(|text| {
-        let mut depth = 0_i32;
-        for ch in text.chars() {
-            depth += i32::from(ch == '(') - i32::from(ch == ')');
-            if depth < 0 {
-                return false;
-            }
+/// The source an expression was written as. Its span leaves out a bracket it starts or ends with,
+/// one around its first or last operand, but not that bracket's other half: `(a or b) == c` starts
+/// at `a`. Those brackets are part of what was written, so they're put back.
+pub(crate) fn written(sources: &Sources, span: Span) -> Option<String> {
+    let text = raw(sources, span)?;
+    match lone_brackets(&text)? {
+        (0, 0) => Some(text),
+        lone => raw(sources, widened(sources, span, lone)?),
+    }
+}
+
+/// `span` with the `opened` brackets just after it that close ones in it, and the `closed` ones just
+/// before it that ones in it close.
+fn widened(sources: &Sources, span: Span, (opened, closed): (usize, usize)) -> Option<Span> {
+    let (_, file, base) = sources.file_at(span)?;
+    let mut start = usize::try_from(span.start.checked_sub(base)?).ok()?;
+    let mut end = usize::try_from(span.end.checked_sub(base)?).ok()?;
+    for _ in 0..closed {
+        start = file.get(..start)?.trim_end().strip_suffix('(')?.len();
+    }
+    for _ in 0..opened {
+        end = file.len() - file.get(end..)?.trim_start().strip_prefix(')')?.len();
+    }
+    Some(Span { start: base + u32::try_from(start).ok()?, end: base + u32::try_from(end).ok()? })
+}
+
+/// Lints whose fixes leave no bracket without its other half. A fix takes the place of some
+/// expression or statement by its span, which leaves out a bracket it starts or ends with, as the
+/// last one of `while (i < n):`. So the fix takes that one too, or, where something else is in
+/// between, there is no fix.
+pub(crate) fn with_whole_brackets(mut found: Vec<Lint>, sources: &Sources) -> Vec<Lint> {
+    for lint in &mut found {
+        let fixes = &mut lint.diagnostic.fixes;
+        if let Some(whole) = whole_brackets(fixes, sources) {
+            *fixes = whole;
+        } else {
+            fixes.clear();
         }
-        depth == 0
-    })
+    }
+    found
+}
+
+fn whole_brackets(fixes: &[Edit], sources: &Sources) -> Option<Vec<Edit>> {
+    let mut whole = Vec::new();
+    for fix in fixes {
+        let (before, after) = (lone_brackets(&raw(sources, fix.span)?)?, lone_brackets(&fix.text)?);
+        let lone = (before.0.saturating_sub(after.0), before.1.saturating_sub(after.1));
+        whole.push(Edit { span: widened(sources, fix.span, lone)?, text: fix.text.clone() });
+    }
+    Some(whole)
+}
+
+/// How many `(` in `text` have no `)` after them there, and how many `)` have no `(` before them,
+/// or `None` if it can't be read alone. One in a string or a comment isn't a bracket.
+fn lone_brackets(text: &str) -> Option<(usize, usize)> {
+    if !text.contains(['(', ')']) {
+        return Some((0, 0));
+    }
+    // Read inside brackets of its own, where a line's end and its indent mean nothing.
+    let around = text.matches(')').count() + 1;
+    let inside = format!("{}{text}", "(".repeat(around));
+    let (mut opened, mut closed) = (0, 0);
+    for token in lex_source(&inside).ok()?.tokens.iter().skip(around) {
+        if token.kind != TokenKind::Punct {
+            continue;
+        }
+        match inside.get(token.span.start as usize..token.span.end as usize)? {
+            "(" => opened += 1,
+            ")" if opened > 0 => opened -= 1,
+            ")" => closed += 1,
+            _ => {}
+        }
+    }
+    Some((opened, closed))
+}
+
+/// Whether an expression's source can be replaced whole: its span leaves out no bracket whose other
+/// half is in it, as that of `(a or b) == True` does. Those are left alone rather than broken.
+pub(crate) fn replaceable(sources: &Sources, expr: &Expr) -> bool {
+    raw(sources, expr.span).and_then(|text| lone_brackets(&text)) == Some((0, 0))
 }
 
 /// The source of an operand that's going beside a new operator, in brackets if it needs them:

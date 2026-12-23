@@ -248,6 +248,7 @@ unions.fen
 values.fen
 vectors.fen
 where_rules.fen
+whitespace_from_python.fen
 whole_numbers.fen
 with_in_an_except_block.fen
 with_left_from_a_loop.fen

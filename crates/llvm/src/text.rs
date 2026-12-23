@@ -10,6 +10,14 @@ use fennec_syntax::{BinOp, Span};
 use crate::emit::{Emit, HEADER_ACCESS};
 use crate::kinds::Kind;
 
+/// LLVM text that sets `%name` to whether the ASCII `byte` is whitespace: one from a tab to a
+/// carriage return, or from the first of the four separators to a space, 28 to 32.
+pub(crate) fn space_test(byte: &str, name: &str) -> String {
+    format!(
+        "  %{name}_off = sub i8 {byte}, 9\n  %{name}_ctl = icmp ult i8 %{name}_off, 5\n  %{name}_past = sub i8 {byte}, 28\n  %{name}_sp = icmp ult i8 %{name}_past, 5\n  %{name} = or i1 %{name}_ctl, %{name}_sp\n"
+    )
+}
+
 /// How a value of one of several types is written: as itself, as `print` and `str` write it, or
 /// as it's shown inside a list or a failure's message, a string member quoted.
 #[derive(Clone, Copy)]
@@ -1163,13 +1171,7 @@ impl Emit<'_, '_, '_> {
         self.declare("declare ptr @fennec_str_strip(ptr, i64) nounwind");
         self.declare("declare ptr @fennec_str_with_room(i64) nounwind");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
-        // A space, a tab, a line feed, a vertical tab, a form feed or a carriage return.
-        let space = |byte: &str, name: &str| {
-            format!(
-                "  %{name}_off = sub i8 {byte}, 9\n  %{name}_ctl = icmp ult i8 %{name}_off, 5\n  %{name}_sp = icmp eq i8 {byte}, 32\n  %{name} = or i1 %{name}_ctl, %{name}_sp\n"
-            )
-        };
-        let (front, back) = (space("%fb", "fw"), space("%bb", "bw"));
+        let (front, back) = (space_test("%fb", "fw"), space_test("%bb", "bw"));
         self.retain_helper();
         self.module.add_helper(
             "fen_strip",

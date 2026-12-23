@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`strip()` and `split()` take the same whitespace `isspace()` does,** which is Python's: the four separators from 28 to 31, as `"\u001c"`, were left in.
+- **`total += items.pop()` says "this might be None" at `items.pop()`,** not at `total`.
 - **A value can be stored inside itself,** as `many[0].folders = many` or `one.folders[0] = one`: what goes in is the value as it was. It went in as the same value that held it, so printing it never ended, and it was never let go of.
 - **An index from the end works anywhere along a place that's changed,** as in `teams[-1].scores[0].add(4)`. That stopped with `index -1 is out of range`.
 - **A crash lets go of everything when a place is out of another,** as `row` is in `for ref row in cell.grid` inside `for ref cell in cells`, where `grid` is an array. The list `row` had become was never let go of, so a server lost it at each crash.

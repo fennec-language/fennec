@@ -372,6 +372,7 @@ parameter-with-default-passed-name | refused | docs/claims/defaults-by-name-refu
 empty-collection-default-constructor-items | runs | docs/claims/defaults-by-name.fen
 some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-positional-refused.fen docs/claims/bare-bool-among-positional.fen
 call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
+arguments-without-name-first | refused | docs/claims/unnamed-after-named-refused.fen docs/claims/unnamed-after-named.fen
 binary-operators | runs | docs/claims/binary-operators.fen
 each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
 type-may-define-each-operator | runs | docs/claims/operators-by-right-hand-type.fen docs/claims/every-operator-on-a-type.fen

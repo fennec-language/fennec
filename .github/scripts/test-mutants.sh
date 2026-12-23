@@ -207,6 +207,14 @@ check "a change to holds.rs runs the kit tests" yes \
   "$(tests_for crates/check/src/holds.rs | tail -n 1 | grep -qF 'test(=cli::a_kits_grants_belong_to_its_source_not_its_name)' && echo yes || echo no)"
 check "a change to what builds programs keeps llvm's whole sample" yes \
   "$(tests_for crates/check/src/call.rs crates/ir/src/lower.rs | tail -n 1 | grep -qF 'test(/^llvm::.*[ghnowx]$/)' && echo yes || echo no)"
+check "a mutant in fennec-llvm runs its tests for the changed files and a sample" yes \
+  "$(tests_for crates/llvm/src/text.rs crates/rt/src/embed/dicts.rs crates/rt/src/embed/dicts/tests.rs | tail -n 1 | grep -qF '(package(fennec-llvm) & (test(/^(dicts|text)::/) | test(/[gx]$/)))' && echo yes || echo no)"
+check "and llvm's modules named for them, a third of its sample, and nothing the checker says" yes \
+  "$(tests_for crates/llvm/src/text.rs crates/rt/src/embed/dicts.rs | tail -n 1 | grep -F 'test(/^llvm::(dicts|text)::/)' | grep -F 'test(/^llvm::.*[gx]$/)' | grep -vqF 'newcomers' && echo yes || echo no)"
+check "but its whole set when what comes before it changed too" yes \
+  "$(tests_for crates/llvm/src/text.rs crates/ir/src/lower.rs | tail -n 1 | grep -F 'package(fennec-llvm) |' | grep -F 'newcomers' | grep -qF 'test(/^llvm::.*[ghnowx]$/)' && echo yes || echo no)"
+check "the nightly's fennec-llvm runs all of its tests" yes \
+  "$("$here/mutants-tests.sh" fennec-llvm | tail -n 1 | grep -F 'package(fennec-llvm) |' | grep -qF 'newcomers' && echo yes || echo no)"
 check "the nightly's fennec-check runs all of its tests and the kit tests" yes \
   "$("$here/mutants-tests.sh" fennec-check | tail -n 1 | grep -F 'package(fennec-check) |' | grep -qF 'cli::a_kits_grants' && echo yes || echo no)"
 

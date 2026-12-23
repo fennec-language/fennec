@@ -37,8 +37,14 @@
 # - `cli::`'s tests of what each kit holds run only when `holds.rs` changed;
 # - and when nothing that builds or runs a program changed (`fennec`, `fennec-ir`, `fennec-llvm`,
 #   `fennec-rt`, the runtime or `fennec-build`), `llvm::`'s sample is a third as big.
+# - and when nothing changed but what makes a checked program run (`fennec-llvm`, `fennec-rt` and
+#   the runtime), a mutant runs `llvm::`'s tests in the modules named for the changed files, the
+#   smaller sample of the rest and none of what the checker says; and in `fennec-llvm`, its unit
+#   tests in those modules and that sample of the rest.
 # So #2888's 69 mutants in `fennec-check` and `fennec-lsp` run 305 tests and 454 s of test time
-# each, where they would have run 802 and 1,714 s, and fit its job (2026-12-02).
+# each, where they would have run 802 and 1,714 s, and fit its job (2026-12-02). And #3340's 51 in
+# `fennec-llvm` and `fennec-rt` run 924 tests and 416 s of test time each, where they
+# would have run 1,057 and 1,526 s, and had no verdict (2026-12-23).
 #
 # `fennec-fuzz` is the tests' oracle, and its own tests are a mutant's whole set there: nothing
 # depends on it, so `fennec`'s tests can't catch one, and they aren't added for it. Its own tests
@@ -53,6 +59,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 fuzz='package(fennec-fuzz)'
 check='package(fennec-check)'
+llvm='package(fennec-llvm)'
+# Whether what the checker says is tested, and which of `llvm::`'s modules run whole.
+says=1
+llvm_modules=
 # The sample of `llvm::`, by the last letter of a test's name, and whether `cli::`'s tests of what
 # each kit holds run: everything, unless a diff narrows them.
 llvm_sample=ghnowx
@@ -92,6 +102,19 @@ if [ "${1:-}" = --diff ]; then
   # that end in g or x, 25 tests and 74 s, where the whole sample was 93 and 462 s, one of them
   # 136 s, more than a checker-sized change's mutant can take.
   grep -qE '^\+\+\+ b/crates/(fennec|ir|llvm|rt|runtime|build)/' "$2" || llvm_sample=gx
+  # A change only to what makes a checked program run can't change what the checker says, and its
+  # tests are the ones its files' names say, with the smaller sample. All of `fennec-llvm`'s 157
+  # tests are 516 s, two of them 214 s.
+  if ! grep -E '^\+\+\+ b/crates/' "$2" | grep -qvE '^\+\+\+ b/crates/(llvm|rt|runtime)/'; then
+    changed=$(sed -nE 's#^\+\+\+ b/crates/(llvm|rt|runtime)/src/(.*/)?([^/.]+)\.rs$#\3#p' "$2" |
+      { grep -vxE 'lib|tests' || true; } | sort -u | paste -sd '|' -)
+    if [ -n "$changed" ]; then
+      says=0
+      llvm_sample=gx
+      llvm_modules=$changed
+      llvm="(package(fennec-llvm) & (test(/^($changed)::/) | test(/[gx]\$/)))"
+    fi
+  fi
   # A package is a folder under `crates/` with a `Cargo.toml`, named by its `name =`.
   # Read whole first: from `< <( )`, a diff that couldn't be read was lost, and gave no packages.
   folders=$(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
@@ -103,8 +126,12 @@ if [ "${1:-}" = --diff ]; then
   done <<< "$folders"
   set -- ${packages[@]+"${packages[@]}"}
 fi
-end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'
-end_to_end+=' | test(=examples::error_examples_the_checker_catches_fail_with_their_expected_message)'
+end_to_end='test(/^executables::/)'
+if [ "$says" -eq 1 ]; then
+  end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'
+  end_to_end+=' | test(=examples::error_examples_the_checker_catches_fail_with_their_expected_message)'
+fi
+[ -z "$llvm_modules" ] || end_to_end+=" | test(/^llvm::($llvm_modules)::/)"
 end_to_end+=" | test(/^llvm::.*[$llvm_sample]\$/)"
 end_to_end+=' | test(=llvm::lists::changing_an_item_doesnt_show_through_a_copy)'
 end_to_end+=' | test(=llvm::dicts::a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone)'
@@ -145,6 +172,11 @@ for package in "$@"; do
     fennec-check)
       built+=(fennec-check)
       filters+=("$check")
+      end_to_end_too=1
+      ;;
+    fennec-llvm)
+      built+=(fennec-llvm)
+      filters+=("$llvm")
       end_to_end_too=1
       ;;
     *)

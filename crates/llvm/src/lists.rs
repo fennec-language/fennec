@@ -1815,7 +1815,8 @@ impl Emit<'_, '_, '_> {
                 }
                 // Anywhere else the check covers, its flag decides at the read.
                 Some((_, flag)) => self.ranged_position((list, &length), Some(&flag), index, span),
-                None => self.position_checked(&length, index, span),
+                None if self.indexes_here(index_operand) => self.position_checked(&length, index, span),
+                None => self.position_in(&length, index, span),
             },
         };
         if let Some(fact) = fact {
@@ -2004,6 +2005,15 @@ impl Emit<'_, '_, '_> {
         let position = self.temp();
         self.line(&format!("{position} = phi i64 [ {index}, %{inside_in} ], [ {checked}, %{checked_in} ]"));
         position
+    }
+
+    /// Whether this is the index of the instruction being written, which what's proven there is
+    /// of. A place with more steps than one, as `parts[-1].cores[0]` is, is walked at its last.
+    fn indexes_here(&self, given: &Operand) -> bool {
+        let (block, at) = self.at;
+        let inst = self.function.blocks.get(block).and_then(|block| block.insts.get(at));
+        matches!(inst.map(|inst| &inst.kind),
+            Some(InstKind::GetIndex { index, .. } | InstKind::SetIndex { index, .. }) if index == given)
     }
 
     /// Whether the index of the instruction being written is proven not negative (see `signs`).

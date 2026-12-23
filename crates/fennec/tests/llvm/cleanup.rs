@@ -328,9 +328,10 @@ fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Resul
     let main = MAIN_AND_BENCH_HOLD_GENERATORS.replace("BLOCK", "def main(stdout: Stdout):");
     let bench = MAIN_AND_BENCH_HOLD_GENERATORS
         .replace("BLOCK", "def main(stdout: Stdout):\n    stdout.print(\"main\")\n\nbench \"held\":");
-    for (name, source, command) in
-        [("main_holds_generators", main, "run"), ("bench_holds_generators", bench, "bench")]
-    {
+    for (name, source, command, says) in [
+        ("main_holds_generators", main, "run", "`main` failed: Oops(code=1)"),
+        ("bench_holds_generators", bench, "bench", "the bench failed with Oops(code=1)"),
+    ] {
         let dir = folder(name)?;
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
@@ -338,7 +339,7 @@ fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Resul
         std::fs::remove_dir_all(&dir)?;
         let said =
             format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
-        assert!(said.contains("`main` failed: Oops(code=1)"), "{name}: {said}");
+        assert!(said.contains(says), "{name}: {said}");
         assert!(!said.contains("assertion failed"), "{name}: {said}");
     }
     // A `fail` written in a held block, here a `for ref` loop's, fails once the loop's item is

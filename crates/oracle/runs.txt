@@ -38,6 +38,7 @@ durations.fen
 early_returns.fen
 else_block.fen
 else_leaves.fen
+ends_of_nested_lists.fen
 entropy.fen
 enum_methods.fen
 enum_names_shown.fen

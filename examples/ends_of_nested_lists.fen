@@ -1,0 +1,27 @@
+## An index from the end, anywhere along a place that's changed.
+
+struct Score:
+    marks: list[int]
+
+    def add(ref self, mark: int):
+        self.marks.append(mark)
+
+struct Team:
+    scores: list[Score]
+
+def raised(ref marks: list[int], by: int) -> int:
+    for ref mark in marks:
+        mark += by
+    return len(marks)
+
+def main(stdout: Stdout):
+    mut teams = [Team(scores=[Score(marks=[1])]), Team(scores=[Score(marks=[2]), Score(marks=[3])])]
+    teams[-1].scores[0].add(4)
+    stdout.print(teams[-1])
+    teams[-2].scores[0].add(5)
+    count = raised(ref teams[-1].scores[1].marks, by=10)
+    stdout.print(count, teams)
+    first = 0
+    mut rows = [[[1], [2]], [[3], [4]]]
+    count_of_row = raised(ref rows[-1][first], by=1) + raised(ref rows[first][-1], by=2)
+    stdout.print(count_of_row, rows)

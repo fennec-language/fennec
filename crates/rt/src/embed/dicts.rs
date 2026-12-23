@@ -1843,12 +1843,20 @@ thread_local! {
 /// fit. Native code writes a value's words before the runtime can look at how wide it is, so a
 /// buffer left by another run, of a narrower kind, would be written past its end.
 pub(super) fn value_buffer_of<T>(state: &State, with: impl FnOnce(&[std::cell::Cell<u64>]) -> T) -> T {
-    let buffer = state.dict_value.get_or_init(|| {
-        let widest = state.tables.elements.iter().map(|element| element.words()).max().unwrap_or(0);
+    with(value_buffer_in(&state.dict_value, &state.tables))
+}
+
+/// [`value_buffer_of`]'s buffer, given the two fields of the state it reads, so a send can borrow
+/// the state's others beside them.
+pub(super) fn value_buffer_in<'s>(
+    dict_value: &'s std::cell::OnceCell<Box<[std::cell::Cell<u64>]>>,
+    tables: &super::Tables,
+) -> &'s [std::cell::Cell<u64>] {
+    dict_value.get_or_init(|| {
+        let widest = tables.elements.iter().map(|element| element.words()).max().unwrap_or(0);
         // A key held in place goes in here too, with its value after it.
         (0..2 * widest.max(1)).map(|_| std::cell::Cell::new(0)).collect()
-    });
-    with(buffer)
+    })
 }
 
 /// A dict's key and value in place are wider than this run's buffer, which has room for two of the

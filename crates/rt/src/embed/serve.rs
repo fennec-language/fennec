@@ -1902,10 +1902,10 @@ impl Io {
 
     /// Runs each task that was ready when it was called until it parks or ends. One that parks to
     /// let others run goes after them, for the next call: the worker takes a job between, and
-    /// tasks take turns.
-    pub(in crate::embed) fn run_ready(&mut self) {
+    /// tasks take turns. Gives back whether there was any.
+    pub(in crate::embed) fn run_ready(&mut self) -> bool {
         if self.ready.is_empty() {
-            return;
+            return false;
         }
         for _ in 0..self.ready.len() {
             let Some((task, wake)) = self.ready.pop_front() else { break };
@@ -1954,6 +1954,7 @@ impl Io {
         }
         // What the tasks that just ran printed comes out before this worker goes on.
         super::write_kept_output();
+        true
     }
 
     /// `task` has parked on `token`: its wait goes in `waiting`, with what it said it waits for and,

@@ -15,7 +15,7 @@
 //! - **To every listener:** a channel made `to=.Every` gives each listener every message, instead of
 //!   one receiver each (see `every`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -76,7 +76,7 @@ struct Channel {
 
 #[derive(Default)]
 struct Queue {
-    messages: VecDeque<Message>,
+    messages: Ring,
     closed: bool,
     /// Parked tasks waiting for room, and for a message, to wake when there may be one.
     senders: Vec<Waiter>,
@@ -91,17 +91,70 @@ struct Queue {
 }
 
 /// The threads asleep on a channel, by what each waits for.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Asleep {
-    for_room: usize,
-    for_a_message: usize,
+    for_room: Sleepers,
+    for_a_message: Sleepers,
+}
+
+impl Asleep {
+    fn on(&mut self, side: Side) -> &mut Sleepers {
+        match side {
+            Side::Sending => &mut self.for_room,
+            Side::Receiving => &mut self.for_a_message,
+        }
+    }
+}
+
+/// The threads asleep on one side of a channel that nobody has told to look again yet.
+///
+/// Each is told once. One that's been told is awake only once the system has got to it, and it was
+/// counted as asleep until then: every message that crossed meanwhile told it again, a system call
+/// each, 12,000 times for 2,000 sleeps in `chat_server`.
+#[derive(Default)]
+struct Sleepers {
+    untold: usize,
+    /// How many times they've been told, for one that wakes to know whether it was.
+    times: u64,
+}
+
+impl Sleepers {
+    /// Counts a thread about to sleep, giving what `told_since` and `woke` ask for.
+    fn sleeps(&mut self) -> u64 {
+        self.untold += 1;
+        self.times
+    }
+
+    /// Whether there's anyone to tell. If there is, they're counted as told, and whoever asks
+    /// tells them all.
+    fn tells(&mut self) -> bool {
+        let anyone = self.untold > 0;
+        self.untold = 0;
+        self.times += u64::from(anyone);
+        anyone
+    }
+
+    /// Whether a thread that went to sleep at `slept` has been told since. It isn't counted then,
+    /// so it can't sleep on.
+    fn told_since(&self, slept: u64) -> bool {
+        self.times != slept
+    }
+
+    /// The thread that went to sleep at `slept` is awake, or didn't sleep after all: told, or woken
+    /// another way, by its time running out or a change under the tasks it launched.
+    fn woke(&mut self, slept: u64) {
+        if !self.told_since(slept) {
+            debug_assert!(self.untold > 0, "a thread woke on a channel that didn't count it asleep");
+            self.untold -= 1;
+        }
+    }
 }
 
 impl Channel {
     /// Tells the threads asleep on it to look again, when `anyone` are: what a change to its queue
     /// does once the queue's let go of, with what `asleep` said while it was held.
-    fn tell(&self, anyone: usize) {
-        if anyone == 0 {
+    fn tell(&self, anyone: bool) {
+        if !anyone {
             return;
         }
         #[cfg(test)]
@@ -139,17 +192,23 @@ static NEXT: AtomicI64 = AtomicI64::new(1);
 /// How many channels a thread keeps to find again: one place each, by its number's last bits.
 const FOUND_KEPT: usize = 64;
 
+/// A channel this thread found. The thread's own count of it, in the `Rc`, is what goes up and down
+/// at every look, where the count every thread shares did: in the way of the threads at the
+/// channel's other end each time, for a quarter of what a message cost.
+type Found = std::rc::Rc<Arc<Channel>>;
+
 /// A channel kept to find again, by its whole number, which is checked at every look: two numbers
 /// with the same last bits share a place, and each finds only its own.
-type Kept = Option<(i64, std::sync::Weak<Channel>)>;
+type Kept = Option<(i64, Found)>;
 
 thread_local! {
     /// The channels this thread found lately, kept to find again without taking `CHANNELS`' lock,
     /// which every thread's sends and receives took each time, and waited on each other for.
     ///
     /// One place for each, picked by the number's last bits, where a map kept them and was hashed
-    /// at every look: two looks a message, about 80 instructions each, in `chat_server`. Each is
-    /// watched, not held, so none keeps a channel freed elsewhere: it's found gone.
+    /// at every look: two looks a message, about 80 instructions each, in `chat_server`. One freed
+    /// elsewhere is found gone, and what's kept of it until its place is taken is its few words:
+    /// freeing it lets its queue's room go.
     static FOUND: std::cell::RefCell<[Kept; FOUND_KEPT]> = const { std::cell::RefCell::new([const { None }; FOUND_KEPT]) };
 }
 
@@ -166,9 +225,9 @@ fn channels<T>(use_them: impl FnOnce(&mut ByNumber<Arc<Channel>>) -> T) -> T {
 /// looks its channel up here: one this thread found before is in its place in `FOUND`, and the
 /// rest is out of line.
 #[inline]
-fn find(channel: i64) -> Option<Arc<Channel>> {
+fn find(channel: i64) -> Option<Found> {
     let kept = FOUND.with_borrow(|found| match found.get(kept_at(channel)) {
-        Some(Some((number, kept))) if *number == channel => kept.upgrade(),
+        Some(Some((number, kept))) if *number == channel => Some(Found::clone(kept)),
         _ => None,
     });
     match kept {
@@ -180,11 +239,11 @@ fn find(channel: i64) -> Option<Arc<Channel>> {
 /// [`find`], for a channel this thread hasn't kept, or whose place another took: looked up in
 /// `CHANNELS` and kept in its place.
 #[inline(never)]
-fn found_again(channel: i64) -> Option<Arc<Channel>> {
-    let found = channels(|channels| channels.get(&channel).cloned())?;
+fn found_again(channel: i64) -> Option<Found> {
+    let found = Found::new(channels(|channels| channels.get(&channel).cloned())?);
     FOUND.with_borrow_mut(|kept| {
         if let Some(place) = kept.get_mut(kept_at(channel)) {
-            *place = Some((channel, Arc::downgrade(&found)));
+            *place = Some((channel, Found::clone(&found)));
         }
     });
     Some(found)
@@ -211,6 +270,25 @@ impl Channel {
             }
         }
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Its queue, held, when a message can go in now: it's open, has room, and isn't one to
+    /// `.Every`, whose sends don't wait for room.
+    fn room(&self) -> Option<MutexGuard<'_, Queue>> {
+        let queue = self.queue();
+        (!queue.closed && queue.every.is_none() && queue.messages.len() < self.size).then_some(queue)
+    }
+
+    /// A message was just added to `queue`, its own: a send went through, and whoever waits for one
+    /// is woken, with the queue let go of.
+    #[inline]
+    fn added(&self, mut queue: MutexGuard<'_, Queue>) {
+        met(self, "send", DONE);
+        let waiting = self.take_notes(&mut queue, Side::Receiving);
+        let asleep = queue.asleep.for_a_message.tells();
+        drop(queue);
+        wake(waiting);
+        self.tell(asleep);
     }
 
     /// Whether a wait on `side` would still find nothing to do, with `queue`, its own, held: it's
@@ -354,7 +432,7 @@ fn send_on(channel: &Arc<Channel>, message: Message, timeout_ns: i64) -> i64 {
             met(channel, "send", DONE);
             let dropped = every::push(&mut queue, message.take(), channel.size);
             let waiting = channel.take_notes(&mut queue, Side::Receiving);
-            let asleep = queue.asleep.for_a_message;
+            let asleep = queue.asleep.for_a_message.tells();
             drop(queue);
             let_go(dropped);
             wake(waiting);
@@ -362,15 +440,10 @@ fn send_on(channel: &Arc<Channel>, message: Message, timeout_ns: i64) -> i64 {
             return DONE;
         }
         if queue.messages.len() < channel.size {
-            met(channel, "send", DONE);
             if let Some(message) = message.take() {
-                queue.messages.push_back(message);
+                queue.messages.push(message);
             }
-            let waiting = channel.take_notes(&mut queue, Side::Receiving);
-            let asleep = queue.asleep.for_a_message;
-            drop(queue);
-            wake(waiting);
-            channel.tell(asleep);
+            channel.added(queue);
             return DONE;
         }
         match wait(channel, queue, deadline, Side::Sending, None) {
@@ -410,6 +483,13 @@ fn next(channel: i64, timeout_ns: i64) -> Result<Message, i64> {
     if let Some((channel, listener)) = every::listening(channel) {
         return every::next(&channel, listener, timeout_ns);
     }
+    next_by(channel, timeout_ns, Ring::pop)
+}
+
+/// [`next`], for a channel's own number, with how to take the oldest message off its queue: `take`
+/// runs with the queue held, and gives back `None` when it's empty.
+#[inline]
+fn next_by<T>(channel: i64, timeout_ns: i64, take: impl Fn(&mut Ring) -> Option<T>) -> Result<T, i64> {
     let Some(channel) = find(channel) else { return Err(CLOSED) };
     // A channel to every listener has no one message to hand out: each listener has a place of its
     // own in what's kept. Taking one here used to pull the oldest out from under them, and a
@@ -431,10 +511,10 @@ fn next(channel: i64, timeout_ns: i64) -> Result<Message, i64> {
     let deadline = deadline(timeout_ns);
     loop {
         let mut queue = channel.queue();
-        if let Some(message) = queue.messages.pop_front() {
+        if let Some(message) = take(&mut queue.messages) {
             met(&channel, "receive", DONE);
             let waiting = channel.take_notes(&mut queue, Side::Sending);
-            let asleep = queue.asleep.for_room;
+            let asleep = queue.asleep.for_room.tells();
             drop(queue);
             wake(waiting);
             channel.tell(asleep);
@@ -561,14 +641,18 @@ pub extern "C" fn channel_free(channel: i64) {
     channel.freed.store(true, Ordering::Release);
     let mut queue = channel.queue();
     queue.closed = true;
-    let left: Vec<Message> = queue.messages.drain(..).collect();
+    // Its room goes with what's in it, as a thread that found it may keep the channel a while.
+    let left = std::mem::take(&mut queue.messages);
+    if let Some(every) = &mut queue.every {
+        every.forget_all();
+    }
     let senders = channel.take_notes(&mut queue, Side::Sending);
     let receivers = channel.take_notes(&mut queue, Side::Receiving);
     drop(queue);
     wake(senders);
     wake(receivers);
     channel.changed.notify_all();
-    for message in left {
+    for message in left.into_messages() {
         let_go(Some(message));
     }
 }
@@ -777,10 +861,7 @@ fn wait_once<'a>(
     // lets go of the queue only as it goes to sleep, so whoever changes the queue next takes it
     // after that, sees there's someone to tell, and tells them. Whoever changed it before had let
     // go of it before this thread's last look, which saw the change.
-    match side {
-        Side::Sending => queue.asleep.for_room += 1,
-        Side::Receiving => queue.asleep.for_a_message += 1,
-    }
+    let slept = queue.asleep.on(side).sleeps();
     #[cfg(any(test, feature = "threads"))]
     let woken = || said.woken();
     #[cfg(not(any(test, feature = "threads")))]
@@ -791,20 +872,15 @@ fn wait_once<'a>(
             channel.changed.wait_timeout(queue, left).unwrap_or_else(PoisonError::into_inner);
         (queue, waited.timed_out(), false)
     } else {
-        let Some((queue, stuck)) = wait_stuck(channel, queue, side, listener, &woken) else {
+        let Some((queue, stuck)) = wait_stuck(channel, queue, (side, slept), listener, &woken) else {
             return (Waited::Again, woken());
         };
         (queue, false, stuck)
     };
     // Awake again, however it was woken, with the queue held once more. It was counted above, so
-    // the count has it: one that didn't would mean a thread left asleep and uncounted, which a
-    // count held at nothing would hide.
-    let counted = match side {
-        Side::Sending => &mut queue.asleep.for_room,
-        Side::Receiving => &mut queue.asleep.for_a_message,
-    };
-    debug_assert!(*counted > 0, "a thread woke on a channel that didn't count it asleep");
-    *counted -= 1;
+    // unless it was told the count still has it: one that didn't would mean a thread left asleep
+    // and uncounted, which a count held at nothing would hide.
+    queue.asleep.on(side).woke(slept);
     drop(queue);
     if stuck {
         deadlock::thread_woke();
@@ -860,21 +936,24 @@ fn said_and_looked<'a>(
 fn wait_stuck<'a>(
     channel: &'a Arc<Channel>,
     queue: MutexGuard<'a, Queue>,
-    side: Side,
+    (side, slept): (Side, u64),
     listener: Option<i64>,
     woken: &dyn Fn() -> bool,
 ) -> Option<(MutexGuard<'a, Queue>, bool)> {
     let Some(note) = channel.stuck_note(side, listener) else {
         return Some((channel.changed.wait(queue).unwrap_or_else(PoisonError::into_inner), false));
     };
-    let (queue, waited) =
+    let (mut queue, waited) =
         channel.changed.wait_timeout(queue, deadlock::PATIENCE).unwrap_or_else(PoisonError::into_inner);
-    if !waited.timed_out() || woken() || !channel.still_waits(&queue, side, listener) {
+    // Told just as its time ran out, it isn't counted any more, so it looks again itself, even if
+    // another thread has taken what it was told of.
+    let told = queue.asleep.on(side).told_since(slept);
+    if !waited.timed_out() || told || woken() || !channel.still_waits(&queue, side, listener) {
         return Some((queue, false));
     }
     // Noted and counted with the queue held, as it's counted asleep.
     let look = deadlock::thread_waits(note.blocking(), true);
-    let queue = if look { looked(channel, queue, side, listener, woken)? } else { queue };
+    let queue = if look { looked(channel, queue, (side, slept), listener, woken)? } else { queue };
     Some((channel.changed.wait(queue).unwrap_or_else(PoisonError::into_inner), true))
 }
 
@@ -886,21 +965,20 @@ fn wait_stuck<'a>(
 fn looked<'a>(
     channel: &'a Arc<Channel>,
     queue: MutexGuard<'a, Queue>,
-    side: Side,
+    (side, slept): (Side, u64),
     listener: Option<i64>,
     woken: &dyn Fn() -> bool,
 ) -> Option<MutexGuard<'a, Queue>> {
     drop(queue);
     deadlock::look();
     let mut queue = channel.queue();
-    // Woken meanwhile, by a change under the code that launched tasks, it looks again.
-    if !woken() && channel.still_waits(&queue, side, listener) {
+    // Woken meanwhile, by a change under the code that launched tasks, or told of one to the
+    // channel, it looks again.
+    let told = queue.asleep.on(side).told_since(slept);
+    if !told && !woken() && channel.still_waits(&queue, side, listener) {
         return Some(queue);
     }
-    match side {
-        Side::Sending => queue.asleep.for_room -= 1,
-        Side::Receiving => queue.asleep.for_a_message -= 1,
-    }
+    queue.asleep.on(side).woke(slept);
     drop(queue);
     deadlock::thread_woke();
     None
@@ -986,6 +1064,8 @@ fn wake(waiting: Notes) {
 mod every;
 pub(crate) use every::listens;
 pub use every::{channel_listen, channel_new_every, channel_unlisten, listener_flag};
+mod ring;
+use ring::Ring;
 mod words;
 pub(super) use words::Plan as MessagePlan;
 pub use words::{channel_receive_words, channel_send_words};

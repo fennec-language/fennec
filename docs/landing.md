@@ -1,29 +1,32 @@
 # Landing a change
 
 A change merges into `main` once `CI passed` is green on its pull request, and not before. GitHub
-runs those checks, on Linux, Windows and macOS, so a change can be made and landed from any machine.
+runs those checks, on Linux and Windows, and tests macOS after the merge, so a change can be made and
+landed from any machine.
 A red run on `main` gets a fix or a revert straight away.
 
 ```
-your branch -> a pull request to main -> CI passed on every system -> merged -> the longer checks on main
+your branch -> a pull request to main -> CI passed on Linux and Windows -> merged -> macOS and the longer checks on main
 ```
 
 ## What runs when
 
 - **On every pull request:** formatting, the lints and the docs; every test, and every example and
-  kit, on Linux (x86-64 and Arm), Windows and an Arm Mac; release builds; an install from a checkout;
+  kit, on Linux (x86-64 and Arm) and Windows; release builds; an install from a checkout;
   `std.postgres` against a real server; licenses and advisories; the website and the workflows. The
   jobs run side by side.
 - **On a pull request that changes the compiler, the runtime or `bench/`:** also the benchmarks and
   the instant-feedback budgets. Wrong output, a program below its floor or an operation over its pin
   fails. A program slower than before the change only warns.
-- **On `main`, after each merge:** all of that again, with AddressSanitizer, ThreadSanitizer, the
-  Intel Mac and CodeQL.
+- **On `main`, after each merge:** all of that again, with the Arm and Intel Macs, AddressSanitizer,
+  ThreadSanitizer and CodeQL.
 - **On a schedule:** coverage and the heap audit every four hours, and fuzzing, Miri, the proofs and
   mutation testing every night.
 
-A pull request that changes only documentation skips what builds or tests code. One whose job GitHub
-never gave a runner isn't green: that job runs again by itself every half hour, up to 11 times.
+A pull request that changes only documentation skips what builds or tests code.
+
+No pull request waits for a Mac, since GitHub can have none to give for hours. A change likely to
+break macOS can be tested on one first: `gh workflow run "CI macOS" --ref <branch>`.
 
 ## The gate on your machine
 
@@ -116,7 +119,8 @@ A maintainer reads the ledger each day.
 
 ## When CI on `main` fails
 
-1. Find the failed job in the Actions tab, under the workflow "CI", "CI macOS" or "CodeQL".
+1. Find the failed job in the Actions tab, under the workflow "CI", "CI macOS" or "CodeQL". A macOS
+   job that fails also files an issue, "A macOS job failed on main". Close it once `main` passes.
 2. If your change caused it, open a fix straight away, or a revert of your change if the fix will
    take a while.
 3. If a check fails only now and then, open an issue for it, and fix the check that day.
@@ -125,8 +129,8 @@ A run that's going is never cancelled by a newer push. The newest push takes the
 still waiting, and since each commit holds the ones before it, nothing goes unchecked.
 
 On `main`, the macOS jobs run in a workflow of their own, "CI macOS", the same way: GitHub has few macOS
-runners, and a job can wait an hour for one, so "CI" checks Linux and Windows without waiting on
-them. `.github/scripts/main-ci.sh` says whether each is green.
+runners, and a job can wait hours for one, so "CI" checks Linux and Windows without waiting on
+them. A macOS job that never got a runner runs again by itself every half hour. `.github/scripts/main-ci.sh` says whether each is green.
 
 ## Outside contributions
 

@@ -266,10 +266,10 @@ fn a_function_in_a_field_is_called_as_a_method_is() {
         def main(stdout: Stdout):
             button = Button(\"ok\", on_click=(at) => f\"at {at + 1}\", on_hover=(at) => \"over\")
             stdout.print(button.on_click(3).upper())
-            button.on_click(\"three\")
-            button.on_click()
-            button.on_hover(1)
-            button.label(1)
+            _ = button.on_click(\"three\")
+            _ = button.on_click()
+            _ = button.on_hover(1)
+            _ = button.label(1)
             if button.on_hover is not None:
                 stdout.print(button.on_hover(1))
             if button.check is not None:

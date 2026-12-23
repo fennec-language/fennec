@@ -409,6 +409,8 @@ _ = sorted(scores)   # fine
 ```
 *Why:* A function that returns something usually returns the point of calling it.
 
+Letting a call that may have done something else drop its value, `names.pop()` or `db.execute(...)?` with no `_ =`, was built and turned down on 2026-12-22. What comes back is always caught, so a line says when it throws something away.
+
 **`copy(x, field=...)` makes a changed copy,** and re-runs any `where` rules on the fields it changes. `list(iterable)` builds a list, as in Python.
 ```fennec
 healed = copy(unit, health=100)

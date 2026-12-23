@@ -162,17 +162,17 @@ impl FnCx<'_> {
 
     /// Whether a type parameter is bounded by the interface a value is written or read through.
     /// Each call's own type is checked where the call is, once every function is checked, so
-    /// it's noted.
-    fn saved_param(&mut self, name: &str, ty: &Type, (format, loading): (&str, bool)) -> bool {
+    /// it's noted. One that isn't is refused, with how to say it is.
+    fn saved_param(&mut self, name: &str, ty: &Type, (format, loading): (&str, bool)) -> Result<(), String> {
         let interface = if loading { READS } else { WRITES };
         if !self.bounds_of(name).iter().any(|bound| bound == interface) {
-            return false;
+            return Err(format!("say what `{name}` can be, as `{name}: {interface}`"));
         }
         if self.report {
             let noted = (self.key.clone(), ty.clone(), format.to_owned(), interface.to_owned());
             self.checker.format_params.insert(noted);
         }
-        true
+        Ok(())
     }
 
     /// A type with a `_` field, which isn't saved, and no default for it, which a load would give
@@ -243,11 +243,9 @@ impl FnCx<'_> {
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),
-            Type::Param(name) if self.saved_param(name, ty, (format, loading)) => Ok(()),
-            Type::Param(name) => {
-                let interface = if loading { READS } else { WRITES };
-                Err(cannot(ty).with_help(format!("say what `{name}` can be, as `{name}: {interface}`")))
-            }
+            Type::Param(name) => self.saved_param(name, ty, (format, loading)).map_err(|help| {
+                cannot(ty).with_help(help)
+            }),
             // A union is saved tagged with its member, which a type's name alone has to say.
             Type::Union(members) if !members.iter().all(crate::saving::tested_by_name) => Err(cannot(ty)),
             Type::Dict(key, _) if crate::saving::holds_union(key) => Err(cannot(ty)),

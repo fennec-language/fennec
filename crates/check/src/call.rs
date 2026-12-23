@@ -2037,16 +2037,8 @@ impl FnCx<'_> {
                 let problem = if outside && field.name.starts_with('_') {
                     self.built_elsewhere(type_name, &field.name, span)
                 } else {
-                    let mut help = format!("pass it, like `{display}({}=...)`", field.name);
-                    // `if effect is Effect.Haste` or `== .Haste`, asking which case it is.
-                    if let (Some(case), true) = (case, args.is_empty()) {
-                        let fields = vec!["_"; fields.len()].join(", ");
-                        help += &format!(
-                            "; to ask whether a value is one, `match` it, with `case .{case}({fields}):`"
-                        );
-                    }
-                    Diagnostic::new(format!("`{display}` needs a value for `{}`", field.name), span)
-                        .with_help(help)
+                    let asked = case.filter(|_| args.is_empty());
+                    left_out(&display, &field.name, (asked, fields.len()), span)
                 };
                 self.error(problem);
             }
@@ -2130,4 +2122,18 @@ fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
     Diagnostic::new(format!("`{name}` has a default, so it's passed by name"), given.span)
         .with_help(format!("write `{name}={shown}`"))
         .with_hint(format!("write `{name}=` before it"), start, format!("{name}="))
+}
+
+/// A field left out where `shown` is made. A case written with no brackets, as in
+/// `effect is Effect.Haste` or `effect == .Haste`, asks which case it is, so `asked` has that case.
+fn left_out(shown: &str, field: &str, (asked, fields): (Option<&str>, usize), span: Span) -> Diagnostic {
+    let pass = format!("pass it, like `{shown}({field}=...)`");
+    let help = match asked {
+        Some(case) => {
+            let fields = vec!["_"; fields].join(", ");
+            format!("{pass}; to ask whether a value is one, `match` it, with `case .{case}({fields}):`")
+        }
+        None => pass,
+    };
+    Diagnostic::new(format!("`{shown}` needs a value for `{field}`"), span).with_help(help)
 }

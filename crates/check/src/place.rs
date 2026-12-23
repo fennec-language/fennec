@@ -146,7 +146,9 @@ impl FnCx<'_> {
                     Some(written) => {
                         self.declare_written(name, written, &ty, (target.span, value.span), declare_mut);
                     }
-                    None => self.assign_name(name, target.span, op, ty, declare_mut),
+                    None => {
+                        self.assign_name(name, target.span, op.map(|op| (op, value.span)), ty, declare_mut);
+                    }
                 }
             }
             ExprKind::Tuple(names) => {
@@ -372,7 +374,16 @@ impl FnCx<'_> {
         if self.checker.settled(&given) == self.checker.settled(declared) { ty } else { declared.clone() }
     }
 
-    fn assign_name(&mut self, name: &str, span: Span, op: Option<BinOp>, ty: Type, declare_mut: bool) {
+    /// Gives a name a value of type `ty`, through an operator, as `total += count` does, with where
+    /// the value is.
+    fn assign_name(
+        &mut self,
+        name: &str,
+        span: Span,
+        op: Option<(BinOp, Span)>,
+        ty: Type,
+        declare_mut: bool,
+    ) {
         if self.changes_constant(name, span) {
             return;
         }
@@ -402,8 +413,8 @@ impl FnCx<'_> {
             (None, Some(_)) => self.error(Diagnostic::new(format!("`{name}` doesn't exist yet"), span)),
             (None, None) => self.declare_assigned(name, ty.clone(), declare_mut, span),
             (Some((_, false)), _) => self.error(self.cannot_change(name, span)),
-            (Some((current, true)), Some(op)) => {
-                let ty = self.binary(op, &current, &ty, span, (span, span));
+            (Some((current, true)), Some((op, value))) => {
+                let ty = self.binary(op, &current, &ty, span, (span, value));
                 self.give(name, ty, span);
             }
             (Some(_), None) => self.give(name, ty.clone(), span),

@@ -25,6 +25,24 @@ def bumped(value: int | str) -> str:
     if value is int: return f"{value + 1}"
     return value.upper()
 
+## Swaps what two names hold.
+def trade[T](ref first: T, ref second: T):
+    kept = first
+    first = second
+    second = kept
+
+## Puts `value` where another was, and gives that one back.
+def replaced[T](ref slot: T, value: T) -> T:
+    old = slot
+    slot = value
+    return old
+
+## As `replaced`, with what goes in given first.
+def put_in[T](value: T, ref slot: T) -> T:
+    old = slot
+    slot = value
+    return old
+
 def main(stdout: Stdout):
     shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0)]
     # Every type in the union has `area`, so the union does too.
@@ -40,3 +58,18 @@ def main(stdout: Stdout):
     mut counts: dict[int | str, int] = {1: 2, "fox": 3}
     counts[1] += 10
     stdout.print(counts[1], counts["fox"], counts.get("owl") else 0)
+    # Names declared as a union go by `ref` as all of it, whichever type each holds now, where a
+    # type parameter is too.
+    mut one: Circle | str = Circle(radius=1.0)
+    mut two: Circle | str = "two"
+    trade(ref one, ref two)
+    stdout.print(one, two)
+    stdout.print(replaced(ref one, value=Circle(radius=2.0)), one)
+    stdout.print(put_in("words", ref one), one)
+    mut held = [two, one]
+    trade(ref held[0], ref one)
+    stdout.print(held, one)
+    mut size: int? = 5
+    mut empty: int? = None
+    trade(ref size, ref empty)
+    stdout.print(size, empty)

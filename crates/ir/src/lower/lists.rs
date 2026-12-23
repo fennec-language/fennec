@@ -758,6 +758,11 @@ impl Lowering<'_> {
         self.holds(held, seen, &|_, ty| ty.to_string().starts_with("Secret["))
     }
 
+    /// Whether a value of this type is a generator or has one in it.
+    pub(super) fn holds_generator(&self, held: &Type) -> bool {
+        self.holds(held, &mut Vec::new(), &|_, ty| matches!(ty, Type::Iterator(..)))
+    }
+
     /// Whether a value of this type is one `wanted` picks, or has one in it, however deep. `seen`
     /// are the types looked at.
     fn holds(&self, held: &Type, seen: &mut Vec<Type>, wanted: &dyn Fn(&Self, &Type) -> bool) -> bool {
@@ -775,6 +780,7 @@ impl Lowering<'_> {
             Type::Tuple(items) | Type::Union(items) => {
                 return items.iter().any(|item| self.holds(item, seen, wanted));
             }
+            Type::Iterator(..) => return wanted(self, held),
             Type::Named(_) | Type::Generic(..) => {}
             _ => return false,
         }

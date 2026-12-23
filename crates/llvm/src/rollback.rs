@@ -3,7 +3,7 @@
 //! native code tells it what changes: it begins the log when the lock is taken, saves each word
 //! before writing it, and keeps the log at a normal end.
 //!
-//! A `lock ... as ref` is lowered onto a generated `shared Shared__T` with one field, `value`, so
+//! A `lock ... as ref` is lowered onto a generated `shared` type, `Shared__[T]`, with one field, `value`, so
 //! a lock to write on a local of such a type is one whose changes are saved. A read lock never
 //! saves, and neither does a plain `with` on a `shared` type of the program's own.
 
@@ -17,8 +17,8 @@ use crate::emit::Emit;
 use crate::kinds::Kind;
 use crate::lists::FIELDS_OFFSET;
 
-/// The prefix of every `shared` value's hidden type, `Shared__T`, which `lock` is lowered onto.
-pub(crate) const LOCKED: &str = "Shared__";
+/// The prefix of every `shared` value's hidden type, `Shared__[T]`, which `lock` is lowered onto.
+pub(crate) const LOCKED: &str = fennec_syntax::SHARED_DECLARATION;
 
 /// What a word of a lock's own cell holds, for the runtime to know what it's putting back.
 #[derive(Clone, Copy)]
@@ -31,7 +31,7 @@ enum Word {
     Header,
 }
 
-/// Whether a local is a lock's handle, a `shared Shared__T` that `lock ... as ref` is lowered onto.
+/// Whether a local is a lock's handle, a `Shared__[T]` that `lock ... as ref` is lowered onto.
 pub(crate) fn is_lock_handle(function: &Function, local: LocalId) -> bool {
     matches!(
         function.locals.get(local.0).map(|local| &local.ty),

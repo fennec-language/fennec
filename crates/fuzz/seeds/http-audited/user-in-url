@@ -1,2 +1,3 @@
 GET https://u@h/ HTTP/1.1
+Host: h
 

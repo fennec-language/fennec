@@ -28,7 +28,8 @@ def in_a_loop(ref log: list[str]) -> with int fails Broke:
         for i in range(3):
             while True:
                 log.append(f"undo {i}")
-                if i == 1: _ = undone(works=False)?
+                if i == 1:
+                    _ = undone(works=False)?
                 break
         log.append("skipped")
 

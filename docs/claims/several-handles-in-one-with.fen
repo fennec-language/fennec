@@ -1,0 +1,25 @@
+# Several handles in one `with` open left to right and finish innermost first, as one `with` inside
+# another. If one fails to open, the ones already open run their `except:` cleanup, and when the
+# block fails every one runs its cleanup, innermost first.
+error Broke:
+    at: str
+
+def handle(ref log: list[str], name: str, broken: str) -> with str fails Broke:
+    if name == broken: fail Broke(at=name)
+    log.append(f"open {name}")
+    lend name except:
+        log.append(f"undo {name}")
+    log.append(f"close {name}")
+
+def three(ref log: list[str], broken: str) fails Broke:
+    with handle(ref log, "a", broken)? as first, handle(ref log, "b", broken)? as second:
+        with handle(ref log, "c", broken)? as third:
+            log.append(first + second + third)
+            if broken == "block": fail Broke(at="block")
+
+def main(stdout: Stdout):
+    for broken in ["", "a", "b", "block"]:
+        mut log = list[str]()
+        three(ref log, broken) except Broke(at):
+            log.append(f"broke at {at}")
+        stdout.print(", ".join(log))

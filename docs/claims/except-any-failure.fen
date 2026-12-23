@@ -1,0 +1,48 @@
+# `x = f() except why:` names any failure. The block gives `x` a value, or leaves with `return`,
+# `fail`, `break` or `continue`. A `fail` of a new error inside it carries `why` along as a note.
+error Low:
+    reason: str
+
+error Other:
+    reason: str
+
+def load(at: int) -> int fails Low:
+    if at < 3: fail Low(reason=f"at {at}")
+    return at
+
+def given(stdout: Stdout) -> int:
+    value = load(0) except why:
+        stdout.print("kept going:", why)
+        10
+    return value
+
+def returned(stdout: Stdout) -> int:
+    value = load(1) except why:
+        stdout.print("left:", why.reason)
+        return -1
+    return value
+
+def failed() -> int fails Other:
+    value = load(2) except why:
+        fail Other(reason="no load")
+    return value
+
+def passed_up() -> int fails Low:
+    value = load(2) except why: fail why
+    return value
+
+def main(stdout: Stdout):
+    stdout.print(given(stdout), returned(stdout))
+    _ = failed() except why: stdout.print(why.reason, why.notes())
+    _ = passed_up() except why: stdout.print(why.reason)
+    for at in range(6):
+        value = load(at) except why:
+            stdout.print("skipped", why.reason)
+            continue
+        stdout.print("got", value)
+        if value == 4: break
+    for at in range(5, 0, -1):
+        value = load(at) except why:
+            stdout.print("stopped", why.reason)
+            break
+        stdout.print("down", value)

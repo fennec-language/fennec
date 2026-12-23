@@ -1,0 +1,35 @@
+# There are three outcomes: a missing value is `T?`, handled with `else`; a failure is `fails E`,
+# passed up with `?` or handled with `except`; and a bug stops the program.
+error SellError:
+    NotFound(item: str)
+    OutOfStock(item: str)
+
+struct Shop:
+    stock = {"bolt": 1}
+
+    def sell(ref self, item: str) -> str fails SellError:
+        count = self.stock.get(item) else fail .NotFound(item)
+        if count == 0: fail .OutOfStock(item)
+        self.stock[item] = count - 1
+        return item
+
+def sell_twice(ref shop: Shop) -> str fails SellError:
+    first = shop.sell("bolt")?
+    second = shop.sell("bolt")?
+    return first + second
+
+def main(stdout: Stdout):
+    mut shop = Shop()
+    stdout.print(shop.stock.get("nut") else 0)
+    sold = sell_twice(ref shop) except why:
+        case .NotFound(item):
+            f"no {item}"
+        case .OutOfStock(item):
+            f"out of {item}"
+    stdout.print(sold)
+    port = int.parse("abc") except InvalidValue(): 8080
+    stdout.print(port)
+    counts = [3, 4]
+    at = len(shop.stock)
+    stdout.print(counts[at + 4])
+    stdout.print("never")

@@ -1,0 +1,7 @@
+used ["open", "use it", "finish"]
+broke at open ["open"]
+broke at block ["open", "use it", "undo"]
+broke at finish ["open", "use it", "finish"]
+returned early ["open", "finish"]
+broke at finish ["open", "finish"]
+["open", "finish", "open", "finish"]

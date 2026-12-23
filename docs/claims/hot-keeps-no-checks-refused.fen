@@ -1,0 +1,18 @@
+# `@hot` refuses any leftover bounds, key or integer divide check as a compile error that says why.
+@hot
+def item(items: list[int], at: int) -> int:
+    return items[at]
+    # error: this index may be outside what it indexes, so it keeps its bounds check in `@hot` `item`
+
+@hot
+def of(counts: dict[int, int], key: int) -> int:
+    return counts[key]
+    # error: this key may be missing, so it keeps its check in `@hot` `of`
+
+@hot
+def share(total: int, count: int) -> int:
+    return total // count
+    # error: this may divide by zero, so it keeps its check in `@hot` `share`
+
+def main(stdout: Stdout):
+    stdout.print(item([1, 2], at=1), of({1: 2}, key=1), share(6, count=2))

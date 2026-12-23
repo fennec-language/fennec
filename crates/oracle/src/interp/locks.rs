@@ -75,6 +75,15 @@ impl Interp {
         ran
     }
 
+    /// What a `shared` value shown outside a `lock` holds, read under its lock.
+    pub(crate) fn shown_cell(&mut self, cell: &Cell) -> Run<Value> {
+        self.note_lock(cell.id, false)?;
+        if cell.locked.load(Ordering::SeqCst) {
+            return unsupported("showing a `shared` value a `lock` holds");
+        }
+        copied_out(cell)
+    }
+
     /// Runs a `lock`'s block with each name holding a copy of what its cell holds, and writes the
     /// `ref` names' back, unless the block failed or crashed.
     fn locked(
@@ -124,15 +133,20 @@ impl Interp {
     fn bind_held(&mut self, cells: &[Arc<Cell>], names: &'static [WithName]) -> Run<Vec<Option<usize>>> {
         let mut slots = Vec::with_capacity(names.len());
         for (cell, name) in cells.iter().zip(names) {
-            let held = match cell.held.lock() {
-                Ok(held) => held.clone(),
-                Err(_) => return lost("a `shared` value was lost"),
-            };
+            let held = copied_out(cell)?;
             self.charge(&held)?;
             let slot = self.frames.get(self.cur).map(|frame| frame.vars.len());
             slots.push(slot.filter(|_| name.name != "_"));
             self.bind(&name.name, held)?;
         }
         Ok(slots)
+    }
+}
+
+/// A copy of what a `shared` value holds.
+fn copied_out(cell: &Cell) -> Run<Value> {
+    match cell.held.lock() {
+        Ok(held) => Ok(held.clone()),
+        Err(_) => lost("a `shared` value was lost"),
     }
 }

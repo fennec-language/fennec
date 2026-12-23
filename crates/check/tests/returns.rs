@@ -596,6 +596,29 @@ fn a_source_written_in_keeps_the_calls_it_makes_as_they_were() {
     assert_eq!(written_in(free), Vec::<String>::new());
 }
 
+/// `fennec fix` never adds a `return` inside a block that ends with its value, as an `except`
+/// block's, a `match`'s or a `lock`'s does: there it would leave the function, and skip what
+/// follows. It adds one to the function's own last line alone.
+#[test]
+fn fix_adds_no_return_inside_a_block_that_gives_its_value() {
+    let program = "
+        def load(text: str) -> int:
+            value = int.parse(text) except why:
+                len(why.notes())
+            word = match value:
+                case 0: 10
+                case _: value
+            shared count = word
+            held = lock count as ref c:
+                c += 1
+                c
+            held + word
+    ";
+    let found = fixed(program);
+    assert_eq!(found, dedent(program).replace("    held + word", "    return held + word"));
+    assert_eq!(problems_as_written(&found), Vec::<String>::new());
+}
+
 /// A `while True:` is left by a `break` written in a line, as `item = first(items) else break` or in
 /// a condition, as by one on a line of its own, so a function whose body ends with one has to
 /// return after it. It was taken for a loop nothing leaves, and what ran after it was whatever

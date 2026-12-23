@@ -1,0 +1,35 @@
+# An interface can have a source, and a generic function using it runs the source of the type it's
+# called with.
+error SqlError:
+    why: str
+
+struct Transaction:
+    name: str
+
+interface Database:
+    def transaction(self, ref log: list[str]) -> with Transaction fails SqlError
+
+struct Real:
+    size = 1
+
+    def transaction(self, ref log: list[str]) -> with Transaction fails SqlError:
+        log.append("begin real")
+        lend Transaction(name="real")
+        log.append("commit real")
+
+struct Fake:
+    size = 1
+
+    def transaction(self, ref log: list[str]) -> with Transaction fails SqlError:
+        lend Transaction(name="fake")
+        log.append("commit fake")
+
+def saved[D: Database](db: D, ref log: list[str]) fails SqlError:
+    with db.transaction(ref log)? as tx:
+        log.append(f"in {tx.name}")
+
+def main(stdout: Stdout) fails SqlError:
+    mut log = list[str]()
+    saved(Real(), ref log)?
+    saved(Fake(), ref log)?
+    stdout.print(", ".join(log))

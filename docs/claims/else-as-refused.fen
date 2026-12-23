@@ -1,0 +1,8 @@
+# `else as why:` is a compile error whose fix writes `except`.
+def main(stdout: Stdout):
+    found = int.parse("x") else as why:
+        # error: a failure is handled with `except why:`: `else` is for a value that's missing
+        # help: except
+        stdout.print(why)
+        return
+    stdout.print(found)

@@ -1,0 +1,5 @@
+# `case` is reserved: it can't name a local.
+def main(stdout: Stdout):
+    case = 1
+    # error: `case` is a word `except` uses, so a local can't take its name: try `choice`
+    stdout.print(case)

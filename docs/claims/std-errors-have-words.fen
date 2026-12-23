@@ -1,0 +1,17 @@
+# Every error in `std` writes `def message`, so printing one prints its words.
+from std import json, toml
+
+struct Save:
+    level: int
+
+def main(fs: Fs, stdout: Stdout):
+    _ = int.parse("seven") except why: stdout.print(why)
+    _ = fs.read_text("gone.txt") except why:
+        words = f"{why}"
+        stdout.print(words == why.message(), words != repr(why))
+    _ = json.loads[Save]("{") except why:
+        words = f"{why}"
+        stdout.print(words == why.message(), words != repr(why))
+    _ = toml.loads[Save]("=") except why:
+        words = f"{why}"
+        stdout.print(words == why.message(), words != repr(why))

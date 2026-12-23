@@ -1,0 +1,18 @@
+from std.concurrent import Crashed
+
+# Prints `count` lines of 100 bytes each.
+def prints(stdout: Stdout, count: int):
+    for at in range(count):
+        stdout.print(str(at).zfill(99))
+
+def waits(clock: Clock):
+    while True:
+        clock.sleep(10ms)
+
+def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
+    with launch(() => waits(clock), stop_after=10ms)?:
+        prints(stdout, count=6000)
+        stderr.write_line("600 KB printed")?
+        prints(stdout, count=6000)
+        stderr.write_line("1.2 MB printed")?
+    fail .NotFound(path="the end")

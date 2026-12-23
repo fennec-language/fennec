@@ -1,0 +1,15 @@
+# A failure passes up only with `?`: `return load(path)` in a function that fails is a compile error,
+# and an arrow function is held to it too.
+def load(text: str) -> int fails InvalidValue:
+    return int.parse(text)?
+
+def again(text: str) -> int fails InvalidValue:
+    return load(text)
+    # error: this can fail, and a failure passes up only with `?`
+
+def later(text: str) -> () -> int fails InvalidValue:
+    return () => load(text)
+    # error: this can fail, and a failure passes up only with `?`
+
+def main(stdout: Stdout):
+    stdout.print(again("1")?, later("2")()?)

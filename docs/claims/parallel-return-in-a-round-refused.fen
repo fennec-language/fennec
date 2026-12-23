@@ -1,0 +1,17 @@
+# A `return` or `yield` in a `parallel` round is a compile error, in an `except` arm too.
+def found(texts: list[str]) -> int:
+    for text in parallel(texts):
+        if text == "x": return 1
+        # error: a `parallel` round can't `return`: its rounds run at once, so one can't leave the function while the others run
+    return 0
+
+def parsed(texts: list[str], stdout: Stdout):
+    for text in parallel(texts):
+        value = int.parse(text) except InvalidValue(): return
+        # error: a `parallel` round can't `return`: its rounds run at once, so one can't leave the function while the others run
+        stdout.print(value)
+
+def given(texts: list[str]) -> Iterator[str]:
+    for text in parallel(texts):
+        yield text
+    # error: a `parallel` round can't `yield`: its rounds run at once, so one can't leave the function while the others run

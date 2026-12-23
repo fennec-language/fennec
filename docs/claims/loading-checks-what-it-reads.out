@@ -1,0 +1,6 @@
+Settings(volume=9)
+refused True
+refused True
+Settings(volume=2) Settings(volume=1)
+refused True
+True

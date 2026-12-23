@@ -702,9 +702,6 @@ impl FnCx<'_> {
         if !self.usable_operands(&left, &right, span, spans) {
             return Type::Unknown;
         }
-        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
-            return self.bits(op, &left, &right, span);
-        }
         // A type's own operator, like a struct's `def +` or `str`'s `def *` from std.
         if let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
@@ -716,6 +713,9 @@ impl FnCx<'_> {
             && let Some(result) = self.interface_operator(&left, method, &right, spans.1)
         {
             return result;
+        }
+        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::ShiftLeft | BinOp::ShiftRight) {
+            return self.bits(op, &left, &right, span);
         }
         match (&left, &right) {
             (Type::Int, Type::Int) if op == BinOp::Div => {
@@ -825,7 +825,8 @@ impl FnCx<'_> {
         });
     }
 
-    /// `&`, `|`, `^`, `<<` and `>>`, which only work on ints, both sides of one size.
+    /// `&`, `|`, `^`, `<<` and `>>` on a type that doesn't define them, which only work on ints, both
+    /// sides of one size.
     fn bits(&mut self, op: BinOp, left: &Type, right: &Type, span: Span) -> Type {
         if let Type::Sized(num) = left
             && !num.is_float()
@@ -1370,31 +1371,31 @@ impl FnCx<'_> {
         (elem, value)
     }
 
-    /// The sized number a name was declared to hold, as an optional or not: `f32` for `found: f32?`.
-    fn declared_sized(&mut self, value: &Expr) -> Option<Type> {
+    /// What a name was declared to hold, as an optional or not: `f32` for `found: f32?`.
+    fn declared_inside(&mut self, value: &Expr) -> Option<Type> {
         let ExprKind::Name(name) = &value.kind else { return None };
         let declared = self.declared_type(name)?;
-        let sized = self.checker.settled(&declared).without_none();
-        matches!(sized, Type::Sized(_)).then_some(sized)
+        Some(self.checker.settled(&declared).without_none())
     }
 
     /// The value after `else` that isn't a block. `speed else 0.5` on an `f32?`: a number written
-    /// out takes the size it stands in for.
+    /// out takes the size it stands in for. `light else .Red` on a `Light?`: a case written with a
+    /// leading dot is of the enum it stands in for.
     fn default_value(&mut self, value: &Type, value_expr: &Expr, default: &Expr) -> Type {
-        match self.checker.settled(value) {
-            Type::Optional(inner) | Type::Result(inner, _)
-                if crate::expect::number_literal(default)
-                    && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
-            {
-                self.expr_as(default, &inner)
-            }
+        let number = crate::expect::number_literal(default);
+        if !number && !crate::expect::gives_case(default) {
+            return self.expr(default);
+        }
+        let inside = match self.checker.settled(value) {
+            Type::Optional(inner) | Type::Result(inner, _) => Some(self.checker.settled(&inner)),
             // A name known to be `None` here, as `found: f32? = None` is, still stands for what
-            // it was declared to hold, so the number takes that size, as it would with nothing
-            // known.
-            Type::None if crate::expect::number_literal(default) => match self.declared_sized(value_expr) {
-                Some(sized) => self.expr_as(default, &sized),
-                None => self.expr(default),
-            },
+            // it was declared to hold, so what's written takes that type, as it would with
+            // nothing known.
+            Type::None => self.declared_inside(value_expr),
+            _ => None,
+        };
+        match inside {
+            Some(inside) if !number || matches!(inside, Type::Sized(_)) => self.expr_as(default, &inside),
             _ => self.expr(default),
         }
     }
@@ -1432,6 +1433,7 @@ impl FnCx<'_> {
         }
         if except {
             self.what_except_follows(&value, value_expr);
+            self.else_after_one_case(&value, default);
         }
         if except
             && let Type::Result(made, _) = self.checker.settled(&value)

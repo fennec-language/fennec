@@ -1,0 +1,17 @@
+# A `str` is never a `Template`, so no query, page or command is built by joining text.
+from std import html, sqlite
+from std.html import HtmlError
+from std.process import ProcessError
+from std.sql import SqlError
+
+def main(fs: Fs, process: Process, stdout: Stdout) fails SqlError | HtmlError | ProcessError:
+    name = "ana"
+    page = html.render(f"<p>{name}</p>")?
+    # error: `page` should be a Template[Html | bool | float | int | str], but this is a str
+    stdout.print(page)
+    done = process.run(f"git log --author={name}")?
+    # error: `run` takes the program, then its arguments as a list, never one string a shell would split
+    stdout.print(done.stdout)
+    with sqlite.open(fs, "game.db")? as db:
+        _ = db.execute("delete from players where name = " + name)?
+        # error: `query` should be a Template[bool | bytes | float | int | str], but this is a str

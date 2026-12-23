@@ -1,0 +1,6 @@
+# With parentheses, a one-line `if` and a missing value's `else` share a line.
+def main(stdout: Stdout):
+    ports = {"web": 443}
+    for given in [True, False]:
+        stdout.print(ports.get("web") else (80 if given else 8080))
+        stdout.print(ports.get("ftp") else (80 if given else 8080))

@@ -1,0 +1,9 @@
+# A parameter with a default is passed by name only, and takes only its default's type.
+def scan(rows: list[int], limit = 8) -> list[int]:
+    return rows[:limit]
+
+def main(stdout: Stdout):
+    stdout.print(scan([1], 100))
+    # error: `limit` has a default, so it's passed by name
+    stdout.print(scan([1], limit="all"))
+    # error: `limit` should be an int, but this is a str

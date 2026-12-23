@@ -1,0 +1,3 @@
+Holder(item=3) Holder(item=3) Holder(item=3) [Holder(item="x")]
+Choice.Picked(value=7) Choice.Picked(value=7) Choice.Picked(value=7) Holder(item=Choice.Picked(value=7))
+Choice.Nothing

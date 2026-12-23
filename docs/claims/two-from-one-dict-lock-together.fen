@@ -1,0 +1,21 @@
+# Two values the compiler can't tell apart, like two accounts from one dict, are locked together
+# in one statement, `ref` ones to write and the rest to read.
+struct Account:
+    balance = 0
+
+def transfer(accounts: dict[str, shared Account], from_id: str, to_id: str, amount: int):
+    lock accounts[from_id], accounts[to_id] as ref source, ref target:
+        source.balance -= amount
+        target.balance += amount
+
+def total(accounts: dict[str, shared Account]) -> int:
+    lock accounts["ana"], accounts["ben"] as ana, ben:
+        return ana.balance + ben.balance
+
+def main(stdout: Stdout):
+    shared ana = Account(balance=100)
+    shared ben = Account(balance=10)
+    accounts = {"ana": ana, "ben": ben}
+    transfer(accounts, from_id="ana", to_id="ben", amount=30)
+    transfer(accounts, from_id="ben", to_id="ana", amount=5)
+    stdout.print(ana, ben, total(accounts))

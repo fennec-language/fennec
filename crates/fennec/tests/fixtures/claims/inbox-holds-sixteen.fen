@@ -1,0 +1,26 @@
+# An inbox holds 16 messages unless `inbox_size=` says, so a send to a task that takes none waits at
+# the seventeenth.
+from std.concurrent import Closed, Crashed, Inbox, Sender, TimedOut, channel
+
+def idle(inbox: Inbox[int], go: Inbox[bool]) -> int:
+    _ = go.receive()
+    return len(list(inbox))
+
+def room(to: Sender[int]) -> int fails Closed:
+    mut held = 0
+    while True:
+        to.send_within(1, 20ms) except why:
+            case TimedOut():
+                return held
+            case _:
+                fail why
+        held += 1
+    return held
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with channel[bool](size=2) as go:
+        waiting = go.inbox()
+        with launch((inbox) => idle(inbox, waiting))? as plain:
+            with launch((inbox) => idle(inbox, waiting), inbox_size=3)? as small:
+                stdout.print(room(plain)?, room(small)?)
+                go.close()

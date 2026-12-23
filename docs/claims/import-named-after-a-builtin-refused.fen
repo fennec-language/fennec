@@ -1,0 +1,6 @@
+# An import's `as` can't be a builtin's name.
+from std.math import sqrt as abs
+# error: `abs` is a name the language provides everywhere
+
+def main(stdout: Stdout):
+    stdout.print(abs(4.0))

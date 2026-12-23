@@ -1,0 +1,20 @@
+# `conn.reader()` and `conn.writer()` give a connection's two sides, for one task reading while another
+# writes.
+from std.net import Connection
+
+def reads(conn: Connection, stdout: Stdout) fails IoError:
+    reader = conn.reader()
+    while True:
+        line = reader.read_line()? else return
+        stdout.print("read", line)
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        with net.connect("127.0.0.1", server.port)? as near:
+            with server.accept()? as far:
+                with launch(() => reads(near, stdout))?:
+                    writer = near.writer()
+                    writer.write_text("from near\n")?
+                    stdout.print("far read", far.reader().read_line()?)
+                    far.writer().write_text("from far\n")?
+                    far.close()

@@ -1,0 +1,8 @@
+# A `\` can't end a line.
+def main(stdout: Stdout):
+    text = """
+    one \
+    two
+    """
+    # error: a `\` can't end a line in a string
+    stdout.print(text)

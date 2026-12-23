@@ -1,0 +1,14 @@
+# The rounds of a `parallel` loop take a lock in no fixed order, so what they change under it
+# comes out the same in any order, as a total does, and a list each round appends to is sorted.
+def main(stdout: Stdout):
+    shared total = 0
+    shared kept = list[int]()
+    for n in parallel(range(100)):
+        lock total as ref sum_so_far:
+            sum_so_far += n
+        lock kept as ref items:
+            items.append(n)
+    stdout.print(total)
+    in_order = lock kept as items:
+        sorted(items)
+    stdout.print(in_order == list(range(100)))

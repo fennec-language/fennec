@@ -1,0 +1,19 @@
+# A task runs with what it captured copied for it, and each message is copied across as it's sent.
+from std.concurrent import Closed, Crashed, Inbox
+
+def add_to(given: list[int], inbox: Inbox[list[int]], stdout: Stdout):
+    mut mine = given
+    for more in inbox:
+        mut heard = more
+        heard.append(100)
+        mine.append(sum(heard))
+    stdout.print("task", mine)
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    start = [1, 2]
+    mut message = [10]
+    with launch((inbox) => add_to(start, inbox, stdout))? as numbers:
+        numbers.send(message)?
+        message.append(20)
+        numbers.send(message)?
+    stdout.print("block", start, message)

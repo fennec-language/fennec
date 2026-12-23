@@ -294,13 +294,30 @@ impl Checker {
     /// `None` when they take or give back something else, or when one has type parameters or a
     /// `ref` parameter, which no function type says.
     fn functions_joined(&mut self, first: &str, second: &str) -> Option<Type> {
-        let signature = self.signature(first)?;
+        let Type::Arrow(params, returns) = self.function_type(first)? else { return None };
+        self.function_fits(&params, &returns, second).then_some(Type::Arrow(params, returns))
+    }
+
+    /// The function type a function is, as `(int) -> int` for `def f(x: int) -> int`: `None` for one
+    /// with type parameters or a `ref` parameter, which no function type says.
+    fn function_type(&mut self, key: &str) -> Option<Type> {
+        let signature = self.signature(key)?;
         if !signature.generics.is_empty() || signature.params.iter().any(|param| param.is_mut) {
             return None;
         }
         let params: Vec<Type> = signature.params.iter().map(|param| self.settled(&param.ty)).collect();
         let returns = self.settled(&signature.returns);
-        self.function_fits(&params, &returns, second).then(|| Type::Arrow(params, Box::new(returns)))
+        Some(Type::Arrow(params, Box::new(returns)))
+    }
+
+    /// A type with each function in it, as `[one]`'s are the function `one`, as its function type,
+    /// which says what any other put there takes and gives back.
+    pub(crate) fn with_function_types(&mut self, ty: &Type) -> Type {
+        let settled = self.settled(ty);
+        settled.map(&mut |part| match part {
+            Type::Function(key) => self.function_type(key),
+            _ => None,
+        })
     }
 
     fn join_each(&mut self, a: &[Type], b: &[Type]) -> Option<Vec<Type>> {

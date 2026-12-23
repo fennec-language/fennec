@@ -42,7 +42,7 @@ impl Parser {
             }
             Tok::Kw(Kw::Except) => {
                 Err(Diagnostic::new("`except` goes after the call it handles", self.span()).with_help(
-                    "write it on the call's line, as `x = f() except why:`, with the block under it",
+                    "write it on the call's line, as `x = f() except why:`, with the block under it, or a `case` arm under it for each failure",
                 ))
             }
             Tok::Kw(Kw::Def) => {

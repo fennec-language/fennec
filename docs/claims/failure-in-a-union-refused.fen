@@ -1,0 +1,8 @@
+# Failures stay separate: a function that can fail returns `-> T fails E`, never `-> T | E`.
+error TooBig:
+    size: int
+
+def checked(size: int) -> int | TooBig:
+    # error: `|` joins errors, but `int` is an int
+    if size > 9: return TooBig(size=size)
+    return size

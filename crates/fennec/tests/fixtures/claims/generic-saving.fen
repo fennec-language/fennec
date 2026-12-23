@@ -1,0 +1,15 @@
+# A generic function writes a `T: Serializable` and reads a `T: Deserializable`.
+from std import json
+
+struct Point:
+    x: int
+
+def answer[T: Serializable](status: int, value: T) -> str:
+    return f"{status} {json.dumps(value)}"
+
+def read[T: Deserializable](text: str) -> T fails ParseError:
+    return json.loads[T](text)?
+
+def main(stdout: Stdout):
+    stdout.print(answer(200, value=Point(x=1)), answer(201, value=[1, 2]))
+    stdout.print(read[Point]("{\"x\": 4}")?, read[list[int]]("[1]")?)

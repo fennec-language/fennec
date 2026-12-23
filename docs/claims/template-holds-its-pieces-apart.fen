@@ -1,0 +1,19 @@
+# `t"..."` makes a `Template`, whose text and values stay apart: `strings` is one more than `values`, with
+# each value's `expressions` and `format_specs`. `interpolations()` gives each value with both.
+type SqlValue = int | str
+
+def shown(query: Template[SqlValue], stdout: Stdout):
+    stdout.print(query.strings, len(query.values))
+    for value in query.values:
+        stdout.print("int" if value is int else "str")
+    stdout.print(query.expressions, query.format_specs)
+
+def main(stdout: Stdout):
+    name = "'; drop table players; --"
+    least = 10
+    # the values' type comes from where the template goes
+    shown(t"name = {name} and score > {least + 1:>4}", stdout)
+    shown(t"no values", stdout)
+    count: Template[SqlValue] = t"{least:03} of {name}"
+    for part in count.interpolations():
+        stdout.print(part.expression, part.format_spec == "", part.value is int)

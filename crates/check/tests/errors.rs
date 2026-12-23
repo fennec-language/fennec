@@ -1288,3 +1288,53 @@ fn a_failure_nothing_handles_is_given_the_fix_that_passes_it_up() {
         "def main(stdout: Stdout):\n    _ = int.parse(\"1\")?\n    stdout.print(1)\n"
     );
 }
+
+/// An `else` on the line of an `except` that gives a case's value is refused, as it reads as if it
+/// were for the call's own `None`. One on an indented line under it is plainly the case's.
+#[test]
+fn an_else_is_refused_only_on_the_line_of_its_except() {
+    let source = "
+error LookupError:
+    reason: str
+
+def find(name: str) -> str? fails LookupError:
+    if name == '':
+        fail LookupError(reason='no name')
+    return None
+
+def main(stdout: Stdout):
+    one = find('a') except LookupError(): None else 'nobody'
+    two = find('b') except LookupError():
+        None else 'either'
+    stdout.print(one, two)
+"
+    .replace('\'', "\"");
+    assert_eq!(problems(&source), ["`except` and `else` don't go on one line @ None else \"nobody\""]);
+}
+
+/// A number written after `else` takes the size of what it stands in for, and that's all: an int
+/// and a float still don't mix, whether what's before the `else` is known to be `None` or not.
+#[test]
+fn an_int_and_a_float_dont_mix_across_an_else() {
+    let source = "
+def whole(at: int) -> int?:
+    return None if at == 0 else at
+
+def part(at: int) -> float?:
+    return None if at == 0 else 1.5
+
+def main(stdout: Stdout):
+    stdout.print(whole(0) else 1.5)
+    stdout.print(part(0) else 1)
+    half: float? = None
+    stdout.print(half else 1)
+";
+    assert_eq!(
+        problems(source),
+        [
+            "the two sides of this `else` give an int and a float @ whole(0) else 1.5",
+            "the two sides of this `else` give a float and an int @ part(0) else 1",
+            "the two sides of this `else` give a float and an int @ half else 1",
+        ]
+    );
+}

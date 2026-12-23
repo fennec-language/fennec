@@ -1,0 +1,12 @@
+# JSON has no NaN, so `json.dumps` of a value holding one stops the program, saying where it is.
+from std import json
+from std.math import NAN
+
+struct Reading:
+    values: list[float]
+
+def main(stdout: Stdout):
+    readings = [Reading(values=[1.0]), Reading(values=[2.0, NAN])]
+    stdout.print(json.dumps(readings[:1]))
+    stdout.print(json.dumps(readings))
+    stdout.print("never")

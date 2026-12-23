@@ -1,0 +1,6 @@
+# There's no bare `except:` after a call.
+def main(stdout: Stdout):
+    found = int.parse("x") except:
+        # error: `except` names the failure it handles
+        0
+    stdout.print(found)

@@ -28,7 +28,7 @@ fn fennec_in(dir: &Path, args: &[&str], stdin: &str) -> std::io::Result<Output> 
     child.wait_with_output()
 }
 
-fn repo() -> PathBuf {
+pub(crate) fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -1193,7 +1193,7 @@ fn update_says_a_checker_error_once() {
 }
 
 /// A fresh empty folder for one test.
-fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
+pub(crate) fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
     let dir =
         fennec_temp::Temp::at(std::env::temp_dir().join(format!("fennec-cli-{name}-{}", std::process::id())));
     if dir.exists() {
@@ -2480,6 +2480,7 @@ fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
             "the claim `{id}` at line {at} of the language page has an id used before it"
         );
     }
+    let mut wrong = Vec::new();
     for (place, ((id, at, sentence), row)) in claims.iter().zip(&rows).enumerate() {
         assert!(
             row.id == *id,
@@ -2490,9 +2491,10 @@ fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
             place + 1
         );
         if let Err(why) = evidence_holds(&root, row, sentence) {
-            panic!("docs/claims.txt's row for `{id}` (the language page's line {at}): {why}");
+            wrong.push(format!("docs/claims.txt's row for `{id}` (the language page's line {at}): {why}"));
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     if let Some(row) = rows.get(claims.len()) {
         panic!(
             "docs/claims.txt has a row for `{}`, which isn't a claim on the language page: take it off",
@@ -2560,25 +2562,40 @@ fn every_claim_program_does_what_its_sentence_says() {
         .collect();
     programs.sort();
     assert!(!programs.is_empty(), "docs/claims holds no programs");
-    for path in programs {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let listed =
-            known.lines().any(|line| line.split(" | ").next() == Some(&*format!("docs/claims/{name}")));
-        match (claim_program_holds(&dir, &path, &name), listed) {
-            (Ok(()), true) => {
-                panic!(
-                    "docs/claims/{name} does what its sentence says now: take it off .github/known-failures.txt"
-                )
-            }
-            (Err(why), false) => panic!("docs/claims/{name}: {why}"),
-            (Ok(()), false) | (Err(_), true) => {}
+    // Each is built and run in a folder of its own, on as many threads as the machine has.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(path) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    let listed = known
+                        .lines()
+                        .any(|line| line.split(" | ").next() == Some(&*format!("docs/claims/{name}")));
+                    let own = dir.join(name.trim_end_matches(".fen"));
+                    std::fs::create_dir(&own).unwrap();
+                    let why = match (claim_program_holds(&own, path, &name), listed) {
+                        (Ok(()), true) => {
+                            "it does what its sentence says now: take it off .github/known-failures.txt"
+                                .to_owned()
+                        }
+                        (Err(why), false) => why,
+                        (Ok(()), false) | (Err(_), true) => continue,
+                    };
+                    wrong.lock().unwrap().push(format!("docs/claims/{name}: {why}"));
+                }
+            });
         }
-    }
+    });
+    let wrong = wrong.into_inner().unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Whether one claim program does what its sentence says, as compiled, in `dir`.
-fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String> {
     let read =
         |path: &Path| std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()));
     let fennec = |args: &[&str]| fennec_in(dir, args, "").map_err(|why| format!("fennec {args:?}: {why}"));
@@ -2849,6 +2866,7 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
     };
     let refuses = |named: &str| {
         std::fs::read_to_string(root.join(named)).is_ok_and(|source| source.contains("# error:"))
+            || (named.starts_with("examples/errors/") && root.join(named).with_extension("err").is_file())
     };
     match row.kind.as_str() {
         "none yet" | "not built" if !row.what.is_empty() => {
@@ -2868,7 +2886,7 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
                 .map_err(|why| format!("crates/oracle/runs.txt: {why}"))?;
             for named in &row.what {
                 if let Some(example) = named.strip_prefix("examples/") {
-                    if !runs.lines().any(|line| line.trim() == example) {
+                    if !refuses(named) && !runs.lines().any(|line| line.trim() == example) {
                         return Err(format!(
                             "{named} isn't in crates/oracle/runs.txt, so the oracle isn't held to it"
                         ));
@@ -2894,7 +2912,8 @@ fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), Str
             // A refused program's twin, one that checks, may be named beside it.
             if !row.what.iter().any(|named| refuses(named) || named.contains("::")) {
                 return Err(
-                    "a `refused` row names a program with `# error:` lines, or a test of the refusal"
+                    "a `refused` row names a program with `# error:` lines, one in examples/errors/ with its \
+                     `.err`, or a test of the refusal"
                         .to_owned(),
                 );
             }
@@ -7378,6 +7397,61 @@ fn functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them() {
         ],
     )
     .unwrap();
+}
+
+/// Each open handle counts as a capability does when a kit is handed one: a `File`, a `Server`, a
+/// `Connection`, a `UdpSocket` and a `Database`. A `Secret` doesn't, since it opens nothing.
+#[test]
+fn each_open_handle_a_kit_is_handed_counts_and_a_secret_doesnt() {
+    let keep = "export def keep[T](value: T) -> int:\n    return 1\n";
+    let kits = Kits::new(
+        "holds-handles",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", keep)],
+    )
+    .unwrap();
+    each_stops(
+        &kits,
+        &[
+            (
+                "from std.fs import File\nimport helper\n\ndef hand(file: File) -> int:\n    return helper.keep(file)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `File` here",
+            ),
+            (
+                "from std.net import Server\nimport helper\n\ndef hand(server: Server) -> int:\n    return helper.keep(server)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Server` here",
+            ),
+            (
+                "from std.net import Connection\nimport helper\n\ndef hand(conn: Connection) -> int:\n    return helper.keep(conn)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Connection` here",
+            ),
+            (
+                "from std.net import UdpSocket\nimport helper\n\ndef hand(socket: UdpSocket) -> int:\n    return helper.keep(socket)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `UdpSocket` here",
+            ),
+            (
+                "from std.sqlite import Database\nimport helper\n\ndef hand(db: Database) -> int:\n    return helper.keep(db)\n\ndef main():\n    pass\n",
+                keep,
+                "`helper` would now receive a `Database` here",
+            ),
+        ],
+    )
+    .unwrap();
+    let kits = Kits::new(
+        "holds-secret",
+        (
+            "[dependencies]\nhelper = { path = \"../helper\" }\n",
+            "from std.crypto import Secret\nimport helper\n\ndef main(stdout: Stdout):\n    stdout.print(helper.keep(Secret.of(\"key\")))\n",
+        ),
+        &[("helper", "", keep)],
+    )
+    .unwrap();
+    let ran = kits.fennec(&["run", "."]).unwrap();
+    assert_eq!(text(&ran.stdout), "1\n", "{}", text(&ran.stderr));
 }
 
 /// The near neighbours of the ways through Fable's review found: a generator a method or a nested

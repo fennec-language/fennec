@@ -1,0 +1,25 @@
+# `len(x)` calls a type's `def len`, `str(x)` its `def str`, `x in xs` its `def in` and `abs(x)` its
+# `def abs`. They're builtins, as `sum` and `sorted` are.
+struct Shelf:
+    books: list[str]
+
+    def len(self) -> int:
+        return len(self.books) * 100
+
+    def str(self, ref out: StrWriter):
+        out.write(f"a shelf of {len(self.books)}")
+
+    def in(self, book: str) -> bool:
+        return book.upper() in self.books
+
+struct Offset:
+    x: int
+
+    def abs(self) -> Offset:
+        return Offset(x=abs(self.x))
+
+def main(stdout: Stdout):
+    shelf = Shelf(books=["A", "B"])
+    stdout.print(len(shelf), str(shelf), "a" in shelf, "c" in shelf)
+    stdout.print(len([1, 2, 3]), len("abcd"), len({"k": 1}), sum([1, 2]), sorted([2, 1]))
+    stdout.print(abs(-3), abs(-2.5), abs(Offset(x=-4)))

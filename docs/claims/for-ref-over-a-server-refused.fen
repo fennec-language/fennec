@@ -1,0 +1,8 @@
+# The loop over a server is a plain one, not a `for ref`.
+from std.net import NetError
+
+def main(net: Net) fails NetError:
+    with net.listen(0)? as server:
+        for ref conn in parallel(server):
+            # error: `for ref` can't change the items of a `Server`, since its `iter` makes copies of them
+            conn.write("hello\n")?

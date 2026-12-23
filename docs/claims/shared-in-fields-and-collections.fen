@@ -1,0 +1,37 @@
+# `shared T` is a type, so it goes in fields and collections, and it works on any type: a number,
+# text, a list, an enum, a tuple, bytes and a struct.
+struct Room:
+    messages = list[str]()
+
+enum Light:
+    Red
+    Green
+
+struct House:
+    rooms: dict[str, shared Room]
+    visits: shared int
+    lights: list[shared Light]
+
+def main(stdout: Stdout):
+    shared hall = Room()
+    shared visits = 0
+    shared porch = Light.Red
+    house = House(rooms={"hall": hall}, visits=visits, lights=[porch])
+    lock house.rooms["hall"] as ref room:
+        room.messages.append("hi")
+    lock house.visits as ref count:
+        count += 2
+    lock house.lights[0] as ref light:
+        light = .Green
+    stdout.print(hall, visits, porch)
+
+    shared title = "den"
+    lock title as ref text:
+        text += "s"
+    shared pair = (1, "a")
+    lock pair as ref both:
+        both = (2, "b")
+    shared raw = bytes([1])
+    lock raw as ref bytes_held:
+        bytes_held = bytes([2])
+    stdout.print(title, pair, raw)

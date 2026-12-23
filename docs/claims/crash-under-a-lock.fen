@@ -1,0 +1,29 @@
+# A crash inside `lock x as ref s:` puts back every value the block changed and releases the lock,
+# which goes on being used: it's never left poisoned. The crash ends only its own task, and comes
+# out as `Crashed` where its `with launch` block ends.
+from std.concurrent import Crashed
+
+struct Shelf:
+    boxes: list[int]
+    names: dict[str, int]
+
+def shift(shelf: shared Shelf, divisor: int):
+    lock shelf as ref held:
+        held.boxes.append(4)
+        held.names["bolt"] = 9
+        _ = held.names.pop("nut")
+        held.boxes[0] = 100 // divisor
+
+def tried(shelf: shared Shelf, divisor: int, stdout: Stdout) -> str fails Crashed:
+    with launch(() => shift(shelf, divisor))?:
+        stdout.print("launched")
+    return "it ended"
+
+def main(stdout: Stdout):
+    shared shelf = Shelf(boxes=[1, 2], names={"bolt": 1, "nut": 2})
+    said = tried(shelf, divisor=0, stdout=stdout) except Crashed(): "it crashed"
+    stdout.print(said)
+    lock shelf as held: stdout.print(held)
+    again = tried(shelf, divisor=5, stdout=stdout) except Crashed(): "it crashed"
+    stdout.print(again)
+    lock shelf as held: stdout.print(held)

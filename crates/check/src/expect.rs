@@ -52,6 +52,10 @@ impl FnCx<'_> {
             ExprKind::Match { subject, arms } => {
                 self.match_expr(subject, arms, expr.span, Some(expected.clone()))
             }
+            // `.Red if stop else .Green`: each side's case is of the enum expected.
+            ExprKind::Cond { then, cond, otherwise } if gives_case(then) || gives_case(otherwise) => {
+                self.cond_value((then, cond, otherwise), Some(expected), expr.span)
+            }
             // `Box(value=1)` where a `Box[int | str]` goes: a generic type built where one of it
             // is expected takes its types from there, so each field is checked against them.
             ExprKind::Call { callee, args }
@@ -361,6 +365,10 @@ impl FnCx<'_> {
     /// a leading dot would mean the same as: `expected_kind` gives it this same expected type.
     fn note_named_case(&mut self, expr: &Expr, expected: &Type) {
         let Some((object, case)) = named_case(expr) else { return };
+        // Lowering can write a value in where its type is said, as `shared light = Light.Red`'s is.
+        if self.checker.as_rewritten() {
+            return;
+        }
         // An enum a kit has written in for a leading dot covers no source, so there it is one.
         if object.span.start == object.span.end {
             return;
@@ -540,11 +548,20 @@ fn named_case(expr: &Expr) -> Option<(&Expr, &str)> {
 /// Whether a collection written out has a leading-dot case among its items, at any depth, as
 /// `[.Broken("bulb")]` or `{"hall": [.Off]}` do.
 pub(crate) fn written_with_cases(expr: &Expr) -> bool {
-    let held = |item: &Expr| leading_dot(item) || written_with_cases(item);
+    let held = gives_case;
     match &expr.kind {
         ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().any(held),
         ExprKind::Dict(pairs) => pairs.iter().any(|(key, value)| held(key) || held(value)),
         _ => false,
+    }
+}
+
+/// Whether what an expression gives is written with a leading-dot case: one alone, one in a
+/// collection written out, or either side of a one-line `if`.
+pub(crate) fn gives_case(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Cond { then, otherwise, .. } => gives_case(then) || gives_case(otherwise),
+        _ => leading_dot(expr) || written_with_cases(expr),
     }
 }
 

@@ -1365,6 +1365,30 @@ fn a_generator_isnt_handed_to_a_task_or_a_shared_value_yet() {
     assert_eq!(problems(&fine), Vec::<String>::new());
 }
 
+/// A `shared` value holds a `def` as its function type, so any other that takes and gives back the
+/// same can go there too. One with a type parameter or a `ref` parameter has no function type, and
+/// is refused where it's held, saying what to write.
+#[test]
+fn a_shared_value_holds_a_def_as_its_function_type() {
+    let program = |first: &str| {
+        format!(
+            "def one() -> int:\n    return 1\n\ndef two() -> int:\n    return 2\n\ndef same[T](value: T) -> T:\n    return value\n\n\
+             def grown(ref items: list[int]):\n    items.append(1)\n\n\
+             def main(stdout: Stdout):\n    shared jobs = [{first}]\n    lock jobs as ref held:\n        held.clear()\n    stdout.print(one(), two())\n"
+        )
+    };
+    let fine = program("one").replace("held.clear()", "held.append(two)");
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    for name in ["same", "grown"] {
+        let said = problems(&program(name));
+        let wanted = format!(
+            "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter @ [{name}]"
+        );
+        assert_eq!(said, [wanted]);
+        assert_eq!(helps(&program(name)), ["wrap it in an arrow that has neither, and calls it"]);
+    }
+}
+
 /// A task can't take a function that captures a generator either, as it can't take the generator:
 /// an arrow function held by a name, a function written inside, or a name given one of them. A
 /// function's type doesn't say what it captures, so it's told from where it's written (#3195).

@@ -1,0 +1,20 @@
+# Fields and methods may have a builtin's name, and a field a keyword's. A builtin that isn't reserved, like
+# `round`, can name a program's own function.
+struct Stats:
+    max: int
+    sum = 0
+    if = 1
+
+    def range(self) -> int:
+        return self.max - self.sum
+
+def round() -> str:
+    return "mine"
+
+def reversed(items: list[int]) -> str:
+    return f"{len(items)} backwards"
+
+def main(stdout: Stdout):
+    stats = Stats(max=9, sum=2)
+    stdout.print(stats.max, stats.sum, stats.range(), stats.if)
+    stdout.print(round(), reversed([1, 2]))

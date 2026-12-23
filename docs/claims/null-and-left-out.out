@@ -1,0 +1,6 @@
+Point(x=1, note=None, y=7, name="origin")
+Point(x=1, note=None, y=7, name=None)
+`x` should be an int, but it's null
+`y` should be an int, but it's null
+`x` is missing
+True

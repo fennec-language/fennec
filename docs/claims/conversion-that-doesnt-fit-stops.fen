@@ -1,0 +1,6 @@
+# A conversion that doesn't fit is a bug that stops the program.
+def main(stdout: Stdout):
+    levels = [200, 300]
+    stdout.print(u8(levels[0]))
+    stdout.print(u8(levels[1]))
+    stdout.print("never")

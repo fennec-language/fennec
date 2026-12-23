@@ -1,0 +1,20 @@
+# Printing and local files are fine inside a lock, and so is a task or a wait once it's released.
+def main(stdout: Stdout, clock: Clock):
+    shared lines = ["a", "b"]
+    lock lines as held:
+        for line in held:
+            stdout.print(line)
+    clock.sleep(1ms)
+    lock lines as ref held:
+        held.append("c")
+        stdout.print(held)
+
+def saved(fs: Fs, lines: shared list[str]) -> str fails IoError:
+    lock lines as held:
+        fs.write_text("lines.txt", "\n".join(held))?
+        with fs.open("lines.txt")? as file:
+            return file.read_text()?
+
+test "a file is written, opened and read inside a lock"(fs: Fs):
+    shared lines = ["a", "b"]
+    assert saved(fs, lines)? == "a\nb"

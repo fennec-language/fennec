@@ -210,6 +210,18 @@ fn a_name_with_two_underscores_in_a_row_is_the_compilers() {
         Some("Fennec doesn't have `__init__`")
     );
     assert!(python.is_some_and(|diagnostic| diagnostic.fixes.is_empty() && diagnostic.help.is_some()));
+    // Each of Python's operators a type may define says which it is.
+    for (python, operator) in
+        [("pow", "**"), ("and", "&"), ("or", "|"), ("xor", "^"), ("lshift", "<<"), ("rshift", ">>")]
+    {
+        let source = format!(
+            "struct Tiles:\n    held: int\n\n    def __{python}__(self, other: Tiles) -> Tiles:\n        return self\n"
+        );
+        assert_eq!(
+            fennec_syntax::parse(&source).err().and_then(|diagnostic| diagnostic.help),
+            Some(format!("write `def {operator}(self, other: T) -> T`, which `{operator}` calls"))
+        );
+    }
     // What's in braces is read as the parser reads it, past a leading space, and pointed at there.
     assert!(fennec_syntax::parse("x = f\"{ a} { b:>3}\"\n").is_ok());
     let spaced = "x = f\"{  a__b}\"\n";

@@ -1,0 +1,27 @@
+struct Held:
+    numbers: list[int]
+
+def fresh(at: int) -> list[int]:
+    return [at for _ in range(500_000)]
+
+def last_holder_lets_go(at: int) -> int:
+    shared first = Held(numbers=fresh(at))
+    holders = [first, first]
+    lock holders[1] as held:
+        return held.numbers[-1]
+
+def main(stdout: Stdout):
+    mut total = 0
+    for at in range(100):
+        total += last_holder_lets_go(at)
+    shared kept = Held(numbers=fresh(0))
+    for at in range(100):
+        lock kept as ref held:
+            total += held.numbers[-1]
+            held.numbers = fresh(at)
+            taken = held.numbers.pop()
+            assert taken == at
+            if at % 2 == 0:
+                held.numbers.clear()
+                held.numbers = fresh(at)
+    stdout.print(total)

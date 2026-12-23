@@ -80,6 +80,10 @@ impl Interp {
         match value {
             Value::Str(text) => Ok(text.as_str().to_owned()),
             Value::Some(inner) => self.display(inner),
+            Value::Shared(cell) => {
+                let held = self.shown_cell(cell)?;
+                self.display(&held)
+            }
             Value::Instance(instance) if self.is_error(&instance.ty) => self.words(instance),
             other => self.repr(other),
         }
@@ -210,7 +214,10 @@ impl Interp {
             }
             Value::Func(_) => return unsupported("printing a function"),
             Value::Cap(_) => return unsupported("printing a capability"),
-            Value::Shared(_) => return unsupported("printing a `shared` value"),
+            Value::Shared(cell) => {
+                let held = self.shown_cell(cell)?;
+                self.repr_into(&held, out)?;
+            }
             Value::Channel(_) => return unsupported("printing a channel"),
             Value::Room(_) => return unsupported(ROOM_UNPROMISED),
             Value::Unknown(why) => return unsupported(why.clone()),

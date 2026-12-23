@@ -1,0 +1,15 @@
+# A value is shown by the name its type is written with, never with type arguments.
+struct Holder[T]:
+    item: T
+
+enum Choice[T]:
+    Picked(value: T)
+    Nothing
+
+def main(stdout: Stdout):
+    holder = Holder(item=3)
+    stdout.print(holder, f"{holder}", str(holder), [Holder(item="x")])
+    choice = Choice.Picked(value=7)
+    stdout.print(choice, f"{choice}", str(choice), Holder(item=choice))
+    empty: Choice[int] = .Nothing
+    stdout.print(empty)

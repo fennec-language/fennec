@@ -1,0 +1,5 @@
+# Not in the language: `unsafe`.
+def main(stdout: Stdout):
+    unsafe:
+        # error: `unsafe` is reserved: Fennec code has no `extern` or `unsafe`
+        stdout.print(1)

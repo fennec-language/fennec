@@ -727,4 +727,20 @@ mod real {
             }
         });
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{Connection, DbConfig, kept_to_its_file};
+
+        /// Each connection has SQLite's defensive mode on, and doesn't trust its schema, which
+        /// trusts it unless told.
+        #[test]
+        fn a_connection_is_defensive_and_doesnt_trust_its_schema() -> rusqlite::Result<()> {
+            let mut conn = Connection::open_in_memory()?;
+            kept_to_its_file(&mut conn)?;
+            assert!(conn.db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE)?);
+            assert!(!conn.db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA)?);
+            Ok(())
+        }
+    }
 }

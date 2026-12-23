@@ -1,0 +1,11 @@
+# A parameter can't take a builtin's name, since inside its function it would hide the builtin.
+def second(len: int) -> int:
+    # error: `len` is a built-in function, so a local can't take its name: try `count`
+    return len
+
+struct Box:
+    size: int
+
+    def grown(self, sum: int) -> int:
+        # error: `sum` is a built-in function, so a local can't take its name: try `total`
+        return self.size + sum

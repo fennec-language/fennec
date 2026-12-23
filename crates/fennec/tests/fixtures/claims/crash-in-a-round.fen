@@ -1,0 +1,8 @@
+# A crash in a round is a crash of the code that made the call.
+def share(count: int) -> int:
+    return 100 // count
+
+def main(stdout: Stdout):
+    stdout.print([share(count) for count in parallel([1, 2, 4])])
+    stdout.print([share(count) for count in parallel([1, 0, 4])])
+    stdout.print("never")

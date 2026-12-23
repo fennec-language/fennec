@@ -1,0 +1,14 @@
+# `@hot` allows a leftover overflow check and a leftover float divide check, and each still stops the
+# program where it fails.
+@hot
+def added(first: int, second: int) -> int:
+    return first + second
+
+@hot
+def ratio(first: float, second: float) -> float:
+    return first / second
+
+def main(stdout: Stdout):
+    stdout.print(added(1, second=2), ratio(1.0, second=4.0))
+    stdout.print(ratio(1.0, second=0.0))
+    stdout.print("never")

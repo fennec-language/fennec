@@ -1,0 +1,5 @@
+# There's no `as _`: nothing is dropped without a word.
+def main(stdout: Stdout):
+    found = int.parse("x") except InvalidValue() as _: 0
+    # error: `except` and its case need a `:`
+    stdout.print(found)

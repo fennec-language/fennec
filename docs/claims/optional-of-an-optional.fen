@@ -1,0 +1,14 @@
+# An optional of an optional forms only through generics, as `pop()` on a `list[int?]` gives, and
+# never collapses: a `None` inside stays apart from nothing there.
+def first[T](items: list[T]) -> T?:
+    return items[0] if len(items) > 0 else None
+
+def main(stdout: Stdout):
+    mut slots: list[int?] = [3, None]
+    for _ in range(3):
+        popped = slots.pop() else:
+            stdout.print("nothing there")
+            break
+        stdout.print("popped", popped)
+    held: list[int?] = [None]
+    stdout.print(first(held) is None, first(list[int?]()) is None)

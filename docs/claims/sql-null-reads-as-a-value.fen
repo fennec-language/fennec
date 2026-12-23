@@ -1,0 +1,19 @@
+# SQL's `NULL` is a value, and a column the query leaves out is missing. A default fills only a column
+# left out, and a field that isn't optional fails on `NULL`, default or not.
+from std import sqlite
+
+struct Note:
+    id: int
+    size = 7
+    owner: str? = "nobody"
+
+def main(fs: Fs, stdout: Stdout):
+    with sqlite.open(fs, "notes.db")? as db:
+        _ = db.execute(t"create table notes (id int, size int, owner text)")?
+        _ = db.execute(t"insert into notes values (1, null, null)")?
+        stdout.print(db.query[Note](t"select id from notes")?)
+        stdout.print(db.query[Note](t"select id, owner from notes")?)
+        found = db.query[Note](t"select id, size from notes") except why:
+            stdout.print("size" in f"{why}", "null" in f"{why}")
+            return
+        stdout.print(found)

@@ -1,0 +1,5 @@
+# A field without a default after a field with one is a compile error in an `error`.
+error Lost:
+    line = 0
+    path: str
+    # error: `path` has no default, so it has to come before the ones that do

@@ -1,0 +1,8 @@
+# A line of only spaces may have fewer than the closing quotes, and is empty.
+def main(stdout: Stdout):
+    text = """
+    one
+  
+    two
+    """
+    stdout.print(text == "one\n\ntwo\n")

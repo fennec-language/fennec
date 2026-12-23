@@ -1,0 +1,6 @@
+launched
+it crashed
+Shelf(boxes=[1, 2], names={"bolt": 1, "nut": 2})
+launched
+it ended
+Shelf(boxes=[20, 2, 4], names={"bolt": 9})

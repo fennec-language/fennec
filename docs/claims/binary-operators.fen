@@ -1,0 +1,41 @@
+# The binary operators, each with its assigning form, which applies it to what's named and writes
+# the result back.
+struct Box:
+    size = 7
+
+def main(stdout: Stdout):
+    a_num = 7
+    stdout.print(a_num + 2, a_num - 2, a_num * 2, a_num / 2, a_num // 2, a_num % 4, a_num ** 2)
+    stdout.print(a_num & 3, a_num | 8, a_num ^ 5, a_num << 2, a_num >> 1)
+    stdout.print(-7 // 2, -7 % 4, 2 ** 10)
+    mut x = 7
+    x += 2
+    stdout.print(x)
+    x -= 1
+    stdout.print(x)
+    x *= 5
+    stdout.print(x)
+    x //= 3
+    stdout.print(x)
+    x %= 8
+    stdout.print(x)
+    x **= 3
+    stdout.print(x)
+    x &= 100
+    stdout.print(x)
+    x |= 3
+    stdout.print(x)
+    x ^= 6
+    stdout.print(x)
+    x <<= 3
+    stdout.print(x)
+    x >>= 2
+    stdout.print(x)
+    mut half = 5.0
+    half /= 2.0
+    stdout.print(half)
+    mut box = Box()
+    box.size *= 3
+    mut items = [1, 2]
+    items[1] += 40
+    stdout.print(box, items)

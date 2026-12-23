@@ -1,0 +1,7 @@
+# A generator can't `lend` its items: there's no `Iterator[with T]`.
+def items() -> Iterator[with int]:
+    # error: expected a type, found `with`
+    yield 1
+
+def main(stdout: Stdout):
+    stdout.print("done")

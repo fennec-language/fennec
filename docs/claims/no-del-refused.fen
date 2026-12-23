@@ -1,0 +1,6 @@
+# Not in the language: `del`.
+def main(stdout: Stdout):
+    held = [1]
+    stdout.print(held)
+    del held
+    # error: Fennec doesn't have `del`

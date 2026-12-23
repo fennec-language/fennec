@@ -1,0 +1,4 @@
+# There's no `pub`: a name is private to its kit unless it's exported.
+pub def best(scores: list[int]) -> int:
+    # error: `pub` is written `export` now
+    return scores[0]

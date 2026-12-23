@@ -1,0 +1,10 @@
+# Only operators have a definition for each right-hand type: a method has one meaning.
+struct Store:
+    name: str
+
+    def find(self, name: str) -> str:
+        return name
+
+    def find(self, id: int) -> int:
+        # error: `Store` already has a method called `find`
+        return id

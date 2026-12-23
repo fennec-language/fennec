@@ -2105,6 +2105,16 @@ fn the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceili
     assert_eq!(room_for_files(20, 9), 0);
 }
 
+/// Windows counts no socket against a limit on files, so its servers' room is the ceiling alone and
+/// no spare file is kept there.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_room_for_connections_is_the_ceiling_alone() {
+    assert_eq!(super::most_connections(), super::MOST_CONNECTIONS);
+    super::keep_spare();
+    assert!(!super::spend_spare());
+}
+
 /// At the ceiling, a new connection the accepting worker has nothing to end for goes to another
 /// worker that has, which ends its idle one and takes it in that one's place: before, it was
 /// refused while another worker held a connection waiting idle. Here the accepting worker's only
@@ -2113,8 +2123,14 @@ fn the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceili
 /// every server the process starts and counts every connection the process holds.
 #[test]
 fn a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused() {
+    run_alone("at_the_ceiling_alone");
+}
+
+/// Runs the ignored test `name` of this file in a process of its own, for one that changes or
+/// counts what every server in its process shares.
+fn run_alone(name: &str) {
     let mut child = std::process::Command::new(std::env::current_exe().expect("this test's binary"))
-        .args(["--exact", "embed::serve::tests::at_the_ceiling_alone", "--ignored", "--quiet"])
+        .args(["--exact", &format!("embed::serve::tests::{name}"), "--ignored", "--quiet"])
         .stdout(std::process::Stdio::null())
         .spawn()
         .expect("this test's binary runs");
@@ -2126,11 +2142,37 @@ fn a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("the run at the ceiling was still going after 60 s");
+            panic!("{name}, run alone, was still going after 60 s");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    assert!(status.success(), "the run at the ceiling failed: {status}");
+    assert!(status.success(), "{name}, run alone, failed: {status}");
+}
+
+/// A server's spare file, let go of for an accept that found none, is kept again only once a
+/// connection has closed since: kept at once, it would take back the room it made for the next
+/// client. It's run alone, in a process of its own (`the_spare_file_alone`), as every server of a
+/// process shares the one.
+#[cfg(unix)]
+#[test]
+fn a_spare_file_let_go_is_kept_again_once_a_connection_has_closed() {
+    run_alone("the_spare_file_alone");
+}
+
+/// What `a_spare_file_let_go_is_kept_again_once_a_connection_has_closed` runs in a process of its
+/// own.
+#[cfg(unix)]
+#[test]
+#[ignore = "it spends the file every server in this process shares, so a test of its own runs it alone"]
+fn the_spare_file_alone() {
+    use super::{CLOSED, keep_spare, spend_spare};
+    keep_spare();
+    assert!(spend_spare(), "a server starting keeps none");
+    keep_spare();
+    assert!(!spend_spare(), "it was kept again with no connection closed");
+    CLOSED.fetch_add(1, Ordering::Relaxed);
+    keep_spare();
+    assert!(spend_spare(), "it wasn't kept again once a connection closed");
 }
 
 /// What `a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused`

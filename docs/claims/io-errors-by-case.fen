@@ -1,0 +1,44 @@
+# A file or stream fails with an `IoError`, by case, on the real file system and a test's fake one
+# alike. A case holds the path as the program gave it, `message()` makes the sentence, and an
+# `Other` from a call on a path starts its reason with the path in quotes.
+def case_of[T](run: () -> T fails IoError) -> str:
+    _ = run() except why:
+        case .NotFound(path=path):
+            return f"NotFound path={path}: {why.message()}"
+        case .PermissionDenied(path=path, reason=reason):
+            return f"PermissionDenied path={path} reason={reason}: {why.message()}"
+        case .AlreadyExists(path=path):
+            return f"AlreadyExists path={path}: {why.message()}"
+        case .Other(reason=reason):
+            return f"Other reason={reason}"
+    return "fine"
+
+def failures(fs: Fs) -> list[str] fails IoError:
+    fs.make_dir("io_errors/saves")?
+    fs.write_text("io_errors/outside.txt", "x")?
+    narrowed = fs.only("io_errors/saves")
+    reading = fs.read_only()
+    missing = "io_errors/./save.json"
+    return [
+        case_of(() => fs.read_text(missing)?),
+        case_of(() => fs.metadata(missing)?),
+        case_of(() => fs.remove(missing)?),
+        case_of(() => narrowed.read_text("io_errors/outside.txt")?),
+        case_of(() => reading.write_text("io_errors/new.txt", "x")?),
+        case_of(() => fs.make_dir("io_errors/outside.txt")?),
+        case_of(() => fs.read_text("io_errors/saves")?),
+        case_of(() => fs.read_text("io_errors/outside.txt")?),
+    ]
+
+test "a test's fake file system fails as the real one does"(fs: Fs):
+    said = failures(fs)?
+    assert said[0] == "NotFound path=io_errors/./save.json: nothing is at \"io_errors/./save.json\""
+    assert said[2] == said[0]
+    assert said[3].startswith("PermissionDenied path=io_errors/outside.txt reason=")
+    assert said[5].startswith("AlreadyExists path=io_errors/outside.txt: ")
+    assert said[6] == "Other reason=\"io_errors/saves\": it's a folder, not a file"
+    assert said[7] == "fine"
+
+def main(stdout: Stdout, fs: Fs) fails IoError:
+    for line in failures(fs)?:
+        stdout.print(line)

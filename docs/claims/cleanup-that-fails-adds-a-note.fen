@@ -1,0 +1,39 @@
+# A cleanup that fails is added to the block's failure as a note, and the rest of that cleanup is
+# skipped, a `x = f()?` in it included. The block's own failure is the one that passes up.
+error Broke:
+    at: str
+
+    def message(self) -> str:
+        return f"broke at {self.at}"
+
+def undone(works: bool) -> int fails Broke:
+    if not works: fail Broke(at="the undoing")
+    return 1
+
+def by_fail(ref log: list[str]) -> with int fails Broke:
+    lend 1 except:
+        log.append("undo")
+        if len(log) > 0: fail Broke(at="the cleanup")
+        log.append("skipped")
+
+def by_question(ref log: list[str]) -> with int fails Broke:
+    lend 1 except:
+        log.append("undo")
+        count = undone(works=False)?
+        log.append(f"skipped {count}")
+
+def first(ref log: list[str]) fails Broke:
+    with by_fail(ref log)?:
+        fail Broke(at="the block")
+
+def second(ref log: list[str]) fails Broke:
+    with by_question(ref log)?:
+        fail Broke(at="the block")
+
+def main(stdout: Stdout):
+    mut log = list[str]()
+    first(ref log) except why:
+        stdout.print(why, why.notes(), log)
+    mut other = list[str]()
+    second(ref other) except why:
+        stdout.print(why, why.notes(), other)

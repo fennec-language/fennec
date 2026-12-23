@@ -1,0 +1,33 @@
+# `launch` runs a function beside its block, and ends with it. A parameter typed `Inbox[T]` makes the
+# channel: the task has the receiving end and the block the sending one. The enum is the protocol,
+# matched whole. When the block ends, the inbox closes and the task drains what's left. A task with
+# no messages takes no inbox.
+from std.concurrent import Closed, Crashed, Inbox
+
+enum Sound:
+    Play(name: str, volume: float)
+    StopAll
+
+def audio(inbox: Inbox[Sound], clock: Clock, stdout: Stdout):
+    for sound in inbox:
+        clock.sleep(5ms)
+        match sound:
+            case .Play(name, volume):
+                stdout.print("play", name, volume)
+            case .StopAll:
+                stdout.print("stop all")
+    stdout.print("task ended")
+
+def autosave(rooms: list[str], stdout: Stdout):
+    stdout.print("saved", rooms)
+
+def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
+    with launch((inbox) => audio(inbox, clock, stdout), inbox_size=2)? as sounds:
+        sounds.send(.Play(name="jump", volume=0.8))?
+        sounds.send(.StopAll)?
+        sounds.send(.Play(name="land", volume=0.5))?
+    stdout.print("block ended")
+    rooms = ["hall", "yard"]
+    with launch(() => autosave(rooms, stdout))?:
+        pass
+    stdout.print("done")

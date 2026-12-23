@@ -1,0 +1,22 @@
+# `lend x except:` runs for a crash too, innermost first, and the crash goes on after. Any failure
+# out of a cleanup is noted under the crash and ends that cleanup.
+error Broke:
+    pass
+
+def undone() fails Broke:
+    fail Broke()
+
+def handle(stdout: Stdout, name: str) -> with str fails Broke:
+    lend name except:
+        stdout.print(f"undo {name}")
+        if name == "inner":
+            undone()?
+        stdout.print(f"undone {name}")
+    stdout.print(f"close {name}")
+
+def main(stdout: Stdout) fails Broke:
+    numbers = [1]
+    with handle(stdout, "outer")? as _, handle(stdout, "inner")? as _:
+        stdout.print("in the block")
+        stdout.print(numbers[len(numbers)])
+    stdout.print("never")

@@ -1,0 +1,5 @@
+# `f().expect("reason")` crashes on purpose, with that reason.
+def main(stdout: Stdout):
+    stdout.print(int.parse("12").expect("12 is a number"))
+    stdout.print(int.parse("twelve").expect("twelve was checked above"))
+    stdout.print("never")

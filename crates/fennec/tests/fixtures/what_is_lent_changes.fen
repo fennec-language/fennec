@@ -1,0 +1,105 @@
+# A `with` block changes what its source lends, by a method and through a `ref` parameter, whatever
+# the source calls it: a call's result, a name of its own, one a `match` binds, one written before
+# an `if`, one given a second value, and a `ref` parameter. What the source reads after the `lend`
+# is what the block left. One that lends a parameter that isn't `ref`, or a constant, lends a
+# copy, so the caller's value and the constant stay as they were.
+USUAL = ["usual"]
+
+error NoSink:
+    why: str
+
+struct Sink:
+    parts = list[str]()
+
+    def write(ref self, text: str):
+        self.parts.append(text)
+
+enum Kind:
+    Held(sink: Sink)
+    Empty
+
+def fill(ref out: Sink):
+    out.write("filled")
+
+def made() -> with Sink:
+    lend Sink()
+
+def named(first: str, stdout: Stdout) -> with Sink:
+    kept = Sink(parts=[first])
+    lend kept
+    stdout.print("named", kept.parts)
+
+def matched(kind: Kind, stdout: Stdout) -> with Sink fails NoSink:
+    match kind:
+        case .Held(sink=held):
+            lend held
+            stdout.print("matched", held.parts)
+        case .Empty:
+            fail NoSink("it's empty")
+
+def before_an_if(ready: bool, stdout: Stdout) -> with Sink fails NoSink:
+    kept = Sink(parts=["before"])
+    if not ready: fail NoSink("it isn't ready")
+    lend kept
+    stdout.print("before an if", kept.parts)
+
+def given_again(first: str, stdout: Stdout) -> with Sink:
+    mut kept = Sink()
+    if first != "":
+        kept = Sink(parts=[first])
+    lend kept
+    stdout.print("given again", kept.parts)
+
+def callers(ref kept: Sink) -> with Sink:
+    lend kept
+
+def callers_copy(given: Sink, stdout: Stdout) -> with Sink:
+    lend given
+    stdout.print("the source's own copy", given.parts)
+
+def constant() -> with list[str]:
+    lend USUAL
+
+def one_of_two(stdout: Stdout) -> with Sink:
+    kept, other = (Sink(parts=["one"]), Sink(parts=["other"]))
+    lend kept
+    stdout.print("one of two", kept.parts, other.parts)
+
+def beside_an_older_name(stdout: Stdout) -> with Sink:
+    mut other = Sink(parts=["older"])
+    stdout.print("before", other.parts)
+    kept, other = (Sink(parts=["one"]), Sink(parts=["newer"]))
+    lend kept
+    stdout.print("beside an older name", kept.parts, other.parts)
+
+def main(stdout: Stdout) fails NoSink:
+    with made() as out:
+        fill(ref out)
+        out.write("written")
+        stdout.print("made", out.parts)
+    with named("first", stdout) as out:
+        fill(ref out)
+        out.write("written")
+    with matched(.Held(Sink()), stdout)? as out:
+        fill(ref out)
+        out.write("written")
+    with before_an_if(ready=True, stdout=stdout)? as out:
+        fill(ref out)
+    with given_again("first", stdout) as out:
+        fill(ref out)
+    mut mine = Sink()
+    with callers(ref mine) as out:
+        fill(ref out)
+        out.write("written")
+    stdout.print("callers", mine.parts)
+    untouched = Sink()
+    with callers_copy(untouched, stdout) as out:
+        fill(ref out)
+    stdout.print("the caller's own", untouched.parts)
+    with one_of_two(stdout) as out:
+        fill(ref out)
+    with beside_an_older_name(stdout) as out:
+        fill(ref out)
+    with constant() as names:
+        names.append("more")
+        stdout.print("constant", names, USUAL)

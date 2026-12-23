@@ -9,6 +9,7 @@ use fennec_ir::{LocalId, Operand};
 use fennec_layout::ListItem;
 
 use crate::emit::Emit;
+use crate::headers::HEADER;
 
 use crate::kinds::Kind;
 
@@ -270,10 +271,33 @@ impl Emit<'_, '_, '_> {
             }
             // A function is the address of its closure's block, which the runtime copies with what it
             // holds, as it does what a launched task captures.
-            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
+            // An optional of a block is null for `None`, which goes as a word of 0.
+            Kind::List(_)
+            | Kind::Bytes
+            | Kind::Boxed(_)
+            | Kind::Dict(..)
+            | Kind::Closure(..)
+            | Kind::Maybe(_) => {
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {value} to i64"));
                 (word, "1", nothing)
+            }
+            // An optional string goes as its text's block, or as a word of 0 for `None`.
+            Kind::MaybeText => {
+                let none = self.header_is_none(&value);
+                let (holds, done) = (self.label("message_holds"), self.label("message_ready"));
+                let before = self.current.clone();
+                self.line(&format!("br i1 {none}, label %{done}, label %{holds}"));
+                self.start_block(&holds);
+                let (held, made) = self.text_block(&value);
+                let from = self.current.clone();
+                self.line(&format!("br label %{done}"));
+                self.start_block(&done);
+                let (block, owned, word) = (self.temp(), self.temp(), self.temp());
+                self.line(&format!("{block} = phi ptr [ null, %{before} ], [ {held}, %{from} ]"));
+                self.line(&format!("{owned} = phi i1 [ false, %{before} ], [ {made}, %{from} ]"));
+                self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
+                (word, "1", Box::new(move |emit: &mut Self| emit.let_go_text_block(&block, &owned)))
             }
             other => {
                 return Err(format!("it sends a {other} on a channel, which the compiler can't build yet"));
@@ -310,10 +334,32 @@ impl Emit<'_, '_, '_> {
                 self.release_block(&block, &kind);
                 Ok(())
             }
-            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
+            Kind::List(_)
+            | Kind::Bytes
+            | Kind::Boxed(_)
+            | Kind::Dict(..)
+            | Kind::Closure(..)
+            | Kind::Maybe(_) => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)
+            }
+            Kind::MaybeText => {
+                let (none, place) = (self.temp(), self.place_for_text());
+                let (holds, done) = (self.label("message_holds"), self.label("message_read"));
+                self.line(&format!("store {HEADER} zeroinitializer, ptr {place}"));
+                self.line(&format!("{none} = icmp eq i64 {word}, 0"));
+                self.line(&format!("br i1 {none}, label %{done}, label %{holds}"));
+                self.start_block(&holds);
+                let block = self.temp();
+                self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
+                let header = self.text_from_block(&block);
+                self.line(&format!("store {HEADER} {header}, ptr {place}"));
+                self.line(&format!("br label %{done}"));
+                self.start_block(&done);
+                let read = self.temp();
+                self.line(&format!("{read} = load {HEADER}, ptr {place}"));
+                self.assign(dest, &read)
             }
             other => Err(format!("it receives a {other} from a channel, which the compiler can't build yet")),
         }

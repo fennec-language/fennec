@@ -1,0 +1,42 @@
+# One case on the line gives a value or leaves. It must cover everything the call fails with, and
+# an or-pattern can. `except` covers only the call it follows, as `x = f()`, `f()` or `return f()`.
+error Closed:
+    pass
+
+error TimedOut:
+    after: int
+
+error Gone:
+    One
+    Two(at: int)
+
+def receive(at: int) -> int fails Closed | TimedOut:
+    if at == 1: fail Closed()
+    if at == 2: fail TimedOut(after=5)
+    return at
+
+def find(at: int) -> int fails Gone:
+    if at == 1: fail .One
+    if at == 2: fail .Two(at)
+    return at
+
+def saved(at: int) fails Closed:
+    if at == 1: fail Closed()
+
+def received(at: int) -> int:
+    return receive(at) except Closed() | TimedOut(): -1
+
+def tried(at: int, stdout: Stdout):
+    found = find(at) except .One | .Two(_): return
+    saved(at) except Closed(): return
+    stdout.print("found", found)
+
+def port(text: str, secure: bool) -> int:
+    given = int.parse(text) except InvalidValue(): 80 if secure else 8080
+    return given
+
+def main(stdout: Stdout):
+    stdout.print(received(0), received(1), received(2))
+    for at in range(4):
+        tried(at, stdout)
+    stdout.print(port("7", secure=True), port("x", secure=True), port("x", secure=False))

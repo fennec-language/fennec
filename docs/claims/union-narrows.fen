@@ -1,0 +1,50 @@
+# A union mixes types that already exist. `is` narrows a name to a member inside its block, and to
+# what's left after one that leaves. A `match` handles each member. A method every member has is the
+# union's too, and runs the held type's own.
+struct Circle:
+    radius: float
+
+    def area(self) -> float:
+        return 3.0 * self.radius * self.radius
+
+struct Square:
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side
+
+struct Line:
+    length: float
+
+    def area(self) -> float:
+        return 0.0
+
+type Shape = Circle | Square | Line
+
+def side_of(shape: Square | Line) -> float:
+    return match shape:
+        case Square(side=side):
+            side
+        case Line(length=length):
+            length
+
+def shown(shape: Shape) -> str:
+    if shape is Circle: return f"circle {shape.radius}"
+    return f"side {side_of(shape)}"
+
+def named(shape: Shape) -> str:
+    return match shape:
+        case Circle(radius=_):
+            f"a circle of {shape.radius}"
+        case Square(side=_):
+            f"a square of {shape.side}"
+        case Line(length=_):
+            f"a line of {shape.length}"
+
+def main(stdout: Stdout):
+    shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0), Line(length=5.0)]
+    stdout.print(sum(shape.area() for shape in shapes))
+    for shape in shapes:
+        stdout.print(shown(shape), named(shape), shape)
+    mixed: list[int | str] = [1, "two"]
+    stdout.print(mixed)

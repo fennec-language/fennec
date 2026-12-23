@@ -1,0 +1,11 @@
+# `main` may leave `fails` out, since nothing calls `main`.
+error TooBig:
+    size: int
+
+def checked(size: int) -> int fails TooBig:
+    if size > 9: fail TooBig(size=size)
+    return size
+
+def main(stdout: Stdout):
+    stdout.print(checked(3)?)
+    stdout.print(checked(30)?)

@@ -1,0 +1,16 @@
+# Naming the same value twice in one `lock` is a compile error where the checker can see both are
+# the same, through the same name or the same path.
+struct Pair:
+    left: shared int
+    right: shared int
+
+def main(stdout: Stdout):
+    shared count = 0
+    pair = Pair(left=count, right=count)
+    lock count, count as ref a, b:
+        # error: this `lock` takes `count` twice
+        a += b
+    lock pair.left, pair.left as ref a, b:
+        # error: this `lock` takes `pair.left` twice
+        a += b
+    stdout.print(count)

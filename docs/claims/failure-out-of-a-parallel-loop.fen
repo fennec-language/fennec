@@ -1,0 +1,18 @@
+# `?` in a `parallel` round passes its failure up out of the loop, and `except why:` in the body lets
+# one piece fail alone. `continue` ends a round, and the other rounds go on.
+def total(texts: list[str]) -> int fails InvalidValue:
+    return sum(int.parse(text)? for text in parallel(texts))
+
+def one(text: str) -> int:
+    return int.parse(text) except InvalidValue(): 0
+
+def main(stdout: Stdout):
+    stdout.print(total(["1", "2", "3"])?)
+    stdout.print([one(text) for text in parallel(["1", "x", "3"])])
+    failed = total(["1", "x", "3"]) except InvalidValue(): -1
+    stdout.print(failed)
+    mut counts = [1, 2, 3, 4]
+    for ref count in parallel(counts):
+        if count % 2 == 0: continue
+        count *= 10
+    stdout.print(counts)

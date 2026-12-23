@@ -1,0 +1,5 @@
+# A function takes only `@hot`.
+@route("/todos")
+# error: `@route` isn't something a `def` can have
+def show_todos() -> str:
+    return "todos"

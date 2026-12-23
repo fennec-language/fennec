@@ -1,0 +1,6 @@
+# `else` on a call that can fail is a compile error whose fix writes `except`.
+def main(stdout: Stdout):
+    found = int.parse("x") else 0
+    # error: a failure is handled with `except` now: `else` is for a value that's missing
+    # help: except
+    stdout.print(found)

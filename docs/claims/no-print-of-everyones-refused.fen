@@ -1,0 +1,19 @@
+# A function reaches outside itself only through its signature, so there's no global `print`, and the
+# message says how to give the function what it needs, or what that's called here.
+def greet(name: str):
+    print("hello", name)
+    # error: there's no global `print`
+
+def save(text: str):
+    fs.write_text("notes.txt", text)
+    # error: `fs` doesn't exist
+
+def shout(out: Stdout):
+    stdout.print("hello")
+    # error: `stdout` doesn't exist
+    out.print("hello")
+
+def main(stdout: Stdout, fs: Fs):
+    greet("ana")
+    save("text")
+    shout(stdout)

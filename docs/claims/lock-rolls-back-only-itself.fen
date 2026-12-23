@@ -1,0 +1,39 @@
+# A failure leaving `lock ... as ref` puts back every value that lock changed, all those locked
+# together in it, and not local variables or output. What an earlier lock did stays. The lock is
+# never left poisoned. To keep a change and still fail, decide inside the lock and `fail` after it.
+error Refused:
+    why: str
+
+def moved(
+    from_box: shared list[int],
+    to_box: shared list[int],
+    fee: shared int,
+    stdout: Stdout,
+) fails Refused:
+    lock fee as ref held: held += 1
+    mut tries = 0
+    lock from_box as ref giving, to_box as ref taking:
+        tries += 1
+        item = giving.pop() else 0
+        taking.append(item)
+        taking.append(-1)
+        stdout.print(f"moving {item}")
+        if item == 3: fail Refused(why=f"3 stays, after {tries}")
+
+def counted(fee: shared int) fails Refused:
+    mut over = False
+    lock fee as ref held:
+        held += 10
+        over = held > 10
+    if over: fail Refused(why="over 10, and kept")
+
+def main(stdout: Stdout):
+    shared left = [1, 2, 3]
+    shared right = list[int]()
+    shared fee = 0
+    moved(left, right, fee, stdout) except why: stdout.print(why.why)
+    lock left as a_side, right as b_side, fee as held: stdout.print(a_side, b_side, held)
+    counted(fee) except why: stdout.print(why.why)
+    lock fee as ref held:
+        held += 1
+        stdout.print(held)

@@ -1,0 +1,4 @@
+# `main` may return an `int` as the exit code: here 1, as a failure exits with.
+def main(stdout: Stdout) -> int:
+    stdout.print("done")
+    return 1

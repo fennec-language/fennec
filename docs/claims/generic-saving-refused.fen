@@ -1,0 +1,15 @@
+# Each call's own type is checked against the format where the call is, and so is a call that hands its
+# own type parameter on to one.
+from std import json
+
+def answer[T: Serializable](status: int, value: T) -> str:
+    return f"{status} {json.dumps(value)}"
+
+def again[T: Serializable](value: T) -> str:
+    return answer(200, value=value)
+
+def main(stdout: Stdout):
+    stdout.print(answer(200, value=set[int]()))
+    # error: JSON can't hold a set
+    stdout.print(again(set[int]()))
+    # error: JSON can't hold a set

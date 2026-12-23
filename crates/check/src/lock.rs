@@ -45,6 +45,21 @@ pub(crate) fn shared_of_a_type_parameter(span: Span) -> Diagnostic {
     )
 }
 
+/// The first function in a type that no function type says: one with type parameters or a `ref`
+/// parameter.
+fn function_with_no_type(ty: &Type) -> Option<String> {
+    let mut found = None;
+    ty.map(&mut |part| {
+        if let Type::Function(key) = part
+            && found.is_none()
+        {
+            found = Some(key.clone());
+        }
+        None
+    });
+    found
+}
+
 impl FnCx<'_> {
     /// `shared scores = Scores()`: `scores` is a new `shared` value holding what's given.
     pub(crate) fn shared_declaration(&mut self, name: &str, value: &Expr, at: Span) {
@@ -57,7 +72,18 @@ impl FnCx<'_> {
                     .with_help("write `scores = ...` to give it another name"),
             );
         }
-        let held = self.checker.settled(&ty);
+        // A `def` it holds, as `shared jobs = [one]` does, is held as its function type, so any other
+        // that takes and gives back the same can go there too.
+        let held = self.checker.with_function_types(&ty);
+        if let Some(name) = function_with_no_type(&held) {
+            let message = format!(
+                "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter"
+            );
+            self.error(
+                Diagnostic::new(message, value.span)
+                    .with_help("wrap it in an arrow that has neither, and calls it"),
+            );
+        }
         if held.has_params() {
             self.error(shared_of_a_type_parameter(value.span));
         }

@@ -31,3 +31,37 @@ fn blocks_of_many_sizes_lie_close_together() {
     let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());
     assert!(last - first < 8 * 1024 * 1024, "ten blocks were spread over {} KB", (last - first) / 1024);
 }
+
+/// A program's first 4 MB of memory come from Linux in small pages and the rest of its first arena
+/// in huge ones, as Linux itself says of the memory: `nh` is where it was told not to give huge
+/// pages, and `hg` where it was asked to. Linux built without huge pages has neither to say.
+#[test]
+#[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+fn a_program_starts_in_small_pages() -> std::io::Result<()> {
+    if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists() {
+        return Ok(());
+    }
+    fennec_runtime::fennec_aot_start();
+    let said = std::fs::read_to_string("/proc/self/smaps")?;
+    // Each stretch of memory: where it starts and ends, and what was said of its pages.
+    let mut stretches: Vec<(usize, usize, bool, bool)> = Vec::new();
+    for line in said.lines() {
+        let Some((first, rest)) = line.split_once(' ') else { continue };
+        if first == "VmFlags:" {
+            if let Some((_, _, small, huge)) = stretches.last_mut() {
+                (*small, *huge) =
+                    (rest.split(' ').any(|flag| flag == "nh"), rest.split(' ').any(|flag| flag == "hg"));
+            }
+        } else if let Some((start, end)) = first.split_once('-')
+            && let (Ok(start), Ok(end)) = (usize::from_str_radix(start, 16), usize::from_str_radix(end, 16))
+        {
+            stretches.push((start, end, false, false));
+        }
+    }
+    let small_then_huge = stretches.windows(2).any(|pair| {
+        let [(start, end, small, _), (next, _, _, huge)] = pair else { return false };
+        *small && *huge && end - start == 4 << 20 && next == end
+    });
+    assert!(small_then_huge, "no 4 MB in small pages with huge ones after: {stretches:x?}");
+    Ok(())
+}

@@ -30,33 +30,30 @@
 //! `--offline`, or `FENNEC_OFFLINE`, never fetches, and the toolchain is told so too. `FENNEC_DIST` is where releases come from, a
 //! mirror's address or a folder, `FENNEC_LAUNCHER_DIST` where launcher releases come from, and
 //! `FENNEC_HOME` where they go.
-#![expect(clippy::print_stdout, reason = "the launcher lists toolchains")]
-#![expect(clippy::print_stderr, reason = "and says why it couldn't run one")]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use fennec_daemon::{arguments, eprintln, print, printed, println};
 use fennec_launcher::{
     Asked, Helper, LAUNCHER_RELEASES, Launcher, Pick, RELEASES, TARGET, hand_off, hand_off_new,
 };
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match launched(Asked::read(&args)) {
-        Ok(code) => code,
-        Err(why) => {
-            eprintln!("error: {why}");
-            ExitCode::FAILURE
-        }
-    }
+    let args = arguments();
+    printed::ended(launched(Asked::read(&args)).unwrap_or_else(|why| {
+        eprintln!("error: {why}");
+        ExitCode::FAILURE
+    }))
 }
 
 fn launched(asked: Asked) -> Result<ExitCode, String> {
     let offline = asked.offline || std::env::var_os("FENNEC_OFFLINE").is_some();
     let args = asked.command.as_slice();
-    let home = match std::env::var_os("FENNEC_HOME") {
+    let named = |variable| std::env::var_os(variable).filter(|home| !home.is_empty());
+    let home = match named("FENNEC_HOME") {
         Some(home) => PathBuf::from(home),
-        None => std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        None => named(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(|home| PathBuf::from(home).join(".fennec"))
             .ok_or("couldn't find a home folder; set FENNEC_HOME")?,
     };

@@ -3,6 +3,7 @@
 //! this command only carries messages between the editor and the daemon. Without a daemon,
 //! it runs the session itself.
 
+use fennec_daemon::eprintln;
 use std::process::ExitCode;
 
 pub(crate) fn lsp() -> ExitCode {

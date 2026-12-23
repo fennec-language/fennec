@@ -6,13 +6,16 @@ use std::path::{Path, PathBuf};
 use fennec_kit::Overlay;
 use fennec_syntax::Span;
 
+use crate::aliases::{alias_at, alias_places, alias_taken};
 use crate::analysis::{Analysis, Clean, analyze, edited_bodies, program_of};
 use crate::completion;
 use crate::declaration::{declarations, hover_text};
 use crate::definition::{Target, target};
 use crate::inlay;
 use crate::json::Json;
-use crate::references::{enums_with_case, import_at, own, references, renamed, taken, valid_name};
+use crate::references::{
+    called_by_name, enums_with_case, import_at, own, references, renamed, taken, valid_name,
+};
 use crate::signature;
 use crate::symbols::outline;
 use crate::text;
@@ -364,8 +367,10 @@ impl Session {
         let (text, _) = analysis.sources.by_path(&path)?;
         let offset = text::offset(text, params.get("position")?)?;
         let at = analysis.span_at(&path, offset)?;
-        let found =
-            target(analysis.module.as_ref()?, &analysis.sources, at).or_else(|| import_at(analysis, at))?;
+        let found = alias_at(analysis, at)
+            .and_then(|alias| alias.stands_for)
+            .or_else(|| target(analysis.module.as_ref()?, &analysis.sources, at))
+            .or_else(|| import_at(analysis, at))?;
         Some((found, analysis))
     }
 
@@ -419,6 +424,17 @@ impl Session {
         Json::Array(locations.collect())
     }
 
+    /// The analysis of a request's document's whole program, with the place of its position.
+    fn at_place(&mut self, params: &Json) -> Option<(u32, &Analysis)> {
+        let uri = params.at(&["textDocument", "uri"])?.as_str()?;
+        let file = canonical(&text::path_of(uri)?);
+        let path = text::shown(&file);
+        let analysis = self.analysis(&program_of(&file))?;
+        let (text, _) = analysis.sources.by_path(&path)?;
+        let at = analysis.span_at(&path, text::offset(text, params.get("position")?)?)?;
+        Some((at, analysis))
+    }
+
     /// Every place that refers to what the name at a position does, renamed, as one edit. Only
     /// a program with no mistakes, whose every member is known, and only its own names.
     fn rename(&mut self, params: &Json) -> Result<Json, String> {
@@ -427,28 +443,7 @@ impl Session {
         if !valid_name(&new_name) {
             return Err(format!("`{new_name}` can't be a name"));
         }
-        let Some((found, analysis)) = self.at_position(params, true, false) else {
-            return Err("there's no name here to rename".to_owned());
-        };
-        if analysis.checked.is_none() {
-            return Err("fix the program's mistakes first, so every use of the name is known".to_owned());
-        }
-        if !own(analysis, &found) {
-            return Err(format!("`{}` belongs to the standard library", found.name()));
-        }
-        if let Some(at) = taken(analysis, &found, &new_name) {
-            return Err(format!(
-                "`{new_name}` names something already, at {at}, which this would be merged with"
-            ));
-        }
-        if enums_with_case(analysis, &found) > 1 {
-            return Err(format!(
-                "more than one enum has a case called `{}`: rename it where its enum is written, as `Enum.{}`",
-                found.name(),
-                found.name()
-            ));
-        }
-        let spans = renamed(analysis, &found)?;
+        let spans = self.renaming(params, &new_name)?;
         let program = params
             .at(&["textDocument", "uri"])
             .and_then(Json::as_str)
@@ -457,9 +452,7 @@ impl Session {
         if let Some(why) = program.and_then(|program| self.breaks(&program, &spans, &new_name)) {
             return Err(why);
         }
-        let Some((_, analysis)) = self.at_position(params, true, false) else {
-            return Err("there's no name here to rename".to_owned());
-        };
+        let Some((_, analysis)) = self.at_place(params) else { return Err(no_name()) };
         let mut changes: Vec<(String, Json)> = Vec::new();
         for span in spans {
             let Some((file, text, start, end)) = analysis.place(span) else { continue };
@@ -476,11 +469,50 @@ impl Session {
         Ok(Json::object([("changes", Json::Object(changes))]))
     }
 
+    /// The places renaming the name at a position to `new_name` changes, or why it can't be.
+    fn renaming(&mut self, params: &Json, new_name: &str) -> Result<Vec<Span>, String> {
+        let Some((at, analysis)) = self.at_place(params) else { return Err(no_name()) };
+        if analysis.checked.is_none() {
+            return Err("fix the program's mistakes first, so every use of the name is known".to_owned());
+        }
+        if let Some(alias) = alias_at(analysis, at) {
+            if alias_taken(analysis, new_name, at) {
+                return Err(format!("`{new_name}` names something in this file already"));
+            }
+            return Ok(alias_places(analysis, &alias, at));
+        }
+        let Some((found, analysis)) = self.at_position(params, true, false) else { return Err(no_name()) };
+        if let Target::Module(module) = &found {
+            return Err(format!("`{module}` is named by its file: rename the file, and what imports it"));
+        }
+        if !own(analysis, &found) {
+            return Err(format!("`{}` belongs to the standard library", found.name()));
+        }
+        if found == Target::Global("main".to_owned()) {
+            return Err("a program starts at its `main`, so that keeps its name".to_owned());
+        }
+        if let Some(does) = called_by_name(analysis, &found) {
+            return Err(format!("`{}` keeps its name, as {does}", found.name()));
+        }
+        if let Some(at) = taken(analysis, &found, new_name) {
+            return Err(format!(
+                "`{new_name}` names something already, at {at}, which this would be merged with"
+            ));
+        }
+        if enums_with_case(analysis, &found) > 1 {
+            return Err(format!(
+                "more than one enum has a case called `{}`: rename it where its enum is written, as `Enum.{}`",
+                found.name(),
+                found.name()
+            ));
+        }
+        renamed(analysis, &found)
+    }
+
     /// Why renaming the places at `spans` to `new_name` would leave the program with a mistake,
     /// when it would: the program is checked as renamed, and it checked before. A use the lookup
-    /// misses, as a `where` rule's name for its field, keeps the old name and fails, and so does a
-    /// new name another declaration takes, so the rename is refused, saying where, rather than
-    /// made (#3002).
+    /// misses keeps the old name and fails, and so does a new name another declaration takes, so the
+    /// rename is refused, saying where, rather than made (#3002).
     fn breaks(&mut self, program: &Path, spans: &[Span], new_name: &str) -> Option<String> {
         let analysis = self.analysis(program)?;
         let mut renamed: BTreeMap<String, String> = BTreeMap::new();
@@ -734,10 +766,15 @@ fn capabilities() -> Json {
     Json::object([("capabilities", capabilities), ("serverInfo", info)])
 }
 
+/// Why a rename is refused where nothing is named.
+fn no_name() -> String {
+    "there's no name here to rename".to_owned()
+}
+
 /// A builtin function's hover, as `sorted(items, key=f) -> list[T]` and what it does, from the
 /// checker's table: none is declared in a file.
 fn builtin_function(target: &Target) -> Option<String> {
-    let Target::Global(name) = target else { return None };
+    let (Target::Global(name) | Target::Library { name, .. }) = target else { return None };
     let builtin = fennec_check::builtin(name).filter(|builtin| builtin.offered)?;
     let signatures: Vec<String> = builtin.signatures().collect();
     Some(format!("```fennec\n{}\n```\n\n{}\n\nbuilt in", signatures.join("\n"), builtin.doc))
@@ -748,11 +785,10 @@ fn builtin_function(target: &Target) -> Option<String> {
 /// list[str]`, and which type it's built into.
 fn builtin_signature(target: &Target, checked: Option<&fennec_check::Checked>) -> Option<String> {
     let Target::Member { object, name, function } = target else { return None };
-    let ty = checked?.types.body(function)?.expr(*object)?;
-    let ty = match ty {
-        fennec_check::Type::Optional(inner) => inner,
+    let ty = match crate::typed::expr(checked?, function, *object)? {
+        fennec_check::Type::Optional(inner) => *inner,
         other => other,
     };
-    let shown = fennec_check::builtin_method_shown(ty, name)?;
+    let shown = fennec_check::builtin_method_shown(&ty, name)?;
     Some(format!("```fennec\n{shown}\n```\n\nbuilt into `{ty}`"))
 }

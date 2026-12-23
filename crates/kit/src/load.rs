@@ -956,6 +956,26 @@ impl<'a> Loader<'a> {
                 );
             }
         }
+        // A kit's `lib` goes by the kit's own name, so what's asked of it by any other isn't found.
+        if let Some((kit, rest)) =
+            import.module.split_first().filter(|(first, _)| place.uses.contains(*first))
+        {
+            let whole = rest == ["lib"];
+            if whole || (rest.is_empty() && import.names.iter().any(|name| name == "lib")) {
+                let instead = if whole && !import.names.is_empty() {
+                    format!("write `from {kit} import {}`", import.names.join(", "))
+                } else {
+                    format!("write `import {kit}`")
+                };
+                self.errors.push(
+                    Diagnostic::new(
+                        format!("a kit's `lib` is imported by the kit's name, `{kit}`"),
+                        import.span,
+                    )
+                    .with_help(instead),
+                );
+            }
+        }
         let mut modules = Vec::new();
         let mut from_parent = import.names.is_empty();
         for name in &import.names {

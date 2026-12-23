@@ -8,6 +8,7 @@
 //! what `kit.lock` pins and this machine hasn't got. They're the only commands that reach the
 //! network: loading a program fetches nothing.
 
+use fennec_daemon::{eprintln, print, println};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;

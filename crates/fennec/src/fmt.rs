@@ -2,6 +2,7 @@
 //! formatted, each with its first change. A folder means every `.fen` file under it. With no path, it formats the kit
 //! around the current folder, or the current folder if it isn't in a kit.
 
+use fennec_daemon::{eprintln, print, println};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -151,14 +152,15 @@ fn format_file(path: &Path, check: bool) -> Result<Done, ()> {
 
 /// Writes `text` over the file at `path`: written beside it first, then renamed into its place,
 /// as std's `fs.write_text` does, so a full disk or a kill partway leaves the file as it was, never
-/// cut short. It keeps the file's permissions. What's beside it starts with `.`, which no walk of
-/// a folder formats.
-fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+/// cut short. It keeps the file's permissions, and a link, whose file is the one written. What's
+/// beside it starts with `.`, which no walk of a folder formats.
+pub(crate) fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = path.canonicalize()?;
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let beside = path.with_file_name(format!(".{name}.fmt-{}", std::process::id()));
     let written = std::fs::write(&beside, text)
-        .and_then(|()| std::fs::set_permissions(&beside, std::fs::metadata(path)?.permissions()))
-        .and_then(|()| std::fs::rename(&beside, path));
+        .and_then(|()| std::fs::set_permissions(&beside, std::fs::metadata(&path)?.permissions()))
+        .and_then(|()| std::fs::rename(&beside, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }

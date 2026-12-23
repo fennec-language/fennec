@@ -1727,3 +1727,54 @@ fn held_to(found: &[String], listed: &str) -> Held {
     }
     held
 }
+
+/// A mistake is found, and fixed, wherever a statement can be: in a `match`'s case, what an
+/// `except` or an `else` gives instead, and a cleanup, as in a function's body.
+#[test]
+fn a_block_in_a_line_is_linted_like_any_other() {
+    let mistakes = [
+        ("mut total = 3\ng(total)", "needless-mut"),
+        ("g(1)\npass", "needless-pass"),
+        ("unread = 3\ng(1)", "unused-name"),
+        ("return\ng(1)", "unreachable"),
+        ("if a: g(1)\nelse: g(1)", "identical-branches"),
+        ("if a: g(1)\nelif a: g(2)", "duplicate-condition"),
+        ("mut at = 0\nwhile at < 9:\n    g(at)\n    at += 1", "counted-while"),
+        ("mut total = 0\nfor item in items: total += item\ng(total)", "manual-builtin"),
+        ("for at, item in enumerate(items): g(item)", "needless-enumerate"),
+    ];
+    let places = [
+        ("", "    "),
+        ("    match a:\n        case True:\n", "            "),
+        ("    kept = match a:\n        case True:\n", "            "),
+        ("    kept = read() except why:\n", "        "),
+        ("    kept = seen else:\n", "        "),
+        ("    lend a except:\n", "        "),
+    ];
+    for (mistake, rule) in mistakes {
+        for (before, indent) in places {
+            let lines = format!("{indent}{}\n", mistake.replace('\n', &format!("\n{indent}")));
+            let source =
+                format!("def f(a: bool, items: list[int], seen: int?):\n{before}{lines}{indent}g(kept)\n");
+            assert_eq!(rules(&source), [rule], "{source}");
+            assert!(!fixed(&source).starts_with("this doesn't parse"), "{source}");
+        }
+    }
+}
+
+/// `break` in `receive() else break` is no deeper than its line, but an `if` in a case is.
+#[test]
+fn a_block_in_a_line_is_as_deep_as_its_line() {
+    let inside = |line: &str| {
+        let mut source = "def f(a: bool):\n".to_owned();
+        for level in 1..=4 {
+            source += &"    ".repeat(level);
+            source += "if a:\n";
+        }
+        source + &format!("{}{line}\n", "    ".repeat(5))
+    };
+    assert_eq!(rules(&inside("g(receive() else 3)")), NONE);
+    assert_eq!(rules(&inside("item = receive() else break")), NONE);
+    let deeper = "match a:\n                        case True:\n                            if a: g(1)";
+    assert_eq!(rules(&inside(deeper)), ["deep-nesting"]);
+}

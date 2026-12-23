@@ -46,6 +46,7 @@
 //!   that started it doesn't end it while it answers another. So it ends by itself, within a
 //!   second, once its Fennec folder is gone, or its program is deleted or replaced.
 
+use fennec_daemon::{eprintln, print, println};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -245,7 +246,7 @@ mod unix {
 
     use fennec_build::Cache;
 
-    use fennec_daemon::{ONE_STREAM, TWO_STREAMS, Within, connect, one_stream, owned_privately};
+    use fennec_daemon::{ONE_STREAM, TWO_STREAMS, Within, connect, eprintln, one_stream, owned_privately};
     #[cfg(test)]
     use fennec_daemon::{environment, socket_owned_by};
 
@@ -1142,7 +1143,8 @@ mod unix {
             return None;
         }
         let code = run();
-        let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+        let code = if fennec_daemon::printed::couldnt_print() { 1 } else { code };
+        let _ = std::io::stderr().flush();
         let _ = (rustix::stdio::dup2_stdout(&saved.0), rustix::stdio::dup2_stderr(&saved.1));
         let read =
             |path: &Path| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into_owned();

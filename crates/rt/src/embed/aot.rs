@@ -118,9 +118,11 @@ fn program_handed_over(length: i64, stop: fn(i32)) -> std::sync::Arc<Vec<u8>> {
 /// The process's arguments, its own name first. Rust's library reads them where the C library
 /// hands them over, which musl does only for Rust's own `main`, and a Fennec program's `main` is
 /// its own: so a program linked on its own with musl, as every Linux build from a release is,
-/// reads them where Linux keeps them instead.
+/// reads them where Linux keeps them instead. A `str` is UTF-8 text and a file's name needn't be,
+/// so what isn't shows `�` in one, as it does in an environment variable, where Rust's `args`
+/// panics.
 fn arguments() -> Vec<String> {
-    let given: Vec<String> = std::env::args().collect();
+    let given: Vec<String> = std::env::args_os().map(|given| given.to_string_lossy().into_owned()).collect();
     #[cfg(target_os = "linux")]
     if given.is_empty()
         && let Ok(line) = std::fs::read("/proc/self/cmdline")
@@ -404,7 +406,6 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     (output, failure.map(|failure| rendered(&sources, &failure)).unwrap_or_default())
 }
 
-/// A failure as it's shown when it ends the program: with its call chain under it.
 /// `failure` as the end of a run says it, where it is in the program's source and the calls that
 /// led there, on a thread that has the program, as `main`'s and every worker do: a launched task's
 /// crash said on its worker. `None` on any other, as in a test.
@@ -413,8 +414,16 @@ pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<Strin
     SOURCES.with_borrow(|sources| sources.as_ref().map(|sources| rendered(sources, failure)))
 }
 
+/// A failure as it's shown when it ends the program: with its call chain under it. One that isn't
+/// anywhere in the program, as output that can't be written, or a replay that couldn't follow its
+/// recording, names no place: it was said at the program's first line, which had nothing to do with
+/// it.
 fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
     let trace = super::take_trace();
+    if failure.span == fennec_syntax::Span::default() {
+        let help = failure.help.as_ref().map_or_else(String::new, |help| format!("  = help: {help}\n"));
+        return format!("error: {}\n{help}", failure.message);
+    }
     sources.render(failure) + &sources.render_trace(failure, &trace)
 }
 
@@ -723,12 +732,17 @@ const NO_AUDIT: &str = "heap audit: FENNEC_AUDIT is set, but this program's runt
                         audit, so nothing was checked\n";
 
 fn reported(output: &[u8], failure: &str) -> i32 {
-    let printed = std::io::stdout().write_all(output).and_then(|()| std::io::stdout().flush());
-    if failure.is_empty() && printed.is_ok() {
+    let mut stdout = std::io::stdout();
+    let printed =
+        super::writer::unsaid().and_then(|()| stdout.write_all(output)).and_then(|()| stdout.flush());
+    let _ = match printed {
         // What `main` gave back, when it gave an int.
-        return i32::from(super::take_exit_code());
-    }
-    let _ = std::io::stderr().write_all(failure.as_bytes());
+        Ok(()) if failure.is_empty() => return i32::from(super::take_exit_code()),
+        Err(lost) if failure.is_empty() => {
+            writeln!(std::io::stderr(), "error: couldn't write output: {lost}")
+        }
+        _ => std::io::stderr().write_all(failure.as_bytes()),
+    };
     1
 }
 

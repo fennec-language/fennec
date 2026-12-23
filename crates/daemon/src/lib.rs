@@ -18,6 +18,16 @@ use std::process::ExitCode;
 #[cfg(unix)]
 use std::time::Instant;
 
+pub mod printed;
+
+/// What a command was given, without its own name. A file's name needn't be UTF-8 text, and one
+/// that isn't, as `*` may name, shows `�` for what isn't and is found by no command, where Rust's
+/// `args` panics.
+#[must_use]
+pub fn arguments() -> Vec<String> {
+    std::env::args_os().skip(1).map(|given| given.to_string_lossy().into_owned()).collect()
+}
+
 /// The number of what's said here. The tests below hold every request's bytes and where a socket
 /// is, so one changed without it fails them.
 pub const PROTOCOL: u32 = 1;
@@ -90,7 +100,6 @@ impl Outcome {
     }
 
     /// Prints what the work printed, and gives how it ended.
-    #[expect(clippy::print_stdout, clippy::print_stderr, reason = "it's what the command prints")]
     #[must_use]
     pub fn print(self) -> ExitCode {
         print!("{}", self.stdout);

@@ -66,18 +66,12 @@ pub(crate) fn places(module: &Module) -> HashSet<(u32, u32)> {
             block(&test.body, &mut found);
         }
     }
-    fennec_syntax::read::exprs(module, &mut |expr| match &expr.kind {
-        ExprKind::Call { args, .. } => {
+    fennec_syntax::read::exprs(module, &mut |expr| {
+        if let ExprKind::Call { args, .. } = &expr.kind {
             for arg in args.iter().filter(|arg| arg.is_mut) {
                 found.insert((root(&arg.value).span.start, root(&arg.value).span.end));
             }
         }
-        ExprKind::Match { arms, .. } => {
-            for arm in arms {
-                block(&arm.body, &mut found);
-            }
-        }
-        _ => {}
     });
     found
 }

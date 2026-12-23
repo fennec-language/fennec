@@ -11,7 +11,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fennec_count::{Counter, Program, median};
-use fennec_syntax::{Item, Module};
+use fennec_daemon::{eprint, println};
+use fennec_syntax::{ExprKind, Item, Module};
+
+use crate::llvm_tests::TEST_FUNCTION;
 
 /// How many times each block runs. Its median run counts.
 const RUNS: usize = 5;
@@ -104,7 +107,7 @@ fn measure_each(
     for name in names {
         let executable = folder.join("bench");
         built(path, name, &executable)?;
-        let measured = measure(&executable, counter)?;
+        let measured = measure(&executable, counter).map_err(|said| stopped(name, &said))?;
         let before = previous.iter().find(|(old, _)| old == name).map(|(_, measured)| *measured);
         println!("{}", line(name, measured, before));
         now.push((name.clone(), measured));
@@ -116,6 +119,40 @@ fn measure_each(
 fn child(executable: &Path, execute: bool) -> Program {
     let args = if execute { Vec::new() } else { vec!["start only".to_owned()] };
     Program { command: executable.to_path_buf(), args, stdin: None }
+}
+
+/// What a block that stopped its program says, which was its made `main` to the program: `said` is
+/// the command's own line, then the failure.
+fn stopped(name: &str, said: &str) -> String {
+    let failure = said.split_once(" failed:\n").map_or(said, |(_, failure)| failure);
+    let mut lines: Vec<&str> = failure.lines().collect();
+    // The last call is the made `main`'s, at a place in no file.
+    if let Some(at) = lines.iter().rposition(|line| line.trim_start().starts_with("= called from ")) {
+        lines.remove(at);
+    }
+    let failure = lines.join("\n").replacen("error: `main` failed: ", "error: the bench failed with ", 1);
+    format!("{}\n", failure.trim_end().replace("the program's top level", &format!("`bench {name:?}`")))
+}
+
+/// Gives the program's own `main` a name no program can write, for the made one to have its name,
+/// and keeps it for what calls it.
+fn set_main_aside(module: &mut Module) {
+    let aside = format!("{TEST_FUNCTION}main");
+    for item in &mut module.items {
+        if let Item::Function(def) = item
+            && def.name == "main"
+        {
+            def.name.clone_from(&aside);
+        }
+    }
+    fennec_syntax::visit::exprs_mut(module, &mut |expr| {
+        if let ExprKind::Call { callee, .. } = &mut expr.kind
+            && let ExprKind::Name(name) = &mut callee.kind
+            && name == "main"
+        {
+            name.clone_from(&aside);
+        }
+    });
 }
 
 fn measure(executable: &Path, counter: Option<&Counter>) -> Result<Measured, String> {
@@ -141,16 +178,13 @@ fn built(path: &str, name: &str, executable: &Path) -> Result<(), String> {
     let program = crate::load(path, fennec_kit::Entry::Everything).ok_or_else(String::new)?;
     let mut program = program;
     keep_benches(&mut program.module, Some(name));
+    set_main_aside(&mut program.module);
     let block = program.module.items.iter().find_map(|item| match item {
         Item::Test(test) if test.name == name => Some(test.clone()),
         _ => None,
     });
     let block = block.ok_or_else(|| format!("error: there's no bench called {name:?}\n"))?;
-    program.module.items.retain(|item| match item {
-        Item::Test(_) => false,
-        Item::Function(def) => def.name != "main",
-        _ => true,
-    });
+    program.module.items.retain(|item| !matches!(item, Item::Test(_)));
     let functions = crate::llvm_tests::timing_functions(&block)
         .ok_or_else(|| format!("error: the bench {name:?} can't be built natively yet\n"))?;
     program.module.items.extend(functions.into_iter().map(Item::Function));
@@ -281,5 +315,12 @@ mod tests {
             [("with spaces".to_owned(), measured(5, Some(7))), ("no count".to_owned(), measured(6, None))];
         assert_eq!(decode(&encode(&run)), run);
         assert_eq!(decode("garbage\n1\n"), []);
+    }
+
+    #[test]
+    fn a_block_that_fails_is_named_rather_than_what_it_was_made_into() {
+        let said = "/tmp/work/bench  failed:\nerror: `main` failed: Bad(why=\"big\")\n --> a.fen:3:9\n  |\n  = in `risky`\n  = called from the program's top level at a.fen:9:9\n  = called from the standard library\n";
+        let shown = "error: the bench failed with Bad(why=\"big\")\n --> a.fen:3:9\n  |\n  = in `risky`\n  = called from `bench \"b\"` at a.fen:9:9\n";
+        assert_eq!(super::stopped("b", said), shown);
     }
 }

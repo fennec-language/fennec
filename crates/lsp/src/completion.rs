@@ -12,7 +12,7 @@
 //! checks, that expression's type says which members it has; when it doesn't, every member of
 //! the program's own types is a candidate, as go to definition does.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use fennec_check::Type;
@@ -24,6 +24,7 @@ use crate::definition::around;
 use crate::json::Json;
 use crate::references::imported;
 use crate::text;
+use crate::typed;
 
 /// What takes the place of the word being typed, so the program parses.
 const PLACEHOLDER: &str = "completing_here_";
@@ -320,6 +321,16 @@ impl Offered {
     }
 }
 
+/// The name an item declares a type by, if it does.
+fn type_named(item: &Item) -> Option<&str> {
+    match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => Some(&def.name),
+        Item::Interface(interface) => Some(&interface.name),
+        Item::TypeAlias { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
 /// Where a declaration is written: in one of the program's files, or in the standard library's
 /// file with this text, whose spans the program's sources don't hold.
 #[derive(Clone, Copy)]
@@ -339,11 +350,18 @@ pub(crate) struct Known<'a> {
 }
 
 impl<'a> Known<'a> {
+    /// The program's items, then the standard library's, but for a type the program declares one of
+    /// the same name as, which the name is.
     pub(crate) fn items(&self) -> impl Iterator<Item = (&'a Item, Written)> + use<'a> {
+        let own: HashSet<&str> = self.module.items.iter().filter_map(type_named).collect();
         let library =
             fennec_syntax::prelude_modules().unwrap_or_default().iter().zip(fennec_syntax::prelude());
         let library = library
-            .flat_map(|(module, text)| module.items.iter().map(move |item| (item, Written::Library(text))));
+            .flat_map(|(module, text)| module.items.iter().map(move |item| (item, Written::Library(text))))
+            .filter(move |(item, _)| match item {
+                Item::Extend(extension) => !own.contains(extension.name.as_str()),
+                item => type_named(item).is_none_or(|name| !own.contains(name)),
+            });
         self.module.items.iter().map(|item| (item, Written::Program)).chain(library)
     }
 
@@ -473,19 +491,13 @@ pub(crate) fn offer(mend: &Mend, path: &str, known: &Known<'_>) -> Vec<Json> {
     offered.items()
 }
 
-/// The name a type's members are declared under: a struct's own, or `str` for text.
+/// The name a type's members are declared under: a struct's own, or `str` for text. What may be
+/// None has none until it's tested.
 pub(crate) fn owner(ty: &Type) -> Option<&str> {
-    Some(match ty {
-        Type::Named(name) | Type::Generic(name, _) => name,
-        Type::Str => "str",
-        Type::Bytes => "bytes",
-        Type::Int => "int",
-        Type::Float => "float",
-        Type::List(_) => "list",
-        Type::Set(_) => "set",
-        Type::Dict(..) => "dict",
-        _ => return None,
-    })
+    match ty {
+        Type::Optional(_) => None,
+        _ => ty.method_owner(),
+    }
 }
 
 /// The interfaces that bound the type parameter `param` in the function with key `function`
@@ -505,6 +517,8 @@ pub(crate) fn bounds(module: &Module, function: &str, param: &str) -> Vec<String
 fn in_scope<'a>(module: &'a Module, function: &str) -> Vec<&'a Generic> {
     let (owner, name) =
         function.split_once('.').map_or((None, function), |(owner, name)| (Some(owner), name));
+    // An operator defined again has the type on its right after its name, as `-@Length`.
+    let name = name.split('@').next().unwrap_or(name);
     let mut found = Vec::new();
     for item in &module.items {
         let (outer, methods): (&[Generic], &[FnDef]) = match item {
@@ -559,10 +573,10 @@ pub(crate) fn object<'a>(known: &Known<'a>, at: u32) -> Option<Object<'a>> {
         return Some(Object::Module(module));
     }
     let ty = match known.checked {
-        Some(checked) => checked.types.body(&function).and_then(|body| body.expr(object)).cloned(),
+        Some(checked) => typed::expr(checked, &function, object),
         None => fennec_check::check_typed(known.module)
             .ok()
-            .and_then(|checked| checked.types.body(&function)?.expr(object).cloned()),
+            .and_then(|checked| typed::expr(&checked, &function, object)),
     };
     if let Some(Type::Param(param)) = &ty {
         return Some(Object::Bounded(bounds(known.module, &function, param)));
@@ -696,10 +710,11 @@ fn names(offered: &mut Offered, known: &Known<'_>, path: &str, at: u32) {
         known.offer(offered, name, *kind, *span, *written);
     }
     let in_file = |span: Span| known.sources.file_at(span).is_some_and(|(file, ..)| file == path);
-    for (name, ..) in imported(known.sources).into_iter().filter(|(_, span, _)| in_file(*span)) {
+    for (listed, _) in imported(known.sources).into_iter().filter(|(_, span)| in_file(*span)) {
+        let name = listed.name();
         match top.iter().find(|(declared, ..)| *declared == name) {
-            Some((_, kind, span, written)) => known.offer(offered, &name, *kind, *span, *written),
-            None => offered.add(&name, MODULE, None, None),
+            Some((_, kind, span, written)) => known.offer(offered, name, *kind, *span, *written),
+            None => offered.add(name, MODULE, None, None),
         }
     }
     let mut library: Vec<_> = top

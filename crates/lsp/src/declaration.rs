@@ -4,7 +4,8 @@
 use fennec_check::{Checked, Type};
 use fennec_syntax::{FnDef, Item, Module, Sources, Span, TypeDef};
 
-use crate::definition::{Target, name_in};
+use crate::definition::{CaseOf, Target, name_in};
+use crate::typed;
 
 /// A declaration a name can refer to.
 pub(crate) struct Declaration {
@@ -40,16 +41,22 @@ pub(crate) fn declarations(
     // is found by that type, below, as anyone's is: a module has none.
     let module_named = match target {
         Target::Member { object, function, .. }
-            if checked.and_then(|checked| checked.types.body(function)?.expr(*object)).is_none() =>
+            if checked.and_then(|checked| typed::expr(checked, function, *object)).is_none() =>
         {
             covered(sources, *object)
         }
         _ => None,
     };
     let library = crate::library::library();
+    let file = |module: &str| library.modules.iter().any(|(name, _)| *name == module);
     library
         .modules
         .iter()
+        // What an import names is in that module's own file, unless it's one of the core's.
+        .filter(|(name, _)| match target {
+            Target::Library { module, .. } => name == module || !file(module),
+            _ => true,
+        })
         .flat_map(|(name, module)| {
             let found = Found { module, program, sources: &library.sources, library: Some(name) };
             match (target, module_named) {
@@ -82,20 +89,25 @@ fn covered(sources: &Sources, span: Span) -> Option<&str> {
     text.get(local(span.start)..local(span.end))
 }
 
-impl Found<'_> {
+impl<'a> Found<'a> {
     /// What `target` refers to among what this declares.
     fn find(&self, target: &Target, checked: Option<&Checked>) -> Vec<Declaration> {
         let found = self;
         match target {
             Target::Local { name, name_at, declared, function } => {
-                let holds =
-                    checked.and_then(|checked| checked.types.body(function)?.name(*declared, name).cloned());
+                let holds = checked.and_then(|checked| typed::name(checked, function, *declared, name));
                 vec![Declaration { name_at: *name_at, header: *name_at, holds, local: true, library: false }]
             }
             Target::Global(name) => found.global(name),
-            Target::Case(name) => {
-                found.types().flat_map(|def| found.members(def, name, MemberKind::Cases)).collect()
-            }
+            Target::Library { name, .. } => match found.library {
+                Some(_) => found.global(name),
+                None => Vec::new(),
+            },
+            Target::Case { name, of } => found
+                .enums_of(of, name, checked)
+                .into_iter()
+                .flat_map(|def| found.members(def, name, MemberKind::Cases))
+                .collect(),
             Target::TypeMember { owner, name } => found.of_type(owner, name, MemberKind::All),
             Target::Module(module) => found.module_file(module).into_iter().collect(),
             Target::Param { function, name } => found.param(function, name).into_iter().collect(),
@@ -104,8 +116,9 @@ impl Found<'_> {
                 .iter()
                 .filter_map(|owner| found.param(&format!("{owner}.{method}"), name))
                 .collect(),
-            Target::CaseField { case, name } => found
-                .types()
+            Target::CaseField { case, of, name } => found
+                .enums_of(of, case, checked)
+                .into_iter()
                 .flat_map(|def| &def.cases)
                 .filter(|declared| declared.name == *case)
                 .flat_map(|declared| &declared.fields)
@@ -128,20 +141,39 @@ impl Found<'_> {
         }
     }
 
+    /// The enums `of` says a case named `case` may be of: each that has one, when its type isn't
+    /// known.
+    fn enums_of(&self, of: &CaseOf, case: &str, checked: Option<&Checked>) -> Vec<&'a TypeDef> {
+        let owners = match of {
+            CaseOf::Named(owner) => vec![owner.clone()],
+            CaseOf::Typed { value, function } => self.owners(*value, function, checked),
+            CaseOf::Any => Vec::new(),
+        };
+        let has = |def: &&TypeDef| def.cases.iter().any(|declared| declared.name == case);
+        let library = crate::library::library().modules.iter().flat_map(|(_, module)| &module.items);
+        let known = self.program.items.iter().chain(library).any(|item| match item {
+            Item::Enum(def) | Item::Error(def) => has(&def) && owners.contains(&def.name),
+            _ => false,
+        });
+        self.types().filter(has).filter(|def| !known || owners.contains(&def.name)).collect()
+    }
+
     /// The types the members of the object at `object` in the function with key `function` are
     /// found under: its type's, for a type parameter each interface that bounds it, and for a
     /// union each of its types'. None when its type isn't known.
     fn owners(&self, object: Span, function: &str, checked: Option<&Checked>) -> Vec<String> {
-        let Some(mut ty) = checked.and_then(|checked| checked.types.body(function)?.expr(object)) else {
+        let Some(mut ty) = checked.and_then(|checked| typed::expr(checked, function, object)) else {
             return Vec::new();
         };
-        while let Type::Optional(inner) = ty {
-            ty = inner;
+        // What can fail is asked about its failure, after `except`.
+        while let Type::Optional(inner) | Type::Result(_, inner) = ty {
+            ty = *inner;
         }
-        match ty {
+        match &ty {
             Type::Param(param) => crate::completion::bounds(self.program, function, param),
             Type::Union(members) => members.iter().filter_map(type_name).collect(),
-            _ => type_name(ty).into_iter().collect(),
+            Type::Errors(names) => names.clone(),
+            ty => type_name(ty).into_iter().collect(),
         }
     }
 }
@@ -213,7 +245,8 @@ impl<'a> Found<'a> {
     }
 
     fn function(&self, def: &FnDef) -> Declaration {
-        let end = def.ret.as_ref().map_or(def.span.end, |ret| ret.span.end.max(def.span.end));
+        let says = def.ret.iter().chain(&def.fails).map(|ty| ty.span.end);
+        let end = says.fold(def.span.end, u32::max);
         Declaration { header: Span { start: def.span.start, end }, ..self.declared(def.span, &def.name) }
     }
 

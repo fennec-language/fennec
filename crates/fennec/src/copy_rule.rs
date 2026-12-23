@@ -3,6 +3,7 @@
 //! a value something else still holds copies it first; anywhere else, that's a hint, since every
 //! copy is a snapshot as the program says, but a hot path refuses it.
 
+use fennec_daemon::eprintln;
 use fennec_syntax::{Diagnostic, Module, Sources};
 
 /// Each call whose positional arguments are easy to get backwards, in a module as it's written.

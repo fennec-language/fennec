@@ -11,25 +11,23 @@
 
 use std::collections::BTreeSet;
 
-use fennec_syntax::{Item, Sources, Span};
+use fennec_syntax::{FnDef, Item, Sources, Span};
 
 use crate::analysis::Analysis;
 use crate::declaration::{declarations, member_owners};
-use crate::definition::{Target, imported_names, name_in, target};
+use crate::definition::{Target, imported_names, listed_name, name_in, target};
 
-/// Each name an import in the program's files lists: the name, where it's written, and whether
-/// the import is from the standard library.
-pub(crate) fn imported(sources: &Sources) -> Vec<(String, Span, bool)> {
+/// Each name an import in the program's files lists: what it is, and where it's written.
+pub(crate) fn imported(sources: &Sources) -> Vec<(Target, Span)> {
     let mut found = Vec::new();
     for (path, text) in sources.files() {
         let Some((_, base)) = sources.by_path(path) else { continue };
         let Ok(module) = fennec_syntax::parse_at(text, base) else { continue };
         for item in &module.items {
             let Item::Import(import) = item else { continue };
-            let from_std = import.module.first().is_some_and(|first| first == "std");
             let listed = imported_names(sources, import.span);
             for name in &import.names {
-                found.push((name.clone(), name_in(sources, listed, name), from_std));
+                found.push((listed_name(import, name), name_in(sources, listed, name)));
             }
         }
     }
@@ -39,10 +37,9 @@ pub(crate) fn imported(sources: &Sources) -> Vec<(String, Span, bool)> {
 /// What the name an import lists at `at` refers to: a top-level name, or the kit's module
 /// the import names, like `physics` in `import physics` or `combat` in `from combat import hit`.
 pub(crate) fn import_at(analysis: &Analysis, at: u32) -> Option<Target> {
-    let listed =
-        imported(&analysis.sources).into_iter().find(|(_, span, _)| span.start <= at && at <= span.end);
-    if let Some((name, ..)) = listed {
-        return Some(Target::Global(name));
+    let listed = imported(&analysis.sources).into_iter().find(|(_, span)| span.start <= at && at <= span.end);
+    if let Some((name, _)) = listed {
+        return Some(name);
     }
     let sources = &analysis.sources;
     let (text, base) =
@@ -72,7 +69,7 @@ fn declared(analysis: &Analysis, found: &Target) -> BTreeSet<(u32, u32)> {
 }
 
 /// Where `name` is written as a whole word in `text`, by byte offset.
-fn words<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = usize> + 't {
+pub(crate) fn words<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = usize> + 't {
     let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
     text.match_indices(name).map(|(at, _)| at).filter(move |at| {
         let before = text.get(..*at).and_then(|text| text.chars().next_back());
@@ -185,12 +182,9 @@ fn places(analysis: &Analysis, found: &Target, wanted: &BTreeSet<(u32, u32)>) ->
     let name = found.name();
     let length = u32::try_from(name.len()).unwrap_or(0);
     let mut places = Vec::new();
-    if let Target::Global(_) = found {
-        let library = wanted.iter().all(|(start, end)| Span { start: *start, end: *end }.in_prelude());
-        let listed = imported(&analysis.sources)
-            .into_iter()
-            .filter(|(listed, _, from_std)| listed == name && *from_std == library);
-        places.extend(listed.map(|(_, span, _)| span));
+    if matches!(found, Target::Global(_) | Target::Library { .. }) {
+        let listed = imported(&analysis.sources).into_iter().filter(|(listed, _)| listed == found);
+        places.extend(listed.map(|(_, span)| span));
     }
     for (path, text) in analysis.sources.files() {
         for offset in words(text, name) {
@@ -220,12 +214,34 @@ pub(crate) fn valid_name(name: &str) -> bool {
 /// program: none of its declarations is the standard library's.
 pub(crate) fn own(analysis: &Analysis, found: &Target) -> bool {
     let Some(module) = &analysis.module else { return false };
-    // A module is renamed by renaming its file.
-    if matches!(found, Target::Module(_)) {
-        return false;
-    }
     let all = declarations(found, module, &analysis.sources, analysis.checked.as_ref());
     !all.is_empty() && all.iter().all(|declaration| !declaration.library && !declaration.name_at.in_prelude())
+}
+
+/// What Fennec itself does with a method because of its name, when `found` is one: renamed, it's an
+/// ordinary method, and the program checks and does something else, as printing its type without
+/// the `def str` it has. Not `len` and such, whose uses then fail to check.
+pub(crate) fn called_by_name(analysis: &Analysis, found: &Target) -> Option<&'static str> {
+    let does = match found.name() {
+        "str" => "printing its type calls it",
+        "message" => "printing the error calls it",
+        "is_live" => "a loop over its type calls it",
+        "serialize" | "deserialize" => "saving and loading its type call it",
+        _ => return None,
+    };
+    let wanted = declared(analysis, found);
+    let method = |def: &FnDef| {
+        let at = name_in(&analysis.sources, def.span, &def.name);
+        def.params.first().is_some_and(|first| first.is_self || def.name == "deserialize")
+            && wanted.contains(&(at.start, at.end))
+    };
+    let declares = analysis.module.as_ref()?.items.iter().any(|item| match item {
+        Item::Error(def) => def.methods.iter().any(method),
+        Item::Struct(def) | Item::Enum(def) => found.name() != "message" && def.methods.iter().any(method),
+        Item::Extend(extension) => found.name() != "message" && extension.methods.iter().any(method),
+        _ => false,
+    });
+    declares.then_some(does)
 }
 
 /// Where `new_name` names something already, which renaming `found` to it would merge with: in
@@ -254,7 +270,7 @@ pub(crate) fn taken(analysis: &Analysis, found: &Target, new_name: &str) -> Opti
 /// How many enums declare the case `found` is, when it's one written with a leading dot.
 pub(crate) fn enums_with_case(analysis: &Analysis, found: &Target) -> usize {
     match found {
-        Target::Case(_) => declared(analysis, found).len(),
+        Target::Case { .. } => declared(analysis, found).len(),
         _ => 0,
     }
 }

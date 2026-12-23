@@ -3,6 +3,7 @@
 //! so they go in the program itself as text, between two markers, and `fennec notices` prints
 //! them.
 
+use fennec_daemon::{eprintln, print, println};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

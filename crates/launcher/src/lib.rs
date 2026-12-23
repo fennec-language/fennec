@@ -21,6 +21,7 @@ mod unpack;
 
 use std::path::{Path, PathBuf};
 
+use fennec_daemon::eprintln;
 use fennec_dist::{Kind, PublicKey};
 
 /// The platform this launcher runs on, as a release's manifest names it.
@@ -174,7 +175,6 @@ impl Helper {
 impl Web for Helper {
     // Said before each fetch, on standard error, so a slow network isn't silence: the toolchain's
     // own output stays its own.
-    #[expect(clippy::print_stderr, reason = "a fetch says what it's waiting on")]
     fn fetch(&self, url: &str, most: u64) -> Result<Vec<u8>, String> {
         eprintln!("fetching {url}");
         self.run(&["fetch", url, &most.to_string()])

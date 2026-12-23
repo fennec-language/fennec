@@ -209,6 +209,19 @@ pub(crate) mod writer {
         write(stream, bytes.as_ref())
     }
 
+    /// A failure to write that nothing's said yet (see `writer` in the threads build).
+    static UNSAID: std::sync::Mutex<Option<std::io::Error>> = std::sync::Mutex::new(None);
+
+    /// Keeps standard output's failure to write for the next print to say.
+    pub(crate) fn keep_failure(failed: std::io::Error) {
+        UNSAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert(failed);
+    }
+
+    /// Standard output's failure to write that nothing's said yet, if there is one.
+    pub(crate) fn unsaid() -> std::io::Result<()> {
+        UNSAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().map_or(Ok(()), Err)
+    }
+
     pub(crate) fn wait_for_room() {}
 
     /// Everything's written as it's said, so there's only `stream` itself to flush.
@@ -636,8 +649,8 @@ pub(crate) fn write_all_output() {
 #[inline(never)]
 fn write_kept_output_now() {
     OUTPUT.with_borrow_mut(|output| {
-        if let Some(output) = output {
-            let _ = output.flush();
+        if let Some(Err(failed)) = output.as_mut().map(Write::flush) {
+            writer::keep_failure(failed);
         }
     });
 }
@@ -1520,9 +1533,8 @@ pub mod io {
 
     /// Writes `text` to standard output, as a program's output, held and going out in pieces.
     pub(super) fn write_out(state: &mut State, text: &str) -> Result<(), Diagnostic> {
-        state
-            .output
-            .write_all(text.as_bytes())
+        super::writer::unsaid()
+            .and_then(|()| state.output.write_all(text.as_bytes()))
             .map_err(|err| Diagnostic::new(format!("couldn't write output: {err}"), Span::default()))
     }
 

@@ -3,6 +3,7 @@
 //! next to the `fennec` command. On Windows, that's LLD with MinGW-w64's libraries, which come
 //! with LLVM's tools in the `llvm` folder beside `fennec`.
 
+use fennec_daemon::{eprint, eprintln, println};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -207,6 +208,10 @@ pub(crate) fn build_kept(
         return Err(ExitCode::FAILURE);
     }
     let output = output.map_or_else(|| default_output(path, &program), PathBuf::from);
+    if let Some(why) = no_place(path, &output) {
+        eprintln!("{why}");
+        return Err(ExitCode::FAILURE);
+    }
     match executable_checked(&program, &output, release, checked) {
         Ok(built) => {
             said_built(&output, &built);
@@ -218,6 +223,24 @@ pub(crate) fn build_kept(
             Err(ExitCode::FAILURE)
         }
     }
+}
+
+/// Why the program built from `path` can't go at `output`, when it can't: over the source it's
+/// built from, which would be lost, over any other, or where there's a folder.
+pub(crate) fn no_place(path: &str, output: &Path) -> Option<String> {
+    let shown = output.display();
+    let source = output.extension().is_some_and(|end| end.eq_ignore_ascii_case("fen"))
+        || (Path::new(path).is_file()
+            && matches!((output.canonicalize(), Path::new(path).canonicalize()), (Ok(to), Ok(from)) if to == from));
+    let why = if source {
+        format!("the program can't go at {shown}, which is for Fennec code")
+    } else if output.is_dir() {
+        format!("the program can't go at {shown}, which is a folder")
+    } else {
+        return None;
+    };
+    let named = output.file_stem().map_or_else(|| "main".into(), |stem| stem.to_string_lossy());
+    Some(format!("error: {why}\n  = help: name it something else with `-o`, as `-o {named}-program`"))
 }
 
 /// What a build says when a program has more files than there are slots for, so the spans of

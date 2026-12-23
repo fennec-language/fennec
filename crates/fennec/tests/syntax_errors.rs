@@ -84,6 +84,11 @@ fn lexer_errors_after_wide_characters_point_at_their_bytes() {
         ("x = \"é\" $ 1", 9, 10, "unexpected character `$`"),
         ("x = \"🦊 \\q\"", 10, 11, "`\\q` isn't an escape Fennec knows"),
         ("x = \"日本", 4, 5, "this string never ends"),
+        // One that shows as nothing, or as something it isn't, is named by its number.
+        ("\u{feff}x = 1", 0, 3, "unexpected character U+FEFF, a byte order mark"),
+        ("x =\u{a0}1", 3, 5, "unexpected character U+00A0, which looks like a space"),
+        ("x = 1\u{200b}", 5, 8, "unexpected character U+200B, which shows as nothing"),
+        ("x = “fox”", 4, 7, "a string is written in `\"`s, not `“`"),
         (
             "x = \"\"\"\n        ü\n      é short\n        \"\"\"",
             25,

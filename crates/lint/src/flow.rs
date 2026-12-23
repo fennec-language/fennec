@@ -5,7 +5,7 @@ use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, St
 
 use crate::Lint;
 use crate::rewrites::{operand, raw, replaceable, written};
-use crate::sizes::{blocks, end_of, functions};
+use crate::sizes::{blocks, end_of, functions, under};
 
 /// Whether code after this statement in its block can never run.
 fn leaves(stmt: &Stmt) -> bool {
@@ -276,7 +276,7 @@ fn needless_return(stmts: &[Stmt], found: &mut Vec<Lint>) {
             found.push(Lint::new("needless-return", diagnostic));
         }
         StmtKind::If { .. } => {
-            for block in blocks(last) {
+            for block in under(last) {
                 needless_return(block, found);
             }
         }

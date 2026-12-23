@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use fennec_kit::{Entry, Overlay};
-use fennec_syntax::{Field, FnDef, Item, Span};
+use fennec_syntax::{Field, FnDef, Item, Span, TypeExpr};
 
 use crate::completion::{Known, Object, Written, object, owner};
 use crate::json::Json;
@@ -214,11 +214,11 @@ fn function(known: &Known<'_>, head: &str, def: &FnDef, place: Written) -> Shape
             (param.name.clone(), written(known, param.span, place).unwrap_or_else(|| param.name.clone()))
         })
         .collect();
-    let tail = def
-        .ret
-        .as_ref()
-        .and_then(|ret| written(known, ret.span, place))
-        .map_or_else(String::new, |ret| format!(" -> {ret}"));
+    let said = |ty: &Option<TypeExpr>, before: &str| {
+        let shown = ty.as_ref().and_then(|ty| written(known, ty.span, place));
+        shown.map_or_else(String::new, |shown| format!(" {before} {shown}"))
+    };
+    let tail = said(&def.ret, "->") + &said(&def.fails, "fails");
     Shape::new(head, params, &tail, known.described(def.span, place).1)
 }
 
@@ -239,7 +239,7 @@ fn fields(known: &Known<'_>, head: &str, fields: &[Field], span: Span, place: Wr
 fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
     let in_file = |span: Span| known.sources.file_at(span).is_some_and(|(file, ..)| file == path);
     let imports =
-        imported(known.sources).into_iter().any(|(listed, span, _)| listed == name && in_file(span));
+        imported(known.sources).into_iter().any(|(listed, span)| listed.name() == name && in_file(span));
     let qualified =
         |declared: &str| imports && declared.rsplit_once('.').is_some_and(|(_, last)| last == name);
     let mut shapes = Vec::new();

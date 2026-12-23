@@ -9,23 +9,30 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::process::Command;
 
+use fennec_daemon::eprintln;
 use fennec_rt::{PROPERTY_CASES, TestOutcome, property_seed};
 use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Item, Module, Span, Stmt, StmtKind, TestDef, Trace};
 
-use crate::test_inputs::{Inputs, PREFIX, written};
+use crate::test_inputs::{Inputs, PREFIX, marked, written};
 
 /// What running tests through LLVM did.
 #[derive(Default)]
 pub(crate) struct LlvmTests {
     /// The tests that ran through LLVM, and how each went.
     pub(crate) outcomes: Vec<TestOutcome>,
-    /// The names of the tests LLVM wouldn't build, which fail.
-    pub(crate) left: Vec<String>,
-    /// Why LLVM wouldn't build some of them, the first it said.
-    pub(crate) refused: Option<String>,
+    /// The names of the tests that couldn't be built, which fail, and why each couldn't.
+    pub(crate) left: Vec<(String, Diagnostic)>,
     /// The program functions each test that passed ran, by their keys, for the tests that's known
     /// for.
     pub(crate) ran: HashMap<String, Vec<String>>,
+}
+
+impl LlvmTests {
+    /// Fails `test`, which LLVM couldn't build, saying `why`, as `fennec build` would.
+    fn leave(&mut self, test: &TestDef, why: &str) {
+        let message = format!("LLVM can't build what this test reaches yet: {why}");
+        self.left.push((test.name.clone(), Diagnostic::new(message, test.span)));
+    }
 }
 
 /// Functions the IR may fuse into what uses them, which then has no flag of its own to set: a
@@ -112,7 +119,7 @@ fn prelude_functions() -> HashSet<String> {
 }
 
 /// How each test's function is named, which no program can write.
-const TEST_FUNCTION: &str = "test:";
+pub(crate) const TEST_FUNCTION: &str = "test:";
 
 /// The function a property test with capabilities calls before each input, `test:world`, which
 /// native code makes a new world of fakes.
@@ -214,7 +221,8 @@ pub(crate) fn timing_functions(block: &TestDef) -> Option<Vec<FnDef>> {
 
 /// The functions in some source, with the names no program can write.
 fn functions_in(source: &str, start: u32) -> Option<Vec<FnDef>> {
-    let parsed = fennec_syntax::parse_at(source, start).ok()?;
+    let mut parsed = fennec_syntax::parse_at(source, start).ok()?;
+    fennec_syntax::rename::rename_types(&mut parsed, &marked(source));
     let mut functions = Vec::with_capacity(parsed.items.len());
     for item in parsed.items {
         let Item::Function(mut function) = item else { return None };
@@ -420,10 +428,19 @@ fn trimmed_for(module: &Module, tests: &[&TestDef]) -> Option<Module> {
     Some(trimmed)
 }
 
-/// Whether the tests' functions can be written: a property test takes only inputs this can make.
-fn inputs_can_be_made(module: &Module, test: &TestDef) -> bool {
-    let mut inputs = Inputs::new(module);
-    test.inputs.iter().all(|input| input.ty.as_ref().is_some_and(|ty| inputs.function_for(ty).is_some()))
+/// Why values can't be made for an input of a property test, if they can't.
+fn input_not_made(module: &Module, test: &TestDef) -> Option<Diagnostic> {
+    test.inputs.iter().find_map(|input| {
+        let mut inputs = Inputs::new(module);
+        if input.ty.as_ref().is_some_and(|ty| inputs.function_for(ty).is_some()) {
+            return None;
+        }
+        let name = inputs.unmade().unwrap_or_else(|| input.name.clone());
+        Some(
+            Diagnostic::new(format!("`fennec test` can't make values of `{name}` yet"), input.span)
+                .with_help("take what it's made from, as an `int` or a `str`, and make it in the test"),
+        )
+    })
 }
 
 /// The tests LLVM has text for, from `tests`, which may mean splitting them to find the ones it
@@ -774,17 +791,18 @@ pub(crate) fn run(
     let tests: Vec<&TestDef> = tests.collect();
     for test in &tests {
         let unique = tests.iter().filter(|other| other.name == test.name).count() == 1;
-        if unique && inputs_can_be_made(module, test) {
-            plain.push(*test);
+        if !unique {
+            result.leave(test, "another test has its name");
+        } else if let Some(why) = input_not_made(module, test) {
+            result.left.push((test.name.clone(), why));
         } else {
-            result.left.push(test.name.clone());
+            plain.push(*test);
         }
     }
     let mut refused = Vec::new();
     let (taken, written) = takeable(module, &plain, &mut refused, real);
     for (test, why) in refused {
-        result.left.push(test.name.clone());
-        result.refused.get_or_insert(why);
+        result.leave(test, &why);
     }
     if taken.is_empty() {
         return result;
@@ -796,13 +814,16 @@ pub(crate) fn run(
     let work = made.0.as_path();
     let flags = match tests_built(module, &taken, written, &names, (work, real)) {
         None => {
-            result.left.extend(taken.iter().map(|test| test.name.clone()));
+            for test in &taken {
+                result.leave(test, "LLVM couldn't build it");
+            }
             return result;
         }
         Some(Ok(flags)) => flags,
         Some(Err(why)) => {
-            result.left.extend(taken.iter().map(|test| test.name.clone()));
-            result.refused.get_or_insert(why);
+            for test in &taken {
+                result.leave(test, &why);
+            }
             return result;
         }
     };

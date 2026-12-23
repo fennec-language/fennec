@@ -9,26 +9,14 @@ use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Item, Module, Stmt, StmtK
 use crate::Lint;
 use crate::sizes::{blocks, functions};
 
-/// Each `assert` in `stmts`, the blocks inside them and the cases of a `match` they hold.
+/// Each `assert` in `stmts`, and the blocks inside them.
 fn asserts(stmts: &[Stmt], found: &mut Vec<Lint>) {
     for stmt in stmts {
-        let value = match &stmt.kind {
-            StmtKind::Assert(_) => {
-                let diagnostic = Diagnostic::new("`assert` is for tests", stmt.span).with_help(
-                    "a rule a value keeps goes in its field's `where`, and a way this can go wrong in a `fail` its caller handles",
-                );
-                found.push(Lint::new("assert-outside-tests", diagnostic));
-                None
-            }
-            StmtKind::Expr(value) | StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) => {
-                Some(value)
-            }
-            _ => None,
-        };
-        if let Some(ExprKind::Match { arms, .. }) = value.map(|value| &value.kind) {
-            for arm in arms {
-                asserts(&arm.body, found);
-            }
+        if matches!(stmt.kind, StmtKind::Assert(_)) {
+            let diagnostic = Diagnostic::new("`assert` is for tests", stmt.span).with_help(
+                "a rule a value keeps goes in its field's `where`, and a way this can go wrong in a `fail` its caller handles",
+            );
+            found.push(Lint::new("assert-outside-tests", diagnostic));
         }
         for block in blocks(stmt) {
             asserts(block, found);

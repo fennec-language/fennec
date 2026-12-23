@@ -22,7 +22,10 @@ pub(crate) struct Found {
     pub(crate) sure: bool,
 }
 
+/// What a word of a string or a struct is multiplied by, and what an int key is: the runtime's
+/// `MIX` and `INT_MIX`.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+const INT_MIX: u64 = 0x03EB_3F3E_5F14_4005;
 /// Where a dict's count of keys, entries used and slots less one are.
 const KEYS: u32 = 16;
 const USED: u32 = 24;
@@ -158,7 +161,10 @@ impl Emit<'_, '_, '_> {
             _ => {
                 let (seed, seeded) = (self.hash_seed(), self.temp());
                 self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
-                self.folded(&seeded)
+                self.fold_helper("fen_fold_int", INT_MIX);
+                let folded = self.temp();
+                self.line(&format!("{folded} = call i64 @fen_fold_int(i64 {seeded})"));
+                folded
             }
         };
         self.finished(&mixed)
@@ -174,7 +180,7 @@ impl Emit<'_, '_, '_> {
 
     /// Whatever's been hashed so far mixed, by `@fen_fold`.
     fn folded(&mut self, hash: &str) -> String {
-        self.fold_helper();
+        self.fold_helper("fen_fold", MIX);
         let folded = self.temp();
         self.line(&format!("{folded} = call i64 @fen_fold(i64 {hash})"));
         folded
@@ -187,12 +193,12 @@ impl Emit<'_, '_, '_> {
         hash
     }
 
-    /// Defines `@fen_fold`, the hash's one step: the runtime's `folded`.
-    fn fold_helper(&mut self) {
+    /// Defines `name`, the hash's one step with `multiplier`: the runtime's `folded`.
+    fn fold_helper(&mut self, name: &str, multiplier: u64) {
         self.module.add_helper(
-            "fen_fold",
+            name,
             format!(
-                "define internal i64 @fen_fold(i64 %hash) alwaysinline #0 {{\n  %wide = zext i64 %hash to i128\n  %product = mul nuw i128 %wide, {MIX}\n  %low = trunc i128 %product to i64\n  %above = lshr i128 %product, 64\n  %high = trunc nuw i128 %above to i64\n  %folded = xor i64 %low, %high\n  ret i64 %folded\n}}\n\n"
+                "define internal i64 @{name}(i64 %hash) alwaysinline #0 {{\n  %wide = zext i64 %hash to i128\n  %product = mul nuw i128 %wide, {multiplier}\n  %low = trunc i128 %product to i64\n  %above = lshr i128 %product, 64\n  %high = trunc nuw i128 %above to i64\n  %folded = xor i64 %low, %high\n  ret i64 %folded\n}}\n\n"
             ),
         );
     }
@@ -225,7 +231,7 @@ impl Emit<'_, '_, '_> {
                 "define internal i64 @fen_text_hash(ptr %text) #0 {{\nentry:\n  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n{SEEDED_LENGTH}  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %first = getelementptr inbounds i8, ptr %text, i64 {TEXT}\n  br label %head\nhead:\n  %hash = phi i64 [ %seeded, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %words\n  br i1 %more, label %body, label %done\nbody:\n  %place = getelementptr inbounds i64, ptr %first, i64 %at\n  %word = load i64, ptr %place\n  %xored = xor i64 %hash, %word\n  %mixed = call i64 @fen_fold(i64 %xored)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  ret i64 %hash\n}}\n\n"
             ),
         );
-        self.fold_helper();
+        self.fold_helper("fen_fold", MIX);
     }
 
     /// The address of a key's entry, or zero, in a dict of these keys and values. A dict that
@@ -1909,7 +1915,7 @@ found:
     fn string_slice_helpers(&mut self) {
         self.strong_hash_helpers();
         self.declare("@fennec_hash_seed = external dso_local global i64");
-        self.fold_helper();
+        self.fold_helper("fen_fold", MIX);
         self.declare("declare i64 @llvm.smax.i64(i64, i64)");
         self.declare("declare i64 @llvm.smin.i64(i64, i64)");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");

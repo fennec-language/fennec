@@ -124,24 +124,47 @@ fn points() -> Value {
     ])
 }
 
+/// How many slots past their own the keys with these hashes land in 2,048 slots, all together.
+fn walked(hashes: impl Iterator<Item = u64>) -> usize {
+    let mut taken = vec![false; 2048];
+    let mut walked = 0;
+    for hash in hashes {
+        let mut slot = usize::try_from(hash).unwrap() & 2047;
+        while std::mem::replace(&mut taken[slot], true) {
+            slot = (slot + 1) & 2047;
+            walked += 1;
+        }
+    }
+    walked
+}
+
+/// Ints in a row, as ids and counters are, hardly land on each other's slots, and ints any other
+/// distance apart do little more than keys at random, whatever a run's seed. The dicts here are as
+/// full as they get before they grow, where keys at random walk about 500 slots past their own, all
+/// together. With the multiplier that words are mixed by, ints in a row walked 474.
+#[test]
+fn ints_hardly_land_on_each_other_s_slots() {
+    const SEEDS: u64 = 64;
+    let walked_on_average = |apart: u64| {
+        let of_a_seed = |seed: u64| walked((0..1026).map(|at| super::hash_int((at * apart) ^ seed)));
+        let all: usize = (1..=SEEDS).map(|seed| of_a_seed(super::folded(seed))).sum();
+        all / usize::try_from(SEEDS).unwrap()
+    };
+    let in_a_row = walked_on_average(1);
+    assert!(in_a_row < 200, "ints in a row walked {in_a_row}");
+    let powers = (1..=48).map(|shift| 1 << shift);
+    for apart in powers.chain([3, 5, 7, 10, 24, 60, 100, 250, 1000, 1597, 3600, 10_946, 86_400, 1_000_000]) {
+        let walked = walked_on_average(apart);
+        assert!(walked < 3_000, "ints {apart} apart walked {walked}");
+    }
+}
+
 /// Keys of the shapes programs use spread over a dict's slots: names told apart by their last bytes,
 /// whole numbers as floats, ints apart by a big power of two, and points. Each sits a few slots from
 /// its first, as keys hashed at random would. Before, 1,500 names like `key 12` sat 127 on average,
 /// and as many floats 750.
 #[test]
 fn keys_that_differ_in_a_few_bits_spread_over_a_dict_s_slots() {
-    fn walked(hashes: impl Iterator<Item = u64>) -> usize {
-        let mut taken = vec![false; 2048];
-        let mut walked = 0;
-        for hash in hashes {
-            let mut slot = usize::try_from(hash).unwrap() & 2047;
-            while std::mem::replace(&mut taken[slot], true) {
-                slot = (slot + 1) & 2047;
-                walked += 1;
-            }
-        }
-        walked
-    }
     let text = |text: &str| {
         let mut bytes = text.as_bytes().to_vec();
         bytes.resize(bytes.len().next_multiple_of(8), 0);

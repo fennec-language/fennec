@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Mutex;
 
+use fennec_syntax::dump::Quoted;
 use fennec_syntax::rename::printed_type_name;
 
 use super::named::{is_array, is_id_map, is_one_of_several, is_option, is_result};
@@ -206,7 +207,7 @@ fn quoted(state: &State, address: u64, out: &mut Written) {
         let data = crate::embed::bytes::data_of(block);
         out.push_str(&crate::format::repr(&Value::Bytes(Rc::from(data))));
     } else if is_text(state, block) {
-        let _ = write!(out, "{:?}", block_text(block));
+        let _ = write!(out, "{}", Quoted(&block_text(block)));
     } else if crate::embed::dicts::is_dict(state, block) {
         crate::embed::dicts::shown(state, block, out);
     } else if crate::embed::lists::element_of(state, block).is_some() {
@@ -316,7 +317,7 @@ pub(in crate::embed) fn item(
 }
 
 fn header(state: &State, words: [u64; 3], out: &mut Written) {
-    let _ = write!(out, "{:?}", crate::embed::text::text_of(state, &words));
+    let _ = write!(out, "{}", Quoted(&crate::embed::text::text_of(state, &words)));
 }
 
 fn enum_case(

@@ -60,6 +60,13 @@ def one_of_two(stdout: Stdout) -> with Sink:
     lend kept
     stdout.print("one of two", kept.parts, other.parts)
 
+def beside_an_older_name(stdout: Stdout) -> with Sink:
+    mut other = Sink(parts=["older"])
+    stdout.print("before", other.parts)
+    kept, other = (Sink(parts=["one"]), Sink(parts=["newer"]))
+    lend kept
+    stdout.print("beside an older name", kept.parts, other.parts)
+
 def main(stdout: Stdout) fails NoSink:
     with made() as out:
         fill(ref out)
@@ -85,4 +92,6 @@ def main(stdout: Stdout) fails NoSink:
         fill(ref out)
     stdout.print("the caller's own", untouched.parts)
     with one_of_two(stdout) as out:
+        fill(ref out)
+    with beside_an_older_name(stdout) as out:
         fill(ref out)

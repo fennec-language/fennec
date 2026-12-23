@@ -211,7 +211,9 @@ fn a_name_with_two_underscores_in_a_row_is_the_compilers() {
     );
     assert!(python.is_some_and(|diagnostic| diagnostic.fixes.is_empty() && diagnostic.help.is_some()));
     // Each of Python's operators a type may define says which it is.
-    for (python, operator) in [("pow", "**"), ("and", "&"), ("or", "|"), ("xor", "^"), ("rshift", ">>")] {
+    for (python, operator) in
+        [("pow", "**"), ("and", "&"), ("or", "|"), ("xor", "^"), ("lshift", "<<"), ("rshift", ">>")]
+    {
         let source = format!(
             "struct Tiles:\n    held: int\n\n    def __{python}__(self, other: Tiles) -> Tiles:\n        return self\n"
         );

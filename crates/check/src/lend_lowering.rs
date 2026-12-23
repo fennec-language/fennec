@@ -1721,8 +1721,11 @@ fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
             && let ExprKind::Match { arms, .. } = &mut value.kind
         {
             for arm in arms {
-                let bound = !declared && bound_mut(&mut arm.pattern, lent);
-                if lent_can_change(&mut arm.body, lent, declared || bound) {
+                // Nothing gives a name a pattern binds another value, so its case declares nothing.
+                if !declared {
+                    bound_mut(&mut arm.pattern, lent);
+                }
+                if lent_can_change(&mut arm.body, lent, declared) {
                     return true;
                 }
             }
@@ -1749,22 +1752,17 @@ fn declared_mut(each: &mut Stmt, lent: &str) -> bool {
     declares
 }
 
-/// Makes `lent` a name its case's body may change where a pattern binds it, saying whether it does.
-fn bound_mut(pattern: &mut Pattern, lent: &str) -> bool {
+/// Makes `lent` a name its case's body may change where a pattern binds it.
+fn bound_mut(pattern: &mut Pattern, lent: &str) {
     match pattern {
-        Pattern::Bind(name) if name == lent => {
-            *pattern = Pattern::MutBind(std::mem::take(name));
-            true
-        }
+        Pattern::Bind(name) if name == lent => *pattern = Pattern::MutBind(std::mem::take(name)),
+        // Each alternative binds the same names, so each is made to.
         Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            let mut bound = false;
-            // Each alternative binds the same names, so each is made to.
             for each in patterns {
-                bound |= bound_mut(each, lent);
+                bound_mut(each, lent);
             }
-            bound
         }
-        _ => false,
+        _ => {}
     }
 }
 

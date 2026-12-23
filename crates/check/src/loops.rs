@@ -250,11 +250,9 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            for block in blocks(stmt) {
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+            for block in inner.collect::<Vec<_>>() {
                 self.loops_in(block, body);
-            }
-            for case in exprs(stmt).into_iter().flat_map(all_cases) {
-                self.loops_in(case, body);
             }
         }
     }
@@ -986,8 +984,8 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
         StmtKind::While { body, .. }
         | StmtKind::For { body, .. }
         | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => vec![body],
-        StmtKind::Lend { otherwise, .. } => vec![otherwise],
+        | StmtKind::OnFailure { body, .. }
+        | StmtKind::Lend { otherwise: body, .. } => vec![body],
         _ => Vec::new(),
     }
 }

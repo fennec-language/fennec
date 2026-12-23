@@ -28,6 +28,7 @@ const TAKE_ITEMS: &[&str] = &[
     "all",
     "enumerate",
     "zip",
+    "parallel",
 ];
 
 impl Lowering<'_> {
@@ -76,21 +77,64 @@ impl Lowering<'_> {
         }
     }
 
-    /// Gives a builtin that goes through what it's given each array's items as a
-    /// new list. A method, as `cells.append(array)` on a list of arrays, takes the array itself:
-    /// `list` is only `list(array)`.
+    /// Gives a builtin that goes through what it's given each array's, tuple's or `bytes`' items as
+    /// a new list. A method, as `cells.append(array)` on a list of arrays, takes the array itself:
+    /// `list` is only `list(array)`. `max` and `min` compare the tuples or `bytes` they're given
+    /// several of, and go through one.
     pub(super) fn arrays_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) -> Lowered<()> {
         let called = name.split('.').next().unwrap_or(name);
         let method = called != name && matches!(called, "list" | "set" | "dict" | "tuple");
         if method || !TAKE_ITEMS.contains(&called) {
             return Ok(());
         }
-        for value in values {
-            if matches!(type_in(&self.locals, value), Some(Type::Array(..))) {
-                *value = self.array_as_list(value.clone(), span)?;
+        let compared = matches!(called, "max" | "min") && called == name && values.len() > 1;
+        let through = if called == "zip" { 2 } else { 1 };
+        for (at, value) in values.iter_mut().enumerate() {
+            match type_in(&self.locals, value) {
+                Some(Type::Array(..)) => *value = self.array_as_list(value.clone(), span)?,
+                Some(Type::Tuple(items)) if at < through && !compared => {
+                    let item = self.item_gone_through(called, at, span).or_else(|| items.first().cloned());
+                    let item = item.ok_or("it goes through a tuple of nothing")?;
+                    *value = Operand::Local(self.tuple_as_list_of(value, &items, &item, span)?);
+                }
+                Some(Type::Bytes) if at < through && !compared && called != "list" => {
+                    let ty = Type::List(Box::new(Type::Int));
+                    *value = Operand::Local(self.made_by("list", vec![value.clone()], &ty, span));
+                }
+                _ => {}
             }
         }
         Ok(())
+    }
+
+    /// The items of something a loop goes through that isn't a generator, each an `item`, as a list,
+    /// and that list's type.
+    pub(super) fn as_list_of(&mut self, value: Operand, item: &Type, span: Span) -> Lowered<(Operand, Type)> {
+        let ty = Type::List(Box::new(item.clone()));
+        let list = match type_in(&self.locals, &value) {
+            Some(Type::Array(..)) => self.array_as_list(value, span)?,
+            Some(Type::Tuple(items)) => Operand::Local(self.tuple_as_list_of(&value, &items, item, span)?),
+            _ => Operand::Local(self.made_by("list", vec![value], &ty, span)),
+        };
+        Ok((list, ty))
+    }
+
+    /// The type the checker gives each item that the builtin `called` at `span` goes through, of its
+    /// argument `at`: what a tuple's items join to, as `int?` for `(1, None)`. It's read from what
+    /// the call gives, so `None` where that says nothing of the items, as `len` or `any` of them.
+    fn item_gone_through(&self, called: &str, at: usize, span: Span) -> Option<Type> {
+        let gives = self.type_at(span)?;
+        match (called, gives) {
+            ("list" | "sorted" | "reversed" | "parallel", Type::List(item)) | ("set", Type::Set(item)) => {
+                Some(*item)
+            }
+            ("max" | "min", item) => Some(item),
+            ("enumerate" | "zip", Type::List(pair)) => match *pair {
+                Type::Tuple(parts) => parts.into_iter().nth(if called == "zip" { at } else { 1 }),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// An array's items, in order, in a new list.

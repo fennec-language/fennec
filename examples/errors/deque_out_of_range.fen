@@ -1,0 +1,6 @@
+from std.collections import Deque
+
+def main(stdout: Stdout):
+    queue = Deque.of([4, 5])
+    stdout.print(queue[1])
+    stdout.print(queue[2])

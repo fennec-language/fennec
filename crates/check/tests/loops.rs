@@ -716,3 +716,10 @@ fn a_loop_in_a_case_or_a_cleanup_keeps_what_its_over() {
     );
     assert_eq!(problems(&source), said);
 }
+
+/// A loop in a `with` source's `except:` block is held to the same.
+#[test]
+fn a_loop_in_a_lends_except_block_cant_change_what_it_goes_over() {
+    let program = "def opening(stdout: Stdout) -> with int:\n    mut names = [\"ash\"]\n    lend 1 except:\n        for name in names:\n            names.append(name)\n        stdout.print(names)\n\ndef main(stdout: Stdout):\n    with opening(stdout) as n: stdout.print(n)\n";
+    assert_eq!(problems(program), ["you can't change `names` while looping over it @ names.append(name)"]);
+}

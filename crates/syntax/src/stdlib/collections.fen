@@ -4,6 +4,10 @@ from std.intrinsics import id_at, id_key, id_of_key, id_tag, stop, table_of_slot
 def outside_packed(at: int, length: int):
     stop(f"index {at} is out of range for a Packed of length {length}")
 
+## Stops the program at a wrong position in a `Deque`.
+def outside_deque(at: int, length: int):
+    stop(f"index {at} is out of range for a Deque of length {length}")
+
 ## A double-ended queue: adding or removing at either end is quick however long it gets.
 ## For breadth-first searches, event queues and undo histories.
 ##
@@ -56,20 +60,37 @@ export struct Deque[T]:
     def len(self) -> int:
         return self._count
 
-    ## The item at a position, counting from the front, which `for ref` changes where it is.
+    ## The item at a position, counting from the front. A position the deque doesn't have stops the
+    ## program, as a list's does.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of([1, 2, 3])
+    ## stdout.print(queue[0], queue[2])
+    ## ```
+    ## ```output
+    ## 1 3
+    ## ```
+    def [](self, at: int) -> T:
+        if at < 0 or at >= self._count:
+            outside_deque(at, self._count)
+        return self._slots[(self._head + at) % len(self._slots)]
+
+    ## The item at a position, to change it where it is: `queue[0] += 1`, or `for ref` over them all.
+    ## The position has to be one the deque has.
     ##
     ## ```fennec
     ## from std.collections import Deque
     ##
     ## mut queue = Deque.of([1, 2, 3])
-    ## stdout.print(queue[0], queue[2])
+    ## queue[0] += 10
     ## for ref item in queue:
     ##     item *= 10
     ## stdout.print(queue)
     ## ```
     ## ```output
-    ## 1 3
-    ## Deque([10, 20, 30])
+    ## Deque([110, 20, 30])
     ## ```
     def [](ref self, at: int) -> T:
         assert 0 <= at < self._count
@@ -2353,7 +2374,8 @@ export struct Grid[T]:
     ## Grid([["~", "~", "~"], ["~", "~", "~"]])
     ## ```
     def filled(width: int, height: int, value: T) -> Grid[T]:
-        assert width >= 0 and height >= 0
+        if width < 0 or height < 0:
+            stop(f"a Grid can't be {width} wide and {height} high")
         return Grid(_width=width, _height=height, _cells=[value for _ in range(width * height)])
 
     ## A grid of `rows`, which all have to be the same length.
@@ -2370,8 +2392,9 @@ export struct Grid[T]:
     def of(rows: list[list[T]]) -> Grid[T]:
         width = len(rows[0]) if len(rows) > 0 else 0
         mut cells = []
-        for row in rows:
-            assert len(row) == width
+        for at, row in enumerate(rows):
+            if len(row) != width:
+                stop(f"row {at} of a Grid has {len(row)} cells, where row 0 has {width}")
             cells.extend(row)
         return Grid(_width=width, _height=len(rows), _cells=cells)
 

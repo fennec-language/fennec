@@ -110,7 +110,12 @@ impl Interp {
             ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(n) if n != 0) =>
             {
                 let ExprKind::Int(n) = inner.kind else { return unsupported("a written number") };
-                self.int_literal(-i128::from(n), inner.span)
+                // Where a float goes, `-0` is `-0.0`, as every whole number there has its `.0`.
+                match self.int_literal(-i128::from(n), inner.span)? {
+                    Value::Float(0.0) => Ok(Value::Float(-0.0)),
+                    Value::F32(0.0) => Ok(Value::F32(-0.0)),
+                    value => Ok(value),
+                }
             }
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.eval(inner)?;
@@ -139,7 +144,7 @@ impl Interp {
             ExprKind::Binary { op: op @ (BinOp::In | BinOp::NotIn), lhs, rhs } => {
                 let left = self.eval(lhs)?;
                 if !matches!(left, Value::Instance(_))
-                    && let Some(place) = self.place_of(rhs)?
+                    && let Some(place) = self.place_read(rhs)?
                 {
                     let found = self.peek_place(&place, expr.span, |held| plain_contains(held, &left))??;
                     let found = if let Some(found) = found {
@@ -191,7 +196,7 @@ impl Interp {
                 // after the index, only when the index can't change it or stop the program. A read
                 // of the whole is cheap, as its parts are shared until one is changed.
                 if reads_only(index)
-                    && let Some(place) = self.place_of(object)?
+                    && let Some(place) = self.place_read(object)?
                 {
                     let at = self.eval(index)?;
                     let own =
@@ -652,7 +657,7 @@ impl Interp {
             }
             return unsupported(format!("`{owner}.{name}`"));
         }
-        if let Some(place) = self.place_of(object)? {
+        if let Some(place) = self.place_read(object)? {
             let found = self.peek_place(&place, span, |held| match held {
                 Value::None => Some(Value::None),
                 Value::Instance(instance) => instance.field(name).cloned(),
@@ -701,12 +706,10 @@ impl Interp {
                     .map_or_else(|| crash("no key", span), Ok),
                 None => super::show::missing_key(&key, span),
             },
-            // A type's own `def []`, read for its value: the `ref` form for an int position where
-            // it has one, and otherwise the plain form, which may take another kind of key.
-            (Value::Instance(instance), key) => match (matches!(key, Value::Int(_))
-                .then(|| self.program.method(&instance.ty, "[]mut"))
-                .flatten())
-            .or_else(|| self.program.method(&instance.ty, "[]"))
+            // A type's own `def []`, read for its value: the plain form where it has one, and
+            // otherwise the `ref` form.
+            (Value::Instance(instance), key) => match (self.program.method(&instance.ty, "[]"))
+                .or_else(|| self.program.method(&instance.ty, "[]mut"))
             {
                 Some(def) => {
                     let receiver = super::calls::Receiver::Value(Value::Instance(instance));
@@ -1346,7 +1349,7 @@ fn slice(object: Value, start: Option<Value>, end: Option<Value>) -> Run<Value> 
 /// Whether working out `expr` only reads, and can't stop the program: a name, a value written
 /// out, or a field of one. A call could change what's around it, and an operator or an index could
 /// stop the program before what's left of it is read.
-fn reads_only(expr: &Expr) -> bool {
+pub(super) fn reads_only(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Name(_) => true,
         ExprKind::Attr { object, optional: false, .. } => reads_only(object),

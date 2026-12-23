@@ -54,6 +54,7 @@ pub(crate) fn under(stmt: &Stmt) -> Vec<&[Stmt]> {
         StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
             vec![body.as_slice()]
         }
+        StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup.as_slice(), body.as_slice()],
         // What runs when a `with` block fails: `lend value except:`.
         StmtKind::Lend { otherwise, .. } => vec![otherwise.as_slice()],
         _ => Vec::new(),

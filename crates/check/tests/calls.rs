@@ -373,7 +373,7 @@ fn builtin_values_have_their_methods() {
             "use `stdout.print(...)`",
             "a plain `=` makes a copy already: `kept = value`",
             "use `len(x)`",
-            "",
+            "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`",
         ]
     );
 }

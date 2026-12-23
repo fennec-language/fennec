@@ -195,7 +195,7 @@ impl<'a> Analyzer<'_, 'a> {
     }
 
     /// Whether a name is acting as a soft keyword: `case` in a match, `where` after a
-    /// field's type, `match` starting a match, `fails` after a value, or a line's `lend`.
+    /// field's type, `match` starting a match, `lend` starting a line, or `fails` after a value.
     fn soft_keyword(&self, at: usize, word: &str, after_operand: bool, block: BlockKind) -> bool {
         match word {
             "case" => at == 0 && block == BlockKind::MatchBody,

@@ -1,0 +1,5 @@
+error: a Grid can't be -1 wide and 2 high
+ --> examples/errors/grid_size_negative.fen:4:13
+  |
+4 |     board = Grid.filled(len(args) - 1, height=2, value=0)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

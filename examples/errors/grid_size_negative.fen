@@ -1,0 +1,5 @@
+from std.collections import Grid
+
+def main(stdout: Stdout, args: Args):
+    board = Grid.filled(len(args) - 1, height=2, value=0)
+    stdout.print(board)

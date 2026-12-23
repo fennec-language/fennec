@@ -141,15 +141,15 @@ pub fn across_files(module: &Module, sources: &Sources) -> Vec<Lint> {
 }
 
 /// What the lints of one file at a time take from all of a program: which files extend a type,
-/// whose imports are used for that, whether it has a type whose items are read only from a `mut`
-/// name, and whether it declares an `expect` of its own, which `expect-in-kit` then leaves alone. A
-/// nested function can be named `expect`, so an edit to a body can change these, and then every
-/// file's lints have to be found again.
+/// whose imports are used for that, and whether it declares an `expect` of its own, which
+/// `expect-in-kit` then leaves alone, and whether it may hold a type whose items are read only
+/// from a `mut` value, which `needless-mut` allows for. A nested function can be named `expect`, so an edit to a body
+/// can change these, and then every file's lints have to be found again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Facts {
     pub extending: Vec<String>,
     pub declares_expect: bool,
-    pub items_read_as_ref: bool,
+    pub items_by_ref: bool,
 }
 
 impl Facts {
@@ -162,7 +162,7 @@ impl Facts {
         Facts {
             extending,
             declares_expect: asserts::declares_expect(module),
-            items_read_as_ref: dead::has_items_read_as_ref(module),
+            items_by_ref: dead::reads_items_by_ref(module, sources),
         }
     }
 }
@@ -172,7 +172,7 @@ fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> 
     let mut found = sizes::of(module, sources);
     found.extend(rewrites::of(module, sources));
     found.extend(flow::of(module, sources));
-    found.extend(dead::of(module, sources, &extending, facts.items_read_as_ref));
+    found.extend(dead::of(module, sources, &extending, facts.items_by_ref));
     found.extend(loops::of(module, sources));
     found.extend(parallel::of(module));
     found.extend(names::of(module, sources));

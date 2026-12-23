@@ -12,7 +12,7 @@ use crate::checker::Checker;
 use crate::effects;
 use crate::infer::{Hole, unsettled};
 use crate::loops::{blocks, exprs};
-use crate::messages::not_mut;
+use crate::messages::{empty_dict_for_a_set, empty_dict_where_a_set_goes, not_mut};
 use crate::stmt::{not_none, path};
 use crate::types::Type;
 use fennec_syntax::read::line_cases;
@@ -412,7 +412,8 @@ impl<'c> FnCx<'c> {
                     && !param.ty.maybe_none()
                 {
                     cx.error(none_for_plain_type(&param.name, &param.ty, ty.span, default.span));
-                } else {
+                } else if !(written.ty.is_some() && empty_dict_for_a_set(&param.ty, &actual)) {
+                    // `default_written` says how to write an empty set.
                     cx.check_arg(param, &actual, default.span);
                 }
             }
@@ -623,6 +624,8 @@ impl<'c> FnCx<'c> {
             crate::messages::might_be_none(span)
         } else if matches!(actual, Type::Result(..)) {
             crate::messages::unhandled_result(span)
+        } else if empty_dict_for_a_set(declared, &actual) {
+            empty_dict_where_a_set_goes(declared, span)
         } else {
             let (declared, actual) = (crate::types::a(declared), crate::types::a(&actual));
             Diagnostic::new(format!("`{}` returns {declared}, but this is {actual}", self.name), span)
@@ -802,12 +805,14 @@ impl<'c> FnCx<'c> {
         // A field with no type written takes it from its default, so only a written one is
         // expected of the default.
         let actual = if field.ty.is_some() { self.expr_as(default, &expected) } else { self.expr(default) };
-        if !self.checker.fits(&expected, &actual) {
+        // `default_problem` says how to write an empty set.
+        let said = field.ty.is_some() && empty_dict_for_a_set(&expected, &actual);
+        if !said && !self.checker.fits(&expected, &actual) {
             let what = format!("`{}`", field.name);
             self.mismatched(&what, &expected, &actual, default.span);
         }
         // A field whose type its default doesn't show has been reported already.
-        self.reported += usize::from(expected == Type::Unknown);
+        self.reported += usize::from(said || expected == Type::Unknown);
     }
 
     /// The type of a field's default, without reporting anything: that happens once, when

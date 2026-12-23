@@ -125,10 +125,10 @@ fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
             StmtKind::While { body, .. }
             | StmtKind::For { body, .. }
             | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
+            | StmtKind::OnFailure { body, .. }
+            | StmtKind::Lend { otherwise: body, .. } => {
                 declared(body, found);
             }
-            StmtKind::Lend { otherwise, .. } => declared(otherwise, found),
             _ => {}
         }
     }
@@ -318,7 +318,25 @@ impl<'a> Lost<'a> {
 
     /// What's live before a block, given what's live after it.
     fn block(&mut self, stmts: &'a [Stmt], after: Live) -> Live {
-        stmts.iter().rev().fold(after, |live, stmt| self.stmt(stmt, live))
+        stmts.iter().rev().fold(after, |live, stmt| {
+            self.in_line(stmt, &live);
+            self.stmt(stmt, live)
+        })
+    }
+
+    /// Finds the changes lost in the blocks a statement's own line holds, as `why`'s in
+    /// `x = read() except why:`. What they read is among what the whole line does, so what's live
+    /// before them isn't needed. A `match` that's a statement is walked as one.
+    fn in_line(&mut self, stmt: &'a Stmt, live: &Live) {
+        if matches!(
+            &stmt.kind,
+            StmtKind::Expr(Expr { kind: ExprKind::Match { .. }, .. }) | StmtKind::While { .. }
+        ) {
+            return;
+        }
+        for case in fennec_syntax::read::line_cases(stmt) {
+            self.block(case, live.clone());
+        }
     }
 
     /// What's live before a loop, given what's live after it. A loop's start can come after any
@@ -392,13 +410,12 @@ impl<'a> Lost<'a> {
         before
     }
 
-    /// What's live before a `lend`: its cleanup runs after the caller's block, in place of what's
-    /// left here.
-    fn lent(&mut self, value: &Expr, cleanup: &'a [Stmt], live: Live) -> Live {
-        let mut before = self.block(cleanup, live.clone());
-        before.extend(live);
-        reads(value, &mut before);
-        before
+    /// What's live before a `lend`. The caller's block goes on to what's after it, or fails, when
+    /// the `except:` block is the last to run.
+    fn lent(&mut self, value: &Expr, otherwise: &'a [Stmt], mut live: Live) -> Live {
+        live.extend(self.block(otherwise, Live::new()));
+        reads(value, &mut live);
+        live
     }
 
     fn stmt(&mut self, stmt: &'a Stmt, mut live: Live) -> Live {

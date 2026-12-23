@@ -640,7 +640,7 @@ impl FnCx<'_> {
     /// spelled most like it, or, for a type with a few, each of them, as `Stderr`'s `write_line`
     /// for a `print` it hasn't got. Its methods are found among the built-in ones and every method
     /// name the standard library writes, asked of the type one by one.
-    fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
+    pub(crate) fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
         let program = &self.checker.program;
         let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
         let mut has: Vec<&str> = engine_methods(ty)
@@ -650,8 +650,14 @@ impl FnCx<'_> {
             .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
             .filter(|candidate| test_only(ty, candidate).is_none())
             .filter(|candidate| {
+                let of_owner = |owner| program.method(owner, candidate);
                 method(ty, candidate).is_some()
-                    || ty.method_owner().is_some_and(|owner| program.method(owner, candidate).is_some())
+                    || ty.method_owner().and_then(of_owner).is_some_and(|(_, entry)| entry.def.takes_self())
+            })
+            // What an operator, `len(x)`, `str(x)` or a loop calls is never called by its name.
+            .filter(|candidate| {
+                candidate.starts_with(char::is_alphabetic)
+                    && !matches!(*candidate, "len" | "str" | "iter" | "in" | "hash" | "serialize")
             })
             .collect();
         has.sort_unstable();
@@ -663,7 +669,7 @@ impl FnCx<'_> {
         match has.as_slice() {
             [] => None,
             [one] => Some(format!("`{shown}` has `{one}`")),
-            listed if listed.len() <= 6 => {
+            listed if listed.len() <= 16 => {
                 let (last, rest) = listed.split_last()?;
                 let rest: Vec<String> = rest.iter().map(|method| format!("`{method}`")).collect();
                 Some(format!("`{shown}`'s methods are {} and `{last}`", rest.join(", ")))
@@ -692,6 +698,14 @@ impl FnCx<'_> {
     ) -> Type {
         let Some(method) = method(ty, name) else {
             let mut missing = renamed_method(object, ty, name, span);
+            // `use append` is no help for a type that hasn't got one, as a `SortedSet`.
+            let appends = method(ty, "append").is_some()
+                || ty
+                    .method_owner()
+                    .is_some_and(|owner| self.checker.program.method(owner, "append").is_some());
+            if matches!(name, "push" | "add") && !appends && !matches!(ty, Type::Dict(..)) {
+                missing.help = None;
+            }
             if missing.help.is_none()
                 && let Some(help) = self.methods_like(ty, name)
             {
@@ -961,7 +975,7 @@ impl FnCx<'_> {
             .iter()
             .find(|arg| arg.name.is_none())
             .map_or(Type::Unknown, |arg| self.peek_type(&arg.value));
-        let item = peek_item(&first);
+        let item = self.peek_item(&first, span);
         let named: &[&str] = match (name, stdlib::function(name)) {
             ("min" | "max", _) => &["key"],
             ("sorted", _) => &["key", "reverse"],
@@ -1010,6 +1024,14 @@ impl FnCx<'_> {
             self.needs_order(name, &item, holder, span);
         }
         result
+    }
+
+    /// What a loop over a value of this type gives, without reporting anything about it.
+    fn peek_item(&mut self, ty: &Type, span: Span) -> Type {
+        let report = std::mem::replace(&mut self.report, false);
+        let item = self.item_type(ty, span);
+        self.report = report;
+        item
     }
 
     /// For `min` and `max` of two or more values, the sized number one of them is, given for
@@ -1513,23 +1535,6 @@ fn plainly_ordered(ty: &Type) -> bool {
         Type::List(item) => plainly_ordered(item),
         Type::Tuple(items) => items.iter().all(plainly_ordered),
         _ => false,
-    }
-}
-
-/// The item type of a value looped over, without reporting anything.
-fn peek_item(ty: &Type) -> Type {
-    match ty {
-        Type::List(item)
-        | Type::Set(item)
-        | Type::Iterator(item, _)
-        | Type::Table(item)
-        | Type::Dict(item, _) => item.as_ref().clone(),
-        Type::Tuple(items) if items.windows(2).all(|pair| pair.first() == pair.last()) => {
-            items.first().cloned().unwrap_or(Type::Unknown)
-        }
-        Type::Str => Type::Str,
-        Type::Bytes => Type::Int,
-        _ => Type::Unknown,
     }
 }
 

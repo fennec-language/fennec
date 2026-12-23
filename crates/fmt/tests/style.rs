@@ -167,6 +167,16 @@ fn soft_keywords_get_their_spaces() {
         "def f(x: int):\n    match -x:\n        case(a, b): a\n",
         "def f(x: int):\n    match -x:\n        case (a, b): a\n",
     );
+    // What starts a value after `lend` is lent, whatever it starts with, and it's a name elsewhere.
+    for value in ["(1, 2)", "[1]", "{1}", "-1", ".Open"] {
+        let written = format!("def f() -> with int:\n    lend {value}\n");
+        check(&written, &written);
+        check(&written.replace("lend ", "lend"), &written);
+    }
+    check(
+        "def f(lend: list[int]) -> int:\n    return lend [0]-lend.len()\n",
+        "def f(lend: list[int]) -> int:\n    return lend[0] - lend.len()\n",
+    );
 }
 
 #[test]

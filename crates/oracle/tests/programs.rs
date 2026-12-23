@@ -1385,6 +1385,33 @@ def main(stdout: Stdout):
     stdout.print("after", stats)
 "#;
 
+/// `Holder[(int, str)]` is written with one type, a tuple, where `Pair[int, str]` is written with
+/// two. The first was read as `Holder[int, str]`, so its item loaded as an int, and failed.
+#[test]
+fn a_tuple_written_as_a_type_argument_is_one_type() {
+    prints(
+        "
+        from std import pack
+
+        struct Holder[T]:
+            item: T
+
+        struct Pair[A, B]:
+            first: A
+            second: B
+
+        def main(stdout: Stdout) fails ParseError:
+            held = Holder(item=(1, 'a'))
+            stdout.print(pack.loads[Holder[(int, str)]](pack.dumps(held))?)
+            pair = Pair(first=2, second='b')
+            stdout.print(pack.loads[Pair[int, str]](pack.dumps(pair))?)
+            both = Pair(first=(3, 'c'), second=held)
+            stdout.print(pack.loads[Pair[(int, str), Holder[(int, str)]]](pack.dumps(both))?)
+        ",
+        "Holder(item=(1, \"a\"))\nPair(first=2, second=\"b\")\nPair(first=(3, \"c\"), second=Holder(item=(1, \"a\")))\n",
+    );
+}
+
 /// What a program saves of its own values loads back as compiled code loads it, through JSON,
 /// `std.pack` and TOML: a union, as a field and in a list, tagged with its member's name, and each
 /// way JSON can fail to hold one; a `Table` with an item taken out and the `Id`s into it, through
@@ -3651,6 +3678,41 @@ fn std_collections_runs_from_its_own_source() {
             return
         ",
         "Deque([2, 3, 4]) 1 True\n1 2 2\nSortedMap({\"den\": 2, \"fox\": 1, \"kit\": 1}) [\"den\", \"fox\", \"kit\"]\n",
+    );
+}
+
+/// A position read through a type's own plain `def []` is worked out once, whatever is read of the
+/// item: its field, a list in it, or that list's length. Before, the oracle worked it out again to
+/// read the item, so `shelf[step(ref n)].name` moved on by two. What it prints is what the compiled
+/// program printed.
+#[test]
+fn a_position_through_a_plain_index_is_worked_out_once() {
+    prints(
+        "
+        struct Job:
+            name: str
+            tags: list[int]
+
+        struct Shelf:
+            jobs: list[Job]
+
+            def [](self, at: int) -> Job:
+                return self.jobs[at]
+
+        def step(ref n: int) -> int:
+            n += 1
+            return n
+
+        def main(stdout: Stdout):
+            shelf = Shelf([Job('a', [1]), Job('b', [2, 3]), Job('c', [4]), Job('d', [])])
+            mut n = -1
+            stdout.print(shelf[step(ref n)].name, n)
+            stdout.print(len(shelf[step(ref n)].tags), n)
+            stdout.print(4 in shelf[step(ref n)].tags, n)
+            shelves = [shelf]
+            stdout.print(shelves[step(ref n) - 3][3].name, n)
+        ",
+        "a 0\n2 1\nTrue 2\nd 3\n",
     );
 }
 

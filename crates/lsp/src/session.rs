@@ -488,11 +488,8 @@ impl Session {
         if !own(analysis, &found) {
             return Err(format!("`{}` belongs to the standard library", found.name()));
         }
-        if found == Target::Global("main".to_owned()) {
-            return Err("a program starts at its `main`, so that keeps its name".to_owned());
-        }
-        if let Some(does) = called_by_name(analysis, &found) {
-            return Err(format!("`{}` keeps its name, as {does}", found.name()));
+        if let Some(why) = called_by_name(analysis, &found, new_name) {
+            return Err(why);
         }
         if let Some(at) = taken(analysis, &found, new_name) {
             return Err(format!(

@@ -214,7 +214,11 @@ pub(crate) fn changed(body: &[Stmt]) -> HashSet<String> {
 /// The locals `part` of a function's `body` may change, as `changed` tells, counting a change
 /// through a `mut` name the body gives anywhere.
 pub(crate) fn changed_in(part: &[Stmt], body: &[Stmt]) -> HashSet<String> {
-    let mut found = changed_directly(part);
+    with_what_its_part_of(changed_directly(part), body)
+}
+
+/// `found`, and what each `mut` name in it that `body` gives stands for part of.
+fn with_what_its_part_of(mut found: HashSet<String>, body: &[Stmt]) -> HashSet<String> {
     let mut names = Vec::new();
     names_for(body, &mut names);
     loop {
@@ -283,44 +287,74 @@ fn changed_by_statements(stmts: &[Stmt], found: &mut HashSet<String>) {
     }
 }
 
-/// Whether the program has a type of its own, or takes one of the standard library's, whose items
-/// are only read from a `mut` name, as it has the `ref` form of `def []` and no plain one.
-pub(crate) fn has_items_read_as_ref(module: &Module) -> bool {
-    let only_ref = |methods: &[FnDef]| {
-        methods.iter().any(|method| method.name == "[]mut")
-            && !methods.iter().any(|method| method.name == "[]")
-    };
-    let of_library: Vec<&str> = fennec_syntax::prelude_modules()
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|library| &library.items)
-        .filter_map(|item| match item {
-            Item::Struct(def) if only_ref(&def.methods) => Some(def.name.as_str()),
-            _ => None,
-        })
-        .collect();
-    module.items.iter().any(|item| match item {
-        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => only_ref(&def.methods),
-        Item::Extend(extension) => only_ref(&extension.methods),
-        // A module taken whole, as `import std.collections as held`, may be used for any of its.
-        Item::Import(import) => {
-            import.module.first().is_some_and(|first| first == "std")
-                && (import.names.is_empty()
-                    || import.names.iter().any(|name| of_library.contains(&name.as_str())))
-        }
-        _ => false,
-    })
-}
-
-/// The locals a body reads an item of, as `line[0]` and `shelf.line[0]` do.
-fn items_read(body: &[Stmt]) -> HashSet<String> {
+/// The locals `body` reads by position, as `queue[0]` or `game.queue[0]` does. A type whose `[]` is
+/// a `def [](ref self, ...)`, as a `Deque`'s is, gives that only from a `mut` value, and which
+/// locals hold one isn't known here. One given a list, a dict or the like as it's written doesn't,
+/// though what's in it may.
+fn read_by_position(body: &[Stmt]) -> HashSet<String> {
+    let mut plain = HashSet::new();
+    given_plain(body, &mut plain);
     let mut found = HashSet::new();
     fennec_syntax::read::in_stmts(body, &mut |expr| {
-        if let ExprKind::Index { object, .. } = &expr.kind {
-            found.extend(root(object).map(str::to_owned));
+        if let ExprKind::Index { object, .. } = &expr.kind
+            && let Some(name) = root(object)
+            && !(matches!(object.kind, ExprKind::Name(_)) && plain.contains(name))
+        {
+            found.insert(name.to_owned());
         }
     });
     found
+}
+
+/// The `mut` locals first given a list, a dict, a set or text as it's written.
+fn given_plain(stmts: &[Stmt], found: &mut HashSet<String>) {
+    for stmt in stmts {
+        if let StmtKind::Assign { target, op: None, declare_mut: true, value, .. } = &stmt.kind
+            && let ExprKind::Name(name) = &target.kind
+            && matches!(
+                value.kind,
+                ExprKind::List(_)
+                    | ExprKind::Dict(_)
+                    | ExprKind::Set(_)
+                    | ExprKind::Comprehension { .. }
+                    | ExprKind::Str(_)
+                    | ExprKind::FStr(_)
+            )
+        {
+            found.insert(name.clone());
+        }
+        if let StmtKind::Def(def) = &stmt.kind {
+            given_plain(&def.body, found);
+        }
+        for block in blocks(stmt) {
+            given_plain(block, found);
+        }
+    }
+}
+
+/// Whether the program may hold a type whose items are read only from a `mut` value: one it
+/// declares, or a standard library type its text names.
+pub(crate) fn reads_items_by_ref(module: &Module, sources: &Sources) -> bool {
+    // The parser names a `def [](ref self, ...)` `[]mut`. A type with a plain `[]` beside it, as a
+    // `Grid` has, is read by that.
+    let by_ref = |methods: &[FnDef]| {
+        let has = |name: &str| methods.iter().any(|method| method.name == name);
+        has("[]mut") && !has("[]")
+    };
+    let declared = module.items.iter().any(|item| match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => by_ref(&def.methods),
+        Item::Extend(extension) => by_ref(&extension.methods),
+        _ => false,
+    });
+    let mut library =
+        fennec_syntax::prelude_modules().unwrap_or_default().iter().flat_map(|part| &part.items);
+    declared
+        || library.any(|item| match item {
+            Item::Struct(def) if by_ref(&def.methods) => {
+                sources.files().any(|(_, text)| text.contains(&def.name))
+            }
+            _ => false,
+        })
 }
 
 /// `mut` on a local nothing changes.
@@ -362,8 +396,8 @@ pub(crate) fn extending<'s>(module: &Module, sources: &'s Sources) -> Vec<&'s st
 /// `extending` is which files of the whole program extend a type, which may be more than
 /// `module` and `sources` hold.
 ///
-/// `as_ref` is whether it has a type that `has_items_read_as_ref` looks for.
-pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], as_ref: bool) -> Vec<Lint> {
+/// `items_by_ref` is whether the program may hold a type that `reads_items_by_ref` tells of.
+pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], items_by_ref: bool) -> Vec<Lint> {
     let mut found = Vec::new();
     for (path, text) in sources.files() {
         if let Some((_, base)) = sources.by_path(path) {
@@ -376,12 +410,11 @@ pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], as_ref:
         .filter_map(|item| if let Item::Test(test) = item { Some(&test.body) } else { None });
     for body in functions(module).into_iter().map(|def| &def.body).chain(tests) {
         unused_names(body, &reads(body), &mut found);
-        let mut changed = changed(body);
-        // Which names hold such a type isn't known here, so `mut` stays on any read by position.
-        if as_ref {
-            changed.extend(items_read(body));
+        let mut needs_mut = changed(body);
+        if items_by_ref {
+            needs_mut.extend(with_what_its_part_of(read_by_position(body), body));
         }
-        needless_mut(body, &changed, sources, &mut found);
+        needless_mut(body, &needs_mut, sources, &mut found);
     }
     found
 }

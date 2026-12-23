@@ -14,6 +14,20 @@ def strongest(foes: list[Foe]) -> Foe?:
     if len(foes) == 0: return None
     return foes[0]
 
+## A source whose cleanup uses what's imported too.
+def moving(stdout: Stdout) -> with float:
+    lend motion.step(0.0, speed=1.0) except:
+        stopped: list[Foe] = [make_enemy("cat", .Walker)]
+        stdout.print("stopped at", motion.step(0.5, speed=2.0), describe(stopped[0]))
+
+error Fell:
+    height: int
+
+def fall(stdout: Stdout) fails Fell:
+    with moving(stdout) as position:
+        stdout.print(position)
+        fail Fell(height=3)
+
 def main(stdout: Stdout):
     settings = toml_loads[Settings]("speed = 2.5") except ParseError(): Settings(1.0)
     foes = [make_enemy("bat", .Flyer(3.0)), Foe("rat", .Walker)]
@@ -22,6 +36,7 @@ def main(stdout: Stdout):
     first = strongest(foes)
     if first is not None:
         stdout.print(first.name, to_json([1, 2]), motion.step(1.0, speed=settings.speed))
+    fall(stdout) except why: stdout.print(why)
 
 test "an alias stands for what it renames":
     assert make_enemy("cat", .Walker).name == "cat"

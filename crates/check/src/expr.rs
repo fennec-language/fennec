@@ -1232,12 +1232,17 @@ impl FnCx<'_> {
                             let field = self.checker.field_type(type_name, None, name);
                             return field.substitute(&self.checker.program.type_args(ty));
                         }
+                        // Another file's `_` fields are no help: they can't be reached from here.
+                        let inside = self.inside(type_name, span);
                         let fields: Vec<String> = self
                             .checker
                             .program
                             .type_info(type_name)
-                            .map(|info| info.def.fields.iter().map(|field| field.name.clone()).collect())
-                            .unwrap_or_default();
+                            .map(|info| info.def.fields.iter().map(|field| field.name.clone()))
+                            .into_iter()
+                            .flatten()
+                            .filter(|field| inside || !field.starts_with('_'))
+                            .collect();
                         let help =
                             match crate::messages::spelled_most_like(name, fields.iter().map(String::as_str))
                             {
@@ -1246,7 +1251,9 @@ impl FnCx<'_> {
                                     format!("`{name}` is a method: call it, as `.{name}()`")
                                 }
                                 None if fields.is_empty() => {
-                                    format!("`{type_name}` has no fields: take `.{name}` off")
+                                    self.methods_like(ty, name).unwrap_or_else(|| {
+                                        format!("`{type_name}` has no fields: take `.{name}` off")
+                                    })
                                 }
                                 None => {
                                     let shown: Vec<String> =
@@ -1442,7 +1449,7 @@ impl FnCx<'_> {
             self.set_apart();
         }
         self.value_functions += 1;
-        self.bind_names(names, &item, false, (iter.span, span));
+        self.bind_looped(names, (iter, &item), false, span);
         if let Some(cond) = cond {
             self.condition(cond, "if");
             self.track(cond);
@@ -1793,6 +1800,9 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         }
         (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
             "put the number after what it repeats, as `[0] * 3`"
+        }
+        (Type::Int | Type::Float, Type::Named(name)) if op == BinOp::Mul && name == "Duration" => {
+            "put the number after the duration, as `24h * days`"
         }
         _ => "convert one side so both are numbers, as `int.parse(text)?` or `float(count)`",
     }

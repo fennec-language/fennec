@@ -532,6 +532,10 @@ pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &
                     }
                     nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
                 }
+                StmtKind::OnFailure { cleanup, body, .. } => {
+                    nested(cleanup, edit);
+                    nested(body, edit);
+                }
                 StmtKind::With { body, .. }
                 | StmtKind::While { body, .. }
                 | StmtKind::For { body, .. }

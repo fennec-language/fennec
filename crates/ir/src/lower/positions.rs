@@ -10,7 +10,7 @@ use fennec_syntax::{Expr, ExprKind, Span, Stmt, StmtKind};
 use super::lists::Counting;
 use super::places::{Leaving, Place, Step};
 use super::{Loop, Lowered, Lowering, Tail};
-use crate::{InstKind, LocalId, Operand, Terminator};
+use crate::{FormatPart, InstKind, LocalId, Operand, Terminator};
 
 /// The name the loop's count goes by.
 const POSITION: &str = "\0position";
@@ -55,7 +55,15 @@ impl Lowering<'_> {
         let outer_body = std::mem::replace(&mut self.body, body);
         let outer_scopes = std::mem::replace(&mut self.scopes, vec![scope]);
         let outer_subst = std::mem::replace(&mut self.subst, subst);
-        let named = self.stmts(checks, Tail::Drop).and_then(|()| self.place_of(named));
+        // A program's own form stops at its own `assert`. One in the standard library is no line
+        // of the program's, so a wrong position stops where it's asked for, as a list's does.
+        let checked = if def.span.in_prelude() {
+            let kind = base.trim_end_matches(".[]mut");
+            self.check_position(checks, (object, position), (owner, kind), span)
+        } else {
+            self.stmts(checks, Tail::Drop)
+        };
+        let named = checked.and_then(|()| self.place_of(named));
         self.body = outer_body;
         self.scopes = outer_scopes;
         self.subst = outer_subst;
@@ -66,6 +74,49 @@ impl Lowering<'_> {
         let mut steps = holder.steps;
         steps.extend(named.steps);
         Ok(Place { local: holder.local, steps })
+    }
+
+    /// The asserts of a standard library type's form for `position` in `object`, each of which
+    /// stops the program at `span` saying the position and how many there are.
+    fn check_position(
+        &mut self,
+        checks: &[Stmt],
+        (object, position): (LocalId, LocalId),
+        (owner, kind): (&str, &str),
+        span: Span,
+    ) -> Lowered<()> {
+        for check in checks {
+            let StmtKind::Assert(cond) = &check.kind else {
+                return Err("the `mut` form of `[]` does more than assert".to_owned());
+            };
+            let test = self.expr(cond)?;
+            let (then, wrong) = (self.new_block(), self.new_block());
+            self.finish(Terminator::Branch { cond: test, then, otherwise: wrong });
+            self.current = wrong;
+            let ty = self.locals.get(object.0).map(|local| local.ty.clone());
+            let (length, _) = self
+                .resolve(&format!("{owner}.len"), &[ty], None)
+                .ok_or_else(|| format!("a position of `{owner}` needs its `len`"))?;
+            let count = self.temporary(Type::Int);
+            let args = vec![Operand::Local(object)];
+            self.emit(InstKind::Call { dest: Some(count), function: length, args }, span);
+            let said = self.temporary(Type::Str);
+            let parts = vec![
+                FormatPart::Text("index ".to_owned()),
+                FormatPart::Value { value: Operand::Local(position), spec: None },
+                FormatPart::Text(format!(" is out of range for a {kind} of length ")),
+                FormatPart::Value { value: Operand::Local(count), spec: None },
+            ];
+            self.emit(InstKind::Format { dest: said, parts }, span);
+            let name = "intrinsics.stop".to_owned();
+            let args = vec![Operand::Local(said)];
+            self.emit(InstKind::Builtin { dest: None, name, args, changes: false }, span);
+            // Nothing goes on from there, so what's after knows the assert held.
+            let message = "this position is out of range".to_owned();
+            self.finish(Terminator::Stop { message, span, through: Box::default() });
+            self.current = then;
+        }
+        Ok(())
     }
 
     /// Declares a loop's name holding what's at a place, read straight into it as a list's

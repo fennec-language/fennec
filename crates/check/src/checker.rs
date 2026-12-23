@@ -321,6 +321,35 @@ impl Checker {
         self.graph_of.insert(key.to_owned(), found);
     }
 
+    /// The tables as they are, taken so that a constant's check writes ones of its own: it's checked
+    /// once, inside the function that reads it first, whose own are written again if that one is
+    /// checked again. Nothing where what's found isn't kept by function.
+    pub(crate) fn before_constant(&mut self) -> Option<Tables> {
+        (self.keeping && !self.tables_merged).then(|| self.take_tables())
+    }
+
+    /// Keeps what a constant's check wrote, and puts back what `before_constant` took.
+    pub(crate) fn constant_kept(&mut self, around: Option<Tables>) {
+        let Some(around) = around else { return };
+        let own = self.take_tables();
+        self.put_tables(around);
+        self.constant_tables.push(own);
+    }
+
+    /// Every function's check is done but those reached later, from a test or a constant, so what
+    /// each wrote, and each constant's so far, goes into the tables the rest reads.
+    fn merge_tables(&mut self) {
+        let kept = std::mem::take(&mut self.tables_of);
+        for own in kept.values() {
+            self.add_tables(own);
+        }
+        self.tables_of = kept;
+        for own in std::mem::take(&mut self.constant_tables) {
+            self.add_tables(&own);
+        }
+        self.tables_merged = true;
+    }
+
     /// What a function's check found, `graph`, goes into what's followed once the outermost
     /// check it's inside is done: one checked inside another's, as a callee is when it's first
     /// called, isn't part of that other's own.
@@ -534,6 +563,8 @@ pub(crate) struct Checker {
     /// What each function's check wrote in the tables, by its key, which a later check can carry
     /// over for a function an edit left as it was.
     tables_of: BTreeMap<String, Tables>,
+    /// What each constant's check wrote before the functions' was put together, when keeping.
+    constant_tables: Vec<Tables>,
     /// Whether every function checked so far has had what it wrote added to the tables: once
     /// they're read, what a function checked after that writes goes in as it's checked.
     tables_merged: bool,
@@ -706,6 +737,7 @@ impl Checker {
             lock_calls: Vec::new(),
             lock_verdicts: BTreeMap::new(),
             tables_of: BTreeMap::new(),
+            constant_tables: Vec::new(),
             tables_merged: false,
             graph_of: BTreeMap::new(),
             carried: BTreeSet::new(),
@@ -903,14 +935,7 @@ impl Checker {
         }
         self.recheck_callers_of_changed();
         self.revisit_cycles();
-        // Every function's check is done but those reached later, from a test or a constant, so
-        // what each wrote goes into the tables the rest reads.
-        let kept = std::mem::take(&mut self.tables_of);
-        for own in kept.values() {
-            self.add_tables(own);
-        }
-        self.tables_of = kept;
-        self.tables_merged = true;
+        self.merge_tables();
         self.waits_under_locks();
         self.fails_unsaid();
         for name in self.program.constants.keys().cloned().collect::<Vec<_>>() {

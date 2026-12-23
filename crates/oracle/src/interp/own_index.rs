@@ -5,9 +5,10 @@
 //! writes it back with `[]=` once the change is done: once for `shelf[0].x += 1.0`, and once for
 //! a call that changes it, like `shelf[0].shift(0.5)`.
 
-use fennec_syntax::{FnDef, Span, StmtKind};
+use fennec_syntax::{Expr, ExprKind, FnDef, Span, StmtKind};
 
 use super::calls::{ArgVal, Receiver};
+use super::expr::reads_only;
 use super::{Binding, Flow, Interp, Place, Run, Step, unsupported};
 use crate::value::Value;
 
@@ -73,6 +74,33 @@ impl Interp {
         Ok(Some(held))
     }
 
+    /// The place an expression that's only read names, or `None` for one read by working it out:
+    /// one through a type's plain `def []`, which a read calls even beside the `ref` form, and one
+    /// with a position that does more than read, which would be worked out twice.
+    pub(crate) fn place_read(&mut self, expr: &'static Expr) -> Run<Option<Place>> {
+        match &expr.kind {
+            ExprKind::Attr { object, name, optional: false } => {
+                Ok(self.place_read(object)?.map(|place| place.then(Step::Field(name.clone()))))
+            }
+            ExprKind::Index { object, index } => {
+                if !reads_only(index) {
+                    return Ok(None);
+                }
+                let Some(place) = self.place_read(object)? else { return Ok(None) };
+                let own = self.peek_place(&place, expr.span, |held| match held {
+                    Value::Instance(instance) => Some(instance.ty.clone()),
+                    _ => None,
+                })?;
+                if own.is_some_and(|ty| self.program.method(&ty, "[]").is_some()) {
+                    return Ok(None);
+                }
+                let at = self.eval(index)?;
+                self.indexed_place(place, at, false, expr.span)
+            }
+            _ => self.place_of(expr),
+        }
+    }
+
     /// The place a type's `ref` `def []` returns for `at`: its body runs with `self` standing for
     /// `owner`, and its last line, which has to return a place, is read as one.
     fn own_position(&mut self, owner: Place, getter: &'static FnDef, at: Value, span: Span) -> Run<Place> {
@@ -128,7 +156,7 @@ impl Interp {
 
     /// The place an expression names, to be changed: as `place_of`, but through a type's plain
     /// `def []` it's a part read to be changed and written back.
-    pub(crate) fn place_for_change(&mut self, expr: &'static fennec_syntax::Expr) -> Run<Option<Place>> {
+    pub(crate) fn place_for_change(&mut self, expr: &'static Expr) -> Run<Option<Place>> {
         use fennec_syntax::ExprKind;
         match &expr.kind {
             ExprKind::Attr { object, name, optional: false } => {

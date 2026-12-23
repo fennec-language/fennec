@@ -1,0 +1,53 @@
+# A `match` over an optional names the cases of what it can hold, and each case's fields have
+# their types. `case _:` is still needed, for None and what's left.
+enum Choice[T]:
+    Picked(value: T)
+    Several(values: list[T], more: Choice[T])
+    Nothing
+
+error Failed:
+    Late(by: int)
+    Lost(what: str)
+
+struct Slot:
+    held: Choice[int]? = None
+
+def picked(choice: Choice[str]?) -> str:
+    match choice:
+        case .Several(values, .Picked(last)): return "+".join(values) + last
+        case .Several(values, more): return f"{len(values)} then {picked(more)}"
+        case .Picked(value) if len(value) > 3: return value.upper()
+        case .Picked(value): return value
+        case .Nothing | None: return "-"
+        case _: return "?"
+
+def why(problem: Failed?) -> str:
+    return match problem:
+        case .Late(by): f"late by {by}"
+        case .Lost(what=what): what
+        case _: "fine"
+
+def main(stdout: Stdout):
+    for choice in [
+        None,
+        .Nothing,
+        .Picked("ab"),
+        .Picked("abcd"),
+        .Several(["a", "b"], .Picked("c")),
+        .Several([], .Nothing),
+        .Several(["x"], .Nothing),
+    ]:
+        stdout.print(picked(choice))
+    stdout.print(why(None), why(.Late(3)), why(.Lost("keys")))
+    slots = [Slot(), Slot(held=.Picked(4)), Slot(held=.Several([1, 2], .Nothing))]
+    for slot in slots:
+        match slot.held:
+            case .Picked(value): stdout.print("got", value + 1)
+            case .Several(values, _): stdout.print("many", sum(values))
+            case _: stdout.print("nothing")
+    found: dict[str, Choice[int]] = {"a": .Picked(1)}
+    for name in ["a", "b"]:
+        times = match found.get(name):
+            case .Picked(value): value * 10
+            case _: 0
+        stdout.print(times)

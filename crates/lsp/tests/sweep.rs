@@ -431,7 +431,9 @@ fn fen_files(folder: &str) -> std::io::Result<Vec<PathBuf>> {
 
 /// Every name in the outlines of `paths` renamed, as an editor renames it: each rename that's made
 /// gives a program that checks, and at least `least` are tried. Gives how many were tried, and
-/// those refused, each saying why, as `rename` checks the program as renamed first (#3002).
+/// those refused, each saying why, as `rename` checks the program as renamed first (#3002). A name
+/// the language itself calls, as `main` or a type's `str`, is right to be refused, so it's left
+/// out of those: what's counted is a rename the editor couldn't work out.
 fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<String>) {
     let results = four_at_a_time(paths, |path| renames_in(path, root));
     let tried: usize = results.iter().map(|(tried, ..)| tried).sum();
@@ -439,22 +441,21 @@ fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<St
     assert!(tried >= least, "only {tried} names were tried");
     assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
     let mut refused: Vec<String> = results.iter().flat_map(|(.., refused)| refused).cloned().collect();
+    refused.retain(|why| !why.ends_with(" by its name, so it keeps it"));
     refused.sort();
     (tried, refused)
 }
 
 /// Every name the outlines of `RENAMED`'s examples list, each of their types, members and
-/// functions, renamed as an editor renames it. The one refused is a method an error's printing
-/// calls by name: renamed, the program would check and print something else.
+/// functions, renamed as an editor renames it. None is refused but a name the language calls, as an
+/// error's `message`: renamed, the program would check and print something else.
 #[test]
 fn each_name_in_examples_of_each_kind_renames_to_a_program_that_checks() {
     let root = repo().unwrap();
     let paths: Vec<PathBuf> =
         RENAMED.iter().map(|name| root.join("examples").join(format!("{name}.fen"))).collect();
     let (tried, refused) = renames_check(&root, &paths, 67);
-    let message =
-        "examples/notes_added.fen `message`: `message` keeps its name, as printing the error calls it";
-    assert_eq!(refused, [message], "of {tried} renames");
+    assert!(refused.is_empty(), "{} of {tried} renames were refused:\n{refused:#?}", refused.len());
 }
 
 /// Every name in every example's outline renamed, as the gate's sweep renames `RENAMED`'s. The

@@ -219,10 +219,9 @@ fn a_mut_name_read_from_a_place_is_your_own_copy() {
 }
 
 /// What a `with` source's cleanup reads isn't lost: a source that counted as it opened, and told
-/// how far it got where its block failed, was refused. A change in the cleanup is read by it or by
-/// nothing.
+/// how far it got where its block failed, was refused.
 #[test]
-fn a_sources_cleanup_reads_and_changes_as_any_block_does() {
+fn a_sources_cleanup_reads_what_was_changed_above_it() {
     let kept = "
         def given(stdout: Stdout) -> with int:
             mut opened = [1]
@@ -233,14 +232,25 @@ fn a_sources_cleanup_reads_and_changes_as_any_block_does() {
                 stdout.print(closed)
     ";
     assert_eq!(problems(kept), NONE);
-    let lost = "
-        def given(stdout: Stdout) -> with int:
-            mut opened = [1]
-            stdout.print(opened)
-            lend 4 except: opened.append(2)
-    ";
+}
+
+/// What a `with` source's `except:` block reads is read after what's changed above its `lend`, and
+/// a change in the block that nothing reads is lost, as anywhere.
+#[test]
+fn a_lends_except_block_is_read_after_the_lend() {
+    let source = |above: &str, inside: &str| {
+        problems(&format!(
+            "def opening(stdout: Stdout) -> with int:\n    mut kept = [1]\n{above}    lend 1 except:\n{inside}"
+        ))
+    };
+    assert_eq!(source("    kept.append(2)\n", "        stdout.print(kept)\n"), NONE);
+    assert_eq!(source("", "        kept.append(2)\n        stdout.print(kept)\n"), NONE);
     assert_eq!(
-        problems(lost),
-        ["this change to `opened` is lost: nothing reads `opened` after this @ opened.append(2)"]
+        source("    stdout.print(kept)\n", "        kept.append(2)\n"),
+        ["this change to `kept` is lost: nothing reads `kept` after this @ kept.append(2)"]
+    );
+    assert_eq!(
+        source("    stdout.print(kept)\n", "        mut own = [1]\n        own.append(2)\n"),
+        ["this change to `own` is lost: nothing reads `own` after this @ own.append(2)"]
     );
 }

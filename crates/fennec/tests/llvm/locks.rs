@@ -345,12 +345,10 @@ fn changing_a_dict_or_an_item_in_a_shared_value_copies_nothing() -> std::io::Res
     Ok(())
 }
 
-/// Changes to a list in a `shared` value under its lock that copy nothing: an `insert`, made in place
+/// Changes to a list in a `shared` value under its lock copy nothing: an `insert`, made in place
 /// and noted in the lock's rollback log for a crash to take out again, and a change inside one of
-/// its items, like a list in a struct in it. That one still copies: reaching the item, the log
-/// holds it as it was, so a list in it has a second owner, and changing it copies it.
+/// its items, like a list in a struct in it. Each once copied the whole list (#1469).
 #[test]
-#[ignore = "a change inside an item of a list under a `lock ... as ref` copies what it changes: the log holds the item, so a list in it is shared (#1469); an insert is made in place"]
 fn changes_inside_a_list_in_a_shared_value_copy_nothing() -> std::io::Result<()> {
     if !ready() {
         return Ok(());

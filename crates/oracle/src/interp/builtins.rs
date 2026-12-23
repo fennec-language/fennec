@@ -112,6 +112,7 @@ impl Interp {
             }
             "int" | "i64" => match self.one(&mut given, name)? {
                 Value::Int(n) => Ok(Value::Int(n)),
+                Value::Bool(truth) => Ok(Value::Int(i64::from(truth))),
                 Value::Float(x) => float_to_int(x, span).map(Value::Int),
                 Value::F32(x) => float_to_int(f64::from(x), span).map(Value::Int),
                 Value::Str(text) => parsed_int(&text, span),
@@ -128,6 +129,7 @@ impl Interp {
             },
             "float" | "f64" => match self.one(&mut given, name)? {
                 Value::Int(n) => Ok(Value::Float(text::int_as_float(n))),
+                Value::Bool(truth) => Ok(Value::Float(f64::from(truth))),
                 Value::Float(x) => Ok(Value::Float(x)),
                 Value::F32(x) => Ok(Value::Float(f64::from(x))),
                 Value::Str(text) => parsed_float(&text, span),
@@ -226,14 +228,15 @@ impl Interp {
                 let items = self.collect(over, given.taken)?;
                 self.sorted(items, key.as_ref(), reverse, expr).map(|items| Value::List(Held::new(items)))
             }
-            // A tuple's items come back as a list, as the checker types `reversed` of one.
-            "reversed" => match self.one(&mut given, name)? {
-                Value::List(mut items) | Value::Tuple(mut items) => {
+            // Text turned around is text. Anything else a loop goes through gives a list of what the
+            // loop would be given, a set, a tuple, a generator and a type's own `iter` too.
+            "reversed" => match Self::first(&mut given, name)? {
+                ArgVal::Value(_, Value::Str(text)) => Ok(Value::Str(text.chars().rev().collect())),
+                over => {
+                    let mut items = self.collect(over, given.taken)?;
                     items.reverse();
-                    Ok(Value::List(items))
+                    Ok(Value::List(Held::new(items)))
                 }
-                Value::Str(text) => Ok(Value::Str(text.chars().rev().collect())),
-                other => unsupported(format!("`reversed` of a {}", other.kind())),
             },
             "min" | "max" => self.extreme(name == "max", given, expr),
             "sum" => self.sum(given, expr),
@@ -251,7 +254,8 @@ impl Interp {
                 })?;
                 Ok(Value::Bool(found))
             }
-            "list" => {
+            // `parallel` where no loop or comprehension goes over it hands no rounds out.
+            "list" | "parallel" => {
                 let over = Self::first(&mut given, name)?;
                 self.collect(over, given.taken).map(|items| Value::List(Held::new(items)))
             }
@@ -417,7 +421,7 @@ impl Interp {
     }
 
     /// Every item an argument goes over.
-    fn collect(&mut self, arg: ArgVal, span: Span) -> Run<Vec<Value>> {
+    pub(crate) fn collect(&mut self, arg: ArgVal, span: Span) -> Run<Vec<Value>> {
         let mut all = Vec::new();
         self.each_in(arg, span, &mut |_, item| {
             all.push(item);
@@ -544,6 +548,20 @@ impl Interp {
             && let Some(call) = self.parallel_call(iter)?
         {
             return self.parallel_sum(generator, call, start, expr);
+        }
+        // Compiled code adds these in ranges of its own, which floats round apart.
+        // Rests on: float-sum-over-parallel-may.
+        if matches!(self.program.type_at(expr.span), Some(Type::Float))
+            && let ExprKind::Call { args, .. } = &expr.kind
+            && let Some(summed) = args.first()
+        {
+            let iter = match &summed.value.kind {
+                ExprKind::Comprehension { iter, .. } => iter,
+                _ => &summed.value,
+            };
+            if self.parallel_call(iter)?.is_some() {
+                return unsupported("a float `sum` of a list made over `parallel`");
+            }
         }
         self.summed(over, start, expr, given.taken)
     }

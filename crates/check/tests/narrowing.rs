@@ -562,6 +562,7 @@ fn match_cases_bind_typed_values() {
             "`T` isn't a type @ T",
             "can't mix int and float in `+` @ r + int(1)",
             "can't mix int and float in `+` @ dotted + int(1)",
+            "this case can't match: an int has no cases, so it's never `.Circle` @ case .Circle(number):",
             "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c):",
         ]
     );
@@ -1025,4 +1026,85 @@ fn what_an_else_block_sets_holds_after_it_only_where_it_goes_on() {
             "{head}"
         );
     }
+}
+
+/// A case over an optional is one of what it can hold, so its fields have their types and a
+/// misspelled one is found.
+#[test]
+fn a_case_over_an_optional_binds_its_fields() {
+    let program = "
+        enum Content:
+            Text(text: str)
+            Blank
+
+        def shown(content: Content?) -> str:
+            match content:
+                case .Text(text): return text + 1
+                case .Txt(_): return 'c'
+                case _: return ''
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "can't use `+` on a str and an int @ text + 1",
+            "`Content` has no case called `Txt` @ case .Txt(_):"
+        ]
+    );
+}
+
+/// A case of something the value never is would build no code, so it's refused, whatever the
+/// value is.
+#[test]
+fn a_case_that_cant_match_is_refused() {
+    let program = "
+        struct Point:
+            x: int
+
+        struct Other:
+            x: int
+
+        enum Kind:
+            Late(by: int)
+            Off
+
+        error Gone:
+            why: str
+
+        def over(n: int, items: list[int], point: Point, kind: Kind, mixed: Kind | int, pair: (int, Point)):
+            _ = match n:
+                case .Off: 1
+                case Point(_): 2
+                case _: 3
+            _ = match items:
+                case .Late(_): 4
+                case _: 5
+            _ = match point:
+                case Other(_): 6
+                case Point(x): x
+            _ = match kind:
+                case Point(_): 7
+                case _: 8
+            _ = match mixed:
+                case .Late(_): 9
+                case Gone(_): 10
+                case _: 11
+            _ = match pair:
+                case (.Off, Point(_)): 12
+                case (_, Other(_)): 13
+                case _: 14
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "this case can't match: an int has no cases, so it's never `.Off` @ case .Off:",
+            "this case can't match: the value is an int, never `Point` @ case Point(_):",
+            "this case can't match: a list[int] has no cases, so it's never `.Late` @ case .Late(_):",
+            "this case can't match: the value is a Point, never `Other` @ case Other(_):",
+            "this case can't match: the value is a Kind, never `Point` @ case Point(_):",
+            "`.Late` is a case of a Kind, and the value here can be another type too @ case .Late(_):",
+            "this case can't match: the value is a Kind | int, never `Gone` @ case Gone(_):",
+            "this case can't match: an int has no cases, so it's never `.Off` @ case (.Off, Point(_)):",
+            "this case can't match: the value is a Point, never `Other` @ case (_, Other(_)):",
+        ]
+    );
 }

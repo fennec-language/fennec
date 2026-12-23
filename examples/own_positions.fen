@@ -30,6 +30,18 @@ struct Units:
 struct Squad:
     units = Units()
 
+## A type with only the plain form gives its items to read.
+struct Roster:
+    units: list[Unit]
+
+    def [](self, i: int) -> Unit:
+        return self.units[i]
+
+## Counts up by one.
+def next(ref n: int) -> int:
+    n += 1
+    return n
+
 ## Heals units until one reaches `full`, and says how many it healed.
 def heal_until(ref units: Units, full: int) -> int:
     mut healed = 0
@@ -95,3 +107,10 @@ def main(stdout: Stdout):
         cell += 4
     grid[(1, 1)] = 8
     stdout.print(grid[(0, 1)], grid[(1, 1)])
+
+    # Reading one needs no `mut`, and its position is worked out once.
+    steady = Deque.of([Unit(health=6), Unit(health=7, tags=["scout"])])
+    stdout.print(steady[1].health, len(steady[1].tags), "scout" in steady[1].tags)
+    roster = Roster(units=[Unit(health=1), Unit(health=2)])
+    mut turn = -1
+    stdout.print(roster[next(ref turn)].health, turn)

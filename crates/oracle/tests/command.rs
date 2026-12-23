@@ -50,6 +50,19 @@ fn verdict_of(name: &str, program: &str) -> std::io::Result<(Option<i32>, String
     Ok((ran.status.code(), String::from_utf8_lossy(&ran.stderr).into_owned(), verdict))
 }
 
+/// Compiled code adds a float `sum` over `parallel` in ranges of its own, which floats round apart
+/// from adding them in order, so the oracle gives no answer rather than another one.
+#[test]
+fn a_float_sum_of_a_list_made_over_parallel_isnt_modeled() {
+    for summed in ["parallel(amounts)", "[amount * 1.5 for amount in parallel(amounts)]"] {
+        let program =
+            format!("def main(stdout: Stdout):\n    amounts = [0.1, 0.2]\n    stdout.print(sum({summed}))\n");
+        let (code, said, verdict) = verdict_of("float-sum", &program).unwrap();
+        assert_eq!(code, Some(3), "{said}");
+        assert_eq!(verdict, "not modeled: a float `sum` of a list made over `parallel`\n");
+    }
+}
+
 #[test]
 fn a_program_the_oracle_doesnt_model_says_why_in_the_verdict() {
     let process = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std_process.fen");

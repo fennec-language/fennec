@@ -34,7 +34,8 @@ struct Counter:
 def dealt(stdout: Stdout) -> with str:
     lend "ace" except:
         left: Deque = Deque(cards=["two"])
-        stdout.print("left", left)
+        waits: list[Duration] = [Duration(label="short")]
+        stdout.print("left", left, waits)
 
 def play(stdout: Stdout) fails Dropped:
     match 1:

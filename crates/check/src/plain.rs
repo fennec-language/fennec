@@ -64,6 +64,7 @@ impl Walk<'_> {
             // A `with` holds what it opens to its own rules: a source that fails to open, or a
             // task that fails, fails the block.
             StmtKind::With { value, .. } => self.read(value),
+            StmtKind::Lend { value, .. } => self.expr(value),
             StmtKind::OnFailure { cleanup, body, .. } => {
                 self.block(cleanup);
                 self.block(body);

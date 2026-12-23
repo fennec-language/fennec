@@ -3,5 +3,5 @@ Duration(label="long") Path(parts=["a", "b"]) Match(found=True)
 Counter(count=1)
 Table(rows=["fox"])
 1 Deque(cards=["king"])
-left Deque(cards=["two"])
+left Deque(cards=["two"]) [Duration(label="short")]
 Dropped(why="ace")

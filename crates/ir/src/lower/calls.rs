@@ -448,7 +448,6 @@ impl Lowering<'_> {
                 }
                 return Ok(dest);
             }
-            self.tuples_as_lists(&name, &mut values, span)?;
             if let Some(folded) = self.folded_in_place(&name, &values, keep.as_ref(), span)? {
                 return Ok(Some(folded));
             }

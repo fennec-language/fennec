@@ -10422,6 +10422,52 @@ fn a_hot_loop_over_a_table_makes_nothing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+const HOT_FAR_FROM_A_CLEANUP: &str = "from std.collections import Table
+from std.math import Vec3
+
+struct Enemy:
+    position: Vec3
+
+struct World:
+    enemies = Table[Enemy]()
+    player = Vec3.zero()
+
+error Fell:
+    n: int
+
+@hot
+def step(ref world: World, dt: f32):
+    for ref enemy in world.enemies:
+        enemy.position += enemy.position * dt
+
+def held(stdout: Stdout) -> with int:
+    lend 1 except:
+        mut world = World()
+        step(ref world, 2.0)
+        stdout.print(len(world.enemies))
+
+def fall(stdout: Stdout) fails Fell:
+    with held(stdout) as n: fail Fell(n)
+
+def main(stdout: Stdout):
+    fall(stdout) except why: stdout.print(why)
+";
+
+/// What a `@hot` function costs doesn't turn on what another function can be lowered as: one using
+/// a library type's own defaults in a source's cleanup, after which `fennec check` said `step` kept
+/// a check, where `fennec build` built it.
+#[test]
+fn a_hot_function_is_checked_as_it_is_built() {
+    let dir = scratch("hot_apart").unwrap();
+    let program = dir.join("hot.fen");
+    std::fs::write(&program, HOT_FAR_FROM_A_CLEANUP).unwrap();
+    let checked = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(text(&output.stdout), "0\nFell(n=1)\n", "{}", text(&output.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `@hot` refuses an item the native code copies to change: one read out of a list, changed and
 /// put back with the list read in between, so the code generator can't take it out. The same
 /// with nothing read in between, and a `for ref` loop over a `Table` of items holding a dict,
@@ -11762,4 +11808,26 @@ fn a_build_never_puts_its_program_over_code_or_a_folder() -> std::io::Result<()>
     assert_eq!(std::fs::read_to_string(folder.join("bare"))?, program);
     assert!(!folder.join("two.fen").exists());
     Ok(())
+}
+
+/// `FENNEC_HOME` set to nothing is as good as not set: caches go in the home folder. Taken for a
+/// path, it was the folder the command ran in, which filled with `cache`, `work` and `llvm-tools`.
+#[test]
+fn an_empty_fennec_home_leaves_the_folder_it_runs_in_alone() {
+    let (home, runs_in) = (scratch("empty-home").unwrap(), scratch("empty-home-runs").unwrap());
+    std::fs::write(runs_in.join("one.fen"), "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_fennec"))
+        .args(["check", "one.fen"])
+        .current_dir(&*runs_in)
+        .env("FENNEC_HOME", "")
+        .env("HOME", &*home)
+        .env("USERPROFILE", &*home)
+        .env("FENNEC_NO_DAEMON", "1")
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let left: Vec<_> =
+        std::fs::read_dir(&*runs_in).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert_eq!(left, ["one.fen"]);
+    assert!(home.join(".fennec").is_dir(), "nothing was kept in the home folder");
 }

@@ -165,6 +165,17 @@ fn hot_functions(module: &Module) -> Vec<(String, fennec_syntax::Span)> {
     found
 }
 
+/// How a program is checked before it's asked what its `@hot` code costs. One with any is lowered to
+/// find out, which wants the library's types' fields typed too: without them, a function that
+/// leaves out one of their defaults isn't lowered, and what can't be shown was taken to cost.
+fn check_for(module: &Module) -> Check {
+    if hot_functions(module).is_empty() {
+        fennec_check::check_to_run
+    } else {
+        |module| fennec_check::check_to_build_saying(module).map(|(signatures, _)| signatures)
+    }
+}
+
 /// Checks a program to run, with what its `@hot` code may not cost as errors, and its
 /// constants worked out while compiling. Each of the three checks here gives what the checker
 /// refuses with its fixes (`fennec_check::with_fixes`), as every command shows or makes them.
@@ -173,8 +184,8 @@ pub(crate) fn check_to_run(
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
-    let signatures = baked(module, fennec_check::check_to_run)
-        .map_err(|found| fennec_check::with_fixes(found, module, sources))?;
+    let signatures =
+        baked(module, check_for(module)).map_err(|found| fennec_check::with_fixes(found, module, sources))?;
     let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
@@ -186,8 +197,8 @@ pub(crate) fn check_rules(
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
-    let signatures = fennec_check::check_to_run(module)
-        .map_err(|found| fennec_check::with_fixes(found, module, sources))?;
+    let signatures =
+        check_for(module)(module).map_err(|found| fennec_check::with_fixes(found, module, sources))?;
     let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }

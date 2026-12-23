@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use fennec_syntax::{FnDef, Item, Sources, Span};
+use fennec_syntax::{Item, Sources, Span};
 
 use crate::analysis::Analysis;
 use crate::declaration::{declarations, member_owners};
@@ -218,32 +218,6 @@ pub(crate) fn own(analysis: &Analysis, found: &Target) -> bool {
     !all.is_empty() && all.iter().all(|declaration| !declaration.library && !declaration.name_at.in_prelude())
 }
 
-/// What Fennec itself does with a method because of its name, when `found` is one: renamed, it's an
-/// ordinary method, and the program checks and does something else, as printing its type without
-/// the `def str` it has. Not `len` and such, whose uses then fail to check.
-pub(crate) fn called_by_name(analysis: &Analysis, found: &Target) -> Option<&'static str> {
-    let does = match found.name() {
-        "str" => "printing its type calls it",
-        "message" => "printing the error calls it",
-        "is_live" => "a loop over its type calls it",
-        "serialize" | "deserialize" => "saving and loading its type call it",
-        _ => return None,
-    };
-    let wanted = declared(analysis, found);
-    let method = |def: &FnDef| {
-        let at = name_in(&analysis.sources, def.span, &def.name);
-        def.params.first().is_some_and(|first| first.is_self || def.name == "deserialize")
-            && wanted.contains(&(at.start, at.end))
-    };
-    let declares = analysis.module.as_ref()?.items.iter().any(|item| match item {
-        Item::Error(def) => def.methods.iter().any(method),
-        Item::Struct(def) | Item::Enum(def) => found.name() != "message" && def.methods.iter().any(method),
-        Item::Extend(extension) => found.name() != "message" && extension.methods.iter().any(method),
-        _ => false,
-    });
-    declares.then_some(does)
-}
-
 /// Where `new_name` names something already, which renaming `found` to it would merge with: in
 /// `found`'s own function, for a local, and anywhere in the program for anything else. Said as
 /// `path:line`. A local renamed to another `mut` local's name checked, as one local (#3002).
@@ -265,6 +239,47 @@ pub(crate) fn taken(analysis: &Analysis, found: &Target, new_name: &str) -> Opti
         }
     }
     None
+}
+
+/// Why `found` keeps its name, or can't take `new_name`, when the language calls what has either:
+/// the program would still check, and do something else. Printing a value calls its type's `str`
+/// if it has one and shows its fields if not, so renaming that would change what's printed, and so
+/// would giving another method the name. Running a program calls its `main`.
+pub(crate) fn called_by_name(analysis: &Analysis, found: &Target, new_name: &str) -> Option<String> {
+    const CALLED: [(&str, &str); 6] = [
+        ("str", "printing a value calls"),
+        ("message", "printing an error calls"),
+        ("hash", "a dict or a set calls"),
+        ("serialize", "saving a value calls"),
+        ("deserialize", "loading a value calls"),
+        ("is_live", "`for ref` calls"),
+    ];
+    let name = found.name();
+    let keeps = |called: &str, by: &str| {
+        if name == called {
+            format!("{by} `{name}` by its name, so it keeps it")
+        } else {
+            format!("{by} `{called}` by its name, so nothing else takes it")
+        }
+    };
+    let module = analysis.module.as_ref()?;
+    if matches!(found, Target::Global(_)) {
+        return [name, new_name].contains(&"main").then(|| keeps("main", "running the program calls"));
+    }
+    let (called, by) = CALLED.iter().find(|(called, _)| [name, new_name].contains(called))?;
+    let declares = declared(analysis, found);
+    let methods = module.items.iter().flat_map(|item| match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => def.methods.as_slice(),
+        Item::Extend(extension) => extension.methods.as_slice(),
+        _ => &[],
+    });
+    let mut named = methods.filter(|method| method.name == name);
+    // A method's declaration is its name, inside its `def` line.
+    named
+        .any(|method| {
+            declares.iter().any(|(start, end)| method.span.start <= *start && *end <= method.span.end)
+        })
+        .then(|| keeps(called, by))
 }
 
 /// How many enums declare the case `found` is, when it's one written with a leading dot.

@@ -70,36 +70,8 @@ pub(super) struct Over<'a> {
 /// them go through a set, a dict or a string: those are given to them as a new list of the set's
 /// items, the dict's keys or the string's characters, where they aren't gone through in place
 /// (`folded_in_place`).
-const WALKED_AS_LISTS: &[&str] = &["max", "min", "sum", "any", "all", "reversed", "zip", "enumerate"];
-
-/// The builtins that go through what they're given and take a list for it, which take a tuple
-/// whose items join as a list of them.
-const GO_THROUGH_TUPLES: &[&str] =
-    &["max", "min", "sum", "any", "all", "sorted", "zip", "enumerate", "list", "set"];
-
-/// How many of the `given` values the builtin `name`, `called` without its `.key`, goes through:
-/// `max` and `min` compare several, and `sum` starts from its second.
-fn walked_through(name: &str, called: &str, given: usize) -> usize {
-    let keyed = matches!(name, "max.key" | "min.key");
-    match called {
-        "max" | "min" => usize::from(given == if keyed { 2 } else { 1 }),
-        "sum" => given.min(1),
-        _ => given,
-    }
-}
-
-/// The type of each of a tuple's `items` as one list holds them: the type they all are, or an
-/// optional one where some are `None`. Nothing for items of different types.
-fn joined_items(items: &[Type]) -> Option<Type> {
-    let plain = |item: &Type| match item {
-        Type::Optional(held) => held.as_ref().clone(),
-        item => item.clone(),
-    };
-    let held = items.iter().find(|item| **item != Type::None).map(plain)?;
-    let same = items.iter().all(|item| *item == Type::None || plain(item) == held);
-    let missing = items.iter().any(|item| matches!(item, Type::None | Type::Optional(_)));
-    same.then(|| if missing { Type::Optional(Box::new(held)) } else { held })
-}
+const WALKED_AS_LISTS: &[&str] =
+    &["max", "min", "sum", "any", "all", "reversed", "zip", "enumerate", "sorted", "set", "parallel"];
 
 impl Lowering<'_> {
     /// `sum`, `any`, `all`, `max` or `min` of a set, a dict or a string, gone through where it is
@@ -252,18 +224,29 @@ impl Lowering<'_> {
     /// dict's keys or a string's characters as a new list of them, in the order a `for` loop goes
     /// through them. `max` and `min` go through what they're given only when it's one value, with
     /// a `key=` or not: given several they compare them, so two strings stay strings. `sum` goes
-    /// through its first. A string's characters go only to `max`, `min` and `zip`: `enumerate`
-    /// goes through a string as it is already, and `reversed` of one gives a string.
+    /// through its first. A string's characters go only to `max`, `min`, `zip`, `parallel` and `sorted` with a
+    /// `key=`: `enumerate` goes through a string as it is already, and `reversed` of one gives a
+    /// string. `sorted` without a `key=` takes each as it is, and `set` all but a dict, whose
+    /// values it leaves behind.
     pub(super) fn walked_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) {
         let called = name.split('.').next().unwrap_or(name);
         if !WALKED_AS_LISTS.contains(&called) {
             return;
         }
-        let walked = walked_through(name, called, values.len());
+        let keyed = matches!(name, "max.key" | "min.key" | "sorted.key" | "sorted.key.reverse");
+        let walked = match called {
+            "max" | "min" => usize::from(values.len() == if keyed { 2 } else { 1 }),
+            "sum" | "set" => values.len().min(1),
+            "sorted" => usize::from(keyed),
+            _ => values.len(),
+        };
         for value in values.iter_mut().take(walked) {
             let item = match crate::type_in(&self.locals, value) {
+                Some(Type::Set(_)) if called == "set" => continue,
                 Some(Type::Set(item) | Type::Dict(item, _)) => *item,
-                Some(Type::Str) if matches!(called, "max" | "min" | "zip") => Type::Str,
+                Some(Type::Str) if matches!(called, "max" | "min" | "zip" | "sorted" | "parallel") => {
+                    Type::Str
+                }
                 _ => continue,
             };
             let list = self.temporary(Type::List(Box::new(item)));
@@ -271,26 +254,6 @@ impl Lowering<'_> {
             self.emit(InstKind::Builtin { dest: Some(list), name, args, changes: false }, span);
             *value = Operand::Local(list);
         }
-    }
-
-    /// Gives a builtin that goes through what it's given each tuple's items as a new list, as
-    /// `sum((1, 2))` does. One a tuple is only a value to, as each of `max((1, 2), (0, 5))` is, takes
-    /// the tuple itself.
-    pub(super) fn tuples_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) -> Lowered<()> {
-        let called = name.split('.').next().unwrap_or(name);
-        let method = called != name && matches!(called, "list" | "set");
-        if method || !GO_THROUGH_TUPLES.contains(&called) {
-            return Ok(());
-        }
-        let walked = walked_through(name, called, values.len());
-        for value in values.iter_mut().take(walked) {
-            if let Some(Type::Tuple(items)) = crate::type_in(&self.locals, value) {
-                let item = joined_items(&items).ok_or("it goes through a tuple of different types")?;
-                let (list, _) = self.tuple_items(value, &items, item, span)?;
-                *value = Operand::Local(list);
-            }
-        }
-        Ok(())
     }
 
     /// `list.pop()` on a place that can be read twice, like `self.items`: the last item, or
@@ -1350,26 +1313,26 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<(LocalId, Type)> {
         let item = self.tuple_loop_item(names, items, span)?;
-        self.tuple_items(&value, items, item, span)
+        Ok((self.tuple_as_list_of(&value, items, &item, span)?, item))
     }
 
-    /// A tuple's items as a new list of `item`s, and that type.
-    fn tuple_items(
+    /// A tuple's items, each as `item`, in a new list.
+    pub(super) fn tuple_as_list_of(
         &mut self,
         value: &Operand,
         items: &[Type],
-        item: Type,
+        item: &Type,
         span: Span,
-    ) -> Lowered<(LocalId, Type)> {
+    ) -> Lowered<LocalId> {
         let mut held = Vec::with_capacity(items.len());
         for (at, item_ty) in items.iter().enumerate() {
             let dest = self.temporary(item_ty.clone());
             self.emit(InstKind::GetTupleItem { dest, value: value.clone(), at }, span);
-            held.push(self.coerce(Operand::Local(dest), &item, span)?);
+            held.push(self.coerce(Operand::Local(dest), item, span)?);
         }
         let list = self.temporary(Type::List(Box::new(item.clone())));
         self.emit(InstKind::MakeList { dest: list, items: held }, span);
-        Ok((list, item))
+        Ok(list)
     }
 
     /// The type a loop over a tuple gives each item: the one its names are declared with at the

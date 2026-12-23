@@ -196,10 +196,6 @@ impl FnCx<'_> {
         )))
     }
 
-    /// Whether a format can hold values of a type. `field` is the struct field the value is
-    /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
-    /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
-    /// struct that holds itself is looked at once.
     /// Why no format holds a value of this type, whatever it holds: what the runtime keeps open for
     /// this run, a `File` or a `Connection`, or a `shared` value, reached only inside its lock.
     fn never_held(&self, format: &str, ty: &Type, (span, field): (Span, Option<&str>)) -> Option<Diagnostic> {
@@ -218,6 +214,10 @@ impl FnCx<'_> {
         })
     }
 
+    /// Whether a format can hold values of a type. `field` is the struct field the value is
+    /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
+    /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
+    /// struct that holds itself is looked at once.
     fn holds(
         &mut self,
         format: &str,
@@ -244,6 +244,10 @@ impl FnCx<'_> {
             | Type::Bytes
             | Type::Id(_) => Ok(()),
             Type::Param(name) if self.saved_param(name, ty, (format, loading)) => Ok(()),
+            Type::Param(name) => {
+                let interface = if loading { READS } else { WRITES };
+                Err(cannot(ty).with_help(format!("say what `{name}` can be, as `{name}: {interface}`")))
+            }
             // A union is saved tagged with its member, which a type's name alone has to say.
             Type::Union(members) if !members.iter().all(crate::saving::tested_by_name) => Err(cannot(ty)),
             Type::Dict(key, _) if crate::saving::holds_union(key) => Err(cannot(ty)),

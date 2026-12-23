@@ -57,7 +57,16 @@ impl FnCx<'_> {
             return;
         }
         match root(expr) {
-            None => self.error(Diagnostic::new(what, expr.span)),
+            None => {
+                let mut problem = Diagnostic::new(what, expr.span);
+                // Python's way to add to a list in a dict changes a copy here.
+                if let ExprKind::Call { callee, .. } = &expr.kind
+                    && matches!(&callee.kind, ExprKind::Attr { name, .. } if name == "setdefault")
+                {
+                    problem = problem.with_help("`setdefault` gives a copy: put the value in first, as `if key not in groups: groups[key] = []`, then change it there, as `groups[key].append(item)`");
+                }
+                self.error(problem);
+            }
             Some(name) => {
                 let changed = crate::stmt::changed_path(expr).unwrap_or_else(|| name.to_owned());
                 // A place that stood for a name keeps what's known of it, as a name does: what

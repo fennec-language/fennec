@@ -1,0 +1,159 @@
+error: `dict` doesn't exist
+  --> examples/errors/python_spellings.fen:10:18
+   |
+10 |     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
+   |                  ^^^^
+   |
+   = help: make one from pairs with a comprehension, as `{key: value for key, value in pairs}`
+
+error: `tuple` doesn't exist
+  --> examples/errors/python_spellings.fen:10:31
+   |
+10 |     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
+   |                               ^^^^^
+   |
+   = help: a tuple is written with how many it holds, as `(first, second)`: a `list` holds any number
+
+error: `frozenset` doesn't exist
+  --> examples/errors/python_spellings.fen:10:45
+   |
+10 |     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
+   |                                             ^^^^^^^^^
+   |
+   = help: a set is a value, so nothing else changes one that's kept: write `set(items)`
+
+error: `map` doesn't exist
+  --> examples/errors/python_spellings.fen:11:18
+   |
+11 |     stdout.print(map(str, pairs), filter(None, pairs))
+   |                  ^^^
+   |
+   = help: write a comprehension, as `[changed(item) for item in items]`
+
+error: `str` can only be called
+  --> examples/errors/python_spellings.fen:11:22
+   |
+11 |     stdout.print(map(str, pairs), filter(None, pairs))
+   |                      ^^^
+   |
+   = help: call it, like `str(...)`, or pass an arrow function that calls it
+
+error: `filter` doesn't exist
+  --> examples/errors/python_spellings.fen:11:35
+   |
+11 |     stdout.print(map(str, pairs), filter(None, pairs))
+   |                                   ^^^^^^
+   |
+   = help: write a comprehension, as `[item for item in items if kept(item)]`
+
+error: `divmod` doesn't exist
+  --> examples/errors/python_spellings.fen:12:18
+   |
+12 |     stdout.print(divmod(7, 2), pow(7, 2))
+   |                  ^^^^^^
+   |
+   = help: write `(a // b, a % b)`
+
+error: `pow` doesn't exist
+  --> examples/errors/python_spellings.fen:12:32
+   |
+12 |     stdout.print(divmod(7, 2), pow(7, 2))
+   |                                ^^^
+   |
+   = help: write `a ** b`
+
+error: can't use `-` on a set and a set
+  --> examples/errors/python_spellings.fen:14:18
+   |
+14 |     stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+   |                  ^^^^^^^^^^
+   |
+   = help: for sets, write `left.difference(right)`
+
+error: can't use `+` on a set and a set
+  --> examples/errors/python_spellings.fen:14:30
+   |
+14 |     stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+   |                              ^^^^^^^^^^
+   |
+   = help: for sets, write `left.union(right)`
+
+error: `&` works on ints, but this is a set
+  --> examples/errors/python_spellings.fen:14:42
+   |
+14 |     stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+   |                                          ^^^^^^^^^^
+   |
+   = help: for sets, write `left.intersection(right)`
+
+error: `|` works on ints, but this is a set
+  --> examples/errors/python_spellings.fen:14:54
+   |
+14 |     stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+   |                                                      ^^^^^^^^^^
+   |
+   = help: for sets, write `left.union(right)`
+
+error: `^` works on ints, but this is a set
+  --> examples/errors/python_spellings.fen:14:66
+   |
+14 |     stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+   |                                                                  ^^^^^^^^^^
+   |
+   = help: for sets, write `left.union(right).difference(left.intersection(right))`
+
+error: `|` works on ints, but this is a dict
+  --> examples/errors/python_spellings.fen:15:18
+   |
+15 |     stdout.print({"a": 1} | {"b": 2})
+   |                  ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for dicts, write `mut both = left`, then `both.update(right)`
+
+error: `Effect.Haste` needs a value for `turns`
+  --> examples/errors/python_spellings.fen:17:28
+   |
+17 |     stdout.print(effect is Effect.Haste)
+   |                            ^^^^^^^^^^^^
+   |
+   = help: pass it, like `Effect.Haste(turns=...)`; to ask whether a value is one, `match` it, with `case .Haste(_):`
+
+error: `inf` doesn't exist
+  --> examples/errors/python_spellings.fen:18:18
+   |
+18 |     stdout.print(inf, nan, pi)
+   |                  ^^^
+   |
+   = help: write `math.INFINITY`, after `from std import math`
+
+error: `nan` doesn't exist
+  --> examples/errors/python_spellings.fen:18:23
+   |
+18 |     stdout.print(inf, nan, pi)
+   |                       ^^^
+   |
+   = help: write `math.NAN`, after `from std import math`
+
+error: `pi` doesn't exist
+  --> examples/errors/python_spellings.fen:18:28
+   |
+18 |     stdout.print(inf, nan, pi)
+   |                            ^^
+   |
+   = help: write `math.PI`, after `from std import math`
+
+error: `append` changes it, so call it on something held in a mut name, like `items.append(...)`
+  --> examples/errors/python_spellings.fen:20:5
+   |
+20 |     groups.setdefault(3, []).append("fox")
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `setdefault` gives a copy: put the value in first, as `if key not in groups: groups[key] = []`, then change it there, as `groups[key].append(item)`
+
+error: JSON can't hold a T
+  --> examples/errors/python_spellings.fen:23:39
+   |
+23 | def saved[T](value: T) -> str: return json.dumps(value)
+   |                                       ^^^^^^^^^^^^^^^^^
+   |
+   = help: say what `T` can be, as `T: Serializable`

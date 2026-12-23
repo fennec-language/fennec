@@ -31,6 +31,11 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
         "embed_file" | "embed_folder" => diagnostic.with_help(format!(
             "`{name}` reads what's beside the source, and this source isn't in a file"
         )),
+        "inf" | "infinity" => diagnostic.with_help("write `math.INFINITY`, after `from std import math`"),
+        "nan" | "pi" => diagnostic.with_help(format!(
+            "write `math.{}`, after `from std import math`",
+            name.to_uppercase()
+        )),
         "embed" => diagnostic.with_help("`embed` is now `embed_file`: `fennec fix` makes this change").with_fix(span, "embed_file"),
         _ => match crate::builtins::modules_with(name).as_slice() {
             [] => diagnostic,
@@ -478,6 +483,9 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         (Type::Str, Type::Int | Type::Float | Type::Bool) => {
             diagnostic.with_help("turn it into text with an f-string, as `f\"{count}\"`, or `str(count)`")
         }
+        (Type::Array(..), Type::List(_)) => diagnostic.with_help(format!(
+            "an array is written out item by item, or made with `{expected}()`, each item its type's zero, and then set",
+        )),
         (Type::Iterator(_, None), Type::Iterator(_, Some(_))) => diagnostic.with_help(FAILING_GENERATOR_HELP),
         (Type::Arrow(..), Type::Function(key)) => {
             let name = key.rsplit('.').next().unwrap_or(key);

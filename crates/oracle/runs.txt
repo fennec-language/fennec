@@ -101,6 +101,7 @@ json_rules.fen
 json_sized_ints.fen
 json_u64.fen
 json_unions.fen
+keyed_by_a_type_parameter.fen
 keys_by_type.fen
 keys_that_hold_others.fen
 lent_places_set.fen
@@ -124,6 +125,7 @@ multiline_strings.fen
 narrowed_net_and_fs.fen
 narrowing_fields.fen
 nested_functions_native.fen
+nested_functions_that_change.fen
 notes_added.fen
 numbers.fen
 object_receivers.fen
@@ -161,6 +163,7 @@ projects/embedded_folder
 projects/notes_api
 projects/packages
 projects/shadowing
+quoted_text_in_any_language.fen
 ref_items_kept.fen
 ref_names_swapped.fen
 ref_places.fen

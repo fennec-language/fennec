@@ -401,6 +401,18 @@ impl FnCx<'_> {
                 "write `value is Circle`, which also narrows `value` to a `Circle` inside the `if`"
             }
             "type" => "write `value is int` to test what a value is",
+            "dict" => "make one from pairs with a comprehension, as `{key: value for key, value in pairs}`",
+            "tuple" => {
+                "a tuple is written with how many it holds, as `(first, second)`: a `list` holds any number"
+            }
+            "frozenset" => "a set is a value, so nothing else changes one that's kept: write `set(items)`",
+            "map" => "write a comprehension, as `[changed(item) for item in items]`",
+            "filter" => "write a comprehension, as `[item for item in items if kept(item)]`",
+            "divmod" => "write `(a // b, a % b)`",
+            "pow" => "write `a ** b`",
+            "del" => {
+                "take one out with a method: `items.pop(at)` for a list, `names.discard(key)` for a dict"
+            }
             _ => return None,
         };
         Some(unknown_name(name, span).with_help(help))
@@ -1705,7 +1717,9 @@ impl FnCx<'_> {
             Type::Result(value, _) => *value,
             returned => returned,
         });
+        let said = self.checker.diagnostics.len();
         let mut returns = self.expr_where(body, returned.as_ref());
+        self.untold_param(params, &known, said, span);
         self.peeked = peeked;
         let errors = std::mem::replace(&mut self.errors, around);
         self.arrows_open.pop();
@@ -1736,6 +1750,23 @@ impl FnCx<'_> {
         let ty = Type::Arrow(known, Box::new(returns));
         self.record(span, &ty);
         ty
+    }
+
+    /// Where nothing says what an arrow function's parameter is, as in `Column(read=sale => sale.name)`,
+    /// that's what's wrong with it, not what the body does with the parameter: said in place of
+    /// what's been said of the body since there were `said` errors.
+    fn untold_param(&mut self, params: &[String], types: &[Type], said: usize, span: Span) {
+        if self.checker.diagnostics.len() == said {
+            return;
+        }
+        let mut given = params.iter().zip(types);
+        let untold = given.find(|(_, ty)| matches!(self.checker.settled(ty), Type::Var(_)));
+        if let Some((param, _)) = untold {
+            self.checker.diagnostics.truncate(said);
+            self.error(Diagnostic::new(format!("can't tell the type of `{param}`"), span).with_help(
+                "write the type parameters of what it's passed to, as `Column[Sale](read=sale => sale.name)`, or a nested `def` with its parameters' types",
+            ));
+        }
     }
 
     /// `value?`: the value inside a result, passing its error up.
@@ -1795,6 +1826,8 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::List(_), Type::List(_)) => {
             "work on a list's items, as `[item * 2 for item in items]`, or join lists with `+`"
         }
+        (Type::Set(_), Type::Set(_)) if op == BinOp::Sub => "for sets, write `left.difference(right)`",
+        (Type::Set(_), Type::Set(_)) if op == BinOp::Add => "for sets, write `left.union(right)`",
         (Type::List(_), _) if op == BinOp::Mul => {
             "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
         }
@@ -1817,8 +1850,13 @@ fn not_bits(op: BinOp, symbol: &str, ty: &Type, span: Span) -> Diagnostic {
         (Type::Bool, BinOp::BitOr) => diagnostic.with_help("for bools, write `or`"),
         (Type::Bool, _) => diagnostic.with_help("for bools, write `not` or `!=`"),
         (Type::Float, _) => diagnostic.with_help("convert it with int(...)"),
-        (Type::Set(_), _) => {
-            diagnostic.with_help("sets don't have bit operators: use a loop or a comprehension")
+        (Type::Set(_), _) => diagnostic.with_help(match op {
+            BinOp::BitAnd => "for sets, write `left.intersection(right)`",
+            BinOp::BitOr => "for sets, write `left.union(right)`",
+            _ => "for sets, write `left.union(right).difference(left.intersection(right))`",
+        }),
+        (Type::Dict(..), BinOp::BitOr) => {
+            diagnostic.with_help("for dicts, write `mut both = left`, then `both.update(right)`")
         }
         _ => diagnostic,
     }

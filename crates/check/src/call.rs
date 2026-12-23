@@ -1549,7 +1549,10 @@ impl FnCx<'_> {
             if !arg.is_known() {
                 continue;
             }
-            for bound in bounds {
+            // What a dict or a set is keyed by, `K` in a generic type's `dict[K, int]`, is a key
+            // already, so its methods written in Fennec ask no more of it than `places[key]` does.
+            let keyed = matches!((receiver, &arg), (Type::Dict(..) | Type::Set(_), Type::Param(_)));
+            for bound in bounds.into_iter().filter(|bound| !(keyed && bound == "Hashable")) {
                 if let Err((_, fix)) = self.fits_bound(&arg, &bound) {
                     let message = format!(
                         "`{method}` needs `{param}` to fit `{bound}`, but here `{param}` is {}",
@@ -2034,8 +2037,16 @@ impl FnCx<'_> {
                 let problem = if outside && field.name.starts_with('_') {
                     self.built_elsewhere(type_name, &field.name, span)
                 } else {
+                    let mut help = format!("pass it, like `{display}({}=...)`", field.name);
+                    // `if effect is Effect.Haste` or `== .Haste`, asking which case it is.
+                    if let (Some(case), true) = (case, args.is_empty()) {
+                        let fields = vec!["_"; fields.len()].join(", ");
+                        help += &format!(
+                            "; to ask whether a value is one, `match` it, with `case .{case}({fields}):`"
+                        );
+                    }
                     Diagnostic::new(format!("`{display}` needs a value for `{}`", field.name), span)
-                        .with_help(format!("pass it, like `{display}({}=...)`", field.name))
+                        .with_help(help)
                 };
                 self.error(problem);
             }

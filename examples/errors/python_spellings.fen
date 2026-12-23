@@ -1,0 +1,23 @@
+from std import json
+
+enum Effect:
+    Haste(turns: int)
+    Calm
+
+
+def main(stdout: Stdout):
+    pairs = [("a", 1)]
+    stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
+    stdout.print(map(str, pairs), filter(None, pairs))
+    stdout.print(divmod(7, 2), pow(7, 2))
+    left = {1, 2}
+    stdout.print(left - {1}, left + {3}, left & {1}, left | {3}, left ^ {1})
+    stdout.print({"a": 1} | {"b": 2})
+    effect: Effect = .Haste(2)
+    stdout.print(effect is Effect.Haste)
+    stdout.print(inf, nan, pi)
+    mut groups = dict[int, list[str]]()
+    groups.setdefault(3, []).append("fox")
+
+
+def saved[T](value: T) -> str: return json.dumps(value)

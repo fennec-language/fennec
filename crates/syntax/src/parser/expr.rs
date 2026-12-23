@@ -547,10 +547,17 @@ impl Parser {
             start = Some(Box::new(Expr { kind: ExprKind::Tuple(items), span }));
         }
         let slice_end = if self.eat_p(Punct::Colon) {
-            Some(if self.at_p(Punct::RBracket) { None } else { Some(Box::new(self.expr()?)) })
+            let ends = self.at_p(Punct::RBracket) || self.at_p(Punct::Colon);
+            Some(if ends { None } else { Some(Box::new(self.expr()?)) })
         } else {
             None
         };
+        if slice_end.is_some() && self.at_p(Punct::Colon) {
+            let message = "a slice is `items[start:end]`, with no step";
+            return Err(Diagnostic::new(message, self.span()).with_help(
+                "`list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one",
+            ));
+        }
         let span = object.span.to(self.expect_p(Punct::RBracket)?);
         let object = Box::new(object);
         let kind = match (slice_end, start) {

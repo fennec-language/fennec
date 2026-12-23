@@ -4,6 +4,11 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A nested function that changes what it's given can call itself,** as `def visit(at: int, ref seen: set[int]):` inside another function does, and can be called from another nested function, an arrow function or a generator. Those checked, then stopped the build.
+- **Text inside a list shows as it's written in any language:** `["हिन्दी"]` printed a mark in the middle of the word as its code. What can't be seen is written as a program would write it, `\x1b` or `\u200b`, not `\u{1b}`.
+- **A generic type's own `dict[K, int]` and `set[K]` have all their methods,** `discard`, `update`, `setdefault`, `remove` and `union` among them. Those asked for `K: Hashable`, which `places[key]` never did.
+- **A call can't reach what it changes through a `ref` name's own list,** as `unit.attack(units[0])` inside `for ref unit in units:`. That passed the check, then stopped the build with an internal error; now the check says what overlaps, as it does for `units[at].attack(units[0])`.
+- **Functions that call each other and change values that hold their own kind build quickly,** as a parser's do. A 300-line one took most of a minute.
 - **`strip()` and `split()` take the same whitespace `isspace()` does,** which is Python's: the four separators from 28 to 31, as `"\u001c"`, were left in.
 - **`total += items.pop()` says "this might be None" at `items.pop()`,** not at `total`.
 - **A value can be stored inside itself,** as `many[0].folders = many` or `one.folders[0] = one`: what goes in is the value as it was. It went in as the same value that held it, so printing it never ended, and it was never let go of.

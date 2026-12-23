@@ -247,6 +247,10 @@ impl Parser {
         if !matches!(target.kind, ExprKind::Name(_)) {
             return Err(Diagnostic::new("`mut` declares a new name, like `mut count = 0`", target.span));
         }
+        if self.at_p(Punct::Comma) {
+            return Err(Diagnostic::new("`mut` declares one name at a time", self.span())
+                .with_help("give each its own line, as `mut low = 0`, then `mut high = 10`"));
+        }
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         self.expect_p(Punct::Assign)?;
         let value = self.assigned()?;

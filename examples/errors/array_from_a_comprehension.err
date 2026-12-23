@@ -1,0 +1,7 @@
+error: `squares` should be an array[int?, 64], but this is a list[None]
+ --> examples/errors/array_from_a_comprehension.fen:2:32
+  |
+2 |     squares: array[int?, 64] = [None for _ in range(64)]
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: an array is written out item by item, or made with `array[int?, 64]()`, each item its type's zero, and then set

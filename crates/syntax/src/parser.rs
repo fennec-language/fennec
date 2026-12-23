@@ -693,8 +693,17 @@ impl Parser {
             None
         };
         if ty.is_none() && default.is_none() {
-            return Err(Diagnostic::new(format!("field `{name}` needs a type or a default"), start)
-                .with_help(format!("write `{name}: int`, or a default like `{name} = 0`")));
+            // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
+            let is_a_type = matches!(name.as_str(), "int" | "float" | "str" | "bool" | "bytes")
+                || name.starts_with(|first: char| first.is_ascii_uppercase());
+            let help = if is_a_type {
+                format!("each field has a name: write `value: {name}`")
+            } else {
+                format!("write `{name}: int`, or a default like `{name} = 0`")
+            };
+            return Err(
+                Diagnostic::new(format!("field `{name}` needs a type or a default"), start).with_help(help)
+            );
         }
         Ok(Field { name, ty, default, rule, annotations: Vec::new(), span: start.to(self.prev_span()) })
     }
@@ -721,6 +730,12 @@ impl Parser {
 
     fn interface(&mut self, start: Span) -> Result<Item, Diagnostic> {
         let name = self.name("an interface name")?;
+        if self.at_p(Punct::LBracket) {
+            let message = "an interface has no type parameters of its own";
+            return Err(Diagnostic::new(message, self.span()).with_help(
+                "give them to the function or the type that takes it, as `def run[T, S: Store](store: S, item: T)`",
+            ));
+        }
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
         let mut methods = Vec::new();

@@ -33,6 +33,11 @@ impl Parser {
     pub(super) fn match_expr(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.advance().span;
         let subject = self.or_expr()?;
+        if self.at_kw(Kw::Else) {
+            return Err(self
+                .unexpected("`:`")
+                .with_help("put what's matched in brackets, as `match (names.get(key) else other):`"));
+        }
         self.expect_p(Punct::Colon)?;
         // Inside brackets a line's end and its indent aren't read, so `case` comes right after `:`.
         if self.at_soft("case") {
@@ -130,6 +135,11 @@ impl Parser {
                 }
                 self.expect_p(Punct::RParen)?;
                 Ok(Pattern::Tuple(items))
+            }
+            Tok::P(Punct::LBracket) => {
+                let message = "a `case` can't look at a list's items";
+                Err(Diagnostic::new(message, token.span)
+                    .with_help("ask with `if`, as `if len(words) == 2 and words[0] == \"go\":`"))
             }
             _ => {
                 self.pos -= 1;

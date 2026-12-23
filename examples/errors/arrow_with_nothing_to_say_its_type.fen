@@ -1,0 +1,15 @@
+struct Column[R]:
+    title: str
+    read: (R) -> str
+
+
+struct Sale:
+    name: str
+    count: int
+
+
+def main(stdout: Stdout):
+    shown = Column(title="Sold", read=sale => f"{sale.name}: {sale.count}")
+    stdout.print(shown.title)
+    totalled = Column[Sale](title="Sold", read=sale => sale.nam)
+    stdout.print(totalled.title)

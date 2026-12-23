@@ -24,17 +24,15 @@ def idle(inbox: Inbox[int], out: Sender[int], size: int) fails Closed:
 def gather(results: Channel[int], sizes: list[int], ref got: int) fails Closed | Crashed:
     with launch(
         () => crasher(results.sender()),
-    )? as broken, launch(
+    )?, launch(
         () => steady(results.sender(), sizes[0]),
-    )? as first, launch(
+    )?, launch(
         () => steady(results.sender(), sizes[1]),
-    )? as second, launch(
-        (inbox) => idle(inbox, results.sender(), sizes[2]),
-        inbox_size=1,
-    )? as waiting:
-        for _ in range(4):
-            _ = results.receive() else break
-            got += 1
+    )?:
+        with launch((inbox) => idle(inbox, results.sender(), sizes[2]), inbox_size=1)? as waiting:
+            for _ in range(4):
+                _ = results.receive() else break
+                got += 1
     return
 
 def lost_in_round(seed: int) -> int:

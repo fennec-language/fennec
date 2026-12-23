@@ -57,7 +57,7 @@ def main(stdout: Stdout):
     plain_table()
     plain_text()
     plain_bag()
-    with launch(() => idle())? as task:
+    with launch(() => idle())?:
         pass
     stdout.print(sum(number for number in parallel([1, 2, 3])))
     return

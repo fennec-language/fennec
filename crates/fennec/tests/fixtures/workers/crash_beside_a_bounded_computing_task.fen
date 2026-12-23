@@ -27,10 +27,10 @@ def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crash
         started = clock.now()
         with launch(
             () => crasher(),
-        )? as broken, launch(
+        )?, launch(
             () => computes(clock, stop, results.sender()),
             stop_after=1s,
-        )? as computing:
+        )?:
             mut heard = []
             for n in results:
                 heard.append(n)

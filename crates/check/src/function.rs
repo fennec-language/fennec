@@ -136,10 +136,6 @@ pub(crate) struct FnCx<'c> {
     pub(crate) generics: Vec<Generic>,
     /// How many problems were reported. Types left open after one are consequences, not news.
     pub(crate) reported: usize,
-    /// The names `with launch(...) as name:` gives where the task takes no inbox, so they hold
-    /// nothing, innermost last, and each place one is read: a problem there says why.
-    pub(crate) lending_nothing: Vec<String>,
-    pub(crate) reads_of_nothing: Vec<(String, Span)>,
     /// Types filled in for type parameters that weren't worked out when they were used,
     /// with the bounds they have to fit and where.
     pub(crate) pending_bounds: Vec<(Type, Vec<String>, Span)>,
@@ -257,8 +253,6 @@ impl<'c> FnCx<'c> {
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
             reported: 0,
-            lending_nothing: Vec::new(),
-            reads_of_nothing: Vec::new(),
             exprs: Vec::new(),
             names: Vec::new(),
             first_var,

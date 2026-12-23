@@ -141,7 +141,7 @@ def ran(holder: shared Holder, seed: int, steps: int, crash_at: int) -> bool:
     return True
 
 def launched(holder: shared Holder, seed: int, steps: int, crash_at: int) fails Crashed:
-    with launch(() => changed(holder, seed=seed, steps=steps, crash_at=crash_at))? as task:
+    with launch(() => changed(holder, seed=seed, steps=steps, crash_at=crash_at))?:
         pass
 
 def main(stdout: Stdout):

@@ -23,15 +23,14 @@ def beats(clock: Clock, inbox: Inbox[int]):
 
 def waited(clock: Clock, stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as answer:
-        with launch(
-            () => answers(answer.sender()),
-        )? as broken, launch(
-            (inbox) => ticks(inbox),
-        )? as ticker, launch(
-            (inbox) => beats(clock, inbox),
-        )? as sleeper:
-            heard = answer.receive()
-            stdout.print("heard", heard is not None)
+        with launch(() => answers(answer.sender()))?:
+            with launch(
+                (inbox) => ticks(inbox),
+            )? as ticker, launch(
+                (inbox) => beats(clock, inbox),
+            )? as sleeper:
+                heard = answer.receive()
+                stdout.print("heard", heard is not None)
 
 def main(clock: Clock, stdout: Stdout):
     waited(clock, stdout) except why:

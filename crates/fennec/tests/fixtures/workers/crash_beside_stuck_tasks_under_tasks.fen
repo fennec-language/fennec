@@ -12,7 +12,7 @@ def taken(jobs: Channel[int]) -> int:
 
 # Waits at its own block's end for a task that waits on what the launcher sends once it's heard.
 def ends_later(jobs: Channel[int]) fails Crashed:
-    with launch(() => taken(jobs))? as inner:
+    with launch(() => taken(jobs))?:
         pass
 
 # Waits in a `parallel` call whose ranges wait on what the launcher sends once it's heard.
@@ -23,11 +23,11 @@ def waited(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as answer, channel[int](size=4) as jobs:
         with launch(
             () => answers(answer.sender()),
-        )? as broken, launch(
+        )?, launch(
             () => ends_later(jobs),
-        )? as nested, launch(
+        )?, launch(
             () => spread(jobs),
-        )? as ranges:
+        )?:
             heard = answer.receive()
             stdout.print("heard", heard is not None)
             for n in range(3):

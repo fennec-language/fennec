@@ -275,6 +275,7 @@ launch-own-options-stop-after | runs | docs/claims/launch-with-an-inbox.fen crat
 parameter-typed-inbox-t-makes | runs | docs/claims/launch-with-an-inbox.fen
 enum-protocol-you-can-only | refused | docs/claims/launch-an-inbox-takes-only-its-cases-refused.fen docs/claims/launch-with-an-inbox.fen
 task-with-no-messages-takes | runs | docs/claims/launch-with-an-inbox.fen
+as-has-nothing-to-name | refused | docs/claims/launch-names-no-inbox-refused.fen crates/check/tests/lent.rs::a_launch_with_no_inbox_has_nothing_to_name
 line-covers-task-with-launch | runs | docs/claims/task-failure-comes-out-of-its-block.fen
 without-it-with-launch-error | refused | docs/claims/launch-without-its-mark-refused.fen crates/check/tests/lent.rs::a_launch_needs_its_question_mark_everywhere
 task-call-takes-no-own | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own

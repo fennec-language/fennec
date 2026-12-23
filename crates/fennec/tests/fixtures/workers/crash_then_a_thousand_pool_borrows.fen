@@ -17,7 +17,7 @@ def crasher():
 
 # Borrows and gives back a thousand times, inside the block of a task that crashed.
 def borrowed(links: Pool[Link], ref lent: int) fails Crashed | PoolError:
-    with launch(() => crasher())? as broken:
+    with launch(() => crasher())?:
         for _ in range(1000):
             with links.take()? as link:
                 lent += link.number

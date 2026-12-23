@@ -117,29 +117,58 @@ fn a_launch_needs_its_question_mark_everywhere() {
 }
 
 /// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where
-/// the task takes no inbox the name holds nothing. A problem where it's read says why, where it
-/// said only "this is nothing" to someone who took `answer` for the task's `6 * 7`.
+/// the task takes no inbox there's nothing to name, and it's refused at the name (#3118). It was
+/// allowed, and a problem was said only where the name was read, by which `answer` was taken for
+/// the task's `6 * 7`. Nothing more is said where it's read.
 #[test]
-fn a_launch_with_no_inbox_names_nothing_and_says_why_where_that_is_read() {
-    let program = "
-        from std.concurrent import Crashed
-
-        def guess() -> int fails Crashed:
-            with launch(() => 6 * 7)? as answer:
-                return answer
-            return 0
-
-        def main(stdout: Stdout) fails Crashed:
-            with launch(() => 6 * 7)? as answer:
-                stdout.print(answer)
-            stdout.print(guess()?)
-    ";
-    assert_eq!(
-        problems(program),
-        ["`guess` returns an int, but this is nothing @ answer", "printing this would show nothing @ answer"]
-    );
-    let why = "`answer` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[int](size=1) as results:`";
-    assert_eq!(crate::helps(program), [why, why]);
+fn a_launch_with_no_inbox_has_nothing_to_name() {
+    let said = |line: &str, body: &str| {
+        let program = format!(
+            "from std.concurrent import Closed, Crashed, Inbox\n\ndef takes(inbox: Inbox[int]):\n    for n in inbox:\n        assert n > 0\n\n\
+             def main(stdout: Stdout) fails Crashed:\n    with {line}:\n        {body}\n"
+        );
+        (problems(&program), crate::helps(&program))
+    };
+    let refused =
+        |name: &str| format!("this task takes no inbox, so `as {name}` has nothing to name @ {name}");
+    let off = |name: &str| format!("take `as {name}` off: `fennec fix` makes this change");
+    let value = "a task gives back no result, and `as` names the sending end of its inbox. To get a value back, send it on a channel, as `with channel[int](size=1) as results:`";
+    let alone = "launch it in a `with` of its own, with no `as`";
+    for (line, body, wrong, helps) in [
+        (
+            "launch(() => 6 * 7)? as answer",
+            "stdout.print(answer + 1)",
+            vec!["answer"],
+            vec![value.to_owned()],
+        ),
+        ("launch(() => 6 * 7)? as task", "pass", vec!["task"], vec![off("task")]),
+        ("launch(() => 6 * 7)? as _", "pass", vec!["_"], vec![off("_")]),
+        ("(launch(() => 6 * 7)?) as task", "pass", vec!["task"], vec!["take `as task` off".to_owned()]),
+        // Every value of a `with` is named or none is, so names come off only together.
+        (
+            "launch(() => 1)? as one, launch(() => 2)? as two",
+            "pass",
+            vec!["one", "two"],
+            vec![off("one"), off("two")],
+        ),
+        (
+            "launch(() => 1)? as one, launch(() => 2)? as two",
+            "stdout.print(two)",
+            vec!["one", "two"],
+            vec![alone.to_owned(), value.to_owned()],
+        ),
+        (
+            "launch((inbox) => takes(inbox))? as taker, launch(() => 2)? as two",
+            "taker.send(1) except Closed(): pass",
+            vec!["two"],
+            vec![alone.to_owned()],
+        ),
+        ("launch(() => 1)?, launch(() => 2)?", "pass", vec![], vec![]),
+        ("launch((inbox) => takes(inbox))? as taker", "taker.send(1) except Closed(): pass", vec![], vec![]),
+    ] {
+        let wrong: Vec<String> = wrong.into_iter().map(refused).collect();
+        assert_eq!(said(line, body), (wrong, helps), "{line}");
+    }
 }
 
 /// What's said names a type with the article it's said with: `Unit` starts with "you", so it's

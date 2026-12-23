@@ -870,7 +870,7 @@ fn shelved_written(shelving: &Shelving) -> String {
             "{types}def filled{id}(shelf: shared Shelf{id}, value: int, limits: list[int], how: int):\n    \
              lock shelf as ref held:\n{}\n\
              def tried{id}(shelf: shared Shelf{id}, value: int, how: int) fails Crashed:\n    limits = [1, 2]\n    \
-             with launch(() => filled{id}(shelf, value, limits=limits, how=how))? as task:\n        pass\n\n\
+             with launch(() => filled{id}(shelf, value, limits=limits, how=how))?:\n        pass\n\n\
              def shelf_shown{id}(shelf: shared Shelf{id}) -> str:\n    lock shelf as held:\n        \
              return f\"{{held.pouches}}\"\n\n\
              def shelved{id}(stdout: Stdout):\n    shared shelf = Shelf{id}(pouches={made})\n    \
@@ -900,7 +900,7 @@ fn shelved_written(shelving: &Shelving) -> String {
                 "{types}def filled{id}(value: int, limits: list[int], how: int, stdout: Stdout):\n    \
                  {making}\n{changing}    stdout.print(f\"{{{shown}}}\")\n\n\
                  def tried{id}(value: int, how: int, stdout: Stdout) fails Crashed:\n    limits = [1, 2]\n    \
-                 with launch(() => filled{id}(value, limits=limits, how=how, stdout=stdout))? as task:\n        pass\n\n\
+                 with launch(() => filled{id}(value, limits=limits, how=how, stdout=stdout))?:\n        pass\n\n\
                  def shelved{id}(stdout: Stdout):\n    for value, how in [{steps}]:\n        \
                  tried{id}(value, how=how, stdout=stdout) except Crashed():\n            \
                  stdout.print(\"crashed\")\n    return\n\n"
@@ -1250,7 +1250,7 @@ fn listened_written(listening: &Listening) -> String {
          if len(got) == count:\n                break\n        stdout.print(f\"looped {{got}}\")\n        return\n    \
          for _ in range(count):\n        got.append(hits.receive() else -1)\n    stdout.print(f\"took {{got}}\")\n\n\
          def reading{id}(hits: Inbox[int], count: int, looping: bool, stdout: Stdout) fails Crashed:\n    \
-         with launch(() => read{id}(hits, count=count, looping=looping, stdout=stdout))? as task:\n        pass\n\n"
+         with launch(() => read{id}(hits, count=count, looping=looping, stdout=stdout))?:\n        pass\n\n"
     );
     if dropping {
         let _ = write!(
@@ -2136,7 +2136,7 @@ const FILED_TASKS: &str = "def written{N}(fs: Fs, path: str, pieces: list[str], 
             at += 1
 
 def tasked{N}(fs: Fs, path: str, pieces: list[str], stop_at: int) fails Crashed | IoError:
-    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at))? as task:
+    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at))?:
         pass
 
 ";
@@ -2452,7 +2452,7 @@ fn stuck_written(sticking: Sticking) -> String {
             "jobs.send(1)?\n        jobs.send(2)?\n        stdout.print(\"never\")".to_owned()
         }
         StuckWay::BlockEnd => {
-            format!("with launch(() => drained{id}(jobs, stdout))? as task:\n            pass")
+            format!("with launch(() => drained{id}(jobs, stdout))?:\n            pass")
         }
         StuckWay::Rounds => {
             format!("stdout.print([taken{id}(number, jobs=jobs) for number in parallel(range({n}))])")
@@ -2629,8 +2629,8 @@ fn locked_together_written(locking: &LockingTogether) -> String {
             let _ = write!(
                 out,
                 "def tasked{id}{suffix}(first: shared Account{id}, second: shared Account{id}, amount: int) fails \
-                 Crashed:\n    with launch(() => crashed{id}{suffix}(first=first, second=second, amount=amount))? as \
-                 task:\n        pass\n\n"
+                 Crashed:\n    with launch(() => crashed{id}{suffix}(first=first, second=second, amount=amount))?:\n        \
+                 pass\n\n"
             );
         }
     }

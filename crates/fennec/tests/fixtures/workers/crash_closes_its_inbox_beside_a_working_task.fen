@@ -23,23 +23,20 @@ def worker(stop: shared Stop, out: Sender[bool]) fails Closed:
 
 def sends(stdout: Stdout, stop: shared Stop) fails Closed | Crashed:
     with channel[int](size=1) as said, channel[bool](size=1) as done:
-        with launch(
-            (inbox) => reader(inbox, said.sender()),
-        )? as to_reader, launch(
-            () => worker(stop, done.sender()),
-        )? as working:
-            to_reader.send(0)?
-            _ = said.receive()
-            mut closed = False
-            for n in range(100):
-                to_reader.send(n) except Closed():
-                    closed = True
-                    break
-            stdout.print("closed:", closed)
-            lock stop as ref now:
-                now.asked = True
-            asked = done.receive() else False
-            stdout.print("closed while the worker worked:", asked)
+        with launch((inbox) => reader(inbox, said.sender()))? as to_reader:
+            with launch(() => worker(stop, done.sender()))?:
+                to_reader.send(0)?
+                _ = said.receive()
+                mut closed = False
+                for n in range(100):
+                    to_reader.send(n) except Closed():
+                        closed = True
+                        break
+                stdout.print("closed:", closed)
+                lock stop as ref now:
+                    now.asked = True
+                asked = done.receive() else False
+                stdout.print("closed while the worker worked:", asked)
 
 def main(stdout: Stdout):
     shared stop = Stop()

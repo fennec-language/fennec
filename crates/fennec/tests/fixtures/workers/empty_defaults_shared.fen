@@ -129,7 +129,7 @@ def main(args: Args, stdout: Stdout) fails Crashed:
     lock lobby as held:
         stdout.print(held.answer.cookies, held.answer.headers, held.notes)
     mut here = 0
-    with launch(() => on_a_task(100))? as task:
+    with launch(() => on_a_task(100))?:
         here = on_a_task(100)
     stdout.print(here, Answer(status=0), Exchange())
     return

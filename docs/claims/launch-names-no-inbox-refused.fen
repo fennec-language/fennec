@@ -1,0 +1,16 @@
+# A task that takes no inbox has nothing for `as` to name, so naming one is refused: `fennec fix`
+# takes off a name nothing reads, and one that's read is told how to get a value back.
+from std.concurrent import Crashed
+
+def work() -> int:
+    return 6 * 7
+
+def main(stdout: Stdout):
+    with launch(() => work())? as task:
+        # error: this task takes no inbox, so `as task` has nothing to name
+        # help: take `as task` off: `fennec fix` makes this change
+        stdout.print("beside it")
+    with launch(() => work())? as answer:
+        # error: this task takes no inbox, so `as answer` has nothing to name
+        # help: a task gives back no result, and `as` names the sending end of its inbox. To get a value back, send it on a channel, as `with channel[int](size=1) as results:`
+        stdout.print(answer)

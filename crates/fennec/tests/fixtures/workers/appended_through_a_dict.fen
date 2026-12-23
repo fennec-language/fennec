@@ -59,7 +59,7 @@ def went(which: int, at: int, shelf: shared Shelf):
     return
 
 def ran(which: int, at: int, shelf: shared Shelf) fails Crashed:
-    with launch(() => went(which, at=at, shelf=shelf))? as task:
+    with launch(() => went(which, at=at, shelf=shelf))?:
         pass
     return
 
@@ -74,7 +74,7 @@ def missing(stdout: Stdout, shelf: shared Shelf):
     return
 
 def asked(stdout: Stdout, shelf: shared Shelf) fails Crashed:
-    with launch(() => missing(stdout, shelf=shelf))? as task:
+    with launch(() => missing(stdout, shelf=shelf))?:
         pass
     return
 

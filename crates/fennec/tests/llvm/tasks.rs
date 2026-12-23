@@ -867,7 +867,7 @@ def ran(done: Sender[str], at: int) -> str:
     return "ended"
 
 def launched(done: Sender[str], at: int) fails Crashed:
-    with launch(() => job(done, at))? as task:
+    with launch(() => job(done, at))?:
         pass
 
 def main(stdout: Stdout):
@@ -2368,7 +2368,7 @@ fn a_launched_task_reads_its_caller_s_names() -> std::io::Result<()> {
     let program = dir.join("names.fen");
     std::fs::write(
         &program,
-        "def main(stdout: Stdout):\n    stop_after = 5\n    with launch(() => stdout.print(stop_after))? as task:\n        pass\n",
+        "def main(stdout: Stdout):\n    stop_after = 5\n    with launch(() => stdout.print(stop_after))?:\n        pass\n",
     )?;
     let executable = dir.join("names");
     let mut command = crate::executables::fennec_command();

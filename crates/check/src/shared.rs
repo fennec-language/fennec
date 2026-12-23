@@ -500,12 +500,8 @@ impl FnCx<'_> {
             self.locked_types = outer_types;
             return flow;
         }
-        for ((held, ty), item) in names.iter().zip(types).zip(&items) {
-            let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
-            self.declare_with_name((held, item), ty, origin, body);
-            self.note_to_every(&held.name, item);
-        }
-        let flow = self.with_body((value, names), body, used);
+        self.declare_with_names(names, types, &items, body);
+        let flow = self.stmts(body, used);
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;
@@ -536,6 +532,18 @@ impl FnCx<'_> {
                 .with_help(help)
                 .with_fix(end, "?"),
         );
+    }
+
+    /// The names a `with` gives what it opens, each for its own value.
+    fn declare_with_names(&mut self, names: &[WithName], types: Vec<Type>, items: &[&Expr], body: &[Stmt]) {
+        let nothing = self.names_no_inbox(names, items, body);
+        for (((held, ty), item), nothing) in names.iter().zip(types).zip(items).zip(nothing) {
+            // Said once, where it's named, and not again at each read.
+            let ty = if nothing { Type::Unknown } else { ty };
+            let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
+            self.declare_with_name((held, item), ty, origin, body);
+            self.note_to_every(&held.name, item);
+        }
     }
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's

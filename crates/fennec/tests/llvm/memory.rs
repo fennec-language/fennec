@@ -2092,7 +2092,7 @@ def dropped(depth: int) -> int:
             return 0
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => dropped(depth))? as task:
+    with launch(() => dropped(depth))?:
         pass
 
 def main(stdout: Stdout):
@@ -2143,7 +2143,7 @@ def worked(depth: int) -> int:
     return top(plain_chain(depth)) + top(doubled(depth)) + two_roots(depth)
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => worked(depth))? as task:
+    with launch(() => worked(depth))?:
         pass
 
 def main(stdout: Stdout):
@@ -2300,7 +2300,7 @@ def dropped(depth: int) -> int:
     return total
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => dropped(depth))? as task:
+    with launch(() => dropped(depth))?:
         pass
 
 def main(stdout: Stdout):

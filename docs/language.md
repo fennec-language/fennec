@@ -871,6 +871,7 @@ def play(speakers: Speakers, input: Input) fails Closed | Crashed:
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end, as `sounds`. <!-- claim: parameter-typed-inbox-t-makes -->
   The enum is the protocol, so you can only send real cases and the task must handle each one. <!-- claim: enum-protocol-you-can-only -->
   A task with no messages takes no inbox: `with launch(() => autosave(rooms, fs, clock))?:`. <!-- claim: task-with-no-messages-takes -->
+  `as` has nothing to name there, so an `as` on one is a compile error, with a fix that takes it off where the name isn't read. <!-- claim: as-has-nothing-to-name -->
 - The `?` on its line covers the task: `with launch(...)` fails with the task's errors and `Crashed`, from `std.concurrent`, where the block ends. <!-- claim: line-covers-task-with-launch -->
   Without it, a `with launch(...)` is a compile error, with a fix that adds it. <!-- claim: without-it-with-launch-error -->
   The task's call takes no `?` of its own: `launch` takes its failure as the task's own, as `except` takes one, and a `?` there is a compile error with a fix that takes it off. <!-- claim: task-call-takes-no-own -->

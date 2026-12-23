@@ -28,13 +28,13 @@ def gather(
 ) fails Closed | Crashed | PoolError:
     with launch(
         () => crasher(),
-    )? as broken, launch(
+    )?, launch(
         () => worker(links, results.sender()),
-    )? as one, launch(
+    )?, launch(
         () => worker(links, results.sender()),
-    )? as two, launch(
+    )?, launch(
         () => worker(links, results.sender()),
-    )? as three:
+    )?:
         for _ in range(61):
             _ = results.receive() else break
             got += 1

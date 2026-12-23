@@ -294,12 +294,14 @@ impl FnCx<'_> {
         }
         match (&arg.value.kind, expected) {
             (ExprKind::Lambda { params: names, body }, _) => {
-                let gives = expected.and_then(|expected| {
-                    match self.checker.settled(expected).without_none().arrow_member() {
-                        Some(Type::Arrow(_, returns)) => Some(*returns),
-                        _ => None,
-                    }
-                });
+                let (takes, gives) = match expected
+                    .and_then(|expected| self.checker.settled(expected).without_none().arrow_member())
+                {
+                    Some(Type::Arrow(takes, returns)) => (takes, Some(*returns)),
+                    _ => (Vec::new(), None),
+                };
+                // A field's value comes with no types for its parameters, so the field's say them.
+                let params = if params.is_empty() { &takes } else { params };
                 let ty = self.lambda(names, body, (params, gives.as_ref()), arg.value.span);
                 self.failing_arrow(body, &ty, expected);
                 match self.widened_arrow(&ty, expected) {
@@ -1848,7 +1850,7 @@ impl FnCx<'_> {
     /// The same, with the enum's type parameters' types as written, as `Choice[int].Picked(7)`. A
     /// generic enum's case is of the enum with its parameters, each worked out from the case's
     /// arguments or where the case goes when it isn't written, as a generic struct's are.
-    fn construct_variant_with(
+    pub(crate) fn construct_variant_with(
         &mut self,
         enum_name: Option<&str>,
         case: &str,

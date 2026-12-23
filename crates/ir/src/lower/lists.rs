@@ -691,10 +691,9 @@ impl Lowering<'_> {
             return Ok((Operand::Local(flipped), sought, list));
         }
         let mut item_at = self.expr(item)?;
-        // A member sought among a union's values is made one of them.
-        if let Some(Type::List(held) | Type::Set(held) | Type::Dict(held, _)) = self.type_at(items.span)
-            && let Type::Union(_) = *held
-        {
+        // What's sought is made one of what's held, as a member among a union's values or an `int`
+        // among a list of `int?`.
+        if let Some(Type::List(held) | Type::Set(held) | Type::Dict(held, _)) = self.type_at(items.span) {
             item_at = self.coerce(item_at, &held, item.span)?;
         }
         let (item, items) = self.both(item_at, |lowering| lowering.expr(items), span)?;
@@ -781,14 +780,16 @@ impl Lowering<'_> {
         if wanted(self, &held) {
             return true;
         }
-        let mut within: Vec<Type> = self
-            .struct_fields(&name)
-            .map(|fields| fields.into_iter().map(|(_, ty)| ty).collect())
-            .unwrap_or_default();
-        if let Some(found) = self.context.enums.get(name.as_str()) {
-            within.extend(found.cases.iter().flat_map(|case| case.fields.iter().map(|(_, ty)| ty.clone())));
-        }
-        within.iter().any(|ty| self.holds(ty, seen, wanted))
+        self.types_within(&name).iter().any(|ty| self.holds(ty, seen, wanted))
+    }
+
+    /// The types of the fields of a struct or an error, or of an enum's cases, a copy of a generic
+    /// one's as they are for that copy.
+    fn types_within(&self, name: &str) -> Vec<Type> {
+        let fields = self.struct_fields(name).unwrap_or_default();
+        let cases = self.case_names(name).unwrap_or_default();
+        let in_cases = cases.iter().filter_map(|case| self.case_fields(name, case)).flatten();
+        fields.into_iter().chain(in_cases).map(|(_, ty)| ty).collect()
     }
 
     /// Has a function made for each type that writes its own text within a value of type `held`,
@@ -822,14 +823,7 @@ impl Lowering<'_> {
             return self.own_text_function(held, function, span);
         }
         let name = held.to_string();
-        let mut within: Vec<Type> = self
-            .struct_fields(&name)
-            .map(|fields| fields.into_iter().map(|(_, ty)| ty).collect())
-            .unwrap_or_default();
-        if let Some(found) = self.context.enums.get(name.as_str()) {
-            within.extend(found.cases.iter().flat_map(|case| case.fields.iter().map(|(_, ty)| ty.clone())));
-        }
-        within.iter().try_for_each(|ty| self.own_texts_within(ty, seen, span))
+        self.types_within(&name).iter().try_for_each(|ty| self.own_texts_within(ty, seen, span))
     }
 
     /// Makes the function giving the text a value of type `held` writes, if it isn't made yet.

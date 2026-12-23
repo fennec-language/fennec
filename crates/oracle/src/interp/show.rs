@@ -512,6 +512,34 @@ fn held_now(cell: &Cell) -> Option<Value> {
     cell.held.lock().ok().map(|value| value.clone())
 }
 
+/// Whether two sets hold the same items, in any order.
+fn same_items(left: &[Value], right: &[Value]) -> Run<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for item in left {
+        if !super::expr::set_holds(right, item)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether two dicts hold the same keys, in any order, with the same values.
+fn same_entries(left: &[(Value, Value)], right: &[(Value, Value)]) -> Run<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (key, value) in left {
+        let held = super::find_key(right, key)?.and_then(|at| right.get(at));
+        let Some((_, other)) = held else { return Ok(false) };
+        if !plain_equal(value, other)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Equality with no type's own `def ==`: what a dict's keys and a set's items are told apart by.
 pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
     let _deeper = super::deeper()?;
@@ -525,9 +553,7 @@ pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
         (Value::F32(a), Value::F32(b)) => float_order(f64::from(*a), f64::from(*b)) == Ordering::Equal,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
-        (Value::List(a), Value::List(b))
-        | (Value::Tuple(a), Value::Tuple(b))
-        | (Value::Set(a), Value::Set(b)) => {
+        (Value::List(a), Value::List(b)) | (Value::Tuple(a), Value::Tuple(b)) => {
             if a.len() != b.len() {
                 return Ok(false);
             }
@@ -538,17 +564,8 @@ pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
             }
             true
         }
-        (Value::Dict(a), Value::Dict(b)) => {
-            if a.len() != b.len() {
-                return Ok(false);
-            }
-            for ((k, x), (l, y)) in a.iter().zip(b) {
-                if !plain_equal(k, l)? || !plain_equal(x, y)? {
-                    return Ok(false);
-                }
-            }
-            true
-        }
+        (Value::Set(a), Value::Set(b)) => same_items(a, b)?,
+        (Value::Dict(a), Value::Dict(b)) => same_entries(a, b)?,
         (Value::Instance(a), Value::Instance(b)) => {
             if a.ty != b.ty || a.case != b.case || a.fields.len() != b.fields.len() {
                 return Ok(false);

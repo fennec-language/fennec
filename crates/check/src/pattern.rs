@@ -579,6 +579,9 @@ impl FnCx<'_> {
         let Pattern::Variant { name, dotted, args, fields: given } = pattern else { return };
         let dotted = *dotted;
         let owner = self.variant_owner(name, dotted, target, span);
+        if !dotted {
+            self.another_types_pattern(name, target, span);
+        }
         let fields = owner.as_ref().map(|(owner, case)| self.field_names(owner, case.as_deref()));
         // A generic type's fields are of the types its parameters are in what's matched, as
         // `value` in `.Picked(value)` is an `int` over a `Choice[int]`.
@@ -640,6 +643,38 @@ impl FnCx<'_> {
             let field = place.and_then(|at| types.get(at)).cloned().unwrap_or(Type::Unknown);
             self.bind_pattern(arg, &field, span);
         }
+    }
+
+    /// Reports a pattern that names a type the value never is, as `case Circle(_)` over a `Square`,
+    /// or `except NotFound():` on a call that fails with a `ParseError`.
+    fn another_types_pattern(&mut self, name: &str, target: &Type, span: Span) {
+        let target = self.checker.settled(target).without_none();
+        let owners = match &target {
+            Type::Named(owner) | Type::Generic(owner, _) => vec![owner.clone()],
+            Type::Errors(owners) => owners.clone(),
+            Type::Union(members) => {
+                members.iter().filter_map(|member| member.type_name().map(str::to_owned)).collect()
+            }
+            Type::Unknown | Type::Param(_) => return,
+            _ => Vec::new(),
+        };
+        let (written, case) = name.rsplit_once('.').unwrap_or((name, name));
+        let fits = owners.iter().any(|owner| {
+            let Some(info) = self.checker.program.type_info(owner) else { return true };
+            owner == name || owner == written || info.def.cases.iter().any(|known| known.name == case)
+        });
+        if fits {
+            return;
+        }
+        let message = format!("this case can't match: the value is {}, never `{name}`", a(&target));
+        let help = match owners
+            .iter()
+            .find(|owner| self.checker.program.type_info(owner).is_some_and(|info| info.def.cases.is_empty()))
+        {
+            Some(owner) => format!("write one it can be, as `{owner}()`, or take the case out"),
+            None => "take the case out, or write one the value can be".to_owned(),
+        };
+        self.error(Diagnostic::new(message, span).with_help(help));
     }
 
     /// Where the field a pattern names is among its type's fields, reporting a name it doesn't have.

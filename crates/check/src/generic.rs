@@ -242,6 +242,10 @@ impl FnCx<'_> {
     }
 
     pub(crate) fn fits_interface(&mut self, ty: &Type, interface: &str) -> Result<(), (String, String)> {
+        // One of a tuple's items or a union's types can be a type parameter, which fits by its bounds.
+        if matches!(ty, Type::Param(_)) {
+            return self.fits_bound(ty, interface);
+        }
         if matches!(interface, "Serializable" | "Deserializable") {
             self.checker.saved_types.insert(ty.clone());
             if let Type::Optional(inner) = ty

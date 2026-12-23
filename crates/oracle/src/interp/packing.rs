@@ -345,14 +345,7 @@ impl Interp {
                 let ExprKind::Name(name) = &object.kind else {
                     return unsupported("a call's type argument that isn't a type");
                 };
-                let written: Vec<&Expr> = match &index.kind {
-                    ExprKind::Tuple(items) => items.iter().collect(),
-                    _ => vec![&**index],
-                };
-                let mut args = Vec::with_capacity(written.len());
-                for arg in written {
-                    args.push(self.type_argument(arg)?);
-                }
+                let args = self.each_type_argument(type_arguments(index))?;
                 let one = |args: &[Type]| Box::new(args.first().cloned().unwrap_or(Type::Unknown));
                 match (name.as_str(), args.len()) {
                     ("list", 1) => Type::List(one(&args)),
@@ -366,11 +359,34 @@ impl Interp {
                     _ => return unsupported(format!("the type `{name}[...]` a call's written with")),
                 }
             }
+            ExprKind::Tuple(items) if items.len() > 1 => {
+                Type::Tuple(self.each_type_argument(items.iter().collect())?)
+            }
+            ExprKind::Try { value, context: None } => match self.type_argument(value)? {
+                Type::Optional(_) => return unsupported("a call's type argument that's optional twice"),
+                held => Type::Optional(Box::new(held)),
+            },
             _ => return unsupported("a call's type argument that isn't a name"),
         };
         if !super::typed::settled(&ty) {
             return unsupported("a call's type argument that isn't settled");
         }
         Ok(ty)
+    }
+
+    fn each_type_argument(&self, written: Vec<&Expr>) -> Run<Vec<Type>> {
+        written.into_iter().map(|each| self.type_argument(each)).collect()
+    }
+}
+
+/// The type arguments written in a call's brackets: `str` and `int` in `made[str, int]()`, and one
+/// in `made[(str, int)]()`, a tuple type, whose span starts at its own bracket and not at its first
+/// item.
+pub(super) fn type_arguments(index: &Expr) -> Vec<&Expr> {
+    match &index.kind {
+        ExprKind::Tuple(items) if items.first().is_some_and(|first| first.span.start == index.span.start) => {
+            items.iter().collect()
+        }
+        _ => vec![index],
     }
 }

@@ -1,0 +1,25 @@
+# A case can be a value of one of a union's types, in a tuple or an optional too.
+def named(value: int | str) -> str:
+    match value:
+        case 7: return "seven"
+        case "a" | "b": return "a letter"
+        case -1: return "less than nothing"
+        case _: return f"{value}"
+
+def both(pair: (int | str, bool)) -> str:
+    match pair:
+        case (7, True): return "seven, true"
+        case ("seven", _): return "spelled out"
+        case _: return "neither"
+
+def perhaps(value: (int | str)?) -> str:
+    match value:
+        case None: return "nothing"
+        case 7: return "seven"
+        case "seven": return "spelled out"
+        case _: return "something else"
+
+def main(stdout: Stdout):
+    stdout.print(named(7), named(8), named("7"), named("b"), named(-1))
+    stdout.print(both((7, True)), both((7, False)), both(("seven", False)))
+    stdout.print(perhaps(None), perhaps(7), perhaps("seven"), perhaps("7"))

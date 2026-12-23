@@ -191,10 +191,12 @@ impl Lowering<'_> {
                 self.emit(InstKind::Copy { dest, value: value.clone() }, span);
             }
             Pattern::Literal(literal) => {
+                // `case 7:` over an `int | str` is compared as `value == 7` is.
                 let rhs = self.expr(literal)?;
-                self.check_operands(BinOp::Eq, value, &rhs)?;
+                let (lhs, rhs) = self.one_type(value.clone(), rhs, span)?;
+                self.check_operands(BinOp::Eq, &lhs, &rhs)?;
                 let dest = self.temporary(Type::Bool);
-                self.emit(InstKind::Binary { dest, op: BinOp::Eq, lhs: value.clone(), rhs }, span);
+                self.emit(InstKind::Binary { dest, op: BinOp::Eq, lhs, rhs }, span);
                 self.branch_or(Operand::Local(dest), fail);
             }
             Pattern::Or(alternatives) => {

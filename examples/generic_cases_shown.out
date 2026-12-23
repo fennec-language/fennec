@@ -1,0 +1,6 @@
+Route.Line(stops=Deque(["Oslo", "Bergen"]))
+Route.Line(stops=Deque(["Oslo", "Bergen"])) Route.Line(stops=Deque(["Oslo", "Bergen"])) [Route.Line(stops=Deque(["Oslo", "Bergen"])), Route.Nowhere]
+{"marked": Route.Line(stops=Deque([***]))}
+Tally.Line(seen=Counter({"a": 2}), own="b")
+Login.Line(password=Secret(hidden))
+2 0 0

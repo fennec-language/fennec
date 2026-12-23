@@ -132,7 +132,10 @@ impl FnCx<'_> {
                 }
                 let ty = match &self.expected_by_name(name, op, value, written) {
                     Some(expected) => self.expr_as(value, expected),
-                    None => self.expr(value),
+                    None => match self.lookup(name).filter(|_| op == Some(BinOp::Add)) {
+                        Some((held, _)) => self.added(&held, value),
+                        None => self.expr(value),
+                    },
                 };
                 if name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN))
                     && matches!(self.checker.settled(&ty), Type::Result(..))
@@ -199,6 +202,8 @@ impl FnCx<'_> {
             self.expr_as(value, &takes)
         } else if op.is_none() || adds_literal || sized {
             self.expr_as(value, &current)
+        } else if op == Some(BinOp::Add) {
+            self.added(&current, value)
         } else {
             self.expr(value)
         };
@@ -330,6 +335,13 @@ impl FnCx<'_> {
         if let Type::Optional(inner) = self.checker.settled(declared)
             && self.checker.settled(&inner).maybe_none()
             && matches!(self.checker.settled(&ty), Type::Optional(_) | Type::None)
+        {
+            return declared.clone();
+        }
+        // An `(int | str)?` given an `int?` might hold nothing still, so nothing's known of it.
+        if let Type::Optional(inner) = self.checker.settled(declared)
+            && matches!(self.checker.settled(&inner), Type::Union(_))
+            && matches!(self.checker.settled(&ty), Type::Optional(_))
         {
             return declared.clone();
         }
@@ -491,7 +503,7 @@ impl FnCx<'_> {
         }
         let args = [(index, signature.params.get(1)), (value, signature.params.get(2))];
         for (arg, param) in args {
-            let actual = self.expr(arg);
+            let actual = self.expr_where(arg, param.map(|param| &param.ty));
             if let Some(param) = param {
                 self.check_arg(param, &actual, arg.span);
             }

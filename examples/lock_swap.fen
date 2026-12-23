@@ -1,0 +1,16 @@
+# `lock` names can be given each other's values, as any other names can.
+struct Shelf:
+    label: str
+    books = list[str]()
+
+def main(stdout: Stdout):
+    shared left = Shelf(label="left", books=["Emma"])
+    shared right = Shelf(label="right")
+    shared count = 1
+    mut last = 5
+    lock ref left, ref right, ref count:
+        left, right = right, left
+        right.books.append("Ulysses")
+        count, last = last, count
+    lock left, right, count:
+        stdout.print(left, right, count, last)

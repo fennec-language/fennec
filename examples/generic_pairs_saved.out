@@ -1,0 +1,12 @@
+{"best": ["Ana", 9], "others": [["Bo", 7], ["Cy", 4]], "by_name": {"last": [4, "Cy"]}}
+True
+True
+{"Both": {"pair": [{"x": 0.5, "y": 1.5}, [3, true]]}}
+True
+Found.Both(pair=(Point(x=0.5, y=1.5), (3, True)))
+{"Many": {"pairs": [[{"x": 2.0, "y": 4.0}, [[1, true], [2, false]]]]}}
+True
+Found.Many(pairs=[(Point(x=2.0, y=4.0), ((1, True), (2, False)))])
+"Nothing"
+True
+Found.Nothing

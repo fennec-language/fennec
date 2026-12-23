@@ -283,7 +283,9 @@ def run_load(net: Net, server: Server, router: Router) -> list[Visit] fails Cras
         return visits
 
 def made(db: Database) fails SqlError:
-    _ = db.execute(t"create table if not exists users (name text primary key, salt text, hash text)")?
+    _ = db.execute(
+        t"create table if not exists users (name text primary key, salt text, hash text)",
+    )?
     _ = db.execute(
         t"create table if not exists notes (id integer primary key, owner text, title text, body text)",
     )?

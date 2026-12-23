@@ -78,6 +78,7 @@ mod routes;
 mod rules;
 mod saving;
 mod secrets;
+mod set_order;
 mod shapes;
 mod shared;
 mod slots;
@@ -146,6 +147,13 @@ pub fn compiler_written(span: Span) -> bool {
     lend_lowering::not_written_by_hand(span)
 }
 
+/// Whether a statement is there for the check alone, as what a `ref` written in leaves behind is:
+/// nothing runs for it.
+#[must_use]
+pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
+    ref_lowering::stands_in(stmt)
+}
+
 /// Whether code in the function `caller` reaches the top-level function or constant `name` by
 /// writing it bare: std's code reaches only std's names, and a dependency's never the program's
 /// own. `caller_std` says whether the caller is std's code, and `std` whether `name` is std's.
@@ -208,6 +216,7 @@ fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
     refused.extend(nested_optional::refused(module));
     refused.extend(named_twice::refused(module));
     refused.extend(named_last::refused(module));
+    refused.extend(set_order::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 

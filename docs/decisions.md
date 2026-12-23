@@ -1288,6 +1288,11 @@ Tests comparing against pinned outputs sort output from parallel bodies, and hea
 - A comma with nothing after it is refused, where Python makes a tuple of one value.
 *Why:* Reading two values, `low, high = bounds(scores)`, never needed brackets, so the other side matches. Python's `x = 1,` and `x = 1, 2` are typing mistakes far more often than tuples, so one name doesn't get the short form.
 
+**Items and fields go on the left beside names (2026-12-23):** `items[0], items[1] = items[1], items[0]` and `self.x, self.y = self.y, 0`, as in Python. The values are all worked out first, then each goes in its own place, left to right. Each value takes its type from its own place, as it does alone.
+- `at, items[at] = 3, "x"` is refused: the place of `items[at]` would be found with the new `at`. So is `order[0], order[order[0]] = ...`, and one place given two values. `items[0], items[len(items) - 1] = ...` is fine, since a list stays as long.
+- `items.swap(i, j)` stays, for a swap by position that reads as one step.
+*Why:* A swap is one of the first things written from habit, by people and by AI. Python's order is kept, so what compiles means what it does there, but a place that moves as its line runs is a known trap in Python, so it's an error that says so rather than a wrong answer.
+
 **A `with` or a `lock` of several things can go in brackets (2026-12-22):** `with (a as x, b as y):`, over several lines with a comma after the last, as in Python. They change nothing: it's the same statement as one without them. `fennec fmt` writes them when the statement is too long for a line and takes them off when it isn't, so there's one way it looks.
 *Why:* A long `with` broke inside its calls, and read as `)? as left, launch(` down the page, with what each part was called hard to find.
 

@@ -307,7 +307,7 @@ for at, ref score in enumerate(scores): ...
 - A generator passed to a call like `sum` can read anything, but it can't change the names around it, which is a compile error. <!-- claim: generator-passed-call-like-sum -->
   Use a loop for that. <!-- claim: use-loop-for -->
 - `f(ref xs[i], ref xs[j])` is always refused, since `i` and `j` may be the same, and so is `f(ref xs[0], ref xs[2])`. <!-- claim: f-ref-xs-i-ref -->
-  `xs.swap(i, j)` swaps two items, counting from the end when a place is negative, and there's no `pair`. <!-- claim: xs-swap-i-j-swaps -->
+  `xs.swap(i, j)` swaps two items, counting from the end when a place is negative, as `xs[i], xs[j] = xs[j], xs[i]` does, and there's no `pair`. <!-- claim: xs-swap-i-j-swaps -->
 
 ## Copies
 
@@ -1413,7 +1413,10 @@ user = found else return f"Nobody here is called {name}."
   It's only for tests: anywhere else, a helper a test calls included, it's a compile error that points at `except why:`, which names a failure where it happens. <!-- claim: only-for-tests-anywhere-else -->
 - A one-line `x if condition else y` and a missing value's `else` can't share an expression without parentheses, since `ports.get(name) else 80 if given else 8080` reads two ways: write `ports.get(name) else (80 if given else 8080)`, or give one of them its own line. <!-- claim: one-line-x-if-condition -->
   `fennec fix` writes the parentheses the way it's read. <!-- claim: fennec-fix-writes-parentheses-way -->
-- Several values with commas between them are a tuple after `return`, and where several names are given one each: `return low, high` gives two values, and `front, back = back, front` swaps two. <!-- claim: several-values-with-commas-between -->
+- Several values with commas between them are a tuple after `return`, and where several names or places are given one each: `return low, high` gives two values, and `front, back = back, front` swaps two. <!-- claim: several-values-with-commas-between -->
+  Items and fields go on the left as names do, mixed as you like: `items[0], items[1] = items[1], items[0]` swaps two items, and `self.x, self.y = self.y, 0` moves a value along. <!-- claim: items-fields-go-left-as -->
+  Every value is worked out before anything changes, then each goes in its own place, left to right, as in Python. <!-- claim: every-value-worked-out-before -->
+  A place found by what its own line has just set is a compile error, as in `at, items[at] = 3, "x"`, and so is one place given two values. <!-- claim: place-found-by-what-own -->
   Brackets around them say the same, and `fennec fmt` takes them out, but it keeps them around a choice or a fallback, and writes them around values too long for one line. <!-- claim: brackets-around-them-say-same -->
   A tuple kept under one name has its brackets, `point = (3, 4)`, since `point = 3, 4` is easy to write by mistake. <!-- claim: tuple-kept-under-one-name -->
 - `items * n` gives a new list of the items `n` times over, so `[0] * 100` is a hundred zeros. <!-- claim: items-n-gives-new-list -->

@@ -95,6 +95,31 @@ pub fn children(expr: &Expr) -> Vec<&Expr> {
     }
 }
 
+/// Whether two places are written the same, by names, fields, sums and what's written out alone, so
+/// they're one place and working either out changes nothing.
+pub fn same_place(one: &Expr, other: &Expr) -> bool {
+    match (&one.kind, &other.kind) {
+        (ExprKind::Name(one), ExprKind::Name(other)) | (ExprKind::Str(one), ExprKind::Str(other)) => {
+            one == other
+        }
+        (ExprKind::Int(one), ExprKind::Int(other)) => one == other,
+        (
+            ExprKind::Attr { object, name, optional: false },
+            ExprKind::Attr { object: from, name: other, optional: false },
+        ) => name == other && same_place(object, from),
+        (ExprKind::Index { object, index }, ExprKind::Index { object: from, index: other }) => {
+            same_place(index, other) && same_place(object, from)
+        }
+        (ExprKind::Unary { op, expr }, ExprKind::Unary { op: also, expr: other }) => {
+            op == also && same_place(expr, other)
+        }
+        (ExprKind::Binary { op, lhs, rhs }, ExprKind::Binary { op: also, lhs: left, rhs: right }) => {
+            op == also && same_place(lhs, left) && same_place(rhs, right)
+        }
+        _ => false,
+    }
+}
+
 /// The expressions written directly in a statement.
 pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
     match &stmt.kind {

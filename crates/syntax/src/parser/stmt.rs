@@ -267,7 +267,8 @@ impl Parser {
         Ok(StmtKind::Assign { target, op: None, value, declare_mut: true, ty })
     }
 
-    /// An expression on its own, or an assignment. `a, b = pair` unpacks a tuple.
+    /// An expression on its own, or an assignment. `a, b = pair` unpacks a tuple, into names, fields
+    /// and items alike: `items[0], items[1] = items[1], items[0]`.
     fn expr_or_assign(&mut self) -> Result<StmtKind, Diagnostic> {
         self.value_at_top = true;
         let mut target = self.expr()?;
@@ -303,16 +304,16 @@ impl Parser {
             _ => return Ok(StmtKind::Expr(target)),
         };
         self.advance();
-        let assignable = match &target.kind {
-            ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => true,
-            ExprKind::Tuple(items) => {
-                op.is_none() && items.iter().all(|item| matches!(item.kind, ExprKind::Name(_)))
+        // One of several that can't be is pointed at itself.
+        let refused = match &target.kind {
+            ExprKind::Tuple(items) if op.is_none() && !items.is_empty() => {
+                items.iter().find(|item| !assignable(item))
             }
-            _ => false,
+            _ => Some(&target).filter(|target| !assignable(target)),
         };
-        if !assignable {
-            let problem = Diagnostic::new("this can't be assigned to", target.span);
-            return Err(match &target.kind {
+        if let Some(refused) = refused {
+            let problem = Diagnostic::new("this can't be assigned to", refused.span);
+            return Err(match &refused.kind {
                 ExprKind::Slice { .. } => problem.with_help(
                     "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`",
                 ),
@@ -341,7 +342,7 @@ impl Parser {
         Ok(StmtKind::Assign { target, op, value, declare_mut: false, ty: None })
     }
 
-    /// The value of a `return`, or of what gives several names one each: `return low, high` and
+    /// The value of a `return`, or of what gives several names or places one each: `return low, high` and
     /// `front, back = back, front` make a tuple, as brackets do.
     fn values(&mut self) -> Result<Expr, Diagnostic> {
         let first = self.expr()?;
@@ -751,6 +752,11 @@ fn python_only(word: &str, name: Option<&str>, span: Span) -> Diagnostic {
         _ => "Fennec has no exceptions: pass a failure up with `?`, or handle it with `except` after the call".to_owned(),
     };
     Diagnostic::new(format!("Fennec doesn't have `{word}`"), span).with_help(help)
+}
+
+/// Whether a target is a place a value can be given to: a name, a field or an item.
+fn assignable(target: &Expr) -> bool {
+    matches!(target.kind, ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. })
 }
 
 /// Whether a value can start with this token, so `lend` before it starts a `lend`.

@@ -39,6 +39,13 @@ impl Place {
             && self.steps.iter().zip(&other.steps).all(|(a, b)| a.is_none() || b.is_none() || a == b)
     }
 
+    /// Whether this is an item of `other`, or something in one, rather than all of it.
+    pub(crate) fn is_in(&self, other: &Place) -> bool {
+        self.steps.len() > other.steps.len()
+            && self.overlaps(other)
+            && self.steps.get(other.steps.len()).is_some_and(Option::is_none)
+    }
+
     /// This place, with `inner` read as a place under it.
     fn under(&self, inner: &[Step]) -> Place {
         Place { root: self.root.clone(), steps: self.steps.iter().chain(inner).cloned().collect() }
@@ -267,7 +274,7 @@ impl Loops<'_, '_> {
     /// is in use: from the `ref` to the last statement in its block that uses it.
     fn local_refs_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
         for (at, stmt) in stmts.iter().enumerate() {
-            if let Some((name, held)) = stmt.kind.local_ref()
+            if let Some((name, held)) = crate::ref_lowering::named_ref(stmt)
                 && let Some(named) = place(held)
             {
                 let rest = stmts.get(at + 1..).unwrap_or_default();
@@ -565,7 +572,7 @@ impl Loops<'_, '_> {
                 }
             }
             // A `ref` can change what it names.
-            if let Some((_, held)) = stmt.kind.local_ref()
+            if let Some((_, held)) = crate::ref_lowering::named_ref(stmt)
                 && let Some(named) = place(held)
             {
                 found.push((named, held.span));
@@ -1036,7 +1043,7 @@ fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
 /// Each `ref name = place` in some statements, with the span of its place.
 fn refs_in(stmts: &[Stmt], found: &mut Vec<(String, Span)>) {
     for stmt in stmts {
-        if let Some((name, held)) = stmt.kind.local_ref() {
+        if let Some((name, held)) = crate::ref_lowering::named_ref(stmt) {
             found.push((name.to_owned(), held.span));
         }
         for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {

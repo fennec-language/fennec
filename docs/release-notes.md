@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Two items swap places on one line,** as `items[0], items[1] = items[1], items[0]`. Items, fields and names go on the left together, as `self.x, self.y = self.y, 0`: every value is worked out first, then each goes in its own place, left to right. A place found by what the line has just set, as in `at, items[at] = 3, "x"`, is refused.
+- **Each of several values takes its type from where it goes,** as `x, y = y, 0` where `y` is a `float`, or `mood, door = .Calm, .Shut`.
 - **Security: a dependency is recorded as receiving everything it's handed,** in `kit.lock`. Four ways went unseen: an arrow function in a kit's constant, one that's a field's default, `held.items.setdefault("a", fs)` and `held.items.update(...)` on a dict in a kit's value, and any of them in a kit with no functions of its own. A check stops at each now.
 - **`if order.buyer is not None and order.buyer.email is not None:` works,** and `order.buyer.email` is read as a `str` inside. A field of a field checked first was refused with "can't work out the type of this". So was any check of a constant or its fields, as `if TITLE is not None:`.
 - **A change inside a checked field leaves it checked:** `order.names[0] = "a"`, `order.count += 1`, `order.names.append("b")` and `for ref name in order.names:` under `if order.names is not None:`, any number of them. `order.buyer = Buyer(order.buyer.name.upper())` reads the old one, checked.
@@ -37,6 +39,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A `ref` name can be swapped for another wherever its place is,** as `first, other = other, first` where `first` is in a `Deque`, or in an optional known not to be None. That checked, then stopped the build.
 - **`unused-name` leaves a `ref` name that's given a new value,** as `row = 4` under `for ref row in rows:`, which changes the list. `fennec fix` made it `_ = 4`, and the program did something else.
 - **`unused-param` leaves a `ref` parameter that's written,** as `place` in `place = value`. `fennec fix` took it out.
+- **A `ref` name for a field that may be None holds what it's given,** as `spot + 1` after `spot = 5`, where `spot` is `held.at`. That checked, then stopped the build.
 - **A `shared` value can start as what a `ref` name lends,** as `shared left = item` under `for key, ref item in words.items():`, which stopped the build.
 - **A test's random inputs can be of nearly any type,** as `test "it adds up" for shelf: Shelf[int], sizes: set[u8]:`, where many kinds didn't build. A type `fennec test` can't make values of, as one with a `where` rule, is named, and the file's other tests run.
 - **The lints look inside a `match`'s cases, and what an `except` or `else` block gives,** where 16 of them, `needless-mut`, `unused-name` and `short-name` among them, said nothing. Code there may have new errors: `fennec fix` makes the fixes it makes elsewhere.

@@ -80,14 +80,14 @@ fn has_ref_names(body: &[Stmt]) -> bool {
     all.into_iter().any(|stmt| match &stmt.kind {
         StmtKind::For { is_mut, .. } if *is_mut => true,
         StmtKind::Def(def) => has_ref_names(&def.body),
-        kind => kind.local_ref().is_some(),
+        _ => crate::ref_lowering::named_ref(stmt).is_some(),
     })
 }
 
 fn in_block(body: &mut [Stmt], names: &mut RefNames) {
     let mut rest = body;
     while let Some((each, after)) = rest.split_first_mut() {
-        if let Some((name, held)) = each.kind.local_ref() {
+        if let Some((name, held)) = crate::ref_lowering::named_ref(each) {
             let said = format!("is `{}`", names.place_text(held));
             stands_for((name, &said), &known_indexes(held), after, names);
         }

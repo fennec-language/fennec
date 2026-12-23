@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use fennec_check::Type;
+use fennec_syntax::read::same_place;
 use fennec_syntax::{CompKind, Expr, ExprKind, Span, Stmt, StmtKind, UnaryOp, fuse};
 
 use super::lists::Over;
@@ -113,37 +114,102 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// `first, second = pair`. The whole value is worked out before any name changes.
+    /// `first, second = pair`. The whole value is worked out before any name or place changes.
     pub(super) fn assign_unpacking(&mut self, targets: &[Expr], value: &Expr, span: Span) -> Lowered<()> {
-        let value = self.expr(value)?;
-        let Some(Type::Tuple(types)) = crate::type_in(&self.locals, &value) else {
-            return Err("it unpacks something other than a tuple".to_owned());
+        let parts = match &value.kind {
+            ExprKind::Tuple(items) if items.len() == targets.len() => self.parts_apart(value, items)?,
+            _ => {
+                let value = self.expr(value)?;
+                let Some(Type::Tuple(types)) = crate::type_in(&self.locals, &value) else {
+                    return Err("it unpacks something other than a tuple".to_owned());
+                };
+                let mut parts = Vec::with_capacity(types.len());
+                for (at, ty) in types.into_iter().enumerate() {
+                    let part = self.temporary(ty.clone());
+                    self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
+                    parts.push((Operand::Local(part), ty));
+                }
+                parts
+            }
         };
-        for (at, (target, ty)) in targets.iter().zip(types).enumerate() {
+        if self.swaps_items(targets, value, span)? {
+            return Ok(());
+        }
+        for (target, (part, ty)) in targets.iter().zip(parts) {
             let ExprKind::Name(name) = &target.kind else {
-                // `ana, ben = ben, ana` in a `lock`, whose names stand for what's in the values.
-                let part = self.temporary(ty);
-                self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
                 let place = self.place_of(target)?;
                 let wanted = self.steps_type(&place)?;
-                let part = self.coerce(Operand::Local(part), &wanted, span)?;
+                let part = self.coerce(part, &wanted, span)?;
                 self.store(place.local, &place.steps, part, target.span)?;
                 continue;
             };
             // A name made while fusing a stage is new, and holds the item it's given.
             let dest = if name.starts_with('\0') && self.lookup(name).is_none() {
                 let declared = self.copied_name_at(target.span);
-                self.declare(name, declared.unwrap_or_else(|| ty.clone()))
+                self.declare(name, declared.unwrap_or(ty))
             } else {
                 self.named_target(target, name)?
             };
-            let part = self.temporary(ty);
-            self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
             let wanted = self.local_type(dest);
-            let part = self.coerce(Operand::Local(part), &wanted, span)?;
+            let part = self.coerce(part, &wanted, span)?;
             self.emit(InstKind::Copy { dest, value: part }, span);
         }
         Ok(())
+    }
+
+    /// `items[a], items[b] = items[b], items[a]`, once both are read, which checks each index where
+    /// it's written: the two change places where they lie, so an item that holds a block, as text
+    /// does, keeps its owner and nothing's counted. Numbers have nothing to count, and a list only
+    /// stored into keeps its length known, so those are stored as any two items are.
+    fn swaps_items(&mut self, targets: &[Expr], value: &Expr, span: Span) -> Lowered<bool> {
+        let ExprKind::Tuple(given) = &value.kind else { return Ok(false) };
+        let ([one, other], [first, second]) = (targets, given.as_slice()) else { return Ok(false) };
+        let (ExprKind::Index { object, index: at }, ExprKind::Index { object: again, index: and }) =
+            (&one.kind, &other.kind)
+        else {
+            return Ok(false);
+        };
+        if !(same_place(object, again) && same_place(one, second) && same_place(other, first)) {
+            return Ok(false);
+        }
+        let place = self.place_of(object)?;
+        let Type::List(item) = self.steps_type(&place)? else { return Ok(false) };
+        if matches!(*item, Type::Int | Type::Float | Type::Bool | Type::Sized(_)) {
+            return Ok(false);
+        }
+        let (at, and) = (self.expr(at)?, self.expr(and)?);
+        let mut write_backs = Vec::new();
+        let list = self.changeable(place, &mut write_backs, span)?;
+        let (name, args) = ("list.swap".to_owned(), vec![list, at, and]);
+        self.emit(InstKind::Builtin { dest: None, name, args, changes: true }, span);
+        self.write_back(write_backs, span)?;
+        Ok(true)
+    }
+
+    /// The values of `a, b = b, a`, each held apart from what it was read from, since that may be
+    /// changed before it's given: what a tuple of them would hold, with no tuple made.
+    fn parts_apart(&mut self, value: &Expr, items: &[Expr]) -> Lowered<Vec<(Operand, Type)>> {
+        let ty = self.ty(value)?;
+        let Type::Tuple(types) = ty else { return Err("a tuple has another type".to_owned()) };
+        let mut reads = Reads::default();
+        for (item, wanted) in items.iter().zip(&types) {
+            let part = self.expr(item)?;
+            let part = self.coerce(part, wanted, item.span)?;
+            reads.add(self, part);
+        }
+        let mut parts = Vec::with_capacity(types.len());
+        for (part, ty) in reads.finish(self, value.span).into_iter().zip(types) {
+            let named = matches!(&part, Operand::Local(held)
+                if self.locals.get(held.0).is_some_and(|local| local.name.is_some()));
+            if !named {
+                parts.push((part, ty));
+                continue;
+            }
+            let apart = self.temporary(ty.clone());
+            self.emit(InstKind::Copy { dest: apart, value: part }, value.span);
+            parts.push((Operand::Local(apart), ty));
+        }
+        Ok(parts)
     }
 
     /// `for name, count in pairs()` with the `yield` of `pairs` copied in: each name is new, and

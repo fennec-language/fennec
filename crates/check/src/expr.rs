@@ -109,7 +109,10 @@ impl FnCx<'_> {
             ExprKind::Else { value, default, except } => self.else_value(value, default, *except, span),
             ExprKind::Try { value, context } => self.try_value(value, context.as_deref(), span),
             ExprKind::Call { callee, args } => self.call(callee, args, span),
-            ExprKind::Attr { object, name, optional } => self.read_attr(object, name, *optional, span),
+            ExprKind::Attr { object, name, optional } => {
+                let ty = self.read_attr(object, name, *optional, span);
+                self.known_in_place(expr).unwrap_or(ty)
+            }
             ExprKind::Index { object, index } => {
                 let ty = self.index(object, index, span);
                 self.known_in_place(expr).unwrap_or(ty)
@@ -1108,7 +1111,7 @@ impl FnCx<'_> {
     }
 
     /// `object.name`, which takes a `shared` handle's lock to read it.
-    fn read_attr(&mut self, object: &Expr, name: &str, optional: bool, span: Span) -> Type {
+    pub(crate) fn read_attr(&mut self, object: &Expr, name: &str, optional: bool, span: Span) -> Type {
         let ty = self.attr(object, name, optional, span);
         if let Some(held) = self.recorded(object.span) {
             self.locks_again(object, &held, &format!("reading `{name}`"));

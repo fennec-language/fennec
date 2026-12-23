@@ -965,6 +965,7 @@ impl<'a> Lowering<'a> {
     fn stmt(&mut self, stmt: &Stmt, tail: Tail) -> Lowered<()> {
         match &stmt.kind {
             StmtKind::Expr(expr) => self.tail_expr(expr, tail)?,
+            StmtKind::Assign { .. } if fennec_check::only_checked(stmt) => {}
             StmtKind::Assign { target, op, value, ty: _, declare_mut } => {
                 self.assign(target, (*op, *declare_mut), value, stmt.span)?;
             }

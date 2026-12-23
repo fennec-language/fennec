@@ -34,6 +34,9 @@ pub(crate) struct Binding {
     /// The function whose parameter it is, by key, when it's one: kept when a nested function
     /// captures it, so the nested function calling it is a call of that function's parameter.
     pub(crate) param_of: Option<String>,
+    /// The field path a `ref` name was given, as `held.leaf` for `leaf` in `ref leaf = held.leaf`:
+    /// what changes through the name changes what's known of that path too.
+    pub(crate) stands_at: Option<String>,
     /// The arrow function, by span, a name that isn't `mut` was given where it's declared: all it
     /// can hold, so calling it does what the arrow's own body does. It ends with the name's scope,
     /// as a name declared again after it holds something else.
@@ -1076,6 +1079,7 @@ impl<'c> FnCx<'c> {
                 mut_at: None,
                 to_every: false,
                 param_of,
+                stands_at: None,
                 arrow: None,
                 alias: None,
             },
@@ -1101,6 +1105,7 @@ impl<'c> FnCx<'c> {
             mut_at: Some(at.start),
             to_every: false,
             param_of: None,
+            stands_at: None,
             arrow: None,
             alias: None,
         };
@@ -1458,6 +1463,11 @@ impl<'c> FnCx<'c> {
 
     /// What a place a name stood for holds, as far as it's known, when it's followed.
     pub(crate) fn known_in_place(&self, place: &Expr) -> Option<Type> {
+        // Asked of every field and item read, so a path isn't worked out for one no name stood for.
+        let held = matches!(&place.kind, ExprKind::Attr { name, .. } if name == "value");
+        if !held && !crate::compiler_written(place.span) {
+            return None;
+        }
         let path = path(place).filter(|path| crate::stmt::stands_for_name(path))?;
         self.lookup(&path).map(|(ty, _)| ty)
     }
@@ -1471,8 +1481,15 @@ impl<'c> FnCx<'c> {
         {
             return declared;
         }
+        // One reached through a place a name stood for, as `row.[at].name`, starts from what that
+        // was declared to hold, as it did from the name.
+        let through =
+            path.match_indices('.').rev().map(|(dot, _)| path.split_at(dot)).find_map(|(held, rest)| {
+                let declared = crate::stmt::stands_for_name(held).then(|| self.declared_type(held))??;
+                Some((declared, rest))
+            });
         let report = std::mem::replace(&mut self.report, false);
-        let (mut ty, fields) = self.path_root(path, at);
+        let (mut ty, fields) = through.unwrap_or_else(|| self.path_root(path, at));
         for field in fields.split('.').filter(|field| !field.is_empty()) {
             // `rule.theme.title`, asked about where `rule.theme` is known not to be None: whether
             // it still is, is asked where the path is read (`FnCx::attr`).
@@ -1530,7 +1547,44 @@ impl<'c> FnCx<'c> {
         self.forget(place, true, at);
     }
 
+    /// A path under the place a `ref` name stands for, by the path that place was given as, and
+    /// whether it's all of that place: `held.leaf.spare` for `leaf.spare` after
+    /// `ref leaf = held.leaf`, and for `held.@leaf.spare`, which that's written in as.
+    fn stood_for_by(&mut self, path: &str) -> Option<(String, bool)> {
+        if let Some((held, rest)) = path.rsplit_once(".@") {
+            return Some((format!("{held}.{rest}"), !rest.contains('.')));
+        }
+        let (name, rest) = path.split_once('.').map_or((path, None), |(name, rest)| (name, Some(rest)));
+        let held = self.binding_mut(name)?.stands_at.clone()?;
+        Some((rest.map_or_else(|| held.clone(), |rest| format!("{held}.{rest}")), rest.is_none()))
+    }
+
+    /// Records what a name or a followed path holds now that it's been given something, and
+    /// forgets what a check of the place itself showed, when it's a `ref` name for one and what's
+    /// there now might not be that: after `ref spot = held.at` and `if held.at is not None:`,
+    /// `spot = None` leaves nothing at `held.at`.
+    pub(crate) fn holds_now(&mut self, path: &str, ty: Type, at: Span) {
+        self.set_type(path, ty.clone());
+        self.changed_through(path, &ty, at);
+    }
+
+    fn changed_through(&mut self, path: &str, ty: &Type, at: Span) {
+        let Some((place, _)) = self.stood_for_by(path) else { return };
+        match self.lookup(&place) {
+            Some((known, _)) if place.contains('.') && !self.checker.fits(&known, ty) => {
+                self.forget_from(&place, at);
+            }
+            _ => self.forget_under(&place, at),
+        }
+        self.changed_through(&place, ty, at);
+    }
+
     fn forget(&mut self, place: &str, itself: bool, at: Span) {
+        // What's under a `ref` name is under the place it stands for too. What the name itself is
+        // given, `holds_now` compares with what's known of that place.
+        if let Some((stood_for, whole)) = self.stood_for_by(place) {
+            self.forget(&stood_for, itself && !whole, at);
+        }
         let prefix = format!("{place}.");
         let paths: Vec<(String, Type)> = self
             .scopes
@@ -1615,8 +1669,8 @@ impl<'c> FnCx<'c> {
 
     fn forget_changing(&mut self, target: &Expr) {
         let Some(name) = path(target) else { return };
-        if let Some(binding) = self.binding_mut(&name) {
-            binding.ty = binding.declared.clone();
+        if let Some(declared) = self.declared_type(&name) {
+            self.holds_now(&name, declared, target.span);
         }
         self.forget_from(&name, target.span);
     }

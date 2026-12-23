@@ -3934,6 +3934,11 @@ impl Emit<'_, '_, '_> {
                 self.assign(dest.ok_or("no result")?, &length)
             }
             "list.append" => self.append(args),
+            // `items[a], items[b] = items[b], items[a]`, as `items.swap(a, b)` is.
+            "list.swap" => match self.moving_list_method(name, args, span) {
+                Some(done) => done,
+                None => Err("it swaps the items of something that isn't a list".to_owned()),
+            },
             "result.expect" => self.expect(dest, args, span),
             "str.byte_len" | "str.char_at_byte" | "str.is_ascii" => self.text_by_bytes(dest, name, args),
             // A place in a string's bytes and a character's length there: the next place, which is

@@ -7469,6 +7469,11 @@ fn what_goes_into_a_kits_value_after_its_built_is_handed_to_it() {
                 "`helper` would now receive an `Fs` here",
             ),
             (
+                "import helper\n\ndef main(fs: Fs, stdout: Stdout):\n    mut holder = helper.empty()\n    holder.files, total = fs, 1\n    stdout.print(helper.count(holder) + total)\n",
+                holder,
+                "`helper` would now receive an `Fs` here",
+            ),
+            (
                 "import helper\n\ndef main(fs: Fs, stdout: Stdout):\n    mut holder = helper.empty()\n    holder.items.append(fs)\n    stdout.print(helper.count(holder))\n",
                 holder,
                 "`helper` would now receive an `Fs` here",

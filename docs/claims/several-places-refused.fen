@@ -1,0 +1,19 @@
+# A place found by what its own line has just set, and one place given two values.
+struct Fox:
+    name: str
+    age: int
+
+def main(stdout: Stdout):
+    mut items = ["a", "b"]
+    mut at = 0
+    at, items[at] = 1, "x"
+    # error: `items[at]` is found after this line sets `at`
+    mut order = [1, 0]
+    order[0], order[order[0]] = order[order[0]], order[0]
+    # error: `order[order[0]]` is found after this line sets `order[0]`
+    mut fox = Fox(name="Ash", age=3)
+    fox, fox.age = Fox(name="Vex", age=4), 5
+    # error: `fox.age` is found after this line sets `fox`
+    items[0], items[0] = "y", "z"
+    # error: this line sets `items[0]` twice
+    stdout.print(items, order, fox, at)

@@ -633,7 +633,7 @@ impl FnCx<'_> {
                     let other_member = matches!(takes, Type::Union(_))
                         && held.is_some_and(|held| !self.checker.fits(&held, &takes));
                     if takes.maybe_none() || other_member {
-                        self.set_type(name, declared);
+                        self.holds_now(name, declared, arg.value.span);
                     }
                 }
             }
@@ -690,7 +690,7 @@ impl FnCx<'_> {
                     if let Some(name) = &crate::stmt::followed(&arg.value)
                         && let Some(declared) = self.declared_type(name)
                     {
-                        self.set_type(name, declared);
+                        self.holds_now(name, declared, arg.value.span);
                     }
                 }
                 *was = goes;

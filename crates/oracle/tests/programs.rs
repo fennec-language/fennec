@@ -7107,12 +7107,17 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             stdout.print(box.value is None)
             box.value = inner
             stdout.print(box.value is None)
+            mut times = 0
+            box.value, times = None, 1
+            stdout.print(box.value is None, times)
+            times, box.value = 2, inner
+            stdout.print(box.value is None, times)
 
         def main(stdout: Stdout):
             probe(None, stdout)
             probe(3, stdout)
         ",
-        "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+        "False True False\nFalse True\nTrue\nFalse\nTrue 1\nFalse 2\nFalse True False\nFalse False\nTrue\nFalse\nTrue 1\nFalse 2\n",
     );
 }
 

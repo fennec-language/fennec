@@ -1,0 +1,7 @@
+[3, 7, 12, 31]
+a d g
+b e h
+c f i
+[["c", "f", "i", "!"], ["b", "e", "h"], ["a", "d", "g"]]
+["bow", "rope"] ["sword"]
+{"north": "shut", "south": "open"}

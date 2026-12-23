@@ -505,6 +505,9 @@ only-for-tests-anywhere-else | refused | crates/check/tests/errors.rs::failure_o
 one-line-x-if-condition | refused | docs/claims/one-line-if-beside-else-refused.fen docs/claims/one-line-if-beside-else.fen
 fennec-fix-writes-parentheses-way | refused | crates/check/tests/errors.rs::a_one_line_if_and_a_fallback_else_need_parentheses_to_mix
 several-values-with-commas-between | runs | docs/claims/values-with-commas.fen
+items-fields-go-left-as | runs | docs/claims/several-places.fen examples/swap_items.fen
+every-value-worked-out-before | runs | docs/claims/several-places.fen
+place-found-by-what-own | refused | docs/claims/several-places-refused.fen docs/claims/several-places.fen
 brackets-around-them-say-same | runs | crates/fmt/tests/style.rs::values_a_return_or_several_names_are_given_need_no_brackets
 tuple-kept-under-one-name | refused | docs/claims/values-for-one-name-refused.fen docs/claims/values-with-commas.fen
 items-n-gives-new-list | runs | docs/claims/everyday-spellings.fen

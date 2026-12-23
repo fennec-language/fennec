@@ -138,6 +138,10 @@ impl FnCx<'_> {
                 let ty = self.expr(expr);
                 if always_leaves(expr) { Flow::exit() } else { Flow { ty, exits: false } }
             }
+            StmtKind::Assign { value, .. } if crate::only_checked(stmt) => {
+                self.stands_for(value);
+                Flow::unit()
+            }
             StmtKind::Assign { target, value, ty: Some(written), .. }
                 if written.name == fennec_syntax::REF && written.args.is_empty() =>
             {
@@ -992,6 +996,7 @@ impl FnCx<'_> {
             mut_at: None,
             to_every: false,
             param_of: None,
+            stands_at: None,
             arrow: None,
             alias: None,
         });
@@ -1079,11 +1084,11 @@ pub(crate) fn changed_path(expr: &Expr) -> Option<String> {
 }
 
 /// Whether a path is a place a name stood for before it was written in, which is what a check of
-/// that name narrows: an item a `ref` name was, as `row.[item__place9_0]`, or what a `lock` holds,
-/// as `held__lock.value`.
+/// that name narrows: a field or an item a `ref` name was, as `held.@at` and `row.[item__place9_0]`,
+/// or what a `lock` holds, as `held__lock.value`.
 pub(crate) fn stands_for_name(path: &str) -> bool {
     match path.rsplit_once('.') {
-        Some((_, last)) if last.starts_with('[') => true,
+        Some((_, last)) if last.starts_with(['[', '@']) => true,
         Some((root, "value")) => {
             crate::lend_lowering::before_hidden(root).ends_with(crate::lock_lowering::HELD)
         }
@@ -1110,17 +1115,21 @@ pub(crate) fn checked_places(cond: &Expr) -> Vec<&Expr> {
 
 /// A name, or a path of fields from one: `player.weapon`. An item is a step of one only where a
 /// `ref` name stood for it before it was written in (`ref_lowering`), as `row.[item__place9_0]`:
-/// one a program reaches by an index of its own can be another by the next time it does.
+/// one a program reaches by an index of its own can be another by the next time it does. A field a
+/// `ref` name stood for is a step of its own too, as `held.@at`: what the name was known to hold is
+/// kept apart from what a check of `held.at` itself shows.
 pub(crate) fn path(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Name(name) => Some(name.clone()),
         ExprKind::Attr { object, name, optional: false } => {
-            path(object).map(|object| format!("{object}.{name}"))
+            let named = if crate::ref_lowering::stood_for(expr.span) { "@" } else { "" };
+            path(object).map(|object| format!("{object}.{named}{name}"))
         }
         ExprKind::Index { object, index } if crate::compiler_written(expr.span) => {
             let at = match &index.kind {
                 ExprKind::Name(name) if name.contains("__") => name.clone(),
                 ExprKind::Int(at) => at.to_string(),
+                ExprKind::Str(at) => format!("{at:?}"),
                 _ => return None,
             };
             path(object).map(|object| format!("{object}.[{at}]"))

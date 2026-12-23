@@ -3223,3 +3223,14 @@ def main(stdout: Stdout):
     let twice = format!("{0}{0}\ncrashed\n{1}{1}\n", shown(5), shown(6));
     prints_holding_nothing("crash_puts_item_back", source, &(once.repeat(2) + &twice.repeat(2)))
 }
+
+/// Items of a list in a Deque or a dict change places on one line, two that only look alike don't,
+/// and a `ref` name for a field that may be None holds what a line gives it, alone or with others.
+#[test]
+fn places_given_on_one_line_hold_what_they_were_given() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/places_swapped.fen");
+    prints_holding_nothing("places_swapped", source, include_str!("../fixtures/places_swapped.out"))
+}

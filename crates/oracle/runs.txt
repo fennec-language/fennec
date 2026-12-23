@@ -96,6 +96,7 @@ list_room.fen
 list_values.fen
 lists.fen
 lists_of_strings.fen
+lock_in_a_with_source.fen
 locks.fen
 loop_flags.fen
 loops.fen
@@ -220,6 +221,8 @@ unions.fen
 values.fen
 vectors.fen
 where_rules.fen
+with_in_an_except_block.fen
+with_left_from_a_loop.fen
 with_several.fen
 word_counts.fen
 write_it_there.fen

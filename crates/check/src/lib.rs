@@ -213,7 +213,8 @@ fn refuse_old_forms(module: &Module, checked: &Checked) -> Result<(), Vec<Diagno
 /// about to be lowered: the standard library's functions are checked only when the module
 /// reaches them, or lowering uses them without the program naming them.
 pub fn check_to_emit(module: &Module) -> Result<Signatures, Vec<Diagnostic>> {
-    checked_typed_in(module, checker::Scope::ReachedWithFields).map(Checked::into_signatures)
+    // It's as lowering left it, so how it's written was looked at when it was checked as written.
+    checked_typed_as(module, checker::Scope::ReachedWithFields, true).map(Checked::into_signatures)
 }
 
 /// What each kit a program depends on is handed, worked out from the whole program as written, by
@@ -251,15 +252,21 @@ pub fn check_typed_reached(module: &Module) -> Result<Checked, Vec<Diagnostic>> 
 }
 
 fn checked_typed_in(module: &Module, scope: checker::Scope) -> Result<Checked, Vec<Diagnostic>> {
+    checked_typed_as(module, scope, false)
+}
+
+/// `checked_typed_in`, saying whether the module is one lowering rewrote (`Checker::again`).
+fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Result<Checked, Vec<Diagnostic>> {
     library_parses()?;
     let names = own_type_names(module);
     let mut renamed = module.clone();
     hide_interface_params(&mut renamed);
-    if names.is_empty() {
-        return checker::Checker::new(&renamed).run(scope).map_err(|problems| as_written(problems, &names));
+    if !names.is_empty() {
+        fennec_syntax::rename::rename_types(&mut renamed, &names);
     }
-    fennec_syntax::rename::rename_types(&mut renamed, &names);
-    checker::Checker::new(&renamed).run(scope).map_err(|problems| as_written(problems, &names))
+    let mut checker = checker::Checker::new(&renamed);
+    checker.again = again;
+    checker.run(scope).map_err(|problems| as_written(problems, &names))
 }
 
 /// What checking the standard library would find were it a program's own code: everything a

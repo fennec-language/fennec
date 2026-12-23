@@ -997,3 +997,30 @@ fn an_error_about_a_case_leaves_out_the_body_beside_it() {
         def f() -> int:\n    return load() except Bad(): 0\n";
     assert_eq!(problems(program), ["`Bad()` takes every case of `Bad`, which drops them all @ : 0\n"]);
 }
+
+/// What an `else:` or `except why:` block sets holds after it only when the block goes on. One that
+/// set a name and left had the name read after it as what was set, so an `int?` that was `None`
+/// was read as an `int`, and gave 0; one that went on had the name's value from before forgotten.
+#[test]
+fn what_an_else_block_sets_holds_after_it_only_where_it_goes_on() {
+    let types = "error Lost:\n    why: str\n\ndef small(n: int) -> int?:\n    return n if n < 3 else None\n\ndef find(n: int) -> int fails Lost:\n    if n > 1: fail Lost(why=\"big\")\n    return n\n";
+    let found = |body: &str| crate::in_main_after(types, body);
+    let empty: [&str; 0] = [];
+    for head in ["kept = small(1) else:\n", "kept = find(1) except why:\n    stdout.print(why.why)\n"] {
+        let after = |before: &str, block: &str, read: &str| {
+            found(&format!("mut held: int? = {before}\n{head}{block}stdout.print(kept, {read})\n"))
+        };
+        let left = "    held = 3\n    stdout.print(held + 1)\n    return\n";
+        assert_eq!(after("None", left, "held"), empty, "{head}");
+        assert_eq!(after("None", left, "held + 1").len(), 1, "{head}");
+        assert_eq!(after("4", left, "held + 1"), empty, "{head}");
+        let went_on = "    stdout.print(held)\n    held = None\n    5\n";
+        assert_eq!(after("4", went_on, "held"), empty, "{head}");
+        assert_eq!(after("4", went_on, "held + 1").len(), 1, "{head}");
+        assert_eq!(
+            after("None", "    stdout.print(held)\n    held = 6\n    5\n", "held + 1").len(),
+            1,
+            "{head}"
+        );
+    }
+}

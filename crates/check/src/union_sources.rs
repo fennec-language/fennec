@@ -61,9 +61,11 @@ fn stmts(body: &mut [Stmt], found: &BTreeMap<(u32, u32), Dispatch>) -> bool {
     wrote
 }
 
-/// Writes in those inside a statement's blocks, the `match` cases of one that's a `match` among them.
+/// Writes in those inside a statement's blocks, those written in its own line among them.
 fn inner(each: &mut Stmt, found: &BTreeMap<(u32, u32), Dispatch>) -> bool {
-    match &mut each.kind {
+    let mut in_line = false;
+    fennec_syntax::visit::line_cases(each, &mut |cases| in_line |= stmts(cases, found));
+    let wrote = match &mut each.kind {
         StmtKind::If { branches, otherwise } => {
             let mut wrote = false;
             for (_, body) in branches {
@@ -80,15 +82,9 @@ fn inner(each: &mut Stmt, found: &BTreeMap<(u32, u32), Dispatch>) -> bool {
         StmtKind::OnFailure { cleanup, body, .. } => stmts(cleanup, found) | stmts(body, found),
         StmtKind::Lend { otherwise, .. } => stmts(otherwise, found),
         StmtKind::Def(def) => stmts(&mut def.body, found),
-        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
-            let mut wrote = false;
-            for arm in arms {
-                wrote |= stmts(&mut arm.body, found);
-            }
-            wrote
-        }
         _ => false,
-    }
+    };
+    wrote | in_line
 }
 
 /// The span of the call a `with` takes, through a `?` after it.

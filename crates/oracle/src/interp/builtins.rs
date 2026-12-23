@@ -717,27 +717,13 @@ const EXACT_TENS: [f64; 23] = [
     1e19, 1e20, 1e21, 1e22,
 ];
 
-/// Ten to `power` as the float nearest it, or nothing past the last a float can be: exact from the
-/// table, and read from its digits past that, as the runtime's is.
-fn ten_to(power: usize) -> Option<f64> {
-    match EXACT_TENS.get(power) {
-        Some(ten) => Some(*ten),
-        None if power <= 308 => format!("1e{power}").parse().ok(),
-        None => None,
-    }
-}
-
 /// `round(x, places)`, by the number `x` really is, as the runtime rounds it.
 fn round_places(x: f64, places: i64) -> f64 {
     if !x.is_finite() {
         return x;
     }
     if places < 0 {
-        let power = places.checked_neg().and_then(|power| usize::try_from(power).ok());
-        return match power.and_then(ten_to) {
-            Some(scale) => (x / scale).round_ties_even() * scale,
-            None => 0.0_f64.copysign(x),
-        };
+        return round_to_tens(x, places);
     }
     if places > 1100 {
         return x;
@@ -750,6 +736,37 @@ fn round_places(x: f64, places: i64) -> f64 {
     }
     let digits = usize::try_from(places).unwrap_or(0);
     format!("{x:.digits$}").parse().unwrap_or(x)
+}
+
+/// `round(x, places)` for a negative `places`, worked on the digits `x` really has, a character at
+/// a time: the last `-places` go, and what's left goes up past half of them, or at half when it's odd.
+fn round_to_tens(x: f64, places: i64) -> f64 {
+    let digits = format!("{:.0}", x.abs().trunc());
+    let cut = usize::try_from(places.unsigned_abs()).unwrap_or(usize::MAX);
+    let Some(keep) = digits.len().checked_sub(cut) else {
+        return 0.0_f64.copysign(x);
+    };
+    let (kept, gone) = digits.split_at(keep);
+    let more = gone.bytes().skip(1).any(|digit| digit != b'0') || x.fract() != 0.0;
+    let odd = kept.bytes().last().is_some_and(|digit| digit % 2 == 1);
+    let up = match gone.bytes().next() {
+        Some(b'5') => more || odd,
+        Some(digit) => digit > b'5',
+        None => false,
+    };
+    let mut kept: Vec<u8> = std::iter::once(b'0').chain(kept.bytes()).collect();
+    if up {
+        for digit in kept.iter_mut().rev() {
+            if *digit == b'9' {
+                *digit = b'0';
+            } else {
+                *digit += 1;
+                break;
+            }
+        }
+    }
+    let text = String::from_utf8_lossy(&kept).into_owned() + &"0".repeat(cut);
+    text.parse().unwrap_or(x).copysign(x)
 }
 
 /// `n` as `bytes_push_varint` writes it: as unsigned, 7 bits a byte, low first, with the top bit

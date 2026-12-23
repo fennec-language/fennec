@@ -112,19 +112,12 @@ impl FnCx<'_> {
             StmtKind::If { branches, otherwise } => {
                 self.if_stmt(branches, otherwise.as_deref(), used, stmt.span)
             }
-            StmtKind::While { cond, body } => {
-                self.loops += 1;
-                let flow = self.while_stmt(cond, body);
-                self.loops -= 1;
-                flow
-            }
+            StmtKind::While { cond, body } => self.while_stmt(cond, body),
             StmtKind::For { names, is_mut, iter, body } => {
-                self.loops += 1;
                 match names.as_slice() {
                     [at, item] if *is_mut => self.enumerate_ref((at, item), iter, body, stmt.span),
                     _ => self.for_stmt(names, *is_mut, iter, body, stmt.span),
                 }
-                self.loops -= 1;
                 Flow::unit()
             }
             StmtKind::Return(value) => self.return_stmt(value.as_ref(), stmt.span),
@@ -400,11 +393,21 @@ impl FnCx<'_> {
         let before = self.snapshot();
         self.narrow(&not_none(cond, true));
         self.narrow_members(&members(cond, true));
+        self.loops += 1;
         self.block(body, false);
+        self.loops -= 1;
         let after = self.snapshot();
         self.merge(&[before, after]);
         let forever = matches!(cond.kind, ExprKind::Bool(true)) && !effects::breaks(body);
         if forever { Flow::exit() } else { Flow::unit() }
+    }
+
+    /// What a `for` runs for each item. `break` and `continue` are the loop's only here: in what it
+    /// goes over, as in a `while`'s condition, they're for the loop around it.
+    pub(crate) fn loop_body(&mut self, body: &[Stmt]) {
+        self.loops += 1;
+        self.stmts(body, false);
+        self.loops -= 1;
     }
 
     /// `for mut` over a type of its own goes through its positions: its `def len` and the
@@ -513,7 +516,7 @@ impl FnCx<'_> {
         self.lent_loop(names, iter);
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.ref_loops.push((names.to_vec(), written));
-        self.stmts(body, false);
+        self.loop_body(body);
         self.ref_loops.pop();
         self.pop();
         let after = self.snapshot();
@@ -582,7 +585,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(key, key_ty, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
-        self.stmts(body, false);
+        self.loop_body(body);
         self.pop();
         let after = self.snapshot();
         self.merge(&[before, after]);
@@ -678,7 +681,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(at, Type::Int, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
-        self.stmts(body, false);
+        self.loop_body(body);
         self.pop();
         let after = self.snapshot();
         self.merge(&[before, after]);

@@ -1,5 +1,5 @@
 # An `else:` block says something, then leaves with `return`, `fail`, `continue` or `break`. A
-# plain `else` can leave the same way, as in `else break`.
+# plain `else` can leave the same way, as in `else break`. A block of one statement goes on the line.
 
 error LookupError:
     Missing(name: str)
@@ -8,6 +8,11 @@ def price(prices: dict[str, int], name: str) -> int fails LookupError:
     found = prices.get(name) else:
         fail .Missing(name)
     return found
+
+def priced(prices: dict[str, int], name: str) -> str:
+    cost = price(prices, name) except why: return f"no {name}, {why}"
+    found = prices.get(name.upper()) else: return f"{name} for {cost}"
+    return f"{name} for {cost}, or {found} in capitals"
 
 def main(stdout: Stdout):
     prices = {"apple": 3, "pear": 5}
@@ -27,6 +32,8 @@ def main(stdout: Stdout):
         name = queue.get(at) else break
         stdout.print(f"next: {name}")
         at += 1
+    stdout.print(priced(prices, "pear"))
+    stdout.print(priced(prices, "fig"))
     total = price(prices, "fig") except .Missing():
         stdout.print("couldn't price the fig")
         return

@@ -107,6 +107,9 @@ pub(crate) fn check_body(checker: &Checker, key: &str, stmts: &[Stmt], counted: 
 /// Every `mut x = ...` in a block and what's inside it, but not a nested function's.
 fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
     for stmt in stmts {
+        for block in fennec_syntax::read::line_cases(stmt) {
+            declared(block, found);
+        }
         match &stmt.kind {
             StmtKind::Assign { target, value, declare_mut: true, .. } => {
                 if let ExprKind::Name(name) = &target.kind {
@@ -124,11 +127,6 @@ fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
             | StmtKind::With { body, .. }
             | StmtKind::OnFailure { body, .. } => {
                 declared(body, found);
-            }
-            StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
-                for arm in arms {
-                    declared(&arm.body, found);
-                }
             }
             _ => {}
         }

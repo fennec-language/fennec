@@ -59,3 +59,16 @@ def main(stdout: Stdout):
     largest = u64.parse("18446744073709551615") except InvalidValue(): u64(0)
     byte = u8.from(255) except InvalidValue(): u8(0)
     stdout.print(largest, byte)
+
+    # 0, 1 and -1 can be raised to any power, however big, since they never grow. A sized number's
+    # power is its own.
+    stdout.print(1 ** biggest, (-1) ** biggest, (-1) ** (biggest - 1), 0 ** biggest)
+    for base in [0, 1, -1]:
+        stdout.print(base ** biggest, base ** (biggest - 1), base ** 4294967296)
+    small: i8 = -1
+    stdout.print(small ** 101, u64(1) ** u64(biggest))
+
+    # Rounding to tens gives the float nearest the answer, so a number too big to have those digits
+    # is itself.
+    for number in [4.7063916981544794e+27, -4.8137044093982154e+160, 25.0, 35.0, 25.5, -4.0]:
+        stdout.print(round(number, -1), round(number, -2), round(number, -160))

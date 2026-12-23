@@ -1,6 +1,6 @@
 ## `str`'s methods written in Fennec. The rest are machine operations the compiler gives.
 from std.intrinsics import stop, text_part, text_size
-from std.unicode import category
+from std.unicode import category, nfc
 
 extend str:
     ## `"ab" * 3` is `"ababab"`: the text repeated. Repeating it fewer than once gives "".
@@ -238,7 +238,10 @@ extend str:
     ## ```
     def capitalize(self) -> str:
         if self == "": return ""
-        return title_case(self[:1]) + self[1:].lower()
+        first = self[:1]
+        # The whole text's lower case, less the first character's: a `Σ` is lower case by what's
+        # around it, `ς` at a word's end, so the rest can't be lowered alone.
+        return title_case(first) + self.lower()[len(first.lower()):]
 
     ## Each word upper case first and lower after, a word being letters after anything else:
     ## `"red fox's den"` is `"Red Fox'S Den"`, as Python writes it.
@@ -249,9 +252,15 @@ extend str:
     def title(self) -> str:
         mut out = list[str]()
         mut after_letter = False
+        # A `Σ` is lower case by what's around it, `ς` at a word's end, so it's read from the whole
+        # text's lower case. Any other letter's is its own.
+        lowered = [c for c in self.lower()] if "Σ" in self else list[str]()
+        mut at = 0
         for c in self:
-            letter = c.upper() != c.lower()
-            out.append((c.lower() if after_letter else title_case(c)) if letter else c)
+            lower = lowered[at] if c == "Σ" else c.lower()
+            at += len(lower)
+            letter = c.upper() != lower
+            out.append((lower if after_letter else title_case(c)) if letter else c)
             after_letter = letter
         return "".join(out)
 
@@ -352,17 +361,27 @@ def padding(fill: str, count: int) -> str:
     if count <= 0: return ""
     return (fill * count)[:count]
 
-## The character `c` as it starts a word: upper case, but for a letter whose upper case is
-## two, like `ß`'s `SS`, only the first of them is, as `Ss`, and the four letters that are two
-## Latin ones, like `ǆ`, have a title case of their own, `ǅ`.
+## The character `c` as it starts a word, as Unicode's title case has it: upper case, but for a
+## letter whose upper case is two, like `ß`'s `SS`, only the first of them is, as `Ss`. The four
+## letters that are two Latin ones, like `ǆ`, have a title case of their own, `ǅ`, and so do the
+## Greek ones with a small iota under them, like `ᾳ`'s `ᾼ`. A Georgian letter is its own: its upper
+## case is only for text that's all in capitals.
 def title_case(c: str) -> str:
+    code = c.code()
+    if code < 128: return c.upper()
+    if 4304 <= code < 4352: return c
     if c == "ǆ" or c == "Ǆ" or c == "ǅ": return "ǅ"
     if c == "ǉ" or c == "Ǉ" or c == "ǈ": return "ǈ"
     if c == "ǌ" or c == "Ǌ" or c == "ǋ": return "ǋ"
     if c == "ǳ" or c == "Ǳ" or c == "ǲ": return "ǲ"
     upper = c.upper()
-    if len(upper) > 1: return upper[:1] + upper[1:].lower()
-    return upper
+    if len(upper) == 1 or c == "ŉ": return upper
+    # `ᾳ` is upper case as `ΑΙ`, and starts a word as its letter with the iota still under it: the
+    # two as one character where there is one.
+    if 8064 <= code < 8192:
+        under = upper[:1] + upper[1:].replace("Ι", "\u0345")
+        return nfc(under) if len(under) == 2 else under
+    return upper[:1] + upper[1:].lower()
 
 extend str:
     ## Writes the text for `json.dumps`, `pack.dumps` and the rest, which call it.

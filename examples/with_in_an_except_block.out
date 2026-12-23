@@ -1,0 +1,27 @@
+  out return
+12 3
+  dropped ways
+failed Tired(after=4)
+  out ways
+total -6
+  out ways
+total 1
+  out ways
+total 6
+  nothing for nobody
+  out quiet
+  found 3
+kept 2
+  dropped attic door
+tired after 3
+  up in the attic
+  out attic door
+kept 10
+  out path
+4
+[3, -6, 0, 3]
+0 1 note=None last=7
+1 2 note=None last=7
+2 0 note=None last=None
+  noted too big
+left

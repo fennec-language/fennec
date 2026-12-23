@@ -1910,6 +1910,17 @@ fn a_task_s_inbox_closes_when_it_returns() -> std::io::Result<()> {
     )
 }
 
+/// A crash in a server's round cuts short that round's waits alone: another round on the same worker,
+/// waiting for its own task's answer, still gets it. On one thread, every round shared its worker's
+/// launcher, so the other round's `receive` gave `None` (#3238).
+#[test]
+fn a_crash_in_one_server_round_leaves_another_s_waits_alone() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned("round-crash", &[workers_fixture!("round_crash_beside_round")])
+}
+
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
 /// and its waits end as a closed channel's do once none of those is still at work, each having
 /// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says

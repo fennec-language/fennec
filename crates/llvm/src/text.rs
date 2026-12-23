@@ -1107,13 +1107,7 @@ impl Emit<'_, '_, '_> {
         let header = crate::headers::HEADER;
         let made = match (&kind, spec) {
             (Kind::Str, None) => None,
-            (Kind::Int, None) => {
-                let (place, made) = (self.place_for_text(), self.temp());
-                self.int_header_helper();
-                self.line(&format!("call void @fen_int_header(ptr {place}, i64 {held})"));
-                self.line(&format!("{made} = load {header}, ptr {place}"));
-                Some(made)
-            }
+            (Kind::Int, None) => Some(self.int_header(&held)),
             (Kind::Float, None) => {
                 let (call, ty) = ("float", "double");
                 self.declare(&format!(
@@ -1140,8 +1134,9 @@ impl Emit<'_, '_, '_> {
             }
         };
         let text = made.clone().unwrap_or(held);
-        let (from, size, chars) =
-            (self.header_bytes(&text), self.header_byte_length(&text), self.header_chars(&text));
+        let (from, size) = (self.header_bytes(&text), self.header_byte_length(&text));
+        // An int's text is ASCII, so its characters are its bytes.
+        let chars = if kind == Kind::Int { size.clone() } else { self.header_chars(&text) };
         Ok(Piece { from, size, chars, owned: made.map(Owned::Header) })
     }
 
@@ -1204,8 +1199,143 @@ impl Emit<'_, '_, '_> {
         parts: &[FormatPart],
         span: Span,
     ) -> Result<(), String> {
-        let (slot, mut text) = (self.slot(joined), self.temp());
+        let (slot, text) = (self.slot(joined), self.temp());
         self.line(&format!("{text} = load ptr, ptr {slot}"));
+        let grown = match self.append_together(&text, parts)? {
+            None => self.append_each(text, parts, span)?,
+            Some(together) => {
+                let each = self.append_each(text.clone(), parts, span)?;
+                let (each_end, done) = (self.current.clone(), self.label("together_done"));
+                self.line(&format!("br label %{done}"));
+                self.start_block(&together);
+                self.line(&format!("br label %{done}"));
+                self.start_block(&done);
+                let grown = self.temp();
+                self.line(&format!("{grown} = phi ptr [ {text}, %{together} ], [ {each}, %{each_end} ]"));
+                grown
+            }
+        };
+        self.line(&format!("store ptr {grown}, ptr {slot}"));
+        Ok(())
+    }
+
+    /// Puts an f-string's parts on the end of `block` in one step, where there are a few and each is
+    /// a short literal, a string or an int: the block is asked once whether it's alone and has room
+    /// for them all, and its length and characters are written once. Added one at a time, each asks
+    /// and writes again, and waits for the one before it.
+    ///
+    /// It gives back the label it goes to once they're on, and carries on where they couldn't be put
+    /// on: a string is in a block of its own, or there's no room. `None` when the parts aren't such.
+    fn append_together(&mut self, block: &str, parts: &[FormatPart]) -> Result<Option<String>, String> {
+        let mut plain = (2..=8).contains(&parts.len());
+        for part in parts {
+            plain &= match part {
+                FormatPart::Text(literal) => literal.len() <= 23,
+                FormatPart::Value { value, spec } => {
+                    spec.is_none() && matches!(self.operand_kind(value)?, Kind::Str | Kind::Int)
+                }
+            };
+        }
+        if !plain {
+            return Ok(None);
+        }
+        // Each part's header and length. A literal's length and characters are added up here.
+        let mut headers = Vec::with_capacity(parts.len());
+        let (mut known, mut known_chars) = (0, 0);
+        let mut strings = Vec::new();
+        for part in parts {
+            headers.push(match part {
+                FormatPart::Text(literal) => {
+                    known += literal.len();
+                    known_chars += literal.chars().count();
+                    (self.literal_header(literal), literal.len().to_string())
+                }
+                FormatPart::Value { value, .. } => {
+                    let (held, kind) = self.operand(value)?;
+                    let header = if kind == Kind::Int { self.int_header(&held) } else { held };
+                    if kind != Kind::Int {
+                        strings.push(header.clone());
+                    }
+                    let length = self.inline_length(&header);
+                    (header, length)
+                }
+            });
+        }
+        let mut added = known.to_string();
+        for (part, (_, length)) in parts.iter().zip(&headers) {
+            if matches!(part, FormatPart::Value { .. }) {
+                let more = self.temp();
+                self.line(&format!("{more} = add nuw nsw i64 {added}, {length}"));
+                added = more;
+            }
+        }
+        let mut quick = self.alone(block);
+        for string in &strings {
+            let (in_block, still) = (self.header_in_block(string), self.temp());
+            self.line(&format!("{still} = select i1 {in_block}, i1 false, i1 {quick}"));
+            quick = still;
+        }
+        let at = |emit: &mut Self, offset: i32| emit.offset(block, offset.unsigned_abs());
+        let (length_at, chars_at, room_at) =
+            (at(self, TEXT_BYTES), at(self, TEXT_CHARS), at(self, TEXT_ROOM));
+        let (length, room, total, past, fits, ready) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{length} = load i64, ptr {length_at}{HEADER_ACCESS}"));
+        self.line(&format!("{room} = load i64, ptr {room_at}{HEADER_ACCESS}"));
+        self.line(&format!("{total} = add nuw nsw i64 {length}, {added}"));
+        // Every header goes in whole, so there's room for one past the end.
+        self.line(&format!("{past} = add nuw nsw i64 {total}, 24"));
+        self.line(&format!("{fits} = icmp ule i64 {past}, {room}"));
+        self.line(&format!("{ready} = and i1 {quick}, {fits}"));
+        let (together, each) = (self.label("together"), self.label("one_at_a_time"));
+        self.line(&format!("br i1 {ready}, label %{together}, label %{each}, !prof !8"));
+        self.start_block(&together);
+        let (start, mut to) = (at(self, TEXT), self.temp());
+        self.line(&format!("{to} = getelementptr inbounds i8, ptr {start}, i64 {length}"));
+        for (header, piece_length) in &headers {
+            self.write_header(&to, header, piece_length.parse().ok());
+            let next = self.temp();
+            self.line(&format!("{next} = getelementptr inbounds i8, ptr {to}, i64 {piece_length}"));
+            to = next;
+        }
+        self.line(&format!("store i64 {total}, ptr {length_at}{HEADER_ACCESS}"));
+        // A string's characters are its bytes but those that go on from another.
+        let (chars, mut more_chars) = (self.temp(), added);
+        for string in &strings {
+            more_chars = self.inline_chars(string, &more_chars);
+        }
+        self.line(&format!("{chars} = load i64, ptr {chars_at}{HEADER_ACCESS}"));
+        let (all, all_chars) = (self.temp(), self.temp());
+        self.line(&format!("{all} = add nuw nsw i64 {chars}, {more_chars}"));
+        self.line(&format!("{all_chars} = sub nuw nsw i64 {all}, {}", known - known_chars));
+        self.line(&format!("store i64 {all_chars}, ptr {chars_at}{HEADER_ACCESS}"));
+        let end = self.label("together_end");
+        self.line(&format!("br label %{end}"));
+        self.start_block(&each);
+        Ok(Some(end))
+    }
+
+    /// Writes an inline header's bytes at `to`, which has room for a whole header: only the words
+    /// its text reaches when its length is known here. A header is zero after its text, and so is
+    /// a block after its end, so it stays so.
+    fn write_header(&mut self, to: &str, header: &str, length: Option<u32>) {
+        for at in 0..length.map_or(3, |length| length.div_ceil(8)) {
+            let mut word = self.header_word(header, at);
+            if at == 2 {
+                // Byte 23 is the header's own, not its text's.
+                let cleared = self.temp();
+                self.line(&format!("{cleared} = and i64 {word}, 72057594037927935"));
+                word = cleared;
+            }
+            let word_at = self.temp();
+            self.line(&format!("{word_at} = getelementptr inbounds i8, ptr {to}, i64 {}", at * 8));
+            self.line(&format!("store i64 {word}, ptr {word_at}, align 1"));
+        }
+    }
+
+    /// Puts an f-string's parts on the end of `text`, a string's block, one after another, and gives
+    /// back the block they're in.
+    fn append_each(&mut self, mut text: String, parts: &[FormatPart], span: Span) -> Result<String, String> {
         for part in parts {
             // A string's header goes straight on, with no block made for it, and so does a
             // number's text, written as a header: its digits always fit in one.
@@ -1214,13 +1344,7 @@ impl Emit<'_, '_, '_> {
             {
                 let (held, kind) = self.operand(value)?;
                 let header = match kind {
-                    Kind::Int => {
-                        let (place, made) = (self.place_for_text(), self.temp());
-                        self.int_header_helper();
-                        self.line(&format!("call void @fen_int_header(ptr {place}, i64 {held})"));
-                        self.line(&format!("{made} = load {}, ptr {place}", crate::headers::HEADER));
-                        made
-                    }
+                    Kind::Int => self.int_header(&held),
                     Kind::Float => {
                         let header = crate::headers::HEADER;
                         self.declare(&format!(
@@ -1266,8 +1390,7 @@ impl Emit<'_, '_, '_> {
                 self.release_quietly(&piece);
             }
         }
-        self.line(&format!("store ptr {text}, ptr {slot}"));
-        Ok(())
+        Ok(text)
     }
 
     /// `text += more`, taking over `text`'s owner: in place when nothing else holds it and it
@@ -1447,21 +1570,90 @@ impl Emit<'_, '_, '_> {
         self.leave_if(&failed);
     }
 
-    /// Defines `@fen_int_header(out, n)`, which writes `n`'s decimal text into the inline header
-    /// at `out`, as `fennec_int_header` does: no call, so LLVM can fold it into where it's used.
-    /// It counts the digits from the highest bit set, then writes them from the last, two at a
-    /// time from a table of the hundred pairs.
-    pub(crate) fn int_header_helper(&mut self) {
+    /// An int's decimal text as a header, which its digits always fit inline.
+    fn int_header(&mut self, value: &str) -> String {
+        self.int_header_helper();
+        let header = self.temp();
+        self.line(&format!("{header} = call {} @fen_int_header(i64 {value})", crate::headers::HEADER));
+        header
+    }
+
+    /// Defines `@fen_int_header(n)`, an int's decimal text as an inline header, as
+    /// `fennec_int_header` makes it: no call, so LLVM can fold it into where it's used.
+    ///
+    /// One of eight digits or fewer is worked out in registers, all eight digits at once: the number
+    /// is split into two fours, those into four twos and those into eight ones, each in a byte of one
+    /// word, and the zeros before it are shifted off. Written to memory a pair at a time and read back
+    /// as words, a processor has to wait for the writes to land before the read: a tenth of the
+    /// time `json` takes to print.
+    ///
+    /// A longer one, in `@fen_long_int_header`, counts its digits from the highest bit set, then
+    /// writes them from the last, two at a time from a table of the hundred pairs.
+    fn int_header_helper(&mut self) {
         use crate::headers::HEADER;
         self.declare("declare i64 @llvm.ctlz.i64(i64, i1)");
+        self.declare("declare i64 @llvm.cttz.i64(i64, i1)");
         self.module.add_helper(
             "fen_int_header",
             format!(
                 "@fen_pow10 = private unnamed_addr constant [20 x i64] [i64 1, i64 10, i64 100, i64 1000, i64 10000, i64 100000, i64 1000000, i64 10000000, i64 100000000, i64 1000000000, i64 10000000000, i64 100000000000, i64 1000000000000, i64 10000000000000, i64 100000000000000, i64 1000000000000000, i64 10000000000000000, i64 100000000000000000, i64 1000000000000000000, i64 10000000000000000000]
 @fen_digit_pairs = private unnamed_addr constant [200 x i8] c\"00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899\"
 
-define internal void @fen_int_header(ptr %out, i64 %n) #0 {{
+define internal {HEADER} @fen_int_header(i64 %n) #0 {{
 entry:
+  %negative = icmp slt i64 %n, 0
+  %flipped = sub i64 0, %n
+  %size = select i1 %negative, i64 %flipped, i64 %n
+  %short = icmp ult i64 %size, 100000000
+  br i1 %short, label %eight, label %long
+eight:
+  %high = udiv i64 %size, 10000
+  %high_part = mul nuw nsw i64 %high, 10000
+  %low = sub nuw nsw i64 %size, %high_part
+  %low_lane = shl nuw nsw i64 %low, 32
+  %fours = or disjoint i64 %high, %low_lane
+  %fours_scaled = mul nuw nsw i64 %fours, 10486
+  %fours_down = lshr i64 %fours_scaled, 20
+  %hundreds = and i64 %fours_down, 545460846719
+  %hundreds_part = mul nuw nsw i64 %hundreds, 100
+  %under_hundred = sub nuw nsw i64 %fours, %hundreds_part
+  %under_hundred_lane = shl nuw nsw i64 %under_hundred, 16
+  %twos = or disjoint i64 %hundreds, %under_hundred_lane
+  %twos_scaled = mul nuw nsw i64 %twos, 103
+  %twos_down = lshr i64 %twos_scaled, 10
+  %tens = and i64 %twos_down, 4222189076152335
+  %tens_part = mul nuw nsw i64 %tens, 10
+  %under_ten = sub nuw nsw i64 %twos, %tens_part
+  %under_ten_lane = shl nuw nsw i64 %under_ten, 8
+  %ones = or disjoint i64 %tens, %under_ten_lane
+  %ends = or i64 %ones, 72057594037927936
+  %zero_bits = call range(i64 0, 57) i64 @llvm.cttz.i64(i64 %ends, i1 true)
+  %blank = and i64 %zero_bits, 56
+  %padded = or i64 %ones, 3472328296227680304
+  %digits_text = lshr i64 %padded, %blank
+  %after_minus = shl i64 %digits_text, 8
+  %with_minus = or disjoint i64 %after_minus, 45
+  %past_first = lshr i64 %digits_text, 56
+  %first = select i1 %negative, i64 %with_minus, i64 %digits_text
+  %second = select i1 %negative, i64 %past_first, i64 0
+  %blanks = lshr exact i64 %blank, 3
+  %sign_length = zext i1 %negative to i64
+  %most = add nuw nsw i64 %sign_length, 8
+  %length = sub nuw nsw i64 %most, %blanks
+  %length_byte = shl nuw nsw i64 %length, 56
+  %third = or disjoint i64 %length_byte, -9223372036854775808
+  %with_first = insertvalue {HEADER} poison, i64 %first, 0
+  %with_second = insertvalue {HEADER} %with_first, i64 %second, 1
+  %made = insertvalue {HEADER} %with_second, i64 %third, 2
+  ret {HEADER} %made
+long:
+  %long_made = call {HEADER} @fen_long_int_header(i64 %n)
+  ret {HEADER} %long_made
+}}
+
+define internal {HEADER} @fen_long_int_header(i64 %n) noinline #0 {{
+entry:
+  %out = alloca {HEADER}, align 8
   store {HEADER} zeroinitializer, ptr %out
   %negative = icmp slt i64 %n, 0
   %flipped = sub i64 0, %n
@@ -1524,7 +1716,8 @@ tagged:
   %tag_byte = trunc i64 %tag to i8
   %tag_at = getelementptr inbounds i8, ptr %out, i64 23
   store i8 %tag_byte, ptr %tag_at
-  ret void
+  %written = load {HEADER}, ptr %out
+  ret {HEADER} %written
 }}
 
 "
@@ -1547,11 +1740,8 @@ tagged:
         let (held, kind) = self.operand(value)?;
         let temp = self.temp();
         if kind == Kind::Int {
-            let place = self.place_for_text();
-            self.int_header_helper();
-            self.line(&format!("call void @fen_int_header(ptr {place}, i64 {held})"));
-            self.line(&format!("{temp} = load {}, ptr {place}", crate::headers::HEADER));
-            return self.assign(dest, &temp);
+            let made = self.int_header(&held);
+            return self.assign(dest, &made);
         }
         if matches!(kind, Kind::Float | Kind::U64 | Kind::F32) {
             let (call, ty) = match kind {
@@ -1996,4 +2186,58 @@ pub(crate) struct SliceRange {
     text: String,
     words: [String; 3],
     ends: [String; 2],
+}
+
+#[cfg(test)]
+mod tests {
+    fn text_of(source: &str, function: &str) -> Result<String, String> {
+        let mut module = fennec_syntax::parse(source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let (units, _, _) = crate::emit(&fennec_ir::lower(&module, &checked))?;
+        units
+            .into_iter()
+            .find(|unit| unit.function == function)
+            .map(|unit| unit.text)
+            .ok_or_else(|| format!("no unit for `{function}`"))
+    }
+
+    /// A function adding `text` to a list that's then joined, which goes straight on the end of the
+    /// one string: what's made for it.
+    fn joined(text: &str) -> Result<String, String> {
+        let source = format!(
+            "def joined(names: list[str], share: float) -> str:\n    mut parts: list[str] = []\n    for at, name in enumerate(names):\n        parts.append({text})\n        parts.append(str(share))\n    return \"\".join(parts)\n\ndef main(stdout: Stdout):\n    stdout.print(joined([\"x\", \"y\"], share=0.5))\n"
+        );
+        text_of(&source, "joined")
+    }
+
+    /// An f-string of a few short literals, strings and ints is put on the end of a longer text in
+    /// one step. One with anything else in it, or a literal longer than a header holds, goes on a
+    /// part at a time. Both print the same, so only what's made for them tells which it was.
+    #[test]
+    fn an_f_string_of_short_parts_goes_on_the_end_of_a_text_in_one_step() -> Result<(), String> {
+        let (fits, long) = ("a".repeat(23), "a".repeat(24));
+        for (text, together) in [
+            ("f\"a{at}b{name}\"".to_owned(), true),
+            (format!("f\"{fits}{{at}}\""), true),
+            (format!("f\"{long}{{at}}\""), false),
+            ("f\"a{at}b{share}\"".to_owned(), false),
+            ("f\"a{at:,}b{name}\"".to_owned(), false),
+        ] {
+            let made = joined(&text)?;
+            assert_eq!(made.contains("label %together"), together, "{text}: {made}");
+        }
+        Ok(())
+    }
+
+    /// A string or an int in an f-string is read as a header, with no block made for it.
+    #[test]
+    fn a_string_or_an_int_in_an_f_string_takes_no_block_of_its_own() -> Result<(), String> {
+        let source = "def made(n: int, name: str) -> str:\n    return f\"{n} {name}\"\n\ndef main(stdout: Stdout):\n    stdout.print(made(1, name=\"z\"))\n";
+        let made = text_of(source, "made")?;
+        assert!(made.contains("@fen_int_header("), "{made}");
+        for block in ["call ptr @fennec_text_block(", "call ptr @fennec_int_text("] {
+            crate::absent::assert_absent(&made, block, &made);
+        }
+        Ok(())
+    }
 }

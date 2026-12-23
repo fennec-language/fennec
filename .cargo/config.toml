@@ -8,9 +8,15 @@
 # case-insensitive walk of the environment, once for each of its 45 options, at every start. That walk
 # was a third of a Linux hello-world's instructions with CI's 112 variables. Its options, like
 # `MIMALLOC_VERBOSE`, still work: it reads them after its load sets them free to.
+#
+# `MI_ENABLE_LARGE_PAGES=0` gives each block of 96 to 512 KB just the room it needs, as mimalloc
+# gives bigger ones, rather than putting each size in 4 MB pages of its own, which a list or a text
+# growing through ten sizes touched ten of. Measured on Linux: `data_pipeline` holds 20 MB instead
+# of 38 and takes 13% less time, `id_maps` holds 16 MB instead of 20 and takes 12% less, no kernel
+# holds more, and lists and texts of those sizes made and dropped in a loop take as long as before.
 [env]
-CFLAGS = "-DMI_DEFAULT_ARENA_RESERVE=65536 -DMI_USE_ENVIRON=0"
-CXXFLAGS = "-DMI_DEFAULT_ARENA_RESERVE=65536 -DMI_USE_ENVIRON=0"
+CFLAGS = "-DMI_DEFAULT_ARENA_RESERVE=65536 -DMI_USE_ENVIRON=0 -DMI_ENABLE_LARGE_PAGES=0"
+CXXFLAGS = "-DMI_DEFAULT_ARENA_RESERVE=65536 -DMI_USE_ENVIRON=0 -DMI_ENABLE_LARGE_PAGES=0"
 # On Windows, mimalloc learns that the process started and that a thread ended through hooks it sets
 # up with MSVC's pragmas, which Clang ignores for MinGW. Without them it never frees an ended thread's
 # heap for reuse, and never prints. `MI_WIN_INIT_USE_FLS` hooks in with a constructor and a fiber's

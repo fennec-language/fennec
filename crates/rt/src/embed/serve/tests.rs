@@ -1140,15 +1140,17 @@ fn a_round_lingering_on_a_client_sending_flat_out_makes_way_for_other_connection
     });
     run(1, &lingers_or_pongs, move |address| {
         let mut flooding = std::net::TcpStream::connect(address).unwrap();
+        // Before the round can linger: it starts once it has answered, which may be a moment before
+        // this side reads the answer, and timed from there it lingered 0.4 ms less than it did.
+        let asked_to_linger = std::time::Instant::now();
         flooding.write_all(b"linger\n").unwrap();
         let mut back = String::new();
         BufReader::new(flooding.try_clone().unwrap()).read_line(&mut back).unwrap();
         assert_eq!(back, "pong\n");
-        let answered = std::time::Instant::now();
         let sending = std::thread::spawn(move || {
             let sent = vec![b'x'; 256 * 1024];
-            while answered.elapsed() < Duration::from_secs(10) && flooding.write(&sent).is_ok() {}
-            answered.elapsed()
+            while asked_to_linger.elapsed() < Duration::from_secs(10) && flooding.write(&sent).is_ok() {}
+            asked_to_linger.elapsed()
         });
         std::thread::sleep(Duration::from_millis(100));
         let asked = std::time::Instant::now();

@@ -233,8 +233,9 @@ jobs:
     # job that runs out of time saves no cache, so the limit leaves room for a cold one. The
     # limit is half again what a warm job takes on a slow runner, so one doesn't fail it: on
     # 2026-11-17 the longest of the three parts was about 35 minutes on a slow Mac, and 45 on
-    # Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 50 }}
+    # Windows. Both run once a night now, often with no cache, so theirs is longer still: on
+    # 2026-12-23 the Arm Mac's `others` took 39 minutes that way, and Windows' `fennec` 44.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 110 || matrix.os == 'macos-latest' && 75 || 50 }}
     # Everything runs through LLVM, so its tests have to run on every platform: with LLVM's tools
     # from the toolchain's own `llvm-tools`, the LLVM rustc uses, a missing tool or runtime
     # library fails them instead of skipping them.

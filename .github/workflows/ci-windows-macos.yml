@@ -43,7 +43,9 @@ jobs:
   red:
     name: File an issue if a Windows or macOS job failed
     needs: ci
-    if: failure() && github.ref == 'refs/heads/main'
+    # Not `failure()`: a job cancelled for want of a runner makes the whole call count as cancelled,
+    # and on the first night that hid another that ran out of time.
+    if: ${{ !cancelled() && needs.ci.result != 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -55,8 +55,9 @@ getrandom = { version = "=0.4.4", default-features = false }
 # `std.net`'s HTTP client needs TLS, which isn't something to write by hand. rustls is memory-safe
 # and pinned exactly, as every dependency here is. `ring` is its crypto provider, though rustls
 # deprecates it for having no post-quantum key exchange: the other, aws-lc-rs, has that and adds
-# about 2 MB to a program that uses HTTPS (a small client in Rust went from 1.8 to 3.9 MB). The platform verifier checks certificates against what the operating
-# system trusts, so there's no list of roots to ship and keep up to date.
+# about 2 MB to a program that uses HTTPS (a small client in Rust went from 1.8 to 3.9 MB).
+# The platform verifier checks certificates against what the operating system trusts, so there's no
+# list of roots to ship and keep up to date.
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "=0.7.1"
 # Checking a release's Ed25519 signatures and hashing what they sign, for `fennec-dist`: the same

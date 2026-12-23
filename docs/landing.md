@@ -135,8 +135,8 @@ A run that's going is never cancelled by a newer push. The newest push takes the
 still waiting, and since each commit holds the ones before it, nothing goes unchecked.
 
 Windows and macOS run in a workflow of their own, so "CI" never waits on them: GitHub has few macOS
-runners, and a job can wait hours for one. One that never got a runner runs again by itself every
-half hour. `.github/scripts/main-ci.sh` says whether each workflow is green.
+runners, and a job can wait hours for one. One that never got a runner runs again by itself, up
+to 23 times. `.github/scripts/main-ci.sh` says whether each workflow is green.
 
 ## Outside contributions
 

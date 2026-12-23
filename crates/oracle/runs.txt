@@ -68,6 +68,7 @@ generators_failing_pipeline.fen
 generators_fused.fen
 generic_methods.fen
 graph.fen
+held_twice.fen
 hello.fen
 http_server.fen
 http_strict.fen

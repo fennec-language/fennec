@@ -69,7 +69,7 @@ impl Sizes {
         match ty {
             Type::Array(item, size) => {
                 let item = inner(item);
-                if self.bytes(&item, &mut Vec::new()).saturating_mul(*size) > IN_PLACE_BYTES {
+                if self.bytes(&item, &mut HashMap::new()).saturating_mul(*size) > IN_PLACE_BYTES {
                     Type::List(item)
                 } else {
                     Type::Array(item, *size)
@@ -96,29 +96,34 @@ impl Sizes {
         }
     }
 
-    /// About how many bytes a value of this type takes where it's kept in place. `within` are
-    /// the named types being measured already: one inside itself is held by a block's address.
-    fn bytes(&self, ty: &Type, within: &mut Vec<String>) -> u64 {
+    /// About how many bytes a value of this type takes where it's kept in place. `measured`
+    /// is the size of each named type measured already, so one held in many places is measured
+    /// once, and a block's address for one being measured, as one inside itself is held by that.
+    fn bytes(&self, ty: &Type, measured: &mut HashMap<String, u64>) -> u64 {
         const WORD: u64 = 8;
         match ty {
             Type::Unit | Type::None => 0,
             Type::Str => 3 * WORD,
-            Type::Array(item, size) => self.bytes(item, within).saturating_mul(*size),
-            Type::Tuple(items) => items.iter().map(|item| self.bytes(item, within)).sum(),
-            Type::Optional(item) => WORD + self.bytes(item, within),
-            Type::Result(value, error) => WORD + self.bytes(value, within).max(self.bytes(error, within)),
-            Type::Named(name) if !within.contains(name) && !self.cells.contains(name) => {
-                within.push(name.clone());
+            Type::Array(item, size) => self.bytes(item, measured).saturating_mul(*size),
+            Type::Tuple(items) => items.iter().map(|item| self.bytes(item, measured)).sum(),
+            Type::Optional(item) => WORD + self.bytes(item, measured),
+            Type::Result(value, error) => WORD + self.bytes(value, measured).max(self.bytes(error, measured)),
+            Type::Named(name) if !self.cells.contains(name) => {
+                if let Some(size) = measured.get(name) {
+                    return *size;
+                }
+                measured.insert(name.clone(), WORD);
                 let size = if let Some(fields) = self.structs.get(name) {
-                    fields.iter().map(|field| self.bytes(field, within)).sum()
+                    fields.iter().map(|field| self.bytes(field, measured)).sum()
                 } else if let Some(cases) = self.enums.get(name) {
-                    let largest =
-                        cases.iter().map(|fields| fields.iter().map(|field| self.bytes(field, within)).sum());
+                    let largest = cases
+                        .iter()
+                        .map(|fields| fields.iter().map(|field| self.bytes(field, measured)).sum());
                     WORD + largest.max().unwrap_or(0)
                 } else {
                     WORD
                 };
-                within.pop();
+                measured.insert(name.clone(), size);
                 size
             }
             _ => WORD,

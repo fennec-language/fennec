@@ -931,7 +931,7 @@ impl<'c> Walk<'c> {
     /// what its type can hold.
     fn given_back(&mut self, (key, given): (&str, &Given), (from, to): (&Kit, &str), span: Span) {
         let Some(returned) = self.type_at(key, given, span) else { return };
-        let Some((what, capabilities)) = self.put_back(&returned, &mut Vec::new()) else { return };
+        let Some((what, capabilities)) = self.put_back(&returned, &mut BTreeSet::new()) else { return };
         if capabilities.is_empty() {
             return;
         }
@@ -947,9 +947,13 @@ impl<'c> Walk<'c> {
     /// The first value in a type that whoever gave it still reaches, with every capability any
     /// such value in it can hold: what a source lends, a `shared` value, a channel's end that
     /// can be sent on, and a pool or what it lends. A function's is what it gives back, as
-    /// calling it later can give one; what it's handed is counted where it's made.
-    fn put_back(&mut self, ty: &Type, open: &mut Vec<String>) -> Option<(Type, BTreeSet<&'static str>)> {
+    /// calling it later can give one; what it's handed is counted where it's made. `seen` holds the
+    /// types looked at, each once: another place holding one adds nothing.
+    fn put_back(&mut self, ty: &Type, seen: &mut BTreeSet<Type>) -> Option<(Type, BTreeSet<&'static str>)> {
         let ty = self.checker.settled(ty);
+        if !seen.insert(ty.clone()) {
+            return None;
+        }
         // std's `shared` declarations, as `Connection`, hold nothing a caller puts in: one given
         // back is a capability the kit was handed, counted where it was handed over.
         let reached = match &ty {
@@ -959,16 +963,14 @@ impl<'c> Walk<'c> {
             _ => None,
         };
         if let Some(reached) = reached {
-            let capabilities = self.capabilities_in(&reached, &mut Vec::new());
+            let capabilities = self.capabilities_in(&reached, &mut BTreeSet::new());
             return Some((ty, capabilities));
         }
         let mut parts: Vec<Type> = match &ty {
             Type::Arrow(_, returns) => vec![returns.as_ref().clone()],
             other => other.children().into_iter().cloned().collect(),
         };
-        let mut opened = false;
         if let Type::Named(name) | Type::Generic(name, _) = &ty
-            && !open.contains(name)
             && let Some(info) = self.checker.program.type_info(name)
         {
             let def = info.def.clone();
@@ -988,20 +990,15 @@ impl<'c> Walk<'c> {
             for (case, field) in fields {
                 parts.push(self.checker.field_type(name, case.as_deref(), &field).substitute(&given));
             }
-            open.push(name.clone());
-            opened = true;
         }
         let mut found: Option<(Type, BTreeSet<&'static str>)> = None;
         for part in parts {
-            if let Some((what, capabilities)) = self.put_back(&part, open) {
+            if let Some((what, capabilities)) = self.put_back(&part, seen) {
                 match &mut found {
                     Some((_, had)) => had.extend(capabilities),
                     None => found = Some((what, capabilities)),
                 }
             }
-        }
-        if opened {
-            open.pop();
         }
         found
     }
@@ -1214,16 +1211,22 @@ impl<'c> Walk<'c> {
     /// What a value of a type holds, in it or anything inside it: its fields, its cases' fields,
     /// the types it's given, and what a function in it may hold.
     fn type_held(&mut self, ty: &Type) -> Held {
-        let capabilities = self.capabilities_in(ty, &mut Vec::new());
+        let capabilities = self.capabilities_in(ty, &mut BTreeSet::new());
         let inside = ty.type_name().is_none_or(|name| held_as(name).is_none()).then(|| ty.clone());
         Held { capabilities, inside, ..Held::default() }
     }
 
-    fn capabilities_in(&mut self, ty: &Type, open: &mut Vec<String>) -> BTreeSet<&'static str> {
+    /// `type_held`'s capabilities. `seen` holds the types looked at, each once: another place
+    /// holding one adds nothing.
+    fn capabilities_in(&mut self, ty: &Type, seen: &mut BTreeSet<Type>) -> BTreeSet<&'static str> {
         if let Some(held) = self.held.get(ty) {
             return held.clone();
         }
         let mut held = BTreeSet::new();
+        let outermost = seen.is_empty();
+        if !seen.insert(ty.clone()) {
+            return held;
+        }
         match ty {
             Type::Named(name) | Type::Generic(name, _) if held_as(name).is_some() => {
                 held.extend(held_as(name));
@@ -1239,18 +1242,17 @@ impl<'c> Walk<'c> {
             // A failure from one of several holds what each of its errors does.
             Type::Errors(names) => {
                 for name in names.clone() {
-                    held.extend(self.capabilities_in(&Type::named(&name), open));
+                    held.extend(self.capabilities_in(&Type::named(&name), seen));
                 }
             }
             _ => {}
         }
         for child in ty.children() {
             if !matches!(ty, Type::Arrow(..)) {
-                held.extend(self.capabilities_in(&child.clone(), open));
+                held.extend(self.capabilities_in(&child.clone(), seen));
             }
         }
         if let Type::Named(name) | Type::Generic(name, _) = ty
-            && !open.contains(name)
             && let Some(info) = self.checker.program.type_info(name)
         {
             let def = info.def.clone();
@@ -1260,7 +1262,6 @@ impl<'c> Walk<'c> {
                 _ => Vec::new(),
             };
             let given: Given = def.generics.iter().map(|generic| generic.name.clone()).zip(args).collect();
-            open.push(name.clone());
             let fields: Vec<(Option<String>, String)> = def
                 .fields
                 .iter()
@@ -1273,12 +1274,11 @@ impl<'c> Walk<'c> {
                 let field = self.checker.field_type(name, case.as_deref(), &field).substitute(&given);
                 // Its own parameters are what `ty` gives them, which the children have already.
                 if !matches!(field, Type::Param(_)) {
-                    held.extend(self.capabilities_in(&field, open));
+                    held.extend(self.capabilities_in(&field, seen));
                 }
             }
-            open.pop();
         }
-        if open.is_empty() && !self.gathering {
+        if outermost && !self.gathering {
             self.held.insert(ty.clone(), held.clone());
         }
         held

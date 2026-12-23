@@ -132,29 +132,25 @@ impl FnCx<'_> {
     }
 
     /// Where a `Secret` is in a value of this type, as a path from it, or "" when it's one itself.
-    fn secret_in(&mut self, ty: &Type, path: &str, open: &mut Vec<String>) -> Option<String> {
+    /// `seen` holds the types looked inside, each once: one held by two fields has nothing new the
+    /// second time, and looking again doubled the work at every level.
+    fn secret_in(&mut self, ty: &Type, path: &str, seen: &mut Vec<String>) -> Option<String> {
         if let Some(name) = ty.type_name() {
             if name == SECRET {
                 return Some(path.to_owned());
             }
-            if !open.iter().any(|seen| seen == name) {
-                open.push(name.to_owned());
-                let found = self.secret_in_fields(name, path, open);
-                open.pop();
-                if found.is_some() {
-                    return found;
+            if !seen.iter().any(|before| before == name) {
+                seen.push(name.to_owned());
+                if let Some(found) = self.secret_in_fields(name, path, seen) {
+                    return Some(found);
                 }
             }
         }
-        let held: Vec<Type> = match ty {
-            Type::Tuple(items) | Type::Union(items) => items.clone(),
-            other => other.children().into_iter().cloned().chain(other.type_args()).collect(),
-        };
-        held.iter().find_map(|inner| self.secret_in(inner, path, open))
+        ty.children().into_iter().find_map(|inner| self.secret_in(inner, path, seen))
     }
 
     /// Where a `Secret` is among the fields of the struct or enum `name`.
-    fn secret_in_fields(&mut self, name: &str, path: &str, open: &mut Vec<String>) -> Option<String> {
+    fn secret_in_fields(&mut self, name: &str, path: &str, seen: &mut Vec<String>) -> Option<String> {
         let def = self.checker.program.type_info(name)?.def.clone();
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
@@ -164,7 +160,7 @@ impl FnCx<'_> {
         for (case, field) in fields.chain(in_cases) {
             let ty = self.checker.field_type(name, case, &field.name);
             let place = if path.is_empty() { field.name.clone() } else { format!("{path}.{}", field.name) };
-            if let Some(found) = self.secret_in(&ty, &place, open) {
+            if let Some(found) = self.secret_in(&ty, &place, seen) {
                 return Some(found);
             }
         }

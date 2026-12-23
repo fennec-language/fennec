@@ -46,14 +46,14 @@ impl Program {
 impl Checker {
     /// Whether a value of this type holds a function value, an arrow function or a parameter's, in
     /// it or anything inside it: a list of them, an optional one, a struct's field.
-    pub(crate) fn holds_function_value(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        self.type_holds(ty, &|_, ty| matches!(ty, Type::Arrow(..)).then_some(true), open)
+    pub(crate) fn holds_function_value(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        self.type_holds(ty, &|_, ty| matches!(ty, Type::Arrow(..)).then_some(true), seen)
     }
 
     /// Whether a value of this type is or holds a `shared` value, as written, `shared T`, or as
     /// lowering declares one, in it or anything inside it.
-    pub(crate) fn shows_shared(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        self.type_holds(ty, &|checker, ty| checker.program.is_shared(ty).then_some(true), open)
+    pub(crate) fn shows_shared(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        self.type_holds(ty, &|checker, ty| checker.program.is_shared(ty).then_some(true), seen)
     }
 
     /// `holds_function_value`, or a function named as a value, whose type is its own.
@@ -82,57 +82,57 @@ impl Checker {
     }
 
     /// Whether a type is, or anything inside it is, what `found` says: a type it gives nothing for
-    /// is looked inside, its arguments and then its fields. `open` stops a type that holds itself.
+    /// is looked inside, its arguments and then its fields. `seen` holds the types looked inside, each
+    /// once: a type can hold itself, and one held in many places has nothing new there.
     fn type_holds(
         &mut self,
         ty: &Type,
         found: &dyn Fn(&Checker, &Type) -> Option<bool>,
-        open: &mut Vec<String>,
+        seen: &mut Vec<String>,
     ) -> bool {
         let ty = self.settled(ty);
         if let Some(found) = found(self, &ty) {
             return found;
         }
-        if ty.children().into_iter().any(|child| self.type_holds(child, found, open)) {
+        if ty.children().into_iter().any(|child| self.type_holds(child, found, seen)) {
             return true;
         }
         let (Type::Named(name) | Type::Generic(name, _)) = &ty else { return false };
-        if open.contains(name) {
+        if seen.contains(name) {
             return false;
         }
         let Some(info) = self.program.type_info(name) else { return false };
         let def = info.def.clone();
-        open.push(name.clone());
+        seen.push(name.clone());
         let mut fields = def.fields.iter().map(|field| (None, field)).chain(
             def.cases
                 .iter()
                 .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field))),
         );
-        let held = fields.any(|(case, field)| {
+        fields.any(|(case, field)| {
             let ty = self.field_type(name, case, &field.name);
-            self.type_holds(&ty, found, open)
-        });
-        open.pop();
-        held
+            self.type_holds(&ty, found, seen)
+        })
     }
 
-    /// The `shared` type a value of this type holds, in it or anything inside it.
-    pub(crate) fn shared_inside(&mut self, ty: &Type, open: &mut Vec<String>) -> Option<String> {
+    /// The `shared` type a value of this type holds, in it or anything inside it. `seen` is as in
+    /// [`Self::type_holds`].
+    pub(crate) fn shared_inside(&mut self, ty: &Type, seen: &mut Vec<String>) -> Option<String> {
         if self.program.takes_lock(ty) {
             return ty.type_name().map(str::to_owned);
         }
         for child in ty.children() {
-            if let Some(found) = self.shared_inside(&child.clone(), open) {
+            if let Some(found) = self.shared_inside(&child.clone(), seen) {
                 return Some(found);
             }
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return None };
-        if open.contains(name) {
+        if seen.contains(name) {
             return None;
         }
         let info = self.program.type_info(name)?;
         let def = info.def.clone();
-        open.push(name.clone());
+        seen.push(name.clone());
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
             .cases
@@ -141,12 +141,11 @@ impl Checker {
         let mut found = None;
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
-            found = self.shared_inside(&held, open);
+            found = self.shared_inside(&held, seen);
             if found.is_some() {
                 break;
             }
         }
-        open.pop();
         found
     }
 
@@ -171,21 +170,21 @@ impl Checker {
     }
 
     /// The `shared` types a value of this type reaches through what it holds, at any depth,
-    /// including the type itself when it's `shared`.
-    pub(crate) fn shared_reached(&mut self, ty: &Type, open: &mut Vec<String>, found: &mut Vec<String>) {
+    /// including the type itself when it's `shared`. `seen` is as in [`Self::type_holds`].
+    pub(crate) fn shared_reached(&mut self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
         for child in ty.children() {
-            self.shared_reached(&child.clone(), open, found);
+            self.shared_reached(&child.clone(), seen, found);
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return };
         if self.program.takes_lock(ty) && !found.contains(name) {
             found.push(name.clone());
         }
-        if open.contains(name) {
+        if seen.contains(name) {
             return;
         }
         let Some(info) = self.program.type_info(name) else { return };
         let def = info.def.clone();
-        open.push(name.clone());
+        seen.push(name.clone());
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
             .cases
@@ -193,9 +192,8 @@ impl Checker {
             .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
-            self.shared_reached(&held, open, found);
+            self.shared_reached(&held, seen, found);
         }
-        open.pop();
     }
 
     /// Whether a `shared` value of type `outer` holds one of type `inner`, at any depth: its
@@ -295,23 +293,23 @@ impl Checker {
     }
 
     /// The types of the `shared` values a value of this type reaches through what it holds, at
-    /// any depth, in the order they're met.
-    fn shared_held(&mut self, ty: &Type, open: &mut Vec<String>, found: &mut Vec<String>) {
+    /// any depth, in the order they're met. `seen` is as in [`Self::type_holds`].
+    fn shared_held(&mut self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
         if let Some(name) = crate::lock::held(ty).and_then(Type::type_name)
             && !found.iter().any(|seen| seen == name)
         {
             found.push(name.to_owned());
         }
         for child in ty.children() {
-            self.shared_held(&child.clone(), open, found);
+            self.shared_held(&child.clone(), seen, found);
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return };
-        if open.contains(name) {
+        if seen.contains(name) {
             return;
         }
         let Some(info) = self.program.type_info(name) else { return };
         let def = info.def.clone();
-        open.push(name.clone());
+        seen.push(name.clone());
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
             .cases
@@ -319,9 +317,8 @@ impl Checker {
             .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
-            self.shared_held(&held, open, found);
+            self.shared_held(&held, seen, found);
         }
-        open.pop();
     }
 }
 

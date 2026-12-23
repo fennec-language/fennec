@@ -187,6 +187,93 @@ pub(crate) fn growing(checker: &crate::checker::Checker) -> Vec<fennec_syntax::D
     found
 }
 
+/// Each generic struct, error or enum that holds itself with a bigger type each time, as
+/// `Node[T]` with a `list[Node[list[T]]]` field does: it would need a type for every size, however
+/// little of it a program uses, so the check refuses it at the field that makes the type bigger,
+/// once for each type that does it. As in `growing`, the standard library's are looked at only in
+/// its own check.
+pub(crate) fn growing_types(checker: &crate::checker::Checker) -> Vec<fennec_syntax::Diagnostic> {
+    let mut graph = Graph::default();
+    for (owner, info) in &checker.program.types {
+        if info.def.generics.is_empty() {
+            continue;
+        }
+        let fields = info.def.fields.iter().map(|field| (None, field));
+        let in_cases = info
+            .def
+            .cases
+            .iter()
+            .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
+        for (case, field) in fields.chain(in_cases) {
+            if let Some(ty) = checker.field_type_known(owner, case, &field.name) {
+                let span = field.ty.as_ref().map_or(field.span, |written| written.span);
+                types_given(checker, owner, &ty, span, &mut graph);
+            }
+        }
+    }
+    let mut said = HashSet::new();
+    let mut found = Vec::new();
+    for edge in &graph.edges {
+        let written =
+            checker.program.type_info(&edge.call.0).is_some_and(|info| checker.reports(info.prelude));
+        if !written
+            || edge.depth == 0
+            || !graph.reaches(edge.to, edge.from)
+            || !said.insert(edge.call.0.clone())
+        {
+            continue;
+        }
+        let (from, through) =
+            (fennec_syntax::without_kits(&edge.call.0), fennec_syntax::without_kits(&edge.call.1));
+        let holds = if edge.call.0 == edge.call.1 {
+            format!("`{from}` holds itself")
+        } else {
+            format!("`{from}` holds itself through `{through}`")
+        };
+        let message = format!(
+            "{holds} with a bigger type each time: here `{through}`'s `{}` is `{}`, so it would need a type for every size, and can't be built",
+            edge.name, edge.ty
+        );
+        let help = "give it the same type each time, or hold what nests in a type of its own, as `struct Nested:` with an `items: list[Nested]` field";
+        found.push(fennec_syntax::Diagnostic::new(message, edge.span).with_help(help));
+    }
+    found
+}
+
+/// Adds what each generic type in `ty`, a field of `owner`'s, is given that holds one of `owner`'s
+/// type parameters.
+fn types_given(
+    checker: &crate::checker::Checker,
+    owner: &str,
+    ty: &Type,
+    span: fennec_syntax::Span,
+    graph: &mut Graph,
+) {
+    if let Type::Generic(name, args) = ty
+        && let Some(info) = checker.program.type_info(name)
+    {
+        for (generic, arg) in info.def.generics.iter().zip(args) {
+            let mut held = Vec::new();
+            params_in(arg, 0, &mut held);
+            for (param, depth) in held {
+                let (from, to) = (graph.node(owner, &param), graph.node(name, &generic.name));
+                graph.edges.push(Edge {
+                    from,
+                    to,
+                    depth,
+                    span,
+                    call: (owner.to_owned(), name.clone()),
+                    name: generic.name.clone(),
+                    ty: arg.clone(),
+                });
+            }
+        }
+    }
+    for child in ty.children() {
+        types_given(checker, owner, child, span, graph);
+    }
+}
+
 /// The function whose own type parameter `param` is, seen from `function`: a nested function's
 /// parameter from the function around it is that one's, however deep.
 fn declaring(checker: &crate::checker::Checker, function: &str, param: &str) -> String {
@@ -213,21 +300,22 @@ fn params_in(ty: &Type, depth: usize, held: &mut Vec<(String, usize)>) {
     }
 }
 
-/// A call giving a callee's type parameter a type holding one of its caller's.
+/// A call giving a callee's type parameter a type holding one of its caller's, or a field giving
+/// a type's one holding one of its owner's.
 struct Edge {
     from: usize,
     to: usize,
     /// How many types hold the caller's parameter in the one given: more than 0 makes it bigger.
     depth: usize,
     span: fennec_syntax::Span,
-    /// The function whose type parameter grows, and the callee.
+    /// The function or type whose type parameter grows, and the callee or the field's type.
     call: (String, String),
     /// The callee's parameter, and the type it's given.
     name: String,
     ty: Type,
 }
 
-/// Each function's type parameters, and the calls between them.
+/// Each function's or type's type parameters, and what gives one to another.
 #[derive(Default)]
 struct Graph {
     nodes: std::collections::BTreeMap<(String, String), usize>,
@@ -235,9 +323,9 @@ struct Graph {
 }
 
 impl Graph {
-    fn node(&mut self, function: &str, param: &str) -> usize {
+    fn node(&mut self, owner: &str, param: &str) -> usize {
         let next = self.nodes.len();
-        *self.nodes.entry((function.to_owned(), param.to_owned())).or_insert(next)
+        *self.nodes.entry((owner.to_owned(), param.to_owned())).or_insert(next)
     }
 
     /// Whether `goal` can be reached from `start` along the calls.

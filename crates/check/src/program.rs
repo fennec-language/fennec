@@ -652,7 +652,10 @@ impl Program {
         depth: usize,
     ) -> Result<Type, Diagnostic> {
         let name = self.written_name(written);
-        if self.is_interface(name) {
+        // A type parameter goes before a type or an interface of its name: the standard library's
+        // `T` is still its own in a program that declares a `struct T[A]`.
+        let parameter = generics.iter().any(|generic| generic == name);
+        if self.is_interface(name) && !parameter {
             return Err(interface_as_type(name, written.span));
         }
         match name {
@@ -672,13 +675,11 @@ impl Program {
             return Ok(if written.optional { Type::optional(ty) } else { ty });
         }
         let builtin = is_built_in_type(name);
-        let declared = generics.iter().any(|generic| generic == name)
-            || self.types.contains_key(name)
-            || self.aliases.contains_key(name);
+        let declared = parameter || self.types.contains_key(name) || self.aliases.contains_key(name);
         if !builtin && !declared {
             return Err(unknown_type(name, written.span));
         }
-        let wanted = self.wanted_args(name, written.args.len());
+        let wanted = if parameter { 0 } else { self.wanted_args(name, written.args.len()) };
         if written.args.len() != wanted {
             return Err(wrong_type_args(written, wanted));
         }
@@ -710,7 +711,7 @@ impl Program {
             "Id" => Type::Id(arg()),
             "Table" => Type::Table(arg()),
             name if crate::values::is_capability(name) => Type::named(name),
-            name if generics.iter().any(|generic| generic == name) => Type::Param(name.to_owned()),
+            name if parameter => Type::Param(name.to_owned()),
             name if self.types.contains_key(name) && !args.is_empty() => Type::Generic(name.to_owned(), args),
             name if self.types.contains_key(name) => Type::named(name),
             name => match (self.aliases.get(name), depth.checked_sub(1)) {

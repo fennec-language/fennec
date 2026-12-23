@@ -925,9 +925,12 @@ impl Checker {
         }
         // After the body rules, which find a failure read as a plain value, so it has its fix too.
         self.pass_failures_up();
-        // A generic that comes back to itself with a bigger type each time can't be built.
+        // A generic that comes back to itself, or holds itself, with a bigger type each time can't
+        // be built.
         if self.in_library() || self.diagnostics.is_empty() {
             let growing = crate::copies::growing(&self);
+            self.diagnostics.extend(growing);
+            let growing = crate::copies::growing_types(&self);
             self.diagnostics.extend(growing);
         }
         // What a program as lowering rewrote it hands over is what it handed as written.

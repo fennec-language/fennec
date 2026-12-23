@@ -1,13 +1,13 @@
 //! Dicts for native code. A dict is a block in the heap (see `heap`) holding a hash table:
 //! its owner count, its shape, how many keys it has, how many entries it has used, one
-//! less than its number of slots, and how its keys are hashed. Then the slots, each 0 for empty or an entry's number
-//! plus one, then the entries in the order their keys were added: each a key's hash, the
-//! key and its value. Native code looks keys up, changes values and adds keys itself while
+//! less than its number of slots, and how its keys are hashed. Then the slots, each 0 for empty or
+//! an entry's number plus one, two to a word so that twice as many fit in the processor's cache.
+//! Then the entries in the order their keys were added: each a key's hash, the key and its value. Native code looks keys up, changes values and adds keys itself while
 //! the dict has one owner and room; everything else happens here.
 //!
-//! Keys are ints, strings or plain structs, a plain struct key being the address of a block of
-//! its own. Values are ints, floats, bools or strings, each one word. Which
-//! ones a dict holds is in its shape: the shapes after the string shape, one for each pair.
+//! Keys and values are ints, floats, bools and the like, each one word; strings; structs, tuples
+//! and enums held in the entry as their own words; or the address of a block of anything else.
+//! Which ones a dict holds is in its shape: the shapes after the string shape, one for each pair.
 //! A set is a dict whose values are nothing.
 
 use std::collections::hash_map::RandomState;
@@ -17,9 +17,7 @@ use std::sync::OnceLock;
 use fennec_syntax::Diagnostic;
 
 use super::heap::shown::Written;
-use super::heap::{
-    HEADER_WORDS, TEXT_HEADER_WORDS, release, same, shape_word, text_address, text_from_bytes,
-};
+use super::heap::{TEXT_HEADER_WORDS, release, same, shape_word, text_address, text_from_bytes};
 use super::{State, span, with};
 use crate::packed::Element;
 use crate::value::Value;
@@ -40,7 +38,10 @@ pub const LONGEST_PROBE: usize = 1024;
 pub const ENTRY_WORDS: usize = 3;
 
 /// The fewest slots a table has.
-const MIN_SLOTS: usize = 8;
+const MIN_SLOTS: usize = 16;
+
+/// One of the two slots in a word, and the biggest entry's number a slot holds.
+const HALF: u64 = 0xFFFF_FFFF;
 
 /// The hash a removed entry is given. Real hashes never have their top bit set.
 const REMOVED: u64 = u64::MAX;
@@ -145,9 +146,10 @@ pub enum Word {
     Str,
     /// What a set's keys have for values.
     Nothing,
-    /// A plain struct or enum as a key, by its layout's number, which native code knows. The
-    /// runtime goes by the shape of the key's block. A key held by a block, like a list, is this
-    /// to the runtime too (see `shape`).
+    /// As a key, a plain struct or enum in a block of its own, by its layout's number, which
+    /// native code knows: one that holds floats or blocks, which is hashed and compared by what it
+    /// holds. The runtime goes by the shape of the key's block. A key held by a block, like a
+    /// list, is this to the runtime too (see `shape`).
     Plain(u32),
     /// A string key held in the entry as its 24-byte header (see `super::text`): up to 23
     /// bytes in the header itself, or a block's address and length. Strings of 23 bytes or
@@ -161,9 +163,10 @@ pub enum Word {
     /// An `f32`, as the `f64` that's exactly its value: hashed and compared as a float is, and
     /// shown as the shortest text that reads back as that `f32`.
     F32,
-    /// As a value, one held in the entry itself, as the words a list holds an item of its kind
-    /// as: by the kind's number in `Tables::elements`, which says how many words it takes and
-    /// where among them it holds blocks. All zero holds nothing.
+    /// One held in the entry itself, as the words a list holds an item of its kind as: by the
+    /// kind's number in `Tables::elements`, which says how many words it takes and where among
+    /// them it holds blocks. All zero holds nothing. A key held so is of whole numbers and bools
+    /// only, however deep, so its words say what's equal: it's hashed and compared by them.
     InPlace(u32),
 }
 
@@ -201,14 +204,29 @@ const TOP_IN_PLACE_DICT: u64 = TOP_BLOCK_DICT - BLOCK_KINDS * KEYS.len() as u64;
 const IN_PLACE_KINDS: u64 = 1 << 19;
 /// How many kinds of key there are, which the shapes counted down from the top go round in.
 const KEY_KINDS: u64 = KEYS.len() as u64;
+
+/// The highest shape of a dict with `Word::InPlace` keys, which count down from here, below all
+/// those. Its kinds of key times the kinds of value would be too many to give each pair a shape,
+/// so a program numbers the pairs it has, in `Tables::dicts`.
+const TOP_NUMBERED_DICT: u64 = TOP_IN_PLACE_DICT - IN_PLACE_KINDS * KEYS.len() as u64;
+/// How many kinds of dict with keys in place a program can have.
+const NUMBERED_KINDS: u64 = 1 << 20;
 /// The shape just below every dict's that's counted down from the top.
-const BELOW_COUNTED_DOWN: u64 = TOP_IN_PLACE_DICT - IN_PLACE_KINDS * KEYS.len() as u64;
+const BELOW_COUNTED_DOWN: u64 = TOP_NUMBERED_DICT - NUMBERED_KINDS;
 
 /// How many shapes dicts take, after the string shape.
 pub const SHAPES: u64 = (KEYS.len() * VALUES.len()) as u64;
 
+/// The shape of dicts with the keys and values `Tables::dicts` has at `number`, whose keys are
+/// held in place, or `None` for more of those than a program can have.
+pub fn numbered_shape(number: usize) -> Option<u64> {
+    let number = u64::try_from(number).ok()?;
+    (number < NUMBERED_KINDS).then_some(TOP_NUMBERED_DICT - number)
+}
+
 /// The shape of dicts with these keys and values, counted from the string shape, or `None`
-/// for a pair native dicts don't hold.
+/// for a pair native dicts don't hold, or one with keys in place, which goes by its number (see
+/// [`numbered_shape`]).
 pub fn shape(str_shape: u64, key: Word, value: Word) -> Option<u64> {
     let plain = |word| if let Word::Plain(_) = word { Word::Plain(0) } else { word };
     // A key held by a block, like a list, is as a plain struct's is: its block says what it is.
@@ -238,27 +256,34 @@ fn kind(state: &State, block: &[u64]) -> Option<(Word, Word)> {
 pub(super) struct Layout {
     key: Word,
     value: Word,
-    /// How many words an entry takes. This is all a layout holds beside its kinds, as it was
-    /// when every value was a word: with anything more, the calls for a one-word dict built it
-    /// on the stack and passed it through memory, 30 instructions a call.
-    width: usize,
+    /// How many words an entry takes. A layout holds this and `value_at` as half a word each, no
+    /// more than it held when every value was a word: with anything more, the calls for a one-word
+    /// dict built it on the stack and passed it through memory, 30 instructions a call.
+    width: u32,
+    /// Where an entry's value is, from the entry's start: after its hash and its key's words.
+    value_at: u32,
 }
 
 impl Layout {
-    /// How many words an entry takes.
-    fn width(self) -> usize {
-        self.width
+    /// The layout of entries with a key of `key_words` words and a value of `value_words`.
+    fn of(key: Word, value: Word, key_words: usize, value_words: usize) -> Option<Layout> {
+        let value_at = u32::try_from(1 + key_words).ok()?;
+        Some(Layout { key, value, width: value_at.checked_add(u32::try_from(value_words).ok()?)?, value_at })
     }
 
-    /// Where an entry's value is, from the entry's start: after its hash and its key, which is
-    /// one word or a string's three.
+    /// How many words an entry takes.
+    fn width(self) -> usize {
+        usize::try_from(self.width).unwrap_or(usize::MAX)
+    }
+
+    /// Where an entry's value is, from the entry's start.
     fn value_at(self) -> usize {
-        if self.key == Word::Text { HEADER_ENTRY_WORDS - 1 } else { ENTRY_WORDS - 1 }
+        usize::try_from(self.value_at).unwrap_or(usize::MAX)
     }
 
     /// How many words the value takes: one, but for a value held in place.
     fn value_words(self) -> usize {
-        self.width - self.value_at()
+        self.width() - self.value_at()
     }
 
     /// Whether the value is held in the entry as its own words (`Word::InPlace`).
@@ -291,18 +316,45 @@ fn shape_layout(state: &State, shape: u64) -> Option<Layout> {
         let at = TOP_BLOCK_DICT.checked_sub(shape)?;
         let key = *KEYS.get(usize::try_from(at % KEY_KINDS).ok()?)?;
         (key, Word::Block(u32::try_from(at / KEY_KINDS).ok()?))
+    } else if shape <= TOP_NUMBERED_DICT {
+        return numbered_layout(state, TOP_NUMBERED_DICT - shape).copied();
     } else {
         // Of values in place, counted down from below those: an entry is as wide as its key and
         // the value's kind.
         let at = TOP_IN_PLACE_DICT - shape;
         let key = *KEYS.get(usize::try_from(at % KEY_KINDS).ok()?)?;
         let number = u32::try_from(at / KEY_KINDS).ok()?;
-        let key_words = if key == Word::Text { HEADER_ENTRY_WORDS } else { ENTRY_WORDS } - 1;
-        let width = key_words + words_in_place(state, number)?;
-        return Some(Layout { key, value: Word::InPlace(number), width });
+        let value_words = words_in_place(state, number)?;
+        return Layout::of(key, Word::InPlace(number), one_kind_of_key_words(key), value_words);
     };
-    let width = if key == Word::Text { HEADER_ENTRY_WORDS } else { ENTRY_WORDS };
-    Some(Layout { key, value, width })
+    Layout::of(key, value, one_kind_of_key_words(key), 1)
+}
+
+/// How many words a key that's not held in place takes: a string's three, or one.
+fn one_kind_of_key_words(key: Word) -> usize {
+    if key == Word::Text { HEADER_ENTRY_WORDS - 2 } else { 1 }
+}
+
+/// How a dict with keys in place lays out its entries, by the number of its keys and values in
+/// `Tables::dicts`, when the run has it. Out of line, and given back by where it is, so reading
+/// the other kinds' layouts stays a few tests.
+#[inline(never)]
+fn numbered_layout(state: &State, number: u64) -> Option<&Layout> {
+    let layouts = state.numbered_dicts.get_or_init(|| {
+        let laid = |(key, value): &(Word, Word)| {
+            let words = |word: Word| match word {
+                // A key may have no words, as a struct with no fields has: every one is equal.
+                Word::InPlace(number) => {
+                    state.tables.elements.get(usize::try_from(number).ok()?).map(|element| element.words())
+                }
+                word => Some(one_kind_of_key_words(word)),
+            };
+            let value_words = words(*value).filter(|words| *words > 0)?;
+            Layout::of(*key, *value, words(*key)?, value_words)
+        };
+        state.tables.dicts.iter().map(laid).collect()
+    });
+    layouts.get(usize::try_from(number).ok()?)?.as_ref()
 }
 
 /// How many words a value of this kind takes held in place: as many as its kind of item takes in
@@ -323,10 +375,12 @@ fn words_in_place(state: &State, number: u32) -> Option<usize> {
     Some(words).filter(|words| *words > 0)
 }
 
-/// What the keys and values of a dict of this shape are, when the shape is a dict's.
+/// What the keys and values of a dict of this shape are, when the shape is a dict's whose keys
+/// aren't held in place. Native code inlines this into its loops, so its tests are in the order that
+/// leaves `k_nucleotide` fastest: with the first two the other way about, it took 6% longer.
 fn shape_kinds(str_shape: u64, shape: u64) -> Option<(Word, Word)> {
     let count = u64::try_from(KEYS.len()).ok()?;
-    if shape > BELOW_COUNTED_DOWN {
+    if shape > TOP_NUMBERED_DICT {
         if shape > TOP_BLOCK_DICT {
             return None;
         }
@@ -337,12 +391,13 @@ fn shape_kinds(str_shape: u64, shape: u64) -> Option<(Word, Word)> {
         let number = u32::try_from(at / count).ok()?;
         return Some((key, if in_place { Word::InPlace(number) } else { Word::Block(number) }));
     }
+    // One whose keys are in place is far past the last pair of a key and a value.
     let at = usize::try_from(shape.checked_sub(str_shape + 1)?).ok()?;
     Some((*KEYS.get(at / VALUES.len())?, *VALUES.get(at % VALUES.len())?))
 }
 
-/// The kind of item a value held in place is laid out as.
-fn value_element(state: &State, value: Word) -> Option<std::rc::Rc<Element>> {
+/// The kind of item a key or a value held in place is laid out as.
+fn element_in_place(state: &State, value: Word) -> Option<std::rc::Rc<Element>> {
     let Word::InPlace(number) = value else { return None };
     state.tables.elements.get(usize::try_from(number).ok()?).cloned()
 }
@@ -381,14 +436,14 @@ pub(super) fn is_set(state: &State, block: &[u64]) -> bool {
     kind(state, block).is_some_and(|(_, value)| value == Word::Nothing)
 }
 
-/// How many keys a table with `slots` slots holds before it grows: half as many as its slots, and
-/// two more, so the smallest table holds six. The fuller a table, the more slots a lookup walks past,
-/// and the worse the processor guesses how many: at three quarters full, `struct_keys` and
-/// `k_nucleotide` took a fifth longer. A block has room for only as many entries as its table holds,
-/// so emptier slots don't make programs hold more: those two peak lower than they did. Native code
-/// works it out the same way.
+/// How many keys a table with `slots` slots holds before it grows: a quarter as many as its slots,
+/// and two more, so the smallest table holds six. The fuller a table, the more slots a lookup walks
+/// past, and the worse the processor guesses how many: at three quarters full, `struct_keys` and
+/// `k_nucleotide` took a fifth longer than at half, and at half they took a twentieth longer than
+/// now. A slot is only 4 bytes, and a block has room for only as many entries as its table holds, so
+/// emptier slots don't make programs hold more. Native code works it out the same way.
 pub fn capacity(slots: usize) -> usize {
-    slots / 2 + 2
+    slots / 4 + 2
 }
 
 /// An int key's hash. Native code works it out the same way.
@@ -430,18 +485,6 @@ fn finish(hash: u64) -> u64 {
     hash >> 1
 }
 
-/// Whether a plain key is hashed by what it holds rather than by its words.
-pub(super) fn by_what_it_holds(element: &Element) -> bool {
-    match element {
-        Element::Float | Element::F32 => true,
-        Element::Struct { fields, .. } => fields.iter().any(|(_, field)| by_what_it_holds(field)),
-        Element::Enum { cases, .. } => {
-            cases.iter().any(|(_, fields)| fields.iter().any(|(_, field)| by_what_it_holds(field)))
-        }
-        other => super::heap::holds_blocks(other),
-    }
-}
-
 /// `dict[key]`'s entry for a plain key that's hashed by what it holds, or 0. The key's block stays
 /// the caller's.
 pub extern "C" fn find_by_value(dict: i64, key: i64) -> i64 {
@@ -453,7 +496,7 @@ pub extern "C" fn find_by_value(dict: i64, key: i64) -> i64 {
         match find(state, block, layout, &word, hash) {
             Probe::Found(entry) => {
                 let mask = block.get(4).and_then(|mask| usize::try_from(*mask).ok()).unwrap_or(0);
-                let at = DICT_HEADER_WORDS + mask + 1 + entry * layout.width();
+                let at = DICT_HEADER_WORDS + slot_words(mask + 1) + entry * layout.width();
                 block.get(at).map_or(0, |place| i64::try_from(std::ptr::from_ref(place).addr()).unwrap_or(0))
             }
             Probe::Empty(_) => 0,
@@ -485,14 +528,9 @@ fn hash_key(state: &State, key_word: Word, key: &[u64], how: Hashing) -> u64 {
     }
     if let Word::Plain(_) = key_word {
         let block = state.heap.block(first).unwrap_or_default();
-        let shape = shape_word(block);
-        let is_bytes = shape == Some(super::heap::BYTES_SHAPE);
-        // Blocks or floats in a key go by what they hold, not by their words: worked out for each
-        // of the program's shapes as it starts. A list, set or dict has none of those shapes, and
-        // always goes by what it holds.
-        let known = shape.and_then(|shape| state.keys_by_value.get(usize::try_from(shape).ok()?)).copied();
-        let by_value = !is_bytes && known.unwrap_or(true);
-        if by_value {
+        // A key in a block holds floats or blocks, or is one, as a list is, so it goes by what it
+        // holds and not by its words.
+        if shape_word(block) != Some(super::heap::BYTES_SHAPE) {
             // Read into a tree, hashed and let go of with a call for each level it holds, which
             // takes as much stack as the key is deep.
             return super::heap::with_room_to_read(|| {
@@ -509,22 +547,24 @@ fn hash_key(state: &State, key_word: Word, key: &[u64], how: Hashing) -> u64 {
         }
         // Bytes go by their length and the words it takes up, as they're compared, not by any
         // room after them.
-        let bytes;
-        let words = if is_bytes {
-            bytes = super::bytes::words_of(block);
-            &bytes[..]
-        } else {
-            block.get(HEADER_WORDS..).unwrap_or_default()
-        };
-        return match how {
-            Hashing::Fast => hash_words(words),
-            Hashing::Strong => strong_hash(u64::try_from(words.len()).unwrap_or(0), words),
-        };
+        return hash_key_words(&super::bytes::words_of(block), how);
+    }
+    if let Word::InPlace(_) = key_word {
+        return hash_key_words(key, how);
     }
     match key_word {
         Word::Str => hash_block_text(state, first, how),
         Word::Text => hash_header(state, key, how),
         _ => one_word(first),
+    }
+}
+
+/// The hash of a key that goes by its words, however many it has. Native code works it out the
+/// same way.
+fn hash_key_words(words: &[u64], how: Hashing) -> u64 {
+    match how {
+        Hashing::Fast => hash_words(words),
+        Hashing::Strong => strong_hash(u64::try_from(words.len()).unwrap_or(0), words),
     }
 }
 
@@ -595,10 +635,42 @@ fn entries(block: &[u64], width: usize) -> Vec<u64> {
     live
 }
 
+/// How many words a table's slots take, two to a word.
+fn slot_words(slots: usize) -> usize {
+    slots / 2
+}
+
+/// Where a dict's entries start among its block's words.
+fn entries_at(block: &[u64]) -> usize {
+    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
+    DICT_HEADER_WORDS + slot_words(slots)
+}
+
+/// The entry a slot is taken by, or `None` for an empty one. Of a word's two slots the first is its
+/// low half, which comes first in memory on every processor Fennec builds for: native code reads a
+/// slot as 32 bits of its own.
+fn slot_entry(block: &[u64], slot: usize) -> Option<usize> {
+    let word = block.get(DICT_HEADER_WORDS + slot / 2)?;
+    usize::try_from(word >> (32 * (slot % 2)) & HALF).ok()?.checked_sub(1)
+}
+
+/// The word an empty slot is in, and what that word is once the slot is taken by `entry`.
+fn slot_taken(block: &[u64], slot: usize, entry: usize) -> Option<(usize, u64)> {
+    let at = DICT_HEADER_WORDS + slot / 2;
+    let number = u64::try_from(entry + 1).ok()?;
+    Some((at, block.get(at)? + (number << (32 * (slot % 2)))))
+}
+
+/// Has an empty slot taken by `entry`.
+fn take_slot(block: &mut [u64], slot: usize, entry: usize) -> Option<()> {
+    let (at, word) = slot_taken(block, slot, entry)?;
+    *block.get_mut(at)? = word;
+    Some(())
+}
+
 /// The words of every entry a dict's block has used, those removed since among them.
 fn entry_words(block: &[u64], width: usize) -> &[u64] {
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     block.get(start..start + entries_used(block) * width).unwrap_or_default()
 }
 
@@ -646,9 +718,7 @@ fn fill(
     }
     let Some(layout) = shape_layout(state, shape) else { return };
     let strong = strongly_hashed(state, layout, entries.to_vec());
-    if let Some(taken) = block.get_mut(DICT_HEADER_WORDS..DICT_HEADER_WORDS + slots) {
-        taken.fill(0);
-    }
+    block.fill(0);
     let placed = place_entries(block, (shape, slots, Hashing::Strong), width, &strong);
     debug_assert!(placed, "the strong hash places everything");
 }
@@ -672,21 +742,29 @@ fn strengthen(state: &mut State, at: u64, layout: Layout) -> Option<()> {
     let live = entries(block, layout.width());
     let strong = strongly_hashed(state, layout, live);
     let block = state.heap.block_mut(at)?;
-    block.get_mut(DICT_HEADER_WORDS..DICT_HEADER_WORDS + slots)?.fill(0);
+    block.fill(0);
     place_entries(block, (shape, slots, Hashing::Strong), layout.width(), &strong);
     Some(())
 }
 
+/// How many slots a new table has, with room for at least `room` keys and all `live`: as many as
+/// there can be, when `room` is more than a slot can count to and `live` isn't. `None` when `live`
+/// is too, past two thousand million keys, which take 80 gigabytes.
+fn slots_for(live: usize, room: usize) -> Option<usize> {
+    let countable = |slots| u64::try_from(capacity(slots)).is_ok_and(|most| most <= HALF);
+    let mut slots = MIN_SLOTS;
+    while capacity(slots) < room.max(live) && countable(slots * 2) {
+        slots *= 2;
+    }
+    let holds = capacity(slots);
+    (holds >= room.max(live) || holds > live).then_some(slots)
+}
+
 /// A dict's new block, not filled in yet, with room for at least `room` keys and all `live`.
 fn with_room(state: &mut State, width: usize, live: usize, room: usize) -> (Box<[u64]>, usize) {
-    let mut slots = MIN_SLOTS;
-    while capacity(slots) < room.max(live) {
-        slots = slots.saturating_mul(2);
-        if slots == usize::MAX {
-            super::heap::too_big();
-        }
-    }
-    (state.heap.fresh(super::heap::words_for(DICT_HEADER_WORDS + slots, capacity(slots), width)), slots)
+    let Some(slots) = slots_for(live, room) else { super::heap::too_big() };
+    let before = DICT_HEADER_WORDS + slot_words(slots);
+    (state.heap.fresh(super::heap::words_for(before, capacity(slots), width)), slots)
 }
 
 /// Fills in a new block with its header and `entries`, each `width` words and none removed, in
@@ -703,23 +781,21 @@ fn place_entries(
     if let Some(header) = block.get_mut(..DICT_HEADER_WORDS) {
         header.copy_from_slice(&[1, shape, count(live), count(live), count(slots - 1), how.word()]);
     }
-    let start = DICT_HEADER_WORDS + slots;
+    let start = DICT_HEADER_WORDS + slot_words(slots);
     let Some(moved) = block.get_mut(start..start + entries.len()) else { return true };
     moved.copy_from_slice(entries);
     let (taken, moved) = block.split_at_mut(start);
-    let taken = taken.get_mut(DICT_HEADER_WORDS..).unwrap_or_default();
     for (at, entry) in moved.chunks_exact(width.max(1)).take(live).enumerate() {
         let hash = entry.first().copied().unwrap_or(0);
         let mut slot = usize::try_from(hash).unwrap_or(0) & (slots - 1);
-        while taken.get(slot).is_some_and(|taken| *taken != 0) {
+        while slot_entry(taken, slot).is_some() {
             slot = (slot + 1) & (slots - 1);
             if how == Hashing::Fast && too_far(hash, slot, slots - 1) {
                 return false;
             }
         }
-        if let Some(taken) = taken.get_mut(slot) {
-            *taken = count(at + 1);
-        }
+        let took = take_slot(taken, slot, at);
+        debug_assert!(took.is_some(), "an empty slot is one of the block's");
     }
     true
 }
@@ -732,7 +808,7 @@ fn grown(state: &mut State, at: u64, shape: u64, width: usize) -> Option<u64> {
     let block = state.heap.block(at)?;
     let slots = usize::try_from(*block.get(4)?).ok()? + 1;
     let used = usize::try_from(*block.get(3)?).ok()?;
-    let start = DICT_HEADER_WORDS + slots;
+    let start = DICT_HEADER_WORDS + slot_words(slots);
     let how = Hashing::of(block);
     let words = block.get(start..start + used * width)?;
     // With nothing removed, the entries move across as they are; otherwise those left are
@@ -760,11 +836,10 @@ enum Probe {
 
 fn find(state: &State, block: &[u64], layout: Layout, key: &[u64], hash: u64) -> Probe {
     let mask = block.get(4).and_then(|mask| usize::try_from(*mask).ok()).unwrap_or(0);
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     loop {
-        let taken = block.get(DICT_HEADER_WORDS + slot).and_then(|taken| usize::try_from(*taken).ok());
-        let Some(entry) = taken.and_then(|taken| taken.checked_sub(1)) else { return Probe::Empty(slot) };
+        let Some(entry) = slot_entry(block, slot) else { return Probe::Empty(slot) };
         let at = start + entry * layout.width();
         if block.get(at) == Some(&hash)
             && block
@@ -780,7 +855,7 @@ fn find(state: &State, block: &[u64], layout: Layout, key: &[u64], hash: u64) ->
 /// Where entry number `entry`'s value is in a dict's block.
 fn value_place(block: &[u64], layout: Layout, entry: usize) -> Option<usize> {
     let mask = usize::try_from(*block.get(4)?).ok()?;
-    Some(DICT_HEADER_WORDS + mask + 1 + entry * layout.width() + layout.value_at())
+    Some(DICT_HEADER_WORDS + slot_words(mask + 1) + entry * layout.width() + layout.value_at())
 }
 
 /// How many words of a string key's text are packed on the stack to look it up: 128 bytes.
@@ -878,12 +953,11 @@ fn find_text(state: &State, block: &[u64], key: &KeyText) -> Option<(Probe, u64)
     let chars = key.chars;
     let hash = text_hash(Hashing::of(block), length, words);
     let mask = usize::try_from(*block.get(4)?).ok()?;
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let header = [length, u64::try_from(chars).ok()?];
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     loop {
-        let taken = block.get(DICT_HEADER_WORDS + slot).and_then(|taken| usize::try_from(*taken).ok());
-        let Some(entry) = taken.and_then(|taken| taken.checked_sub(1)) else {
+        let Some(entry) = slot_entry(block, slot) else {
             return Some((Probe::Empty(slot), hash));
         };
         let at = start + entry * width;
@@ -1141,7 +1215,7 @@ fn set_in(state: &mut State, dict: i64, key: i64, value: i64) -> Option<i64> {
 /// grew, copied or changed the dict leaves `set` to do it.
 pub extern "C" fn set_found(dict: i64, entry: i64, key: i64, value: i64) -> i64 {
     with(|state| {
-        set_at_entry(state, dict, entry, key.cast_unsigned(), value.cast_unsigned())
+        set_at_entry(state, dict, entry, &[key.cast_unsigned()], value.cast_unsigned())
             .or_else(|| set_in(state, dict, key, value))
             .unwrap_or(dict)
     })
@@ -1149,26 +1223,26 @@ pub extern "C" fn set_found(dict: i64, entry: i64, key: i64, value: i64) -> i64 
 
 /// `set_found`'s write in place, `None` having changed nothing for anything but a marked dict with
 /// one owner whose live entry at `entry` holds `key`.
-fn set_at_entry(state: &mut State, dict: i64, entry: i64, key: u64, value: u64) -> Option<i64> {
+fn set_at_entry(state: &mut State, dict: i64, entry: i64, key: &[u64], value: u64) -> Option<i64> {
     let at = u64::try_from(dict).ok()?;
     let block = state.heap.block(at)?;
     if entry == 0 || !super::lists::marked_alone(block) {
         return None;
     }
     let layout = layout(state, block)?;
-    if layout.width() != 3 || layout.in_place() {
+    if key.len() + 2 != layout.width() || layout.in_place() {
         return None;
     }
     let mask = usize::try_from(*block.get(4)?).ok()?;
     let used = usize::try_from(*block.get(3)?).ok()?;
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let bytes = usize::try_from(entry.cast_unsigned().checked_sub(at)?).ok()?;
     let word = (bytes % 8 == 0).then_some(bytes / 8)?;
     let number = word.checked_sub(start)?;
     if number % layout.width() != 0 || number / layout.width() >= used {
         return None;
     }
-    if block.get(word) == Some(&REMOVED) || block.get(word + 1) != Some(&key) {
+    if block.get(word) == Some(&REMOVED) || block.get(word + 1..word + layout.value_at()) != Some(key) {
         return None;
     }
     let owned = layout.value.owned();
@@ -1176,7 +1250,7 @@ fn set_at_entry(state: &mut State, dict: i64, entry: i64, key: u64, value: u64) 
     if owned {
         release(state, old);
     }
-    if let Some(address) = key_block(layout.key, &[key]) {
+    if let Some(address) = key_block(layout.key, key) {
         release(state, address);
     }
     if state.heap.counting() {
@@ -1208,7 +1282,7 @@ fn live_entry_of_alone(state: &State, dict: i64, entry: i64) -> Option<()> {
 fn entry_word(block: &[u64], at: u64, layout: Layout, entry: i64) -> Option<usize> {
     let mask = usize::try_from(*block.get(4)?).ok()?;
     let used = usize::try_from(*block.get(3)?).ok()?;
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let bytes = usize::try_from(entry.cast_unsigned().checked_sub(at)?).ok()?;
     let word = (bytes % 8 == 0).then_some(bytes / 8)?;
     let number = word.checked_sub(start)?;
@@ -1251,7 +1325,7 @@ fn entry_saved(state: &mut State, dict: i64, entry: i64) -> Option<()> {
     // Which of the value's words hold blocks: as its kind of item says, or the one word of a
     // value that's a block itself.
     let mut holding = Vec::new();
-    match value_element(state, layout.value) {
+    match element_in_place(state, layout.value) {
         Some(element) => super::heap::boxed_words(&element, &value, &mut 0, &mut holding),
         None if layout.value.owned() => holding.push(0),
         None => {}
@@ -1335,7 +1409,7 @@ fn set_words(state: &mut State, dict: i64, key: &[u64], value: u64) -> Option<i6
         hash = hash_key(state, layout.key, key, Hashing::Strong);
         probe = find(state, block, layout, key, hash);
     }
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let block = state.heap.block_mut(at)?;
     match probe {
         Probe::Found(entry) => {
@@ -1350,7 +1424,7 @@ fn set_words(state: &mut State, dict: i64, key: &[u64], value: u64) -> Option<i6
         }
         Probe::Empty(slot) => {
             let used = usize::try_from(*block.get(3)?).ok()?;
-            *block.get_mut(DICT_HEADER_WORDS + slot)? = u64::try_from(used + 1).ok()?;
+            take_slot(block, slot, used)?;
             let entry = start + used * layout.width();
             let words = block.get_mut(entry..entry + layout.width())?;
             let (hash_word, rest) = words.split_first_mut()?;
@@ -1431,7 +1505,7 @@ fn set_marked(state: &mut State, at: u64, layout: Layout, key: &[u64], value: u6
     let hash = hash_key(state, layout.key, key, how);
     let mask = usize::try_from(*block.get(4)?).ok()?;
     let (keys, used) = (*block.get(2)?, usize::try_from(*block.get(3)?).ok()?);
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     match find(state, block, layout, key, hash) {
         Probe::Found(entry) => {
             let owned = layout.value.owned();
@@ -1454,7 +1528,8 @@ fn set_marked(state: &mut State, at: u64, layout: Layout, key: &[u64], value: u6
             for (offset, word) in words.enumerate() {
                 noted_write(state, at, entry + offset, word, false)?;
             }
-            noted_write(state, at, DICT_HEADER_WORDS + slot, count(used + 1), false)?;
+            let (word, taken) = slot_taken(state.heap.block(at)?, slot, used)?;
+            noted_write(state, at, word, taken, false)?;
             noted_write(state, at, 2, keys + 1, false)?;
             noted_write(state, at, 3, count(used + 1), false)?;
         }
@@ -1501,10 +1576,10 @@ fn set_inline(state: &mut State, dict: i64, key: [u64; 3], value: u64) -> Option
     if used >= capacity(mask + 1) {
         return None;
     }
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     // Inline headers are equal exactly when their words are, and never equal a block's.
-    while let Some(entry) = usize::try_from(*block.get(DICT_HEADER_WORDS + slot)?).ok()?.checked_sub(1) {
+    while let Some(entry) = slot_entry(block, slot) {
         let at = start + entry * HEADER_ENTRY_WORDS;
         let words =
             <&mut [u64; HEADER_ENTRY_WORDS]>::try_from(block.get_mut(at..at + HEADER_ENTRY_WORDS)?).ok()?;
@@ -1520,7 +1595,7 @@ fn set_inline(state: &mut State, dict: i64, key: [u64; 3], value: u64) -> Option
     if too_far(hash, slot, mask) {
         return None;
     }
-    *block.get_mut(DICT_HEADER_WORDS + slot)? = u64::try_from(used + 1).ok()?;
+    take_slot(block, slot, used)?;
     let at = start + used * HEADER_ENTRY_WORDS;
     let [a, b, c] = key;
     *<&mut [u64; HEADER_ENTRY_WORDS]>::try_from(block.get_mut(at..at + HEADER_ENTRY_WORDS)?).ok()? =
@@ -1554,7 +1629,7 @@ fn retain_in_place(state: &mut State, layout: Layout, entry: &[u64]) {
 /// each one the value's words hold, as its kind of item says.
 fn held_in_place(state: &State, layout: Layout, entry: &[u64]) -> Vec<u64> {
     let mut held: Vec<u64> = key_block(layout.key, key_of(layout, entry)).into_iter().collect();
-    if let Some(element) = value_element(state, layout.value) {
+    if let Some(element) = element_in_place(state, layout.value) {
         super::heap::held_addresses(&element, value_words(layout, entry), &mut held);
     }
     held
@@ -1612,6 +1687,7 @@ fn doesnt_fit(what: &str) {
 }
 
 const SET_AS_A_WORD: &str = "a dict that holds its values in place was set a value of one word";
+const KEY_IN_PLACE: &str = "a dict that doesn't hold its keys in place was given a key's words";
 const NO_SHAPE: &str = "a dict was made of a shape that's no dict's: no kind of key and value has it";
 const SET_IN_PLACE: &str = "a dict of one-word values was set a value held in place";
 const TAKEN_AS_A_WORD: &str = "a value was taken as one word out of a dict that holds its values in place";
@@ -1643,13 +1719,13 @@ fn take<const IN_PLACE: bool>(state: &mut State, at: u64, key: &[u64]) -> Option
     let hash = hash_key(state, layout.key, key, Hashing::of(block));
     let mask = usize::try_from(*block.get(4)?).ok()?;
     let Probe::Found(entry) = find(state, block, layout, key, hash) else { return Some(Taken::Missing) };
-    let place = DICT_HEADER_WORDS + mask + 1 + entry * layout.width();
+    let place = DICT_HEADER_WORDS + slot_words(mask + 1) + entry * layout.width();
     let removed = block.get(place..place + layout.width())?;
     let held = key_block(layout.key, key_of(layout, removed));
     // A value in place leaves as its words, in this thread's buffer for whoever took it out, with
     // the owners they hold: there's no one word to give back.
     let mut holding = Vec::new();
-    let value = match value_element(state, layout.value) {
+    let value = match element_in_place(state, layout.value) {
         // Before anything changes: the value would come out where this call's caller doesn't look.
         Some(_) if !IN_PLACE => {
             doesnt_fit(TAKEN_AS_A_WORD);
@@ -1759,23 +1835,26 @@ thread_local! {
 /// or out of one: native code puts the value's words here before `fennec_dict_set_words`, and
 /// finds them here after `fennec_dict_pop_words`. The runtime reads only its own memory, so a
 /// value of several words can't come as a pointer into native code's. Each word is a cell, as
-/// native code writes them where Rust can't see.
+/// native code writes them where Rust can't see. A key held in place comes the same way, to the
+/// calls named `…_key`, with the value's words after its own.
 ///
-/// It's the run's own, kept with the runtime's state, and made the first time it's wanted: as
-/// long as the widest kind of item this run has, so any value one of its dicts holds in place
-/// fits. Native code writes a value's words before the runtime can look at how wide it is, so a
+/// It's the run's own, kept with the runtime's state, and made the first time it's wanted: twice
+/// as long as the widest kind of item this run has, so any key and value its dicts hold in place
+/// fit. Native code writes a value's words before the runtime can look at how wide it is, so a
 /// buffer left by another run, of a narrower kind, would be written past its end.
 pub(super) fn value_buffer_of<T>(state: &State, with: impl FnOnce(&[std::cell::Cell<u64>]) -> T) -> T {
     let buffer = state.dict_value.get_or_init(|| {
         let widest = state.tables.elements.iter().map(|element| element.words()).max().unwrap_or(0);
-        (0..widest.max(1)).map(|_| std::cell::Cell::new(0)).collect()
+        // A key held in place goes in here too, with its value after it.
+        (0..2 * widest.max(1)).map(|_| std::cell::Cell::new(0)).collect()
     });
     with(buffer)
 }
 
-/// A dict's value in place is wider than this run's buffer, which is as long as the widest kind
-/// of item the run had when the buffer was first wanted. Every dict native code makes names one of those kinds, so this is
-/// a bug in Fennec: stopping says so, where going on would lose a write or hand back half a value.
+/// A dict's key and value in place are wider than this run's buffer, which has room for two of the
+/// widest kind of item the run had when the buffer was first wanted. Every dict native code makes
+/// names one of those kinds, so this is a bug in Fennec: stopping says so, where going on would lose
+/// a write or hand back half a value.
 fn too_wide_for_the_buffer() {
     // The fuzzer hands made-up dicts on purpose, and goes on.
     if !super::made_up_inputs() {
@@ -1783,10 +1862,11 @@ fn too_wide_for_the_buffer() {
     }
 }
 
-/// The first `count` words of this thread's buffer for a value held in place, if it's that long.
-fn buffered(state: &State, count: usize) -> Option<Vec<u64>> {
+/// The words of this thread's buffer for a value held in place from `from` on, `count` of them, if
+/// it's that long.
+fn buffered(state: &State, from: usize, count: usize) -> Option<Vec<u64>> {
     value_buffer_of(state, |buffer| {
-        buffer.get(..count).map(|words| words.iter().map(std::cell::Cell::get).collect())
+        buffer.get(from..from + count).map(|words| words.iter().map(std::cell::Cell::get).collect())
     })
 }
 
@@ -1803,7 +1883,7 @@ pub extern "C" fn value_buffer() -> i64 {
 /// dict's. On a dict of one-word values it's the wrong call, which stops the program.
 pub extern "C" fn set_in_place(dict: i64, key: i64) -> i64 {
     super::made_with("fennec_dict_set_words", |state| {
-        set_buffered(state, dict, &[key.cast_unsigned()]).unwrap_or(dict)
+        set_buffered(state, dict, &[key.cast_unsigned()], 0).unwrap_or(dict)
     })
 }
 
@@ -1817,11 +1897,11 @@ pub extern "C" fn set_in_place_header(dict: i64, a: u64, b: u64, c: u64) -> i64 
             .and_then(|block| kind(state, block))
             .map(|(key, _)| key);
         let set = match key_word {
-            Some(Word::Text) => set_buffered(state, dict, &[a, b, c]),
+            Some(Word::Text) => set_buffered(state, dict, &[a, b, c], 0),
             // Held by its block's address: the block the header names, or one made for it.
             Some(Word::Str) => {
-                let key = super::text::block(a, b, c).cast_unsigned();
-                set_buffered(state, dict, &[key])
+                let key = super::text::taken_as_block(state, [a, b, c]);
+                set_buffered(state, dict, &[key], 0)
             }
             _ => None,
         };
@@ -1829,8 +1909,73 @@ pub extern "C" fn set_in_place_header(dict: i64, a: u64, b: u64, c: u64) -> i64 
     })
 }
 
+/// The words of the key a call was given in this thread's buffer, for a dict or set at `at` that
+/// holds its keys in place. `None` for any other, which is a bug in Fennec, as `doesnt_fit` says.
+fn key_in_buffer(state: &State, at: i64) -> Option<Vec<u64>> {
+    let layout = layout(state, state.heap.block(u64::try_from(at).ok()?)?)?;
+    if !matches!(layout.key, Word::InPlace(_)) {
+        doesnt_fit(KEY_IN_PLACE);
+        return None;
+    }
+    let key = buffered(state, 0, layout.value_at() - 1);
+    if key.is_none() {
+        too_wide_for_the_buffer();
+    }
+    key
+}
+
+/// `fennec_dict_set_key(dict, entry, value)`: `dict[key] = value` for a dict of one-word values that
+/// holds its keys in place, the key's words being in this thread's buffer. `entry` is where native
+/// code's lookup just found the key, or 0, as `set_found` takes it.
+pub extern "C" fn set_by_key(dict: i64, entry: i64, value: i64) -> i64 {
+    super::made_with("fennec_dict_set_key", |state| {
+        let Some(key) = key_in_buffer(state, dict) else { return dict };
+        let value = value.cast_unsigned();
+        set_at_entry(state, dict, entry, &key, value)
+            .or_else(|| set_words(state, dict, &key, value))
+            .unwrap_or(dict)
+    })
+}
+
+/// `fennec_dict_set_words_key(dict)`: `set_in_place` for a dict that holds its keys in place too, the
+/// key's words being in this thread's buffer and the value's after them.
+pub extern "C" fn set_in_place_by_key(dict: i64) -> i64 {
+    super::made_with("fennec_dict_set_words_key", |state| {
+        let Some(key) = key_in_buffer(state, dict) else { return dict };
+        set_buffered(state, dict, &key, key.len()).unwrap_or(dict)
+    })
+}
+
+/// `fennec_dict_pop_key(dict, start, end)`: `pop` for a dict that holds its keys in place, the key's
+/// words being in this thread's buffer.
+pub extern "C" fn pop_by_key(dict: i64, start: i64, end: i64) -> i64 {
+    let key = with(|state| key_in_buffer(state, dict)).unwrap_or_default();
+    pop_words::<false>(dict, &key, Key::Lent, (start, end))
+}
+
+/// `fennec_dict_pop_words_key(dict, start, end)`: `pop_in_place` for a dict that holds its keys in
+/// place too, the key's words being in this thread's buffer, where the value's are left.
+pub extern "C" fn pop_in_place_by_key(dict: i64, start: i64, end: i64) -> i64 {
+    let key = with(|state| key_in_buffer(state, dict)).unwrap_or_default();
+    pop_words::<true>(dict, &key, Key::Lent, (start, end))
+}
+
+/// `fennec_set_remove_key(set)`: `set_remove` for a set that holds its keys in place, the key's words
+/// being in this thread's buffer.
+pub extern "C" fn set_remove_by_key(set: i64) -> i64 {
+    let key = with(|state| key_in_buffer(state, set)).unwrap_or_default();
+    remove_words("fennec_set_remove_key", set, &key, Key::Lent)
+}
+
+/// `fennec_dict_missing_key(dict, start, end)`: `missing` for a dict that holds its keys in place, the
+/// key's words being in this thread's buffer.
+pub extern "C" fn missing_by_key(dict: i64, start: i64, end: i64) {
+    let key = with(|state| key_in_buffer(state, dict)).unwrap_or_default();
+    missing_words(dict, &key, Key::Lent, (start, end));
+}
+
 /// `dict[key] = value` for a dict that holds its values in place, the value's words being in this
-/// run's buffer: takes over the owners `dict`, a key held in a block and the value's words had,
+/// run's buffer from `from` on: takes over the owners `dict`, a key held in a block and the value's words had,
 /// and gives back the dict's. `None`, having changed nothing, for a key of the wrong width.
 ///
 /// A new key in a dict that's this thread's alone is what native code calls this for, so that's
@@ -1839,7 +1984,7 @@ pub extern "C" fn set_in_place_header(dict: i64, a: u64, b: u64, c: u64) -> i64 
 /// only where a value is replaced or the dict is marked. There the words are copied out of the
 /// buffer first and are in the entry before anything is let go of: letting go of the value
 /// replaced may run a program's own code, which may use the buffer again.
-fn set_buffered(state: &mut State, dict: i64, key: &[u64]) -> Option<i64> {
+fn set_buffered(state: &mut State, dict: i64, key: &[u64], from: usize) -> Option<i64> {
     let at = u64::try_from(dict).ok()?;
     let block = state.heap.block(at)?;
     let layout = layout(state, block)?;
@@ -1850,7 +1995,7 @@ fn set_buffered(state: &mut State, dict: i64, key: &[u64]) -> Option<i64> {
     let marked = super::lists::marked_alone(block);
     let count = layout.value_words();
     // The buffer holds a whole value of this kind, or nothing is read from it.
-    if value_buffer_of(state, <[std::cell::Cell<u64>]>::len) < count {
+    if value_buffer_of(state, <[std::cell::Cell<u64>]>::len) < from + count {
         too_wide_for_the_buffer();
         return None;
     }
@@ -1858,18 +2003,18 @@ fn set_buffered(state: &mut State, dict: i64, key: &[u64]) -> Option<i64> {
         return None;
     }
     if marked {
-        let element = value_element(state, layout.value)?;
-        let value = buffered(state, count)?;
+        let element = element_in_place(state, layout.value)?;
+        let value = buffered(state, from, count)?;
         if let Some(changed) = set_marked_wide(state, at, (layout, &element), key, &value) {
             return Some(changed);
         }
     }
     let (at, hash, probe, mask) = ready_for(state, at, layout, key)?;
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     match probe {
         Probe::Found(entry) => {
-            let element = value_element(state, layout.value)?;
-            let new = buffered(state, count)?;
+            let element = element_in_place(state, layout.value)?;
+            let new = buffered(state, from, count)?;
             let place = start + entry * layout.width() + layout.value_at();
             let held = state.heap.block_mut(at)?.get_mut(place..place + count)?;
             let old = held.to_vec();
@@ -1884,10 +2029,10 @@ fn set_buffered(state: &mut State, dict: i64, key: &[u64]) -> Option<i64> {
         }
         Probe::Empty(slot) => {
             // The block to write is the heap's and the buffer to read is the run's, side by side.
-            let buffer = state.dict_value.get()?;
+            let buffer = state.dict_value.get()?.get(from..)?;
             let block = state.heap.block_mut(at)?;
             let used = usize::try_from(*block.get(3)?).ok()?;
-            *block.get_mut(DICT_HEADER_WORDS + slot)? = u64::try_from(used + 1).ok()?;
+            take_slot(block, slot, used)?;
             let entry = start + used * layout.width();
             let (hash_word, rest) = block.get_mut(entry..entry + layout.width())?.split_first_mut()?;
             *hash_word = hash;
@@ -1920,7 +2065,7 @@ fn set_marked_wide(
     let hash = hash_key(state, layout.key, key, how);
     let mask = usize::try_from(*block.get(4)?).ok()?;
     let (keys, used) = (*block.get(2)?, usize::try_from(*block.get(3)?).ok()?);
-    let start = DICT_HEADER_WORDS + mask + 1;
+    let start = DICT_HEADER_WORDS + slot_words(mask + 1);
     match find(state, block, layout, key, hash) {
         Probe::Found(entry) => {
             let place = start + entry * layout.width() + layout.value_at();
@@ -1948,7 +2093,8 @@ fn set_marked_wide(
             for (offset, word) in words.enumerate() {
                 noted_write(state, at, entry + offset, word, false)?;
             }
-            noted_write(state, at, DICT_HEADER_WORDS + slot, count(used + 1), false)?;
+            let (word, taken) = slot_taken(state.heap.block(at)?, slot, used)?;
+            noted_write(state, at, word, taken, false)?;
             noted_write(state, at, 2, keys + 1, false)?;
             noted_write(state, at, 3, count(used + 1), false)?;
         }
@@ -2011,7 +2157,11 @@ fn pop_words<const IN_PLACE: bool>(dict: i64, key: &[u64], whose: Key, (start, e
 fn fail_without(dict: i64, key: &[u64], whose: Key, failure: impl FnOnce(String) -> Diagnostic) {
     let at = u64::try_from(dict).unwrap_or(0);
     let key_word = with(|state| state.heap.block(at).and_then(|block| kind(state, block)).map(|kind| kind.0));
+    let element = with(|state| element_in_place(state, key_word?));
     let key_text = match (key_word, key) {
+        (Some(Word::InPlace(_)), key) if let Some(element) = &element => {
+            super::heap::shown::shown_in_place(element, key)
+        }
         (Some(Word::Plain(_) | Word::Block(_)), &[address, ..]) => super::heap::shown::shown(address),
         (Some(Word::U64), &[bits, ..]) => bits.to_string(),
         (Some(Word::F32), &[bits, ..]) => crate::format::float32(f64::from_bits(bits)),
@@ -2117,8 +2267,7 @@ pub(super) fn each_child(layout: Layout, block: &[u64], mut each: impl FnMut(u64
     if !layout.value.owned() && !layout.key.owned() && layout.key != Word::Text {
         return;
     }
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     let words = block.get(start..start + entries_used(block) * layout.width()).unwrap_or_default();
     for entry in words.chunks_exact(layout.width()).filter(|entry| entry.first() != Some(&REMOVED)) {
         if let Some(key) = key_block(layout.key, key_of(layout, entry)) {
@@ -2147,8 +2296,7 @@ pub(super) fn keys_held_in_blocks(layout: Layout) -> bool {
 #[inline]
 pub(super) fn each_in_place(layout: Layout, block: &[u64], mut each: impl FnMut(Option<u64>, &[u64])) {
     debug_assert!(layout.in_place(), "a dict of one-word values is walked by `each_child`");
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     let words = block.get(start..start + entries_used(block) * layout.width()).unwrap_or_default();
     for entry in words.chunks_exact(layout.width()).filter(|entry| entry.first() != Some(&REMOVED)) {
         each(key_block(layout.key, key_of(layout, entry)), value_words(layout, entry));
@@ -2160,15 +2308,14 @@ pub(super) fn each_in_place(layout: Layout, block: &[u64], mut each: impl FnMut(
 /// place is from the walk of a one-word value, so that one is the loop it always was.
 #[inline(never)]
 fn children_in_place(state: &State, block: &[u64], layout: Layout, found: &mut Vec<u64>) {
-    let Some(element) = value_element(state, layout.value) else { return };
+    let Some(element) = element_in_place(state, layout.value) else { return };
     // Keys and values of kinds that hold no blocks, as numbers and structs of numbers are, leave
     // nothing to look through.
     if !layout.key.owned() && layout.key != Word::Text && !super::heap::holds_blocks(&element) {
         return;
     }
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
     let used = block.get(3).and_then(|used| usize::try_from(*used).ok()).unwrap_or(0);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     let words = block.get(start..start + used * layout.width()).unwrap_or_default();
     for entry in words.chunks_exact(layout.width()).filter(|entry| entry.first() != Some(&REMOVED)) {
         found.extend(key_block(layout.key, key_of(layout, entry)));
@@ -2182,9 +2329,8 @@ pub(super) fn child_places(state: &State, block: &[u64], found: &mut Vec<usize>)
     if layout.in_place() {
         return child_places_in_place(state, block, layout, found);
     }
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
     let used = block.get(3).and_then(|used| usize::try_from(*used).ok()).unwrap_or(0);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     for at in 0..used {
         let entry = start + at * layout.width();
         let Some(words) = block.get(entry..entry + layout.width()) else { return };
@@ -2203,10 +2349,9 @@ pub(super) fn child_places(state: &State, block: &[u64], found: &mut Vec<usize>)
 /// `child_places` for a dict that holds its values in place.
 #[inline(never)]
 fn child_places_in_place(state: &State, block: &[u64], layout: Layout, found: &mut Vec<usize>) {
-    let Some(element) = value_element(state, layout.value) else { return };
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
+    let Some(element) = element_in_place(state, layout.value) else { return };
     let used = block.get(3).and_then(|used| usize::try_from(*used).ok()).unwrap_or(0);
-    let start = DICT_HEADER_WORDS + slots;
+    let start = entries_at(block);
     for at in 0..used {
         let entry = start + at * layout.width();
         let Some(words) = block.get(entry..entry + layout.width()) else { return };
@@ -2245,7 +2390,7 @@ pub(super) fn read(state: &State, block: &[u64]) -> Value {
 /// `read` for a dict that holds its values in place, each read as a list's item of its kind is.
 #[inline(never)]
 fn read_in_place(state: &State, layout: Layout, block: &[u64]) -> Value {
-    let Some(element) = value_element(state, layout.value) else { return Value::None };
+    let Some(element) = element_in_place(state, layout.value) else { return Value::None };
     let pairs: Vec<_> = entries(block, layout.width())
         .chunks_exact(layout.width())
         .map(|entry| {
@@ -2273,7 +2418,7 @@ pub(super) fn shown(state: &State, block: &[u64], out: &mut Written) {
         return;
     }
     // What a value in place is laid out as: nothing, for a value that's a word.
-    let in_place = if layout.in_place() { value_element(state, layout.value) } else { None };
+    let in_place = if layout.in_place() { element_in_place(state, layout.value) } else { None };
     out.push('{');
     for (at, entry) in held.enumerate() {
         if at > 0 {
@@ -2306,8 +2451,9 @@ fn word_shown(state: &State, word: Word, words: &[u64], out: &mut Written) {
             let kind = usize::try_from(number).ok().and_then(|number| state.tables.blocks.get(number));
             kind.map_or(Element::Str, |kind| kind.as_ref().clone())
         }
-        // A value in place is shown by its own kind of item, in `shown`.
-        Word::Str | Word::Plain(_) | Word::Nothing | Word::InPlace(_) => Element::Str,
+        Word::Str | Word::Plain(_) | Word::Nothing => Element::Str,
+        // A key's: a value in place is shown in `shown`, which looks its kind up once.
+        Word::InPlace(_) => element_in_place(state, word).map_or(Element::Str, |kind| kind.as_ref().clone()),
     };
     super::heap::shown::item(state, &element, &mut words.iter(), out);
 }
@@ -2325,6 +2471,9 @@ fn read_set(state: &State, layout: Layout, block: &[u64]) -> Value {
 fn key_value(state: &State, word: Word, key: &[u64]) -> Value {
     if let (Word::Text, Ok(&[a, b, c])) = (word, <&[u64; 3]>::try_from(key)) {
         return Value::str(&super::text::text_of(state, &[a, b, c]));
+    }
+    if let Some(element) = element_in_place(state, word) {
+        return super::heap::read_in_place(state, &element, key);
     }
     word_value(state, word, key.first().copied().unwrap_or(0))
 }
@@ -2399,10 +2548,16 @@ pub(super) fn write(state: &mut State, shape: u64, value: &Value) -> Option<i64>
     for (key, value) in pairs {
         let key = match (key_word, key) {
             (Word::Text, Value::Str(text)) => Some(super::text::header(state, text).to_vec()),
+            // Its words hold no blocks, so there's nothing to let go of when one's wrong.
+            (Word::InPlace(_), key) => element_in_place(state, key_word).and_then(|element| {
+                let mut held = Vec::with_capacity(layout.value_at() - 1);
+                super::heap::write(state, &element, key, &mut held)?;
+                (held.len() == layout.value_at() - 1).then_some(held)
+            }),
             _ => words(state, key_word, key).map(|key| vec![key]),
         };
         // A value in place is written as its kind of item is in a list, to exactly its width.
-        let value = match value_element(state, value_word) {
+        let value = match element_in_place(state, value_word) {
             Some(element) => {
                 let mut held = Vec::with_capacity(layout.value_words());
                 let written = super::heap::write(state, &element, value, &mut held);
@@ -2421,11 +2576,16 @@ pub(super) fn write(state: &mut State, shape: u64, value: &Value) -> Option<i64>
             }
             None => words(state, value_word, value).map(|value| vec![value]),
         };
-        let (Some(key), Some(value)) = (key, value) else {
-            for entry in entries.chunks_exact(layout.width()) {
-                release_entry(state, layout, entry);
+        let (key, value) = match (key, value) {
+            (Some(key), Some(value)) => (key, value),
+            (key, value) => {
+                // What was made so far goes, and every entry before.
+                release_parts(state, layout, key.as_deref(), value.as_deref());
+                for entry in entries.chunks_exact(layout.width()) {
+                    release_entry(state, layout, entry);
+                }
+                return None;
             }
-            return None;
         };
         entries.push(hash_key(state, key_word, &key, Hashing::Fast));
         entries.extend(key);
@@ -2442,6 +2602,19 @@ fn release_entry(state: &mut State, layout: Layout, entry: &[u64]) {
     }
     let held = [key_block(layout.key, key_of(layout, entry)), layout.value.owned().then(|| value_of(entry))];
     for address in held.into_iter().flatten() {
+        release(state, address);
+    }
+}
+
+/// Lets go of what a key and a value made for a dict's entry hold, either of which may be missing.
+fn release_parts(state: &mut State, layout: Layout, key: Option<&[u64]>, value: Option<&[u64]>) {
+    let mut held: Vec<u64> = key.and_then(|key| key_block(layout.key, key)).into_iter().collect();
+    match (element_in_place(state, layout.value), value) {
+        (Some(element), Some(value)) => super::heap::held_addresses(&element, value, &mut held),
+        (None, Some(value)) if layout.value.owned() => held.extend(value),
+        _ => {}
+    }
+    for address in held {
         release(state, address);
     }
 }
@@ -2499,7 +2672,7 @@ fn equal_in_place(
     (left, right): (&[u64], &[u64]),
     later: &mut Vec<(u64, u64)>,
 ) -> bool {
-    let Some(element) = value_element(state, layout.value) else { return false };
+    let Some(element) = element_in_place(state, layout.value) else { return false };
     let (ours, theirs) = (entries(left, layout.width()), entries(right, layout.width()));
     ours.len() == theirs.len()
         && ours.chunks_exact(layout.width()).all(|entry| {

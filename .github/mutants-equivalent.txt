@@ -177,3 +177,8 @@ crates/oracle/src/interp/expr.rs
 delete ! in Interp::eval
 if !matches!(left, Value::Instance(_))
 Chooses only whether what `in` looks in is read where it is or worked out first. Read where it is, a list that holds a struct goes to the same search as one worked out, and nothing else equals a struct, so either way finds the same.
+
+crates/rt/src/embed/dicts.rs
+replace > with >= in shape_kinds
+if shape > BELOW_COUNTED_DOWN {
+Changes only the shape just below every dict's that's counted down from the top, which is no dict's: it's far past every pair counted up from the string shape, so either way there's no kind to give.

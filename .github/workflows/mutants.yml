@@ -17,7 +17,8 @@ on:
     # its baseline all the same.
     paths: ["crates/**/*.rs", ".github/workflows/mutants.yml"]
   schedule:
-    - cron: "17 5 * * *"
+    # With the other nightly runs, for the reasons in `proofs.yml`.
+    - cron: "33 22 * * *"
   workflow_dispatch:
 
 permissions:
@@ -192,22 +193,24 @@ jobs:
     name: Mutate tonight's slice of ${{ matrix.crate }}
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `proofs.yml`.
+    concurrency:
+      group: night-${{ matrix.night }}
+      queue: max
     # The tests unmutated, under three hours of mutating, then the report.
     timeout-minutes: 210
     strategy:
       fail-fast: false
-      # One runner a crate, at night, when few pull requests wait for one.
-      max-parallel: 4
       # Each crate in slices of about 40 mutants, which a runner tries in about two and a quarter
       # hours. On 2026-11-20 it tried 17 to 19 an hour, for each crate, and the slices it tried
       # put fennec-check at about 7,300 mutants, fennec-ir at 5,000, fennec-llvm at 6,400 and
       # fennec-rt at 11,600.
       matrix:
         include:
-          - { crate: fennec-check, slices: 180 }
-          - { crate: fennec-ir, slices: 125 }
-          - { crate: fennec-llvm, slices: 160 }
-          - { crate: fennec-rt, slices: 290 }
+          - { crate: fennec-check, slices: 180, night: 1 }
+          - { crate: fennec-ir, slices: 125, night: 2 }
+          - { crate: fennec-llvm, slices: 160, night: 3 }
+          - { crate: fennec-rt, slices: 290, night: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

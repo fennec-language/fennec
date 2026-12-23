@@ -61,7 +61,7 @@ not_acquired() {
 decide() {
   local event=$1 needs=$2
   : > "$work/summary"
-  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" PLATFORMS="${PLATFORMS:-all}" COVERED="${COVERED:-false}" MEASURED_CHANGED="${MEASURED:-}" \
+  env PATH="$work/bin:$PATH" ANSWERS="$work/answers" NEEDS="$needs" EVENT="$event" LINUX="${LINUX:-}" INTEL_MAC="${INTEL_MAC:-}" COVERED="${COVERED:-false}" MEASURED_CHANGED="${MEASURED:-}" \
     RUN_ID=7 RUN_ATTEMPT=1 GITHUB_REPOSITORY=owner/name GITHUB_STEP_SUMMARY="$work/summary" \
     "$here/ci-passed.sh" > "$work/said" 2>&1
 }
@@ -132,10 +132,10 @@ COVERED=true decide schedule '{"changes":{"result":"success"},"test":{"result":"
 COVERED=false decide schedule "$covered_needs" && fail "a scheduled run no push covers passed with its jobs skipped"
 COVERED=true decide push "$covered_needs" && fail "a push passed with its jobs skipped as covered"
 
-# A pull request leaves the sanitizers and macOS to main, and the benchmarks and budgets when
+# A pull request leaves the sanitizers and the Intel Mac to main, and the benchmarks and budgets when
 # nothing they measure changed. It passes without those, and without no other job. The same skips
 # on a push fail it.
-PLATFORMS=others
+INTEL_MAC=false
 left_to_main() {
   echo "{\"changes\":{\"result\":\"success\"},\"test\":{\"result\":\"success\"},\"x86-mac\":{\"result\":\"skipped\"},\"asan\":{\"result\":\"skipped\"},\"llvm-asan\":{\"result\":\"skipped\"},\"worker-sanitizers\":{\"result\":\"skipped\"},\"tsan-programs\":{\"result\":\"skipped\"},\"parked-sanitizers\":{\"result\":\"skipped\"},\"server-sanitizers\":{\"result\":\"skipped\"},\"bench\":{\"result\":\"$1\"},\"budgets\":{\"result\":\"$1\"},\"lint\":{\"result\":\"$2\"}}"
 }
@@ -153,6 +153,23 @@ MEASURED=false decide pull_request "$(left_to_main failure success)" \
   && fail "a pull request passed with its benchmarks failed"
 MEASURED=false decide push "$(left_to_main skipped success)" \
   && fail "a push passed without the jobs only a pull request leaves out"
+
+INTEL_MAC='' MEASURED=false decide pull_request "$(left_to_main skipped success)" \
+  && fail "a run passed with the Intel Mac's jobs skipped, not knowing whether it had them"
+
+# The night's run on Windows and macOS leaves out every job but theirs, coverage and the heap audit
+# too though it's scheduled, and still fails when one of theirs does or is skipped.
+theirs() {
+  echo "{\"changes\":{\"result\":\"success\"},\"test\":{\"result\":\"$1\"},\"x86-mac\":{\"result\":\"success\"},\"lint\":{\"result\":\"skipped\"},\"asan\":{\"result\":\"skipped\"},\"coverage\":{\"result\":\"skipped\"},\"audit\":{\"result\":\"skipped\"}}"
+}
+windows=$(job 5 "ci / Test (windows-latest, fennec)" success "runner 5" 9)
+answers "$windows"
+LINUX=false INTEL_MAC=true decide schedule "$(theirs success)" \
+  || fail "the night's run failed for Linux's jobs: $(cat "$work/said")"
+LINUX=false INTEL_MAC=true decide schedule "$(theirs skipped)" && fail "the night's run passed with its tests skipped"
+LINUX=true INTEL_MAC=true decide schedule "$(theirs success)" && fail "a run with Linux passed with Linux's jobs skipped"
+answers "$(job 5 "ci / Test (windows-latest, fennec)" failure "runner 5" 9)"
+LINUX=false INTEL_MAC=true decide schedule "$(theirs failure)" && fail "the night's run passed with a Windows job failed"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failed"

@@ -1,13 +1,14 @@
 name: Rerun jobs that got no runner
 
-# When main's newest `CI macOS` run fails only because GitHub never gave some of its jobs a runner,
-# those jobs run again every half hour, up to 23 times: GitHub's Arm Macs run short, for hours at a
-# time. On 2026-12-22 one job got a machine on its ninth try, five and a half hours after its first.
-# Pull requests don't wait for a Mac, so until these jobs run, nothing has tested main on one. A run
-# with any other failure is never run again (see `rerun-no-runner.sh`), and "CI passed" still says
-# plainly which jobs never got a runner.
+# When a run fails only because GitHub never gave some of its jobs a runner, those jobs run again
+# every half hour, up to 23 times: GitHub's Arm Macs run short, for hours at a time. On 2026-12-22
+# one job got a machine on its ninth try, five and a half hours after its first. It looks at main's
+# newest `CI Windows and macOS` run, and at the newest `CI` run of each open pull request from this
+# repository's own branches, as one that touches macOS' own code can't merge without a Mac.
 #
-# An older run is left alone: the newest covers its commits.
+# A run with any other failure is never run again (see `rerun-no-runner.sh`), and "CI passed" says
+# plainly which jobs never got a runner. What runs is main's own script, and nothing of a branch's
+# is checked out.
 on:
   schedule:
     - cron: "13,43 * * * *"
@@ -19,28 +20,41 @@ jobs:
   rerun:
     name: Rerun jobs that never got a runner
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # The run's jobs, their checks' notes, which say when GitHub had no runner for one, and
-    # running the failed ones again.
+    timeout-minutes: 10
+    # The runs' jobs, their checks' notes, which say when GitHub had no runner for one, running the
+    # failed ones again, and which pull requests are open.
     permissions:
       actions: write
       checks: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Run them again if no runner is all that failed
+      - name: Run again those that failed only for want of a runner
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           ATTEMPTS: 24
         run: |
-          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci-macos.yml --branch main --event push --limit 1 \
-            --json databaseId,attempt,conclusion --jq '.[] | select(.conclusion == "failure") | "\(.databaseId) \(.attempt)"')
-          if [ -z "$run" ]; then
-            echo "main's newest CI macOS run hasn't failed"
-            exit 0
-          fi
-          RUN_ID=${run% *} RUN_ATTEMPT=${run#* } .github/scripts/rerun-no-runner.sh
+          # The newest run `gh run list` gives for these arguments, if it failed.
+          newest_failed() {
+            gh run list --repo "$GITHUB_REPOSITORY" "$@" --limit 1 --json databaseId,attempt,conclusion \
+              --jq '.[] | select(.conclusion == "failure") | "\(.databaseId) \(.attempt)"'
+          }
+          runs=$(newest_failed --workflow ci-windows-macos.yml --branch main)
+          heads=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 200 --json headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .headRefOid')
+          for head in $heads; do
+            run=$(newest_failed --workflow ci.yml --event pull_request --commit "$head")
+            runs+=$'\n'$run
+          done
+          failed=0
+          while read -r id attempt; do
+            [ -n "$id" ] || continue
+            # One that can't be asked about or run again doesn't keep the rest from it.
+            RUN_ID=$id RUN_ATTEMPT=$attempt .github/scripts/rerun-no-runner.sh || failed=1
+          done <<< "$runs"
+          exit "$failed"

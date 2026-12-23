@@ -10,7 +10,7 @@
 # this Mac's flake ledger (see `flakes.sh`), listed by test with `fennec-flakes` and
 # each entry whole under it, as `flakes-<date>.md`, so every flake the gates saw is there to read.
 #
-# It says too whether main's CI is green on every system, `CI` and `CI macOS` each in a line,
+# It says too whether main's CI is green on every system, `CI` and `CI Windows and macOS` each in a line,
 # naming each job that isn't, with `main-ci.sh`, and warns when GitHub holds more than 25 branches.
 #
 # It says how the newest scheduled run of every workflow with a schedule ended too, each found in
@@ -59,7 +59,7 @@ if ! gh api rate_limit > /dev/null 2>&1; then
   echo "GitHub isn't answering, so the night can't be read: try again in a while"
   exit 1
 fi
-# Main's CI on every system, a line for `CI` and one for `CI macOS`: a job red on one, like
+# Main's CI on every system, a line for `CI` and one for `CI Windows and macOS`: a job red on one, like
 # Windows, is said here, and fails the report, the day it goes red.
 main_ci=0
 "$here/main-ci.sh" "$repository" || main_ci=1

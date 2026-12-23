@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Whether main's CI is green on every system, a line for each of its two workflows, `CI` and its
-# macOS jobs' `CI macOS` (see `ci-macos.yml`), naming each job that failed in its newest finished
-# run and the commit it has failed since:
+# Whether main's CI is green on every system, a line for each of its two workflows, `CI` and the
+# night's `CI Windows and macOS` (see `ci-windows-macos.yml`), naming each job that failed in its
+# newest finished run and the commit it has failed since:
 #
 #   .github/scripts/main-ci.sh [repository]
 #
 # says, for example,
 #
-#   main CI: red at 56a2af620 (run 43651800879): Test (windows-latest, llvm::) since 04975ac69
-#   main CI macOS: red at 9914acc08 (run 44951580323, still going): ci / Test (macos-latest, fennec) since 9914acc08
+#   main CI: red at 56a2af620 (run 43651800879): Test (ubuntu-latest, llvm::) since 04975ac69
+#   main CI Windows and macOS: red at 9914acc08 (run 44951580323, still going): ci / Test (macos-latest, fennec) since 9914acc08
 #
 # and exits 1 if either is red, so whatever runs it can say so loudly: a job red on one system,
 # like Windows, is seen the day it goes red. A cancelled run says nothing, so the newest one that
@@ -22,7 +22,7 @@
 set -euo pipefail
 repository=${1:-fennec-language/fennec}
 # The jobs that failed in a run, a name a line, leaving out the one that only sums the others up,
-# which a run of `CI macOS` names `ci / CI passed`. Each run is asked once, however many jobs are
+# which a run of `CI Windows and macOS` names `ci / CI passed`. Each run is asked once, however many jobs are
 # looked for in it.
 asked=$(mktemp -d)
 trap 'rm -rf "$asked"' EXIT
@@ -103,5 +103,5 @@ says() {
 }
 
 says CI
-says "CI macOS"
+says "CI Windows and macOS"
 exit "$red"

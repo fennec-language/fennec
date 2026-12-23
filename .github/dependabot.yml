@@ -1,28 +1,48 @@
 version: 2
 
 # Every update waits at least 7 days after release, so a poisoned version is found first.
+#
+# They're opened on Mondays before the day's work, and together: each pull request runs all of CI,
+# and every job in the repository shares one limit. On 2026-12-22 their runs took about half the
+# machines. A major version, which can need code changed, still gets one of its own.
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+      day: monday
+      time: "09:00"
     cooldown:
       default-days: 7
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: npm
     directory: /site
     schedule:
       interval: weekly
+      day: monday
+      time: "09:00"
     cooldown:
       default-days: 7
     groups:
       site:
+        patterns: ["*"]
+      site-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: monday
+      time: "09:00"
     cooldown:
       default-days: 7
     groups:

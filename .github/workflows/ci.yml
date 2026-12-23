@@ -1,26 +1,26 @@
 name: CI
 
 # A pull request merges once `CI passed` here is green (see `docs/landing.md`). It runs what a change
-# most often breaks: the lints, every test on Linux (x86-64 and Arm) and Windows, every example and
-# kit, release builds, the installer, Postgres and the website, and, when what's built or measured
-# changed, the benchmarks and the instant-feedback budgets. What takes long and seldom fails alone
-# waits for main: the sanitizers and macOS after each merge, and coverage and the heap audit in the
-# run every four hours. A red run on main gets a fix or a revert.
+# most often breaks: the lints, every test on Linux (x86-64 and Arm), every example and kit, release
+# builds, the installer, Postgres and the website, and, when what's built or measured changed, the
+# benchmarks and the instant-feedback budgets. What takes long and seldom fails alone waits for
+# main: the sanitizers after each merge, and coverage and the heap audit in the run every four
+# hours. A red run on main gets a fix or a revert.
 #
-# A pull request, a push to main and the run every four hours check Linux and Windows. The macOS
-# jobs, the Arm Mac's three parts and the Intel Mac's three, run apart, in `ci-macos.yml`, which
-# calls this with `platforms: macos`: GitHub has few macOS runners, and on 2026-11-18 a main run's
-# macOS jobs waited over an hour for one while the run held main's place, so no newer run could
-# start and a change that broke a Linux test went unseen for two hours.
+# Windows and macOS are tested every night, by `ci-windows-macos.yml`, which calls this with
+# `platforms: windows-macos`. Most code is the same on every system, all of the repository's jobs
+# share one limit, and GitHub's macOS runners are short: on 2026-12-22, with both tested before a
+# merge, three changes merged all day. A pull request that touches code only one of them runs is
+# tested on it too, before it merges: `own-systems.sh` says which.
 on:
   pull_request:
   push:
     branches: [main]
-  # `ci-macos.yml` runs this for macOS alone.
+  # `ci-windows-macos.yml` runs this for those two alone.
   workflow_call:
     inputs:
       platforms:
-        description: "`all`, `macos` for the macOS jobs alone, or `others` for every other job"
+        description: "`all`, or the one or two systems to test: `linux`, `windows`, `macos` or `windows-macos`"
         type: string
         default: all
   # By hand on any branch, `gh workflow run CI --ref <branch>`, for what only another system shows,
@@ -28,9 +28,9 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: "`all`, `macos` for the macOS jobs alone, or `others` for every other job"
+        description: "`all`, or the one or two systems to test: `linux`, `windows`, `macos` or `windows-macos`"
         type: choice
-        options: [all, macos, others]
+        options: [all, linux, windows, macos, windows-macos]
         default: all
   # A run on main's newest commit every four hours, whatever pushes are doing, so main is never long
   # without one that finished.
@@ -44,7 +44,7 @@ permissions:
 # once it starts: pushes to main share a group, which keeps one running and only the newest
 # waiting, and a waiting run a newer push replaces never started, as the newer one covers every
 # commit before it. Anything else, like a scheduled run or a merge group, gets a group of its own, since sharing one would drop some that are needed.
-# Called by `ci-macos.yml`, `github.workflow` is that one's name, so its runs on main have a group
+# Called by `ci-windows-macos.yml`, `github.workflow` is that one's name, so its runs on main have a group
 # apart from these, and never wait on them. A run by hand on a branch other than main is cancelled
 # by a newer one on that branch for the same platforms, as a pull request's is, so an older
 # commit's jobs don't hold runners main's run is waiting for.
@@ -72,44 +72,64 @@ jobs:
       docs_only: ${{ steps.changes.outputs.docs-only }}
       parked_changed: ${{ steps.changes.outputs.parked-changed }}
       measured_changed: ${{ steps.changes.outputs.measured-changed }}
-      platforms: ${{ steps.platforms.outputs.platforms }}
+      linux: ${{ steps.systems.outputs.linux }}
+      intel_mac: ${{ steps.systems.outputs.intel_mac }}
+      left_out: ${{ steps.systems.outputs.left_out }}
       covered: ${{ steps.covered.outputs.covered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's change is the diff from the merge's first parent.
+          fetch-depth: 2
       # actionlint and the runner take only `./` for an action in this repository.
       - uses: ./.github/actions/live-merge-group # zizmor: ignore[self-repository]
       - id: changes
         uses: ./.github/actions/docs-only # zizmor: ignore[self-repository]
-      # Which jobs this run has: `all`, `macos` or `others`. A push or a scheduled run, which
-      # `ci-macos.yml` checks macOS for, and a pull request or merge group, which leaves macOS to
-      # main, have the others; a run by hand or through `workflow_call` has what it asked for.
-      - id: platforms
+      # Which systems this run tests. A run by hand or through `workflow_call` has what it asked
+      # for. Every other has Linux, and a pull request also has Windows or the Arm Mac when it
+      # touches code only that one runs (`own-systems.sh`). The jobs outside the test matrix are
+      # Linux's, but the Intel Mac's, which runs each night and by hand.
+      - id: systems
         env:
           ASKED: ${{ inputs.platforms }}
           EVENT: ${{ github.event_name }}
         run: |
-          platforms="$ASKED"
-          if [ -z "$platforms" ]; then
-            case "$EVENT" in
-              pull_request | push | schedule | merge_group) platforms=others ;;
-              *) platforms=all ;;
-            esac
-          fi
-          case "$platforms" in
-            all | macos | others) ;;
+          linux=false windows=false macos=false intel_mac=false
+          case "$ASKED" in
+            all) linux=true windows=true macos=true intel_mac=true ;;
+            linux) linux=true ;;
+            windows) windows=true ;;
+            macos) macos=true intel_mac=true ;;
+            windows-macos) windows=true macos=true intel_mac=true ;;
+            "")
+              linux=true
+              if [ "$EVENT" = pull_request ]; then
+                own=$(.github/scripts/own-systems.sh)
+                case "$own" in *windows*) windows=true ;; esac
+                case "$own" in *macos*) macos=true ;; esac
+              fi
+              ;;
             *)
-              echo "::error::platforms is all, macos or others, not $platforms"
+              echo "::error::platforms is all, linux, windows, macos or windows-macos, not $ASKED"
               exit 1
               ;;
           esac
-          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "Linux: $linux, Windows: $windows, Arm Mac: $macos, Intel Mac: $intel_mac"
+          # What the test matrix leaves out, as its `exclude` takes it.
+          left_out=$(jq -nc --argjson linux "$linux" --argjson windows "$windows" --argjson macos "$macos" '[
+            (if $linux then empty else {os: "ubuntu-latest"}, {os: "ubuntu-24.04-arm"} end),
+            (if $windows then empty else {os: "windows-latest"} end),
+            (if $macos then empty else {os: "macos-latest"} end)
+          ]')
+          { echo "linux=$linux"; echo "intel_mac=$intel_mac"; echo "left_out=$left_out"; } >> "$GITHUB_OUTPUT"
       # A scheduled run on a commit whose push run is waiting, running or passed leaves the jobs a
       # push runs too to that run, and runs only what's scheduled alone: coverage and the heap
       # audit. Run beside the push run on main's 661ec0c3a, it held main up for over an hour
-      # (2026-11-26). See `covered-by-push.sh`.
+      # (2026-11-26). See `covered-by-push.sh`. A run that asked for its systems, as the night's
+      # Windows and macOS run does, tests what no push run does.
       - id: covered
+        if: ${{ !inputs.platforms }}
         env:
           EVENT: ${{ github.event_name }}
           SHA: ${{ github.sha }}
@@ -119,7 +139,7 @@ jobs:
   lint:
     name: Format, lints and docs
     needs: changes
-    if: needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -181,14 +201,12 @@ jobs:
     name: Test (${{ matrix.os }}, ${{ matrix.part == 'llvm' && 'llvm::' || matrix.part }})
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.covered != 'true'
-    # The platforms the run has (see `changes`): macOS only through `ci-macos.yml` or a run by hand.
-    # GitHub's macOS runners are short, and a job can wait hours for one: on 2026-12-22 a pull
-    # request's three jobs never all got one, in five tries over six hours. So a pull request doesn't
-    # wait for a Mac: main's `CI macOS` tests it after the merge, and files an issue if a test fails.
+    # The systems the run has (see `changes`), less those left out: Linux alone on most.
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.platforms == 'macos' && '["macos-latest"]' || needs.changes.outputs.platforms == 'others' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        exclude: ${{ fromJSON(needs.changes.outputs.left_out) }}
         # Each platform's tests run in three jobs of about the same length:
         # - `llvm`: the `llvm::` tests in `fennec`'s main test binary, each building a program;
         # - `fennec`: the rest of the `fennec` package's tests, then every example and kit;
@@ -459,7 +477,7 @@ jobs:
   # pass can hide what only x86-64 does, like having two return registers, not eight, and macOS
   # has its own way of calling on each. Every program in the repository has to build as native code
   # here, and every LLVM test, the examples' output among them, has to pass. It runs through
-  # `ci-macos.yml`, or by hand, and not on a pull request.
+  # `ci-windows-macos.yml`, or by hand, and not on a pull request.
   #
   # The LLVM tests run in three parts, by the first letter of their names: "a", "b" to "p", and
   # the rest. On 2026-11-17 they took 21 to 29 minutes in one job, 33% apart on the same commit,
@@ -472,7 +490,7 @@ jobs:
   x86-mac:
     name: Native code on x86-64 macOS (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'others' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.intel_mac == 'true' && needs.changes.outputs.covered != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -532,7 +550,7 @@ jobs:
   postgres:
     name: Postgres against a real server
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -589,7 +607,7 @@ jobs:
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-      && needs.changes.outputs.platforms != 'macos'
+      && needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -701,7 +719,7 @@ jobs:
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-      && needs.changes.outputs.platforms != 'macos'
+      && needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -735,7 +753,7 @@ jobs:
   deny:
     name: Licenses, advisories and sources
     needs: changes
-    if: needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -758,7 +776,7 @@ jobs:
   site:
     name: Website builds
     needs: changes
-    if: needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -780,7 +798,7 @@ jobs:
   workflows:
     name: Workflow lints and security audit
     needs: changes
-    if: needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -840,8 +858,10 @@ jobs:
         run: .github/scripts/test-ci-passed.sh
       - name: Running again a run whose only failures got no runner, against a GitHub answering from files
         run: .github/scripts/test-rerun-no-runner.sh
-      - name: Filing an issue when a macOS job fails on main, against a GitHub answering from files
-        run: .github/scripts/test-macos-red.sh
+      - name: Filing an issue when a Windows or macOS job fails on main, against a GitHub answering from files
+        run: .github/scripts/test-windows-macos-red.sh
+      - name: Which systems' own code a change touches, on a throwaway repository
+        run: .github/scripts/test-own-systems.sh
       - name: A scheduled run leaving a covered commit to its push run, against a GitHub answering from files
         run: .github/scripts/test-covered-by-push.sh
       - name: Deploying only the site or redirect that differs from what's live, on a throwaway site
@@ -877,7 +897,7 @@ jobs:
   bench:
     name: Benchmarks
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -940,7 +960,7 @@ jobs:
   budgets:
     name: Instant-feedback budgets
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.measured_changed == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -980,7 +1000,7 @@ jobs:
   asan:
     name: AddressSanitizer on LLVM-built programs (${{ matrix.half }} of 2)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     # In two halves, each with half the examples and one of the two fuzzers. In one job it took 29
     # minutes median and 37 at most of its 40, because ubuntu-latest's machines differ: the same
     # LLVM tests take 10.5 minutes on an EPYC 9V45 and 15 on an EPYC 7763, and on 2026-11-24 the
@@ -1143,7 +1163,7 @@ jobs:
   llvm-asan:
     name: LLVM tests under AddressSanitizer (${{ matrix.half }} of 2)
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -1213,7 +1233,7 @@ jobs:
   lean-runtime:
     name: Every example and kernel built natively
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1301,7 +1321,7 @@ jobs:
   static:
     name: Release builds in an empty container
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -1352,7 +1372,7 @@ jobs:
   install:
     name: Install from a checkout
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1391,7 +1411,7 @@ jobs:
   worker-sanitizers:
     name: Workers under ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1485,7 +1505,7 @@ jobs:
   tsan-programs:
     name: Programs under ThreadSanitizer
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -1524,7 +1544,7 @@ jobs:
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name != 'merge_group' || needs.changes.outputs.parked_changed == 'true')
-      && needs.changes.outputs.platforms != 'macos'
+      && needs.changes.outputs.linux == 'true'
       && needs.changes.outputs.covered != 'true'
       && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1582,7 +1602,7 @@ jobs:
   # stays under GitHub's 10 GB and its builds keep the caches they start from: see the script.
   prune-caches:
     name: Prune caches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.platforms != 'macos'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1601,7 +1621,7 @@ jobs:
   server-sanitizers:
     name: Servers under ThreadSanitizer
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.linux == 'true' && needs.changes.outputs.covered != 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1626,8 +1646,8 @@ jobs:
   # One status for branch protection to require, so adding jobs never means changing settings.
   # A job skipped because the change is only documentation counts as passed, and so do the two a
   # merge group can leave out, those a pull request leaves to main, the Intel Mac's in a run without
-  # macOS, and every job but the macOS ones in a run of those alone; any other skip, failure or
-  # cancellation doesn't. Every job is here but those `ok-needs.sh` names, with why.
+  # it, and Linux's in a run of Windows or macOS alone; any other skip, failure or cancellation
+  # doesn't. Every job is here but those `ok-needs.sh` names, with why.
   ok:
     name: CI passed
     if: always()
@@ -1652,7 +1672,8 @@ jobs:
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           PARKED_CHANGED: ${{ needs.changes.outputs.parked_changed }}
           MEASURED_CHANGED: ${{ needs.changes.outputs.measured_changed }}
-          PLATFORMS: ${{ needs.changes.outputs.platforms }}
+          LINUX: ${{ needs.changes.outputs.linux }}
+          INTEL_MAC: ${{ needs.changes.outputs.intel_mac }}
           COVERED: ${{ needs.changes.outputs.covered }}
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}

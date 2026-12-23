@@ -136,10 +136,6 @@ pub(crate) struct FnCx<'c> {
     pub(crate) generics: Vec<Generic>,
     /// How many problems were reported. Types left open after one are consequences, not news.
     pub(crate) reported: usize,
-    /// The names `with launch(...) as name:` gives where the task takes no inbox, so they hold
-    /// nothing, innermost last, and each place one is read: a problem there says why.
-    pub(crate) lending_nothing: Vec<String>,
-    pub(crate) reads_of_nothing: Vec<(String, Span)>,
     /// Types filled in for type parameters that weren't worked out when they were used,
     /// with the bounds they have to fit and where.
     pub(crate) pending_bounds: Vec<(Type, Vec<String>, Span)>,
@@ -259,8 +255,6 @@ impl<'c> FnCx<'c> {
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
             reported: 0,
-            lending_nothing: Vec::new(),
-            reads_of_nothing: Vec::new(),
             exprs: Vec::new(),
             names: Vec::new(),
             first_var,
@@ -422,7 +416,7 @@ impl<'c> FnCx<'c> {
         cx.main_is_given_capabilities(params, def);
         cx.self_locked(params, def);
         cx.tail = if cx.generator || cx.lends.is_some() { None } else { cx.declared.clone() };
-        let flow = cx.stmts(&def.body, cx.lends.is_none());
+        let mut flow = cx.stmts(&def.body, cx.lends.is_none() && !cx.generator);
         if cx.lends.is_some() {
             cx.source_finished(def, &flow);
         }
@@ -438,9 +432,11 @@ impl<'c> FnCx<'c> {
             cx.check_gives_back(&declared, &flow, def);
         }
         let mut values = cx.returns.clone();
-        // A function that leaves with a bare `return` gives back nothing, so the value its
-        // last line happens to have is dropped.
+        // A function that leaves with a bare `return` gives back nothing.
         let bare = !values.is_empty() && values.iter().all(|ty| *ty == Type::Unit);
+        if cx.declared.is_none() && cx.lends.is_none() && !cx.generator {
+            cx.last_value_unused(&def.body, &mut flow, bare);
+        }
         let unmarked_tail = cx.tail_unmarked(&def.body, &flow.ty, bare);
         if !flow.exits && bare {
             cx.unhandled_at_end(def.body.last(), &flow.ty);

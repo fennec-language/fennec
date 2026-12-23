@@ -18,7 +18,7 @@ def serves(server: Server) fails NetError:
 def batch(clock: Clock, stdout: Stdout, number: int) fails Closed | Crashed:
     with channel[int](size=1) as results:
         started = clock.now()
-        with launch(() => crasher())? as broken:
+        with launch(() => crasher())?:
             heard = results.receive()
             took = clock.now() - started
             stdout.print(
@@ -28,7 +28,7 @@ def batch(clock: Clock, stdout: Stdout, number: int) fails Closed | Crashed:
 def runs(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => serves(server), stop_after=200ms)? as serving:
+        with launch(() => serves(server), stop_after=200ms)?:
             for number in range(1, 4):
                 batch(clock, stdout, number) except why:
                     stdout.print(f"batch {number}: then {why}")

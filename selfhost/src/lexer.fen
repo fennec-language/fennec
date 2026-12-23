@@ -571,7 +571,7 @@ struct Lexer:
                         spec = at
                 case .Text(formatted, raw):
                     if c == "\"":
-                        open.pop()
+                        _ = open.pop()
                     elif c == "\\" and not raw and next != "\n":
                         at += 1
                     elif c == "{" and formatted and next == "{":

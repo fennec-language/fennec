@@ -295,14 +295,14 @@ def tell(teller: Teller):
         pass
 
 def told(teller: Teller) fails Crashed:
-    with launch(() => tell(teller)) as task:
+    with launch(() => tell(teller))?:
         pass
 
 def deep_quiet(n: int):
     _ = deep(n, item(1))
 
 def deep_in_a_task(n: int) fails Crashed:
-    with launch(() => deep_quiet(n)) as task:
+    with launch(() => deep_quiet(n))?:
         pass
 
 def main(stdout: Stdout):
@@ -547,7 +547,7 @@ const GIVEN_MUT: &str = r#"struct Box:
         self.items.append(value)
 
     def fewer(ref self):
-        self.items.pop()
+        _ = self.items.pop()
 
     def renamed(ref self, name: str):
         self.name = name
@@ -589,7 +589,7 @@ def added(ref d: dict[str, int], key: str):
     d[key] = 1
 
 def removed(ref d: dict[str, int], key: str):
-    d.pop(key)
+    _ = d.pop(key)
 
 def rekeyed(ref key: str):
     key = key + "x"

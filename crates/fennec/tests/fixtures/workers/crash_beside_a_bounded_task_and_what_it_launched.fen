@@ -19,16 +19,13 @@ def computes(stop: shared Stop):
 
 # Launches a task that computes, and waits for it at its block's end.
 def waits_on_its_own(stop: shared Stop) fails Crashed:
-    with launch(() => computes(stop))? as inner:
+    with launch(() => computes(stop))?:
         pass
 
 def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as results:
         started = clock.now()
-        with (
-            launch(() => crasher())? as broken,
-            launch(() => waits_on_its_own(stop), stop_after=300ms)? as outer,
-        ):
+        with launch(() => crasher())?, launch(() => waits_on_its_own(stop), stop_after=300ms)?:
             heard = results.receive()
             took = clock.now() - started
             stdout.print("heard", heard is not None)

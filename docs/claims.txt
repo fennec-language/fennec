@@ -282,7 +282,9 @@ launch-own-options-stop-after | runs | docs/claims/launch-with-an-inbox.fen crat
 parameter-typed-inbox-t-makes | runs | docs/claims/launch-with-an-inbox.fen
 enum-protocol-you-can-only | refused | docs/claims/launch-an-inbox-takes-only-its-cases-refused.fen docs/claims/launch-with-an-inbox.fen
 task-with-no-messages-takes | runs | docs/claims/launch-with-an-inbox.fen
+as-has-nothing-to-name | refused | docs/claims/launch-names-no-inbox-refused.fen crates/check/tests/lent.rs::a_launch_with_no_inbox_has_nothing_to_name
 line-covers-task-with-launch | runs | docs/claims/task-failure-comes-out-of-its-block.fen
+without-it-with-launch-error | refused | docs/claims/launch-without-its-mark-refused.fen crates/check/tests/lent.rs::a_launch_needs_its_question_mark_everywhere
 task-call-takes-no-own | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
 inbox-size-16-unless-given | runs | crates/fennec/tests/claims.rs::an_inbox_holds_sixteen_unless_inbox_size_says
 task-runs-runtime-threads-with | runs | docs/claims/task-gets-its-own-copy.fen crates/fennec/tests/llvm/tasks.rs::launched_tasks_run_beside_their_block_natively
@@ -461,6 +463,7 @@ two-routes-one-router-in | refused | crates/check/tests/library.rs::a_route_name
 each-written-in-as-router | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
 server-serve-takes-one-handler | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
 ignoring-returned-value-error-with | refused | docs/claims/case-dot-required-refused.fen examples/errors/unused_result.fen crates/check/tests/names.rs::a_value_nobody_uses_is_an_error
+one-on-last-line-of-function | refused | docs/claims/last-line-dropped-refused.fen crates/check/tests/returns.rs::a_call_that_changes_something_at_the_end_of_a_def_with_no_arrow_drops_its_value
 case-required-when-type-known | refused | docs/claims/case-dot-required-refused.fen
 when-union-types-share-case | refused | examples/errors/case_both_errors_have.fen
 help-shows-each-type-form | refused | examples/errors/case_both_errors_have.fen

@@ -409,7 +409,7 @@ _ = sorted(scores)   # fine
 ```
 *Why:* A function that returns something usually returns the point of calling it.
 
-Letting a call that may have done something else drop its value, `names.pop()` or `db.execute(...)?` with no `_ =`, was built and turned down on 2026-12-22. What comes back is always caught, so a line says when it throws something away.
+Letting a call that may have done something else drop its value, `names.pop()` or `db.execute(...)?` with no `_ =`, was built and turned down on 2026-12-22. What comes back is always caught, so a line says when it throws something away. The last line of a function that gives nothing back is no exception (2026-12-22): `line.pop()` there was let through, and needs its `_ =` too.
 
 **`copy(x, field=...)` makes a changed copy,** and re-runs any `where` rules on the fields it changes. `list(iterable)` builds a list, as in Python.
 ```fennec
@@ -1131,7 +1131,7 @@ def record(scores: shared Scores, name: str, points: int):
 **A `shared` value holds plain values and other `shared` values, never something borrowed from a `with`.** It can't hold one of its own type or form a cycle of types, directly or through other types and channels, so trees use `Table` and `Id`s. It can't store a function that captures a `shared` value. It's freed when its last holder lets go, with no cleanup code.
 *Why:* With no cycles nothing can leak, and with no resources inside, freeing it is only giving memory back.
 
-**`with launch(...)` runs a task until its block ends.** The arrow is the call you'd write anyway, and `launch`'s own options, `stop_after=` and `inbox_size=`, sit outside it. A parameter typed `Inbox[T]` makes `launch` create the channel, giving the task the receiving end and you the sending end. A task with no messages takes none: `with launch(() => autosave(rooms, fs, clock)?)?:`. `launch` is only ever written as `with launch(...)`, and the `?` on its line covers the task's failure and `Crashed`. This replaces `with launch(physics_loop) as physics:`, where the first parameter was the inbox. The task runs on the runtime's threads, with what it captured copied for it, and its failure or `Crashed` passes up where the block ends.
+**`with launch(...)` runs a task until its block ends.** The arrow is the call you'd write anyway, and `launch`'s own options, `stop_after=` and `inbox_size=`, sit outside it. A parameter typed `Inbox[T]` makes `launch` create the channel, giving the task the receiving end and you the sending end. A task with no messages takes none, `with launch(() => autosave(rooms, fs, clock))?:`, and an `as` on it is refused, having nothing to name. `launch` is only ever written as `with launch(...)`, and the `?` on its line covers the task's failure and `Crashed`. This replaces `with launch(physics_loop) as physics:`, where the first parameter was the inbox. The task runs on the runtime's threads, with what it captured copied for it, and its failure or `Crashed` passes up where the block ends.
 ```fennec
 with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
     sounds.send(.Play(name="jump", volume=0.8))?

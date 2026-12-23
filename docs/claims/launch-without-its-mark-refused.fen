@@ -1,0 +1,18 @@
+# A `with launch(...)` with no `?` is refused, in `main` and in a function that says it fails, saying
+# that `fennec fix` adds it.
+from std.concurrent import Crashed
+
+def work(stdout: Stdout):
+    stdout.print("working")
+
+def watched(stdout: Stdout) fails Crashed:
+    with launch(() => work(stdout)):
+        # error: a task can crash, and its failure passes up only with `?`
+        # help: write `with launch(...)?:`: `fennec fix` makes this change
+        stdout.print("beside it")
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => work(stdout)):
+        # error: a task can crash, and its failure passes up only with `?`
+        stdout.print("beside it")
+    watched(stdout)?

@@ -63,7 +63,7 @@ def crash_untouched(first: shared Account, second: shared Account):
         _ = held.moves[99]
 
 def launched_untouched(first: shared Account, second: shared Account) fails Crashed:
-    with launch(() => crash_untouched(first=first, second=second)):
+    with launch(() => crash_untouched(first=first, second=second))?:
         pass
 
 def crash_one_read(first: shared Account, second: shared Account):
@@ -74,19 +74,19 @@ def crash_one_read(first: shared Account, second: shared Account):
         _ = held.moves[99]
 
 def launched_one_read(first: shared Account, second: shared Account) fails Crashed:
-    with launch(() => crash_one_read(first=first, second=second)):
+    with launch(() => crash_one_read(first=first, second=second))?:
         pass
 
 def launched_against(first: shared Account, second: shared Account) fails Crashed:
-    with launch(() => crash_against(first=first, second=second)):
+    with launch(() => crash_against(first=first, second=second))?:
         pass
 
 def launched_in_order(first: shared Account, second: shared Account) fails Crashed:
-    with launch(() => crash_in_order(first=first, second=second)):
+    with launch(() => crash_in_order(first=first, second=second))?:
         pass
 
 def launched_by_key(accounts: dict[str, shared Account]) fails Crashed:
-    with launch(() => crash_by_key(accounts)):
+    with launch(() => crash_by_key(accounts))?:
         pass
 
 def show(stdout: Stdout, first: shared Account, second: shared Account):

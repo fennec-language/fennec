@@ -270,7 +270,7 @@ fn changing_a_list_in_a_shared_value_copies_nothing() -> std::io::Result<()> {
                  def pop(ref self) -> int:\n        return self.items.pop() else 0\n\n    \
                  def first(ref self, item: int):\n        self.items.insert(0, item)\n\n    \
                  def more(ref self, others: list[int]):\n        self.items.extend(others)\n\n    \
-                 def nested(ref self, item: int):\n        self.rows[0].tags.append(item)\n        self.rows[0].tags.pop()\n\n    \
+                 def nested(ref self, item: int):\n        self.rows[0].tags.append(item)\n        _ = self.rows[0].tags.pop()\n\n    \
                  def called(ref self, item: int):\n        grow(ref self.items, item)\n\n\
                  def grow(ref numbers: list[int], item: int):\n    numbers.append(item)\n\n\
                  def main(stdout: Stdout):\n    shared queue = Queue()\n    mut seen = 0\n";
@@ -357,7 +357,7 @@ fn changes_inside_a_list_in_a_shared_value_copy_nothing() -> std::io::Result<()>
     }
     let types = "struct Row:\n    tags: list[int]\n\nstruct Queue:\n    items = list[int]()\n    rows = [Row(tags=[1])]\n\n    \
                  def first(ref self, item: int):\n        self.items.insert(0, item)\n\n    \
-                 def nested(ref self, item: int):\n        self.rows[0].tags.append(item)\n        self.rows[0].tags.pop()\n\n\
+                 def nested(ref self, item: int):\n        self.rows[0].tags.append(item)\n        _ = self.rows[0].tags.pop()\n\n\
                  def main(stdout: Stdout):\n    shared queue = Queue()\n";
     for (name, body) in [
         ("insert", "    for n in range(500):\n        lock queue as ref held:\n            held.first(n)\n"),
@@ -581,10 +581,10 @@ def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
 
 def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
     if both:
-        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
+        with launch(() => crash_after_handing(one, two=two, n=n))?:
             pass
     else:
-        with launch(() => crash_after_adding(one, n=n)) as task:
+        with launch(() => crash_after_adding(one, n=n))?:
             pass
 
 def shown(shelf: shared Shelf) -> str:
@@ -645,7 +645,7 @@ def crash_in_a_call(purse: shared Purse, n: int):
         change(ref held.notes, ref held.numbers, ref held.names, n=n)
 
 def crashed(purse: shared Purse, n: int) fails Crashed:
-    with launch(() => crash_in_a_call(purse, n=n)) as task:
+    with launch(() => crash_in_a_call(purse, n=n))?:
         pass
 
 def main(stdout: Stdout):
@@ -1489,9 +1489,9 @@ def main(stdout: Stdout, args: Args):
     for at in range(len(texts)):
         one = texts[at]
         pair = (at, one)
-        with launch(() => put(out, pair)):
+        with launch(() => put(out, pair))?:
             pass
-        with launch(() => put_one(ones, one)):
+        with launch(() => put_one(ones, one))?:
             pass
         put(out, pair)
         put_one(ones, one)

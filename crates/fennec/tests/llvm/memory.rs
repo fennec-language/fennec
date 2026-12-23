@@ -413,11 +413,11 @@ def try_remove(out: shared list[int], key: str, two_owners: bool):
     note(out, removed(key, two_owners))
 
 def pops(out: shared list[int], key: int, two_owners: bool) fails Crashed:
-    with launch(() => try_pop(out, key, two_owners)):
+    with launch(() => try_pop(out, key, two_owners))?:
         pass
 
 def removes(out: shared list[int], key: str, two_owners: bool) fails Crashed:
-    with launch(() => try_remove(out, key, two_owners)):
+    with launch(() => try_remove(out, key, two_owners))?:
         pass
 
 def main(stdout: Stdout):
@@ -656,7 +656,7 @@ def in_a_task(limit: int):
     _ = quietly(limit)
 
 def tasked(limit: int) fails Crashed:
-    with launch(() => in_a_task(limit)):
+    with launch(() => in_a_task(limit))?:
         pass
 
 def main(stdout: Stdout):
@@ -2145,7 +2145,7 @@ def dropped(depth: int) -> int:
             return 0
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => dropped(depth)) as task:
+    with launch(() => dropped(depth))?:
         pass
 
 def main(stdout: Stdout):
@@ -2196,7 +2196,7 @@ def worked(depth: int) -> int:
     return top(plain_chain(depth)) + top(doubled(depth)) + two_roots(depth)
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => worked(depth)) as task:
+    with launch(() => worked(depth))?:
         pass
 
 def main(stdout: Stdout):
@@ -2353,7 +2353,7 @@ def dropped(depth: int) -> int:
     return total
 
 def in_a_task(depth: int) fails Crashed:
-    with launch(() => dropped(depth)) as task:
+    with launch(() => dropped(depth))?:
         pass
 
 def main(stdout: Stdout):

@@ -1238,6 +1238,31 @@ fn a_ref_case_changes_what_the_match_is_over() {
     }
 }
 
+/// A name that stands for a place gives it what it's given, so nothing has to read the name.
+/// `fennec fix` made `row = 4` into `_ = 4`, and the program printed something else.
+#[test]
+fn a_new_value_for_a_ref_name_isnt_unused() {
+    let types = "enum Slot:\n    Empty\n    Full(at: int)\n\nstruct Held:\n    size: int\n    rows: list[int]\n    slot: Slot\n\ndef lent(ref place: int) -> with int:\n    lend place\n\n";
+    for body in [
+        "for ref row in held.rows:\n        row = 4\n        shown.append(1)",
+        "for at, ref row in enumerate(held.rows):\n        row = at\n        shown.append(1)",
+        "ref size = held.size\n    size = 7",
+        "with lent(ref held.size) as ref left:\n        left = 9\n        shown.append(1)",
+        "shared count = 3\n    lock count as ref inside:\n        inside = 8\n        shown.append(1)",
+        "match held.slot:\n        case .Full(ref at):\n            at = 5\n            shown.append(1)\n        case .Empty: pass",
+    ] {
+        let source = format!(
+            "{types}def change(ref held: Held, ref shown: list[int]):\n    {body}\n    shown.append(2)\n"
+        );
+        assert!(!rules(&source).contains(&"unused-name"), "{body}");
+    }
+    let given = "def reset(ref size: int, ref shown: list[int]):\n    size = 0\n    shown.append(1)\n";
+    assert!(!rules(given).contains(&"unused-name"));
+    // One that nothing gives a value, or reads, is unused as any is.
+    let unused = "def f(ref held: list[int]) -> int:\n    ref first = held[0]\n    return 1\n";
+    assert_eq!(rules(unused), ["unused-name"]);
+}
+
 /// A `with` source's cleanup changes a name as any block does. The lints passed over it, so
 /// `fennec fix` took off a `mut` it needs.
 #[test]

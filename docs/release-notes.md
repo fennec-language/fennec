@@ -12,6 +12,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **`for ref` goes over an optional list known not to be None,** as under `if names is not None:`, and `names.extend(names)` works there. Both checked, then stopped the build.
 - **A `with` source can set its place to something else when the place is in a `Deque`,** as `place = before` after `lend place` does under `with trimmed(ref lines[0], 2) as ref first:`. That checked, then stopped the build.
 - **A `ref` name can be swapped for another wherever its place is,** as `first, other = other, first` where `first` is in a `Deque`, or in an optional known not to be None. That checked, then stopped the build.
+- **`unused-name` leaves a `ref` name that's given a new value,** as `row = 4` under `for ref row in rows:`, which changes the list. `fennec fix` made it `_ = 4`, and the program did something else.
 - **`unused-param` leaves a `ref` parameter that's written,** as `place` in `place = value`. `fennec fix` took it out.
 - **A `shared` value can start as what a `ref` name lends,** as `shared left = item` under `for key, ref item in words.items():`, which stopped the build.
 - **A test's random inputs can be of nearly any type,** as `test "it adds up" for shelf: Shelf[int], sizes: set[u8]:`, where many kinds didn't build. A type `fennec test` can't make values of, as one with a `where` rule, is named, and the file's other tests run.

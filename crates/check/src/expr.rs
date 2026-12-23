@@ -1565,7 +1565,8 @@ impl FnCx<'_> {
             Some((failure, block)) => {
                 // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
                 let discarded = except && self.discarded.contains(&(span.start, span.end));
-                let given = self.else_block((failure, except, discarded), block, &value, written);
+                let given =
+                    self.else_block((failure, except, discarded), block, (&value, value_expr), written);
                 leaves |= given.is_none();
                 gives_nothing = discarded && given == Some(Type::Unit);
                 let given = given.unwrap_or(Type::Unit);
@@ -1619,7 +1620,7 @@ impl FnCx<'_> {
         &mut self,
         (failure, except, discarded): (Option<&str>, bool, bool),
         block: &[fennec_syntax::Stmt],
-        value: &Type,
+        (value, value_expr): (&Type, &Expr),
         written: Span,
     ) -> Option<Type> {
         let settled = self.checker.settled(value);
@@ -1643,7 +1644,8 @@ impl FnCx<'_> {
         };
         self.push(false);
         if let (Some(failure), Some(error)) = (failure, error) {
-            self.declare(failure, error, false, written);
+            self.declare(failure, error.clone(), false, written);
+            self.lent_bound(value_expr, &error);
         }
         let tail = std::mem::replace(&mut self.tail, instead.clone());
         let flow = self.stmts(block, true);
@@ -1798,6 +1800,11 @@ impl FnCx<'_> {
         let inner = match &ty {
             Type::Result(inner, error) => {
                 if context.is_none() {
+                    // It leaves the block it's in, as what's given to `fail` does. Inside an arrow
+                    // function it's the arrow's.
+                    if self.arrows_open.is_empty() {
+                        self.lent_not_given(value, error, "can fail with");
+                    }
                     self.errors.push(error.as_ref().clone());
                 }
                 inner.as_ref().clone()

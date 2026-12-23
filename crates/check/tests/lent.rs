@@ -411,6 +411,68 @@ fn a_function_that_reads_what_a_with_lends_stays_in_its_block() {
     assert_eq!(from("int", called), Vec::<String>::new());
 }
 
+/// What a `with` lends is held to its block by whatever other name it goes under: a `case`'s, a
+/// loop's, a failure's under `except`, or a `ref` to a place made outside the block, which is that
+/// place. A nested function given one of those with `ref` can put what it reads there.
+#[test]
+fn another_name_for_what_a_with_lends_stays_in_its_block() {
+    let given = |body: &str| {
+        let body: String = body.lines().map(|line| format!("        {line}\n")).collect();
+        with_store(&format!(
+            "enum Seat:\n    Free\n    Taken(tx: Tx)\n\nerror Refused:\n    tx: Tx\n\n\
+             def refuse(tx: Tx) -> int fails Refused:\n    if tx.log == '': fail Refused(tx)\n    return 1\n\n\
+             def out(store: Store) fails Refused:\n    mut last = Tx(log='')\n    mut items = [last]\n    \
+             mut by = {{'a': last}}\n    mut seat = Seat.Taken(last)\n    mut held = Kept(tx=last)\n    \
+             with store.transaction() as tx:\n{body}    show(last) + len(items) + len(by)\n    \
+             if seat is Seat.Free: _ = show(held.tx)\n"
+        ))
+    };
+    let first = |body: &str| given(body).into_iter().next().unwrap_or_default();
+    let kept =
+        |name: &str, root: &str, at: &str| format!("this keeps `{name}` in `{root}`, which {OUTSIDE} @ {at}");
+    let puts =
+        |name: &str, root: &str, at: &str| format!("this puts `{name}` in `{root}`, which {OUTSIDE} @ {at}");
+    for (body, said) in [
+        (
+            "match Seat.Taken(tx):\n    case .Taken(taken): last = taken\n    case .Free: pass",
+            kept("taken", "last", "taken"),
+        ),
+        ("match (1, tx):\n    case (_, second): last = second", kept("second", "last", "second")),
+        ("ref inner = held.tx\ninner = tx", kept("tx", "held", "tx")),
+        ("for ref item in items: item = tx", kept("tx", "items", "tx")),
+        ("for at, ref item in enumerate(items):\n    if at == 0: item = tx", kept("tx", "items", "tx")),
+        ("for _, ref item in by.items(): item = tx", kept("tx", "by", "tx")),
+        (
+            "match seat:\n    case .Taken(ref taken): taken = tx\n    case .Free: pass",
+            kept("tx", "seat", "tx"),
+        ),
+        ("_ = refuse(tx) except why:\n    last = why.tx\n    0", kept("why", "last", "why.tx")),
+        (
+            "_ = refuse(tx)?",
+            "this can fail with `tx`, which its `with` lends only for its block @ refuse(tx)".to_owned(),
+        ),
+        ("def add(ref to: list[Tx]): to.append(tx)\nadd(ref items)", puts("add", "items", "add")),
+    ] {
+        assert_eq!(first(body), said, "{body}");
+    }
+    for fine in [
+        "match Seat.Taken(tx):\n    case .Taken(taken): _ = show(taken)\n    case .Free: pass",
+        "for ref item in items: item = Tx(log=tx.log)",
+        "ref inner = held.tx\ninner.log = tx.log",
+        "_ = refuse(tx) except why: show(why.tx)",
+        "mut own = [tx]\nref mine = own[0]\nmine = tx\n_ = show(mine)",
+        "def add(ref to: list[Tx]): to.append(Tx(log='own'))\nadd(ref items)",
+        "mut sizes = [0]\ndef add(ref to: list[int]): to.append(show(tx))\nadd(ref sizes)\nlast = Tx(log=str(sizes))",
+    ] {
+        assert_eq!(
+            given(fine).iter().filter(|said| said.contains("lends")).count(),
+            0,
+            "{fine}: {:?}",
+            given(fine)
+        );
+    }
+}
+
 /// A number, text or bytes a source lends is a copy, with nothing for the block's end to finish,
 /// so it leaves as any value does.
 #[test]

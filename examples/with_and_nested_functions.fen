@@ -1,0 +1,33 @@
+# Functions written inside a `with` block, and inside a source, beside changes made later.
+
+struct Desk:
+    name: str
+    visits = 0
+
+    def visit(ref self):
+        self.visits += 1
+
+def opened(name: str, ref log: list[str]) -> with Desk:
+    desk = Desk(name=name)
+    # It holds `desk` as it is here, whatever the block does to it.
+    def note(ref to: list[str], what: str):
+        to.append(f"{what} {desk.name}, {desk.visits} visits")
+    note(ref log, "opening")
+    lend desk
+    note(ref log, "written before")
+    log.append(f"closed {desk.name}, {desk.visits} visits")
+
+def main(stdout: Stdout):
+    mut log = list[str]()
+    mut names = list[str]()
+    with opened("front", ref log) as ref desk:
+        desk.visit()
+        desk.visit()
+        def sign(ref into: list[str], times: int):
+            into.append(f"{desk.name} {desk.visits}")
+            if times > 1:
+                sign(ref into, times - 1)
+        sign(ref names, 2)
+    for line in log:
+        stdout.print(line)
+    stdout.print(names)

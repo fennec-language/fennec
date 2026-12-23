@@ -153,7 +153,7 @@ impl Lowering<'_> {
         let raw = context.signatures.get(&base).ok_or("a nested function has no signature")?;
         let signature = context.instantiate(raw, &self.subst);
         if signature.params.iter().any(|param| param.is_mut) {
-            return self.nested_by_name(def, (key, base), &signature.params);
+            return self.nested_by_name(def, (key, base), &signature.params, span);
         }
         let params = signature.params.iter().map(|param| param.ty.clone()).collect();
         let ty = Type::Arrow(params, Box::new(signature.returns.clone()));
@@ -196,6 +196,7 @@ impl Lowering<'_> {
         def: &FnDef,
         (key, base): (String, String),
         params: &[fennec_check::ParamType],
+        span: Span,
     ) -> Lowered<()> {
         let mut written = def.clone();
         let own: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
@@ -216,7 +217,16 @@ impl Lowering<'_> {
             key: key.clone(),
             params,
         };
-        let locals: Vec<LocalId> = captures.iter().map(|(_, local)| *local).collect();
+        // It holds its own copy of each, as a closure does, from where it's written: what a `with`
+        // source changes after its `lend` comes after a function its caller's block holds.
+        let locals: Vec<LocalId> = captures
+            .iter()
+            .map(|(_, local)| {
+                let own = self.temporary(self.local_type(*local));
+                self.emit(InstKind::Copy { dest: own, value: Operand::Local(*local) }, span);
+                own
+            })
+            .collect();
         self.name_captures(&nested, &locals);
         self.nested_direct.push(nested);
         // It's among them for its own body too, which may call it.

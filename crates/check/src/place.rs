@@ -47,6 +47,9 @@ impl FnCx<'_> {
         if let Some(binding) = self.binding_mut(name) {
             binding.stands_at = stands_at;
         }
+        if let Some(root) = root(place) {
+            self.reaches_into(name, root);
+        }
     }
 
     /// What's left where a `ref` was written in: from here on, `place` is known as the name was. It

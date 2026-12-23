@@ -215,7 +215,11 @@ pub(crate) fn check_function(
     };
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
-    loops.nested_reads_in(&def.body, checker.typed.get(key));
+    // What a `with` source changes after its `lend` comes after the block once that's written in,
+    // where nothing written in the block is called by its name.
+    if !checker.again {
+        loops.nested_reads_in(&def.body, checker.typed.get(key));
+    }
     loops.ref_cases_in(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
     let (placed, names) = crate::ref_names::as_places(&def.body);

@@ -144,7 +144,7 @@ impl FnCx<'_> {
         self.direct_read = Some((callee.span.start, callee.span.end));
         let callee_ty = self.expr(callee);
         self.direct_read = outer;
-        match callee_ty {
+        let gives = match callee_ty {
             Type::Function(key) => {
                 let name = key.rsplit('.').next().unwrap_or_default().to_owned();
                 self.call_function(&key, &name, args, span)
@@ -167,7 +167,12 @@ impl FnCx<'_> {
                 let help = "only a function can be called: take the `(...)` off to use the value as it is";
                 self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
             }
+        };
+        // A nested function can put what it reads into a place it's given with `ref`.
+        for arg in args.iter().filter(|arg| arg.is_mut) {
+            self.lent_put(&arg.value, &[callee]);
         }
+        gives
     }
 
     /// A call through a function value, as `work()` with `work: () -> nothing`.

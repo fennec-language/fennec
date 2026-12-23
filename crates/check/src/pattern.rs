@@ -64,6 +64,14 @@ impl FnCx<'_> {
                 matches!(pattern, Pattern::Variant { name, dotted: false, .. } if taken.contains(name))
             });
             self.bind_pattern(&arm.pattern, if names_taken { &ty } else { &left }, arm.header());
+            self.lent_bound(subject, &ty);
+            if arm.pattern.holds_ref()
+                && let Some(root) = crate::place::root(subject)
+            {
+                for name in self.innermost_names() {
+                    self.reaches_into(&name, root);
+                }
+            }
             if let Some(case) = one_line_case(subject, arm) {
                 self.said_of_case(said, arm.header(), case);
             }

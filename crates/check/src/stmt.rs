@@ -578,7 +578,7 @@ impl FnCx<'_> {
             item
         };
         self.bind_looped(names, (iter, &item), is_mut, span);
-        self.lent_loop(names, iter);
+        self.lent_loop(is_mut, iter);
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.ref_loops.push((names.to_vec(), written));
         self.loop_body(body);
@@ -650,6 +650,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(key, key_ty, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
+        self.lent_loop(true, iter);
         self.loop_body(body);
         self.pop();
         let after = self.snapshot();
@@ -746,6 +747,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(at, Type::Int, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
+        self.lent_loop(true, iter);
         self.loop_body(body);
         self.pop();
         let after = self.snapshot();

@@ -89,6 +89,9 @@ struct Scope {
     /// The names in this scope that may hold what a `with` lent, with the type it lent and the
     /// scope its block is: they're kept inside that block (see `lent.rs`).
     lent: Vec<(String, Type, usize)>,
+    /// The names in this scope that a `ref` gives to a place, each with the name that place is in
+    /// and that name's scope: what goes into one goes there.
+    reaching: Vec<(String, String, usize)>,
 }
 
 /// What a function's body gives back.
@@ -243,7 +246,13 @@ impl<'c> FnCx<'c> {
             checker,
             key: key.to_owned(),
             name: name.to_owned(),
-            scopes: vec![Scope { bindings: Vec::new(), barrier: false, apart: false, lent: Vec::new() }],
+            scopes: vec![Scope {
+                bindings: Vec::new(),
+                barrier: false,
+                apart: false,
+                lent: Vec::new(),
+                reaching: Vec::new(),
+            }],
             peeked: None,
             report,
             declared: None,
@@ -868,7 +877,13 @@ impl<'c> FnCx<'c> {
     }
 
     pub(crate) fn push(&mut self, barrier: bool) {
-        self.scopes.push(Scope { bindings: Vec::new(), barrier, apart: false, lent: Vec::new() });
+        self.scopes.push(Scope {
+            bindings: Vec::new(),
+            barrier,
+            apart: false,
+            lent: Vec::new(),
+            reaching: Vec::new(),
+        });
     }
 
     /// Where the innermost scope is, counting out from the function's own.
@@ -901,6 +916,32 @@ impl<'c> FnCx<'c> {
         {
             scope.lent.push((name.to_owned(), lent, block));
         }
+    }
+
+    /// Notes that `name`, in the innermost scope, is a `ref` to a place in `root`, so what's put in
+    /// it goes there.
+    pub(crate) fn reaches_into(&mut self, name: &str, root: &str) {
+        let Some((root, at)) = self.reached(root) else { return };
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.reaching.push((name.to_owned(), root, at));
+        }
+    }
+
+    /// The name that what's put in `name` goes into, with its scope: its own, or for one a `ref`
+    /// gives to a place, the name that place is in.
+    pub(crate) fn reached(&self, name: &str) -> Option<(String, usize)> {
+        let at = self.scope_of(name)?;
+        let through = self.scopes.get(at)?.reaching.iter().rev().find(|(held, ..)| held == name);
+        Some(match through {
+            Some((_, root, scope)) => (root.clone(), *scope),
+            None => (name.to_owned(), at),
+        })
+    }
+
+    /// The names declared in the innermost scope.
+    pub(crate) fn innermost_names(&self) -> Vec<String> {
+        let innermost = self.scopes.last().into_iter().flat_map(|scope| &scope.bindings);
+        innermost.map(|binding| binding.name.clone()).collect()
     }
 
     /// Whether any name in sight may hold what a `with` lent.

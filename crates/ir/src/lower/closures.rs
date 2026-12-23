@@ -16,15 +16,23 @@ type Captures = Vec<(String, LocalId)>;
 
 impl Lowering<'_> {
     /// The locals an arrow function or nested function reads from here, in the order it
-    /// first names them.
+    /// first names them. For a nested function it calls by name, those are what that one captures.
     pub(super) fn captures(&self, mut names: Vec<String>, own: &[&str]) -> Captures {
         let mut found: Captures = Vec::new();
         for name in names.drain(..) {
-            if own.contains(&name.as_str()) || found.iter().any(|(seen, _)| *seen == name) {
+            if own.contains(&name.as_str()) {
                 continue;
             }
-            if let Some(local) = self.lookup(&name) {
-                found.push((name, local));
+            let read = match self.nested_named(&name) {
+                Some(nested) => nested.captures.clone(),
+                None => vec![name],
+            };
+            for name in read {
+                if let Some(local) = self.lookup(&name)
+                    && !found.iter().any(|(seen, _)| *seen == name)
+                {
+                    found.push((name, local));
+                }
             }
         }
         found
@@ -161,7 +169,9 @@ impl Lowering<'_> {
             captures.iter().map(|(name, local)| (name.clone(), self.local_type(*local))).collect();
         let itself = mentions_itself.then_some(&ty);
         let instance = FunctionInstance { base, name: key.clone(), subst: self.subst.clone() };
-        self.lifted.extend(Lowering::function(&instance, &written, context, (&held, itself))?);
+        let around = Around { held: &held, itself, by_name: &self.nested_direct };
+        let made = Lowering::function(&instance, &written, context, around)?;
+        self.lifted.extend(made);
         let closure = self.make_closure(key, &captures, ty.clone(), span);
         let local = self.declare(&def.name, ty);
         self.emit(InstKind::Copy { dest: local, value: Operand::Local(closure) }, span);
@@ -189,14 +199,9 @@ impl Lowering<'_> {
     ) -> Lowered<()> {
         let mut written = def.clone();
         let own: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
-        let (names, captures) = self.captured(&own, |change| visit::in_function(&mut written, change))?;
-        if names.contains(&def.name) {
-            return Err("it has a nested function with a `ref` parameter that calls itself".to_owned());
-        }
+        let (_, captures) = self.captured(&own, |change| visit::in_function(&mut written, change))?;
         let held: Vec<(String, Type)> =
             captures.iter().map(|(name, local)| (name.clone(), self.local_type(*local))).collect();
-        let instance = FunctionInstance { base, name: key.clone(), subst: self.subst.clone() };
-        self.lifted.extend(Lowering::function(&instance, &written, self.context, (&held, None))?);
         // What it captures comes first, as parameters no call names.
         let taken = held.iter().map(|(name, ty)| fennec_check::ParamType {
             name: format!("\0{name}"),
@@ -205,18 +210,43 @@ impl Lowering<'_> {
             default: None,
         });
         let params = taken.chain(params.iter().cloned()).collect();
-        self.nested_direct.push(NestedDirect { name: def.name.clone(), key, captures, params });
+        let nested = NestedDirect {
+            name: def.name.clone(),
+            captures: captures.iter().map(|(name, _)| format!("\0{key}\0{name}")).collect(),
+            key: key.clone(),
+            params,
+        };
+        let locals: Vec<LocalId> = captures.iter().map(|(_, local)| *local).collect();
+        self.name_captures(&nested, &locals);
+        self.nested_direct.push(nested);
+        // It's among them for its own body too, which may call it.
+        let around = Around { held: &held, itself: None, by_name: &self.nested_direct };
+        let instance = FunctionInstance { base, name: key, subst: self.subst.clone() };
+        let made = Lowering::function(&instance, &written, self.context, around)?;
+        self.lifted.extend(made);
         Ok(())
+    }
+
+    /// Gives what `nested` captures the names a call to it reads them by here, whatever else takes
+    /// the names they were written with.
+    pub(super) fn name_captures(&mut self, nested: &NestedDirect, locals: &[LocalId]) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.extend(nested.captures.iter().cloned().zip(locals.iter().copied()));
+        }
     }
 
     /// The nested function with a `ref` parameter that a call names, if it's one: not a name a
     /// local has taken since.
     pub(super) fn nested_called(&self, callee: &Expr) -> Option<NestedDirect> {
         let ExprKind::Name(name) = &callee.kind else { return None };
+        self.nested_named(name).cloned()
+    }
+
+    fn nested_named(&self, name: &str) -> Option<&NestedDirect> {
         if self.lookup(name).is_some() {
             return None;
         }
-        self.nested_direct.iter().rev().find(|nested| nested.name == *name).cloned()
+        self.nested_direct.iter().rev().find(|nested| nested.name == name)
     }
 
     /// A call to a nested function with a `ref` parameter, by its name: what it captures, then
@@ -230,8 +260,10 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<Option<LocalId>> {
         let mut reads = super::order::Reads::default();
-        for (_, local) in &nested.captures {
-            reads.add(self, Operand::Local(*local));
+        for name in &nested.captures {
+            let local =
+                self.lookup(name).ok_or("a nested function is called out of sight of what it reads")?;
+            reads.add(self, Operand::Local(local));
         }
         let first = nested.captures.len();
         let args = super::calls::with_defaults(args, &nested.params, first);
@@ -461,11 +493,23 @@ impl Lowering<'_> {
 }
 
 /// A nested function with a `ref` parameter, called by its name: the function lifted for it,
-/// what it captures, and its parameters, those it captures first.
+/// what it captures, and its parameters, those it captures first. What it captures is by names of
+/// its own (`name_captures`), which a function written after it captures in turn to call it.
 #[derive(Clone)]
 pub(super) struct NestedDirect {
     name: String,
-    key: String,
-    captures: Vec<(String, LocalId)>,
+    pub(super) key: String,
+    captures: Vec<String>,
     params: Vec<fennec_check::ParamType>,
+}
+
+/// What's around a nested function being lifted, which a function at the top has none of.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Around<'n> {
+    /// What it captures, its first parameters.
+    pub(super) held: &'n [(String, Type)],
+    /// Its own type, where it names itself and a closure can hold it.
+    pub(super) itself: Option<&'n Type>,
+    /// The nested functions called by name that are in sight there.
+    pub(super) by_name: &'n [NestedDirect],
 }

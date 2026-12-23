@@ -306,7 +306,7 @@ fn lower_into(
     def: &FnDef,
     context: &Context<'_>,
 ) {
-    match Lowering::function(instance, def, context, (&[], None)) {
+    match Lowering::function(instance, def, context, closures::Around::default()) {
         Ok(functions) => program.functions.extend(functions),
         Err(why) => program.not_lowered.push(NotLowered { function: instance.name.clone(), why }),
     }
@@ -683,9 +683,14 @@ impl<'a> Lowering<'a> {
     }
 
     /// The lowering of a function lifted out of this one. It's written here, so it reads the types
-    /// this one does: those of the yield functions copied in among them.
+    /// this one does, those of the yield functions copied in among them, and calls the nested
+    /// functions this one can.
     fn lifting(&self, instance: &generics::FunctionInstance, returns: Type) -> Self {
-        Lowering { copied: self.copied.clone(), ..Lowering::new(instance, self.context, self.body, returns) }
+        Lowering {
+            copied: self.copied.clone(),
+            nested_direct: self.nested_direct.clone(),
+            ..Lowering::new(instance, self.context, self.body, returns)
+        }
     }
 
     fn new(
@@ -739,8 +744,9 @@ impl<'a> Lowering<'a> {
         instance: &generics::FunctionInstance,
         def: &FnDef,
         context: &'a Context<'a>,
-        (captures, itself): (&[(String, Type)], Option<&Type>),
+        around: closures::Around<'_>,
     ) -> Lowered<Vec<Function>> {
+        let closures::Around { held: captures, itself, by_name } = around;
         let key = instance.name.as_str();
         let raw = context.signatures.get(&instance.base).ok_or("it has no signature")?;
         let signature = context.instantiate(raw, &instance.subst);
@@ -754,13 +760,18 @@ impl<'a> Lowering<'a> {
             if itself.is_some() {
                 return Err("a nested generator names itself".to_owned());
             }
-            return Lowering::generator(instance, def, context, captures, &signature);
+            return Lowering::generator(instance, def, context, around, &signature);
         }
         let itself_named = itself.map(|_| def.name.as_str());
         let (stmts, apart) = own_apart(def, body, (captures, itself_named), &signature.params)?;
         let mut lowering = Lowering::new(instance, context, body, signature.returns.clone());
-        for (name, ty) in captures {
-            lowering.declare(&declared_as(name, &apart), ty.clone());
+        let held: Vec<LocalId> = captures
+            .iter()
+            .map(|(name, ty)| lowering.declare(&declared_as(name, &apart), ty.clone()))
+            .collect();
+        lowering.nested_direct = by_name.to_vec();
+        if let Some(own) = by_name.iter().find(|nested| nested.key == key) {
+            lowering.name_captures(own, &held);
         }
         for param in &signature.params {
             if !context.holds(&param.ty) {

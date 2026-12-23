@@ -549,6 +549,20 @@ impl Interp {
         {
             return self.parallel_sum(generator, call, start, expr);
         }
+        // Compiled code adds these in ranges of its own, which floats round apart.
+        // Rests on: float-sum-over-parallel-may.
+        if matches!(self.program.type_at(expr.span), Some(Type::Float))
+            && let ExprKind::Call { args, .. } = &expr.kind
+            && let Some(summed) = args.first()
+        {
+            let iter = match &summed.value.kind {
+                ExprKind::Comprehension { iter, .. } => iter,
+                _ => &summed.value,
+            };
+            if self.parallel_call(iter)?.is_some() {
+                return unsupported("a float `sum` of a list made over `parallel`");
+            }
+        }
         self.summed(over, start, expr, given.taken)
     }
 

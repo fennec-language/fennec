@@ -703,7 +703,7 @@ impl FnCx<'_> {
                 || ty
                     .method_owner()
                     .is_some_and(|owner| self.checker.program.method(owner, "append").is_some());
-            if matches!(name, "push" | "add") && !appends {
+            if matches!(name, "push" | "add") && !appends && !matches!(ty, Type::Dict(..)) {
                 missing.help = None;
             }
             if missing.help.is_none()

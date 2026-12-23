@@ -154,9 +154,9 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   asks, and an item's failure is the reader's when it gets there. Refused, as their order isn't
   promised: printing or the file system inside a round, a `shared` value one round changes and
   another reaches, any `lock` in a stream's item, and a generator made outside a round, read in
-  it. A float `sum` over `parallel` adds in a tree of the runtime's own, and is refused; an int
-  `sum` is modeled where no way of splitting it can overflow. `parallel` anywhere else, over
-  anything else, and set and dict comprehensions over it are refused.
+  it. A float `sum` of `parallel(...)` itself, or of a list made over it, adds in a tree of the
+  runtime's own, and is refused; an int `sum` is modeled where no way of splitting it can overflow.
+  `parallel` where no loop goes over it gives its items as a list.
 - A `with launch(task)?:`, or `with launch((inbox) => ...)? as sends:`, runs its task beside its
   block, talking through `std.concurrent`'s channels, whose intrinsics are modeled here
   (`interp/actors.rs`), and through its inbox, a channel of `inbox_size` messages, 16 unless given,

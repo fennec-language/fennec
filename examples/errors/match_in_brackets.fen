@@ -1,0 +1,10 @@
+enum Kind:
+    Leaf
+    Stone
+
+def main(stdout: Stdout):
+    kind = Kind.Leaf
+    stdout.print(match kind:
+        case .Leaf: "leaf"
+        case .Stone: "stone"
+    )

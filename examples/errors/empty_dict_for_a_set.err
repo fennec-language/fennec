@@ -1,0 +1,23 @@
+error: `tags`'s default is written as `set[str]()`
+ --> examples/errors/empty_dict_for_a_set.fen:3:22
+  |
+3 |     tags: set[str] = {}
+  |                      ^^
+  |
+  = help: write `tags = set[str]()`, which says its type
+
+error: `{}` is an empty dict, and this has to be a set[int]
+ --> examples/errors/empty_dict_for_a_set.fen:6:12
+  |
+6 |     return {}
+  |            ^^
+  |
+  = help: write `set[int]()`
+
+error: `{}` is an empty dict, and this has to be a set[str]
+ --> examples/errors/empty_dict_for_a_set.fen:9:22
+  |
+9 |     seen: set[str] = {}
+  |                      ^^
+  |
+  = help: write `set[str]()`

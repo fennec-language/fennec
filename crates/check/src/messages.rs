@@ -260,6 +260,12 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         });
     match method {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
+        "add" if matches!(ty, Type::Dict(key, _) if !key.is_known()) => {
+            diagnostic.with_help("`{}` is an empty dict: start an empty set as `set[int]()`")
+        }
+        "add" if matches!(ty, Type::Dict(..)) => {
+            diagnostic.with_help("a key goes in with its value, as `ages[key] = value`")
+        }
         "push" | "add" => diagnostic.with_help("use `append`"),
         "trim" => diagnostic.with_help("use `strip()`"),
         "remove" if matches!(ty, Type::Dict(..)) => {
@@ -418,7 +424,23 @@ pub(crate) fn except_on_a_generator(span: Span) -> Diagnostic {
     )
 }
 
+/// Whether `{}`, an empty dict, is given where a set goes, as Python's `set()` is often written.
+pub(crate) fn empty_dict_for_a_set(expected: &Type, actual: &Type) -> bool {
+    matches!((expected, actual), (Type::Set(_), Type::Dict(key, _)) if !key.is_known())
+}
+
+/// `{}` written where `wanted`, a set, goes.
+pub(crate) fn empty_dict_where_a_set_goes(wanted: &Type, span: Span) -> Diagnostic {
+    let made = format!("{wanted}()");
+    Diagnostic::new(format!("`{{}}` is an empty dict, and this has to be {}", a(wanted)), span)
+        .with_help(format!("write `{made}`"))
+        .with_fix(span, made)
+}
+
 pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
+    if empty_dict_for_a_set(expected, actual) {
+        return empty_dict_where_a_set_goes(expected, span);
+    }
     if actual.maybe_none() && !expected.maybe_none() {
         return might_be_none(span);
     }

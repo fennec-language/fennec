@@ -1,0 +1,10 @@
+struct Item:
+    name: str
+    tags: set[str] = {}
+
+def odd() -> set[int]:
+    return {}
+
+def main(stdout: Stdout):
+    seen: set[str] = {}
+    stdout.print(Item(name="lamp"), odd(), seen)

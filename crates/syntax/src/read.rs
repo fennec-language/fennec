@@ -134,6 +134,21 @@ pub fn cases(value: &Expr) -> Vec<&[Stmt]> {
     found
 }
 
+/// As `cases`, with those in an arrow function too: for a walk over every statement, which goes on
+/// into each case for the ones inside it. One that took every `match` and went on into its cases
+/// would reach a deep one twice as often for each level.
+pub fn all_cases(value: &Expr) -> Vec<&[Stmt]> {
+    let mut found = match &value.kind {
+        ExprKind::Match { arms, .. } => arms.iter().map(|arm| arm.body.as_slice()).collect(),
+        ExprKind::Lambda { body, .. } => all_cases(body),
+        _ => Vec::new(),
+    };
+    for inner in children(value) {
+        found.extend(all_cases(inner));
+    }
+    found
+}
+
 /// The blocks written in a statement's own line, as `why`'s in `line = read() except why:`, rather
 /// than under it, as an `if`'s are: what a walk over a body's statements has to look in as well.
 pub fn line_cases(stmt: &Stmt) -> Vec<&[Stmt]> {

@@ -8,6 +8,7 @@
 //!         case .Int(value): .Int(value)   # the return type makes it ExprKind.Int
 //! ```
 
+use fennec_syntax::visit::dotted_case;
 use fennec_syntax::{Arg, BinOp, CompKind, Diagnostic, Expr, ExprKind, Span, Stmt, StmtKind};
 
 use crate::checker::Checker;
@@ -58,6 +59,9 @@ impl FnCx<'_> {
         if matches!(self.checker.settled(expected).without_none(), Type::LiteralStr)
             && let Some(ty) = self.literal_str(expr)
         {
+            return ty;
+        }
+        if let Some(ty) = self.case_from_elsewhere(expr, expected) {
             return ty;
         }
         if let Some(ty) = self.named_case_where(expr, expected) {
@@ -634,9 +638,41 @@ impl FnCx<'_> {
     /// a generic struct does, so `.Picked(7)` where a `Choice[u8]` goes holds a `u8`.
     fn case_where(&mut self, (case, at): (&str, Span), args: &[Arg], expected: &Type, span: Span) -> Type {
         let owner = self.case_owner(case, expected, at);
+        self.case_of(owner.as_deref(), case, args, expected, span)
+    }
+
+    /// A leading-dot case of an enum this file doesn't import, where what's expected is that enum,
+    /// as `.Red` in `Paint(hue=.Red)`. Loading a kit gives such a case the one enum with it that its
+    /// file can see, which is right only where nothing says the type. `None` for anything else.
+    fn case_from_elsewhere(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
+        let (object, case) = named_case(expr)?;
+        let ExprKind::Name(seen) = &object.kind else { return None };
+        if object.span.start != object.span.end || self.checker.once_again() {
+            return None;
+        }
+        if goes_where(&self.checker.settled(expected), seen) {
+            return None;
+        }
+        let (at, args) = match &expr.kind {
+            ExprKind::Call { callee, args } => (callee.span, args.as_slice()),
+            _ => (expr.span, [].as_slice()),
+        };
+        let owner = self.case_owner(case, expected, at)?;
+        Some(self.case_of(Some(&owner), case, args, expected, expr.span))
+    }
+
+    /// A case of `owner`, or of the one enum with it when that's `None`, where `expected` goes.
+    fn case_of(
+        &mut self,
+        owner: Option<&str>,
+        case: &str,
+        args: &[Arg],
+        expected: &Type,
+        span: Span,
+    ) -> Type {
         match self.generic_with_case(expected, case) {
             Some((name, types)) => self.construct_variant_with(Some(&name), case, (args, &types), span),
-            None => self.construct_variant(owner.as_deref(), case, args, span),
+            None => self.construct_variant(owner, case, args, span),
         }
     }
 
@@ -822,11 +858,23 @@ pub(crate) fn written_with_cases(expr: &Expr) -> bool {
     parts_written_out(expr).into_iter().any(|item| leading_dot(item) || written_with_cases(item))
 }
 
-/// Whether an expression is a leading-dot case: `.Circle` or `.Circle(radius=1.0)`.
+/// Whether an expression is a leading-dot case: `.Circle` or `.Circle(radius=1.0)`. One a kit's
+/// loading gave an enum is too: its enum's name covers no source.
 pub(crate) fn leading_dot(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Variant(_) => true,
-        ExprKind::Call { callee, .. } => matches!(callee.kind, ExprKind::Variant(_)),
+        ExprKind::Call { callee, .. } => dotted_case(callee).is_some(),
+        _ => dotted_case(expr).is_some(),
+    }
+}
+
+/// Whether a value of the enum or error `name` goes where `expected` does, by itself or as one of
+/// a union's.
+fn goes_where(expected: &Type, name: &str) -> bool {
+    match expected {
+        Type::Named(held) | Type::Generic(held, _) => held == name,
+        Type::Optional(inner) => goes_where(inner, name),
+        Type::Union(members) => members.iter().any(|member| goes_where(member, name)),
+        Type::Errors(names) => names.iter().any(|held| held == name),
         _ => false,
     }
 }

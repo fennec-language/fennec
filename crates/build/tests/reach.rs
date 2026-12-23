@@ -94,6 +94,15 @@ test \"shows\":
     match pair:
         case (times, first):
             assert times == 1 and first == \"a=1\"
+
+def lent() -> with int:
+    lend 1 except:
+        left = 2
+        assert left == 2
+
+test \"lends\":
+    with lent() as one:
+        assert one == 1
 ";
 
 /// `source` with every whole word `from` written as `to`.
@@ -116,7 +125,7 @@ fn with_word_renamed(source: &str, from: &str, to: &str) -> String {
 /// again for it: a local, a loop's, a comprehension's, an arrow function's or a case's.
 #[test]
 fn renaming_a_local_affects_no_test() {
-    assert_eq!(keys(LOCALS).len(), 2, "it has to parse, or every key is the same");
+    assert_eq!(keys(LOCALS).len(), 3, "it has to parse, or every key is the same");
     for (from, to) in [
         ("sum", "acc"),
         ("item", "each"),
@@ -125,6 +134,7 @@ fn renaming_a_local_affects_no_test() {
         ("name", "label"),
         ("first", "only"),
         ("times", "count_seen"),
+        ("left", "remaining"),
     ] {
         let renamed = with_word_renamed(LOCALS, from, to);
         assert_ne!(renamed, LOCALS);

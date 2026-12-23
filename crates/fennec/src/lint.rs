@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
 
 use crate::report::{self, Finding};
+use fennec_daemon::{eprint, eprintln, print, println};
 
 pub(crate) fn lint(path: &str) -> ExitCode {
     linted(path, false, false)

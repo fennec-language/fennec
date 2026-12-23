@@ -77,7 +77,7 @@ pub(crate) fn repr_with(value: &Value, own: &mut dyn FnMut(&Instance) -> Option<
 }
 
 fn instance_repr(instance: &Instance, own: &mut dyn FnMut(&Instance) -> Option<String>) -> String {
-    let type_name = fennec_syntax::rename::shown_type_name(&instance.type_name);
+    let type_name = fennec_syntax::rename::printed_type_name(&instance.type_name);
     let name = match &instance.case {
         Some(case) => format!("{type_name}.{case}"),
         None => type_name.to_owned(),

@@ -18,6 +18,7 @@
 
 use std::path::Path;
 
+use fennec_daemon::eprintln;
 #[cfg(unix)]
 use fennec_syntax::codec::{Decode, Encode, Reader, Writer};
 
@@ -264,6 +265,7 @@ mod unix {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
+    use fennec_daemon::eprintln;
     use fennec_syntax::codec::{Decode, Reader};
 
     use super::{

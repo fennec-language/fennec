@@ -1,6 +1,6 @@
 //! Lints that count: nothing to fix automatically, and nothing they can get wrong.
 
-use fennec_syntax::{Diagnostic, ExprKind, FnDef, Item, Module, Param, Sources, Span, Stmt, StmtKind};
+use fennec_syntax::{Diagnostic, FnDef, Item, Module, Param, Sources, Span, Stmt, StmtKind};
 
 use crate::Lint;
 
@@ -32,8 +32,19 @@ pub(crate) fn functions(module: &Module) -> Vec<&FnDef> {
     found
 }
 
-/// The blocks directly inside a statement.
+/// The blocks directly inside a statement: those under it, and those in its own line, as a `match`'s
+/// cases are, or `why`'s in `line = read() except why:`.
 pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
+    under(stmt).into_iter().chain(in_line(stmt)).collect()
+}
+
+/// The blocks in a statement's own line.
+fn in_line(stmt: &Stmt) -> impl Iterator<Item = &[Stmt]> {
+    fennec_syntax::read::stmt_exprs(stmt).into_iter().flat_map(fennec_syntax::read::all_cases)
+}
+
+/// The blocks written under a statement, as an `if`'s branches are.
+pub(crate) fn under(stmt: &Stmt) -> Vec<&[Stmt]> {
     match &stmt.kind {
         StmtKind::If { branches, otherwise } => branches
             .iter()
@@ -44,6 +55,7 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
             vec![body.as_slice()]
         }
         StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup.as_slice(), body.as_slice()],
+        // What runs when a `with` block fails: `lend value except:`.
         StmtKind::Lend { otherwise, .. } => vec![otherwise.as_slice()],
         _ => Vec::new(),
     }
@@ -61,15 +73,6 @@ pub(crate) fn own_blocks(module: &Module, each: &mut dyn FnMut(&[Stmt])) {
     for def in functions(module).into_iter().filter(|def| !def.span.in_prelude()) {
         block(&def.body, each);
     }
-    fennec_syntax::read::exprs(module, &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &expr.kind
-            && !expr.span.in_prelude()
-        {
-            for arm in arms {
-                block(&arm.body, each);
-            }
-        }
-    });
 }
 
 fn nested<'m>(stmts: &'m [Stmt], found: &mut Vec<&'m FnDef>) {
@@ -83,12 +86,13 @@ fn nested<'m>(stmts: &'m [Stmt], found: &mut Vec<&'m FnDef>) {
     }
 }
 
-/// How many blocks deep the deepest statement in `stmts` is, with where it is.
+/// How many blocks deep the deepest statement in `stmts` is, with where it is. A block in a line, as
+/// `break` is in `receive() else break`, is no deeper than its line.
 fn deepest(stmts: &[Stmt], depth: usize) -> (usize, Span) {
     let mut found = (depth, stmts.first().map_or_else(Span::default, |stmt| stmt.span));
     for stmt in stmts {
-        for block in blocks(stmt) {
-            let inner = deepest(block, depth + 1);
+        let below = under(stmt).into_iter().map(|block| deepest(block, depth + 1));
+        for inner in below.chain(in_line(stmt).map(|block| deepest(block, depth))) {
             if inner.0 > found.0 {
                 found = inner;
             }

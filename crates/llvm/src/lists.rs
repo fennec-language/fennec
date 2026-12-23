@@ -880,8 +880,9 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn put_places_back_after_crash(&mut self) -> Result<(), String> {
         let mut out: Vec<(usize, String)> =
             self.places_out.iter().map(|(value, slot)| (*value, slot.clone())).collect();
-        // A value out of a dict or a list last, so what's out of it in turn is back in it by then.
-        out.sort_unstable_by_key(|(value, _)| (self.out_of_dicts.contains(value), *value));
+        // The last taken first, and a value out of a dict last of all, so what's out of each in
+        // turn is back in it by then.
+        out.sort_unstable_by_key(|(value, _)| (self.out_of_dicts.contains(value), std::cmp::Reverse(*value)));
         for (value, slot) in out {
             // A slot a lock's end checked, for a place no block takes out, is never anything but
             // null.
@@ -952,7 +953,7 @@ impl Emit<'_, '_, '_> {
         path: &[String],
         value: &Operand,
     ) -> Result<(), String> {
-        let put_back = matches!(value, Operand::Local(local) if self.known.is_taken(*local));
+        let put_back = self.known.goes_back_to_a_field(value);
         if put_back {
             // It's in what it's set in from here on, which goes back in its turn.
             self.taken_is_back(value);
@@ -1815,7 +1816,8 @@ impl Emit<'_, '_, '_> {
                 }
                 // Anywhere else the check covers, its flag decides at the read.
                 Some((_, flag)) => self.ranged_position((list, &length), Some(&flag), index, span),
-                None => self.position_checked(&length, index, span),
+                None if self.indexes_here(index_operand) => self.position_checked(&length, index, span),
+                None => self.position_in(&length, index, span),
             },
         };
         if let Some(fact) = fact {
@@ -2004,6 +2006,15 @@ impl Emit<'_, '_, '_> {
         let position = self.temp();
         self.line(&format!("{position} = phi i64 [ {index}, %{inside_in} ], [ {checked}, %{checked_in} ]"));
         position
+    }
+
+    /// Whether this is the index of the instruction being written, which what's proven there is
+    /// of. A place with more steps than one, as `parts[-1].cores[0]` is, is walked at its last.
+    fn indexes_here(&self, given: &Operand) -> bool {
+        let (block, at) = self.at;
+        let inst = self.function.blocks.get(block).and_then(|block| block.insts.get(at));
+        matches!(inst.map(|inst| &inst.kind),
+            Some(InstKind::GetIndex { index, .. } | InstKind::SetIndex { index, .. }) if index == given)
     }
 
     /// Whether the index of the instruction being written is proven not negative (see `signs`).
@@ -2490,6 +2501,14 @@ impl Emit<'_, '_, '_> {
         }
     }
 
+    /// A loop reading the list at this place goes on over the one that's there now.
+    pub(crate) fn goes_on_over(&mut self, object: LocalId, path: &[String], list: &str) {
+        for reading in self.known.read_from(object, path) {
+            let slot = self.slot(reading);
+            self.line(&format!("store ptr {list}, ptr {slot}"));
+        }
+    }
+
     pub(crate) fn set_index(
         &mut self,
         object: LocalId,
@@ -2659,6 +2678,7 @@ impl Emit<'_, '_, '_> {
             } else {
                 self.alone_list(object, path)?
             };
+            self.goes_on_over(object, path, &list);
             let position = if inside {
                 self.proof_inside(&list, &index, "index inside its list", span);
                 index

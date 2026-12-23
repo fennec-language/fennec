@@ -1,0 +1,47 @@
+## A value stored inside itself: what goes in is the value as it was, since a Fennec value is
+## never shared, so nothing ever holds itself. Each prints and ends.
+
+struct Folder:
+    name: str
+    folders = list[Folder]()
+    by_name = dict[str, Folder]()
+
+    def nest(ref self):
+        self.folders.append(self)
+        self.folders[0] = self
+
+    def show(self) -> str:
+        inside = " ".join(folder.show() for folder in self.folders)
+        named = " ".join(f"{name}={folder.show()}" for name, folder in self.by_name.items())
+        return f"{self.name}[{inside}|{named}]"
+
+def shown(folders: list[Folder]) -> str:
+    return " ".join(folder.show() for folder in folders)
+
+def main(stdout: Stdout):
+    # A list, inside one of its own items.
+    mut many = [Folder(name="a"), Folder(name="b")]
+    many[0].folders = many
+    stdout.print(shown(many))
+    many[1].folders.append(many[0])
+    many[1].by_name["all"] = Folder(name="c", folders=many)
+    stdout.print(shown(many))
+
+    # A dict, inside one of its own values.
+    mut named = {"x": Folder(name="x")}
+    named["x"].by_name = named
+    stdout.print(named["x"].show())
+
+    # A struct, as an item of its own list and a value of its own dict.
+    mut one = Folder(name="one", folders=[Folder(name="two")])
+    one.folders[0] = one
+    stdout.print(one.show())
+    one.by_name["me"] = one
+    stdout.print(one.show())
+    one.folders[0].folders[0].folders = one.folders
+    stdout.print(one.show())
+
+    mut top = Folder(name="top")
+    top.nest()
+    top.nest()
+    stdout.print(top.show())

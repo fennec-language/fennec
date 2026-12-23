@@ -74,8 +74,10 @@ impl Uses<'_> {
             return;
         }
         // A standard library source written in where it's used names its own types, and what
-        // lowering writes in names the types the checker found, like a source's `T`.
-        if span.in_prelude() || crate::lend_lowering::written_in(span) {
+        // lowering writes in names the types the checker found, like a source's `T`, or what a
+        // `shared` name holds, which is on no span: another file's function can give a type this
+        // one never names.
+        if span.in_prelude() || span == Span::default() || crate::lend_lowering::written_in(span) {
             return;
         }
         let defined_here = self.program.type_info(name).is_some_and(|info| !info.prelude);
@@ -129,8 +131,9 @@ impl Uses<'_> {
                 self.expr(Some(value));
             }
             StmtKind::Return(value) => self.expr(value.as_ref()),
-            StmtKind::Assign { target, value, .. } => {
+            StmtKind::Assign { target, ty, value, .. } => {
                 self.expr(Some(target));
+                self.type_expr(ty.as_ref());
                 self.expr(Some(value));
             }
             StmtKind::If { branches, otherwise } => {

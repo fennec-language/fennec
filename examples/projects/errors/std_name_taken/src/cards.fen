@@ -1,0 +1,5 @@
+struct Deque:
+    size: int
+
+def full() -> Deque:
+    return Deque(size=52)

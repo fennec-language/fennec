@@ -73,7 +73,7 @@ pub(crate) fn build_here(path: &str, output: Option<&str>, release: bool) -> Exi
         && let Some(bitcode) = &bitcode
         && let Some(files) = crate::verdict::unchanged(path, state)
         && crate::kept::analyses_found_wrong() != u64::MAX
-        && stored(&cache, &key(path, &files, (release, bitcode)), output)
+        && stored(&cache, &key(path, &files, (release, bitcode)), path, output)
     {
         return ExitCode::SUCCESS;
     }
@@ -115,8 +115,8 @@ pub(crate) fn forget(name: &str) {
 }
 
 /// Puts the program the store has under `key` where the build goes, saying so as a build does.
-/// False when there's none, or it isn't whole any more.
-fn stored(cache: &Cache, key: &str, output: Option<&str>) -> bool {
+/// False when there's none, it isn't whole any more, or it can't go there, which a build says.
+fn stored(cache: &Cache, key: &str, path: &str, output: Option<&str>) -> bool {
     let Some(kept) = cache.read(BUILD_ROOTS, key).and_then(|kept| String::from_utf8(kept).ok()) else {
         return false;
     };
@@ -126,7 +126,9 @@ fn stored(cache: &Cache, key: &str, output: Option<&str>) -> bool {
     };
     let Ok(total) = total.parse() else { return false };
     let output = output.map_or_else(|| PathBuf::from(named), PathBuf::from);
-    if crate::aot::stored_executable(cache, root, &output).is_none() {
+    if crate::aot::no_place(path, &output).is_some()
+        || crate::aot::stored_executable(cache, root, &output).is_none()
+    {
         return false;
     }
     let none = std::time::Duration::ZERO;

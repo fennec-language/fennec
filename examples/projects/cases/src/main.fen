@@ -1,3 +1,4 @@
+from paints import Mood, Paint, mixed
 from tokens import tokens
 from tree import Expr, literal, show
 
@@ -5,3 +6,9 @@ def main(stdout: Stdout):
     for tok in tokens("width 40"):
         expr = Expr(kind=literal(tok))
         stdout.print(show(expr), expr.kind == .Int(40))
+    # `Hue` isn't imported here, and `Mood`, which is, has a `Red` too.
+    mut paint = Paint(hue=.Red)
+    stdout.print(paint, paint.hue == .Red, .Red in [paint.hue], mixed(.Blue(4)))
+    paint.hue = .Blue(2)
+    mood: Mood = .Red
+    stdout.print(paint, mood)

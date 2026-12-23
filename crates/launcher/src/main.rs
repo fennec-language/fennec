@@ -12,15 +12,15 @@
 //! A plain `fennec run`, with the toolchain's build daemon up, it asks of the daemon itself, and
 //! then becomes the program, as the toolchain would: then a run that has nothing new to build
 //! doesn't start the toolchain's `fennec` at all (`Launcher::run_through_daemon`).
-#![expect(clippy::print_stderr, reason = "it says why it couldn't hand a command on")]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use fennec_daemon::{arguments, eprintln, printed};
 use fennec_launcher::{Asked, Launcher, TARGET, Web, beside_this, hand_off};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = arguments();
     let asked = Asked::read(&args);
     let offline = asked.offline || std::env::var_os("FENNEC_OFFLINE").is_some();
     let handed = match ready(&asked) {
@@ -30,10 +30,10 @@ fn main() -> ExitCode {
         },
         None => beside_this("fennec-setup").and_then(|setup| hand_off(&setup, &args, false)),
     };
-    handed.unwrap_or_else(|why| {
+    printed::ended(handed.unwrap_or_else(|why| {
         eprintln!("error: {why}");
         ExitCode::FAILURE
-    })
+    }))
 }
 
 /// The launcher's own commands, which `fennec-setup` does.
@@ -78,10 +78,10 @@ fn ready(asked: &Asked) -> Option<(Launcher, PathBuf)> {
     {
         return None;
     }
-    let home = match std::env::var_os("FENNEC_HOME").filter(|home| !home.is_empty()) {
+    let named = |variable| std::env::var_os(variable).filter(|home| !home.is_empty());
+    let home = match named("FENNEC_HOME") {
         Some(home) => PathBuf::from(home),
-        None => PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?)
-            .join(".fennec"),
+        None => PathBuf::from(named(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?).join(".fennec"),
     };
     let launcher = Launcher {
         home,

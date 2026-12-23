@@ -95,6 +95,13 @@ pub(crate) struct Analysis {
     places_waiting: HashSet<usize>,
     /// Locals written once, from a field of another: which, and the field.
     field_of: HashMap<usize, (LocalId, String)>,
+    /// Lists a `for ref` loop reads out of a field and puts each item back into, by the local each
+    /// was read into: the local holding the field, and the way to it. The list may be made alone
+    /// as an item goes back, and the loop goes on over the one that's in the field then.
+    read_from_home: HashMap<usize, (LocalId, Vec<String>)>,
+    /// The step a local's one write took into another: an item by its index, or a case's field.
+    /// `rows[0].cells` and `rows[1].cells` are two places, and so are two fields of one case.
+    step_into: HashMap<usize, (LocalId, String)>,
     /// A slice of a string used only as a dict's key: the string and where it starts and ends.
     /// It's never made, as the runtime looks up and adds those bytes where they are.
     pub(crate) slice_keys: HashMap<usize, SliceKey>,
@@ -207,6 +214,8 @@ impl Analysis {
             place_paths,
             places_waiting,
             field_of,
+            step_into,
+            read_from_home,
             slice_keys,
             slice_ranges,
             unmade,
@@ -259,6 +268,8 @@ impl Analysis {
         hash_map(place_paths, state);
         hash_set(places_waiting, state);
         hash_map(field_of, state);
+        hash_map(step_into, state);
+        hash_map(read_from_home, state);
         hash_map(slice_keys, state);
         hash_map(slice_ranges, state);
         hash_set(unmade, state);
@@ -2591,6 +2602,22 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
         {
             known.field_of.insert(dest.0, (*from, field.clone()));
         }
+        if let InstKind::GetIndex { dest, object: Operand::Local(from), .. }
+        | InstKind::GetCaseField { dest, value: Operand::Local(from), .. } = &inst.kind
+            && known.writes.get(dest.0) == Some(&1)
+        {
+            let step = match &inst.kind {
+                InstKind::GetCaseField { case, field, .. } => format!(".{case}.{field}"),
+                // An index that's changed later names another item by then.
+                InstKind::GetIndex { index, .. } => match index {
+                    Operand::Local(at) if !known.stays_as_given(function, *at) => None,
+                    index => crate::uniqueness::item_step(index),
+                }
+                .unwrap_or_else(|| ANY_ITEM.to_owned()),
+                _ => continue,
+            };
+            known.step_into.insert(dest.0, (*from, step));
+        }
     }
     // A lock's handle is where a place's path may start only when the lock saves what it changes,
     // so a take from it is put back by its log.
@@ -2642,8 +2669,11 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             if let InstKind::GetIndex { index, .. } = &inst.kind {
                 let homes = from_field.get(&source.0).cloned().unwrap_or_else(|| vec![(source, Vec::new())]);
                 let nearest = homes.first().map_or(source, |(at, _)| *at);
+                let mut home: Vec<LocalId> = homes.iter().map(|(at, _)| *at).collect();
+                home.push(source);
                 for next in later {
                     match &next.kind {
+                        stored if stores_any(stored, &home, known) => break,
                         InstKind::SetIndex { object, path, index: put_at, value: Operand::Local(put) }
                             if put_at == index
                                 && *put == dest
@@ -2670,7 +2700,9 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                                     .iter()
                                     .any(|at| args.get(*at) == Some(&Operand::Local(dest)))
                                 && !args.contains(&Operand::Local(source)) => {}
-                        InstKind::SetIndex { object, path, .. } if *object != nearest && path.is_empty() => {}
+                        // An item of something else: given this one, that needs an owner of its own.
+                        InstKind::SetIndex { object, path, value, .. }
+                            if *object != nearest && path.is_empty() && *value != Operand::Local(dest) => {}
                         other if is_quiet(other) => {}
                         _ => break,
                     }
@@ -2689,6 +2721,7 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
             }
             for next in later {
                 match &next.kind {
+                    stored if stores_any(stored, &[source], known) => break,
                     InstKind::SetField { object, path, value: Operand::Local(put) }
                         if *object == source
                             && *put == dest
@@ -2727,6 +2760,21 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                 }
             }
         }
+    }
+}
+
+/// Whether an instruction stores one of these, or a copy that's the same value, inside something:
+/// an item's own list stored in it, as `many[0].kids = many` is, has two owners from then on. The
+/// item put back where it was then would leave the list inside itself.
+fn stores_any(inst: &InstKind, homes: &[LocalId], known: &Analysis) -> bool {
+    let is_home = |value: &Operand| {
+        matches!(value, Operand::Local(held)
+            if homes.contains(held) || known.alias(*held).is_some_and(|whole| homes.contains(&whole)))
+    };
+    match inst {
+        InstKind::SetField { value, .. } | InstKind::SetIndex { value, .. } => is_home(value),
+        InstKind::Builtin { args, changes: true, .. } => args.iter().skip(1).any(is_home),
+        _ => false,
     }
 }
 
@@ -4042,10 +4090,71 @@ fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis)
                 && known.reads.get(copy.0) == Some(&reads)
                 && !loop_touches(&body, *list, &at_count)
             {
+                match written_into(&body, known, *list) {
+                    WrittenInto::Nothing => {}
+                    WrittenInto::Itself(home) => {
+                        known.read_from_home.insert(list.0, home);
+                    }
+                    WrittenInto::Unknown => continue,
+                }
                 known.aliases.insert(copy.0, *list);
             }
         }
     }
+}
+
+/// What a loop's body writes inside what the list it goes over is borrowed from.
+enum WrittenInto {
+    /// Nothing, or only other fields.
+    Nothing,
+    /// Items of the list itself, where it is: a field path from this local.
+    Itself((LocalId, Vec<String>)),
+    /// Something reached another way, as a list's item is.
+    Unknown,
+}
+
+/// What a loop's body writes inside what a borrowed list is borrowed from. An item put back in a
+/// list something else holds too makes the list alone first: the place then holds another list
+/// than the one the loop had read out of it, whose other owner may change it or let it go.
+fn written_into(body: &[&InstKind], known: &Analysis, list: LocalId) -> WrittenInto {
+    let (mut lenders, mut held) = (Vec::new(), list);
+    // The way to the list, while it's by fields alone.
+    let mut along = Some(Vec::new());
+    while known.is_borrowed(held)
+        && let Some(lender) = known.lender(held)
+        && !lenders.contains(&lender)
+    {
+        match known.field_of(held) {
+            Some((from, field)) if *from == lender => {
+                if let Some(along) = &mut along {
+                    along.insert(0, field.clone());
+                }
+            }
+            _ => along = None,
+        }
+        lenders.push(lender);
+        held = lender;
+    }
+    let mut found = WrittenInto::Nothing;
+    for inst in body {
+        let (object, path, item) = match inst {
+            InstKind::SetIndex { object, path, .. } => (object, path, true),
+            InstKind::SetField { object, path, .. } => (object, path, false),
+            _ => continue,
+        };
+        if !lenders.contains(object) {
+            continue;
+        }
+        let Some(along) = along.as_ref().filter(|_| *object == held) else { return WrittenInto::Unknown };
+        if path.iter().zip(along).any(|(step, other)| step != other) {
+            continue;
+        }
+        if !item || path != along {
+            return WrittenInto::Unknown;
+        }
+        found = WrittenInto::Itself((held, along.clone()));
+    }
+    found
 }
 
 /// Whether a loop's body writes what a borrowed list is borrowed from, on the way to the local
@@ -4485,6 +4594,8 @@ impl Analysis {
             place_paths: HashMap::new(),
             places_waiting: HashSet::new(),
             field_of: HashMap::new(),
+            step_into: HashMap::new(),
+            read_from_home: HashMap::new(),
             slice_keys: HashMap::new(),
             slice_ranges: HashMap::new(),
             unmade: HashSet::new(),
@@ -4662,6 +4773,15 @@ impl Analysis {
         self.taken.contains(&local.0)
     }
 
+    /// Whether a store into a field puts back what was taken out of it. An item goes back where it
+    /// came from by its index, so a field given one, as `held.value = item` in a `for ref item`
+    /// loop gives it, holds an owner of its own.
+    pub(crate) fn goes_back_to_a_field(&self, value: &Operand) -> bool {
+        matches!(value, Operand::Local(local) if self.is_taken(*local)
+            && self.item_home(*local).is_none()
+            && self.slot_home(*local).is_none())
+    }
+
     /// The list a local stands for, when it needs no copy of its own.
     pub(crate) fn alias(&self, local: LocalId) -> Option<LocalId> {
         self.aliases.get(&local.0).copied()
@@ -4692,6 +4812,25 @@ impl Analysis {
     /// The local and field a local was read from, if that's its one write.
     pub(crate) fn field_of(&self, local: LocalId) -> Option<&(LocalId, String)> {
         self.field_of.get(&local.0)
+    }
+
+    /// The locals holding the list at a field path that a loop over it is reading, in order.
+    pub(crate) fn read_from(&self, object: LocalId, path: &[String]) -> Vec<LocalId> {
+        let here = |(root, along): &(LocalId, Vec<String>)| *root == object && along.as_slice() == path;
+        let mut found: Vec<LocalId> = self
+            .read_from_home
+            .iter()
+            .filter(|(_, home)| here(home))
+            .map(|(list, _)| LocalId(*list))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// The local a local was read out of as an item or a case's field, if that's its one write, and
+    /// the step from the one to the other.
+    pub(crate) fn step_into(&self, local: LocalId) -> Option<&(LocalId, String)> {
+        self.step_into.get(&local.0)
     }
 
     /// Where the list is that a local took an item out of.
@@ -5393,6 +5532,9 @@ pub(crate) fn gives_back(name: &str) -> bool {
 /// the functions it calls.
 fn keeps_parameter(function: &Function, at: usize, kept: &HashMap<&str, Vec<bool>>) -> bool {
     let me = Operand::Local(LocalId(at));
+    if given_what_others_hold(function, at) {
+        return true;
+    }
     let ends = function
         .blocks
         .iter()
@@ -5432,6 +5574,25 @@ fn keeps_parameter(function: &Function, at: usize, kept: &HashMap<&str, Vec<bool
             read
         }
     })
+}
+
+/// Whether a function gives its `ref` parameter at `at` a value something else may hold, as
+/// `place = value` does: the caller's place then has another owner after the call, as much as if
+/// what it held before had been kept. A value just made has none.
+fn given_what_others_hold(function: &Function, at: usize) -> bool {
+    function.mut_params.contains(&at)
+        && function.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+            let made = matches!(
+                inst.kind,
+                InstKind::MakeList { .. }
+                    | InstKind::MakeDict { .. }
+                    | InstKind::MakeSet { .. }
+                    | InstKind::Make { .. }
+            );
+            let mut written = false;
+            visit(&inst.kind, |_| {}, |dest| written |= dest.0 == at);
+            written && !made
+        })
 }
 
 /// How many rounds `param_ranges` narrows what's known of parameters through: a helper's
@@ -6626,6 +6787,8 @@ fennec_syntax::codec_fields!(Analysis {
     place_paths,
     places_waiting,
     field_of,
+    step_into,
+    read_from_home,
     slice_keys,
     unmade,
     aliases,

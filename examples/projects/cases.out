@@ -1,2 +1,4 @@
 width False
 40 True
+Paint(hue=Hue.Red) True True Hue.Blue(depth=5)
+Paint(hue=Hue.Blue(depth=2)) Mood.Red

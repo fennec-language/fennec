@@ -1,0 +1,73 @@
+# Each way of reading one index in two lists held in something else, the second list the shorter:
+# an index checked against the first says nothing about the second.
+
+struct Row:
+    cells: list[int]
+
+enum Pair:
+    Both(first: list[int], other: list[int])
+    Neither
+
+def fields(rows: list[Row], at: int) -> int:
+    return rows[0].cells[at] + rows[1].cells[at]
+
+def rows(grid: list[list[int]], at: int) -> int:
+    return grid[0][at] + grid[1][at]
+
+def outer_then_inner(grid: list[list[int]], at: int) -> int:
+    return len(grid[at]) + grid[1][at]
+
+def cases(pair: Pair, at: int) -> int:
+    match pair:
+        case .Both(first, other): return first[at] + other[at]
+        case .Neither: return 0
+
+def moved_on(grid: list[list[int]], at: int, start: int) -> int:
+    mut line = start
+    first = grid[line][at]
+    line += 1
+    return first + grid[line][at]
+
+def replaced(ref grid: list[list[int]], at: int) -> int:
+    first = grid[0][at]
+    grid[0] = [1, 2]
+    return first + grid[0][at]
+
+def shortened(ref many: list[Row], at: int, line: int) -> int:
+    first = many[line].cells[at]
+    _ = many[0].cells.pop()
+    return first + many[line].cells[at]
+
+def keyed(held: dict[str, list[int]], at: int) -> int:
+    return held["a"][at] + held["b"][at]
+
+def cut(ref lines: list[list[int]], which: int):
+    lines[which] = [8, 9]
+
+def by_a_call(ref grid: list[list[int]], at: int) -> int:
+    first = grid[0][at]
+    cut(ref grid, 0)
+    return first + grid[0][at]
+
+def written(ref grid: list[list[int]], at: int) -> int:
+    grid[0][at] = 5
+    grid[1][at] = 6
+    return grid[0][at]
+
+def main(args: Args, stdout: Stdout):
+    which = args[0]
+    at = len(args) + 1
+    mut grid = [[1, 2, 3], [4, 5], [6]]
+    mut many = [Row(cells=line) for line in grid]
+    found = match which:
+        case "fields": fields(many, at)
+        case "rows": rows(grid, at)
+        case "outer": outer_then_inner(grid, at)
+        case "cases": cases(.Both(grid[0], grid[1]), at)
+        case "moved": moved_on(grid, at, 0)
+        case "replaced": replaced(ref grid, at)
+        case "shortened": shortened(ref many, at, 0)
+        case "keyed": keyed({"a": grid[0], "b": grid[1]}, at)
+        case "call": by_a_call(ref grid, at)
+        case _: written(ref grid, at)
+    stdout.print(found, grid, many)

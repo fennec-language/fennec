@@ -72,7 +72,7 @@ impl Lowering<'_> {
                 let ty = self.steps_type(&place)?;
                 if let Type::Named(owner) = &ty
                     && self.has_mut_form(owner)
-                    && self.type_at(index.span) == Some(Type::Int)
+                    && self.is_position(index)
                 {
                     let at = self.expr(index)?;
                     return self.position_place(place, owner, at, target.span);
@@ -95,6 +95,20 @@ impl Lowering<'_> {
                 Ok(place)
             }
             _ => Err(other.to_owned()),
+        }
+    }
+
+    /// Whether an index is a whole number. One a `with` source's place was given with has no type
+    /// of the checker's own where the source's code is put in its caller's: it's a number, or a
+    /// name for what the place was worked out from.
+    fn is_position(&self, index: &Expr) -> bool {
+        match (self.type_at(index.span), &index.kind) {
+            (Some(ty), _) => ty == Type::Int,
+            (None, ExprKind::Int(_)) => true,
+            (None, ExprKind::Name(name)) => {
+                self.lookup(name).is_some_and(|local| self.local_type(local) == Type::Int)
+            }
+            (None, _) => false,
         }
     }
 
@@ -121,6 +135,14 @@ impl Lowering<'_> {
             place.steps.push(Step::Member(member));
         }
         Ok(())
+    }
+
+    /// What a `for ref` loop goes over, to put each item back into: inside the optional it's in,
+    /// where the checker narrowed it to what's there.
+    pub(super) fn looped_place(&mut self, iter: &Expr, span: Span) -> Lowered<Place> {
+        let mut place = self.held_place(iter, span)?;
+        self.step_inside_if_narrowed(&mut place, iter)?;
+        Ok(place)
     }
 
     /// A place to come back to after other code runs, so its indexes are held apart from
@@ -334,6 +356,18 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// What goes in a place of `local`. Stored inside itself, as `one.kids[0] = one` is, it has
+    /// another owner before it changes, so what changes is a copy: the value as it was goes
+    /// inside, not the one holding it.
+    fn as_it_was(&mut self, local: LocalId, value: Operand, span: Span) -> Operand {
+        if value != Operand::Local(local) {
+            return value;
+        }
+        let copy = self.temporary(self.local_type(local));
+        self.emit(InstKind::Copy { dest: copy, value }, span);
+        Operand::Local(copy)
+    }
+
     /// Changes a place, however deeply it's nested.
     pub(super) fn write_place(
         &mut self,
@@ -342,6 +376,7 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
+        let value = if steps.is_empty() { value } else { self.as_it_was(local, value, span) };
         let first_index =
             steps.iter().position(|step| matches!(step, Step::Index(_) | Step::Inside | Step::Member(_)));
         let Some(at) = first_index else {

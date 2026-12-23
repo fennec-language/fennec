@@ -473,7 +473,7 @@ pub(crate) struct Checker {
     /// The fields, in order, of each pattern written with them by name, by the span of its case up to
     /// the `:` and the variant's name.
     pub(crate) named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
-    /// What each `shared name = value` holds, by the value's span.
+    /// What each `shared name = value` holds, by the name's span.
     pub(crate) shared_values: BTreeMap<(u32, u32), Type>,
     /// The source each call that lends is to, by the call's span.
     pub(crate) sources: BTreeMap<(u32, u32), crate::lend_lowering::Source>,
@@ -1646,6 +1646,11 @@ impl Checker {
     /// writing was held to the rules as it was written.
     pub(crate) fn as_rewritten(&self) -> bool {
         self.again || self.scope == Scope::ReachedWithFields
+    }
+
+    /// Whether this checks a program a second time, once lowering rewrote what checked.
+    pub(crate) fn once_again(&self) -> bool {
+        self.again
     }
 
     /// Whether what's at `span` is let off a rule that holds a program: the library's own code

@@ -1,0 +1,5 @@
+["b", "c"] ["b"]
+["changed", "last"] ["b"]
+[["c", "f"], ["d"]] [["c"], ["d"]]
+Node(size=2, last=7, next=Node(size=3, last=3, next=None)) Node(size=2, last=2, next=Node(size=3, last=3, next=None))
+Node(size=10, last=11, next=Node(size=3, last=3, next=None)) Node(size=2, last=2, next=Node(size=3, last=3, next=None))

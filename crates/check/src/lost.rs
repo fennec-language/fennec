@@ -412,9 +412,10 @@ impl<'a> Lost<'a> {
 
     /// What's live before a `lend`. The caller's block goes on to what's after it, or fails, when
     /// the `except:` block is the last to run.
-    fn lent(&mut self, value: &'a Expr, otherwise: &'a [Stmt], mut live: Live) -> Live {
+    fn lent(&mut self, value: &Expr, otherwise: &'a [Stmt], mut live: Live) -> Live {
         live.extend(self.block(otherwise, Live::new()));
-        read_then(value, live)
+        reads(value, &mut live);
+        live
     }
 
     fn stmt(&mut self, stmt: &'a Stmt, mut live: Live) -> Live {
@@ -498,10 +499,4 @@ impl<'a> Lost<'a> {
             StmtKind::Lend { value, otherwise, .. } => self.lent(value, otherwise, live),
         }
     }
-}
-
-/// What's live before reading `value`, given what's live after.
-fn read_then(value: &Expr, mut live: Live) -> Live {
-    reads(value, &mut live);
-    live
 }

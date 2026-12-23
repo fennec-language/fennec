@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use fennec_syntax::{Diagnostic, ExprKind, FnDef, Item, Module, OPTIONAL, Span, Stmt, StmtKind, TypeExpr};
+use fennec_syntax::{Diagnostic, FnDef, Item, Module, OPTIONAL, Span, Stmt, StmtKind, TypeExpr};
 
 /// Each `T??` the program writes, wherever a type is written: a parameter's, a return's, a
 /// field's, a case's, an alias's, a constant's and a local's, in nested functions too.
@@ -79,35 +79,14 @@ fn function(def: &FnDef, each: &mut impl FnMut(&TypeExpr)) {
 
 /// Each type some statements write, in nested blocks, `match` cases and nested functions too.
 fn stmts(body: &[Stmt], each: &mut impl FnMut(&TypeExpr)) {
-    for stmt in body {
+    let mut all = Vec::new();
+    crate::loops::statements(body, &mut all);
+    for stmt in all {
         match &stmt.kind {
             StmtKind::Assign { ty: Some(ty), .. } => each(ty),
-            StmtKind::If { branches, otherwise } => {
-                for (_, body) in branches {
-                    stmts(body, each);
-                }
-                stmts(otherwise.as_deref().unwrap_or_default(), each);
-            }
-            StmtKind::With { body, .. }
-            | StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::Lend { otherwise: body, .. } => stmts(body, each),
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                stmts(cleanup, each);
-                stmts(body, each);
-            }
             StmtKind::Def(def) => function(def, each),
             _ => {}
         }
-    }
-    let mut arms = Vec::new();
-    fennec_syntax::read::in_stmts(body, &mut |value| {
-        if let ExprKind::Match { arms: found, .. } = &value.kind {
-            arms.extend(found.iter().map(|arm| &arm.body));
-        }
-    });
-    for arm in arms {
-        stmts(arm, each);
     }
 }
 

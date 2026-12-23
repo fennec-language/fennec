@@ -9,7 +9,8 @@
 //! its typed tree says; while it has mistakes, every member with that name is a candidate.
 
 use fennec_syntax::{
-    Expr, ExprKind, FStrPart, FnDef, Item, Module, Pattern, Sources, Span, Stmt, StmtKind, TypeExpr,
+    Arg, Expr, ExprKind, FStrPart, Field, FnDef, Generic, Item, MatchArm, Module, Pattern, Sources, Span,
+    Stmt, StmtKind, TypeDef, TypeExpr,
 };
 
 /// What a name at a place refers to.
@@ -21,8 +22,10 @@ pub(crate) enum Target {
     Local { name: String, name_at: Span, declared: Span, function: String },
     /// One of the program's top-level names: a function, type, constant or alias.
     Global(String),
-    /// `.Case`: a case of whichever enum has one with this name.
-    Case(String),
+    /// What an import from the standard library brings in: `loads` of its module `json`.
+    Library { module: String, name: String },
+    /// `.Case`: a case of the enum `of` says.
+    Case { name: String, of: CaseOf },
     /// `object.name`, read in the function with key `function`.
     Member { object: Span, name: String, function: String },
     /// `Type.name`: a named constructor, a method or an enum case of a type named directly.
@@ -32,10 +35,22 @@ pub(crate) enum Target {
     /// A parameter of the function with key `function`, as `limit=` names it at a call.
     Param { function: String, name: String },
     /// A field of an enum or error case, as `.Group(parts=...)` names it.
-    CaseField { case: String, name: String },
+    CaseField { case: String, of: CaseOf, name: String },
     /// A parameter of `object.method`, as `name=` names it at a call, read in the function with
     /// key `function`.
     MethodParam { object: Span, method: String, name: String, function: String },
+}
+
+/// Which enum a case is of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CaseOf {
+    /// The one with this name, as `Shape` in `Shape.Circle`.
+    Named(String),
+    /// The type of the value at `value`, in the function with key `function`: what a `match` is
+    /// over, or `.Circle` itself.
+    Typed { value: Span, function: String },
+    /// Whichever has a case with the name.
+    Any,
 }
 
 impl Target {
@@ -44,7 +59,8 @@ impl Target {
         match self {
             Target::Local { name, .. }
             | Target::Global(name)
-            | Target::Case(name)
+            | Target::Library { name, .. }
+            | Target::Case { name, .. }
             | Target::Member { name, .. }
             | Target::TypeMember { name, .. }
             | Target::Module(name)
@@ -82,6 +98,8 @@ fn finder<'a>(module: &'a Module, sources: &'a Sources, at: u32) -> Finder<'a> {
         module,
         scopes: Vec::new(),
         function: String::new(),
+        owner: None,
+        fields: Vec::new(),
         found: None,
         seen: Vec::new(),
         ending: None,
@@ -97,18 +115,22 @@ fn finder<'a>(module: &'a Module, sources: &'a Sources, at: u32) -> Finder<'a> {
 
 /// Where `name` is written within `span`, as a whole word. The span itself when it isn't.
 pub(crate) fn name_in(sources: &Sources, span: Span, name: &str) -> Span {
-    let Some((_, text, base)) = sources.file_at(span) else { return span };
+    written_in(sources, span, name).unwrap_or(span)
+}
+
+/// Where `name` is first written within `span`, as a whole word, if it is.
+fn written_in(sources: &Sources, span: Span, name: &str) -> Option<Span> {
+    let (_, text, base) = sources.file_at(span)?;
     let local = |at: u32| usize::try_from(at.saturating_sub(base)).unwrap_or(0);
-    let Some(written) = text.get(local(span.start)..local(span.end).min(text.len())) else { return span };
+    let written = text.get(local(span.start)..local(span.end).min(text.len()))?;
     let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
     let found = written.match_indices(name).find(|(at, _)| {
         let before = written.get(..*at).and_then(|text| text.chars().next_back());
         let after = written.get(at + name.len()..).and_then(|text| text.chars().next());
         !before.is_some_and(word) && !after.is_some_and(word)
     });
-    let Some((offset, _)) = found else { return span };
-    let start = span.start.saturating_add(u32::try_from(offset).unwrap_or(0));
-    Span { start, end: start.saturating_add(u32::try_from(name.len()).unwrap_or(0)) }
+    let start = span.start.saturating_add(u32::try_from(found?.0).ok()?);
+    Some(Span { start, end: start.saturating_add(u32::try_from(name.len()).ok()?) })
 }
 
 /// The name `except why:` gives the failure, where it's written and the block
@@ -148,6 +170,20 @@ pub(crate) fn imported_names(sources: &Sources, span: Span) -> Span {
     Span { start, end: span.end }
 }
 
+/// What `name`, listed by `import`, is: the standard library's, or one of the program's own.
+pub(crate) fn listed_name(import: &fennec_syntax::Import, name: &str) -> Target {
+    library_name(import, name).unwrap_or_else(|| Target::Global(name.to_owned()))
+}
+
+fn library_name(import: &fennec_syntax::Import, name: &str) -> Option<Target> {
+    match import.module.as_slice() {
+        [std, module] if std == "std" => {
+            Some(Target::Library { module: module.clone(), name: name.to_owned() })
+        }
+        _ => None,
+    }
+}
+
 fn local(name: &str, name_at: Span, declared: Span, function: String) -> Target {
     Target::Local { name: name.to_owned(), name_at, declared, function }
 }
@@ -161,6 +197,10 @@ struct Finder<'a> {
     scopes: Vec<Vec<(String, Span, Span, String)>>,
     /// The key of the function being walked, as the typed tree keys it.
     function: String,
+    /// The type whose methods or fields are being walked, which `Self` is.
+    owner: Option<String>,
+    /// The fields a `where` rule can name, while the walk is in one.
+    fields: Vec<(String, Target)>,
     found: Option<Target>,
     /// The names in scope when something was found, outermost first.
     seen: Vec<(String, Span)>,
@@ -186,10 +226,12 @@ impl Finder<'_> {
     }
 
     /// Declares `name`, written somewhere in `declared`. On the name itself, that's what the
-    /// place refers to.
+    /// place refers to. One that isn't written there is the compiler's own, as what
+    /// `except NotFound():` handles is, and nothing can be on it.
     fn declare(&mut self, name: &str, declared: Span) {
-        let name_at = name_in(self.sources, declared, name);
-        self.declare_at(name, name_at, declared);
+        if let Some(name_at) = written_in(self.sources, declared, name) {
+            self.declare_at(name, name_at, declared);
+        }
     }
 
     /// Declares `name`, written at `name_at`, in `declared`.
@@ -215,13 +257,37 @@ impl Finder<'_> {
 
     /// On the name a declaration in `span` declares, that declaration is what's there.
     fn names(&mut self, span: Span, name: &str, target: impl FnOnce() -> Target) {
-        if self.contains(name_in(self.sources, span, name)) {
+        if written_in(self.sources, span, name).is_some_and(|written| self.contains(written)) {
             self.found(target());
         }
     }
 
+    /// The type parameters of a function, a type or an `extend`, with what bounds them.
+    fn generics(&mut self, generics: &[Generic]) {
+        for generic in generics {
+            self.declare(&generic.name, generic.span);
+            generic.bounds.iter().for_each(|bound| self.type_expr(Some(bound)));
+        }
+    }
+
     fn resolve(&self, name: &str) -> Target {
-        self.lookup(name).unwrap_or_else(|| Target::Global(name.to_owned()))
+        let field = || self.fields.iter().find(|(field, _)| field == name).map(|(_, target)| target.clone());
+        self.lookup(name).or_else(field).unwrap_or_else(|| self.top_level(name))
+    }
+
+    /// The top-level name `name` is: the standard library's, when this file imports it from there.
+    fn top_level(&self, name: &str) -> Target {
+        let file = |at: u32| self.sources.file_at(Span { start: at, end: at }).map(|(path, ..)| path);
+        let here = file(self.at);
+        let listed = self.module.items.iter().find_map(|item| match item {
+            Item::Import(import)
+                if import.bound().any(|names| names == (name, name)) && file(import.span.start) == here =>
+            {
+                library_name(import, name)
+            }
+            _ => None,
+        });
+        listed.unwrap_or_else(|| Target::Global(name.to_owned()))
     }
 
     fn scoped(&mut self, walk: impl FnOnce(&mut Self)) {
@@ -238,51 +304,20 @@ impl Finder<'_> {
             }
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
                 self.names(def.span, &def.name, || Target::Global(def.name.clone()));
-                let member =
-                    |name: &str| Target::TypeMember { owner: def.name.clone(), name: name.to_owned() };
-                for (span, name) in def.fields.iter().map(|field| (field.span, &field.name)) {
-                    self.names(span, name, || member(name));
-                }
-                for (span, name) in def.cases.iter().map(|case| (case.span, &case.name)) {
-                    self.names(span, name, || member(name));
-                }
-                for (span, name) in def.methods.iter().map(|method| (method.span, &method.name)) {
-                    self.names(span, name, || member(name));
-                }
-                for case in &def.cases {
-                    for field in &case.fields {
-                        let target =
-                            || Target::CaseField { case: case.name.clone(), name: field.name.clone() };
-                        self.names(field.span, &field.name, target);
-                    }
-                }
-                for field in def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)) {
-                    self.type_expr(field.ty.as_ref());
-                    self.function = format!("fields of {}", def.name);
-                    self.scoped(|finder| {
-                        field.default.iter().chain(&field.rule).for_each(|expr| finder.expr(expr));
-                    });
-                }
-                for method in &def.methods {
-                    self.function(method, format!("{}.{}", def.name, method.name));
-                }
+                self.owner = Some(def.name.clone());
+                self.scoped(|finder| finder.type_def(def));
             }
             Item::Interface(interface) => {
                 self.names(interface.span, &interface.name, || Target::Global(interface.name.clone()));
-                for method in &interface.methods {
-                    let member =
-                        || Target::TypeMember { owner: interface.name.clone(), name: method.name.clone() };
-                    self.names(method.span, &method.name, member);
-                    self.function(method, format!("{}.{}", interface.name, method.name));
-                }
+                self.methods(&interface.name, &interface.methods);
             }
             Item::Extend(extension) => {
-                for method in &extension.methods {
-                    let member =
-                        || Target::TypeMember { owner: extension.name.clone(), name: method.name.clone() };
-                    self.names(method.span, &method.name, member);
-                    self.function(method, format!("{}.{}", extension.name, method.name));
-                }
+                self.names(extension.span, &extension.name, || Target::Global(extension.name.clone()));
+                self.owner = Some(extension.name.clone());
+                self.scoped(|finder| {
+                    finder.generics(&extension.generics);
+                    finder.methods(&extension.name, &extension.methods);
+                });
             }
             Item::TypeAlias { name, ty, span } => {
                 self.names(*span, name, || Target::Global(name.clone()));
@@ -304,11 +339,80 @@ impl Finder<'_> {
                         finder.type_expr(input.ty.as_ref());
                         finder.declare(&input.name, input.span);
                     }
+                    finder.type_expr(test.fails.as_ref());
                     finder.block(&test.body);
                 });
             }
             Item::Import(import) => self.import(import),
             Item::Stmt(_) => {}
+        }
+    }
+
+    /// What a struct, an enum or an error holds.
+    fn type_def(&mut self, def: &TypeDef) {
+        self.generics(&def.generics);
+        let member = |name: &str| Target::TypeMember { owner: def.name.clone(), name: name.to_owned() };
+        for (span, name) in def.fields.iter().map(|field| (field.span, &field.name)) {
+            self.names(span, name, || member(name));
+        }
+        for (span, name) in def.cases.iter().map(|case| (case.span, &case.name)) {
+            self.names(span, name, || member(name));
+        }
+        for case in &def.cases {
+            for field in &case.fields {
+                let target = || Target::CaseField {
+                    case: case.name.clone(),
+                    of: CaseOf::Named(def.name.clone()),
+                    name: field.name.clone(),
+                };
+                self.names(field.span, &field.name, target);
+            }
+        }
+        self.function = format!("fields of {}", def.name);
+        let named = |name: &str| Target::TypeMember { owner: def.name.clone(), name: name.to_owned() };
+        self.fields(&def.fields, &named);
+        for case in &def.cases {
+            let named = |name: &str| Target::CaseField {
+                case: case.name.clone(),
+                of: CaseOf::Named(def.name.clone()),
+                name: name.to_owned(),
+            };
+            self.fields(&case.fields, &named);
+        }
+        self.methods(&def.name, &def.methods);
+    }
+
+    /// The methods of `owner`, in its declaration or an `extend`.
+    fn methods(&mut self, owner: &str, methods: &[FnDef]) {
+        for method in methods {
+            let member = || Target::TypeMember { owner: owner.to_owned(), name: method.name.clone() };
+            self.names(method.span, &method.name, member);
+            self.function(method, self.method_key(owner, method));
+        }
+    }
+
+    /// The key of a method, which for an operator defined again, for another type on its right, says
+    /// which it is.
+    fn method_key(&self, owner: &str, method: &FnDef) -> String {
+        if method.name.starts_with(|first: char| first.is_alphanumeric() || first == '_') {
+            return format!("{owner}.{}", method.name);
+        }
+        let mut all = self.module.items.iter().flat_map(|item| match item {
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) if def.name == owner => &def.methods[..],
+            Item::Extend(extension) if extension.name == owner => &extension.methods[..],
+            _ => &[],
+        });
+        fennec_check::method_key(owner, method, all.find(|other| other.name == method.name))
+    }
+
+    /// The fields of a type or of a case, which `named` gives by name: a `where` rule names them.
+    fn fields(&mut self, fields: &[Field], named: &dyn Fn(&str) -> Target) {
+        for field in fields {
+            self.type_expr(field.ty.as_ref());
+            field.default.iter().for_each(|default| self.expr(default));
+            self.fields = fields.iter().map(|field| (field.name.clone(), named(&field.name))).collect();
+            field.rule.iter().for_each(|rule| self.expr(rule));
+            self.fields.clear();
         }
     }
 
@@ -318,7 +422,7 @@ impl Finder<'_> {
         // or renaming it, reaches the import too.
         let names = imported_names(self.sources, import.span);
         for name in &import.names {
-            self.names(names, name, || Target::Global(name.clone()));
+            self.names(names, name, || listed_name(import, name));
         }
     }
 
@@ -326,15 +430,13 @@ impl Finder<'_> {
     fn function(&mut self, def: &FnDef, key: String) {
         let outer = std::mem::replace(&mut self.function, key);
         self.scoped(|finder| {
-            for generic in &def.generics {
-                finder.declare(&generic.name, generic.span);
-                generic.bounds.iter().for_each(|bound| finder.type_expr(Some(bound)));
-            }
+            finder.generics(&def.generics);
             for param in &def.params {
                 finder.type_expr(param.ty.as_ref());
                 finder.declare(&param.name, param.span);
             }
             finder.type_expr(def.ret.as_ref());
+            finder.type_expr(def.fails.as_ref());
             finder.block(&def.body);
         });
         self.function = outer;
@@ -384,11 +486,17 @@ impl Finder<'_> {
                     finder.block(body);
                 });
             }
-            StmtKind::With { value, names, body, .. } => {
+            StmtKind::With { value, names, body, lock } => {
                 self.expr(value);
                 self.scoped(|finder| {
                     for held in names {
-                        finder.declare(&held.name, held.span);
+                        // `lock scores:` holds what `scores` does under the name it has.
+                        match finder.lookup(&held.name) {
+                            Some(Target::Local { name_at, .. }) if *lock => {
+                                finder.declare_at(&held.name, name_at, held.span);
+                            }
+                            _ => finder.declare(&held.name, held.span),
+                        }
                     }
                     finder.block(body);
                 });
@@ -427,8 +535,13 @@ impl Finder<'_> {
             Some(module) if !module.is_empty() && self.at < name_start.saturating_sub(1) => {
                 self.found(Target::Module(module.to_owned()));
             }
-            _ if self.at <= name_start.saturating_add(width(&ty.name)) => {
-                let target = self.lookup(&ty.name).unwrap_or_else(|| Target::Global(ty.name.clone()));
+            // Brackets, as a tuple's or a function type's, name nothing themselves.
+            _ if written
+                .get(module.map_or(0, |module| module.len() + 1)..)
+                .is_some_and(|rest| rest.starts_with(ty.name.as_str()))
+                && self.at <= name_start.saturating_add(width(&ty.name)) =>
+            {
+                let target = self.lookup(&ty.name).unwrap_or_else(|| self.top_level(&ty.name));
                 self.found(target);
             }
             _ => {}
@@ -455,26 +568,11 @@ impl Finder<'_> {
                 Some(module) => self.found(Target::Module(module)),
                 None => self.found(self.resolve(name)),
             },
-            ExprKind::Variant(name) => self.found(Target::Case(name.clone())),
-            ExprKind::Attr { object, name, .. } => self.attr(expr.span, object, name),
-            ExprKind::Call { callee, args } => {
-                for arg in args {
-                    let Some(name) = &arg.name else { continue };
-                    let width = u32::try_from(name.len()).unwrap_or(0);
-                    let before = Span {
-                        start: arg.value.span.start.saturating_sub(width + 3),
-                        end: arg.value.span.start,
-                    };
-                    let written = name_in(self.sources, before, name);
-                    if written != before && self.contains(written) {
-                        if let Some(target) = self.named_argument(callee, name) {
-                            self.found(target);
-                        }
-                        return;
-                    }
-                }
-                children(expr, &mut |child| self.expr(child));
+            ExprKind::Variant(name) => {
+                self.found(Target::Case { name: name.clone(), of: self.typed(expr) });
             }
+            ExprKind::Attr { object, name, .. } => self.attr(expr.span, object, name),
+            ExprKind::Call { callee, args } => self.call(expr, callee, args),
             ExprKind::Comprehension { elem, value, names, iter, cond, .. } => {
                 self.expr(iter);
                 // Its names are written after `for`, and may be used before it.
@@ -494,35 +592,84 @@ impl Finder<'_> {
                 }
                 finder.expr(body);
             }),
-            ExprKind::Else { value, default, .. } => match failure_written(self.sources, default) {
-                // `except why:` names the failure before the block, declared
-                // by what failed, as the checker records its type.
-                Some((name, at, body)) => {
-                    self.expr(value);
-                    self.scoped(|finder| {
-                        finder.declare_at(name, at, value.span);
-                        finder.block(body);
-                    });
-                }
-                None => children(expr, &mut |child| self.expr(child)),
-            },
+            ExprKind::Else { value, default, .. } => self.or_else(value, default),
             ExprKind::Match { subject, arms } => {
                 self.expr(subject);
                 for arm in arms {
-                    if !self.contains(arm.span) {
-                        continue;
-                    }
-                    self.scoped(|finder| {
-                        finder.pattern(&arm.pattern, arm.span);
-                        if let Some(guard) = &arm.guard {
-                            finder.expr(guard);
-                        }
-                        finder.block(&arm.body);
-                    });
+                    self.arm(arm, arm.span, subject);
                 }
             }
             _ => children(expr, &mut |child| self.expr(child)),
         }
+    }
+
+    /// A call: a `name=` of its own, or what's in it.
+    fn call(&mut self, call: &Expr, callee: &Expr, args: &[Arg]) {
+        for arg in args {
+            let Some(name) = &arg.name else { continue };
+            let width = u32::try_from(name.len()).unwrap_or(0);
+            let start = arg.value.span.start;
+            let before = Span { start: start.saturating_sub(width + 3), end: start };
+            if written_in(self.sources, before, name).is_some_and(|written| self.contains(written)) {
+                if let Some(target) = self.named_argument(call, name) {
+                    self.found(target);
+                }
+                return;
+            }
+        }
+        // A template string is written in as the call that builds it, at places nothing's written
+        // at, but for the values in its `{}`s.
+        if self.written(callee.span).is_some_and(|text| text.starts_with("t\"")) {
+            for arg in args {
+                if let ExprKind::List(values) = &arg.value.kind {
+                    for value in values {
+                        self.expr(value);
+                    }
+                }
+            }
+            return;
+        }
+        // `.Circle(size=2)` has a type, and `.Circle` in it none of its own.
+        if let ExprKind::Variant(name) = &callee.kind
+            && self.contains(callee.span)
+        {
+            self.found(Target::Case { name: name.clone(), of: self.typed(call) });
+        }
+        children(call, &mut |child| self.expr(child));
+    }
+
+    /// `value else default` and `value except why:`.
+    fn or_else(&mut self, value: &Expr, default: &Expr) {
+        self.expr(value);
+        // `except why:` names the failure before the block, declared by what failed, as the
+        // checker records its type.
+        if let Some((name, at, body)) = failure_written(self.sources, default) {
+            self.scoped(|finder| {
+                finder.declare_at(name, at, value.span);
+                finder.block(body);
+            });
+        } else if let Some(arm) = one_case(default) {
+            self.arm(arm, Span { start: default.span.start, ..arm.span }, value);
+        } else {
+            self.expr(default);
+        }
+    }
+
+    /// One case of a `match` over `over`, whose pattern is written from the start of `span` to its
+    /// body.
+    fn arm(&mut self, arm: &MatchArm, span: Span, over: &Expr) {
+        if !self.contains(span) {
+            return;
+        }
+        let end = arm.guard.as_ref().map(|guard| guard.span.start);
+        let end = end.or_else(|| arm.body.first().map(|first| first.span.start)).unwrap_or(span.end);
+        self.scoped(|finder| {
+            finder.pattern(&arm.pattern, Some(over), Some(arm.span), &mut Span { end, ..span });
+            if let Some(guard) = &arm.guard {
+                finder.expr(guard);
+            }
+            finder.block(&arm.body);
+        });
     }
 
     /// `object.name`: on the name, a member; anywhere else, whatever's there in the object.
@@ -532,12 +679,8 @@ impl Finder<'_> {
             self.expr(object);
             return;
         }
-        let owner = match &object.kind {
-            ExprKind::Name(owner) if self.lookup(owner).is_none() && self.is_type(owner) => Some(owner),
-            _ => None,
-        };
-        self.found(match owner {
-            Some(owner) => Target::TypeMember { owner: owner.clone(), name: name.to_owned() },
+        self.found(match self.type_named(object) {
+            Some(owner) => Target::TypeMember { owner, name: name.to_owned() },
             None => {
                 Target::Member { object: object.span, name: name.to_owned(), function: self.function.clone() }
             }
@@ -556,35 +699,65 @@ impl Finder<'_> {
 
     /// What `name=` names at a call of `callee`: a field of a type it builds, a field of a case
     /// it makes, or a parameter of a function it calls.
-    fn named_argument(&self, callee: &Expr, name: &str) -> Option<Target> {
+    fn named_argument(&self, call: &Expr, name: &str) -> Option<Target> {
+        let ExprKind::Call { callee, args } = &call.kind else { return None };
+        // `Box[int](item=3)` and `first[int](from=items)` say the types a call is with.
+        let callee = match &callee.kind {
+            ExprKind::Index { object, .. } => object,
+            _ => callee,
+        };
         let name = name.to_owned();
+        if let Some(owner) = self.type_named(callee) {
+            return Some(Target::TypeMember { owner, name });
+        }
         match &callee.kind {
-            ExprKind::Name(made) if self.lookup(made).is_none() && self.is_type(made) => {
-                Some(Target::TypeMember { owner: made.clone(), name })
-            }
             ExprKind::Name(made) if self.lookup(made).is_none() && self.is_case(made) => {
-                Some(Target::CaseField { case: made.clone(), name })
+                Some(Target::CaseField { case: made.clone(), of: self.typed(call), name })
             }
-            ExprKind::Variant(case) => Some(Target::CaseField { case: case.clone(), name }),
+            // `copy(ash, health=50)` names a field of what it copies.
+            ExprKind::Name(copy) if copy == "copy" && self.lookup(copy).is_none() && !self.defines(copy) => {
+                let object = args.first()?.value.span;
+                Some(Target::Member { object, name, function: self.function.clone() })
+            }
+            ExprKind::Variant(case) => {
+                Some(Target::CaseField { case: case.clone(), of: self.typed(call), name })
+            }
             ExprKind::Name(function) => Some(Target::Param { function: function.clone(), name }),
-            ExprKind::Attr { object, name: method, .. } => match &object.kind {
-                ExprKind::Name(owner)
-                    if self.lookup(owner).is_none() && self.is_type(owner) && self.is_case(method) =>
-                {
-                    Some(Target::CaseField { case: method.clone(), name })
+            ExprKind::Attr { object, name: method, .. } => Some(match self.type_named(object) {
+                Some(owner) if self.is_case(method) => {
+                    Target::CaseField { case: method.clone(), of: CaseOf::Named(owner), name }
                 }
-                ExprKind::Name(owner) if self.lookup(owner).is_none() && self.is_type(owner) => {
-                    Some(Target::Param { function: format!("{owner}.{method}"), name })
-                }
-                _ => Some(Target::MethodParam {
+                Some(owner) => Target::Param { function: format!("{owner}.{method}"), name },
+                None => Target::MethodParam {
                     object: object.span,
                     method: method.clone(),
                     name,
                     function: self.function.clone(),
-                }),
-            },
+                },
+            }),
             _ => None,
         }
+    }
+
+    /// The enum of a case, as the type of the value `expr` works out to says.
+    fn typed(&self, expr: &Expr) -> CaseOf {
+        CaseOf::Typed { value: expr.span, function: self.function.clone() }
+    }
+
+    /// The type an expression names itself, as `Shape` in `Shape.unit()` does, and `Self` in a
+    /// type's own methods, with the types in its brackets or not.
+    fn type_named(&self, expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Name(name) if name == "Self" => self.owner.clone(),
+            ExprKind::Name(name) if self.lookup(name).is_none() && self.is_type(name) => Some(name.clone()),
+            ExprKind::Index { object, .. } => self.type_named(object),
+            _ => None,
+        }
+    }
+
+    /// Whether the program has a function of its own with this name.
+    fn defines(&self, name: &str) -> bool {
+        self.module.items.iter().any(|item| matches!(item, Item::Function(def) if def.name == name))
     }
 
     fn is_case(&self, name: &str) -> bool {
@@ -636,72 +809,107 @@ impl Finder<'_> {
         self.module.items.iter().chain(library)
     }
 
-    /// Declares the names a `match` case's pattern binds, written somewhere in `arm`.
-    fn pattern(&mut self, pattern: &Pattern, arm: Span) {
+    /// Walks a pattern of a `match` over `over`, whose words come in `rest` in the order it holds them: `rest` starts after
+    /// the last one found. `arm` declares the names it binds, but for the later sides of a `|`, which
+    /// bind the names the first does.
+    fn pattern(&mut self, pattern: &Pattern, over: Option<&Expr>, arm: Option<Span>, rest: &mut Span) {
         match pattern {
-            Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => self.declare(name, arm),
-            Pattern::Variant { name, args, .. } => {
-                self.names(arm, name, || Target::Case(name.clone()));
-                for arg in args {
-                    self.pattern(arg, arm);
+            Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => {
+                let Some(at) = self.next_word(rest, name) else { return };
+                if let Some(arm) = arm {
+                    self.declare_at(name, at, arm);
+                } else if self.contains(at) {
+                    self.found(self.resolve(name));
+                }
+            }
+            Pattern::Variant { name, dotted, args, fields } => {
+                let variant = self.variant(name, *dotted, over, rest);
+                for (at, arg) in args.iter().enumerate() {
+                    if let Some(field) = fields.get(at)
+                        && let Some(written) = self.next_word(rest, field)
+                        && self.contains(written)
+                    {
+                        self.found(match &variant {
+                            Target::Case { name: case, of } => {
+                                Target::CaseField { case: case.clone(), of: of.clone(), name: field.clone() }
+                            }
+                            named => {
+                                Target::TypeMember { owner: named.name().to_owned(), name: field.clone() }
+                            }
+                        });
+                    }
+                    self.pattern(arg, None, arm, rest);
                 }
             }
             Pattern::Tuple(args) => {
-                for arg in args {
-                    self.pattern(arg, arm);
+                let over = match over.map(|over| &over.kind) {
+                    Some(ExprKind::Tuple(items)) => items.as_slice(),
+                    _ => &[],
+                };
+                for (at, arg) in args.iter().enumerate() {
+                    self.pattern(arg, over.get(at), arm, rest);
                 }
             }
-            // Every alternative binds the same names, and the first one is where they're written
-            // first.
             Pattern::Or(alternatives) => {
-                if let Some(first) = alternatives.first() {
-                    self.pattern(first, arm);
-                }
-                for alternative in alternatives.iter().skip(1) {
-                    self.case_names(alternative, arm);
-                    self.literals(alternative);
+                for (at, alternative) in alternatives.iter().enumerate() {
+                    self.pattern(alternative, over, arm.filter(|_| at == 0), rest);
                 }
             }
-            Pattern::Literal(expr) => self.expr(expr),
+            Pattern::Literal(expr) => {
+                self.expr(expr);
+                rest.start = rest.start.max(expr.span.end);
+            }
             Pattern::Wildcard => {}
         }
     }
-}
 
-impl Finder<'_> {
-    /// The cases a pattern names, without declaring the names it binds.
-    fn case_names(&mut self, pattern: &Pattern, arm: Span) {
-        match pattern {
-            Pattern::Variant { name, args, .. } => {
-                self.names(arm, name, || Target::Case(name.clone()));
-                for arg in args {
-                    self.case_names(arg, arm);
-                }
+    /// The case or the type a pattern names, with what's in front of it: `Shape` in
+    /// `Shape.Circle(size)`, or a module. Gives what the last word is.
+    fn variant(&mut self, name: &str, dotted: bool, over: Option<&Expr>, rest: &mut Span) -> Target {
+        let mut of = over.map_or(CaseOf::Any, |over| self.typed(over));
+        let (before, last) = name.rsplit_once('.').map_or((None, name), |(front, last)| (Some(front), last));
+        for part in before.iter().flat_map(|before| before.split('.')) {
+            let named = self.is_type(part);
+            if self.next_word(rest, part).is_some_and(|written| self.contains(written)) {
+                self.found(if named {
+                    Target::Global(part.to_owned())
+                } else {
+                    Target::Module(part.to_owned())
+                });
             }
-            Pattern::Tuple(args) | Pattern::Or(args) => {
-                for arg in args {
-                    self.case_names(arg, arm);
-                }
+            if named {
+                of = CaseOf::Named(part.to_owned());
             }
-            Pattern::Bind(_)
-            | Pattern::RefBind(_)
-            | Pattern::MutBind(_)
-            | Pattern::Wildcard
-            | Pattern::Literal(_) => {}
         }
+        let target = if dotted || matches!(of, CaseOf::Named(_)) || !self.is_type(last) {
+            Target::Case { name: last.to_owned(), of }
+        } else {
+            Target::Global(last.to_owned())
+        };
+        if self.next_word(rest, last).is_some_and(|written| self.contains(written)) {
+            self.found(target.clone());
+        }
+        target
     }
 
-    /// Walks the values a pattern compares with, without declaring the names it binds.
-    fn literals(&mut self, pattern: &Pattern) {
-        match pattern {
-            Pattern::Literal(expr) => self.expr(expr),
-            Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
-                for arg in args {
-                    self.literals(arg);
-                }
-            }
-            Pattern::Bind(_) | Pattern::RefBind(_) | Pattern::MutBind(_) | Pattern::Wildcard => {}
-        }
+    /// Where `name` is next written in `rest`, which starts after it from here on.
+    fn next_word(&self, rest: &mut Span, name: &str) -> Option<Span> {
+        let written = written_in(self.sources, *rest, name)?;
+        rest.start = written.end;
+        Some(written)
+    }
+}
+
+/// The case of `except NotFound(): 0`, whose pattern is written before the case's span starts. The
+/// compiler puts it in a `match` of its own, over a failure with a name nobody can write.
+fn one_case(handler: &Expr) -> Option<&MatchArm> {
+    let ExprKind::Match { arms, .. } = &handler.kind else { return None };
+    let [MatchArm { pattern: Pattern::Bind(failure), body, .. }] = arms.as_slice() else { return None };
+    let [Stmt { kind: StmtKind::Expr(matched), .. }] = body.as_slice() else { return None };
+    let ExprKind::Match { subject, arms } = &matched.kind else { return None };
+    match (&subject.kind, arms.as_slice()) {
+        (ExprKind::Name(over), [arm]) if over == failure => Some(arm),
+        _ => None,
     }
 }
 

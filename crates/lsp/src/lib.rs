@@ -20,6 +20,7 @@
 //! `fennec lsp` runs it, in the build daemon when there is one, so every editor shares the
 //! daemon's engine and cache.
 
+mod aliases;
 mod analysis;
 mod completion;
 mod declaration;
@@ -33,6 +34,7 @@ mod session;
 mod signature;
 mod symbols;
 mod text;
+mod typed;
 mod wire;
 
 use std::io::{self, BufRead, Write};

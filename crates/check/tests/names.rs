@@ -607,6 +607,20 @@ fn a_type_another_std_module_imports_still_needs_its_own_import() {
     assert_eq!(problems(imported), Vec::<String>::new());
 }
 
+/// A source's cleanup and a local's type need the import too: they got past, and the compiler
+/// said the mistake was its own.
+#[test]
+fn a_type_in_a_cleanup_or_on_a_local_needs_its_import() {
+    let cleanup = "def lent() -> with int:\n    lend 1 except:\n        held = Deque[int]()\n        \
+                   assert len(held) == 0\n";
+    assert_eq!(problems(cleanup), ["`Deque` doesn't exist @ Deque"]);
+    let local = "def none() -> bool:\n    held: Deque[int]? = None\n    return held is None\n";
+    assert_eq!(problems(local), ["`Deque` doesn't exist @ Deque[int]?"]);
+    let imported = "from std.collections import Deque\n\n";
+    assert_eq!(problems(&format!("{imported}{cleanup}")), Vec::<String>::new());
+    assert_eq!(problems(&format!("{imported}{local}")), Vec::<String>::new());
+}
+
 /// A value nobody uses is an error, since dropping it is usually a mistake, like `sorted(xs)`
 /// for `xs.sort()`. `_ = ...` throws one away on purpose, and a function's last line is what it
 /// gives back.
@@ -707,4 +721,140 @@ fn an_operator_is_defined_once_for_each_type_on_its_right() {
         problems(program),
         ["`Meters` already has a `/` taking Meters on its right @ def /(self, other: Meters) -> int"]
     );
+}
+
+/// Two parameters, fields, cases or names of one line can't share a name: only one of them could
+/// ever be read, and each was taken without a word.
+#[test]
+fn two_things_in_one_place_cant_share_a_name() {
+    let declared = "
+        struct Point:
+            x: int
+            x: str
+
+        enum Color:
+            Red
+            Mix(a: int, a: str)
+            Red
+
+        error Missing:
+            path: str
+            path: str
+
+        struct Pair[T, T]:
+            first: T
+
+        interface Shape:
+            def area(self) -> int
+            def area(self) -> int
+
+        struct Square:
+            side: int
+
+            def grow(self, by: int, by: int) -> int: return by
+
+        def moved(x: int, x: int) -> int: return x
+
+        def first[T, T](item: T) -> T: return item
+
+        def main(stdout: Stdout):
+            def inner(a: int, a: int) -> int: return a
+            stdout.print(1)
+    ";
+    assert_eq!(
+        problems(declared),
+        [
+            "`Point` has two fields called `x` @ x: str",
+            "`Mix` has two fields called `a` @ a: str",
+            "`Color` has two cases called `Red` @ Red",
+            "`Missing` has two fields called `path` @ path: str",
+            "`Pair` has two type parameters called `T` @ T",
+            "`Shape` has two methods called `area` @ def area(self) -> int",
+            "`grow` has two parameters called `by` @ by: int",
+            "`moved` has two parameters called `x` @ x: int",
+            "`first` has two type parameters called `T` @ T",
+            "`inner` has two parameters called `a` @ a: int",
+        ]
+    );
+}
+
+/// The same for the names one line binds, and an argument given twice by name.
+#[test]
+fn one_line_cant_give_a_name_twice() {
+    let inside = "
+        struct Point:
+            x: int
+            y: int
+
+        def main(stdout: Stdout):
+            pairs = [(1, 2)]
+            for a, a in pairs: stdout.print(a)
+            b, b = (1, 2)
+            total = [c for c, c in pairs]
+            match pairs[0]:
+                case (d, d): stdout.print(d)
+            match Point(x=1, y=2):
+                case Point(e, e): stdout.print(e)
+            moved = copy(Point(x=1, y=2), x=3, x=4)
+            stdout.print(b, total, moved, pairs.fold(0, (f, f) => 1))
+            stdout.print(sorted([1], reverse=True, reverse=False))
+    ";
+    assert_eq!(
+        problems(inside),
+        [
+            "this `for` has two names called `a` @ for a, a in pairs",
+            "this line sets two names called `b` @ b, b",
+            "this `for` has two names called `c` @ [c for c, c in pairs]",
+            "this case has two names called `d` @ case (d, d):",
+            "this case has two names called `e` @ case Point(e, e):",
+            "`x` is given twice @ 4",
+            "this function has two parameters called `f` @ (f, f) => 1",
+            "`reverse` is given twice @ False",
+        ]
+    );
+    let taken = "
+        enum Seen:
+            Left(a: int, b: int)
+            Right(a: int, b: int)
+
+        def main(stdout: Stdout):
+            for _, _ in [(1, 2)]: stdout.print(1)
+            _, _ = (1, 2)
+            match (1, 2):
+                case (_, _): stdout.print(2)
+            seen = Seen.Left(1, 2)
+            match seen:
+                case .Left(a, _) | .Right(_, a): stdout.print(a)
+    ";
+    assert_eq!(problems(taken), Vec::<String>::new());
+}
+
+/// What nests a line or a block inside another of its kind took twice as long to check for each
+/// level, or four times, so a `match` 28 deep took over a minute, and a `min` 20 deep.
+#[test]
+fn deep_nesting_checks_in_no_time() {
+    let depth = 40;
+    let lines = |text: &str, level: usize| format!("{}{text}\n", "    ".repeat(level));
+    let opened: String =
+        (0..depth).map(|level| lines("match x:", level * 2 + 1) + &lines("case 1:", level * 2 + 2)).collect();
+    let closed: String = (0..depth).rev().map(|level| lines("case _: pass", level * 2 + 2)).collect();
+    let innermost = lines("stdout.print(x)", depth * 2 + 1);
+    let matches = format!("def main(stdout: Stdout):\n    x = 1\n{opened}{innermost}{closed}");
+    let nested = |before: &str, inside: &str, after: &str| {
+        let value = format!("{}{inside}{}", before.repeat(depth), after.repeat(depth));
+        format!("def main(stdout: Stdout):\n    items = [3, 1]\n    stdout.print({value})\n")
+    };
+    let sources = [
+        matches,
+        nested("min(", "4", ", 9)"),
+        nested("len(str(", "4", "))"),
+        nested("sorted(", "items", ")"),
+        nested("sorted(", "items", ", key=(n) => -n)"),
+        nested("sum([", "1", " for _ in items])"),
+    ];
+    for source in sources {
+        let started = std::time::Instant::now();
+        assert_eq!(problems(&source), Vec::<String>::new());
+        assert!(started.elapsed().as_secs() < 20, "{:?} for:\n{source}", started.elapsed());
+    }
 }

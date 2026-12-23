@@ -215,12 +215,8 @@ impl<'a> Analyzer<'_, 'a> {
                 });
                 !after_operand && !after_operator && !matches!(next, "" | "=" | "(" | "." | "," | ")" | ":")
             }
-            // As the parser has it: what starts a value after it at a line's start is lent.
-            "lend" => {
-                let next = self.tok(at + 1).map_or("", |next| next.text);
-                at == 0 && matches!(next, "(" | "[" | "{" | "." | "-")
-            }
             "lock" => holder_brackets(self.toks).is_some_and(|(open, _)| open == at + 1),
+            "lend" => at == 0 && is_lend(self.toks),
             _ => false,
         }
     }
@@ -346,6 +342,16 @@ pub(crate) fn holder(toks: &[Tok<'_>]) -> Option<usize> {
     }
     let given = toks.iter().position(|tok| tok.kind == TokenKind::Punct && tok.text == "=")? + 1;
     toks.get(given).is_some_and(is_lock).then_some(given)
+}
+
+/// Whether a line is a `lend`, rather than about something named that: a value starts after it.
+pub(crate) fn is_lend(toks: &[Tok<'_>]) -> bool {
+    let word = toks.first().is_some_and(|tok| tok.kind == TokenKind::Name && tok.text == "lend");
+    word && toks.get(1).is_some_and(|next| match next.kind {
+        TokenKind::Punct => matches!(next.text, "(" | "[" | "{" | "." | "-"),
+        TokenKind::Keyword => matches!(next.text, "True" | "False" | "None" | "not"),
+        _ => true,
+    })
 }
 
 /// Where the values start that a line's `return` gives, or that several names are given, one each, as

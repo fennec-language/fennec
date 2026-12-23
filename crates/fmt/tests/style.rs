@@ -560,3 +560,45 @@ fn values_a_return_or_several_names_are_given_need_no_brackets() {
     let kept = "def f():\n    point = (3, 4)\n    (one,) = (1,)\n    a, b = (1 if c else 2, 3)\n    a, b = (g() else 1, 2)\n    a, b = f(1, 2)\n    x = g() else return (1, 2)\n    lines = (word for a, b in pairs)\n    a, b = (\n        1,  # the first\n        2,\n    )\n    return (1, 2)[0]\n";
     check(kept, kept);
 }
+
+/// The comment went in the brackets and after them, so the whole file was left as it was.
+#[test]
+fn several_values_keep_the_comment_after_them() {
+    let (first, second) =
+        ("made_this_out_of(many, different, things)", "and_this_one_out_of(quite, a, few, more)");
+    check(
+        &format!("def f():\n    left, right = {first}, {second}  # both\n    return\n"),
+        &format!(
+            "def f():\n    left, right = (\n        {first},\n        {second},\n    )  # both\n    return\n"
+        ),
+    );
+}
+
+/// `lend` is a statement, as `return` is, not a call: `lend (a, b)` lost its space, and one too long
+/// for its line got a comma that made it a tuple, so the whole file was left as it was.
+#[test]
+fn lend_is_a_statement() {
+    for line in ["lend (a, b)", "lend [a]", "lend {}", "lend .Red", "lend -3", "lend not a", "lend a except:"]
+    {
+        let source = format!("def f() -> with int:\n    {line}\n");
+        let source = if line.ends_with(':') { format!("{source}        pass\n") } else { source };
+        check(&source, &source);
+    }
+    let (many, few) = ("made_this_out_of(many, different, things)", "and_this_one_out_of(a, few)");
+    check(
+        &format!("def f() -> with int:\n    lend ({many} if many else {few}) except:\n        pass\n"),
+        &format!(
+            "def f() -> with int:\n    lend (\n        {many} if many else {few}\n    ) except:\n        pass\n"
+        ),
+    );
+    check(
+        &format!("def f() -> with int:\n    lend {many} + {few} + {many} except:\n        pass\n"),
+        &format!(
+            "def f() -> with int:\n    lend (\n        {many}\n        + {few}\n        + {many}\n    ) except:\n        pass\n"
+        ),
+    );
+    check(
+        "def f():\n    lend = 3\n    g(lend(a), lend[0])\n",
+        "def f():\n    lend = 3\n    g(lend(a), lend[0])\n",
+    );
+}

@@ -31,13 +31,23 @@ pub(crate) fn item_step(index: &Operand) -> Option<String> {
     }
 }
 
-/// Whether a path, which may say any item, starts with a step for step match of another.
+/// Whether a path could go through what another leads to: step for step, each the same, or an item
+/// at an index that may be the same one. Two locals can hold one index.
 fn leads_to(under: &[String], path: &[String]) -> bool {
-    path.len() >= under.len()
-        && under
-            .iter()
-            .zip(path)
-            .all(|(step, along)| step == along || (step == ANY_ITEM && along.starts_with('#')))
+    path.len() >= under.len() && under.iter().zip(path).all(|(step, along)| may_be_one(step, along))
+}
+
+/// Whether two steps could be the same: only two indexes written as numbers, both counted from the
+/// same end, are known apart.
+fn may_be_one(step: &str, along: &str) -> bool {
+    let number = |step: &str| step.strip_prefix("#=").and_then(|at| at.parse::<i64>().ok());
+    if step == along {
+        return true;
+    }
+    match (number(step), number(along)) {
+        (Some(one), Some(other)) => (one < 0) != (other < 0),
+        _ => step.starts_with('#') && along.starts_with('#'),
+    }
 }
 
 /// What an instruction may give another owner, or replace.
@@ -133,8 +143,7 @@ fn leans(known: &Analysis, local: LocalId) -> bool {
 }
 
 /// Where what a local holds is: itself, if it owns it, or a field path from the local that
-/// does. A path through a list's item goes on from the list's, which is as far as any check
-/// is kept. `None` when that isn't known.
+/// does. `None` when that isn't known.
 fn reaches(known: &Analysis, local: LocalId, depth: usize) -> Option<FieldPath> {
     if !leans(known, local) {
         return Some((local, Vec::new()));
@@ -162,13 +171,22 @@ fn reaches(known: &Analysis, local: LocalId, depth: usize) -> Option<FieldPath> 
         path.push(ANY_ITEM.to_owned());
         return Some((root, path));
     }
-    let whole = known.alias(local).or_else(|| known.lender(local))?;
-    reaches(known, whole, deeper)
+    if let Some(whole) = known.alias(local) {
+        return reaches(known, whole, deeper);
+    }
+    if let Some((from, step)) = known.step_into(local) {
+        let (root, mut path) = reaches(known, *from, deeper)?;
+        path.push(step.clone());
+        return Some((root, path));
+    }
+    reaches(known, known.lender(local)?, deeper)
 }
 
-/// The field path from a local that owns it to the list a local holds, when it names one list.
+/// The path from a local that owns it to the list a local holds, when it names one list. A list
+/// borrowed from an item no path can name is itself: nothing changes it while it's borrowed.
 pub(crate) fn list_place(known: &Analysis, local: LocalId) -> Option<FieldPath> {
-    reaches(known, local, 8).filter(|(_, path)| !path.iter().any(|step| step == ANY_ITEM))
+    let named = reaches(known, local, 8).filter(|(_, path)| !path.iter().any(|step| step == ANY_ITEM));
+    named.or_else(|| (known.is_borrowed(local) && !known.is_taken(local)).then(|| (local, Vec::new())))
 }
 
 /// What a read that owns what it reads leaves with another owner.
@@ -205,7 +223,7 @@ pub(crate) fn unsettled(
             owned(function, known, operand, out);
         }
     };
-    let put_back = |value: &Operand| matches!(value, Operand::Local(local) if known.is_taken(*local));
+    let put_back = |value: &Operand| known.goes_back_to_a_field(value);
     match inst {
         InstKind::SetField { object, path, value } => {
             if counted_operand(function, value) {
@@ -230,13 +248,18 @@ pub(crate) fn unsettled(
         InstKind::SetIndex { object, path, value, .. } => {
             let item_back = matches!(value, Operand::Local(local)
                 if known.item_home(*local).is_some() || known.place_holder(*local).is_some());
-            if counted_operand(function, value) && !item_back && facts == Tracked::Owners {
+            if counted_operand(function, value) && !item_back {
                 owned(function, known, value, &mut out);
                 match reaches(known, *object, 8) {
                     Some((root, mut under)) => {
                         under.extend(path.iter().cloned());
                         under.push(ANY_ITEM.to_owned());
-                        out.push(Unsettled::Under(root, under));
+                        // The index is still inside this list, but another's own items may not
+                        // reach as far as the ones it had.
+                        out.push(match facts {
+                            Tracked::Owners => Unsettled::Under(root, under),
+                            Tracked::Lengths => Unsettled::Below(root, under),
+                        });
                     }
                     None => out.push(Unsettled::Everything),
                 }

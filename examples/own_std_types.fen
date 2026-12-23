@@ -18,26 +18,32 @@ struct Table:
     def add(ref self, row: str):
         self.rows.append(row)
 
+struct Deque:
+    cards: list[str]
+
+error Dropped:
+    why: str
+
 struct Counter:
     count = 0
 
     def bump(ref self):
         self.count += 1
 
-# A source's cleanup names the program's own too.
-def counting(stdout: Stdout) -> with int:
-    lend 1 except:
-        stopped: Counter = Counter(count=5)
+# A type written in a source's cleanup or a `match` case is the program's own there too.
+def dealt(stdout: Stdout) -> with str:
+    lend "ace" except:
+        left: Deque = Deque(cards=["two"])
         waits: list[Duration] = [Duration(label="short")]
-        stdout.print(stopped, waits)
+        stdout.print("left", left, waits)
 
-error Stopped:
-    at: int
-
-def stop(stdout: Stdout) fails Stopped:
-    with counting(stdout) as held:
-        stdout.print(held)
-        fail Stopped(at=held)
+def play(stdout: Stdout) fails Dropped:
+    match 1:
+        case n:
+            hand: Deque = Deque(cards=["king"])
+            stdout.print(n, hand)
+    with dealt(stdout) as card:
+        fail Dropped(why=card)
 
 def main(stdout: Stdout, clock: Clock):
     # `std.time`'s `Instant` still adds its own `Duration`.
@@ -52,4 +58,5 @@ def main(stdout: Stdout, clock: Clock):
     mut table = Table(rows=[])
     table.add("fox")
     stdout.print(table)
-    stop(stdout) except why: stdout.print(why)
+    play(stdout) except why:
+        stdout.print(why)

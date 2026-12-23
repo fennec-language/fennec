@@ -128,14 +128,10 @@ fn without_functions(body: &mut Vec<Stmt>) {
             }
             _ => {}
         }
-    }
-    visit::in_stmts(body, &mut |seen| {
-        if let ExprKind::Match { arms, .. } = &mut seen.kind {
-            for arm in arms.iter_mut() {
-                without_functions(&mut arm.body);
-            }
+        for value in visit::stmt_exprs(stmt) {
+            visit::all_outer_cases(value, &mut without_functions);
         }
-    });
+    }
 }
 
 /// Whether an expression uses `?` outside a nested function's own body.

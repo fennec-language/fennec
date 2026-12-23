@@ -19,6 +19,7 @@ use std::iter::Peekable;
 use std::process::ExitCode;
 
 use fennec_build::{Cache, TestGraph, TestRecord};
+use fennec_daemon::{eprint, eprintln, println};
 
 use crate::verdict::{Modules, Plan};
 
@@ -258,17 +259,7 @@ fn run_plan(
     let through_llvm = crate::llvm_tests::run(&program.module, &wanted, &|name| graph.defines(name), real);
     let mut outcomes = through_llvm.outcomes;
     let mut ran_through_llvm = through_llvm.ran;
-    // A test LLVM can't build yet fails, saying why, as `fennec build` would.
-    let why = through_llvm.refused.as_deref().unwrap_or("LLVM couldn't build it");
-    for name in through_llvm.left {
-        let span = program.module.items.iter().find_map(|item| match item {
-            fennec_syntax::Item::Test(found) if found.name == name => Some(found.span),
-            _ => None,
-        });
-        let failure = fennec_syntax::Diagnostic::new(
-            format!("LLVM can't build what this test reaches yet: {why}"),
-            span.unwrap_or_default(),
-        );
+    for (name, failure) in through_llvm.left {
         let trace = fennec_syntax::Trace::default();
         outcomes.push(fennec_rt::TestOutcome { name, failure: Some(failure), trace, cases: 1 });
     }

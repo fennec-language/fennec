@@ -94,6 +94,7 @@ impl Emit<'_, '_, '_> {
         let base = if shape.boxed {
             let kind = self.place_kind(object, path)?;
             let block = self.block_to_change((object, path), &place, &kind);
+            self.goes_on_over(object, path, &block);
             self.offset(&block, FIELDS_OFFSET)
         } else {
             place

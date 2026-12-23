@@ -2,6 +2,7 @@
 //! return type a `def` gives back, in a file or across a kit. It checks again after each round of changes,
 //! since one fix can show the next, and then reports whatever it couldn't fix.
 
+use fennec_daemon::{eprint, eprintln, println};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -219,7 +220,7 @@ fn loop_over_copy(line: &str, source: &str) -> Option<(String, String)> {
 fn write_all(changed: Vec<(String, String)>) -> Result<(), ExitCode> {
     for (file, text) in changed {
         let text = formatted_like_before(&file, text);
-        if let Err(err) = std::fs::write(&file, text) {
+        if let Err(err) = crate::fmt::write_over(Path::new(&file), &text) {
             eprintln!("error: couldn't write {file}: {err}");
             return Err(ExitCode::FAILURE);
         }

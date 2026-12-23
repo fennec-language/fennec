@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+use fennec_daemon::{eprint, eprintln, println};
 use fennec_ir::{Cost, Finding};
 use fennec_rt::embed::{Counts, RanOn};
 use fennec_syntax::Span;

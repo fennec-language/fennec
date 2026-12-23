@@ -1,7 +1,7 @@
 //! A logical line as a tree of bracket groups, so the layout can break the outermost
 //! group that doesn't fit. Comments inside brackets are kept in the tree where they were.
 
-use crate::spacing::{Bracket, Spacing, Tok, depths, holder, several_values};
+use crate::spacing::{Bracket, Spacing, Tok, depths, holder, is_lend, several_values};
 use fennec_syntax::TokenKind;
 
 pub(crate) enum Node<'a> {
@@ -199,7 +199,11 @@ impl<'t, 'a> Line<'t, 'a> {
             if stop == at || self.closes(stop) || !item.leading.is_empty() {
                 return None;
             }
-            item.trailing.extend(self.trailing(stop).filter(|_| stop < to));
+            // The line's own comment, after its last token, isn't the last value's.
+            if stop == to {
+                item.trailing.clear();
+            }
+            item.trailing.extend(self.trailing(stop).filter(|_| stop + 1 < to));
             items.push(item);
             at = stop + 1;
         }
@@ -229,6 +233,10 @@ impl<'t, 'a> Line<'t, 'a> {
         let len = self.toks.len();
         let (from, to) = match first.text {
             "return" | "fail" | "yield" if first.kind == TokenKind::Keyword => (1, len),
+            _ if is_lend(self.toks) => {
+                let cleanup = (1..len).find(|&at| top(at) && self.text(at) == "except");
+                (1, cleanup.unwrap_or(len))
+            }
             // Not with `fails`: `assert (a == b fails E)` doesn't parse, and `assert (a == b) fails E`
             // with a long `E` would break again differently. Its brackets break as anywhere else.
             "assert" if first.kind == TokenKind::Keyword => {

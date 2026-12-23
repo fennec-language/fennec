@@ -1,0 +1,11 @@
+## An index that isn't there, in a place a call is given to change, is shown at the place.
+
+struct Party:
+    names: list[str]
+
+def clear(ref names: list[str]):
+    names.clear()
+
+def main():
+    mut parties = [Party(names=["ana", "bo"])]
+    clear(ref parties[len(parties)].names)

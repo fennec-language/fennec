@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use fennec_build::{Change, Kind, Run, Snapshot};
+use fennec_daemon::eprintln;
 
 use crate::daemon::{self, Outcome};
 

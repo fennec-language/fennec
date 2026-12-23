@@ -1,0 +1,25 @@
+# A function picked by a condition, taken from a list or a dict, or given by a call, called on the
+# spot.
+def shout(text: str) -> str:
+    return text.upper() + "!"
+
+def whisper(text: str) -> str:
+    return f"({text.lower()})"
+
+def repeated(times: int) -> (str) -> str:
+    return (text) => text * times
+
+struct Choir:
+    singers: list[(str) -> str]
+    leads: dict[str, (str) -> str]
+
+def main(stdout: Stdout):
+    voices = {"loud": shout, "quiet": whisper}
+    for hour in [9, 23]:
+        stdout.print((whisper if hour > 21 else shout)("Hello"))
+        stdout.print((repeated(hour % 5) if hour > 21 else voices["loud"])("La"))
+    stdout.print([shout, whisper][1]("Two"), voices["loud"]("Three"), repeated(2)("Four"))
+    picked: ((str) -> str)? = None
+    stdout.print((picked else whisper)("Five"))
+    choir = Choir(singers=[shout, whisper], leads=voices)
+    stdout.print(choir.singers[0]("Six"), choir.leads["quiet"]("Seven"))

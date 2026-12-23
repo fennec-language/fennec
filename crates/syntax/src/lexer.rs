@@ -419,7 +419,15 @@ impl Lexer<'_> {
             )
             .with_help("`{name}` shows the value as `str(name)` does, and a format goes after `:`, as `{price:.2f}`"),
             '!' => Diagnostic::new("Fennec writes `not`, not `!`", one).with_help("write `not done`"),
-            _ => Diagnostic::new(format!("unexpected character `{c}`"), one),
+            '\u{201c}' | '\u{201d}' => Diagnostic::new(format!("a string is written in `\"`s, not `{c}`"), one)
+                .with_help("curly quotes come from an app that writes them for you: type these as `\"`"),
+            _ => match unseen(c) {
+                Some((name, help)) => {
+                    let code = u32::from(c);
+                    Diagnostic::new(format!("unexpected character U+{code:04X}, {name}"), one).with_help(help)
+                }
+                None => Diagnostic::new(format!("unexpected character `{c}`"), one),
+            },
         }
     }
 
@@ -969,6 +977,18 @@ fn part_nanos(number: &str, per: i128) -> Result<i128, bool> {
     } else {
         Err(true)
     }
+}
+
+/// What a character that shows as nothing, or as a space, is called, and what to do about it: one
+/// quoted as it is says nothing of what's wrong.
+fn unseen(c: char) -> Option<(&'static str, &'static str)> {
+    Some(match c {
+        '\u{feff}' => ("a byte order mark", "save the file as UTF-8 without one, as an editor offers"),
+        '\u{200b}'..='\u{200d}' | '\u{2060}' => ("which shows as nothing", "delete it"),
+        _ if c.is_whitespace() => ("which looks like a space", "write a space"),
+        _ if c.is_control() => ("which shows as nothing", "delete it"),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

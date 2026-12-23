@@ -60,6 +60,7 @@ mod lost;
 mod messages;
 mod moved;
 mod named;
+mod named_twice;
 mod nested_optional;
 mod once;
 mod parallel;
@@ -203,6 +204,7 @@ pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>>
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
     let mut refused = old_forms::reserved_definitions(module);
     refused.extend(nested_optional::refused(module));
+    refused.extend(named_twice::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 

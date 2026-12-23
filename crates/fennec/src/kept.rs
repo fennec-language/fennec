@@ -19,6 +19,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use fennec_check::{Edit, KeptCheck, Signatures};
+use fennec_daemon::{eprint, eprintln};
 use fennec_syntax::{Diagnostic, Module, Sources};
 
 /// How much the daemon may hold between builds, counted as it's allocated: the kept checks of every

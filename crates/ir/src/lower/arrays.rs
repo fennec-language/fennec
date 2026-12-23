@@ -64,7 +64,7 @@ impl Lowering<'_> {
         Some(filled)
     }
 
-    /// `len(items)` or `items.len()` on an array: its size, known here.
+    /// `len(items)` or `items.len()` on an array, or `len` of a tuple: its size, known here.
     pub(super) fn array_len(&self, name: &str, values: &[Operand]) -> Option<i64> {
         let [items] = values else { return None };
         if !matches!(name, "len" | "array.len" | "tuple.len") {

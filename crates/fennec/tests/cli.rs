@@ -436,6 +436,49 @@ fn test_fails_when_a_test_fails() {
     assert!(text(&output.stderr).contains("the left side is 1 and the right side is 2"));
 }
 
+/// A `main` that fails ends the program, but what calls it, as a test does, gets its failure back.
+#[test]
+fn a_main_that_can_fail_is_called_like_any_function() {
+    let gives_nothing = "error Unsaved:
+    path: str
+
+def main(stdout: Stdout) fails Unsaved:
+    stdout.print(\"saving\")
+    fail Unsaved(path=\"draft.txt\")
+
+def tried(stdout: Stdout) -> str:
+    main(stdout) except why: return why.path
+    return \"saved\"
+
+test \"a draft that can't be saved\"(stdout: Stdout):
+    assert main(stdout) fails Unsaved(path=\"draft.txt\")
+    run = () => main(stdout)?
+    assert run() fails Unsaved
+    assert tried(stdout) == \"draft.txt\"
+    assert stdout.captured() == \"saving\\n\" * 3
+";
+    let gives_a_code = "error Unsaved:
+    path: str
+
+def main(fs: Fs) -> int fails Unsaved:
+    saved = fs.exists(\"draft.txt\") except why: len(str(why)) == 0
+    if saved: return 4
+    fail Unsaved(path=\"draft.txt\")
+
+test \"a draft that can't be saved\"(fs: Fs):
+    assert main(fs) fails Unsaved(path=\"draft.txt\")
+    fs.write_text(\"draft.txt\", \"\")?
+    assert main(fs)? == 4
+";
+    for (name, source) in [("gives_nothing", gives_nothing), ("gives_a_code", gives_a_code)] {
+        let tested = fennec_on("test", name, source).unwrap();
+        assert_eq!(text(&tested.stdout), "1 passed, 0 failed\n", "{}", text(&tested.stderr));
+        let ran = fennec_on("run", name, source).unwrap();
+        assert_eq!(ran.status.code(), Some(1));
+        assert!(text(&ran.stderr).contains("error: `main` failed: Unsaved(path=\"draft.txt\")"));
+    }
+}
+
 /// What a test's launched tasks and its `parallel` loop's bodies print reaches the test's
 /// `captured()` and `sorted_lines()`, whatever thread they ran on, however many threads there are
 /// and whether the loop was split to an item a range or left whole.
@@ -1382,6 +1425,28 @@ fn fmt_rewrites_a_folder_and_check_lists_what_it_would_change() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What's put in a file's place by a rename took a link's own place, so the file it leads to was
+/// left as it was, and there were two.
+#[cfg(unix)]
+#[test]
+fn fmt_and_fix_write_the_file_a_link_leads_to() -> std::io::Result<()> {
+    let folder = scratch("fmt-link")?;
+    let (file, link) = (folder.join("file.fen"), folder.join("link.fen"));
+    std::os::unix::fs::symlink("file.fen", &link)?;
+    let named = link.to_string_lossy();
+    for (command, before, after) in [
+        ("fmt", "def main():\n  pass\n", "def main():\n    pass\n"),
+        ("fix", "def main() -> None:\n    pass\n", "def main():\n    pass\n"),
+    ] {
+        std::fs::write(&file, before)?;
+        let done = fennec(&[command, &named], "")?;
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        assert_eq!(std::fs::read_to_string(&file)?, after, "{command}: {}", text(&done.stdout));
+        assert!(link.is_symlink(), "{command}");
+    }
+    Ok(())
+}
+
 #[test]
 fn fmt_has_no_options() {
     let output = fennec(&["fmt", "--line-width=80", "examples"], "").unwrap();
@@ -1815,6 +1880,25 @@ fn bench_runs_blocks_natively_and_compares_with_the_last_run() {
     let second = text(&bench_in(&home, &program).unwrap().stdout);
     assert!(second.contains("from the last run)"), "{second}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A `bench` can call `main`, as a test can, and one that fails says which, and where. Its own `main`
+/// stood in for the program's, so a call to that was refused, and a failure named a file in
+/// Fennec's own folder and a line past the end.
+#[test]
+fn a_bench_calls_main_and_says_where_it_fails() {
+    let dir = scratch("bench-main").unwrap();
+    let (home, program) = (dir.join("home"), dir.join("game.fen"));
+    let source = "def main():\n    pass\n\ndef played(): main()\n\nbench \"a round\":\n    main()\n    played()\n\n\
+        bench \"the end\":\n    items = [1, 2]\n    assert items[len(items)] == 3\n";
+    std::fs::write(&program, source).unwrap();
+    let ran = bench_in(&home, &program).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (printed, said) = (text(&ran.stdout), text(&ran.stderr));
+    assert!(printed.starts_with("  a round: "), "{printed}{said}");
+    assert!(said.starts_with("error: index 2 is out of range for length 2\n"), "{said}");
+    assert!(said.contains("game.fen:12:12"), "{said}");
+    assert!(said.ends_with("  = in `bench \"the end\"`\n"), "{said}");
 }
 
 #[test]
@@ -4024,8 +4108,8 @@ fn another_kits_underscore_fields_arent_printed_saved_or_loaded() {
     assert!(run.status.success(), "{}", text(&run.stderr));
     assert_eq!(
         text(&run.stdout),
-        "tokens\u{b7}Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
-         `tokens\u{b7}Token` doesn't save `_checked`, which is private, but the text has it\n"
+        "Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
+         `tokens.Token` doesn't save `_checked`, which is private, but the text has it\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -4071,6 +4155,73 @@ fn another_kits_channel_end_is_given_exactly_its_type() {
         said.matches("`out` should be a Sender[int?], but this is a Sender[int]").count(),
         2,
         "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A `with` source's cleanup uses names from another file and from a kit, as any block does. They
+/// "didn't exist" there. And a `shared` name holds what another file's function gives, of a type
+/// this file never imports.
+#[test]
+fn a_sources_cleanup_uses_names_from_other_files() {
+    let dir = scratch("names_in_a_cleanup").unwrap();
+    let lib = "## A saved note.\nexport struct Note:\n    text: str\n\n## The note for `n`.\nexport def noted(n: int) -> Note:\n    \
+        return Note(text=f\"kit {n}\")\n";
+    write_kit(&dir.join("notes"), "notes", "", &[("lib.fen", lib)]).unwrap();
+    let helpers = "from std.collections import Deque\n\nstruct Tag:\n    depth: int\n\nDEPTH = 7\n\n\
+        def tagged() -> Tag:\n    return Tag(depth=DEPTH)\n\ndef lined() -> Deque[int]:\n    return Deque[int]()\n";
+    let main = "import helpers\nimport notes\n\nerror Boom:\n    at: int\n\n\
+        def lent(stdout: Stdout) -> with int:\n    lend 1 except:\n        tag: helpers.Tag = helpers.tagged()\n        \
+        note: notes.Note = notes.noted(helpers.DEPTH)\n        stdout.print(tag, note)\n\n\
+        def used(stdout: Stdout) fails Boom:\n    with lent(stdout) as one:\n        fail Boom(at=one)\n\n\
+        def main(stdout: Stdout):\n    used(stdout) except why:\n        stdout.print(why.at)\n    \
+        shared line = helpers.lined()\n    lock ref line:\n        line.append(5)\n        stdout.print(line)\n";
+    let app = dir.join("app");
+    let depends = "[dependencies]\nnotes = { path = \"../notes\" }\n";
+    write_kit(&app, "app", depends, &[("main.fen", main), ("helpers.fen", helpers)]).unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(&app)
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "Tag(depth=7) Note(text=\"kit 7\")\n1\nDeque([5])\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A kit's types print and save by their own names, as in the kit itself, and messages name them
+/// with the kit: the name inside, `notes·Note`, showed in all three.
+#[test]
+fn a_kits_types_print_save_and_are_named_as_written() {
+    let dir = scratch("kit_types_shown").unwrap();
+    let lib = "## A note.\nexport struct Note:\n    kind: Kind = .Plain\n\n## What a note is.\nexport enum Kind:\n    \
+        Plain\n    Long(size: int)\n";
+    write_kit(&dir.join("notes"), "notes", "", &[("lib.fen", lib)]).unwrap();
+    let main = "import notes\nfrom std import json, pack\n\nstruct Held:\n    either: notes.Note | int\n\n\
+        def main(stdout: Stdout):\n    held = Held(either=notes.Note(kind=.Long(2)))\n    \
+        stdout.print(held, [held.either], notes.Kind.Plain)\n    \
+        saved = json.dumps(held)\n    stdout.print(saved)\n    \
+        for text in [saved, saved.replace(\"Long\", \"Short\")]:\n        \
+        back = json.loads[Held](text) except why:\n            stdout.print(why)\n            Held(either=3)\n        \
+        stdout.print(back == held)\n    \
+        packed = pack.loads[Held](pack.dumps(held)) except why:\n        stdout.print(why)\n        Held(either=3)\n    \
+        stdout.print(packed == held)\n";
+    let app = dir.join("app");
+    let depends = "[dependencies]\nnotes = { path = \"../notes\" }\n";
+    write_kit(&app, "app", depends, &[("main.fen", main)]).unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(&app)
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(
+        text(&run.stdout),
+        "Held(either=Note(kind=Kind.Long(size=2))) [Note(kind=Kind.Long(size=2))] Kind.Plain\n\
+         {\"either\": {\"Note\": {\"kind\": {\"Long\": {\"size\": 2}}}}}\nTrue\n\
+         `either.Note.kind` is \"Short\", which isn't a case of `notes.Kind`\nFalse\nTrue\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -6327,6 +6478,15 @@ fn a_kit_imports_another_and_their_names_stay_apart() {
         "`physics` doesn't export `helper`",
     );
     refused(format!("from maths import twice\n{main}"), "there's no module called `maths`");
+    // Its `lib` goes by the kit's name alone: asked for by both, nothing it declares was found.
+    for (written, instead) in [
+        ("from physics.lib import Body as Mass", "write `from physics import Body`"),
+        ("import physics.lib", "write `import physics`"),
+        ("from physics import lib", "write `import physics`"),
+    ] {
+        refused(format!("{written}\n{main}"), "a kit's `lib` is imported by the kit's name, `physics`");
+        refused(format!("{written}\n{main}"), instead);
+    }
     refused(format!("{main}\ndef wrong() -> physics.Body:\n    1\n"), "physics.Body");
 
     // A change to a kit from a path is seen by the next run.
@@ -11536,6 +11696,118 @@ fn a_folder_linked_into_itself_is_walked_once() {
         text(&embedded.stderr)
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A command whose output can't be written ends as it would have when nothing reads it any more, as
+/// `fennec check | head` leaves it, and with 1, saying why, when its disk is full. `println!` panicked, so
+/// each said a thread had panicked, in a file of Rust's, and exited with 101.
+#[test]
+fn a_command_whose_output_cant_be_written_ends_without_a_panic() -> std::io::Result<()> {
+    let printing_to = |args: &[&str], to: Stdio| {
+        crate::executables::fennec_command()
+            .args(args)
+            .current_dir(repo())
+            .stdin(Stdio::null())
+            .stdout(to)
+            .output()
+    };
+    for args in [&["--help"][..], &["check", "examples/hello.fen"][..], &["daemon", "status"][..]] {
+        let (reader, writer) = std::io::pipe()?;
+        drop(reader);
+        let unread = printing_to(args, writer.into())?;
+        assert_eq!(text(&unread.stderr), "", "{args:?}");
+        assert_eq!(unread.status.code(), Some(0), "{args:?}");
+        #[cfg(target_os = "linux")]
+        {
+            let full = std::fs::File::options().write(true).open("/dev/full")?;
+            let lost = printing_to(args, full.into())?;
+            let said = "error: couldn't write output: No space left on device (os error 28)\n";
+            assert_eq!(text(&lost.stderr), said, "{args:?}");
+            assert_eq!(lost.status.code(), Some(1), "{args:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A file's name needn't be text, as one `*` names on Linux. Rust's `args` panics at one, so every
+/// command ended with a crash report, and so did a program given one, whether it asked for its
+/// arguments or not.
+#[cfg(unix)]
+#[test]
+fn a_name_that_isnt_text_is_shown_and_crashes_nothing() -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let odd = std::ffi::OsStr::from_bytes(b"photo\xff.fen");
+    let folder = scratch("odd-name")?;
+    let given = |args: &[&str]| {
+        crate::executables::fennec_command()
+            .args(args)
+            .arg(odd)
+            .current_dir(&folder)
+            .stdin(Stdio::null())
+            .output()
+    };
+    let checked = given(&["check"])?;
+    let said = text(&checked.stderr);
+    assert!(said.starts_with("error: ") && said.contains("photo\u{fffd}.fen"), "{said}");
+    assert_eq!(checked.status.code(), Some(1), "{said}");
+    std::fs::write(
+        folder.join("named.fen"),
+        "def main(stdout: Stdout, args: Args):\n    stdout.print(list(args))\n",
+    )?;
+    let ran = given(&["run", "named.fen"])?;
+    assert_eq!(
+        (text(&ran.stdout), text(&ran.stderr)),
+        ("[\"photo\u{fffd}.fen\"]\n".to_owned(), String::new())
+    );
+    // Built, it's given the name by the system itself, and by nothing that made it text first.
+    let made = crate::executables::fennec_command()
+        .args(["build", "named.fen"])
+        .current_dir(&folder)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let ran = std::process::Command::new(folder.join("named")).arg(odd).stdin(Stdio::null()).output()?;
+    assert_eq!(
+        (text(&ran.stdout), text(&ran.stderr)),
+        ("[\"photo\u{fffd}.fen\"]\n".to_owned(), String::new())
+    );
+    Ok(())
+}
+
+/// A build put its program where `-o` said, and over the file it was built from when that was
+/// what it said, or when the file's name had no ending to drop. The source was gone.
+#[test]
+fn a_build_never_puts_its_program_over_code_or_a_folder() -> std::io::Result<()> {
+    let folder = scratch("no-place")?;
+    let program = "def main(stdout: Stdout):\n    stdout.print(1)\n";
+    std::fs::write(folder.join("one.fen"), program)?;
+    std::fs::write(folder.join("bare"), program)?;
+    std::fs::create_dir(folder.join("kept"))?;
+    let build = |args: &[&str]| {
+        crate::executables::fennec_command()
+            .arg("build")
+            .args(args)
+            .current_dir(&folder)
+            .stdin(Stdio::null())
+            .output()
+    };
+    // Built before, so the next build of it has a program in the store to put out.
+    assert!(build(&["one.fen", "-o", "one"])?.status.success());
+    for (args, place) in [
+        (&["one.fen", "-o", "one.fen"][..], "one.fen, which is for Fennec code"),
+        (&["one.fen", "-o", "two.fen"][..], "two.fen, which is for Fennec code"),
+        (&["bare"][..], "bare, which is for Fennec code"),
+        (&["one.fen", "-o", "kept"][..], "kept, which is a folder"),
+    ] {
+        let refused = build(args)?;
+        let said = text(&refused.stderr);
+        assert!(said.starts_with(&format!("error: the program can't go at {place}\n")), "{args:?}: {said}");
+        assert_eq!(refused.status.code(), Some(1), "{args:?}");
+    }
+    assert_eq!(std::fs::read_to_string(folder.join("one.fen"))?, program);
+    assert_eq!(std::fs::read_to_string(folder.join("bare"))?, program);
+    assert!(!folder.join("two.fen").exists());
+    Ok(())
 }
 
 /// `FENNEC_HOME` set to nothing is as good as not set: caches go in the home folder. Taken for a

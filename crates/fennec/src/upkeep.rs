@@ -8,6 +8,7 @@
 use std::process::{Command, ExitCode, Stdio};
 
 use fennec_build::Cache;
+use fennec_daemon::{eprintln, println};
 
 /// Starts a cleanup in the background if one is due.
 pub(crate) fn start_if_due() {

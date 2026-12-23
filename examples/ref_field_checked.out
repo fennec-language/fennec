@@ -4,4 +4,5 @@ guest 1 2
 2 COINS
 Dijkstra Dijkstra
 gone
-Room(host="Ada", seats=[Seat(guest=None, bill="2 coins"), Seat(guest="guest 1 2", bill="2 coins")], best=Seat(guest="Dijkstra", bill=0))
+left
+Room(host="Ada", seats=[Seat(guest=None, bill="2 coins"), Seat(guest="guest 1 2", bill="2 coins")], best=Seat(guest=None, bill=0))

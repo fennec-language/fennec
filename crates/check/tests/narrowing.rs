@@ -1363,3 +1363,32 @@ fn a_change_through_a_ref_name_changes_the_place() {
         ]
     );
 }
+
+/// A field that's been checked is still all it was declared to hold when it's passed with `ref`,
+/// whatever it's reached through, and has to be checked again after.
+#[test]
+fn a_checked_field_goes_with_ref_where_what_it_was_declared_goes() {
+    let program = "
+        struct Box[T]:
+            held: T
+
+        def through_a_checked_one(first: Page):
+            mut page = first
+            if page.theme is not None and page.theme.tags is not None:
+                dropped(ref page.theme.tags)
+                if page.theme.tags is not None: pass
+
+        def through_a_name(first: Theme?):
+            mut theme = first
+            if theme is not None and theme.tags is not None:
+                ref tags = theme.tags
+                tagged(ref tags)
+
+        def in_a_generic(first: Box[list[str]?]):
+            mut boxed = first
+            if boxed.held is not None:
+                dropped(ref boxed.held)
+                _ = boxed.held[0]
+    ";
+    assert_eq!(with_nested(program), ["this might be None @ boxed.held[0]"]);
+}

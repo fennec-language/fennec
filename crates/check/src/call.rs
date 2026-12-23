@@ -710,20 +710,23 @@ impl FnCx<'_> {
     /// What a place passed with `ref` was declared to hold: a name's declared type, and a field's
     /// or an item's of that, however what's in it is narrowed where it's passed.
     fn declared_place(&mut self, place: &Expr) -> Option<Type> {
+        // A name's, or that of a place one stood for.
+        if let Some(declared) = crate::stmt::followed(place).and_then(|path| self.declared_type(&path)) {
+            return Some(declared);
+        }
         match &place.kind {
-            ExprKind::Name(name) => self.declared_type(name),
-            // A field of a struct with type parameters is what they're given as, which its
-            // declaration doesn't say, so it goes by what it holds here.
             ExprKind::Attr { object, name, .. } => {
+                // A field is reached only where what holds it is known not to be None, and one of a
+                // type with type parameters is what they're given as.
                 let owner = self.declared_place(object)?;
-                match self.checker.settled(&owner) {
-                    Type::Named(owner) => Some(self.checker.field_type(&owner, None, name)),
-                    _ => None,
-                }
+                let owner = self.checker.settled(&owner).without_none();
+                let given = self.checker.program.type_args(&owner);
+                let owner_name = owner.type_name()?;
+                Some(self.checker.field_type(owner_name, None, name).substitute(&given))
             }
             ExprKind::Index { object, .. } => {
                 let held = self.declared_place(object)?;
-                match self.checker.settled(&held) {
+                match self.checker.settled(&held).without_none() {
                     Type::List(item) | Type::Array(item, _) => Some(*item),
                     Type::Dict(_, value) => Some(*value),
                     _ => None,

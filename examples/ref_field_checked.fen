@@ -10,6 +10,9 @@ struct Room:
     seats: list[Seat]
     best: Seat? = None
 
+def leave(ref guest: str?):
+    guest = None
+
 def main(stdout: Stdout):
     mut room = Room(host=None, seats=[Seat(guest="Alan"), Seat()])
 
@@ -51,4 +54,9 @@ def main(stdout: Stdout):
     if first.guest is not None:
         named = None
         stdout.print(first.guest else "gone")
+
+    # A field that's been checked can still go where it might be made None.
+    if room.best is not None and room.best.guest is not None:
+        leave(ref room.best.guest)
+        stdout.print(room.best.guest else "left")
     stdout.print(room)

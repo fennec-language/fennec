@@ -5,20 +5,21 @@
 # A job GitHub never gave a runner, as happens when its macOS runners are short, is said plainly,
 # apart from the code's failures, so nobody chases it as one: it was cancelled with no runner and
 # no steps, and its check says "not acquired by Runner". It still fails the run. A pull request has
-# no macOS job, so it never waits for a Mac, and `rerun-no-runner.yml` runs main's again.
+# a macOS job only when it touches macOS' own code. `rerun-no-runner.yml` runs such a job again.
 #
 #   NEEDS='{"lint":{"result":"success"},...}' EVENT=push RUN_ID=... RUN_ATTEMPT=1 \
 #     GITHUB_REPOSITORY=owner/name .github/scripts/ci-passed.sh
 #
-# DOCS_ONLY, PARKED_CHANGED, MEASURED_CHANGED, PLATFORMS and COVERED are `changes`' outputs. It needs
-# `gh`, with a token that reads the run's jobs and checks.
+# DOCS_ONLY, PARKED_CHANGED, MEASURED_CHANGED, LINUX, INTEL_MAC and COVERED are `changes`' outputs.
+# It needs `gh`, with a token that reads the run's jobs and checks.
 set -euo pipefail
 : "${NEEDS:?}" "${EVENT:?}" "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${GITHUB_REPOSITORY:?}"
 DOCS_ONLY=${DOCS_ONLY:-false}
 PARKED_CHANGED=${PARKED_CHANGED:-false}
-# Not known counts as changed, so a skip nothing explains fails.
+# Not known counts as changed, and as a system the run has, so a skip nothing explains fails.
 MEASURED_CHANGED=${MEASURED_CHANGED:-true}
-PLATFORMS=${PLATFORMS:-all}
+LINUX=${LINUX:-true}
+INTEL_MAC=${INTEL_MAC:-true}
 COVERED=${COVERED:-false}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 
@@ -47,12 +48,12 @@ no_runner() {
 while read -r job result; do
   [ "$result" = success ] && continue
   [ "$result" = skipped ] && [ "$DOCS_ONLY" = true ] && continue
-  # The macOS jobs alone, or every other: what the run leaves out isn't its to pass.
-  if [ "$result" = skipped ] && [ "$PLATFORMS" = macos ] && [ "$job" != changes ] \
+  # What a run without Linux, or without the Intel Mac, leaves out isn't its to pass.
+  if [ "$result" = skipped ] && [ "$LINUX" = false ] && [ "$job" != changes ] \
     && [ "$job" != test ] && [ "$job" != x86-mac ]; then
     continue
   fi
-  [ "$result" = skipped ] && [ "$PLATFORMS" = others ] && [ "$job" = x86-mac ] && continue
+  [ "$result" = skipped ] && [ "$INTEL_MAC" = false ] && [ "$job" = x86-mac ] && continue
   # A scheduled run whose commit a push run covers skips all but what's scheduled alone
   # (`covered-by-push.sh`).
   if [ "$result" = skipped ] && [ "$COVERED" = true ] && [ "$EVENT" = schedule ] \
@@ -65,7 +66,7 @@ while read -r job result; do
     continue
   fi
   # What a pull request leaves to main, as each job's `if` says: the sanitizers always, and the
-  # benchmarks and budgets when nothing they measure changed. macOS it leaves out by `PLATFORMS`.
+  # benchmarks and budgets when nothing they measure changed.
   if [ "$result" = skipped ] && [ "$EVENT" = pull_request ]; then
     case "$job" in
       asan | llvm-asan | worker-sanitizers | tsan-programs | parked-sanitizers | server-sanitizers) continue ;;
@@ -98,7 +99,7 @@ while read -r job result; do
       broke+=("$name: $conclusion")
       failed=1
     done <<< "$jobs"
-    # Run through `ci-macos.yml`, a job's name has that job's in front. If this ever found no jobs
+    # Run through `ci-windows-macos.yml`, a job's name has that job's in front. If this ever found no jobs
     # at all, it can't say they passed.
     [ "$looked_at" = 1 ] || { echo "found no $job jobs to look at"; broke+=("$job: none found"); failed=1; }
     continue

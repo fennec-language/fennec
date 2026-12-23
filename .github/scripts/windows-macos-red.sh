@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Files an issue when a macOS job of main's `CI macOS` run failed, naming each that did, or says so
-# on the issue already open for it. Pull requests don't wait for a Mac, so this run is the first to
-# test a change on one, and nobody is looking at it when it ends.
+# Files an issue when a job of main's nightly `CI Windows and macOS` run failed, naming each that did,
+# or says so on the issue already open for it. Most pull requests are tested on Linux alone, so this
+# run is the first to test a change on either, and nobody is looking at it when it ends.
 #
 # A job GitHub never gave a runner, as `no-runner.sh` tells, tested nothing, so it's no failure
 # here: `rerun-no-runner.yml` runs it again.
 #
-#   RUN_ID=... RUN_ATTEMPT=1 COMMIT=<sha> GITHUB_REPOSITORY=owner/name .github/scripts/macos-red.sh
+#   RUN_ID=... RUN_ATTEMPT=1 COMMIT=<sha> GITHUB_REPOSITORY=owner/name .github/scripts/windows-macos-red.sh
 #
-# `ci-macos.yml` runs it. It needs `gh`, with a token that reads the run's jobs and checks and
+# `ci-windows-macos.yml` runs it. It needs `gh`, with a token that reads the run's jobs and checks and
 # writes issues.
 set -euo pipefail
 : "${RUN_ID:?}" "${RUN_ATTEMPT:?}" "${COMMIT:?}" "${GITHUB_REPOSITORY:?}"
-title="A macOS job failed on main"
+title="Windows or macOS tests failed on main"
 
 # shellcheck source=.github/scripts/no-runner.sh
 source "$(dirname "$0")/no-runner.sh"
@@ -30,16 +30,16 @@ while IFS='|' read -r id name conclusion runner steps; do
 done <<< "$jobs"
 
 if [ "${#failed[@]}" = 0 ]; then
-  echo "no macOS job failed: what's missing never got a runner, and runs again by itself"
+  echo "no job failed: what's missing never got a runner, and runs again by itself"
   exit 0
 fi
 
 body=$(
-  echo "These failed on main at $COMMIT, the first run to test it on macOS:"
+  echo "These failed on main at $COMMIT, in the night's run on Windows and macOS:"
   echo
   printf -- '- %s\n' "${failed[@]}"
   echo
-  echo "Fix it, or revert the change that broke it, before new work lands: \`docs/landing.md\` says how. The run covers every commit since the last one that finished."
+  echo "Fix them, or revert the change that broke them, before new work lands: \`docs/landing.md\` says how. The run covers every commit since the last night's."
   echo
   echo "${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
 )

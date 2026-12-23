@@ -19,8 +19,9 @@ runs:
   using: composite
   steps:
     # Documentation is Markdown outside `crates/`, where `guidance.md` is compiled into
-    # `fennec init`, everything under `docs/`, and the website's pictures and data. A renamed
-    # file counts by both its names, so moving code into `docs/` still runs everything. A
+    # `fennec init`, everything under `docs/`, and the website, which has a build of its own, but
+    # for the pages the tests read that aren't Markdown, like its front page. A renamed file counts
+    # by both its names, so moving code into `docs/` still runs everything. A
     # merge group holds every pull request queued ahead of this one, so it's docs-only only
     # when they all are.
     - id: files
@@ -52,7 +53,9 @@ runs:
           while IFS= read -r file; do
             case "$file" in
               crates/*) docs_only=false ;;
-              docs/* | *.md | site/public/* | site/src/data/*) ;;
+              docs/* | *.md) ;;
+              site/src/pages/*) docs_only=false ;;
+              site/*) ;;
               *) docs_only=false ;;
             esac
           done <<< "$files"

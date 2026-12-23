@@ -117,7 +117,7 @@ green() {
   runs proofs.yml-schedule "$(run 30 completed success $((day / 4)))"
   runs proofs.yml "$(run 30 completed success $((day / 4)))"
   runs CI "$(run 40 completed success 600)"
-  runs "CI macOS" "$(run 41 completed success 600)"
+  runs "CI Windows and macOS" "$(run 41 completed success 600)"
   echo '{"jobs": [{"name": "Build", "conclusion": "failure", "steps": [{"name": "Compile", "conclusion": "failure"}]}]}' \
     > "$work/gh/jobs-12.json"
 }

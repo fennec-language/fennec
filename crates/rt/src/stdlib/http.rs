@@ -984,6 +984,12 @@ pub(crate) mod tls {
         config()
     }
 
+    /// The cryptography under TLS, `ring`'s. `Cargo.toml` says why it's this one.
+    #[expect(deprecated, reason = "the provider with post-quantum key exchange adds about 2 MB to a program")]
+    pub(crate) fn provider() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::ring::default_provider()
+    }
+
     /// How connections are made, worked out once: loading what's trusted takes a while. Every
     /// certificate is checked, against what the system trusts and the host's name, with nothing
     /// that turns it off; rustls speaks TLS 1.2 and 1.3 only; and the host's name is sent (SNI).
@@ -991,7 +997,7 @@ pub(crate) mod tls {
         static CONFIG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
         CONFIG
             .get_or_init(|| {
-                let provider = Arc::new(rustls::crypto::ring::default_provider());
+                let provider = Arc::new(provider());
                 let verifier = rustls_platform_verifier::Verifier::new(Arc::clone(&provider))
                     .map_err(|error| error.to_string())?;
                 let config = ClientConfig::builder_with_provider(provider)
@@ -1094,7 +1100,7 @@ pub(crate) mod tls {
             return Err(unreadable("certificate chain"));
         }
         let private = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|_| unreadable("private key"))?;
-        let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        let config = ServerConfig::builder_with_provider(Arc::new(provider()))
             .with_safe_default_protocol_versions()
             .map_err(|error| Failure::Tls(error.to_string()))?
             .with_no_client_auth()

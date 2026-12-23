@@ -1188,7 +1188,7 @@ mod tls {
         for certificate in CertificateDer::pem_slice_iter(CA) {
             roots.add(certificate.unwrap()).unwrap();
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::stdlib::http::tls::provider());
         let config = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()

@@ -53,10 +53,12 @@ cap = { version = "=0.1.2", default-features = false }
 # Reading them on Windows takes FFI, which Fennec's own crates forbid. Under MIT or Apache-2.0.
 getrandom = { version = "=0.4.4", default-features = false }
 # `std.net`'s HTTP client needs TLS, which isn't something to write by hand. rustls is memory-safe
-# and pinned exactly, as every dependency here is. `ring` is its crypto provider, since the other
-# needs CMake to build. The platform verifier checks certificates against what the operating
-# system trusts, so there's no list of roots to ship and keep up to date.
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# and pinned exactly, as every dependency here is. `ring` is its crypto provider, though rustls
+# deprecates it for having no post-quantum key exchange: the other, aws-lc-rs, has that and adds
+# about 2 MB to a program that uses HTTPS (a small client in Rust went from 1.8 to 3.9 MB).
+# The platform verifier checks certificates against what the operating system trusts, so there's no
+# list of roots to ship and keep up to date.
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "=0.7.1"
 # Checking a release's Ed25519 signatures and hashing what they sign, for `fennec-dist`: the same
 # `ring` rustls uses above, so it adds no code to the tree. Only checking, never signing: the keys
@@ -76,7 +78,7 @@ crossbeam-deque = { version = "=0.8.8", default-features = false, features = ["s
 corosensei = { version = "=0.3.4", default-features = false, features = ["default-stack"] }
 # Waiting on many sockets at once, for `parallel(server)`: epoll, kqueue and IOCP behind one
 # API, the event loop under Tokio, without its logging. Under MIT.
-mio = { version = "=1.2.5", default-features = false, features = ["net", "os-ext", "os-poll"] }
+mio = { version = "=1.2.6", default-features = false, features = ["net", "os-ext", "os-poll"] }
 # A `Fs` narrowed with `fs.only` opens what it's given beneath the folder it's narrowed to, through a
 # handle held on that folder, so nothing swapped in partway down the path can lead outside between
 # the check and the open. That takes `openat`-style calls, which the standard library doesn't have
@@ -125,7 +127,7 @@ ctrlc = { version = "=3.5.4", default-features = false }
 # memory for each connection: a denial of service, and a write's `timeout=` that never comes.
 # Standard Rust can't set it, and doing so ourselves would be new `unsafe`. It's used for nothing
 # else. rust-lang's own crate, under MIT or Apache-2.0.
-socket2 = { version = "=0.6.5", default-features = false }
+socket2 = { version = "=0.6.7", default-features = false }
 # Where a thread's stack is now, for how deep native calls and the runtime's reads may go: its real
 # stack pointer, as compiled code's own check reads it. A local's address isn't that under
 # AddressSanitizer, which keeps a local whose address is taken on a stack of its own, elsewhere.

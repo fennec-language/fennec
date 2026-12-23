@@ -2287,7 +2287,7 @@ fn a_loop_over_a_list_from_a_place_makes_no_slice() -> std::io::Result<()> {
         "[\"bb\", \"ccc\", \"dddd\", \"a\", \"bb\", \"ccc\", \"dddd\", \"a\", \"bb\", \"ccc\", \"dddd\"]\n0 [\"ccc\", \"dddd\"]\n3 [\"a\", \"bb\", \"ccc\", \"dddd\", \"bb!\", \"ccc!\", \"dddd!\"]\n[\"bb\", \"dddd\"]\n21 111 kept and kept 28\n42\n"
     );
     let counts = counts_of("loop_from_counts", LOOP_FROM)?;
-    assert!(counts.contains(" allocations 31 ") && counts.ends_with(" live 0"), "{counts}");
+    assert!(counts.contains(" allocations 30 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
 

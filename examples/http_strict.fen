@@ -1,12 +1,12 @@
 # decision: HTTP is read strictly, so nothing in front of a server can read a request differently.
 #
 # A proxy and a server that disagree on where a request ends let one request hide inside another.
-# So anything the grammar doesn't allow gets a 400: a second `content-length`, a length that isn't
-# only digits, a space before a header's `:`, a header folded onto the next line, a version that
-# isn't 1.0 or 1.1, a control character in the method, a target that isn't a path, `*` or a whole
-# URL, or a line ended by a bare line feed. A header line over a mebibyte gets a 431, and a request
-# line longer than a whole head may be a 414. A value with a line break can't go into a response's
-# headers, where it would start a header of its own.
+# So anything the grammar doesn't allow gets a 400: no `host` in an HTTP/1.1 request, a second
+# `content-length`, a length that isn't only digits, a space before a header's `:`, a header folded
+# onto the next line, a version that isn't 1.0 or 1.1, a control character in the method, a target
+# that isn't a path, `*` or a whole URL, or a line ended by a bare line feed. A header line over a
+# mebibyte gets a 431, and a request line longer than a whole head may be a 414. A value with a line
+# break can't go into a response's headers, where it would start a header of its own.
 from std.net import NetError, Request, Response
 
 def respond(request: Request) -> Response:
@@ -31,24 +31,37 @@ TOO_BIG = "HTTP/1.1 431 Request Header Fields Too Large"
 END = "connection: close\r\n\r\n"
 
 test "a plain request is answered"(net: Net):
-    assert status_of(net, f"POST / HTTP/1.1\r\ncontent-length: 2\r\n{END}hi")? == GOOD
+    assert status_of(net, f"POST / HTTP/1.1\r\nhost: h\r\ncontent-length: 2\r\n{END}hi")? == GOOD
 
 test "a second content-length is refused"(net: Net):
     assert (
-        status_of(net, f"POST / HTTP/1.1\r\ncontent-length: 2\r\ncontent-length: 3\r\n{END}hi!")?
+        status_of(
+            net,
+            f"POST / HTTP/1.1\r\nhost: h\r\ncontent-length: 2\r\ncontent-length: 3\r\n{END}hi!",
+        )?
         == BAD
     )
 
+test "an HTTP/1.1 request with no host is refused, and an HTTP/1.0 one isn't"(net: Net):
+    assert status_of(net, f"GET / HTTP/1.1\r\n{END}")? == BAD
+    assert status_of(net, f"GET http://h/ HTTP/1.1\r\n{END}")? == BAD
+    assert status_of(net, f"GET / HTTP/1.1\r\nHost:\r\n{END}")? == GOOD
+    assert status_of(net, f"GET / HTTP/1.0\r\n{END}")? == GOOD
+
 test "a second header HTTP has as a single value is refused"(net: Net):
     assert (
-        status_of(net, f"GET / HTTP/1.1\r\nauthorization: a\r\nAuthorization: b\r\n{END}")? == BAD
+        status_of(
+            net,
+            f"GET / HTTP/1.1\r\nhost: h\r\nauthorization: a\r\nAuthorization: b\r\n{END}",
+        )?
+        == BAD
     )
 
 test "a content-length that isn't only digits is refused"(net: Net):
-    assert status_of(net, f"POST / HTTP/1.1\r\ncontent-length: +2\r\n{END}hi")? == BAD
+    assert status_of(net, f"POST / HTTP/1.1\r\nhost: h\r\ncontent-length: +2\r\n{END}hi")? == BAD
 
 test "a space before a header's colon is refused"(net: Net):
-    assert status_of(net, f"POST / HTTP/1.1\r\ncontent-length : 2\r\n{END}hi")? == BAD
+    assert status_of(net, f"POST / HTTP/1.1\r\nhost: h\r\ncontent-length : 2\r\n{END}hi")? == BAD
 
 ## The `x-a` header a request has, between brackets, so the spaces around it show.
 def bracketed(request: Request) -> Response:
@@ -65,13 +78,19 @@ def header_read(net: Net, raw: str) -> str fails NetError:
     return ""
 
 test "any other header sent twice has its values joined"(net: Net):
-    assert header_read(net, f"GET / HTTP/1.1\r\nx-a: one\r\nX-A: two\r\n{END}")? == "[one, two]"
+    assert (
+        header_read(net, f"GET / HTTP/1.1\r\nhost: h\r\nx-a: one\r\nX-A: two\r\n{END}")?
+        == "[one, two]"
+    )
 
 test "a header's value is what's between the spaces and tabs around it"(net: Net):
-    assert header_read(net, f"GET / HTTP/1.1\r\nX-A: \t one two \t\r\n{END}")? == "[one two]"
+    assert (
+        header_read(net, f"GET / HTTP/1.1\r\nhost: h\r\nX-A: \t one two \t\r\n{END}")?
+        == "[one two]"
+    )
     # Only spaces and tabs, as HTTP has it: any other character around the value stays.
     assert (
-        header_read(net, f"GET / HTTP/1.1\r\nx-a: \u00a0kept\u00a0\r\n{END}")?
+        header_read(net, f"GET / HTTP/1.1\r\nhost: h\r\nx-a: \u00a0kept\u00a0\r\n{END}")?
         == "[\u00a0kept\u00a0]"
     )
 
@@ -91,23 +110,23 @@ def target_read(net: Net, raw: str) -> str fails NetError:
 
 test "a target is a path, a star for OPTIONS, or a whole URL whose host is the request's"(net: Net):
     for target in ["abc", "*", "ftp://h/a", "http://user@h/a", "http:///a"]:
-        assert status_of(net, f"GET {target} HTTP/1.1\r\n{END}")? == BAD
-    assert status_of(net, f"OPTIONS * HTTP/1.1\r\n{END}")? == GOOD
+        assert status_of(net, f"GET {target} HTTP/1.1\r\nhost: h\r\n{END}")? == BAD
+    assert status_of(net, f"OPTIONS * HTTP/1.1\r\nhost: h\r\n{END}")? == GOOD
     # The URL's host stands for the `host` header, as HTTP/1.1 says.
     assert (
         target_read(net, f"GET HTTP://h:8/a%20b?echo=1 HTTP/1.1\r\nhost: other\r\n{END}")?
         == "h:8 /a b"
     )
-    assert target_read(net, f"GET http://h HTTP/1.1\r\n{END}")? == "h /"
+    assert target_read(net, f"GET http://h HTTP/1.1\r\nhost: other\r\n{END}")? == "h /"
 
 test "a folded header is refused"(net: Net):
-    assert status_of(net, f"GET / HTTP/1.1\r\nx-a: 1\r\n  folded: 2\r\n{END}")? == BAD
+    assert status_of(net, f"GET / HTTP/1.1\r\nhost: h\r\nx-a: 1\r\n  folded: 2\r\n{END}")? == BAD
 
 test "a version that isn't 1.0 or 1.1 is refused"(net: Net):
     assert status_of(net, f"GET / HTTP/1.9\r\n{END}")? == BAD
 
 test "a control character in the method is refused"(net: Net):
-    assert status_of(net, f"GE\x00T / HTTP/1.1\r\n{END}")? == BAD
+    assert status_of(net, f"GE\x00T / HTTP/1.1\r\nhost: h\r\n{END}")? == BAD
 
 test "a second host is refused"(net: Net):
     assert status_of(net, f"GET / HTTP/1.1\r\nhost: a\r\nhost: b\r\n{END}")? == BAD
@@ -118,15 +137,15 @@ test "a line ended by a bare line feed is refused"(net: Net):
 
 test "a header line over a mebibyte is refused"(net: Net):
     long = "a" * 1048577
-    assert status_of(net, f"GET / HTTP/1.1\r\nx-long: {long}\r\n{END}")? == TOO_BIG
+    assert status_of(net, f"GET / HTTP/1.1\r\nhost: h\r\nx-long: {long}\r\n{END}")? == TOO_BIG
 
 test "a line break can't start a header in a response"(net: Net):
-    lines = answer(net, f"GET /?echo=a%0d%0aset-cookie:%20stolen=1 HTTP/1.1\r\n{END}")?
+    lines = answer(net, f"GET /?echo=a%0d%0aset-cookie:%20stolen=1 HTTP/1.1\r\nhost: h\r\n{END}")?
     assert lines[0] == "HTTP/1.1 500 Internal Server Error"
     assert "set-cookie: stolen=1" not in lines
 
 test "a response to HEAD says its length and sends no body"(net: Net):
-    lines = answer(net, f"HEAD / HTTP/1.1\r\n{END}")?
+    lines = answer(net, f"HEAD / HTTP/1.1\r\nhost: h\r\n{END}")?
     assert lines[0] == GOOD
     assert "content-length: 5" in lines
     assert "hello" not in lines

@@ -447,9 +447,12 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Whether a value of this type is a `shared` handle.
+    /// Whether a value of this type is a `shared` handle. Every `shared T` is a copy of one generic
+    /// type, so it's told by the type it's a copy of.
     fn is_handle(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Named(name) if self.shared_types.contains(name))
+        let Type::Named(name) = ty else { return false };
+        let base = self.type_instance(name).map_or_else(|| name.clone(), |copy| copy.base);
+        self.shared_types.contains(&base)
     }
 
     /// The type of a function as a value, when the IR holds it.

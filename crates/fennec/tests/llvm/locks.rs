@@ -1,14 +1,14 @@
 //! Locks and shared values: what a lock's block changes in place, and what a failure or a crash puts back.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
-    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
+    apart_from, both, count, counts_of, fennec, folder, outcome, pinned_outcome, printed_and_counts,
+    printed_by, prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, ready_with_threads, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A `shared` value is shown as what it holds, read under its lock: printed, in an f-string, by
@@ -2396,7 +2396,8 @@ def main(net: Net, stdout: Stdout):
     let ask = |path: &str| -> std::io::Result<String> {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
         stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes())?;
+        stream
+            .write_all(format!("GET {path} HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n").as_bytes())?;
         let mut heard = String::new();
         let _ = stream.read_to_string(&mut heard);
         let status = heard.split(' ').nth(1).unwrap_or_default();
@@ -2646,44 +2647,85 @@ fn a_failed_assert_shows_what_a_shared_value_holds() -> std::io::Result<()> {
     Ok(())
 }
 
-/// A generic struct's `shared list[T]` field is refused as not built yet, in the checker's words,
-/// where it once checked and stopped once rewritten for running with an internal error asking to
-/// be reported (#2650). A generic struct whose `shared` field's type is written out builds and runs.
+const GENERIC_SHARED: &str = r#"from std.concurrent import Crashed
+
+struct Item:
+    name: str
+    tags: list[str]
+
+struct Pool[T]:
+    items: shared list[T]
+    named: shared dict[str, T]
+
+def pool_of[T](item: T) -> Pool[T]:
+    shared items = [item]
+    shared named = {"first": item}
+    return Pool(items=items, named=named)
+
+def add[T](pool: Pool[T], item: T, most: int):
+    lock pool.items, pool.named as ref items, ref named:
+        items.append(item)
+        named["last"] = item
+        assert len(items) <= most
+
+def crashes[T](pool: Pool[T], item: T) -> bool:
+    caught(pool, item) except Crashed():
+        return True
+    return False
+
+def caught[T](pool: Pool[T], item: T) fails Crashed:
+    with launch(() => add(pool, item, 1))?:
+        pass
+
+def main(stdout: Stdout):
+    words = pool_of(Item(name="a word too long to sit in place", tags=["x"]))
+    numbers = pool_of(0)
+    for at in parallel(range(200)):
+        add(words, Item(name=f"item {at}", tags=[f"{at}", "another long tag, on the heap"]), 1000)
+        add(numbers, at, 1000)
+    stdout.print(crashes(words, Item(name="lost", tags=[])), crashes(numbers, 1_000_000))
+    lock words.items, numbers.items as items, counted:
+        stdout.print(len(items), sum(len(item.tags) for item in items), len(counted), sum(counted))
+    lock words.named, numbers.named as named, counted:
+        stdout.print(len(named), named["last"].name != "lost", counted["last"] < 1000)
+"#;
+
+/// Generic code's `shared list[T]` is the `shared` value of the type it's given (#2653): the rounds
+/// of a loop change one under its lock and lose nothing, and a crash inside a lock puts back what
+/// it changed, for a type on the heap and for a number.
 #[test]
-fn a_shared_value_of_a_type_parameter_is_refused_and_one_written_out_runs() -> std::io::Result<()> {
+fn a_shared_value_of_a_type_parameter_is_locked_and_put_back() -> std::io::Result<()> {
+    if !ready_with_threads() {
+        return Ok(());
+    }
+    // It handles both crashes, so it ends well, with each said on the way.
+    let (out, said, _) = pinned_outcome("shared_type_parameter")?;
+    assert_eq!(both("shared_type_parameter", GENERIC_SHARED)?.0, (out, said, Some(0)));
+    Ok(())
+}
+
+/// A generator can't be kept in a `shared` value yet. The checker says so where the type is written
+/// out, and the build does where a type parameter turns out to be one.
+#[test]
+fn a_generator_kept_in_a_shared_value_by_generic_code_isnt_built() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let dir = folder("shared_type_parameter")?;
-    let build = |name: &str, source: &str| -> std::io::Result<Output> {
-        let program = dir.join(format!("{name}.fen"));
-        std::fs::write(&program, source)?;
-        fennec(&["build", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()], &dir)
-    };
-    let refused = build(
-        "of_t",
-        "struct Pool[T]:\n    items: shared list[T]\n\ndef add_one(pool: Pool[int]):\n    lock pool.items as ref held:\n        \
-         held.append(1)\n    return\n\ndef main(stdout: Stdout):\n    shared numbers = [1, 2]\n    \
-         add_one(Pool(items=numbers))\n    lock numbers as held:\n        stdout.print(held[2] + 1)\n    return\n",
+    let dir = folder("shared_generator")?;
+    let program = dir.join("kept.fen");
+    std::fs::write(
+        &program,
+        "def numbers() -> Iterator[int]:\n    yield 1\n\n\
+         def kept_in[T](item: T) -> shared list[T]:\n    shared kept = [item]\n    return kept\n\n\
+         def main(stdout: Stdout):\n    held = kept_in(numbers())\n    lock held as every:\n        \
+         stdout.print(len(every))\n",
     )?;
-    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(!refused.status.success(), "it built");
-    assert!(
-        said.contains("a `shared` value of a type parameter, as `shared list[T]`, isn't built yet"),
-        "{said}"
-    );
-    assert!(!said.contains("internal error"), "{said}");
-    let written_out = build(
-        "written_out",
-        "struct Pool[T]:\n    first: T\n    counts: shared list[int]\n\ndef add_one[T](pool: Pool[T]):\n    \
-         lock pool.counts as ref held:\n        held.append(1)\n    return\n\ndef main(stdout: Stdout):\n    \
-         shared counts = [1, 2]\n    add_one(Pool(first=\"a\", counts=counts))\n    lock counts as held:\n        \
-         stdout.print(held[2] + 1)\n    return\n",
-    )?;
-    assert!(written_out.status.success(), "{}", String::from_utf8_lossy(&written_out.stderr));
-    let ran = Command::new(dir.join("written_out")).output_within()?;
+    let built =
+        fennec(&["build", &program.to_string_lossy(), "-o", &dir.join("kept").to_string_lossy()], &dir)?;
     std::fs::remove_dir_all(&dir)?;
-    assert_eq!(String::from_utf8_lossy(&ran.stdout), "2\n");
+    let said = String::from_utf8_lossy(&built.stderr).into_owned();
+    assert!(!built.status.success(), "it built");
+    assert!(said.contains("it keeps a generator in a `shared` value"), "{said}");
     Ok(())
 }
 

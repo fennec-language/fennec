@@ -602,24 +602,18 @@ impl Program {
         Ok(Type::result(returns, self.resolve_within(errors, generics, depth)?))
     }
 
-    /// `with T` or `shared T`, written as `written` around `held`. Once lowered, a `shared T` is
-    /// the declaration made to hold a `T`, and a `T` with a type parameter in it isn't built yet.
+    /// `with T` or `shared T`, around `held`. Once lowered, a `shared T` is
+    /// the declaration that was made, given `T`.
     fn shared_or_lent(
         &self,
         name: &str,
-        written: &TypeExpr,
         held: &TypeExpr,
         generics: &[String],
         depth: usize,
     ) -> Result<Type, Diagnostic> {
-        let made = crate::lock_lowering::made_name(&self::written(held));
-        if name == crate::lock::SHARED && self.types.contains_key(&made) {
-            return Ok(Type::named(&made));
-        }
         let inner = self.resolve_within(held, generics, depth)?;
-        if name == crate::lock::SHARED && inner.has_params() {
-            return Err(crate::lock::shared_of_a_type_parameter(written.span));
-        }
+        let made = fennec_syntax::SHARED_DECLARATION;
+        let name = if name == crate::lock::SHARED && self.types.contains_key(made) { made } else { name };
         Ok(Type::Generic(name.to_owned(), vec![inner]))
     }
 
@@ -671,7 +665,7 @@ impl Program {
         if matches!(name, crate::lend::WITH | crate::lock::SHARED)
             && let [held] = written.args.as_slice()
         {
-            let ty = self.shared_or_lent(name, written, held, generics, depth)?;
+            let ty = self.shared_or_lent(name, held, generics, depth)?;
             return Ok(if written.optional { Type::optional(ty) } else { ty });
         }
         let builtin = is_built_in_type(name);

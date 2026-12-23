@@ -598,9 +598,7 @@ def main(stdout: Stdout):
 
 - `shared T` is a type, so it goes in fields and collections too: `dict[str, shared Room]`. <!-- claim: shared-t-type-goes-in -->
   It works on any type. <!-- claim: works-any-type -->
-- Not built yet: a `shared` value of a type with a type parameter in it, as `shared list[T]` in a generic struct or function. <!-- claim: not-built-yet-shared-value -->
-  It's a compile error that says so: write the type out, as `shared list[int]`, outside generic code, and pass the shared value to what needs it. <!-- claim: compile-error-says-write-type -->
-  A generic struct may still hold a `shared` value whose type is written out. <!-- claim: generic-struct-may-still-hold -->
+  That type may hold a type parameter, as `shared list[T]` in a generic struct or function. <!-- claim: that-type-may-hold-parameter -->
 - A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. <!-- claim: shared-value-made-in-function -->
   There's no top-level shared state, so a function's signature says what shared state it touches. <!-- claim: there-no-top-level-shared -->
 - Making one from a plain value is written out, as `shared scores = Scores()`. <!-- claim: making-one-from-plain-value -->
@@ -627,7 +625,7 @@ def main(stdout: Stdout):
 - Interfaces and function values are traced across the whole program, which is always compiled together, so nothing needs a `locks` annotation. <!-- claim: interfaces-function-values-traced-across -->
   An error names the implementation that takes the lock. <!-- claim: error-names-implementation-takes-lock -->
 - A `shared` value holds plain values and other `shared` values, never something borrowed from a `with`. <!-- claim: shared-value-holds-plain-values -->
-  It never holds one of its own type, and never forms a cycle, so a tree uses a `Table` and `Id`s. <!-- claim: never-holds-one-own-type -->
+  It never holds one of its own type, and never forms a cycle, through a list or another type either, so a tree uses a `Table` and `Id`s. <!-- claim: never-holds-one-own-type -->
   It can't store a function that captures a `shared` value. <!-- claim: cant-store-function-captures-shared -->
 - It's shown as what it holds, read under its lock: printed, in an f-string, by `str`, and in a failed `assert`, as `Account(total=1)`. <!-- claim: shown-as-what-holds-read -->
 - A `shared` value is never compared, nor a value holding one: `==`, `!=` and `in` on one are compile errors, and so are `index`, `count` and `remove(item)` on a `list[shared T]`, and a generic's `T: Eq` given one. <!-- claim: shared-value-never-compared-nor -->

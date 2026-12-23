@@ -1,0 +1,40 @@
+# A `shared` value's type may hold a type parameter, as `shared dict[K, V]` in a generic struct or
+# `shared list[T]` in a generic function: each is the `shared` value of the type it's used with.
+struct Cache[K, V]:
+    entries: shared dict[K, V]
+    order: shared list[K]
+
+    def remember(self, key: K, value: V):
+        lock self.entries, self.order as ref entries, ref order:
+            entries[key] = value
+            order.append(key)
+
+    def get(self, key: K) -> V?:
+        lock self.entries as entries:
+            return entries.get(key)
+
+def cache_of[K, V](first: K, value: V) -> Cache[K, V]:
+    shared entries = {first: value}
+    shared order = [first]
+    return Cache(entries=entries, order=order)
+
+def add_all[T](items: shared list[T], more: list[T]) -> int:
+    lock items as ref held:
+        held.extend(more)
+        return len(held)
+
+def main(stdout: Stdout):
+    ages = cache_of("Ana", 31)
+    same = ages
+    same.remember("Ben", 40)
+    stdout.print(ages.get("Ben"), ages.get("Cy"))
+    names = cache_of(7, "seven")
+    names.remember(8, "eight")
+    stdout.print(names.get(8), names.get(7))
+    stdout.print(add_all(names.order, [9, 10]), add_all(ages.order, ["Cy"]))
+    lock names.order as held:
+        stdout.print(held)
+    shared numbers = [1, 2]
+    stdout.print(add_all(numbers, [3]))
+    lock numbers as held:
+        stdout.print(sum(held))

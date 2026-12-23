@@ -43,12 +43,12 @@ def reached(net: Net, raw: str) -> int fails NetError:
     return 0
 
 test "a request cut off in its headers or its body never reaches respond"(net: Net):
-    assert reached(net, "GET / HTTP/1.1\r\nX: y\r\n")? == 0
-    assert reached(net, "POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc")? == 0
+    assert reached(net, "GET / HTTP/1.1\r\nhost: h\r\nX: y\r\n")? == 0
+    assert reached(net, "POST / HTTP/1.1\r\nhost: h\r\nContent-Length: 9\r\n\r\nabc")? == 0
     # Cut off before its request line ends, it's no request at all.
     assert reached(net, "GET / HT")? == 0
     # Whole, the same request does reach it, so 0 above means cut off.
-    assert reached(net, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n")? == 1
+    assert reached(net, "GET / HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n")? == 1
 
 ## Reads a line from a connection this side closed.
 def read_after_close(net: Net) -> str fails NetError:

@@ -2,6 +2,7 @@ GET /hello?name=red%20fox HTTP/1.1
 Host: x
 
 POST /echo HTTP/1.1
+Host: h
 Content-Length: 3
 
 den

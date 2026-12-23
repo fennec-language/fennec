@@ -4,6 +4,10 @@ struct Node:
     next: list[shared Node]
     # error: a `shared Node` can hold itself
 
+struct Folder:
+    inside: shared list[Folder]
+    # error: a `shared list[Folder]` can hold itself, through a `Folder` in it
+
 struct Left:
     other: (shared Right)?
     # error: a `shared Left` holds a `shared Right`, which holds a `shared Left` again, and `shared` values can't hold each other in a cycle

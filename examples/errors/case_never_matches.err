@@ -4,7 +4,7 @@ error: this case can't match: an int has no cases, so it's never `.Off`
 10 |         case .Off: return "off"
    |         ^^^^^^^^^^
    |
-   = help: write an int here instead, or take this out
+   = help: write an int here instead, or `case _:` for anything else
 
 error: this case can't match: the value is an int, and this is `Point`
   --> examples/errors/case_never_matches.fen:11:9
@@ -12,7 +12,7 @@ error: this case can't match: the value is an int, and this is `Point`
 11 |         case Point(_): return "a place"
    |         ^^^^^^^^^^^^^^
    |
-   = help: write an int here instead, or take this out
+   = help: write an int here instead, or `case _:` for anything else
 
 error: this case can't match: a Point has no cases, so it's never `.Late`
   --> examples/errors/case_never_matches.fen:14:9
@@ -20,7 +20,7 @@ error: this case can't match: a Point has no cases, so it's never `.Late`
 14 |         case .Late(_): return "late"
    |         ^^^^^^^^^^^^^^
    |
-   = help: write a Point here instead, or take this out
+   = help: write a Point here instead, or `case _:` for anything else
 
 error: `.Late` is a case of a Kind, and the value here can be another type too
   --> examples/errors/case_never_matches.fen:17:9

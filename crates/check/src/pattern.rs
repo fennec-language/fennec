@@ -514,7 +514,7 @@ impl FnCx<'_> {
                 if !self.checker.fits(&value, &ty) && !self.checker.fits(&ty, &value) {
                     let message =
                         format!("this case can't match: the value is {}, and this is {}", a(&value), a(&ty));
-                    let help = format!("write {} here instead, or take this out", a(&value));
+                    let help = format!("write {} here instead, or `case _:` for anything else", a(&value));
                     self.error(Diagnostic::new(message, literal.span).with_help(help));
                 }
             }
@@ -687,17 +687,17 @@ impl FnCx<'_> {
                     ),
                     None => (
                         format!("this case can't match: the value is {}, which is never `{name}`", a(&value)),
-                        "write one of its types here instead, or take this out".to_owned(),
+                        "write one of its types here instead, or `case _:` for anything else".to_owned(),
                     ),
                 }
             }
             _ if dotted => (
                 format!("this case can't match: {} has no cases, so it's never `.{case}`", a(&value)),
-                format!("write {} here instead, or take this out", a(&value)),
+                format!("write {} here instead, or `case _:` for anything else", a(&value)),
             ),
             _ => (
                 format!("this case can't match: the value is {}, and this is `{name}`", a(&value)),
-                format!("write {} here instead, or take this out", a(&value)),
+                format!("write {} here instead, or `case _:` for anything else", a(&value)),
             ),
         };
         self.error(Diagnostic::new(message, span).with_help(help));

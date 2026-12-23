@@ -4432,11 +4432,16 @@ pub(crate) mod tests {
         /// A server on a port of its own, with the tests' certificate for `localhost`, that answers
         /// one line on one connection with `pong`.
         fn serving() -> (u16, std::thread::JoinHandle<Result<String, String>>) {
+            serving_as(CHAIN)
+        }
+
+        /// As `serving`, shown by another certificate for the same key.
+        fn serving_as(chain: &'static [u8]) -> (u16, std::thread::JoinHandle<Result<String, String>>) {
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();
             let server = std::thread::spawn(move || {
                 let chain: Vec<CertificateDer<'static>> =
-                    CertificateDer::pem_slice_iter(CHAIN).map(Result::unwrap).collect();
+                    CertificateDer::pem_slice_iter(chain).map(Result::unwrap).collect();
                 let key = PrivateKeyDer::from_pem_slice(KEY).unwrap();
                 let config = ServerConfig::builder_with_provider(provider())
                     .with_safe_default_protocol_versions()
@@ -5232,6 +5237,31 @@ pub(crate) mod tests {
                 handshake(connected_to(port), "localhost", Duration::from_secs(10), Arc::new(config), None);
             let Err(Failure::Tls(reason)) = &got else { panic!("the handshake didn't fail as TLS") };
             assert_eq!(reason, "the server's certificate has expired");
+            drop(got);
+            assert!(server.join().unwrap().is_err());
+        }
+
+        /// A certificate that signs itself, as `openssl req -x509` makes, is refused even where it's
+        /// trusted, in words rather than as `CaUsedAsEndEntity`.
+        #[test]
+        fn a_certificate_that_signs_itself_is_refused_in_words() {
+            let signs_itself = include_bytes!("testdata/tls-test-self-signed.pem");
+            let (port, server) = serving_as(signs_itself);
+            let mut roots = RootCertStore::empty();
+            roots.add(CertificateDer::from_pem_slice(signs_itself).unwrap()).unwrap();
+            let config = ClientConfig::builder_with_provider(provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            let got =
+                handshake(connected_to(port), "localhost", Duration::from_secs(10), Arc::new(config), None);
+            let Err(Failure::Tls(reason)) = &got else { panic!("the handshake didn't fail as TLS") };
+            assert_eq!(
+                reason,
+                "the server's certificate is an authority's own, as one that signs itself is, where a \
+                 server needs one an authority signed for it"
+            );
             drop(got);
             assert!(server.join().unwrap().is_err());
         }

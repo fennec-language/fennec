@@ -705,8 +705,8 @@ pub(crate) fn article(name: &str) -> String {
     if name == "bytes" || name == "nothing" {
         return name.to_owned();
     }
-    // Sizes are read letter by letter: "a u8", "an f32".
-    if let Some(num) = Num::named(name) {
+    // Sizes are read letter by letter: "a u8", "an f32", "a u16?".
+    if let Some(num) = Num::named(name.trim_end_matches('?')) {
         return if num == Num::F32 {
             format!("an {name}")
         } else if num.is_unsigned() {

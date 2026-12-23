@@ -1796,6 +1796,55 @@ fn a_crowd_sending_heads_a_byte_at_a_time_is_ended_to_make_room_for_the_next_cli
     Ok(())
 }
 
+/// A server whose workers start with hardly a file to spare either says it can't start them or has
+/// every one able to wait. Each worker's poll takes files of its own, and one was made as the worker
+/// started, when a server's first clients could have taken the last: that worker then blocked its
+/// thread on each connection it was given, a crowd sending slowly froze all four, and no client was
+/// answered (found 2026-12-23). Under each limit around what four workers take, clients that say
+/// nothing are followed by one that asks, which is answered wherever there's a file for it.
+#[cfg(unix)]
+#[test]
+fn workers_started_as_files_run_out_never_block_their_threads() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    if !ready() {
+        return Ok(());
+    }
+    let (dir, executable) = hostile_built("hostile_few_files", "30s")?;
+    let mut said_last = String::new();
+    for limit in 10..=24 {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", &format!("ulimit -n {limit} && exec \"$0\""), &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", "4")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        let quiet: Vec<_> = (0..6).filter_map(|_| TcpStream::connect(("127.0.0.1", port)).ok()).collect();
+        let mut heard = String::new();
+        if let Ok(mut asking) = TcpStream::connect(("127.0.0.1", port)) {
+            // Under one limit there's a file for each worker and none for a client, which waits.
+            asking.set_read_timeout(Some(std::time::Duration::from_secs(2)))?;
+            let _ = asking.write_all(b"GET /asked HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n");
+            let _ = asking.read_to_string(&mut heard);
+        }
+        let _ = server.0.kill();
+        let mut said = String::new();
+        if let Some(mut errors) = server.0.stderr.take() {
+            errors.read_to_string(&mut said)?;
+        }
+        drop(quiet);
+        assert!(!said.contains("blocked its thread"), "with {limit} files: {said}");
+        said_last = said;
+    }
+    // The Mac gives a process 25 files under any of these limits, and Linux what each says.
+    assert!(!said_last.contains("couldn't start"), "24 files weren't enough for four workers: {said_last}");
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A server that runs out of files ends the connection whose answer has waited longest for room,
 /// as it ends one waiting for its next request (#2732). Under `ulimit -n 24`, clients ask for an
 /// answer of 8 MB, more than a socket's buffers hold, and read its first byte and no more, so

@@ -1,3 +1,5 @@
 1 2 0.5
 1 one ["t"] 9 two ["t", "u"]
 [5, 2] [1, 2, 3]
+Lamp(level=250, warmth=1.5, steps=[1, 255], timer=None, light=Light.Off)
+Light.On(level=9) 60

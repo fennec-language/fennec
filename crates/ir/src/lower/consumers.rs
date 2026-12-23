@@ -44,6 +44,35 @@ fn setting(name: &str, to: bool, span: Span) -> Stmt {
     stmt(kind, span)
 }
 
+/// The items a generator, or a type with an `iter` of its own, gives, collected in a list.
+pub(super) fn collected(items: &Expr) -> Expr {
+    let span = items.span;
+    let kind = if let ExprKind::Comprehension { kind: CompKind::Generator, elem, names, iter, cond, .. } =
+        &items.kind
+    {
+        ExprKind::Comprehension {
+            kind: CompKind::List,
+            elem: elem.clone(),
+            value: None,
+            names: names.clone(),
+            iter: iter.clone(),
+            cond: cond.clone(),
+        }
+    } else {
+        let item = format!("\0item{}", span.start);
+        let read = name_at(&item, Span { start: span.start, end: span.start });
+        ExprKind::Comprehension {
+            kind: CompKind::List,
+            elem: Box::new(read),
+            value: None,
+            names: vec![item],
+            iter: Box::new(items.clone()),
+            cond: None,
+        }
+    };
+    Expr { kind, span }
+}
+
 impl Lowering<'_> {
     /// `sum`, `any` or `all` of a generator written in place, if this is one.
     pub(super) fn consumer(&mut self, expr: &Expr, callee: &Expr, args: &[Arg]) -> Lowered<Option<Operand>> {
@@ -53,6 +82,10 @@ impl Lowering<'_> {
         }
         let Some(Arg { name: None, is_mut: false, value }) = args.first() else { return Ok(None) };
         match (name.as_str(), args) {
+            // Of a type with an `iter` of its own, as a `Deque`, each gives a list: `collected_args`.
+            ("enumerate" | "zip", _) if !matches!(self.type_at(expr.span), Some(Type::Iterator(..))) => {
+                return Ok(None);
+            }
             ("enumerate", [_]) if self.gives_items(value) => {
                 return self.enumerated_generator(expr, value).map(Some);
             }
@@ -110,9 +143,19 @@ impl Lowering<'_> {
             && matches!(self.type_at(object.span), Some(Type::Dict(..) | Type::Table(_)))
     }
 
-    /// Whether this is a list of what `+` on its items isn't an int's or a float's.
+    /// Whether this holds what `+` on isn't an int's or a float's, as a list, a set or a tuple of
+    /// texts does, and a text.
     fn adds_its_own_way(&self, value: &Expr) -> bool {
-        matches!(self.type_at(value.span), Some(Type::List(item)) if !matches!(*item, Type::Int | Type::Float))
+        let item = match self.type_at(value.span) {
+            Some(Type::List(item) | Type::Set(item) | Type::Dict(item, _) | Type::Array(item, _)) => *item,
+            Some(Type::Tuple(items)) => match items.into_iter().next() {
+                Some(first) => first,
+                None => return false,
+            },
+            Some(Type::Str) => return true,
+            _ => return false,
+        };
+        !matches!(item, Type::Int | Type::Float)
     }
 
     /// Whether what's written gives a generator, or is a type with an `iter` of its own, which a
@@ -142,44 +185,34 @@ impl Lowering<'_> {
                     && !self.own_function(name)
                     && matches!(
                         name.as_str(),
-                        "min" | "max" | "sorted" | "list" | "set" | "dict" | "reversed"
+                        "min"
+                            | "max"
+                            | "sorted"
+                            | "list"
+                            | "set"
+                            | "dict"
+                            | "reversed"
+                            | "enumerate"
+                            | "zip"
+                            | "parallel"
                     )
             }
             ExprKind::Attr { name, .. } => name == "join",
             _ => false,
         };
-        let first =
-            args.first().filter(|first| takes_all && !first.is_mut && self.gives_items(&first.value))?;
-        let span = first.value.span;
-        let collected =
-            if let ExprKind::Comprehension { kind: CompKind::Generator, elem, names, iter, cond, .. } =
-                &first.value.kind
-            {
-                ExprKind::Comprehension {
-                    kind: CompKind::List,
-                    elem: elem.clone(),
-                    value: None,
-                    names: names.clone(),
-                    iter: iter.clone(),
-                    cond: cond.clone(),
-                }
-            } else {
-                let item = format!("\0item{}", span.start);
-                let read = name_at(&item, Span { start: span.start, end: span.start });
-                ExprKind::Comprehension {
-                    kind: CompKind::List,
-                    elem: Box::new(read),
-                    value: None,
-                    names: vec![item],
-                    iter: Box::new(first.value.clone()),
-                    cond: None,
-                }
-            };
-        let mut rewritten = args.to_vec();
-        if let Some(slot) = rewritten.first_mut() {
-            slot.value = Expr { kind: collected, span };
+        if !takes_all {
+            return None;
         }
-        Some(rewritten)
+        let through = if matches!(&callee.kind, ExprKind::Name(name) if name == "zip") { 2 } else { 1 };
+        let mut rewritten = args.to_vec();
+        let mut any = false;
+        for slot in rewritten.iter_mut().take(through) {
+            if !slot.is_mut && self.gives_items(&slot.value) {
+                slot.value = collected(&slot.value);
+                any = true;
+            }
+        }
+        any.then_some(rewritten)
     }
 
     fn summing(&mut self, expr: &Expr, parts: &Written<'_>, start: Option<&Arg>) -> Lowered<Option<Operand>> {

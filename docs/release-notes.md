@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`set(...)` of a dict is the set of its keys.** Compiled, it printed the dict's values too, `{4: 2, 7: 1}` for `set({4: 2, 7: 1})`, though it's typed and checked as a set of ints.
+- **What goes through a collection takes any of them.** `sorted(names, key=...)` of a set, a dict or text, and `sorted`, `max`, `sum`, `set`, `list`, `reversed`, `enumerate`, `zip`, `len` and `parallel` of a tuple, `bytes`, a `Deque`, a `SortedSet` or a generator passed `fennec check`, and many of them then didn't build. And a `key=` arrow over an array, a `Deque` or another type with its own `iter` knows what it's given, where it asked for the type to be written.
 - **A `match` over an optional gives a case's fields their types.** `case .Text(text)` over a `Content?` was refused with `can't work out the type of this` unless the enum's name was written out, and a misspelled case wasn't noticed.
 - **A `case` that can never match is refused.** `.Off` or `Point(_)` over an `int`, or an enum's case over a value that can be another type too, as a `Kind | int`, passed `fennec check` and an editor, and only `fennec build` stopped, saying it `isn't lowered yet`. Check for the enum first, as `if value is Kind:`.
 - **The help for `del` works for a dict,** `_ = scores.pop("ana")`: it named a `remove` that dicts don't have. And a type that a module doesn't have, as `csv.CsvError`, is no longer answered with how to declare one.

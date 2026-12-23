@@ -945,7 +945,7 @@ impl FnCx<'_> {
             .iter()
             .find(|arg| arg.name.is_none())
             .map_or(Type::Unknown, |arg| self.peek_type(&arg.value));
-        let item = peek_item(&first);
+        let item = self.peek_item(&first, span);
         let named: &[&str] = match (name, stdlib::function(name)) {
             ("min" | "max", _) => &["key"],
             ("sorted", _) => &["key", "reverse"],
@@ -1003,6 +1003,14 @@ impl FnCx<'_> {
             self.needs_order(name, &item, holder, span);
         }
         result
+    }
+
+    /// What a loop over a value of this type gives, without reporting anything about it.
+    fn peek_item(&mut self, ty: &Type, span: Span) -> Type {
+        let report = std::mem::replace(&mut self.report, false);
+        let item = self.item_type(ty, span);
+        self.report = report;
+        item
     }
 
     /// For `min` and `max` of two or more values, the sized number one of them is, given for
@@ -1497,23 +1505,6 @@ fn plainly_ordered(ty: &Type) -> bool {
         Type::List(item) => plainly_ordered(item),
         Type::Tuple(items) => items.iter().all(plainly_ordered),
         _ => false,
-    }
-}
-
-/// The item type of a value looped over, without reporting anything.
-fn peek_item(ty: &Type) -> Type {
-    match ty {
-        Type::List(item)
-        | Type::Set(item)
-        | Type::Iterator(item, _)
-        | Type::Table(item)
-        | Type::Dict(item, _) => item.as_ref().clone(),
-        Type::Tuple(items) if items.windows(2).all(|pair| pair.first() == pair.last()) => {
-            items.first().cloned().unwrap_or(Type::Unknown)
-        }
-        Type::Str => Type::Str,
-        Type::Bytes => Type::Int,
-        _ => Type::Unknown,
     }
 }
 

@@ -60,7 +60,7 @@ def main(stdout: Stdout):
         stdout.print(line)
     with volume() as loud, nobody() as name:
         loudest: u8 = loud
-        stdout.print(loudest + 50, "nobody" if name is None else name)
+        stdout.print(loudest + 50, name else "nobody")
     with pair() as whole:
         levels: list[u8] = whole[0]
         stdout.print(levels, whole)

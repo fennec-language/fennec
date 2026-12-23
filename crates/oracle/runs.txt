@@ -1,6 +1,7 @@
 # The examples the oracle runs, each held to its .out file by tests/examples.rs, so coverage
 # can't go down without a word. Every example is in this list, never.txt, excluded.txt or
 # gaps.txt, so a new one the oracle runs goes here: `fennec-oracle coverage` lists them.
+any_collection.fen
 args_and_stdin.fen
 arithmetic.fen
 arrays.fen

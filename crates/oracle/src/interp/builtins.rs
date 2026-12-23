@@ -226,14 +226,15 @@ impl Interp {
                 let items = self.collect(over, given.taken)?;
                 self.sorted(items, key.as_ref(), reverse, expr).map(|items| Value::List(Held::new(items)))
             }
-            // A tuple's items come back as a list, as the checker types `reversed` of one.
-            "reversed" => match self.one(&mut given, name)? {
-                Value::List(mut items) | Value::Tuple(mut items) => {
+            // Text turned around is text. Anything else a loop goes through gives a list of what the
+            // loop would be given, a set, a tuple, a generator and a type's own `iter` too.
+            "reversed" => match Self::first(&mut given, name)? {
+                ArgVal::Value(_, Value::Str(text)) => Ok(Value::Str(text.chars().rev().collect())),
+                over => {
+                    let mut items = self.collect(over, given.taken)?;
                     items.reverse();
-                    Ok(Value::List(items))
+                    Ok(Value::List(Held::new(items)))
                 }
-                Value::Str(text) => Ok(Value::Str(text.chars().rev().collect())),
-                other => unsupported(format!("`reversed` of a {}", other.kind())),
             },
             "min" | "max" => self.extreme(name == "max", given, expr),
             "sum" => self.sum(given, expr),
@@ -251,7 +252,8 @@ impl Interp {
                 })?;
                 Ok(Value::Bool(found))
             }
-            "list" => {
+            // `parallel` where no loop or comprehension goes over it hands no rounds out.
+            "list" | "parallel" => {
                 let over = Self::first(&mut given, name)?;
                 self.collect(over, given.taken).map(|items| Value::List(Held::new(items)))
             }
@@ -417,7 +419,7 @@ impl Interp {
     }
 
     /// Every item an argument goes over.
-    fn collect(&mut self, arg: ArgVal, span: Span) -> Run<Vec<Value>> {
+    pub(crate) fn collect(&mut self, arg: ArgVal, span: Span) -> Run<Vec<Value>> {
         let mut all = Vec::new();
         self.each_in(arg, span, &mut |_, item| {
             all.push(item);

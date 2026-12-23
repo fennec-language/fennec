@@ -281,6 +281,41 @@ fn a_name_a_nested_function_reads_doesnt_change_after_it() {
     assert_eq!(in_main(fine), Vec::<String>::new());
 }
 
+/// A name the nested function binds itself is its own, whatever is called the same after it: a
+/// local, a loop's, a comprehension's or a lock's. One it reads as well as binds elsewhere counts.
+#[test]
+fn a_nested_function_s_own_names_change_apart_from_those_after_it() {
+    let own = "
+        shared total = 4
+        def first() -> int:
+            mut n = 1
+            n += 1
+            for at in range(3):
+                n += at
+            lock total as held:
+                n += held
+            return n + sum(each for each in [1, 2])
+        mut n = first()
+        n += 1
+        mut at = 0
+        at += n
+        mut each = at
+        each += 1
+        lock total as ref held:
+            held += each
+        stdout.print(n + first())
+    ";
+    assert_eq!(in_main(own), Vec::<String>::new());
+    let both = "
+        mut n = 5
+        def first() -> int:
+            return n + sum(n for n in [1, 2])
+        n += 1
+        stdout.print(first())
+    ";
+    assert_eq!(in_main(both), ["this changes `n` after `first` is written, and `first` reads it @ n"]);
+}
+
 #[test]
 fn functions_cannot_change_the_names_around_them() {
     let program = "

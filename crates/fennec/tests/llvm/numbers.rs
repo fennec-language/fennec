@@ -5,8 +5,8 @@ use std::process::Command;
 use crate::executables::Within;
 
 use super::common::{
-    apart_from, fennec, folder, outcome, pinned_outcome, printed_by, prints_in_both_builds, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    apart_from, fennec, folder, outcome, pinned_outcome, printed_by, prints_holding_nothing,
+    prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// `isdigit`, native on headers, says what std's says: inline and in a block, empty, digits
@@ -825,6 +825,82 @@ def main(stdout: Stdout):
     us = [U(1.5), U(2.0), U(-0.25)]
     stdout.print(sum(u.h for u in us), sum(u.h for u in us if u.h > 0.0))
     stdout.print(sum((u.h for u in us), start=1.0), sum(1 if u.h > 0.0 else 0 for u in us))
+",
+    )
+}
+
+/// A number written out where an optional or a result of a sized one goes is held as that size:
+/// `z: f32? = 0.5` checked, and then its build said the IR wasn't sound.
+#[test]
+fn a_number_written_out_goes_in_a_sized_optional() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sized_optionals",
+        r#"struct Spec:
+    speed: f32? = None
+    level: u8? = None
+
+def give(n: int) -> f32?:
+    if n == 3: return 0.5
+    return None
+
+def take(x: u8?) -> str:
+    return str(x)
+
+error Oops:
+    Bad(why: str)
+
+def half(n: int) -> f32 fails Oops:
+    if n == 0: fail .Bad("zero")
+    return 0.5
+
+def maybe(n: int) -> u8? fails Oops:
+    if n == 0: fail .Bad("zero")
+    if n == 1: return None
+    return 5
+
+def main(stdout: Stdout) fails Oops:
+    z: f32? = 0.5
+    mut y: u8? = 3
+    stdout.print(z, y, give(3), take(7), Spec(speed=1.5, level=7))
+    y = 4
+    levels: list[u8?] = [1, None]
+    speeds: list[(int, f32?)] = [(1, 0.1), (2, None)]
+    stdout.print(y, levels, speeds)
+    n = 3
+    side: f32? = 0.5 if n == 3 else None
+    stdout.print(half(1)?, maybe(2)?, maybe(1)?, side)
+"#,
+        "0.5 3 0.5 7 Spec(speed=1.5, level=7)\n4 [1, None] [(1, 0.1), (2, None)]\n0.5 5 None 0.5\n",
+    )
+}
+
+/// `in` on a list of `f32` or `u64` with a value that isn't a literal: neither built.
+#[test]
+fn a_sized_number_is_looked_for_in_a_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_sized_number_is_looked_for_in_a_list",
+        r"def main(stdout: Stdout):
+    mut items: list[f32] = [0.5]
+    items.append(1.5)
+    x: f32 = 1.5
+    y: u64 = 1
+    mut more: list[u64] = [2]
+    more.append(1)
+    stdout.print(x in items, y in more, x not in items)
+    if y in more:
+        stdout.print(more.index(y))
+    words: set[u64] = {1, 2}
+    stdout.print(y in words, {y: 1}, y in {y: 1})
+",
+        r"True True False
+1
+True {1: 1} True
 ",
     )
 }

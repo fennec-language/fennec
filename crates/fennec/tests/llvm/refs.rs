@@ -2994,3 +2994,171 @@ def main(stdout: Stdout):
     stdout.print(sum(values), SETTINGS)
     return
 "#;
+
+/// An item of a `list[T?]` or an array passed by `ref`, or changed in a `for ref`, goes back with the
+/// owner it has: one more was counted, and what it held never let go of. An optional string had one
+/// more as it was taken out too. A crash while the item is out leaves nothing held either.
+#[test]
+fn an_optional_item_changed_by_ref_is_let_go_of() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_optional_item_changed_by_ref_is_let_go_of",
+        r#"from std.concurrent import Crashed
+
+struct Row:
+    words: list[str]
+
+def pick(n: int) -> list[str]?:
+    return [f"item {n} is long enough for a block"] if n != 1 else None
+
+def change(ref held: list[str]?, n: int):
+    held = pick(n)
+
+def rename(ref name: str?, to: str):
+    name = f"{to} is long enough for a block of its own"
+
+def widen(ref row: Row?):
+    if row is not None:
+        row.words.append("added")
+    else:
+        row = Row(words=["made"])
+
+def spoil(ref held: list[str]?, n: int):
+    held = pick(n)
+    assert n < 3
+    held = pick(n + 1)
+
+def work(stdout: Stdout):
+    mut items = [pick(0), pick(1)]
+    kept = items
+    spoil(ref items[1], 5)
+    stdout.print(len(kept), len(items))
+
+def main(stdout: Stdout) fails Crashed:
+    mut items = [pick(0), pick(1), pick(2)]
+    before = items
+    change(ref items[0], 1)
+    change(ref items[1], 3)
+    change(ref items[-1], 4)
+    stdout.print(items, before)
+    for ref held in items:
+        change(ref held, 5)
+    stdout.print(items)
+    mut names: list[str?] = ["Ana", None]
+    for ref name in names:
+        rename(ref name, "Bo")
+    rename(ref names[0], "Cy")
+    stdout.print(names)
+    mut rows: list[Row?] = [Row(words=["first"]), None]
+    widen(ref rows[0])
+    widen(ref rows[1])
+    stdout.print(rows)
+    mut pair: array[list[str]?, 2] = [pick(0), pick(1)]
+    change(ref pair[0], 1)
+    change(ref pair[1], 2)
+    stdout.print(pair)
+    tried(stdout) except Crashed():
+        stdout.print("crashed")
+
+def tried(stdout: Stdout) fails Crashed:
+    with launch(() => work(stdout))?:
+        stdout.print("running")
+"#,
+        r#"[None, ["item 3 is long enough for a block"], ["item 4 is long enough for a block"]] [["item 0 is long enough for a block"], None, ["item 2 is long enough for a block"]]
+[["item 5 is long enough for a block"], ["item 5 is long enough for a block"], ["item 5 is long enough for a block"]]
+["Cy is long enough for a block of its own", "Bo is long enough for a block of its own"]
+[Row(words=["first", "added"]), Row(words=["made"])]
+[None, ["item 2 is long enough for a block"]]
+running
+crashed
+"#,
+    )
+}
+
+/// A crash while an item of an array or a `Table` is out with a `ref` parameter or a `for ref`
+/// body, which has changed it, leaves the value whole: the item goes back first, so what it was is
+/// let go of once and what it became isn't leaked. The array and the `Table` kept the address of
+/// the text the item was, already let go of, and nothing let go of the new one.
+#[test]
+fn a_crash_puts_back_the_item_a_ref_has() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.collections import Table
+from std.concurrent import Crashed
+
+struct Node:
+    name: str
+    next: Node?
+
+struct Shelf:
+    all: array[Node, 2]
+    tagged: Table[str]
+
+def text(n: int) -> str:
+    return f"{n} is long enough for a block of its own"
+
+def node(n: int) -> Node:
+    return Node(text(n), Node(text(n + 1), None))
+
+def spoil(ref held: str, n: int):
+    held = text(n)
+    assert n < 100
+    held += "!"
+
+def spoil_node(ref held: Node, n: int):
+    held = node(n)
+    assert n < 100
+    held.name += "!"
+
+def in_array(at: int, n: int) -> str:
+    mut names: array[str, 2] = [text(1), text(2)]
+    spoil(ref names[at], n)
+    for ref name in names:
+        spoil(ref name, n)
+    return names[at]
+
+def in_table(at: int, n: int) -> str:
+    mut names = Table[str]()
+    first = names.add(text(at))
+    _ = names.add(text(2))
+    spoil(ref names[first], n)
+    for _, ref name in names.items():
+        spoil(ref name, n)
+    return names[first]
+
+def in_loops(at: int, n: int) -> str:
+    mut names: array[str, 2] = [text(1), text(2)]
+    mut tagged = Table[str]()
+    first = tagged.add(text(at))
+    for ref name in names:
+        spoil(ref name, min(n, 50))
+    for _, ref name in tagged.items():
+        spoil(ref name, n)
+    return names[at] + tagged[first]
+
+def in_fields(at: int, n: int) -> str:
+    mut shelf = Shelf([node(1), node(2)], Table[str]())
+    first = shelf.tagged.add(text(at))
+    before = shelf
+    spoil(ref shelf.tagged[first], min(n, 50))
+    spoil_node(ref shelf.all[at], n)
+    assert shelf != before
+    return shelf.all[at].name + shelf.tagged[first]
+
+def tried(work: (int, int) -> str, n: int, stdout: Stdout) fails Crashed:
+    with launch(() => stdout.print(work(1, n)))?:
+        pass
+
+def main(stdout: Stdout):
+    for work in [in_array, in_table, in_loops, in_fields]:
+        for n in [5, 104, 6]:
+            tried(work, n, stdout) except Crashed(): stdout.print("crashed")
+"#;
+    let shown = |n: usize| format!("{n} is long enough for a block of its own!");
+    let once = format!("{}\ncrashed\n{}\n", shown(5), shown(6));
+    let twice = format!("{0}{0}\ncrashed\n{1}{1}\n", shown(5), shown(6));
+    prints_holding_nothing("crash_puts_item_back", source, &(once.repeat(2) + &twice.repeat(2)))
+}

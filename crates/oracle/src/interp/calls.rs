@@ -470,6 +470,9 @@ impl Interp {
             let Some(place) = self.place_for_change(&arg.value)? else {
                 return unsupported("a `ref` argument that isn't a place");
             };
+            // What's lent is there to be read: a key a dict doesn't have stops the program here,
+            // rather than being added by what the call sets.
+            self.there(&place, arg.value.span)?;
             return Ok(ArgVal::Ref(arg.name.clone(), place));
         }
         if lazy && matches!(arg.value.kind, ExprKind::Comprehension { kind: CompKind::Generator, .. }) {
@@ -726,17 +729,26 @@ impl Interp {
             Ok(Value::Instance(instance)) if self.program.method(&instance.ty, "expect").is_some() => {
                 unsupported("a type's own `expect`")
             }
-            Ok(value) => Ok(Target::Given(value)),
+            Ok(value) => {
+                // Worked out whether it's needed or not, as anything a call is given is.
+                self.expect_reason(args)?;
+                Ok(Target::Given(value))
+            }
             Err(Flow::Fail(error, _)) => {
-                let reason = match args.first().map(|arg| &arg.value.kind) {
-                    Some(ExprKind::Str(reason)) => reason.clone(),
-                    _ => return unsupported("`expect` with a reason that isn't written out"),
-                };
+                let reason = self.expect_reason(args)?;
                 let shown = self.repr(&error)?;
                 let said = format!("this was expected to succeed ({reason}), but it failed: {shown}");
                 crash(super::show::noted(said, &error), expr.span)
             }
             Err(other) => Err(other),
+        }
+    }
+
+    /// The text of `expect`'s reason.
+    fn expect_reason(&mut self, args: &'static [Arg]) -> Run<String> {
+        match args.first().map(|arg| self.eval(&arg.value)).transpose()? {
+            Some(Value::Str(reason)) => Ok(reason.to_string()),
+            _ => unsupported("`expect` with no reason"),
         }
     }
 

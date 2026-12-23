@@ -2818,6 +2818,32 @@ def main(stdout: Stdout) fails Closed:
     prints_with_nothing_left(&dir, &program, "2\n31\n2\n", &["1", "4"])
 }
 
+/// A function sent on a channel that nothing receives from is let go of with the channel, with
+/// what it captured. A program that sent one and received none stopped: "a `shared` value lost the
+/// block", as only a receive had its functions made where a channel can copy them from.
+#[test]
+fn a_function_sent_and_never_received_goes_with_its_channel() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("functions-left-on-channels")?;
+    let program = dir.join("left.fen");
+    std::fs::write(
+        &program,
+        "from std.concurrent import Closed, channel
+
+def main(stdout: Stdout) fails Closed:
+    bases = [10, 20, 30]
+    with channel[() -> int](size=2) as left:
+        left.send(() => len(bases))?
+        count = () => bases[1]
+        left.send(count)?
+        stdout.print(count())
+",
+    )?;
+    prints_with_nothing_left(&dir, &program, "20\n", &["1", "4"])
+}
+
 /// A task's inbox takes functions as a channel does: an arrow, one holding a list, and a named
 /// function, each sent to the task and called there. It checked and then didn't build: "it uses a
 /// value of type result of with Sender[(int) -> int]", as `with launch` was left unwritten when its

@@ -164,7 +164,7 @@ fn names_belong_to_the_block_they_are_made_in() {
             inside = 1
         stdout.print(inside)
     ";
-    assert_eq!(in_main(program), ["`inside` doesn't exist @ inside"]);
+    assert_eq!(in_main(program), ["`inside` is given a value only inside a block that has ended @ inside"]);
     let program = "
         for n in [1]:
             seen = n
@@ -174,11 +174,36 @@ fn names_belong_to_the_block_they_are_made_in() {
             pass
         stdout.print(n, seen, looped, held)
     ";
-    let missing: Vec<String> = ["n", "seen", "looped", "held"]
-        .iter()
-        .map(|name| format!("`{name}` doesn't exist @ {name}"))
-        .collect();
-    assert_eq!(crate::in_main_after("from std.concurrent import channel\n", program), missing);
+    // A loop's own name and a `with`'s aren't given a value with `=`, so nothing says they had one.
+    assert_eq!(
+        crate::in_main_after("from std.concurrent import channel\n", program),
+        [
+            "`n` doesn't exist @ n",
+            "`seen` is given a value only inside a block that has ended @ seen",
+            "`looped` is given a value only inside a block that has ended @ looped",
+            "`held` doesn't exist @ held",
+        ]
+    );
+}
+
+/// A name given a value inside a block is gone once the block ends, which reading it says, even
+/// one the standard library has a private function called the same.
+#[test]
+fn a_name_from_a_block_that_ended_says_so() {
+    for name in ["item", "taken"] {
+        let program = format!(
+            "\n        for n in range(3):\n            {name} = n\n        stdout.print({name})\n    "
+        );
+        assert_eq!(
+            in_main(&program),
+            [format!("`{name}` is given a value only inside a block that has ended @ {name}")]
+        );
+    }
+    let itself = "
+        item = item + 1
+        stdout.print(item)
+    ";
+    assert_eq!(in_main(itself), ["`item` doesn't exist @ item"]);
 }
 
 #[test]

@@ -206,7 +206,9 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     let named_for_its_type = written_type.is_some_and(|ty| ty.to_lowercase() == name);
     // A parameter that says only which comes first, as in `dot(a, b)`, has a name short enough.
     let placeholder = parameter && PLACEHOLDERS.contains(&name);
-    let too_short = short.chars().count() == 1 || (short.chars().count() == 2 && !WORDS.contains(&short));
+    // A case is written `On`, and a constant `ON`: the same word.
+    let word = WORDS.contains(&short.to_lowercase().as_str());
+    let too_short = short.chars().count() == 1 || (short.chars().count() == 2 && !word);
     let (rule, message) = if local && BUILTINS.contains(&name) {
         ("shadowed-builtin", format!("`{name}` hides the builtin of that name: call it something else"))
     } else if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder {

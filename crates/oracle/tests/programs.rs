@@ -606,8 +606,14 @@ fn a_missing_key_says_the_dict_has_no_key() {
             "ages = {(1, 'a'): 3}\n    stdout.print(ages[(2, 'b')])",
             "error: the dict has no key (2, \"b\")\n --> test.fen:3:18",
         ),
+        (
+            "mut ages = {'ann': 3}\n    birthday(ref ages['bo'])\n    stdout.print(ages)",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
+        ),
     ] {
-        let (printed, ended) = ran(&format!("def main(stdout: Stdout):\n    {body}\n"));
+        let (printed, ended) = ran(&format!(
+            "def main(stdout: Stdout):\n    {body}\n\ndef birthday(ref age: int):\n    age += 1\n"
+        ));
         assert_eq!(printed, "", "{body}");
         let Ended::Stopped(said) = ended else { panic!("{body}: {ended:?}") };
         assert!(said.starts_with(said_first), "{body}: {said}");

@@ -12,6 +12,7 @@ use crate::effects::{self, Effects};
 use crate::function::{Binding, FnCx};
 use crate::infer::Slot;
 use crate::program::{FnEntry, Program, TypeKind, written, written_ret};
+use crate::protocols::shape_said;
 use crate::types::{Type, a};
 use crate::{Body, Checked, ParamType, Signature, Signatures, Types};
 
@@ -933,6 +934,8 @@ impl Checker {
         if (self.in_library() || self.diagnostics.is_empty()) && !self.again {
             let refused = crate::holds::refused(&mut self);
             self.diagnostics.extend(refused);
+            let refused = crate::kept_functions::refused(&mut self);
+            self.diagnostics.extend(refused);
         }
         if self.diagnostics.is_empty() {
             let moved = self.types_moved();
@@ -1568,6 +1571,9 @@ impl Checker {
         if def.ret.is_none() && gives_back && value.is_known() && !prelude && !said_unmarked {
             let fixable = self.can_write(&value, def.span);
             let ends_on = self.ends_on_value(key, &def.body, &value) && !effects.yields;
+            // An operator's method needs one too, and this says the one it gives back.
+            let shape = shape_said(&def.name);
+            self.diagnostics.retain(|said| said.span != def.span || !said.message.contains(&shape));
             self.diagnostics.push(missing_return_type(&def, &value, (effects.yields, ends_on), fixable));
         }
         if let (Some(ret), Some(arrow)) = (&def.ret, def.arrow)
@@ -1615,9 +1621,10 @@ impl Checker {
     }
 
     /// Whether what's at `span` is let off a rule that holds a program: the library's own code
-    /// is, but in `Scope::Library`'s check.
+    /// is, but in `Scope::Library`'s check. So is a program as lowering rewrote it, which kept the
+    /// rule as it was written: a type written in for running makes `Mode.Fast` one that's known.
     pub(crate) fn lets_off(&self, span: Span) -> bool {
-        span.in_prelude() && !self.in_library()
+        self.again || (span.in_prelude() && !self.in_library())
     }
 
     /// Reports each function that can fail without saying so, once every function's errors are

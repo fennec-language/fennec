@@ -1940,3 +1940,220 @@ fn a_float_read_from_text_is_what_rust_reads_at_every_edge() -> std::io::Result<
     std::fs::write(&program, floats_program(&rows))?;
     prints_with_nothing_left(&dir, &program, &floats_printed(&rows), &["1"])
 }
+
+/// A type with a `def str` of its own writes its own text in an array and in a union too. In an
+/// array, where nothing else printed one, a `Duration` was written as its fields.
+#[test]
+fn an_arrays_items_write_their_own_text() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_arrays_items_write_their_own_text",
+        r#"from std.time import Duration
+
+struct Laps:
+    times: array[Duration, 2]
+
+struct Stop:
+    after: int | Duration
+
+def main(stdout: Stdout):
+    times: array[Duration, 2] = [300ms, 1200ms]
+    maybe: array[Duration?, 2] = [3s, None]
+    stdout.print(times, [times], maybe, f"{times}", Laps(times=times), Stop(after=2s))
+"#,
+        r"[300ms, 1.2s] [[300ms, 1.2s]] [3s, None] [300ms, 1.2s] Laps(times=[300ms, 1.2s]) Stop(after=2s)
+",
+    )
+}
+
+/// A dict's and a set's values write their own text however many there are. The runtime read them
+/// from a copy of the entries it had let go of by the time their `def str` ran: from nine numbers
+/// on, printing a dict showed whatever was there by then, and one of strings could stop the program.
+#[test]
+fn a_dict_of_any_size_writes_its_values_own_text() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_dict_of_any_size_writes_its_values_own_text",
+        OWN_TEXTS_IN_DICTS,
+        "wrong 0
+Holds(one=None, two=None, named={1: name b}) [None] [None] {1: [None]} {2: [None]}
+Holds(one=None, two=R, named={1: name b}) [None] [R] {1: [None]} {2: [R]}
+Holds(one=name a, two=None, named={1: name b}) [name a] [None] {1: [name a]} {2: [None]}
+Holds(one=name a, two=R, named={1: name b}) [name a] [R] {1: [name a]} {2: [R]}
+",
+    )
+}
+
+const OWN_TEXTS_IN_DICTS: &str = r#"struct Own:
+    n: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"own {self.n}")
+
+struct Name:
+    text: str
+
+    def str(self, ref out: StrWriter):
+        out.write(f"name {self.text}")
+
+enum Side:
+    Left
+    Right
+
+    def str(self, ref out: StrWriter):
+        out.write("L" if self == .Left else "R")
+
+struct Holds:
+    one: Name?
+    two: Side?
+    named: dict[int, Name]
+
+def joined(parts: list[str]) -> str:
+    return "{" + ", ".join(parts) + "}"
+
+def main(stdout: Stdout):
+    mut bad = 0
+    for size in range(1, 150):
+        mut owns: dict[str, Own] = {}
+        mut names: dict[int, Name] = {}
+        mut sides: dict[int, Side] = {}
+        mut keys: dict[Name, int] = {}
+        mut held: set[Own] = set()
+        mut wants: list[list[str]] = [[], [], [], [], []]
+        for n in range(size + 1):
+            owns[f"k{n}"] = Own(n)
+            names[n] = Name(f"n{n}")
+            sides[n] = Side.Left if n % 2 == 0 else Side.Right
+            keys[Name(f"n{n}")] = n
+            held.add(Own(n))
+            if n != 1:
+                wants[0].append(f"\"k{n}\": own {n}")
+                wants[1].append(f"{n}: name n{n}")
+                side = "L" if n % 2 == 0 else "R"
+                wants[2].append(f"{n}: {side}")
+                wants[3].append(f"name n{n}: {n}")
+                wants[4].append(f"own {n}")
+        _ = owns.pop("k1")
+        _ = names.pop(1)
+        _ = sides.pop(1)
+        _ = keys.pop(Name("n1"))
+        held.discard(Own(1))
+        got = [f"{owns}", f"{names}", f"{sides}", f"{keys}", f"{held}"]
+        for at in range(5):
+            if got[at] != joined(wants[at]):
+                bad += 1
+    stdout.print("wrong", bad)
+    for name in [None, Name("a")]:
+        for side in [None, Side.Right]:
+            stdout.print(Holds(name, side, {1: Name("b")}), [name], [side], {1: [name]}, {2: [side]})
+"#;
+
+/// A type's own `def str` that crashes, run for a value inside another, stops what it's in as any
+/// crash does: in an f-string, one added to a text, `str`, `repr` and `expect`'s words, for a list,
+/// a tuple, a dict and a type that links to itself. Nothing looked, so a text with a piece missing
+/// went on being used, or in a development build the runtime stopped the program as a bug of its
+/// own. In a task, what was made before the crash is let go of.
+#[test]
+fn a_crash_in_a_def_str_run_for_what_holds_it_is_a_crash() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "list: the task crashed\n\
+        tuple: the task crashed\n\
+        dict: the task crashed\n\
+        chain: the task crashed\n\
+        str: the task crashed\n\
+        repr: the task crashed\n\
+        added: the task crashed\n\
+        expected: the task crashed\n\
+        [1/3 of a cake cut in 4 parts] 3 [1/4 of a cake cut in 3 parts]\n\
+        (1/3 of a cake cut in 4 parts, 1) (1/4 of a cake cut in 3 parts, 1)\n\
+        {\"a\": 1/3 of a cake cut in 4 parts} [{1/4 of a cake cut in 3 parts: 1}]\n\
+        Node(held=1/3 of a cake cut in 4 parts, next=None) Node(held=1/3 of a cake cut in 4 parts, next=Node(held=1/4 of a cake cut in 3 parts, next=None))\n\
+        [1/3 of a cake cut in 4 parts, 1/4 of a cake cut in 3 parts, 1/4 of a cake cut in 3 parts]\n\
+        [1/4 of a cake cut in 3 parts]\n\
+        so far, in a text long enough for a block of its own, [1/3 of a cake cut in 4 parts] and [1/4 of a cake cut in 3 parts]\n\
+        3\n";
+    prints_holding_nothing("crash_in_a_str", CRASH_IN_A_STR, wanted)
+}
+
+const CRASH_IN_A_STR: &str = r#"from std.concurrent import Crashed
+
+struct Share:
+    parts: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"1/{12 // self.parts} of a cake cut in {self.parts} parts")
+
+struct Node:
+    held: Share
+    next: Node?
+
+error Uneven:
+    shares: list[Share]
+
+def refuse(share: Share) -> int fails Uneven:
+    if share.parts < 3:
+        fail Uneven([share])
+    return share.parts
+
+def shown(out: shared list[str], way: str, parts: int):
+    share = Share(parts)
+    good = Share(4)
+    mut text = "so far, in a text long enough for a block of its own, "
+    by_name = {"a": good}
+    if way == "list":
+        text = f"{[good]} {parts} {[share]}"
+    elif way == "tuple":
+        text = f"{(good, 1)} {(share, 1)}"
+    elif way == "dict":
+        text = f"{by_name} {[{share: 1}]}"
+    elif way == "chain":
+        text = f"{Node(good, None)} {Node(good, Node(share, None))}"
+    elif way == "str":
+        text = str([good, share, share])
+    elif way == "repr":
+        text = repr([share])
+    elif way == "added":
+        text += f"{[good]} and {[share]}"
+    elif way == "expected":
+        text = str(refuse(share).expect(f"{[good]} has parts"))
+    lock out as ref held:
+        held.append(text)
+
+def tried(out: shared list[str], way: str, parts: int) fails Crashed:
+    with launch(() => shown(out, way, parts))?:
+        pass
+
+def main(stdout: Stdout):
+    shared out = list[str]()
+    for way in ["list", "tuple", "dict", "chain", "str", "repr", "added", "expected"]:
+        tried(out, way, 3) except Crashed():
+            stdout.print("never")
+        tried(out, way, 0) except why:
+            stdout.print(f"{way}: {why.message()}")
+    lock out as held:
+        for text in held:
+            stdout.print(text)
+"#;
+
+/// Printing a list whose item's `def str` crashes prints nothing of it, where it wrote `[]`.
+#[test]
+fn a_print_whose_def_str_crashes_prints_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "struct Share:\n    parts: int\n\n    def str(self, ref out: StrWriter):\n        out.write(str(12 // self.parts))\n\ndef main(stdout: Stdout):\n    stdout.print([Share(3)], (Share(2), 1))\n    stdout.print([Share(0)])\n";
+    let dir = folder("print_crashes")?;
+    let program = dir.join("print_crashes.fen");
+    std::fs::write(&program, source)?;
+    let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "[4] (6, 1)\n", "{err}");
+    assert!(err.contains("error: division by zero") && err.contains("print_crashes.fen:5:23"), "{err}");
+    std::fs::remove_dir_all(&dir)
+}

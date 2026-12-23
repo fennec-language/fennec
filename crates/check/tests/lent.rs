@@ -318,6 +318,78 @@ fn a_file_cant_be_kept_past_its_block() {
     );
 }
 
+/// What's made from a number read out of what a `with` lends holds none of it, whatever its type.
+#[test]
+fn whats_made_from_what_was_read_leaves_the_block() {
+    let from = |ty: &str, value: &str| {
+        with_store(&format!(
+            "def made(n: int) -> Tx:\n    return Tx(log=str(n))\n\n\
+             def apply(f: () -> int) -> int:\n    return f()\n\n\
+             def counts(tx: Tx, n: int) -> Iterator[int]:\n    for k in range(n):\n        yield len(tx.log) + k\n\n\
+             def out(store: Store, items: list[int], held: list[Tx]) -> {ty}:\n    \
+             with store.transaction() as tx:\n        return {value}\n"
+        ))
+    };
+    for (ty, value) in [
+        ("Tx", "made(len(tx.log))"),
+        ("Tx", "held[len(tx.log) - 2]"),
+        ("Tx", "made(1) if len(tx.log) > 2 else made(2)"),
+        ("Tx", "held.get(len(tx.log)) else made(len(tx.log))"),
+        ("list[Tx]", "[made(n + len(tx.log)) for n in items]"),
+        ("list[int]", "sorted(items, key=(n) => n * len(tx.log))"),
+        ("int", "apply(() => len(tx.log))"),
+        ("list[int]", "list(counts(tx, 2))"),
+    ] {
+        assert_eq!(from(ty, value), Vec::<String>::new(), "{value}");
+    }
+    let gives = "this gives back `tx`, which its `with` lends only for its block";
+    for (ty, value) in [
+        ("Tx", "tx if len(tx.log) > 2 else made(2)"),
+        ("Tx", "[tx][0]"),
+        ("Tx", "held.get(0) else tx"),
+        ("list[Tx]", "[tx for _ in items]"),
+    ] {
+        assert_eq!(from(ty, value), [format!("{gives} @ {value}")]);
+    }
+}
+
+/// A function or a generator that reads what a `with` lends is held to its block as that is, by
+/// whatever name or in whatever value it leaves: it reads it when it runs, after the block's end.
+#[test]
+fn a_function_that_reads_what_a_with_lends_stays_in_its_block() {
+    let from = |ty: &str, body: &str| {
+        with_store(&format!(
+            "struct Later:\n    run: () -> int\n\n\
+             def same(f: () -> int) -> () -> int:\n    return f\n\n\
+             def counts(tx: Tx, n: int) -> Iterator[int]:\n    for k in range(n):\n        yield len(tx.log) + k\n\n\
+             def out(store: Store, items: list[int]) -> {ty}:\n    \
+             with store.transaction() as tx:\n        tell = () => len(tx.log)\n        {body}\n"
+        ))
+    };
+    let gives = |name: &str, value: &str| {
+        format!("this gives back `{name}`, which its `with` lends only for its block @ {value}")
+    };
+    for (ty, name, value) in [
+        ("() -> int", "tell", "tell"),
+        ("() -> int", "tell", "same(tell)"),
+        ("list[() -> int]", "tell", "[tell]"),
+        ("Later", "tell", "Later(run=tell)"),
+        ("Iterator[int]", "tx", "counts(tx, 2)"),
+        ("Iterator[int]", "tx", "(n + len(tx.log) for n in items)"),
+    ] {
+        assert_eq!(from(ty, &format!("return {value}")), [gives(name, value)]);
+    }
+    let nested = "def told() -> int:\n            return len(tx.log)\n        return told";
+    assert_eq!(from("() -> int", nested), [gives("told", "told")]);
+    let named = "each = counts(tx, 2)\n        return each";
+    assert_eq!(from("Iterator[int]", named), [gives("each", "each")]);
+    let in_a_field = "held = Later(run=tell)\n        return held.run";
+    assert_eq!(from("() -> int", in_a_field), [gives("held", "held.run")]);
+    // Called inside the block, each gives a number, which leaves.
+    let called = "each = counts(tx, 2)\n        held = Later(run=tell)\n        run = held.run\n        return tell() + sum(each) + run()";
+    assert_eq!(from("int", called), Vec::<String>::new());
+}
+
 /// A number, text or bytes a source lends is a copy, with nothing for the block's end to finish,
 /// so it leaves as any value does.
 #[test]

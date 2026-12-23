@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
     apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
-    pinned_outcome, printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds,
-    read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
+    pinned_outcome, printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_holding_nothing,
+    prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The same message, at the same place, with the same part underlined as pinned: all of standard
@@ -3157,13 +3157,13 @@ struct Login:
     password: Secret[str]
 
 error Refused:
-    Denied(token: Secret[str])
+    Denied(token: Secret[str], spare: array[Secret[str], 1])
 
 def word() -> Secret[str]:
     return Secret.of("hun" + "ter2")
 
 def signs_in() fails Refused:
-    fail .Denied(token=word())
+    fail .Denied(token=word(), spare=[word()])
 
 test "the secret itself"():
     assert word() == Secret.of("other")
@@ -3183,7 +3183,7 @@ def main():
 "#;
 
 /// A `Secret` stays hidden where a program says what went wrong: both sides of a failed `assert`,
-/// inside a list, a tuple and a struct, and the failure that ends `main`.
+/// inside a list, a tuple and a struct, and the failure that ends `main`, in an array there too.
 #[test]
 fn a_secret_stays_hidden_in_what_a_failure_says() -> std::io::Result<()> {
     if !ready() {
@@ -3205,7 +3205,10 @@ fn a_secret_stays_hidden_in_what_a_failure_says() -> std::io::Result<()> {
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
     let main_said = String::from_utf8_lossy(&ran.stderr).into_owned();
-    assert!(main_said.contains("Refused.Denied(token=Secret(hidden))"), "{main_said}");
+    assert!(
+        main_said.contains("Refused.Denied(token=Secret(hidden), spare=[Secret(hidden)])"),
+        "{main_said}"
+    );
     assert!(!main_said.contains("hunter2"), "{main_said}");
     Ok(())
 }
@@ -4617,4 +4620,243 @@ fn without_asan_stack_warning(said: &str) -> String {
         kept.push('\n');
     }
     kept
+}
+
+/// `expect`'s reason can be any text, as an f-string's is, worked out before it's known whether the
+/// call failed. Each checked, and stopped the build: "it calls `expect` without a reason written
+/// out".
+#[test]
+fn expects_reason_can_be_worked_out() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def parse(text: str) -> int fails InvalidValue:
+    return int.parse(text)?
+
+def main(stdout: Stdout):
+    for text in ["12", "a text long enough for a block of its own"]:
+        reason = f"it is {len(text)} characters"
+        stdout.print(parse(text).expect(reason), parse("7").expect(f"{reason}, all digits"))
+"#;
+    let dir = folder("expect_worked_out")?;
+    let program = dir.join("expect_worked_out.fen");
+    std::fs::write(&program, source)?;
+    let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "12 7\n", "{err}");
+    let wanted = "error: this was expected to succeed (it is 41 characters), but it failed: InvalidValue(";
+    assert!(err.contains(wanted), "{err}");
+    std::fs::remove_dir_all(&dir)
+}
+
+/// An error holding a value whose type has its own `def str` says it as that shows it, in its
+/// message, in text, in a list, and where the program ends with it. Each showed the value's fields:
+/// `Lost(held=Bad(n=2))`.
+#[test]
+fn an_error_shows_what_it_holds_by_its_own_str() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Bad:
+    n: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"number {self.n}")
+
+error Lost:
+    held: Bad
+
+def lose(n: int) -> int fails Lost:
+    if n < 100:
+        fail Lost(Bad(n))
+    return n
+
+def main(stdout: Stdout) fails Lost:
+    got = lose(2) except why:
+        stdout.print(why.message())
+        stdout.print(f"{why}", why, [why])
+        0
+    stdout.print(got)
+    stdout.print(lose(3)?)
+"#;
+    let dir = folder("own_str_in_error")?;
+    let program = dir.join("own_str_in_error.fen");
+    let run = |source: &str| {
+        std::fs::write(&program, source)?;
+        let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+        std::io::Result::Ok((
+            String::from_utf8_lossy(&ran.stdout).into_owned(),
+            String::from_utf8_lossy(&ran.stderr).into_owned(),
+        ))
+    };
+    let (out, err) = run(source)?;
+    let shown = "Lost(held=number 2)";
+    assert_eq!(out, format!("{shown}\n{shown} {shown} [{shown}]\n0\n"), "{err}");
+    assert!(err.contains("`main` failed: Lost(held=number 3)"), "{err}");
+    // `expect` alone, so nothing else in the program shows the error.
+    let expects = source.split("def main").next().unwrap_or_default().to_owned()
+        + "def main(stdout: Stdout):\n    stdout.print(lose(4).expect(\"it's there\"))\n";
+    let (_, err) = run(&expects)?;
+    assert!(err.contains("but it failed: Lost(held=number 4)"), "{err}");
+    std::fs::remove_dir_all(&dir)
+}
+
+/// An error's field can be a generic type's copy, as `Box[str]` is. Making one stopped the build:
+/// "the IR isn't sound: field value `_0` has the wrong type".
+#[test]
+fn an_error_holds_a_generic_types_copy() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Box[T]:
+    one: T
+
+error Refused:
+    word: Box[str]
+    counts: list[Box[int]]
+
+def enter(word: Box[str]) -> int fails Refused:
+    if len(word.one) > 5: fail Refused(word, [Box(len(word.one))])
+    return len(word.one)
+
+def main(stdout: Stdout):
+    for word in ["short", "a word long enough for a block of its own"]:
+        size = enter(Box(word)) except why:
+            stdout.print(why)
+            len(why.word.one) + why.counts[0].one
+        stdout.print(size)
+"#;
+    let wanted = "5\nRefused(word=Box(one=\"a word long enough for a block of its own\"), \
+                  counts=[Box(one=41)])\n82\n";
+    prints_holding_nothing("generic_in_error", source, wanted)
+}
+
+const ERRORS_COMPARED: &str = r#"error Low:
+    Bad(rows: list[list[int]], at: float)
+    Plain
+
+error Lost:
+    n: int
+    rows: list[list[int]]
+
+struct Holder:
+    why: Lost
+    low: Low
+    n: int
+
+def lost(n: int, noted: bool) -> int fails Lost:
+    mut why = Lost(n, [[n], [2]])
+    if noted: why.add_note("a note long enough for a block of its own")
+    fail why
+
+def low(n: int, noted: bool) -> int fails Low:
+    mut why = Low.Bad([[n]], 0.0 if n > 1 else -0.0)
+    if noted: why.add_note("another")
+    fail why
+
+def caught(n: int, noted: bool) -> Lost:
+    _ = lost(n, noted=noted) except why: return why
+    return Lost(0, [])
+
+def caught_low(n: int, noted: bool) -> Low:
+    _ = low(n, noted=noted) except why: return why
+    return .Plain
+
+def held(n: int, noted: bool) -> Holder:
+    return Holder(caught(n, noted=noted), caught_low(n, noted=noted), n)
+
+def main(stdout: Stdout):
+    a = caught(1, noted=False)
+    b = caught(1, noted=True)
+    c = caught(2, noted=True)
+    stdout.print(a == b, b == a, a == c, [a] == [b], [b] == [b], (a, 1) == (b, 1), a in [c, b], [c, b].index(a))
+    x = caught_low(1, noted=False)
+    y = caught_low(1, noted=True)
+    z = caught_low(2, noted=False)
+    stdout.print(x == y, x == z, [x] == [y], x == .Plain, y in [z, x])
+    p = held(1, noted=False)
+    q = held(1, noted=True)
+    r = held(2, noted=True)
+    stdout.print(p == q, p == r, [p] == [q], {1: p} == {1: q}, {1: a} == {1: b}, {1: a} == {1: c})
+    one: Lost? = a
+    two: Lost? = b
+    stdout.print(one == two)
+    seen = {a, b, c}
+    stdout.print(len(seen), a in seen, b in {a: 1}, {held(1, noted=False): 5}[held(1, noted=True)])
+    stdout.print(len({[a], [b], [c]}), len({(a, 1), (b, 1)}), len({held(1, noted=False), held(1, noted=True)}))
+"#;
+
+/// Two errors are equal when their fields are, whatever they hold and whatever notes they carry,
+/// on their own, in a list, a tuple, a struct or an optional, and as a key. One holding a list of
+/// lists, or a dict of them, was never equal to another.
+#[test]
+fn errors_are_equal_when_their_fields_are() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "True True False True True True True 1\n\
+                  True False True False True\n\
+                  True False True True True False\n\
+                  True\n\
+                  2 True True 5\n\
+                  2 1 1\n";
+    prints_holding_nothing("errors_compared", ERRORS_COMPARED, wanted)
+}
+
+const TASK_FAILS_EITHER_WAY: &str = r#"from std.concurrent import Closed, Crashed, Inbox
+
+error Lost:
+    n: int
+    why: str
+
+error Other:
+    text: str
+
+def lose(n: int) -> int fails Lost:
+    if n == 2: fail Lost(n, "a reason long enough for a block of its own")
+    return n
+
+def work(n: int, stdout: Stdout) fails Other:
+    if n == 1: fail Other("a text long enough for a block of its own")
+    stdout.print("worked", n)
+
+def read(inbox: Inbox[str], n: int, stdout: Stdout) fails Other:
+    for text in inbox:
+        stdout.print(text)
+    work(n, stdout)?
+
+def prints(n: int, stdout: Stdout) fails Crashed | Lost:
+    with launch(() => stdout.print("gave", lose(n)?))?:
+        pass
+
+def works(n: int, stdout: Stdout) fails Crashed | Lost | Other:
+    with launch(() => work(lose(n)?, stdout))?:
+        pass
+
+def reads(n: int, stdout: Stdout) fails Crashed | Lost | Other:
+    with launch((inbox) => read(inbox, lose(n)?, stdout))? as sender:
+        sender.send("a message long enough for a block of its own") except Closed(): return
+
+def main(stdout: Stdout):
+    for n in range(3):
+        prints(n, stdout) except why: stdout.print("stopped", why)
+        works(n, stdout) except why: stdout.print("stopped", why)
+        reads(n, stdout) except why: stdout.print("stopped", why)
+"#;
+
+/// A task fails with what a `?` in what its call's given passes up, as with what the call fails
+/// with. Where only the first can fail the build stopped, "internal error: once rewritten for
+/// running", and where both can, the task's failure was read as the wrong error: the runtime
+/// stopped, calling it a bug in Fennec.
+#[test]
+fn a_task_fails_with_what_its_call_is_given_too() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let message = "a message long enough for a block of its own";
+    let other = "stopped Other(text=\"a text long enough for a block of its own\")\n";
+    let lost = "stopped Lost(n=2, why=\"a reason long enough for a block of its own\")\n";
+    let wanted =
+        format!("gave 0\nworked 0\n{message}\nworked 0\ngave 1\n{other}{message}\n{other}{}", lost.repeat(3));
+    prints_holding_nothing("task_fails_either_way", TASK_FAILS_EITHER_WAY, &wanted)
 }

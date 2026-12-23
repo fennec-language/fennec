@@ -37,8 +37,10 @@ impl FnCx<'_> {
         span: Span,
         wanted: Option<Type>,
     ) -> Type {
+        self.whole_union(subject, arms);
         let ty = self.expr(subject);
         let outer = std::mem::replace(&mut self.tail, wanted);
+        self.track_place(subject);
         let before = self.snapshot();
         let mut paths = Vec::new();
         let mut values = Vec::new();
@@ -61,6 +63,7 @@ impl FnCx<'_> {
         for arm in arms {
             self.push(false);
             self.narrow_to_case(subject, &arm.pattern);
+            let said = self.checker.diagnostics.len();
             self.note_undotted_case(&arm.pattern, &ty, arm.header());
             let left = self.without_taken(&ty, &taken);
             // A case naming what an earlier one took is matched against the whole type, as before.
@@ -68,6 +71,9 @@ impl FnCx<'_> {
                 matches!(pattern, Pattern::Variant { name, dotted: false, .. } if taken.contains(name))
             });
             self.bind_pattern(&arm.pattern, if names_taken { &ty } else { &left }, arm.header());
+            if let Some(case) = one_line_case(subject, arm) {
+                self.said_of_case(said, arm.header(), case);
+            }
             self.narrow_to_left(subject, arm, (&ty, &left));
             self.narrow_to_members_left(subject, arm, &ty, &members_taken);
             if arm.guard.is_none() {
@@ -125,7 +131,7 @@ impl FnCx<'_> {
         if !args.iter().all(always_matches) {
             return None;
         }
-        members.into_iter().find(|member| member.type_name() == Some(name.as_str()))
+        member_called(&members, name).cloned()
     }
 
     /// `case _:` after cases that took all of some members of a union: the subject holds what's
@@ -150,13 +156,37 @@ impl FnCx<'_> {
         }
     }
 
+    /// A name last given one member of its union, matched against another, as `case Dot(at=_):` after
+    /// `held = 4`, is matched as the union it is, as `is` tells its members apart whatever it was
+    /// last given.
+    fn whole_union(&mut self, subject: &Expr, arms: &[MatchArm]) {
+        let Some(path) = crate::stmt::followed(subject) else { return };
+        let (Some(whole), Some((held, _))) = (self.union_of(&path), self.lookup(&path)) else { return };
+        let (Type::Union(members), held) = (&whole, self.checker.settled(&held)) else { return };
+        let names_another = arms.iter().flat_map(|arm| alternatives(&arm.pattern)).any(|pattern| {
+            matches!(pattern, Pattern::Variant { name, dotted: false, .. }
+                if member_called(members, name).is_some_and(|member| *member != held))
+        });
+        if members.contains(&held) && names_another {
+            self.set_type(&path, whole);
+        }
+    }
+
     /// A case naming a member of the union its subject holds, as `case Circle(radius=_):`,
     /// narrows the subject to that member inside the case, as `is` does.
     fn narrow_to_case(&mut self, subject: &Expr, pattern: &Pattern) {
         let Some(path) = crate::stmt::path(subject) else { return };
-        if let Pattern::Variant { name, dotted: false, .. } = pattern {
-            self.narrow_members(&[(path, name.clone(), true)]);
+        let Pattern::Variant { name, dotted: false, .. } = pattern else { return };
+        // A generic type is named without its arguments, as `Box` for the union's `Box[int]`.
+        if let Some(Type::Union(members)) = self.union_of(&path)
+            && let Some(member @ Type::Generic(..)) = member_called(&members, name)
+        {
+            if let Some(binding) = self.binding_mut(&path) {
+                binding.ty = member.clone();
+            }
+            return;
         }
+        self.narrow_members(&[(path, name.clone(), true)]);
     }
 
     /// `case _:` after cases that took all of some errors of a union: the subject holds what's left
@@ -370,6 +400,17 @@ impl FnCx<'_> {
             .collect()
     }
 
+    /// Puts what's been said of a one-line `except`'s case since `from` where the case is written.
+    /// The arm made for it starts at its `:`, after the case, so what's said of an arm would be
+    /// shown under what it gives, and a fix would change that.
+    fn said_of_case(&mut self, from: usize, arm: Span, case: Span) {
+        for said in self.checker.diagnostics.iter_mut().skip(from).filter(|said| said.span == arm) {
+            said.span = case;
+            // The fix goes where `case ` would end. Without one, it's worked out from the text.
+            said.fixes.clear();
+        }
+    }
+
     /// Notes a `case` that names a case of the enum or error being matched without its dot, each
     /// alternative of an or-pattern on its own: `case Open(r) | Shut(r):` is two. On a result, a
     /// name with no dot means a case of the error and a dot means one of the value, so a dot
@@ -532,7 +573,18 @@ impl FnCx<'_> {
         let fields = owner.as_ref().map(|(owner, case)| self.field_names(owner, case.as_deref()));
         // A generic type's fields are of the types its parameters are in what's matched, as
         // `value` in `.Picked(value)` is an `int` over a `Choice[int]`.
-        let params = self.checker.program.type_args(&self.checker.settled(target));
+        let matched = match self.checker.settled(target).without_none() {
+            Type::Union(members) => member_called(&members, name).cloned().unwrap_or(Type::Unknown),
+            other => other,
+        };
+        let mut params = self.checker.program.type_args(&matched);
+        // What isn't of the type the pattern names has nothing to say its parameters are.
+        if params.is_empty()
+            && let Some((owner, _)) = &owner
+        {
+            let unknown = self.checker.program.type_params(owner).into_iter();
+            params = unknown.map(|param| (param, Type::Unknown)).collect();
+        }
         let types = owner.as_ref().map(|(owner, case)| {
             self.case_fields(owner, case.as_deref())
                 .iter()
@@ -779,7 +831,7 @@ impl FnCx<'_> {
         if !dotted && matches!(kind, Some(TypeKind::Struct | TypeKind::Error)) {
             return Some((name.to_owned(), None));
         }
-        match self.checker.program.enums_with_case(name, span).as_slice() {
+        match self.checker.program.enums_meant_by_case(name, span).as_slice() {
             [owner] if dotted && *subject == Type::Unknown => Some((owner.clone(), Some(name.to_owned()))),
             _ => None,
         }
@@ -837,8 +889,8 @@ impl FnCx<'_> {
             .collect();
         let missing: Vec<String> = members
             .iter()
+            .filter(|member| !covered.iter().any(|name| member_called(members, name) == Some(*member)))
             .map(ToString::to_string)
-            .filter(|member| !covered.contains(&member.as_str()))
             .collect();
         if missing.is_empty() {
             return;
@@ -1081,6 +1133,12 @@ impl FnCx<'_> {
             })
     }
 
+    /// Whether a type is a struct, a generic one's copies included.
+    fn is_struct(&self, ty: &Type) -> bool {
+        let info = ty.type_name().and_then(|name| self.checker.program.type_info(name));
+        info.is_some_and(|info| info.kind == TypeKind::Struct)
+    }
+
     /// Whether `patterns` match every value of type `ty`: one that matches anything, every case
     /// of an enum, every type of a union, or the one type of a struct or error.
     fn covers(&self, ty: &Type, patterns: &[&Pattern]) -> bool {
@@ -1099,9 +1157,10 @@ impl FnCx<'_> {
             Type::Errors(names) => names.iter().all(|name| {
                 whole.contains(&name.as_str()) || self.covers(&Type::Named(name.clone()), patterns)
             }),
-            Type::Union(members) => members
-                .iter()
-                .all(|member| whole.contains(&member.to_string().as_str()) || self.covers(member, patterns)),
+            Type::Union(members) => members.iter().all(|member| {
+                whole.iter().any(|name| member_called(members, name) == Some(member))
+                    || (!self.is_struct(member) && self.covers(member, patterns))
+            }),
             Type::Named(owner) | Type::Generic(owner, _) => match self.checker.program.type_info(owner) {
                 // A case is named on its own, `.Stuck`, or with its type, `Shut.Stuck`.
                 Some(info) if !info.def.cases.is_empty() => info.def.cases.iter().all(|case| {
@@ -1126,6 +1185,15 @@ impl FnCx<'_> {
             _ => false,
         }
     }
+}
+
+/// The member of a union that a `case` names: `Circle`, or `Box` for a `Box[int]`, a generic type
+/// being named without its arguments. With a `Box[str]` in the union too, `Box` could be either, so
+/// it's neither.
+fn member_called<'m>(members: &'m [Type], name: &str) -> Option<&'m Type> {
+    let mut called = members.iter().filter(|member| member.type_name() == Some(name));
+    let one = called.next().filter(|_| called.next().is_none());
+    one.or_else(|| members.iter().find(|member| member.to_string() == name))
 }
 
 /// Whether a pattern matches anything, so a case using it covers every value of that case.
@@ -1187,4 +1255,12 @@ fn plain_place(expr: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Where the case of a one-line `except InvalidValue(): 8080` is written, from its `except`: its arm
+/// is of a `match` over a failure whose name nobody can write, which covers the `except`.
+fn one_line_case(subject: &Expr, arm: &MatchArm) -> Option<Span> {
+    let ExprKind::Name(name) = &subject.kind else { return None };
+    let hidden = name.contains(fennec_syntax::visit::HIDDEN) && subject.span.start < arm.span.start;
+    hidden.then_some(Span { start: subject.span.start, end: arm.span.start })
 }

@@ -10,7 +10,6 @@ use fennec_layout::ListItem;
 
 use crate::emit::Emit;
 use crate::headers::HEADER;
-
 use crate::kinds::Kind;
 
 impl Emit<'_, '_, '_> {

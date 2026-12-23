@@ -147,7 +147,6 @@ fn calls_check_their_types_fit_the_bounds() {
         [
             "`Rock` isn't a `Shape`: it has no `area(self) -> float`. Its `area` returns an int @ total([Rock()])",
             "an int isn't a `Shape`: it has no `area(self) -> float` @ total([1])",
-            "a list[int] isn't a `Hashable`: a list[int] can't be hashed @ largest([[1]])",
             "`Circle` isn't an `Ordered`: `Circle` can't be ordered @ largest([Circle(radius=1.0)])",
         ]
     );
@@ -391,7 +390,7 @@ fn functions_of_one_type_go_in_one_list_or_dict() {
     assert_eq!(
         problems(program),
         [
-            "an item here should be a (int) -> int, but this is a function @ shout",
+            "an item here should be a (int) -> int, but this is a (str) -> str @ shout",
             "this list mixes a (int) -> int and a (str) -> str @ [doubled, shout]",
             "an item here should be a (int) -> int, but this is a function @ same",
         ]

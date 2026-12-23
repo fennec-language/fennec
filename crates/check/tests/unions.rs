@@ -91,7 +91,7 @@ fn a_union_with_a_function_member_takes_a_function_and_calls_it_once_narrowed() 
     assert_eq!(problems(left), ["a Chart | (int) -> str can't be called @ answer"]);
     assert_eq!(
         problems(wrong),
-        ["`answer` should be a Table | (int) -> str, but this is a function @ shown"]
+        ["`answer` should be a Table | (int) -> str, but this is a (str) -> str @ shown"]
     );
 }
 
@@ -222,4 +222,23 @@ fn a_union_fits_an_interface_every_type_in_it_fits() {
 fn one_of_several_errors_can_be_optional() {
     let declared = "error Alpha:\n    at: int\n\nerror Beta:\n    at: int\n\ndef pick(which: int) -> (Alpha | Beta)?:\n    if which == 0:\n        return None\n    return Alpha(at=which)\n";
     assert_eq!(in_main_after(declared, "stdout.print(pick(0) is None)\n"), Vec::<String>::new());
+}
+
+/// Two copies of one generic type in a union have one name between them, so a `case` can't say which
+/// it takes, and neither is handled by one.
+#[test]
+fn a_case_names_a_generic_member_only_when_one_has_the_name() {
+    let program = "struct Box[T]:
+    one: T
+
+def said(it: Box[int] | MEMBER) -> str:
+    match it:
+        case Box(one): return f\"{one + 1}\"
+";
+    let found = problems(&program.replace("MEMBER", "Box[str]"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found.iter().all(|one| one.contains("doesn't handle `Box[int]` or `Box[str]`")), "{found:?}");
+    let found = problems(&program.replace("MEMBER", "str"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found.iter().all(|one| one.contains("doesn't handle `str`")), "{found:?}");
 }

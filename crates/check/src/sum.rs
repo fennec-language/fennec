@@ -5,7 +5,6 @@ use fennec_syntax::{Arg, BinOp, Diagnostic, ExprKind, Span};
 
 use crate::function::FnCx;
 use crate::generic::show;
-use crate::messages::mismatch;
 use crate::program::TypeKind;
 use crate::types::Type;
 
@@ -69,7 +68,7 @@ impl FnCx<'_> {
         }
         if let (Some((start, at)), false) = (start, start_fits) {
             let expected = self.checker.settled(&item);
-            self.error(mismatch("`sum`'s start", &expected, start, *at));
+            self.mismatched("`sum`'s start", &expected, start, *at);
         }
         item
     }

@@ -26,6 +26,8 @@ pub(crate) struct Launch {
     pub(crate) value: Type,
     /// What the task can fail with, when it can.
     pub(crate) error: Option<Type>,
+    /// Whether the task's call can fail itself, rather than only a `?` in what it's given.
+    pub(crate) call_fails: bool,
     /// The arrow, as written: the task's call, and the name of its inbox, when it has one.
     pub(crate) task: Expr,
 }
@@ -42,6 +44,7 @@ impl Launch {
             message: self.message.as_ref().map(settle),
             value: settle(&self.value),
             error: self.error.as_ref().map(settle),
+            call_fails: self.call_fails,
             task: self.task.clone(),
         }
     }
@@ -89,23 +92,12 @@ impl FnCx<'_> {
             .map(|name| self.checker.fresh(task.span, Hole::TypeParam(name.clone())))
             .into_iter()
             .collect();
-        // A task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on
-        // the `with` line passes it up.
-        if let ExprKind::Try { value, context: None } = &body.kind {
-            let at = Span { start: value.span.end, end: body.span.end };
-            self.error(
-                Diagnostic::new(
-                    "a task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the `with` line passes it up",
-                    at,
-                )
-                .with_help("take the `?` off: `fennec fix` makes this change")
-                .with_fix(at, ""),
-            );
-        }
+        self.no_question_mark(body);
         let outer = self.task_arrow.replace((task.span.start, task.span.end));
-        let arrow = self.lambda(params, body, &inbox, task.span);
+        let arrow = self.lambda(params, body, (&inbox, None), task.span);
         self.task_arrow = outer;
         self.no_generator_taken(params, body);
+        let call_fails = self.fails_itself(body);
         let returns = match arrow {
             Type::Arrow(_, returns) => self.checker.settled(&returns),
             _ => Type::Unknown,
@@ -129,10 +121,32 @@ impl FnCx<'_> {
             );
         }
         let fails = with_crashed(error.as_ref());
-        let launch = Launch { message: message.clone(), value, error, task: task.clone() };
+        let launch = Launch { message: message.clone(), value, error, call_fails, task: task.clone() };
         self.checker.launches.insert((span.start, span.end), launch);
         let lent = message.map_or(Type::Unit, |message| Type::Generic("Sender".to_owned(), vec![message]));
         Type::result(Type::Generic(crate::lend::WITH.to_owned(), vec![lent]), fails)
+    }
+
+    /// A task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the
+    /// `with` line passes it up.
+    fn no_question_mark(&mut self, body: &Expr) {
+        if let ExprKind::Try { value, context: None } = &body.kind {
+            let at = Span { start: value.span.end, end: body.span.end };
+            self.error(
+                Diagnostic::new(
+                    "a task's call takes no `?`: `launch` takes its failure as the task's own, and the `?` on the `with` line passes it up",
+                    at,
+                )
+                .with_help("take the `?` off: `fennec fix` makes this change")
+                .with_fix(at, ""),
+            );
+        }
+    }
+
+    /// Whether an expression just checked can fail itself, rather than only a `?` inside it.
+    fn fails_itself(&self, expr: &Expr) -> bool {
+        let checked = self.exprs.iter().rev().find(|(at, _)| *at == expr.span);
+        checked.is_some_and(|(_, ty)| matches!(self.checker.settled(ty), Type::Result(..)))
     }
 
     /// A task can't take a generator from around it yet: what the task reads from around it is
@@ -289,12 +303,7 @@ impl FnCx<'_> {
                     let wanted = if option == "stop_after" { Type::named("Duration") } else { Type::Int };
                     let given = self.expr_as(&arg.value, &wanted);
                     if !self.checker.fits(&wanted, &given) {
-                        self.error(crate::messages::mismatch(
-                            &format!("`{option}`"),
-                            &wanted,
-                            &given,
-                            arg.value.span,
-                        ));
+                        self.mismatched(&format!("`{option}`"), &wanted, &given, arg.value.span);
                     }
                     if option == "inbox_size" {
                         sized = Some(arg.value.span);
@@ -452,9 +461,9 @@ pub(crate) fn source(launch: &Launch) -> Option<crate::lend_lowering::Source> {
     };
     let ExprKind::Lambda { .. } = &launch.task.kind else { return None };
     // The task's call is written with no `?`, its failure being the task's own: what runs passes
-    // it up from the closure started.
+    // it up from the closure started. A `?` in what the call's given passes its own up as it is.
     let mut arrow = launch.task.clone();
-    if launch.error.is_some()
+    if launch.call_fails
         && let ExprKind::Lambda { body, .. } = &mut arrow.kind
         && !matches!(body.kind, ExprKind::Try { .. })
     {

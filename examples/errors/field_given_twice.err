@@ -1,4 +1,4 @@
-error: this field is given twice
+error: `x` is given twice
  --> examples/errors/field_given_twice.fen:6:31
   |
 6 |     stdout.print(Point(x=1, x=2, y=3))

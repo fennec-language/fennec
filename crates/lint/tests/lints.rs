@@ -1190,6 +1190,27 @@ fn a_ref_case_changes_what_the_match_is_over() {
     }
 }
 
+/// A type with only the `ref` form of `def []`, as `Deque`, has its items read from a `mut` name, so
+/// taking the `mut` off left a program that didn't check.
+#[test]
+fn mut_stays_on_a_name_whose_items_are_read_only_from_one() {
+    let deque = "from std.collections import Deque\n\ndef main(stdout: Stdout):\n    mut line = Deque[int]()\n    stdout.print(line[0])\n";
+    assert_eq!(rules(deque), NONE);
+    let own = "struct Row:\n    items: list[int]\n\n    def [](ref self, at: int) -> int: return self.items[at]\n\ndef main(stdout: Stdout):\n    mut row = Row([1, 2])\n    mut count = 3\n    stdout.print(row[0], count)\n";
+    assert_eq!(rules(own), ["needless-mut"]);
+    assert!(fixed(own).contains("    mut row = Row([1, 2])\n    count = 3\n"), "{}", fixed(own));
+    let list = "def main(stdout: Stdout):\n    mut line = [1]\n    stdout.print(line[0])\n";
+    assert_eq!(rules(list), ["needless-mut"]);
+}
+
+/// A `with` source's cleanup changes a name as any block does. The lints passed over it, so
+/// `fennec fix` took off a `mut` it needs.
+#[test]
+fn a_change_in_a_sources_cleanup_counts() {
+    let source = "def given(stdout: Stdout) -> with int:\n    mut count = 1\n    stdout.print(count)\n    lend 4 except:\n        count = 2\n        stdout.print(count)\n";
+    assert_eq!(rules(source), NONE);
+}
+
 #[test]
 fn mut_on_a_local_nothing_changes_goes() {
     let source = "def f() -> int:\n    mut speed = 4\n    return speed + 1\n";

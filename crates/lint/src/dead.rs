@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use fennec_syntax::{
-    Diagnostic, Expr, ExprKind, Import, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind, lex_source,
-    parse_at,
+    Diagnostic, Expr, ExprKind, FnDef, Import, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
+    lex_source, parse_at,
 };
 
 use crate::Lint;
@@ -287,6 +287,46 @@ fn changed_by_statements(stmts: &[Stmt], found: &mut HashSet<String>) {
     }
 }
 
+/// Whether the program has a type of its own, or takes one of the standard library's, whose items
+/// are only read from a `mut` name, as it has the `ref` form of `def []` and no plain one.
+pub(crate) fn has_items_read_as_ref(module: &Module) -> bool {
+    let only_ref = |methods: &[FnDef]| {
+        methods.iter().any(|method| method.name == "[]mut")
+            && !methods.iter().any(|method| method.name == "[]")
+    };
+    let of_library: Vec<&str> = fennec_syntax::prelude_modules()
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|library| &library.items)
+        .filter_map(|item| match item {
+            Item::Struct(def) if only_ref(&def.methods) => Some(def.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    module.items.iter().any(|item| match item {
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => only_ref(&def.methods),
+        Item::Extend(extension) => only_ref(&extension.methods),
+        // A module taken whole, as `import std.collections as held`, may be used for any of its.
+        Item::Import(import) => {
+            import.module.first().is_some_and(|first| first == "std")
+                && (import.names.is_empty()
+                    || import.names.iter().any(|name| of_library.contains(&name.as_str())))
+        }
+        _ => false,
+    })
+}
+
+/// The locals a body reads an item of, as `line[0]` and `shelf.line[0]` do.
+fn items_read(body: &[Stmt]) -> HashSet<String> {
+    let mut found = HashSet::new();
+    fennec_syntax::read::in_stmts(body, &mut |expr| {
+        if let ExprKind::Index { object, .. } = &expr.kind {
+            found.extend(root(object).map(str::to_owned));
+        }
+    });
+    found
+}
+
 /// `mut` on a local nothing changes.
 fn needless_mut(stmts: &[Stmt], changed: &HashSet<String>, sources: &Sources, found: &mut Vec<Lint>) {
     for stmt in stmts {
@@ -325,7 +365,9 @@ pub(crate) fn extending<'s>(module: &Module, sources: &'s Sources) -> Vec<&'s st
 
 /// `extending` is which files of the whole program extend a type, which may be more than
 /// `module` and `sources` hold.
-pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str]) -> Vec<Lint> {
+///
+/// `as_ref` is whether it has a type that `has_items_read_as_ref` looks for.
+pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], as_ref: bool) -> Vec<Lint> {
     let mut found = Vec::new();
     for (path, text) in sources.files() {
         if let Some((_, base)) = sources.by_path(path) {
@@ -338,7 +380,12 @@ pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str]) -> Vec<
         .filter_map(|item| if let Item::Test(test) = item { Some(&test.body) } else { None });
     for body in functions(module).into_iter().map(|def| &def.body).chain(tests) {
         unused_names(body, &reads(body), &mut found);
-        needless_mut(body, &changed(body), sources, &mut found);
+        let mut changed = changed(body);
+        // Which names hold such a type isn't known here, so `mut` stays on any read by position.
+        if as_ref {
+            changed.extend(items_read(body));
+        }
+        needless_mut(body, &changed, sources, &mut found);
     }
     found
 }

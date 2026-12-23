@@ -281,9 +281,13 @@ impl Lowering<'_> {
                 }
                 held => held,
             },
-            // A function taken from a list or a dict, as `steps[0](5)`, is typed as the function
-            // it may be, which is called as a closure of its arrow's type.
-            ExprKind::Index { .. } => match self.type_at(callee.span)? {
+            // A function taken from a list or a dict, as `steps[0](5)`, or picked by a condition, as
+            // `(walk if tired else run)(5)`, is typed as the function it may be, which is called as
+            // a closure of its arrow's type.
+            ExprKind::Index { .. }
+            | ExprKind::Cond { .. }
+            | ExprKind::Else { .. }
+            | ExprKind::Match { .. } => match self.type_at(callee.span)? {
                 Type::Function(key) => self.context.arrow_of(&key)?,
                 held => held,
             },

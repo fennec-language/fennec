@@ -71,22 +71,14 @@ pub(crate) fn body_reads(block: &[Stmt], looped: &Place, item: &str) -> bool {
 
 /// Calls `each` on every statement in a body, those in nested blocks and functions included.
 fn loops_in(body: &[Stmt], each: &mut dyn FnMut(&Stmt)) {
-    for stmt in body {
+    let mut all = Vec::new();
+    crate::loops::statements(body, &mut all);
+    for stmt in all {
         each(stmt);
-        for block in crate::loops::blocks(stmt) {
-            loops_in(block, each);
-        }
         if let StmtKind::Def(def) = &stmt.kind {
             loops_in(&def.body, each);
         }
     }
-    fennec_syntax::read::in_stmts(body, &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &expr.kind {
-            for arm in arms {
-                loops_in(&arm.body, each);
-            }
-        }
-    });
 }
 
 /// The places some statements read, nested functions' included. A method call reads what it's
@@ -102,7 +94,6 @@ fn reads_in(body: &[Stmt], found: &mut Vec<Place>) {
         match &stmt.kind {
             StmtKind::Def(def) => reads_in(&def.body, found),
             StmtKind::OnFailure { cleanup, .. } => reads_in(cleanup, found),
-            StmtKind::Lend { otherwise, .. } => reads_in(otherwise, found),
             _ => {}
         }
     }
@@ -242,21 +233,20 @@ fn inner(each: &mut Stmt, live: &BTreeMap<(u32, u32), Through>, written: &mut bo
                 stmts(body, live, written);
             }
         }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => stmts(body, live, written),
+        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
+            stmts(body, live, written);
+        }
+        StmtKind::OnFailure { cleanup, body, .. } => {
+            stmts(cleanup, live, written);
+            stmts(body, live, written);
+        }
         StmtKind::Lend { otherwise, .. } => stmts(otherwise, live, written),
         StmtKind::Def(def) => stmts(&mut def.body, live, written),
         _ => {}
     }
-    fennec_syntax::visit::in_stmts(std::slice::from_mut(each), &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &mut expr.kind {
-            for arm in arms {
-                stmts(&mut arm.body, live, written);
-            }
-        }
-    });
+    for value in fennec_syntax::visit::stmt_exprs(each) {
+        fennec_syntax::visit::all_outer_cases(value, &mut |body| stmts(body, live, written));
+    }
 }
 
 /// `ref unit = units[at]` at `at` in a block, written in as what holds its indexes, and the

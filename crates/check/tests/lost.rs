@@ -217,3 +217,30 @@ fn a_mut_name_read_from_a_place_is_your_own_copy() {
     );
     assert_eq!(after_units("mut first = units\nfirst.append(Unit())\nstdout.print(first, units)\n"), NONE);
 }
+
+/// What a `with` source's cleanup reads isn't lost: a source that counted as it opened, and told
+/// how far it got where its block failed, was refused. A change in the cleanup is read by it or by
+/// nothing.
+#[test]
+fn a_sources_cleanup_reads_and_changes_as_any_block_does() {
+    let kept = "
+        def given(stdout: Stdout) -> with int:
+            mut opened = [1]
+            opened.append(2)
+            lend 4 except:
+                mut closed = 0
+                for one in opened: closed += one
+                stdout.print(closed)
+    ";
+    assert_eq!(problems(kept), NONE);
+    let lost = "
+        def given(stdout: Stdout) -> with int:
+            mut opened = [1]
+            stdout.print(opened)
+            lend 4 except: opened.append(2)
+    ";
+    assert_eq!(
+        problems(lost),
+        ["this change to `opened` is lost: nothing reads `opened` after this @ opened.append(2)"]
+    );
+}

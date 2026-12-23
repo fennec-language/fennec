@@ -251,13 +251,7 @@ impl Lowering<'_> {
 
     /// The statements in a `match`'s arms, anywhere in `value`.
     fn exprs(&mut self, value: &mut Expr) {
-        fennec_syntax::visit::in_expr(value, &mut |expr| {
-            if let ExprKind::Match { arms, .. } = &mut expr.kind {
-                for arm in arms {
-                    self.stmts(&mut arm.body);
-                }
-            }
-        });
+        fennec_syntax::visit::all_outer_cases(value, &mut |body| self.stmts(body));
     }
 }
 

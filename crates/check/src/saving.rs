@@ -577,7 +577,9 @@ fn pair_for(
 ) -> Option<Vec<Item>> {
     let name = &def.name;
     let owner = written.ty(&Type::named(name));
-    let shown = written.text(name);
+    // As the messages about a value that doesn't load name it: `one.Note` for a kit's type.
+    let shown = fennec_syntax::rename::shown_type_name(name).replace(fennec_syntax::KIT_MARK, ".");
+    let shown = written.text(&shown);
     let mut text = String::new();
     let (saving, loading) = if def.cases.is_empty() {
         let fields = reads((checker, written), name, None, &def.fields)?;

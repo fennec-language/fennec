@@ -242,12 +242,12 @@ fn block(body: &[Stmt], visit: &mut dyn FnMut(&Expr)) {
 
 fn statement(stmt: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     match &stmt.kind {
-        StmtKind::Expr(value)
-        | StmtKind::Fail(value)
-        | StmtKind::Yield(value)
-        | StmtKind::Assert(value)
-        | StmtKind::Lend { value, .. } => {
+        StmtKind::Expr(value) | StmtKind::Fail(value) | StmtKind::Yield(value) | StmtKind::Assert(value) => {
             walk_expr(value, visit);
+        }
+        StmtKind::Lend { value, otherwise, .. } => {
+            walk_expr(value, visit);
+            block(otherwise, visit);
         }
         StmtKind::Return(value) => value.iter().for_each(|value| walk_expr(value, visit)),
         StmtKind::Assign { target, value, .. } => {

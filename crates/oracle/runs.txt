@@ -37,6 +37,7 @@ else_block.fen
 else_leaves.fen
 entropy.fen
 enum_methods.fen
+enum_names_shown.fen
 enum_values.fen
 enums.fen
 env.fen
@@ -139,6 +140,7 @@ parts_at_once.fen
 path.fen
 path_inside.fen
 path_inside_windows.fen
+picked_functions.fen
 postgres_auth.fen
 postgres_messages.fen
 postgres_query.fen
@@ -162,6 +164,7 @@ sets_native.fen
 shared_accounts.fen
 shared_bank.fen
 shared_handles_held.fen
+shared_type_not_imported.fen
 signals.fen
 sized_numbers.fen
 sorted_native.fen
@@ -229,6 +232,7 @@ toml.fen
 toml_hostile.fen
 tree_values.fen
 trees.fen
+tuples_gone_through.fen
 types_more.fen
 unions.fen
 values.fen

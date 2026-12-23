@@ -90,6 +90,25 @@ pub struct Program {
     pub std_calls: Vec<fennec_syntax::SourceCopy>,
 }
 
+impl Program {
+    /// Has everything that calls the function `from`, or makes a function value of it, use `to`
+    /// instead, and says whether anything did.
+    pub fn call_instead(&mut self, from: &str, to: &str) -> bool {
+        let functions = self.functions.iter_mut().chain(&mut self.constants);
+        let insts = functions.flat_map(|function| &mut function.blocks).flat_map(|block| &mut block.insts);
+        let mut any = false;
+        for inst in insts {
+            if let InstKind::Call { function, .. } | InstKind::MakeClosure { function, .. } = &mut inst.kind
+                && function == from
+            {
+                to.clone_into(function);
+                any = true;
+            }
+        }
+        any
+    }
+}
+
 /// A struct of the program, with its fields' types in the order they're written.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StructDef {

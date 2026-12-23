@@ -509,6 +509,22 @@ fn definitions_of_functions_locals_members_and_constants() {
     assert_eq!(nothing, Json::Null);
 }
 
+/// What a `with` source's cleanup uses is found where it's declared, and its calls show their
+/// parameters' names, as in any block.
+#[test]
+fn a_sources_cleanup_has_definitions_and_hints() {
+    let mut editor = Editor::new("cleanup").unwrap();
+    let main = format!(
+        "{MAIN}\ndef lent(fighter: Fighter) -> with int:\n    lend 1 except:\n        last = hit(fighter, 4)\n        \
+         _ = last + SIZE\n"
+    );
+    editor.open("src/main.fen", &main);
+    let local = editor.at("textDocument/definition", "src/main.fen", &main, "last + SIZE", 0);
+    assert_eq!(local.as_array().unwrap()[0].at(&["range", "start"]), Some(&position(&main, "last =", 0)));
+    let hints = inlays(&mut editor, "src/main.fen");
+    assert!(hints.contains(&("power:".to_owned(), 12, 28)), "{hints:?}");
+}
+
 /// A name in a `{}` of an f-string across lines in `"""`s, and code after the string, are found
 /// where they're written, and the string is no mistake (#294).
 #[test]

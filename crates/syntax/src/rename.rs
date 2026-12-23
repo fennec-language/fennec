@@ -4,11 +4,20 @@
 
 use std::collections::BTreeMap;
 
+use crate::KIT_MARK;
 use crate::ast::{ExprKind, FnDef, Generic, Item, Module, Pattern, Stmt, StmtKind, TypeExpr};
 
 /// What a renamed type is shown as: the name it was written with.
 pub fn shown_type_name(name: &str) -> &str {
     name.strip_suffix(RENAMED).unwrap_or(name)
+}
+
+/// The name a printed value has: `Note` for a kit's `Note`, as inside its own kit, `Deque` for a
+/// program's own `Deque`, and `Grid` for a `Grid[Tile]`.
+#[must_use]
+pub fn printed_type_name(name: &str) -> &str {
+    let declared = name.split_once('[').map_or(name, |(declared, _)| declared);
+    shown_type_name(declared.rsplit(KIT_MARK).next().unwrap_or(declared))
 }
 
 /// A function's key as it's shown: `Grid.iter` for the method of a program's own `Grid`.
@@ -187,7 +196,8 @@ impl Renamer<'_> {
                 }
                 StmtKind::While { body: block, .. }
                 | StmtKind::For { body: block, .. }
-                | StmtKind::With { body: block, .. } => self.stmts(block),
+                | StmtKind::With { body: block, .. }
+                | StmtKind::Lend { otherwise: block, .. } => self.stmts(block),
                 StmtKind::OnFailure { cleanup, body, .. } => {
                     self.stmts(cleanup);
                     self.stmts(body);

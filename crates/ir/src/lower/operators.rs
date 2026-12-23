@@ -46,6 +46,11 @@ impl Lowering<'_> {
         }
         let (lhs, rhs) =
             if matches!(op, BinOp::Eq | BinOp::NotEq) { self.one_type(lhs, rhs, span)? } else { (lhs, rhs) };
+        if let (Some(Type::None), Some(Type::None)) =
+            (type_in(&self.locals, &lhs), type_in(&self.locals, &rhs))
+        {
+            return Ok(Operand::Bool(op == BinOp::Eq));
+        }
         self.check_operands(op, &lhs, &rhs)?;
         let dest = self.temporary(ty.clone());
         self.emit(InstKind::Binary { dest, op, lhs, rhs }, span);

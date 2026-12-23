@@ -83,8 +83,8 @@ impl Context<'_> {
             }
             Type::Union(members) => {
                 let _ = write!(out, "u {} ", members.len());
-                for member in members {
-                    let _ = write!(out, "{} ", member.source().unwrap_or_default().replace(' ', ""));
+                for (member, label) in members.iter().zip(member_words(members)) {
+                    let _ = write!(out, "{label} ");
                     self.layout_into(member, open, out);
                 }
             }
@@ -123,7 +123,7 @@ impl Context<'_> {
             return;
         }
         if saved_as == Some(SavedAs::Itself) {
-            let _ = write!(out, "O {} ", name.replace(' ', ""));
+            let _ = write!(out, "O {} ", fennec_syntax::without_kits(name).replace(' ', ""));
             return;
         }
         let signatures = self.signatures;
@@ -172,6 +172,12 @@ impl Context<'_> {
             .unwrap_or_default();
         self.signatures.saved_as(base, &args)
     }
+}
+
+/// What each member of a union is called in a layout: what it's saved as, in one word.
+fn member_words(members: &[Type]) -> Vec<String> {
+    let labels = Type::member_labels(members).unwrap_or_else(|| vec![String::new(); members.len()]);
+    labels.into_iter().map(|label| label.replace(' ', "")).collect()
 }
 
 /// The name a field is saved under, when `@serialize(name=...)` gives it one.
@@ -327,11 +333,10 @@ impl Context<'_> {
                 }
             }
             (Type::Union(members), Saved::Union(held)) => {
+                let labels = member_words(members);
                 for (member, saved_member) in held {
-                    let now =
-                        members.iter().find(|ty| ty.source().unwrap_or_default().replace(' ', "") == *member);
-                    match now {
-                        Some(now) => self.loads_from(saved_member, now, path, open, found),
+                    match members.iter().zip(&labels).find(|(_, label)| *label == member) {
+                        Some((now, _)) => self.loads_from(saved_member, now, path, open, found),
                         None => found.push(format!(
                             "`{path}` may hold a `{member}`, saved before, which isn't one of its members now"
                         )),

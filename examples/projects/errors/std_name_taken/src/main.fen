@@ -1,0 +1,8 @@
+from std.collections import Deque
+
+import cards
+
+def main(stdout: Stdout):
+    mut line = Deque[int]()
+    line.append(cards.full().size)
+    stdout.print(line)

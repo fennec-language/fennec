@@ -254,7 +254,7 @@ impl Interp {
         if !self.program.types.contains_key(instance.ty.as_str()) && !printed_by_std {
             return unsupported(format!("printing a {}", instance.ty));
         }
-        out.push_str(fennec_syntax::rename::shown_type_name(&instance.ty));
+        out.push_str(fennec_syntax::rename::printed_type_name(&instance.ty));
         if let Some(case) = &instance.case {
             out.push('.');
             out.push_str(case);

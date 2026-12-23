@@ -67,7 +67,8 @@ so bytes from another version of the type load by name. It's words apart by sing
 - `E`, the count of cases, then each case's name, its count of fields, and each field's name and
   what it holds: an enum.
 - `u`, the count of members, then each member's type as written with its spaces taken out, and
-  what it holds: a union.
+  what it holds: a union. A kit's type is written without the kit, as `Note`, unless another
+  member has the same name: then each is written with its kit, as `notes.Note`.
 - `r` then a number: a struct or enum inside itself, the one open that many places in from the
   outermost, which is `0`.
 - `T` then the item: a `Table`. `I`: an `Id`.

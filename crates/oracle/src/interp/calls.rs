@@ -3,7 +3,7 @@
 //! arguments.
 
 use fennec_check::Type;
-use fennec_syntax::{Arg, CompKind, Expr, ExprKind, Field, FnDef, Span, TypeExpr};
+use fennec_syntax::{Arg, CompKind, Expr, ExprKind, Field, FnDef, Span, TypeExpr, visit};
 
 use super::typed::Bound;
 use super::{Binding, Flow, Interp, MOST_ITEMS, Place, Run, crash, unsupported};
@@ -271,6 +271,11 @@ impl Interp {
         args: &'static [Arg],
     ) -> Run<(Target, Vec<ArgVal>)> {
         let target = match &callee.kind {
+            // A case is of the enum the check chose, whichever one loading the files gave it.
+            _ if let Some(case) = visit::dotted_case(callee) => {
+                let ty = self.enum_named_at(case, &[expr.span, callee.span])?;
+                Target::Construct { ty, case: Some(case.to_owned()) }
+            }
             ExprKind::Name(name) => self.named_target(name, callee.span)?,
             ExprKind::Attr { object, name, optional: false } => {
                 match self.attr_target(object, name, args, expr)? {
@@ -278,14 +283,9 @@ impl Interp {
                     None => return Ok((Target::Given(Value::None), Vec::new())),
                 }
             }
-            ExprKind::Variant(case) => {
-                let ty = self.enum_named_at(case, &[expr.span, callee.span])?;
-                Target::Construct { ty, case: Some(case.clone()) }
-            }
-            // `made[0](...)`: an item of what a name holds, called, where brackets after a function
-            // would give it type arguments.
-            ExprKind::Index { object, .. } if matches!(&object.kind, ExprKind::Name(name) if self.is_bound(name)) =>
-            {
+            // `made[0](...)`: an item of what a name or a field holds, called, where brackets after a
+            // function would give it type arguments.
+            ExprKind::Index { object, .. } if self.holds_items(object) => {
                 let value = self.eval(callee)?;
                 self.func_target(value)?
             }
@@ -351,6 +351,19 @@ impl Interp {
             }
         }
         Target::Def { def, parent, receiver, types, captured }
+    }
+
+    /// Whether brackets after `object` take an item out of it, rather than give a function its type
+    /// arguments.
+    fn holds_items(&self, object: &Expr) -> bool {
+        match &object.kind {
+            ExprKind::Name(name) => self.is_bound(name),
+            ExprKind::Attr { .. } => {
+                let held = self.program.type_at(object.span);
+                matches!(held, Some(Type::List(_) | Type::Dict(..) | Type::Tuple(_) | Type::Array(..)))
+            }
+            _ => true,
+        }
     }
 
     /// What `name[...](...)` calls, written with type arguments in brackets: `None` when it's a

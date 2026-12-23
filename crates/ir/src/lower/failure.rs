@@ -571,6 +571,8 @@ impl Lowering<'_> {
         rhs: &Expr,
         span: Span,
     ) -> Lowered<(Operand, Operand)> {
+        // `None is value` asks what `value is None` does.
+        let (lhs, rhs) = if matches!(lhs.kind, ExprKind::None) { (rhs, lhs) } else { (lhs, rhs) };
         if let ExprKind::Name(member) = &rhs.kind {
             return self.is_member(op, lhs, member, span);
         }
@@ -1067,6 +1069,9 @@ impl Lowering<'_> {
     }
 }
 
+/// The copy of a `main` that can fail that's for what calls it in the program.
+const CALLED_MAIN: &str = "main.called";
+
 /// If a backend asks, makes `main` end the program when it fails, rather than give a result back,
 /// so that it gives back nothing. Only a backend knows how to say what failed, as its text is
 /// worked out then. The functions `fennec test` makes of tests, named `test:` and their number,
@@ -1080,6 +1085,7 @@ pub(super) fn stop_on_failed_main(program: &mut Program, defs: &[(String, &FnDef
         name == "main"
             || name.strip_prefix("test:").is_some_and(|number| number.chars().all(|c| c.is_ascii_digit()))
     };
+    keep_main_for_callers(program);
     // `main`'s failure is shown with its words, when it has them.
     let shown = program.functions.iter().any(|function| function.name == super::words::MAIN_SHOWN);
     for (key, def) in defs.iter().filter(|(key, _)| stops(key)) {
@@ -1087,6 +1093,21 @@ pub(super) fn stop_on_failed_main(program: &mut Program, defs: &[(String, &FnDef
         if let Some(function) = program.functions.iter_mut().find(|function| function.name == *key) {
             stop_on_failure(function, def.span, shown);
         }
+    }
+}
+
+/// Gives what calls a `main` that can fail, as a test does, a copy of it that gives its failure back.
+fn keep_main_for_callers(program: &mut Program) {
+    let fails = |function: &Function| matches!(&function.returns, Type::Result(ok, _) if **ok == Type::Unit);
+    let Some(at) = program.functions.iter().position(|function| function.name == "main" && fails(function))
+    else {
+        return;
+    };
+    if program.call_instead("main", CALLED_MAIN)
+        && let Some(main) = program.functions.get(at)
+    {
+        let copy = Function { name: CALLED_MAIN.to_owned(), ..main.clone() };
+        program.functions.push(copy);
     }
 }
 

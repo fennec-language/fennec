@@ -128,6 +128,7 @@ fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
             | StmtKind::OnFailure { body, .. } => {
                 declared(body, found);
             }
+            StmtKind::Lend { otherwise, .. } => declared(otherwise, found),
             _ => {}
         }
     }
@@ -198,8 +199,11 @@ fn reads_in(stmts: &[Stmt], live: &mut Live) {
             | StmtKind::Fail(value)
             | StmtKind::Yield(value)
             | StmtKind::Assert(value)
-            | StmtKind::Lend { value, .. }
             | StmtKind::Return(Some(value)) => reads(value, live),
+            StmtKind::Lend { value, otherwise, .. } => {
+                reads(value, live);
+                reads_in(otherwise, live);
+            }
             StmtKind::Assign { target, value, .. } => {
                 reads(target, live);
                 reads(value, live);
@@ -388,6 +392,15 @@ impl<'a> Lost<'a> {
         before
     }
 
+    /// What's live before a `lend`: its cleanup runs after the caller's block, in place of what's
+    /// left here.
+    fn lent(&mut self, value: &Expr, cleanup: &'a [Stmt], live: Live) -> Live {
+        let mut before = self.block(cleanup, live.clone());
+        before.extend(live);
+        reads(value, &mut before);
+        before
+    }
+
     fn stmt(&mut self, stmt: &'a Stmt, mut live: Live) -> Live {
         match &stmt.kind {
             StmtKind::Assign { target, op, value, declare_mut, .. } => {
@@ -466,13 +479,7 @@ impl<'a> Lost<'a> {
             StmtKind::Break => self.loops.last().map_or_else(Live::new, |(exit, _)| exit.clone()),
             StmtKind::Continue => self.loops.last().map_or_else(Live::new, |(_, head)| head.clone()),
             StmtKind::Pass => live,
-            StmtKind::Lend { value, .. } => read_then(value, live),
+            StmtKind::Lend { value, otherwise, .. } => self.lent(value, otherwise, live),
         }
     }
-}
-
-/// What's live before reading `value`, given what's live after.
-fn read_then(value: &Expr, mut live: Live) -> Live {
-    reads(value, &mut live);
-    live
 }

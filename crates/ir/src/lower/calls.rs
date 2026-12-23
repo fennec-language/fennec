@@ -448,6 +448,7 @@ impl Lowering<'_> {
                 }
                 return Ok(dest);
             }
+            self.tuples_as_lists(&name, &mut values, span)?;
             if let Some(folded) = self.folded_in_place(&name, &values, keep.as_ref(), span)? {
                 return Ok(Some(folded));
             }
@@ -757,17 +758,19 @@ impl Lowering<'_> {
         // A program's own type checked under another name, as one named like a library type is,
         // is named and shaped as it's written: what a program saves never depends on what the
         // library happens to name its own types.
-        let source = || ty.source().map(|source| fennec_syntax::rename::shown_key(&source));
+        // A kit's type is `one.Note`, so two kits' types of one name stay apart in what's saved.
+        let named =
+            || Some(fennec_syntax::rename::shown_key(&ty.source()?).replace(fennec_syntax::KIT_MARK, "."));
         let written = self.context.as_written(ty);
         let shape =
             || shape_hash(&fennec_syntax::rename::shown_key(&self.context.signatures.shape(&written)));
         match name.as_str() {
-            "intrinsics.type_name" => source().map(Operand::Str),
+            "intrinsics.type_name" => named().map(Operand::Str),
             "intrinsics.shape_hash" => Some(Operand::Int(shape())),
             "intrinsics.layout" => {
                 let layout = fennec_syntax::rename::shown_key(&self.context.layout(ty));
                 let shape = shape();
-                let name = source().unwrap_or_default().replace(' ', "");
+                let name = named().unwrap_or_default().replace(' ', "");
                 let known = self.context.layouts.borrow().iter().any(|saved| saved.shape == shape);
                 if !known {
                     self.context.check_against_lock(ty, &name, shape);

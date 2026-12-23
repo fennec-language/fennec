@@ -436,6 +436,49 @@ fn test_fails_when_a_test_fails() {
     assert!(text(&output.stderr).contains("the left side is 1 and the right side is 2"));
 }
 
+/// A `main` that fails ends the program, but what calls it, as a test does, gets its failure back.
+#[test]
+fn a_main_that_can_fail_is_called_like_any_function() {
+    let gives_nothing = "error Unsaved:
+    path: str
+
+def main(stdout: Stdout) fails Unsaved:
+    stdout.print(\"saving\")
+    fail Unsaved(path=\"draft.txt\")
+
+def tried(stdout: Stdout) -> str:
+    main(stdout) except why: return why.path
+    return \"saved\"
+
+test \"a draft that can't be saved\"(stdout: Stdout):
+    assert main(stdout) fails Unsaved(path=\"draft.txt\")
+    run = () => main(stdout)?
+    assert run() fails Unsaved
+    assert tried(stdout) == \"draft.txt\"
+    assert stdout.captured() == \"saving\\n\" * 3
+";
+    let gives_a_code = "error Unsaved:
+    path: str
+
+def main(fs: Fs) -> int fails Unsaved:
+    saved = fs.exists(\"draft.txt\") except why: len(str(why)) == 0
+    if saved: return 4
+    fail Unsaved(path=\"draft.txt\")
+
+test \"a draft that can't be saved\"(fs: Fs):
+    assert main(fs) fails Unsaved(path=\"draft.txt\")
+    fs.write_text(\"draft.txt\", \"\")?
+    assert main(fs)? == 4
+";
+    for (name, source) in [("gives_nothing", gives_nothing), ("gives_a_code", gives_a_code)] {
+        let tested = fennec_on("test", name, source).unwrap();
+        assert_eq!(text(&tested.stdout), "1 passed, 0 failed\n", "{}", text(&tested.stderr));
+        let ran = fennec_on("run", name, source).unwrap();
+        assert_eq!(ran.status.code(), Some(1));
+        assert!(text(&ran.stderr).contains("error: `main` failed: Unsaved(path=\"draft.txt\")"));
+    }
+}
+
 /// What a test's launched tasks and its `parallel` loop's bodies print reaches the test's
 /// `captured()` and `sorted_lines()`, whatever thread they ran on, however many threads there are
 /// and whether the loop was split to an item a range or left whole.
@@ -4024,8 +4067,8 @@ fn another_kits_underscore_fields_arent_printed_saved_or_loaded() {
     assert!(run.status.success(), "{}", text(&run.stderr));
     assert_eq!(
         text(&run.stdout),
-        "tokens\u{b7}Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
-         `tokens\u{b7}Token` doesn't save `_checked`, which is private, but the text has it\n"
+        "Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
+         `tokens.Token` doesn't save `_checked`, which is private, but the text has it\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -4071,6 +4114,73 @@ fn another_kits_channel_end_is_given_exactly_its_type() {
         said.matches("`out` should be a Sender[int?], but this is a Sender[int]").count(),
         2,
         "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A `with` source's cleanup uses names from another file and from a kit, as any block does. They
+/// "didn't exist" there. And a `shared` name holds what another file's function gives, of a type
+/// this file never imports.
+#[test]
+fn a_sources_cleanup_uses_names_from_other_files() {
+    let dir = scratch("names_in_a_cleanup").unwrap();
+    let lib = "## A saved note.\nexport struct Note:\n    text: str\n\n## The note for `n`.\nexport def noted(n: int) -> Note:\n    \
+        return Note(text=f\"kit {n}\")\n";
+    write_kit(&dir.join("notes"), "notes", "", &[("lib.fen", lib)]).unwrap();
+    let helpers = "from std.collections import Deque\n\nstruct Tag:\n    depth: int\n\nDEPTH = 7\n\n\
+        def tagged() -> Tag:\n    return Tag(depth=DEPTH)\n\ndef lined() -> Deque[int]:\n    return Deque[int]()\n";
+    let main = "import helpers\nimport notes\n\nerror Boom:\n    at: int\n\n\
+        def lent(stdout: Stdout) -> with int:\n    lend 1 except:\n        tag: helpers.Tag = helpers.tagged()\n        \
+        note: notes.Note = notes.noted(helpers.DEPTH)\n        stdout.print(tag, note)\n\n\
+        def used(stdout: Stdout) fails Boom:\n    with lent(stdout) as one:\n        fail Boom(at=one)\n\n\
+        def main(stdout: Stdout):\n    used(stdout) except why:\n        stdout.print(why.at)\n    \
+        shared line = helpers.lined()\n    lock ref line:\n        line.append(5)\n        stdout.print(line)\n";
+    let app = dir.join("app");
+    let depends = "[dependencies]\nnotes = { path = \"../notes\" }\n";
+    write_kit(&app, "app", depends, &[("main.fen", main), ("helpers.fen", helpers)]).unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(&app)
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "Tag(depth=7) Note(text=\"kit 7\")\n1\nDeque([5])\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A kit's types print and save by their own names, as in the kit itself, and messages name them
+/// with the kit: the name inside, `notes·Note`, showed in all three.
+#[test]
+fn a_kits_types_print_save_and_are_named_as_written() {
+    let dir = scratch("kit_types_shown").unwrap();
+    let lib = "## A note.\nexport struct Note:\n    kind: Kind = .Plain\n\n## What a note is.\nexport enum Kind:\n    \
+        Plain\n    Long(size: int)\n";
+    write_kit(&dir.join("notes"), "notes", "", &[("lib.fen", lib)]).unwrap();
+    let main = "import notes\nfrom std import json, pack\n\nstruct Held:\n    either: notes.Note | int\n\n\
+        def main(stdout: Stdout):\n    held = Held(either=notes.Note(kind=.Long(2)))\n    \
+        stdout.print(held, [held.either], notes.Kind.Plain)\n    \
+        saved = json.dumps(held)\n    stdout.print(saved)\n    \
+        for text in [saved, saved.replace(\"Long\", \"Short\")]:\n        \
+        back = json.loads[Held](text) except why:\n            stdout.print(why)\n            Held(either=3)\n        \
+        stdout.print(back == held)\n    \
+        packed = pack.loads[Held](pack.dumps(held)) except why:\n        stdout.print(why)\n        Held(either=3)\n    \
+        stdout.print(packed == held)\n";
+    let app = dir.join("app");
+    let depends = "[dependencies]\nnotes = { path = \"../notes\" }\n";
+    write_kit(&app, "app", depends, &[("main.fen", main)]).unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(&app)
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(
+        text(&run.stdout),
+        "Held(either=Note(kind=Kind.Long(size=2))) [Note(kind=Kind.Long(size=2))] Kind.Plain\n\
+         {\"either\": {\"Note\": {\"kind\": {\"Long\": {\"size\": 2}}}}}\nTrue\n\
+         `either.Note.kind` is \"Short\", which isn't a case of `notes.Kind`\nFalse\nTrue\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

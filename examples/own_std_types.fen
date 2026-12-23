@@ -18,11 +18,31 @@ struct Table:
     def add(ref self, row: str):
         self.rows.append(row)
 
+struct Deque:
+    cards: list[str]
+
+error Dropped:
+    why: str
+
 struct Counter:
     count = 0
 
     def bump(ref self):
         self.count += 1
+
+# A type written in a source's cleanup or a `match` case is the program's own there too.
+def dealt(stdout: Stdout) -> with str:
+    lend "ace" except:
+        left: Deque = Deque(cards=["two"])
+        stdout.print("left", left)
+
+def play(stdout: Stdout) fails Dropped:
+    match 1:
+        case n:
+            hand: Deque = Deque(cards=["king"])
+            stdout.print(n, hand)
+    with dealt(stdout) as card:
+        fail Dropped(why=card)
 
 def main(stdout: Stdout, clock: Clock):
     # `std.time`'s `Instant` still adds its own `Duration`.
@@ -37,3 +57,5 @@ def main(stdout: Stdout, clock: Clock):
     mut table = Table(rows=[])
     table.add("fox")
     stdout.print(table)
+    play(stdout) except why:
+        stdout.print(why)

@@ -4,6 +4,12 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A kit's types print and save by their own names,** as `Note(text="a")`, which showed as `notes·Note(text="a")`. A union saved as JSON or TOML is tagged with `Note` too, so what was saved with the old tag doesn't load.
+- **A leading-dot case takes its enum from where it goes in every file,** as `Paint(hue=.Red)` where `Hue` is in another file and this one imports a different enum with a `Red`.
+- **`is` between two values is refused,** as `count is count`, which answered False. It asks whether something is None, or which type it is: write `==`.
+- **One name can't be given to two things in one place:** two parameters, fields or cases, `for x, x in pairs:`, `case (a, a):`, or an argument given twice, as `copy(point, x=3, x=4)`. The last one won, with nothing said.
+- **A call that gives nothing can't be used as a value,** as the item in `[ping()]`, nor can `key=` be something other than a function. Both checked, then stopped the build.
+- **`len`, `sum`, `max`, `sorted`, `list`, `zip` and the others that go through a list go through a tuple,** as `sum((1, 2))`, which checked but didn't build.
 - **A `case` or `except` that names a type the value never is gets refused,** as `mine() except Other(): 6` where `mine` never fails with an `Other`. It caught every failure, and so did a misspelled name.
 - **What a `with` source lends has the type the source says.** `lend 7` in a source of a `with u8` gave the block an `int`, whose sums went past 255.
 - **A function's last line can't drop what it gives,** as `line.pop()` under `def shorten(ref line: list[int]):`, which built and lost the item with nothing said. Write `_ = line.pop()`, as on any other line, or a return type if the function is meant to give it back.

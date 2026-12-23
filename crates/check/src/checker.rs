@@ -1623,6 +1623,11 @@ impl Checker {
         self.again || self.scope == Scope::ReachedWithFields
     }
 
+    /// Whether this checks a program a second time, once lowering rewrote what checked.
+    pub(crate) fn once_again(&self) -> bool {
+        self.again
+    }
+
     /// Whether what's at `span` is let off a rule that holds a program: the library's own code
     /// is, but in `Scope::Library`'s check. So is a program as lowering rewrote it, which kept the
     /// rule as it was written: a type written in for running makes `Mode.Fast` one that's known.

@@ -39,6 +39,7 @@ impl FnCx<'_> {
     ) -> Type {
         self.whole_union(subject, arms);
         let ty = self.expr(subject);
+        self.needs_a_value("this `match` would look at", subject);
         let outer = std::mem::replace(&mut self.tail, wanted);
         self.track_place(subject);
         let before = self.snapshot();

@@ -919,6 +919,22 @@ impl FnCx<'_> {
         }
     }
 
+    /// Checks that what `str` or `repr` is given has text.
+    fn shown_as_text(&mut self, name: &str, plain: &[(Type, Span)]) {
+        for (given, at) in plain {
+            match name {
+                "str" => self.shown(given, "`str` of this", *at),
+                "repr" => {
+                    if self.checker.settled(given) == Type::Unit {
+                        self.shown(given, "`repr` of this", *at);
+                    }
+                    self.no_handle_shown(given, "`repr` of this", *at);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(crate) fn call_builtin(&mut self, name: &str, args: &[Arg], span: Span) -> Type {
         if name == "copy" && args.len() > 1 {
             return self.replace(args, span);
@@ -976,16 +992,7 @@ impl FnCx<'_> {
         {
             self.literal_fits(num, &arg.value);
         }
-        if name == "str" {
-            for (given, at) in &plain {
-                self.shown(given, "`str` of this", *at);
-            }
-        }
-        if name == "repr" {
-            for (given, at) in &plain {
-                self.no_handle_shown(given, "`repr` of this", *at);
-            }
-        }
+        self.shown_as_text(name, &plain);
         let result = self.builtin_result(name, &plain, span);
         let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
         // One argument holds the items: `max(scores)` or `sorted(scores)`, not `max(a, b)`.
@@ -1116,8 +1123,17 @@ impl FnCx<'_> {
     /// gives needs an order, as the items do without one, and there has to be something it gives.
     /// `at` is the key. A key that can fail is refused for that, and said once.
     fn key_needs_order(&mut self, name: &str, key: &Type, at: Span) {
-        let Type::Arrow(_, gives) = self.checker.settled(key) else { return };
-        let gives = self.checker.settled(&gives);
+        let gives = match self.checker.with_function_types(key) {
+            Type::Arrow(_, gives) => self.checker.settled(&gives),
+            // A generic function's type isn't known until it's called.
+            Type::Unknown | Type::Var(_) | Type::Function(_) => return,
+            other => {
+                let message = format!("`{name}` calls its `key=` with each item, but this is {}", a(&other));
+                let help = "give it a function of one item, as `key=(item) => item.name`";
+                self.error(Diagnostic::new(message, at).with_help(help));
+                return;
+            }
+        };
         if matches!(gives, Type::Result(..)) {
             return;
         }

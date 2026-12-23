@@ -66,8 +66,9 @@ fn every_alternative_binds_the_same_names() {
 #[test]
 fn a_guard_is_a_bool_that_changes_nothing() {
     let program = "
-        def grow(ref sizes: list[int]):
+        def grow(ref sizes: list[int]) -> int?:
             sizes.append(1)
+            return None
 
         def check(n: int, ref sizes: list[int]) -> int:
             match n:

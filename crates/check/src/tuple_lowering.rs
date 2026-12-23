@@ -218,8 +218,9 @@ fn functions_for(tuple: &Type) -> Option<(FnDef, FnDef)> {
     let _ = write!(out, "    src.end_items()?\n    return {made}\n");
     let parsed = crate::lend_lowering::parsed_as_std(&out)?;
     let slots: Vec<(&str, Type)> = slots.iter().map(|(slot, ty)| (slot.as_str(), ty.clone())).collect();
-    // A program's own type checked under another name is shown as it's written.
-    let shown = fennec_syntax::rename::shown_key(&tuple.source()?);
+    // A program's own type checked under another name is shown as it's written, and a kit's as
+    // `one.Note`.
+    let shown = fennec_syntax::rename::shown_key(&tuple.source()?).replace(fennec_syntax::KIT_MARK, ".");
     let mut functions = parsed.items.into_iter().filter_map(|item| match item {
         Item::Function(def) => Some(def),
         _ => None,
@@ -257,7 +258,8 @@ fn union_functions(union: &Type) -> Option<(FnDef, FnDef)> {
     );
     let mut slots = vec![(UNION.to_owned(), union.clone())];
     let mut labels = Vec::with_capacity(members.len());
-    for (at, member) in members.iter().enumerate() {
+    // Each member is saved under its name as the program writes it.
+    for ((at, member), shown) in members.iter().enumerate().zip(Type::member_labels(members)?) {
         let (slot, label) = (member_slot(at), label_slot(at));
         // Each test on its own, so each sees every member.
         let _ = writeln!(
@@ -272,8 +274,7 @@ fn union_functions(union: &Type) -> Option<(FnDef, FnDef)> {
             let _ = writeln!(loading, "    {read}");
         }
         slots.push((slot, member.clone()));
-        // Each member is saved under its name as the program writes it.
-        labels.push((label, fennec_syntax::rename::shown_key(&member.source()?)));
+        labels.push((label, shown));
     }
     saving.push_str("    out.end_member()\n\n");
     let parsed = crate::lend_lowering::parsed_as_std(&(saving + &loading))?;

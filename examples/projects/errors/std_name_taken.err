@@ -1,0 +1,7 @@
+error: `Deque` is imported here, and examples/projects/errors/std_name_taken/src/cards.fen defines a `Deque` too
+ --> examples/projects/errors/std_name_taken/src/main.fen:6:16
+  |
+6 |     mut line = Deque[int]()
+  |                ^^^^^
+  |
+  = help: a kit's files share one set of top-level names: rename the one in examples/projects/errors/std_name_taken/src/cards.fen

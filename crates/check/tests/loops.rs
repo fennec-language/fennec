@@ -665,3 +665,28 @@ fn a_way_out_in_a_loops_own_line_needs_a_loop_around_it() {
     assert_eq!(found(inside), empty);
     assert_eq!(found("for n in items:\n    stdout.print(first(items) else break)\n    items = [n]\n"), empty);
 }
+
+/// A block written in a line, as a `match`'s cases and an `except`'s are, and a `with` source's
+/// cleanup were passed over: a list grown while it was looped over there went unsaid, or stopped
+/// the compiler once the source was written in.
+#[test]
+fn a_loop_in_a_case_or_a_cleanup_keeps_what_its_over() {
+    let said = ["you can't change `items` while looping over it @ items.append(item)"];
+    let grown = "for item in items: items.append(item)";
+    for body in [
+        format!("match len(items):\n        case _:\n            {grown}"),
+        format!(
+            "total = match len(items):\n        case _:\n            {grown}\n            4\n    assert total > 0"
+        ),
+        format!(
+            "total = int.parse(\"x\") except why:\n        {grown}\n        len(str(why))\n    assert total > 0"
+        ),
+    ] {
+        let program = format!("def main():\n    mut items = [1]\n    {body}\n    assert len(items) > 0\n");
+        assert_eq!(problems(&program), said, "{program}");
+    }
+    let source = format!(
+        "def given() -> with int:\n    mut items = [1]\n    lend 1 except:\n        {grown}\n        assert len(items) > 0\n\ndef main():\n    with given() as one: assert one == 1\n"
+    );
+    assert_eq!(problems(&source), said);
+}

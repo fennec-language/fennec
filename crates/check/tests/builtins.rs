@@ -484,3 +484,46 @@ fn every_builtin_an_editor_offers_says_how_its_called_and_what_it_does() {
         assert!(fennec_check::builtin(name).is_some(), "{name}");
     }
 }
+
+/// What `key=` gets has to be a function: `key=3` was taken, and then couldn't be built.
+#[test]
+fn a_key_has_to_be_a_function() {
+    let program = "
+        def main(stdout: Stdout):
+            mut items = [3, 1]
+            stdout.print(sorted(items, key=3))
+            stdout.print(min(items, key='a'), max(items, key=None))
+            items.sort(key=1.5)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`sorted` calls its `key=` with each item, but this is an int @ 3",
+            "`min` calls its `key=` with each item, but this is a str @ \"a\"",
+            "`max` calls its `key=` with each item, but this is None @ None",
+            "`sort` calls its `key=` with each item, but this is a float @ 1.5",
+        ]
+    );
+    // A function by name says what it gives, as an arrow function does.
+    let program = "
+        def shown(item: int): pass
+
+        def least(item: int) -> int?: return item if item > 1 else None
+
+        def negated(item: int) -> int: return -item
+
+        def same[T](item: T) -> T: return item
+
+        def main(stdout: Stdout):
+            items = [3, 1]
+            stdout.print(sorted(items, key=shown), min(items, key=least))
+            stdout.print(sorted(items, key=negated), max(items, key=same))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`sorted` compares what `key=` gives with `<`, but it gives nothing @ shown",
+            "`min` compares what `key=` gives with `<`, but it might be None @ least",
+        ]
+    );
+}

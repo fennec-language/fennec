@@ -143,42 +143,48 @@ fn scoped<S: std::hash::BuildHasher + Default>(
     function(def, &mut |found| change(found, &bound));
 }
 
-/// Every name some statements bind, in them and in what's inside them.
-fn bound_in<S: std::hash::BuildHasher>(body: &[Stmt], bound: &mut HashSet<String, S>) {
+/// Every name statements bind themselves, in nested blocks too, but not in their expressions: those
+/// inside a `match` are reached through it.
+fn stmt_binds<S: std::hash::BuildHasher>(body: &[Stmt], bound: &mut HashSet<String, S>) {
     for each in body {
         match &each.kind {
             StmtKind::Assign { target, .. } => bound_target(target, bound),
             StmtKind::For { names, body, .. } => {
                 bound.extend(names.iter().cloned());
-                bound_in(body, bound);
+                stmt_binds(body, bound);
             }
             StmtKind::With { names, body, .. } => {
                 bound.extend(names.iter().map(|held| held.name.clone()));
-                bound_in(body, bound);
+                stmt_binds(body, bound);
             }
             StmtKind::OnFailure { name, cleanup, body } => {
                 bound.insert(name.clone());
-                bound_in(cleanup, bound);
-                bound_in(body, bound);
+                stmt_binds(cleanup, bound);
+                stmt_binds(body, bound);
             }
-            StmtKind::While { body, .. } => bound_in(body, bound),
+            StmtKind::While { body, .. } => stmt_binds(body, bound),
             StmtKind::If { branches, otherwise } => {
                 for (_, body) in branches {
-                    bound_in(body, bound);
+                    stmt_binds(body, bound);
                 }
                 if let Some(body) = otherwise {
-                    bound_in(body, bound);
+                    stmt_binds(body, bound);
                 }
             }
-            StmtKind::Lend { otherwise, .. } => bound_in(otherwise, bound),
+            StmtKind::Lend { otherwise, .. } => stmt_binds(otherwise, bound),
             StmtKind::Def(def) => {
                 bound.insert(def.name.clone());
                 bound.extend(def.params.iter().map(|param| param.name.clone()));
-                bound_in(&def.body, bound);
+                stmt_binds(&def.body, bound);
             }
             _ => {}
         }
     }
+}
+
+/// Every name some statements bind, in them and in what's inside them.
+fn bound_in<S: std::hash::BuildHasher>(body: &[Stmt], bound: &mut HashSet<String, S>) {
+    stmt_binds(body, bound);
     // What expressions bind: a lambda's parameters, a comprehension's names, a case's pattern.
     crate::read::in_stmts(body, &mut |found| match &found.kind {
         ExprKind::Lambda { params, .. } => bound.extend(params.iter().cloned()),
@@ -186,7 +192,7 @@ fn bound_in<S: std::hash::BuildHasher>(body: &[Stmt], bound: &mut HashSet<String
         ExprKind::Match { arms, .. } => {
             for arm in arms {
                 bound_pattern(&arm.pattern, bound);
-                bound_in(&arm.body, bound);
+                stmt_binds(&arm.body, bound);
             }
         }
         _ => {}
@@ -267,6 +273,17 @@ pub fn line_cases(stmt: &mut Stmt, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
 /// outer `match` is inside one, so each stays where it was until it's reached, and nothing moved
 /// can be where it is.
 pub fn outer_cases(value: &mut Expr, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    outer_cases_and(value, false, each);
+}
+
+/// As `outer_cases`, with those in a lambda too: for a walk that changes every statement, going on
+/// into each case for the ones inside it. One that took every `match` and went on into its cases
+/// would reach a deep one twice as often for each level.
+pub fn all_outer_cases(value: &mut Expr, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    outer_cases_and(value, true, each);
+}
+
+fn outer_cases_and(value: &mut Expr, lambdas: bool, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
     let place = |expr: &Expr| std::ptr::from_ref(expr).addr();
     let mut inner = Vec::new();
     let mut outer = Vec::new();
@@ -284,7 +301,7 @@ pub fn outer_cases(value: &mut Expr, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
                     });
                 }
             }
-            ExprKind::Lambda { body, .. } => {
+            ExprKind::Lambda { body, .. } if !lambdas => {
                 in_expr(body, &mut |deeper| {
                     if matches!(deeper.kind, ExprKind::Match { .. }) {
                         inner.push(place(deeper));
@@ -515,9 +532,10 @@ pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &
                     }
                     nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
                 }
-                StmtKind::With { body, .. } | StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
-                    nested(body, edit);
-                }
+                StmtKind::With { body, .. }
+                | StmtKind::While { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::Lend { otherwise: body, .. } => nested(body, edit),
                 _ => {}
             }
         }
@@ -659,11 +677,26 @@ pub fn method_of_call(call: &mut Expr) {
     args.clear();
 }
 
+/// The case a leading dot names, as `Red` in `.Red`, or in one `name_enum` gave its enum, whose name
+/// covers no source.
+#[must_use]
+pub fn dotted_case(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Variant(case) => Some(case),
+        ExprKind::Attr { object, name, optional: false }
+            if object.span.start == object.span.end && matches!(object.kind, ExprKind::Name(_)) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
 /// Makes a leading-dot case name its enum: `.Int(value)` becomes `ExprKind.Int(value)`.
-/// Anything but a leading-dot case is left as it is.
+/// Anything but a leading-dot case is left as it is. One a kit's loading already gave an enum
+/// takes this one in its place.
 pub fn name_enum(case: &mut Expr, owner: &str) {
-    let ExprKind::Variant(name) = &mut case.kind else { return };
-    let name = std::mem::take(name);
+    let Some(name) = dotted_case(case).map(str::to_owned) else { return };
     // The enum's name isn't written, so it covers no source: just where the dot is.
     let at = crate::Span { start: case.span.start, end: case.span.start };
     let object = Box::new(Expr { kind: ExprKind::Name(owner.to_owned()), span: at });

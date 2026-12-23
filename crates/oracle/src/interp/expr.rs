@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use fennec_check::{Num, Type};
 use fennec_syntax::{
-    BinOp, CompKind, Expr, ExprKind, FStrPart, FnDef, MatchArm, Pattern, Span, Stmt, StmtKind, UnaryOp,
+    BinOp, CompKind, Expr, ExprKind, FStrPart, FnDef, MatchArm, Pattern, Span, Stmt, StmtKind, UnaryOp, visit,
 };
 
 use super::{Flow, Interp, MOST_ITEMS, Place, Run, Step, crash, position, unsupported};
@@ -64,6 +64,10 @@ impl Interp {
             ExprKind::Bool(truth) => Ok(Value::Bool(*truth)),
             ExprKind::None => Ok(Value::None),
             ExprKind::Name(name) => self.name_value(name, expr.span),
+            // A case is of the enum the check chose, whichever one loading the files gave it.
+            ExprKind::Attr { .. } if let Some(case) = visit::dotted_case(expr) => {
+                self.construct_case_at(case, expr, Vec::new())
+            }
             ExprKind::Variant(case) => self.construct_case_at(case, expr, Vec::new()),
             ExprKind::List(items) => {
                 let mut values = Vec::with_capacity(items.len());
@@ -127,6 +131,7 @@ impl Interp {
                 }
             }
             ExprKind::Binary { op: op @ (BinOp::Is | BinOp::IsNot), lhs, rhs } => {
+                let (lhs, rhs) = if matches!(lhs.kind, ExprKind::None) { (rhs, lhs) } else { (lhs, rhs) };
                 let left = self.eval(lhs)?;
                 let is = self.is_test(&left, rhs)?;
                 Ok(Value::Bool(is == (*op == BinOp::Is)))

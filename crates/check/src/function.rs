@@ -15,6 +15,7 @@ use crate::loops::{blocks, exprs};
 use crate::messages::not_mut;
 use crate::stmt::{not_none, path};
 use crate::types::Type;
+use fennec_syntax::read::line_cases;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -103,6 +104,9 @@ pub(crate) struct FnCx<'c> {
     /// The function's own name, for messages.
     pub(crate) name: String,
     scopes: Vec<Scope>,
+    /// While one expression is looked at only for its type (`peek_type`), the type each looked at
+    /// inside it had, by where it is in the tree and in the file.
+    pub(crate) peeked: Option<std::collections::HashMap<(usize, Span), Type>>,
     /// Whether to report problems: not for the standard library but in `Scope::Library`'s check,
     /// and not for a field default looked at only for its type.
     pub(crate) report: bool,
@@ -235,6 +239,7 @@ impl<'c> FnCx<'c> {
             key: key.to_owned(),
             name: name.to_owned(),
             scopes: vec![Scope { bindings: Vec::new(), barrier: false, apart: false, lent: Vec::new() }],
+            peeked: None,
             report,
             declared: None,
             generator: false,
@@ -830,11 +835,25 @@ impl<'c> FnCx<'c> {
         self.error(crate::messages::mismatch(what, expected, &actual, span));
     }
 
-    /// An expression's type, without reporting anything about it.
+    /// An expression's type, without reporting anything about it. What's inside it may be looked at
+    /// this way too, and then typed again: `min(min(a, b), c)` twice at each level. So each keeps
+    /// its type until the outermost is done, or a line would take many times longer to check for
+    /// each level it nests.
     pub(crate) fn peek_type(&mut self, expr: &Expr) -> Type {
+        let at = (std::ptr::from_ref(expr).addr(), expr.span);
+        if let Some(ty) = self.peeked.as_ref().and_then(|seen| seen.get(&at)) {
+            return ty.clone();
+        }
+        let outermost = self.peeked.is_none();
+        self.peeked.get_or_insert_default();
         let report = std::mem::replace(&mut self.report, false);
         let ty = self.expr(expr);
         self.report = report;
+        if outermost {
+            self.peeked = None;
+        } else if let Some(seen) = &mut self.peeked {
+            seen.insert(at, ty.clone());
+        }
         ty
     }
 
@@ -1678,7 +1697,7 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         {
             found.push((name.clone(), stmt.span));
         }
-        for block in blocks(stmt) {
+        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
             assigned_in(block, found);
         }
     }

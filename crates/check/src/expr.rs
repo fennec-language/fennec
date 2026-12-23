@@ -82,34 +82,23 @@ impl FnCx<'_> {
             }
             ExprKind::Binary { op: op @ (BinOp::Eq | BinOp::NotEq), lhs, rhs } => {
                 let (left, right) = self.compared(lhs, rhs);
+                if self.needs_a_value("this compares", lhs) {
+                    return Type::Bool;
+                }
                 if *op == BinOp::NotEq && left == Type::Float {
                     self.not_a_nan_test(lhs, rhs, span);
                 }
                 self.binary(*op, &left, &right, span, (lhs.span, rhs.span))
             }
-            ExprKind::Binary { op: BinOp::Is | BinOp::IsNot, lhs, rhs }
-                if let ExprKind::Name(written) = &rhs.kind
-                    && let Some(member) = self.member_named(written, rhs.span) =>
-            {
-                self.is_member(lhs, member, rhs.span)
+            ExprKind::Binary { op: op @ (BinOp::Is | BinOp::IsNot), lhs, rhs } => {
+                self.is_test(*op, lhs, rhs, span)
             }
             ExprKind::Binary { op: op @ (BinOp::In | BinOp::NotIn), lhs, rhs } => {
                 let (left, right) = self.contained(lhs, rhs);
                 self.binary(*op, &left, &right, span, (lhs.span, rhs.span))
             }
             ExprKind::Binary { op, lhs, rhs } => {
-                // `work is None` reads only whether there's a function, so it calls none.
-                let tested = match (op, &lhs.kind, &rhs.kind) {
-                    (BinOp::Is | BinOp::IsNot, ExprKind::Name(_), ExprKind::None) => Some(lhs.span),
-                    (BinOp::Is | BinOp::IsNot, ExprKind::None, ExprKind::Name(_)) => Some(rhs.span),
-                    _ => None,
-                };
-                let outer = self.direct_read;
-                if let Some(tested) = tested {
-                    self.direct_read = Some((tested.start, tested.end));
-                }
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
-                self.direct_read = outer;
                 if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
                     self.error(joined);
                     return Type::Unknown;
@@ -133,11 +122,82 @@ impl FnCx<'_> {
         }
     }
 
+    /// `shape is Circle`, `seen is None` and `None is seen`.
+    fn is_test(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Type {
+        if let ExprKind::Name(written) = &rhs.kind
+            && let Some(member) = self.member_named(written, rhs.span)
+        {
+            return self.is_member(lhs, member, rhs.span);
+        }
+        // `work is None` reads only whether there's a function, so it calls none.
+        let tested = match (&lhs.kind, &rhs.kind) {
+            (ExprKind::Name(_), ExprKind::None) => Some(lhs.span),
+            (ExprKind::None, ExprKind::Name(_)) => Some(rhs.span),
+            _ => None,
+        };
+        let outer = self.direct_read;
+        if let Some(tested) = tested {
+            self.direct_read = Some((tested.start, tested.end));
+        }
+        let reported = self.reported;
+        self.operator_operands(op, lhs, rhs);
+        self.direct_read = outer;
+        if self.reported == reported {
+            self.is_with_none(op, lhs, rhs, span);
+        }
+        Type::Bool
+    }
+
+    /// Reports an `is` that asks neither whether something is None nor which of a union's types it
+    /// is: `count is total`, which only `==` answers.
+    fn is_with_none(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) {
+        let asked = match (&lhs.kind, &rhs.kind) {
+            (_, ExprKind::None) => lhs,
+            (ExprKind::None, _) => rhs,
+            _ => {
+                let equal = if op == BinOp::Is { "==" } else { "!=" };
+                let message =
+                    format!("`{}` asks whether something is None, or which type it is", op.symbol());
+                let help = format!("compare two values with `{equal}`");
+                self.error(Diagnostic::new(message, span).with_help(help));
+                return;
+            }
+        };
+        self.needs_a_value("this asks about", asked);
+    }
+
+    /// Reports a `value` that's a call giving back nothing, where `what` needs one, as "this list
+    /// would hold" does, and says whether it was: there's nothing there to hold or compare.
+    pub(crate) fn needs_a_value(&mut self, what: &str, value: &Expr) -> bool {
+        let given = self.recorded(value.span).map(|ty| self.checker.settled(&ty));
+        if given != Some(Type::Unit) {
+            return false;
+        }
+        let message = format!("{what} nothing: what it calls gives back nothing");
+        self.error(Diagnostic::new(message, value.span).with_help("call it on a line of its own"));
+        true
+    }
+
     /// An f-string, or a collection written out or built by a comprehension. A function by name in
     /// one is held as its function type, so another that takes and gives back the same can go where
     /// it is.
     fn written_out(&mut self, expr: &Expr) -> Type {
         let ty = self.written_out_kind(expr);
+        let (what, parts): (&str, Vec<&Expr>) = match &expr.kind {
+            ExprKind::List(items) => ("this list", items.iter().collect()),
+            ExprKind::Set(items) => ("this set", items.iter().collect()),
+            ExprKind::Tuple(items) => ("this tuple", items.iter().collect()),
+            ExprKind::Dict(pairs) => {
+                ("this dict", pairs.iter().flat_map(|(key, value)| [key, value]).collect())
+            }
+            ExprKind::Comprehension { elem, value, .. } => {
+                ("this", std::iter::once(elem.as_ref()).chain(value.as_deref()).collect())
+            }
+            _ => ("", Vec::new()),
+        };
+        if parts.into_iter().any(|part| self.needs_a_value(&format!("{what} would hold"), part)) {
+            return Type::Unknown;
+        }
         let ty = self.checker.with_function_types(&ty);
         if let Some(problem) = crate::program::optional_inside(&self.checker.settled(&ty), expr.span) {
             self.error(problem);
@@ -1608,6 +1668,8 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         self.push(true);
+        // Its parameters' types may differ each time it's looked at, and so what's inside it.
+        let peeked = self.peeked.take();
         let mut known = Vec::new();
         for (at, param) in params.iter().enumerate() {
             let given = types.get(at).cloned();
@@ -1637,6 +1699,7 @@ impl FnCx<'_> {
             returned => returned,
         });
         let mut returns = self.expr_where(body, returned.as_ref());
+        self.peeked = peeked;
         let errors = std::mem::replace(&mut self.errors, around);
         self.arrows_open.pop();
         self.arrows -= 1;
@@ -1811,15 +1874,16 @@ fn gives_nothing_or_leaves(instead: &Type, last: &fennec_syntax::Stmt, except: b
     };
     let word = if except { "except" } else { "else" };
     let message = format!(
-        "this `{word}` block must give {wanted} or leave; its last line {} gives nothing",
+        "this `{word}` block must give {wanted} or leave; its last line{} gives nothing",
         line_shown(last)
     );
     Diagnostic::new(message, last.span).with_help("add a value, or `return`, `fail`, `break` or `continue`")
 }
 
-/// A line as a message shows it, short: `log.warn(...)`, `total = ...`, or what kind of line it is.
+/// A line as a message shows it, short: `log.warn(...)`, `total = ...`, or what kind of line it is,
+/// after a space. Nothing for one with no short name.
 fn line_shown(line: &fennec_syntax::Stmt) -> String {
-    match &line.kind {
+    let shown = match &line.kind {
         StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. }) => fennec_syntax::dotted(callee)
             .map_or_else(|| "a call".to_owned(), |called| format!("`{called}(...)`")),
         StmtKind::Assign { target, .. } => fennec_syntax::dotted(target)
@@ -1829,8 +1893,9 @@ fn line_shown(line: &fennec_syntax::Stmt) -> String {
         StmtKind::While { .. } => "a `while` loop".to_owned(),
         StmtKind::With { .. } => "a `with` block".to_owned(),
         StmtKind::Pass => "`pass`".to_owned(),
-        _ => "this".to_owned(),
-    }
+        _ => return String::new(),
+    };
+    format!(" {shown}")
 }
 
 /// A plain `else` on what can fail as well as give `None`, which would handle both.

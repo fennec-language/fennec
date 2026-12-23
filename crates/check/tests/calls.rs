@@ -975,3 +975,28 @@ fn a_default_that_isnt_a_literal_needs_its_type() {
         ]
     );
 }
+
+/// A value by position after one by name goes in the first field not yet reached by position, as an
+/// argument does. In `Three(c=3, 5)` the 5 went in `b`, since it's written second.
+#[test]
+fn a_value_after_a_named_one_goes_where_an_argument_would() {
+    let program = "
+        struct Whole:
+            a: int
+            b: str
+            c: float
+
+        enum Shape:
+            Box(wide: int, name: str)
+            Dot
+
+        def main(stdout: Stdout):
+            stdout.print(Whole(c=0.5, 1, \"x\"), Whole(b=\"x\", 1, c=0.5))
+            stdout.print(Shape.Box(name=\"x\", 1))
+            stdout.print(Whole(a=1, 2, c=0.5))
+    ";
+    assert_eq!(
+        problems(program),
+        ["`Whole` needs a value for `b` @ Whole(a=1, 2, c=0.5)", "this field is given twice @ 2"]
+    );
+}

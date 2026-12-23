@@ -30,7 +30,10 @@ impl FnCx<'_> {
     /// body's or a `match` arm's is.
     pub(crate) fn block(&mut self, stmts: &[Stmt], used: bool) -> Flow {
         self.push(false);
+        // A loop's body may be looked at more than once, with its names' types known better.
+        let peeked = self.peeked.take();
         let flow = self.stmts(stmts, used);
+        self.peeked = peeked;
         self.pop();
         flow
     }

@@ -273,7 +273,8 @@ fn entry_of(dict: u64, key: u64) -> (i64, usize) {
             return None;
         };
         let mask = usize::try_from(*block.get(4)?).ok()?;
-        let word = super::super::DICT_HEADER_WORDS + mask + 1 + entry * layout.width();
+        let word =
+            super::super::DICT_HEADER_WORDS + super::super::slot_words(mask + 1) + entry * layout.width();
         Some((signed(dict + 8 * u64::try_from(word).ok()?), word + layout.value_at()))
     })
     .unwrap()

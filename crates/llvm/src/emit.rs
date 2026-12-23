@@ -6284,14 +6284,22 @@ def main(stdout: Stdout):
         Ok(())
     }
 
-    /// A new struct key compared by its words goes into a dict that's alone, with room, by
-    /// compiled code itself, and only to the runtime otherwise.
+    /// A new struct key whose words say what's equal goes into the entry of a dict that's alone, with
+    /// room, by compiled code itself, making no block, and only to the runtime otherwise. So does
+    /// one in a dict that holds its values in its entries too.
     #[test]
     fn a_new_struct_key_is_added_natively() -> Result<(), String> {
         let source = "struct Cell:\n    x: int\n    y: int\n\ndef main(stdout: Stdout):\n    mut seen: dict[Cell, int] = {}\n    for i in range(10):\n        seen[Cell(x=i, y=i)] = i\n    stdout.print(len(seen))\n";
         let text = text_of(source, "main")?;
-        assert!(text.contains("call i1 @fen_add_plain("), "{text}");
-        assert!(text.contains("call ptr @fennec_dict_set("), "{text}");
+        assert!(text.contains("call i1 @fen_add_words2("), "{text}");
+        assert!(text.contains("call ptr @fennec_dict_set_key("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_alloc(", &text);
+        let in_entry =
+            source.replace("dict[Cell, int]", "dict[Cell, Cell]").replace("] = i", "] = Cell(x=i, y=0)");
+        let text = text_of(&in_entry, "main")?;
+        assert!(text.contains("call ptr @fen_add_words2_e5("), "{text}");
+        assert!(text.contains("call ptr @fennec_dict_set_words_key("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_alloc(", &text);
         Ok(())
     }
 
@@ -6301,7 +6309,7 @@ def main(stdout: Stdout):
     fn a_new_int_key_is_added_natively() -> Result<(), String> {
         let source = "def main(stdout: Stdout):\n    mut seen: dict[int, int] = {}\n    for i in range(10):\n        seen[i * 7] = i\n    stdout.print(len(seen))\n";
         let text = text_of(source, "main")?;
-        assert!(text.contains("call i1 @fen_add_plain("), "{text}");
+        assert!(text.contains("call i1 @fen_add_int("), "{text}");
         assert!(text.contains("call ptr @fennec_dict_set("), "{text}");
         Ok(())
     }
@@ -6313,7 +6321,7 @@ def main(stdout: Stdout):
     fn a_new_int_key_with_its_value_in_the_entry_is_added_natively() -> Result<(), String> {
         let source = "struct Visit:\n    cost: int\n    came_from: int\n\ndef main(stdout: Stdout):\n    mut seen = dict[int, Visit]()\n    for i in range(10):\n        seen[i * 7] = Visit(cost=i, came_from=i - 1)\n    stdout.print(len(seen))\n";
         let text = text_of(source, "main")?;
-        assert!(text.contains("call ptr @fen_add_entry_e4("), "{text}");
+        assert!(text.contains("call ptr @fen_add_int_e4("), "{text}");
         assert!(text.contains("call ptr @fennec_dict_set_words("), "{text}");
         Ok(())
     }
@@ -6356,7 +6364,7 @@ def main(stdout: Stdout):
             (
                 "shapes",
                 &[
-                    "@\"d_Plain(Spot)_Int\"",
+                    "@\"d_InPlace(Spot)_Int\"",
                     "@\"d_Text_InPlace(Info)\"",
                     "@\"d_Text_Block(List(Int))\"",
                     "@\"fen_drop_Twig\"",

@@ -189,6 +189,11 @@ pub extern "C" fn block(a: u64, b: u64, c: u64) -> i64 {
     })
 }
 
+/// A string's block, with the owner its header had: a new one for text held in the header itself.
+pub(super) fn taken_as_block(state: &mut State, header: [u64; 3]) -> u64 {
+    block_of(&header).unwrap_or_else(|| block_of_inline(state, &header).cast_unsigned())
+}
+
 /// A header's bytes where they are, as `bytes_of` gives them, and how many characters they make:
 /// a block keeps its count, and an inline header's are its bytes that don't carry on one before
 /// them, as its bytes are a string's, already UTF-8.

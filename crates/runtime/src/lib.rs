@@ -95,6 +95,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_set_clear",
     "fennec_set_remove",
     "fennec_set_remove_header",
+    "fennec_set_remove_key",
     "fennec_list_new",
     "fennec_list_constant",
     "fennec_list_with_room",
@@ -167,6 +168,10 @@ pub const NEVER_FAIL: &[&str] = &[
     // `with`, which sets no flag, and stops the program as a bug for a dict of one-word values.
     "fennec_dict_set_words",
     "fennec_dict_set_words_header",
+    // The same, and `fennec_dict_set`, for a dict that holds its keys in its entries: the key's
+    // words come in that buffer too.
+    "fennec_dict_set_key",
+    "fennec_dict_set_words_key",
     // Tells a lock's log of the value in one entry before it's changed where it is. It runs
     // under `with`, gives nothing back, and saves nothing for a dict no log marked.
     "fennec_lock_save_entry",
@@ -433,6 +438,11 @@ export! {
     fennec_dict_set_words_header(a0: i64, a1: u64, a2: u64, a3: u64) -> i64 => dicts::set_in_place_header(a0, a1, a2, a3);
     fennec_dict_pop_words(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => dicts::pop_in_place(a0, a1, a2, a3);
     fennec_dict_pop_words_header(a0: i64, a1: u64, a2: u64, a3: u64, a4: i64, a5: i64) -> i64 => dicts::pop_in_place_header(a0, a1, a2, a3, a4, a5);
+    fennec_dict_set_key(a0: i64, a1: i64, a2: i64) -> i64 => dicts::set_by_key(a0, a1, a2);
+    fennec_dict_set_words_key(a0: i64) -> i64 => dicts::set_in_place_by_key(a0);
+    fennec_dict_pop_key(a0: i64, a1: i64, a2: i64) -> i64 => dicts::pop_by_key(a0, a1, a2);
+    fennec_dict_pop_words_key(a0: i64, a1: i64, a2: i64) -> i64 => dicts::pop_in_place_by_key(a0, a1, a2);
+    fennec_dict_missing_key(a0: i64, a1: i64, a2: i64) => dicts::missing_by_key(a0, a1, a2);
     fennec_stop(a0: i64, a1: i64, a2: i64) => checks::stop(a0, a1, a2);
     fennec_proof_broken(a0: i64, a1: i64, a2: i64) => checks::proof_broken(a0, a1, a2);
     fennec_bytes_new(a0: i64) -> i64 => bytes::new(a0);
@@ -478,6 +488,7 @@ export! {
     fennec_list_slice(a0: i64, a1: i64, a2: i64) -> i64 => lists::slice(a0, a1, a2);
     fennec_set_remove(a0: i64, a1: i64) -> i64 => dicts::set_remove(a0, a1);
     fennec_set_remove_header(a0: i64, a1: u64, a2: u64, a3: u64) -> i64 => dicts::set_remove_header(a0, a1, a2, a3);
+    fennec_set_remove_key(a0: i64) -> i64 => dicts::set_remove_by_key(a0);
     fennec_set_clear(a0: i64) -> i64 => dicts::set_clear(a0);
     fennec_shared_new(a0: i64) -> i64 => guarded::shared_new(a0);
     fennec_replay_lock(a0: i64, a1: i64) => guarded::replay_lock(a0, a1);

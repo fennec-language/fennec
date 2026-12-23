@@ -81,6 +81,7 @@ generic_pairs_saved.fen
 graph.fen
 held_twice.fen
 hello.fen
+http_no_body.fen
 http_server.fen
 http_strict.fen
 id_in_a_map.fen
@@ -166,6 +167,7 @@ projects/notes_api
 projects/packages
 projects/shadowing
 quoted_text_in_any_language.fen
+quotes_in_fstring_braces.fen
 ref_items_kept.fen
 ref_names_swapped.fen
 ref_places.fen

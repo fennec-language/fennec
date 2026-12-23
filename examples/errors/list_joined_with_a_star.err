@@ -1,0 +1,7 @@
+error: Fennec doesn't unpack with `*`
+ --> examples/errors/list_joined_with_a_star.fen:2:22
+  |
+2 |     stdout.print([1, *[2, 3]])
+  |                      ^^
+  |
+  = help: take the parts by place, as `first = items[0]` and `rest = items[1:]`, join lists with `+`, or pass the list itself

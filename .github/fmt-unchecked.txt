@@ -76,6 +76,7 @@ examples/errors/keyword_local.fen	# an example of the syntax error "expected a v
 examples/errors/keyword_where_value_expected.fen	# an example of the syntax error "`if` doesn't give a value over several lines", pinned in its .err
 examples/errors/kwargs.fen	# an example of the syntax error "Fennec doesn't have `**options`", pinned in its .err
 examples/errors/lambda.fen	# an example of the syntax error "Fennec doesn't have `lambda`", pinned in its .err
+examples/errors/list_joined_with_a_star.fen	# an example of the syntax error "Fennec doesn't unpack with `*`", pinned in its .err
 examples/errors/match_in_brackets.fen	# an example of the syntax error "a `match`'s cases can't be read here", pinned in its .err
 examples/errors/match_with_an_else.fen	# an example of the syntax error "expected `:`, found `else`", pinned in its .err
 examples/errors/missing_paren.fen	# an example of the syntax error "expected `)`, found `stdout`", pinned in its .err

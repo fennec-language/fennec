@@ -779,9 +779,14 @@ impl Lexer<'_> {
     fn escaped_quotes(&self, inside: usize, written: &str) -> Option<Diagnostic> {
         let mut quoted = false;
         let mut wrong = Vec::new();
-        for (at, c) in written.char_indices() {
+        let mut chars = written.char_indices();
+        while let Some((at, c)) = chars.next() {
             match c {
-                '\\' if !quoted || !wrong.is_empty() => {
+                // Inside a string, `\"` is the string's own, as anywhere else.
+                '\\' if quoted && wrong.is_empty() => {
+                    chars.next();
+                }
+                '\\' => {
                     if written.get(at + 1..).is_some_and(|rest| rest.starts_with('"')) {
                         wrong.push(inside + at);
                     }
@@ -837,9 +842,6 @@ impl Lexer<'_> {
             });
         };
         let source = self.source.get(expr_start..spec_start.unwrap_or(end)).unwrap_or("").to_owned();
-        if let Some(escaped) = self.escaped_quotes(expr_start, &source) {
-            return Err(escaped);
-        }
         self.pos = end + 1;
         let spec = spec_start.and_then(|at| self.source.get(at + 1..end)).map(str::to_owned);
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
@@ -1164,6 +1166,8 @@ mod tests {
         let (said, help, fixes) = wrong("x = f\"{f(\\\"x\\\")} and {y}\"\n", "\\\"x");
         assert_eq!(said, "a string inside `{}` needs no `\\` before its `\"`s");
         assert_eq!((help.as_str(), fixes), ("write `{f(\"x\")}`", 2));
+        // In a string inside the `{}`, it's the string's own.
+        assert!(lex("x = f\"{f(\"a \\\"b\\\" c\")} and {y}\"\n", 0).is_ok());
     }
 
     #[test]

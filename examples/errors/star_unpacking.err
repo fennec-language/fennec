@@ -4,4 +4,4 @@ error: Fennec doesn't unpack with `*`
 3 |     first, *rest = numbers
   |            ^^^^^
   |
-  = help: take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself
+  = help: take the parts by place, as `first = items[0]` and `rest = items[1:]`, join lists with `+`, or pass the list itself

@@ -699,7 +699,12 @@ impl Parser {
             {
                 return Err(self.python_lambda(span));
             }
-            Tok::P(Punct::Star | Punct::StarStar) if matches!(self.peek(), Tok::Name(_)) => {
+            Tok::P(Punct::Star | Punct::StarStar)
+                if matches!(
+                    self.peek(),
+                    Tok::Name(_) | Tok::P(Punct::LBracket | Punct::LBrace | Punct::LParen)
+                ) =>
+            {
                 return Err(python_unpacking(&token.tok, span.to(self.span())));
             }
             Tok::Name(name) => ExprKind::Name(name),
@@ -898,10 +903,10 @@ pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
 fn python_unpacking(star: &Tok, span: Span) -> Diagnostic {
     if matches!(star, Tok::P(Punct::StarStar)) {
         return Diagnostic::new("Fennec doesn't unpack with `**`", span)
-            .with_help("name each argument, as `configure(width=3)`");
+            .with_help("name each argument, as `configure(width=3)`; to join dicts, write `mut both = left`, then `both.update(right)`");
     }
     Diagnostic::new("Fennec doesn't unpack with `*`", span).with_help(
-        "take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
+        "take the parts by place, as `first = items[0]` and `rest = items[1:]`, join lists with `+`, or pass the list itself",
     )
 }
 

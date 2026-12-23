@@ -4,6 +4,9 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A server's 204 and 304 answers have no body,** as HTTP has it. One given a body sent it, and a client took it for the start of its next answer. A status that can't be an answer's, as 99 or 1000, is a 500.
+- **A string with a quote in it can go inside an f-string's `{}`,** as `f"{tag("a \"b\" c")}"`. Two `\"`s in one were taken for a mistake.
+- **Security: `html.render` checks a link whole, whichever part of it a value is.** `<a href="{scheme}://{host}">` let a `scheme` of `javascript` make a link that ran a script, as did a value inside a `javascript:` link of the template's, one after the first in an animation's `values`, and a refresh like `0 url=javascript:...`. Each is refused now.
 - **`unused-else` is a new lint,** for `names[0] else "none"` and `max(sizes) else 0`. The left side is never None: it stops the program when there's nothing there, so the `else` was never used, with nothing said.
 - **More of Python's and Rust's spellings are named in what's said,** `b"abc"`, `except return None`, `case .Moved(..)` and `type Pairs[T] = ...` among them, and a loop with two names over a list or a `Table` says to use `enumerate(names)` or `units.items()`. `whole ^ small` on an `int` and a `u8` says they don't mix, not that `^` works on ints.
 - **An arrow function can hold any number of the names around it.** One near the start of a function that held several texts, lists and structs together could stop the build with an internal error.

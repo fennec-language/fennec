@@ -10,6 +10,7 @@ use fennec_syntax::BinOp;
 
 use crate::emit::Emit;
 use crate::kinds::Kind;
+use crate::text::Room;
 
 /// `fen_same_at(text, length, start, word, size)`: whether the `size` bytes at `word` are the
 /// bytes at `text + start`, for a text of `length` bytes. It reads nothing unless
@@ -556,7 +557,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{differs} = xor i1 {same}, true"));
                 Ok(differs)
             }
-            BinOp::Add => Ok(self.header_concat(a, b)),
+            BinOp::Add => Ok(self.header_concat(a, b, Room::Exact)),
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                 let cc = match op {
                     BinOp::Lt => "slt",
@@ -633,8 +634,8 @@ impl Emit<'_, '_, '_> {
     }
 
     /// `a + b`: done in place in the words when both are inline and the result fits, and
-    /// otherwise as one text made at the size of both, with nothing boxed first.
-    fn header_concat(&mut self, a: &str, b: &str) -> String {
+    /// otherwise as one text made with `room` for both, with nothing boxed first.
+    fn header_concat(&mut self, a: &str, b: &str, room: Room) -> String {
         let (a_block, b_block) = (self.header_in_block(a), self.header_in_block(b));
         let (a_length, b_length) = (self.inline_length(a), self.inline_length(b));
         let (either, total, fits, quick) = (self.temp(), self.temp(), self.temp(), self.temp());
@@ -652,7 +653,7 @@ impl Emit<'_, '_, '_> {
         let words_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&runtime);
-        let joined = self.joined_texts(&[a, b]);
+        let joined = self.joined_texts(&[a, b], room);
         let runtime_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
@@ -664,7 +665,8 @@ impl Emit<'_, '_, '_> {
     }
 
     /// `text += more` on a local that owns its string: a string in a block grows in place when
-    /// nothing else holds it and it has room; anything else is joined.
+    /// nothing else holds it and it has room. One held inline is joined, with room for as much again
+    /// if it no longer fits in a header: what's added to once mostly is again.
     pub(crate) fn header_append(&mut self, dest: fennec_ir::LocalId, a: &str, b: &str) -> Result<(), String> {
         let in_block = self.header_in_block(a);
         let (grow, join, done) =
@@ -687,7 +689,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("store {HEADER} {header}, ptr {slot}"));
         self.line(&format!("br label %{done}"));
         self.start_block(&join);
-        let joined = self.header_concat(a, b);
+        let joined = self.header_concat(a, b, Room::ToGrow);
         self.assign(dest, &joined)?;
         self.line(&format!("br label %{done}"));
         self.start_block(&done);

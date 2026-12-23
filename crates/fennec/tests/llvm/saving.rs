@@ -435,9 +435,10 @@ fn json_dumps_grows_its_text_in_place() -> std::io::Result<()> {
     let (big, big_bytes) = allocated(40_000)?;
     // A handful, whatever the count: the list, the text and its few regrowths.
     assert!(small < 100 && big < 100, "{small} and {big} allocations");
-    // Four times the items, at most about four times the bytes, where copying the text for each
-    // item made it sixteen times.
-    assert!(big_bytes < small_bytes * 6, "{small_bytes} bytes, then {big_bytes}");
+    // Four times the items take four times the bytes, and up to twice that where the longer text
+    // has just doubled its room and the shorter one is about to. Copying the text for each item
+    // made it sixteen times.
+    assert!(big_bytes < small_bytes * 8, "{small_bytes} bytes, then {big_bytes}");
     Ok(())
 }
 

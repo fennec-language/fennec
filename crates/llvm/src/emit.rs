@@ -5604,12 +5604,14 @@ def main(stdout: Stdout):
     in_field(ref note, \"a\")
     stdout.print(in_local(\"b\"), anew(note, \"c\"))
 ";
+        // One name, so the text that mustn't have it is asked for what the others have.
+        let grows = "@fen_text_grown(";
         for function in ["in_field", "in_local"] {
             let text = text_of(source, function)?;
-            assert!(text.contains("@fennec_str_append("), "{function}: {text}");
+            assert!(text.contains(grows), "{function}: {text}");
         }
         let text = text_of(source, "anew")?;
-        crate::absent::assert_absent(&text, "@fennec_str_append(", &text);
+        assert!(!text.contains(grows), "{text}");
         Ok(())
     }
 

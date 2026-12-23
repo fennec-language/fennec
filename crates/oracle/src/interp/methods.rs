@@ -353,7 +353,7 @@ impl Interp {
                         return unsupported("a Duration without its nanoseconds");
                     };
                     let nanos = u64::try_from(*nanos).unwrap_or(0);
-                    self.set_slept(self.slept()?.saturating_add(nanos))?;
+                    self.sleep(nanos)?;
                     Ok(Value::Unit)
                 }
                 _ => unsupported("`clock.sleep` of something other than a Duration"),

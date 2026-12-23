@@ -1,0 +1,55 @@
+# A launched task whose own task fails is stopped as `main` would be: its wait is cut short, the
+# failure comes out of its `with launch` line, and it goes on, as nothing told it to end. So its
+# crash, later, still is one.
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+error Refused:
+    code: int
+
+def refusing(clock: Clock, code: int) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=code)
+
+def sleeping(clock: Clock) fails Crashed | Refused:
+    with launch(() => refusing(clock, code=1))?:
+        clock.sleep(10s)
+
+def listening(inbox: Inbox[int], clock: Clock) fails Crashed | Refused:
+    with launch(() => refusing(clock, code=2))?:
+        _ = inbox.receive()
+
+# Works without a wait until its task has failed, so its pieces are never begun.
+def counting(clock: Clock) fails Crashed | Refused:
+    with launch(() => refusing(clock, code=3))?:
+        start = clock.now()
+        while clock.now() - start < 200ms:
+            pass
+        _ = [piece(number, clock) for number in parallel(range(4))]
+
+def piece(number: int, clock: Clock) -> int:
+    clock.sleep(1ms)
+    return number
+
+def working(inbox: Inbox[int], clock: Clock, back: Sender[str]) fails Closed:
+    sleeping(clock) except why:
+        back.send(f"asleep: {why}")?
+    listening(inbox, clock) except why:
+        back.send(f"listening: {why}")?
+    counting(clock) except why:
+        back.send(f"counting: {why}")?
+    for number in inbox:
+        back.send(f"went on, and heard {number}")?
+        assert number == 0
+
+def asked(clock: Clock, stdout: Stdout) fails Closed | Crashed:
+    with channel[str](size=1) as said:
+        back = said.sender()
+        with launch((inbox) => working(inbox, clock=clock, back=back))? as sends:
+            for _ in range(3):
+                stdout.print(said.receive() else "nothing")
+            sends.send(7)?
+            stdout.print(said.receive() else "nothing")
+
+def main(clock: Clock, stdout: Stdout):
+    asked(clock, stdout) except why:
+        stdout.print(f"failed: {why}")

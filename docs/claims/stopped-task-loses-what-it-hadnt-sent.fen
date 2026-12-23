@@ -1,0 +1,38 @@
+# What a stopped task hadn't sent is lost, and a task with a `with launch` of its own sends it all:
+# its block has ended before the other task fails.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+error Refused:
+    code: int
+
+def refuses() fails Refused:
+    fail Refused(code=7)
+
+# Sends 1 and 2, each once it's told to go on.
+def works(go: Channel[int], out: Sender[int]) fails Closed:
+    for number in [1, 2]:
+        _ = go.receive()
+        out.send(number)?
+
+def together(go: Channel[int], out: Channel[int], stdout: Stdout) fails Closed | Crashed | Refused:
+    with launch(() => works(go, out.sender()))?:
+        go.send(0)?
+        stdout.print("together", out.receive() else -1)
+        with launch(() => refuses())?:
+            stdout.print("together", out.receive() else -1)
+
+def apart(go: Channel[int], out: Channel[int], stdout: Stdout) fails Closed | Crashed | Refused:
+    with launch(() => works(go, out.sender()))?:
+        go.send(0)?
+        go.send(0)?
+    stdout.print("apart", out.receive() else -1)
+    stdout.print("apart", out.receive() else -1)
+    with launch(() => refuses())?:
+        pass
+
+def main(stdout: Stdout):
+    with channel[int](size=2) as go, channel[int](size=2) as out:
+        together(go, out=out, stdout=stdout) except why:
+            stdout.print(why)
+        apart(go, out=out, stdout=stdout) except why:
+            stdout.print(why)

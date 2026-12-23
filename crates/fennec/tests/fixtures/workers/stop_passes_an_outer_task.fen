@@ -1,0 +1,26 @@
+# A task launched inside another's block fails: the code is stopped, the failure comes out of the
+# inner `with launch` line, and passing out through the outer block, it stops that block's task,
+# which was waiting on its inbox.
+from std.concurrent import Closed, Crashed, Inbox
+
+error Refused:
+    code: int
+
+def refusing(clock: Clock) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=3)
+
+def listening(inbox: Inbox[int], stdout: Stdout):
+    for number in inbox:
+        stdout.print("heard", number)
+
+def nested(clock: Clock, stdout: Stdout) fails Closed | Crashed | Refused:
+    with launch((inbox) => listening(inbox, stdout))? as sends:
+        sends.send(1)?
+        with launch(() => refusing(clock))?:
+            clock.sleep(10s)
+            sends.send(2)?
+
+def main(clock: Clock, stdout: Stdout):
+    nested(clock, stdout) except why:
+        stdout.print(f"failed: {why}")

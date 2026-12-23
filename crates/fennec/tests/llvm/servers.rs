@@ -158,10 +158,9 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     Ok(())
 }
 
-/// A server's round that launched a task that crashed is cut short as `main` would be, once nothing
-/// under it is at work: its own tasks are all that's under it, so another round computing beside it
-/// keeps nothing going. Counted over every round, a busy server would never quiet down, and the
-/// round would wait for good.
+/// A server's round whose task crashed is stopped as `main` would be: its wait is cut short at once,
+/// and the crash comes out of its `with launch` line, while another round computes beside it. The
+/// stop is the round's alone, since each round has a launcher of its own.
 #[cfg(unix)]
 #[test]
 fn a_round_s_crashed_task_cuts_its_waits_short_while_other_rounds_work() -> std::io::Result<()> {
@@ -218,19 +217,18 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     crashed.write_all(b"GET /crash HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut answered = String::new();
     crashed.read_to_string(&mut answered)?;
-    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    assert!(answered.ends_with("\r\n\r\nnothing, then the task crashed"), "{answered}");
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
-/// A server's round whose task crashed, beside one of its own reading a socket with `stop_after`,
-/// is answered once that bound is up, while another round computes: the bound is the round's, as
-/// its tasks are. Before, the reader held the round's wait for good.
+/// A server's round whose task crashed, beside one of its own reading a socket, is answered while
+/// another round computes: the reader, launched after the task that crashed, is stopped at once, so
+/// it doesn't hold the round's wait, and the crash comes out of the `with launch` line.
 #[cfg(unix)]
 #[test]
-fn a_round_s_crashed_block_waits_on_its_bounded_task_only_that_long_while_other_rounds_work()
--> std::io::Result<()> {
+fn a_round_s_crashed_block_stops_its_reading_task_while_other_rounds_work() -> std::io::Result<()> {
     use std::io::{Read as _, Write as _};
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
@@ -292,7 +290,7 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     crashed.write_all(b"GET /crash HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n")?;
     let mut answered = String::new();
     crashed.read_to_string(&mut answered)?;
-    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    assert!(answered.ends_with("\r\n\r\nnothing, then the task crashed"), "{answered}");
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     Ok(())

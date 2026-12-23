@@ -954,15 +954,19 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
   If it's still running after `stop_after`, every wait it's in is cut short, socket and stdin reads included. <!-- claim: if-still-running-after-stop -->
   A wait cut short by a stop ends the task quietly, with no failure reported, since the stop was asked for. <!-- claim: wait-cut-short-stop-ends -->
   A block that failed cuts them short at once. <!-- claim: block-failed-cuts-them-short -->
-- A task's failure comes out where its `with launch` block ends, and a crash comes out as `Crashed`. <!-- claim: task-failure-comes-out-where -->
-  A crash ends only its own task. <!-- claim: crash-ends-only-own-task -->
+- A task's failure comes out of its `with launch` line, and a crash comes out as `Crashed`. <!-- claim: task-failure-comes-out-where -->
+  A crash ends its own task, not the program, and stops its block's others as a failure does, below. <!-- claim: crash-ends-only-own-task -->
   Its report goes to standard error as it happens: the first line is `error: a task crashed: ...`, and the last says where the task was launched, or that it was serving a connection, since the program goes on. <!-- claim: report-goes-standard-error-as -->
   The HTTP server answers that request with a 500. <!-- claim: http-server-answers-request-with -->
 - A task's inbox closes when the task ends, however it ends, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
   The inbox is the task's own: it closes then, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
-  A task that fails or crashes ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
-  A task that's computing, or waiting on something outside the program, keeps them open: for as long as it works, or, launched with `stop_after`, for at most that long after the crash. <!-- claim: task-computing-waiting-something-outside -->
-  A `receive` then gives `None` and a `send` fails with `Closed`, so the block reaches its end, and the failure or crash comes out there. <!-- claim: receive-then-gives-none-send -->
+- A task that fails or crashes stops its block's code at once: each wait the code is in, or comes to, is cut short, sleeps and socket and stdin reads included, and the failure comes out of the `with launch` line once the block's cleanups have run. <!-- claim: task-fails-crashes-stops-block -->
+  Code that's computing runs on until it next waits. <!-- claim: code-computing-runs-on-until -->
+  The block's other tasks are stopped too: one launched inside the block at once, and one launched before it as the failure passes its own block's end. <!-- claim: block-other-tasks-stopped-too -->
+  What they hadn't sent by then is lost, so give each task whose results you want in full a `with launch` of its own. <!-- claim: what-they-hadnt-sent-by -->
+  When more than one of a block's tasks has failed, the first launched comes out, and the others are notes on it. <!-- claim: more-than-one-block-tasks -->
+  A cleanup after the stop may still wait for a second, and then its waits are cut short too. <!-- claim: cleanup-after-stop-may-still -->
+  The block's end still waits for its task to end, so beside a task that never waits, the failure never comes out. <!-- claim: block-end-still-waits-task -->
 - **A crash inside `lock x as ref s:` rolls back.** <!-- claim: crash-inside-lock-x-as -->
   The runtime puts back every value the block changed, in reverse order, and then releases the lock, so nobody ever sees a half-change. <!-- claim: runtime-puts-back-every-value -->
   A `fail` or `?` leaving `lock ... as ref` does too, so a write lock either finishes or has no effect, as a database transaction does, while `return`, `break` and `continue` keep the changes. <!-- claim: fail-leaving-lock-as-ref -->

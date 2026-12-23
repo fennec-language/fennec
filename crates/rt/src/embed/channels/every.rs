@@ -276,10 +276,6 @@ pub(super) fn next(channel: &Arc<Channel>, listener: i64, timeout_ns: i64) -> Re
                 return Err(TIMED_OUT);
             }
             Waited::Stopped => return Err(super::stopped(channel, "receive")),
-            Waited::CutShort => {
-                super::met(channel, "receive", CLOSED);
-                return Err(CLOSED);
-            }
         }
     }
 }

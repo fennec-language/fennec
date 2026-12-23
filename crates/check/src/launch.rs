@@ -525,11 +525,9 @@ fn source_text(inbox: bool) -> String {
         Some("    mut nanos__made = -1".to_owned()),
         // A negative one has already run out: -1 would be no limit at all.
         Some("    if stop_after is not None: nanos__made = max(stop_after.nanos, 0)".to_owned()),
-        // With its inbox, which closes when the task crashes or fails, as nothing reads it then,
-        // and its `stop_after`, which also bounds how long it keeps the block's waits open after
-        // another of its tasks crashes.
+        // With its inbox, which closes when the task ends, as nothing reads it then.
         Some(format!(
-            "    started__made = intrinsics.launch(task__placeholder, {}, nanos__made)",
+            "    started__made = intrinsics.launch(task__placeholder, {})",
             if inbox { "channel__made" } else { "0" }
         )),
         // Above the `lend`, since its `except:` is written in at each place the block can fail.

@@ -109,6 +109,12 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_list_sorted_by",
     "fennec_list_sort",
     "fennec_list_sort_by",
+    // By a function comparing two numbers, texts, or lists or tuples of them, which can't fail: a
+    // type's own `<` sorts through the standard library instead.
+    "fennec_list_sorted_with",
+    "fennec_list_sorted_by_keys_with",
+    "fennec_list_sort_with",
+    "fennec_list_sort_by_keys_with",
     "fennec_list_reverse",
     "fennec_str_with_room",
     "fennec_str_concat",
@@ -412,6 +418,7 @@ export! {
     fennec_round_places(a0: f64, a1: i64) -> f64 => checks::round_places(a0, a1);
     fennec_float_text(a0: f64) -> i64 => strings::float_text(a0);
     fennec_block_text(a0: i64) -> i64 => strings::shown_text(a0);
+    fennec_block_own_text(a0: i64) -> i64 => strings::own_shown_text(a0);
     fennec_own_text(a0: i64, a1: extern "C" fn(i64)) => heap::own_text(a0, a1);
     fennec_own_text_written(a0: u64, a1: u64, a2: u64) => heap::own_text_written(a0, a1, a2);
     fennec_str_code(a0: i64, a1: i64, a2: i64) -> i64 => strings::code(a0, a1, a2);

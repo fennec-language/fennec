@@ -1,7 +1,7 @@
 //! Types in expressions: conditions are bools, ints and floats don't mix, operators work on
 //! the types they're defined for, and indexing, slicing and looping fit what's indexed.
 
-use crate::{helps, in_main, problems};
+use crate::{helps, in_main, in_main_after, problems};
 
 #[test]
 fn conditions_need_bools() {
@@ -978,13 +978,67 @@ fn a_template_string_checks_its_values_where_it_goes() {
     );
 }
 
+/// A method an operator or a builtin calls takes what that passes and gives back what it needs, said
+/// where it's declared. Each of these checked, and then a call through it didn't build.
 #[test]
-fn a_types_own_equality_has_to_give_back_a_bool() {
-    let text = "struct Pair:\n    a: int\n\n    def ==(self, other: Pair) -> int:\n        return 1\n\ndef main(stdout: Stdout):\n    stdout.print(Pair(a=1) == Pair(a=2))\n";
-    assert_eq!(
-        problems(text),
-        ["`Pair`'s `def ==` gives back an int, so `==` can't use it @ Pair(a=1) == Pair(a=2)"]
-    );
+fn a_method_an_operator_calls_has_its_shape() {
+    let of = |method: &str| {
+        let gives = method.contains("->");
+        let body = if method.contains("Iterator") {
+            "yield 1"
+        } else if method.contains("-> bool") {
+            "return True"
+        } else if method.contains("-> int") {
+            "return 1"
+        } else if gives {
+            "return self"
+        } else {
+            "pass"
+        };
+        problems(&format!("struct Pair:\n    a: int\n\n    {method}:\n        {body}\n"))
+    };
+    let compares = "takes what's on its right and gives back a bool";
+    let combines = "takes what's on its right and gives back a value";
+    let indexes = "takes what's in the brackets and gives back the item there";
+    let sets = "takes `ref self`, what's in the brackets and the new item, and gives back nothing";
+    for (method, name, says) in [
+        ("def ==(self, other: Pair) -> int", "==", compares),
+        ("def ==(self) -> bool", "==", compares),
+        ("def ==(ref self, other: Pair) -> bool", "==", compares),
+        ("def <(self, other: Pair) -> int", "<", compares),
+        ("def <(self, other: Pair) -> bool?", "<", compares),
+        ("def -(self) -> Pair", "-", combines),
+        ("def +(self, other: Pair, more: Pair) -> Pair", "+", combines),
+        ("def +(self, ref other: Pair) -> Pair", "+", combines),
+        ("def +(self, other: Pair)", "+", combines),
+        ("def in(self) -> bool", "in", "takes an item and gives back a bool"),
+        ("def in(self, item: int) -> int", "in", "takes an item and gives back a bool"),
+        ("def len(self, at: int) -> int", "len", "takes only `self` and gives back an int"),
+        ("def iter(self) -> int", "iter", "takes only `self` and gives back an `Iterator`"),
+        ("def [](self) -> int", "[]", indexes),
+        ("def [](self, at: int, by: int) -> int", "[]", indexes),
+        ("def []=(ref self, at: int)", "[]=", sets),
+        ("def []=(self, at: int, value: int)", "[]=", sets),
+    ] {
+        let found = of(method);
+        let said = found.first().map_or("", String::as_str);
+        assert!(said.starts_with(&format!("`Pair`'s `def {name}` {says}")), "{method}: {found:?}");
+    }
+    for method in [
+        "def ==(self, other: Pair) -> bool",
+        "def <(self, other: int) -> bool",
+        "def -(self, by: int) -> Pair",
+        "def in(self, item: str) -> bool",
+        "def len(self) -> int",
+        "def iter(self) -> Iterator[int]",
+        "def [](self, at: (int, int)) -> int",
+        "def []=(ref self, at: str, value: int)",
+    ] {
+        assert_eq!(of(method), Vec::<String>::new(), "{method}");
+    }
+    // An alias of what's needed is that.
+    let alias = "type Sure = bool\n\nstruct Pair:\n    a: int\n\n    def ==(self, other: Pair) -> Sure:\n        return True\n";
+    assert_eq!(problems(alias), Vec::<String>::new());
 }
 
 #[test]
@@ -1106,11 +1160,11 @@ fn a_float_compared_as_not_itself_isnt_a_nan_test() {
     let empty: [&str; 0] = [];
     let held = "struct Unit:\n    speed = 1.5\n";
     assert_eq!(
-        crate::in_main_after(held, "x = 1.5\nstdout.print(x != x)"),
+        in_main_after(held, "x = 1.5\nstdout.print(x != x)"),
         ["`x != x` is always False, since NaN equals NaN here @ x != x"]
     );
     assert_eq!(
-        crate::in_main_after(held, "unit = Unit()\nstdout.print(unit.speed != unit.speed)"),
+        in_main_after(held, "unit = Unit()\nstdout.print(unit.speed != unit.speed)"),
         ["`unit.speed != unit.speed` is always False, since NaN equals NaN here @ unit.speed != unit.speed"]
     );
     for body in [
@@ -1119,9 +1173,9 @@ fn a_float_compared_as_not_itself_isnt_a_nan_test() {
         // An int can't be NaN, and the lint has what it means to compare one with itself.
         "x = 1\nstdout.print(x != x)",
     ] {
-        assert_eq!(crate::in_main_after(held, body), empty, "{body}");
+        assert_eq!(in_main_after(held, body), empty, "{body}");
     }
-    let found = crate::in_main_after(held, "x = 1\nstdout.print(x.is_nan())");
+    let found = in_main_after(held, "x = 1\nstdout.print(x.is_nan())");
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
@@ -1143,6 +1197,24 @@ fn a_dict_or_set_cant_hold_what_might_be_missing() {
     assert!(found.iter().any(|one| one.starts_with("a set can't hold optional items")), "{found:?}");
     let fields = problems("struct Book:\n    pages: dict[str, int?]\n");
     assert!(fields.iter().any(|one| one.starts_with(dict)), "{fields:?}");
+    // What one holds can come from a call, or from what's put in it later: `set(names)` of a
+    // `list[str?]` was built, and could crash.
+    let before = "def kept[T: Hashable](all: list[T]) -> set[T]:\n    return set(all)\n\ndef placed[T](all: list[T]) -> dict[int, T]:\n    return {at: one for at, one in enumerate(all)}\n";
+    let set = "a set can't hold optional items";
+    for (body, said) in [
+        ("held = set(all)", set),
+        ("held = set(one for one in all)", set),
+        ("mut held = set()\nfor one in all: held.add(one)", set),
+        ("held = [set(all)]", set),
+        ("held = placed(all)", dict),
+        ("mut held = {}\nheld[1] = all[0]", dict),
+        ("mut held = {}\nheld[all[0]] = 1", "a dict's keys can't be optional"),
+        ("held = kept(all)", "an int? isn't a `Hashable`: an int? can't be a dict's key or a set's item"),
+    ] {
+        let found = in_main_after(before, &format!("all = [1, None]\n{body}\nstdout.print(held)"));
+        assert_eq!(found.len(), 1, "{body}: {found:?}");
+        assert!(found.iter().any(|one| one.starts_with(said)), "{body}: {found:?}");
+    }
     // A list of optionals stays, and so does looking up what may be missing.
     let empty: [&str; 0] = [];
     assert_eq!(
@@ -1151,4 +1223,103 @@ fn a_dict_or_set_cant_hold_what_might_be_missing() {
         ),
         empty
     );
+}
+
+/// A function by name in a list, a generic's field or a `mut` name leaves room for any that takes
+/// and gives back the same, and for no other.
+#[test]
+fn a_function_by_name_leaves_room_for_any_like_it() {
+    let declarations = "struct Cell[T]:\n    held: T\n\n\
+                        def one() -> int:\n    return 1\n\ndef two() -> int:\n    return 2\n\n\
+                        def words(count: int) -> str:\n    return str(count)\n\n";
+    let fits = "mut steps = []\nsteps.append(one)\nsteps.append(two)\n\
+                mut cell = Cell(held=one)\ncell.held = two\nheld = cell.held\nstdout.print(held())\n\
+                mut turn = one\nturn = two\nstdout.print(turn())";
+    assert_eq!(in_main_after(declarations, fits), Vec::<String>::new());
+    let another = "mut steps = [one]\nsteps.append(words)\n\
+                   mut turn = one\nturn = words\nstdout.print(turn())";
+    assert_eq!(
+        in_main_after(declarations, another),
+        [
+            "`append`'s argument should be a () -> int, but this is a (int) -> str @ words",
+            "`turn` holds a () -> int, so it can't be given a (int) -> str @ turn",
+        ]
+    );
+}
+
+/// `.Case` is of the enum that goes where it's written, as each side of a one-line `if`, a default
+/// after `else`, what a function yields, what an arrow gives back and a comprehension's items do.
+#[test]
+fn a_case_takes_its_enum_from_where_each_of_these_goes() {
+    let text = "\
+enum Light:
+    On
+    Off
+
+enum Door:
+    Off
+    Shut
+
+def side(n: int) -> Light:
+    return .On if n == 0 else .Off
+
+def yields() -> Iterator[Light]:
+    yield .Off
+
+def main(stdout: Stdout):
+    n = 3
+    mut lights: list[Light] = [.Off if n == 3 else .On]
+    lights[0] = (.On if n == 1 else .Off) if n < 5 else .Off
+    first = lights.pop() else .Off
+    last: Light? = None
+    pick: (int) -> Light = k => .Off
+    made: list[Light] = [.Off for k in range(2)]
+    keyed: dict[str, Light] = {str(k): .Off for k in range(2)}
+    stdout.print(side(n), list(yields()), first, last else .Off, pick(1), made, keyed)
+    # Either may still be named on a side.
+    both: Light = Light.On if n == 1 else .Off
+    stdout.print(both)
+";
+    assert_eq!(problems(text), Vec::<String>::new());
+}
+
+/// A standard library enum this program doesn't import has no part in what a leading dot means:
+/// `std.concurrent`'s `Delivery` has a `One`, and so a program's own `.One` was refused, or was
+/// found to be its only one once built.
+#[test]
+fn a_case_isnt_of_an_enum_nothing_imports() {
+    let text = "\
+enum Kind:
+    One
+    Two
+
+def main(stdout: Stdout):
+    kinds = [.One, Kind.Two]
+    stdout.print(kinds)
+";
+    assert_eq!(problems(text), Vec::<String>::new());
+    let imported = format!("from std.concurrent import Delivery\n\n{text}");
+    assert_eq!(problems(&imported), ["more than one enum has a case called `One` @ .One"]);
+}
+
+/// A number written out takes the size it goes in as on each side of a one-line `if`, yielded, given
+/// back by an arrow and made by a comprehension.
+#[test]
+fn a_number_takes_its_size_from_where_each_of_these_goes() {
+    let text = "\
+def yields() -> Iterator[u8]:
+    yield 7
+
+def main(stdout: Stdout):
+    n = 3
+    red: u8 = 255 if n == 3 else 0
+    speed: f32? = 0.5 if n == 3 else None
+    pick: (int) -> u8 = k => 200
+    all: list[u8] = [250 for k in range(2)]
+    cells: array[int, 2] = [n, 1] if n == 3 else [1, n]
+    stdout.print(red, speed, pick(1), all, cells[0], list(yields()))
+    big: u8 = 300 if n == 3 else 0
+    stdout.print(big)
+";
+    assert_eq!(problems(text), ["300 doesn't fit in u8 @ 300"]);
 }

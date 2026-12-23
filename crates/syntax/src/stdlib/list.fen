@@ -75,6 +75,57 @@ extend list[T]:
                 out.append(item)
         return out
 
+    ## The items at `places`, in that order.
+    def _at(self, places: list[int]) -> list[T]:
+        return [self[place] for place in places]
+
+    ## What `key` gives for each item.
+    def _keys[K](self, key: (T) -> K) -> list[K]:
+        return [key(item) for item in self]
+
+## How `sorted`, `sort`, `max` and `min` order items by a type's own `<`.
+extend list[T: Ordered]:
+    ## The places of the items, in the order the items sort in. Items neither of which is less stay
+    ## in the order they're in. Sorted runs are merged into runs twice as long, and two that are in
+    ## order already are only joined, so a sorted list takes one comparison an item.
+    def _order(self) -> list[int]:
+        size = len(self)
+        mut order = list(range(size))
+        mut width = 1
+        while width < size:
+            mut merged: list[int] = []
+            merged.reserve(size)
+            for start in range(0, size, 2 * width):
+                middle = min(start + width, size)
+                end = min(middle + width, size)
+                mut left = start
+                mut right = middle
+                if middle < end and not (self[order[middle]] < self[order[middle - 1]]):
+                    left = middle
+                    merged.extend(order[start:middle])
+                while left < middle and right < end:
+                    if self[order[right]] < self[order[left]]:
+                        merged.append(order[right])
+                        right += 1
+                    else:
+                        merged.append(order[left])
+                        left += 1
+                merged.extend(order[left:middle])
+                merged.extend(order[right:end])
+            order = merged
+            width *= 2
+        return order
+
+    ## The place of the item that's the most, or the least: the first of those neither of which is
+    ## less than the other.
+    def _best(self, most: bool) -> int:
+        mut best = 0
+        for at in range(1, len(self)):
+            beats = self[best] < self[at] if most else self[at] < self[best]
+            if beats and not (most and self[at] < self[best]):
+                best = at
+        return best
+
 ## Methods for lists whose items can be compared with `==`.
 extend list[T: Eq]:
     ## How many items equal `item`.

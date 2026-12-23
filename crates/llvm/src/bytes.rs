@@ -358,11 +358,18 @@ impl Emit<'_, '_, '_> {
             BinOp::GtEq => "sge",
             _ => return Err("it uses an operator on bytes that the compiler can't build yet".to_owned()),
         };
+        let order = self.bytes_order(a, b);
+        self.line(&format!("{result} = icmp {test} i64 {order}, 0"));
+        Ok(result)
+    }
+
+    /// How two bytes order, as an int: below zero if the first comes first, above if the second
+    /// does, and zero if they're equal.
+    pub(crate) fn bytes_order(&mut self, a: &str, b: &str) -> String {
         self.declare("declare i64 @fennec_bytes_order(ptr, ptr) nounwind");
         let order = self.temp();
         self.line(&format!("{order} = call i64 @fennec_bytes_order(ptr {a}, ptr {b})"));
-        self.line(&format!("{result} = icmp {test} i64 {order}, 0"));
-        Ok(result)
+        order
     }
 
     /// `data.hex()` or `data.hex(sep)`.

@@ -565,7 +565,7 @@ fn a_named_function_goes_where_its_function_type_is_written() {
     assert_eq!(
         problems(program),
         [
-            "`f` should be a (int) -> int, but this is a function @ add",
+            "`f` should be a (int) -> int, but this is a (int, int) -> int @ add",
             "`touch` should be a (int) -> nothing, but this is a function @ bump",
         ]
     );

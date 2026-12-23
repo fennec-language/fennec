@@ -4,7 +4,6 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span, TypeExpr};
 
 use crate::function::{Binding, FnCx, Origin};
-use crate::messages::mismatch;
 use crate::types::{Type, a};
 
 /// The name a place starts at: `world` in `world.player.health`.
@@ -61,7 +60,13 @@ impl FnCx<'_> {
             None => self.error(Diagnostic::new(what, expr.span)),
             Some(name) => {
                 let changed = crate::stmt::changed_path(expr).unwrap_or_else(|| name.to_owned());
+                // A place that stood for a name keeps what's known of it, as a name does: what
+                // it's given, or what it's passed to, says what it holds after.
+                let known = crate::stmt::followed(expr).and_then(|_| self.lookup(&changed));
                 self.forget_under(&changed, expr.span);
+                if let Some((known, _)) = known.filter(|_| crate::stmt::stands_for_name(&changed)) {
+                    self.set_type(&changed, known);
+                }
                 if self.changes_constant(name, expr.span) {
                     return;
                 }
@@ -162,42 +167,66 @@ impl FnCx<'_> {
             _ if self.shared_place(target) => {
                 self.expr(value);
             }
-            _ => {
-                self.mut_place(target, "this can't be assigned to");
-                self.own_indexes_can_write(target);
-                self.items_held_fixed(target);
-                let current = self.place_type(target);
-                self.record(target.span, &current);
-                // An item of a `list[LiteralStr]` takes only text written in the source, as the
-                // list does (`literal.rs`), though reading it gives a `str`.
-                let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
-                let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
-                // `small += 1`: a number literal takes the size of what it changes.
-                let sized = crate::expect::sizes_literals(&current) && crate::expect::number_literal(value);
-                // `velocity *= 2.0`: one taken by a type's own operator takes the size it takes.
-                let takes = match op {
-                    Some(op) if crate::expect::number_literal(value) => {
-                        self.operator_takes_sized(op, &current)
-                    }
-                    _ => None,
-                };
-                let mut ty = if let Some(takes) = takes {
-                    self.expr_as(value, &takes)
-                } else if op.is_none() || adds_literal || sized {
-                    self.expr_as(value, &current)
-                } else {
-                    self.expr(value)
-                };
-                if let Some(op) = op {
-                    ty = self.binary(op, &current, &ty, target.span, (target.span, value.span));
-                }
-                if !self.checker.fits(&current, &ty) {
-                    let current = self.checker.settled(&current);
-                    self.error(mismatch("this", &current, &ty, value.span));
-                }
-            }
+            _ => self.assign_in_place(target, op, value),
         }
         self.lent_kept(target, value);
+    }
+
+    /// `place = value` and `place += value`, for a field or an item.
+    fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
+        let known = self.known_in_place(target);
+        self.mut_place(target, "this can't be assigned to");
+        self.own_indexes_can_write(target);
+        self.items_held_fixed(target);
+        let current = match known {
+            Some(known) if op.is_some() => known,
+            Some(_) => self.declared_in_place(target).unwrap_or(Type::Unknown),
+            None => self.place_type(target),
+        };
+        self.record(target.span, &current);
+        // An item of a `list[LiteralStr]` takes only text written in the source, as the
+        // list does (`literal.rs`), though reading it gives a `str`.
+        let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
+        let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
+        // `small += 1`: a number literal takes the size of what it changes.
+        let sized = crate::expect::sizes_literals(&current) && crate::expect::number_literal(value);
+        // `velocity *= 2.0`: one taken by a type's own operator takes the size it takes.
+        let takes = match op {
+            Some(op) if crate::expect::number_literal(value) => self.operator_takes_sized(op, &current),
+            _ => None,
+        };
+        let mut ty = if let Some(takes) = takes {
+            self.expr_as(value, &takes)
+        } else if op.is_none() || adds_literal || sized {
+            self.expr_as(value, &current)
+        } else {
+            self.expr(value)
+        };
+        if let Some(op) = op {
+            ty = self.binary(op, &current, &ty, target.span, (target.span, value.span));
+        }
+        if !self.checker.fits(&current, &ty) {
+            let current = self.checker.settled(&current);
+            self.mismatched("this", &current, &ty, value.span);
+        }
+        self.given_in_place(target, ty);
+    }
+
+    /// What a place a name stood for was declared to hold, when it's followed.
+    fn declared_in_place(&mut self, place: &Expr) -> Option<Type> {
+        crate::stmt::followed(place).and_then(|path| self.declared_type(&path))
+    }
+
+    /// Records what a place a name stood for holds once it's given a value, as `give` does a name.
+    fn given_in_place(&mut self, target: &Expr, ty: Type) {
+        self.track_place(target);
+        if self.known_in_place(target).is_none() {
+            return;
+        }
+        if let (Some(path), Some(declared)) = (crate::stmt::path(target), self.declared_in_place(target)) {
+            let held = self.held_as(&declared, ty);
+            self.set_type(&path, held);
+        }
     }
 
     /// The type what's given to a name is checked against: its written type, or what it holds
@@ -267,7 +296,7 @@ impl FnCx<'_> {
         }
         let declared = self.resolve(written);
         if !self.checker.fits(&declared, ty) {
-            self.error(mismatch(&format!("`{name}`"), &declared, ty, value));
+            self.mismatched(&format!("`{name}`"), &declared, ty, value);
         }
         let ty = self.held_as(&declared, ty.clone());
         let binding = Binding {
@@ -373,6 +402,7 @@ impl FnCx<'_> {
         let declared = self.declared_type(name).unwrap_or(Type::Unknown);
         if !self.checker.fits(&declared, &ty) {
             let declared = self.checker.settled(&declared);
+            let ty = self.checker.with_function_types(&ty);
             self.error(
                 Diagnostic::new(
                     format!("`{name}` holds {}, so it can't be given {}", a(&declared), a(&ty)),

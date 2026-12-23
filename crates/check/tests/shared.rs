@@ -1398,6 +1398,122 @@ fn a_shared_value_holds_a_def_as_its_function_type() {
     }
 }
 
+/// A list of jobs a `shared` value holds, and a function that locks it.
+const JOBS: &str =
+    "def count(jobs: shared list[() -> int]) -> int:\n    lock jobs as held:\n        return len(held)\n\n";
+
+/// A function that captures a `shared` value isn't stored in one, which would hold what holds it
+/// and never be freed, however it gets there: by a name, a list, a struct, what a function gives
+/// back, another function that captures it, a channel, a task's inbox, or a `ref` name.
+#[test]
+fn a_function_that_captures_a_shared_value_isnt_stored_in_one() {
+    let stored = |captured: &str, at: &str| {
+        vec![format!(
+            "this stores a function in a `shared` value, and the function captures `{captured}`, which is `shared` too @ {at}"
+        )]
+    };
+    let main = |body: &str| {
+        format!(
+            "{JOBS}def main(stdout: Stdout):\n    shared jobs = list[() -> int]()\n{body}    stdout.print(count(jobs))\n"
+        )
+    };
+    let append = "    lock jobs as ref held:\n        held.append(job)\n";
+    let nested = main(&format!("    def job() -> int:\n        return count(jobs)\n{append}"));
+    assert_eq!(problems(&nested), stored("jobs", "job"));
+    assert_eq!(
+        helps(&nested),
+        [
+            "a function holds what it captures, so the two could hold each other and never be freed: have the function take the `shared` value as a parameter, and pass it where it's called"
+        ]
+    );
+    let arrow = main(&format!("    job = () => count(jobs)\n{append}"));
+    assert_eq!(problems(&arrow), stored("jobs", "job"));
+    let through_another =
+        main(&format!("    first = () => count(jobs)\n    job = () => first() + 1\n{append}"));
+    assert_eq!(problems(&through_another), stored("jobs", "job"));
+    let listed =
+        main("    mine = [() => count(jobs)]\n    lock jobs as ref held:\n        held.extend(mine)\n");
+    assert_eq!(problems(&listed), stored("jobs", "mine"));
+    let declared = main(
+        "    shared more = [() => count(jobs)]\n    lock more as held:\n        stdout.print(len(held))\n",
+    );
+    assert_eq!(problems(&declared), stored("jobs", "[() => count(jobs)]"));
+    let made = format!(
+        "def made(jobs: shared list[() -> int]) -> () -> int:\n    return () => count(jobs)\n\n{}",
+        main(&format!("    job = made(jobs)\n{append}"))
+    );
+    assert_eq!(problems(&made), stored("jobs", "job"));
+    let in_a_struct = "struct Entry:\n    run: () -> int\n\n\
+        def main(stdout: Stdout):\n    shared entries = list[Entry]()\n    \
+        def size() -> int:\n        lock entries as held:\n            return len(held)\n    \
+        entry = Entry(run=size)\n    lock entries as ref held:\n        held.append(entry)\n    \
+        stdout.print(size())\n";
+    assert_eq!(problems(in_a_struct), stored("entries", "entry"));
+    let matched = format!(
+        "enum Slot:\n    Empty\n    Held(job: () -> int)\n\n{}",
+        main(
+            "    shared slot = Slot.Held(job=() => 1)\n    show = () => count(jobs)\n    lock slot as ref held:\n        match held:\n            case .Held(ref job):\n                job = show\n            case .Empty:\n                pass\n"
+        )
+    );
+    assert_eq!(problems(&matched), stored("jobs", "show"));
+    let sent = format!(
+        "from std.concurrent import Closed, channel\n\n{JOBS}\
+        def main(stdout: Stdout) fails Closed:\n    shared jobs = list[() -> int]()\n    \
+        with channel[() -> int](4) as pipe:\n        pipe.send(() => count(jobs))?\n        \
+        job = pipe.receive() else return\n        lock jobs as ref held:\n            held.append(job)\n"
+    );
+    assert_eq!(problems(&sent), stored("jobs", "job"));
+}
+
+/// One passed to a function that stores it is refused where it's passed, not in the function,
+/// which stores others well.
+#[test]
+fn a_function_that_captures_a_shared_value_isnt_passed_to_what_stores_it() {
+    let stored = |by: &str, at: &str| {
+        vec![format!(
+            "`{by}` stores a function it's given here in a `shared` value, and the function captures `jobs`, which is `shared` too @ {at}"
+        )]
+    };
+    let listed = format!(
+        "{JOBS}def add(jobs: shared list[() -> int], more: list[() -> int]):\n    lock jobs as ref held:\n        held.extend(more)\n\n\
+        def main():\n    shared jobs = list[() -> int]()\n    add(jobs, [() => 1])\n    add(jobs, [() => count(jobs)])\n"
+    );
+    assert_eq!(problems(&listed), stored("add", "[() => count(jobs)]"));
+    let generic = format!(
+        "{JOBS}def put[T](ref held: list[T], more: list[T]):\n    held.extend(more)\n\n\
+        def main():\n    shared jobs = list[() -> int]()\n    mine = [() => count(jobs)]\n    lock jobs as ref held:\n        put(ref held, mine)\n"
+    );
+    assert_eq!(problems(&generic), stored("put", "mine"));
+    let sent = format!(
+        "from std.concurrent import Closed, Crashed, Inbox\n\n{JOBS}\
+        def keep(inbox: Inbox[() -> int], jobs: shared list[() -> int]):\n    for job in inbox:\n        lock jobs as ref held:\n            held.append(job)\n\n\
+        def main() fails Closed | Crashed:\n    shared jobs = list[() -> int]()\n    with launch((inbox) => keep(inbox, jobs))? as mailbox:\n        mailbox.send(() => count(jobs))?\n"
+    );
+    assert_eq!(problems(&sent), stored("keep", "inbox"));
+}
+
+/// A `shared` value stores any other function, and one that captures a `shared` value goes
+/// anywhere else: to a task, which is how a queue of jobs is worked through, into a list of the
+/// function's own, or to what calls it.
+#[test]
+fn a_shared_value_stores_functions_that_capture_none() {
+    let queue = "from std.concurrent import Crashed\n\n\
+        def work(jobs: shared list[() -> int], total: shared int):\n    mut taken = list[() -> int]()\n    \
+        lock jobs as ref held:\n        taken = held\n        held.clear()\n    \
+        for job in taken:\n        done = job()\n        lock total as ref held:\n            held += done\n\n\
+        def main(stdout: Stdout) fails Crashed:\n    shared jobs = [() => 1, () => 2]\n    shared total = 0\n    \
+        for n in range(3):\n        job = () => n * 2\n        lock jobs as ref held:\n            held.append(job)\n    \
+        with launch(() => work(jobs, total))?:\n        pass\n    \
+        lock total as held:\n        stdout.print(held)\n";
+    assert_eq!(problems(queue), Vec::<String>::new());
+    let elsewhere = format!(
+        "{JOBS}def twice(work: () -> int) -> int:\n    return work() + work()\n\n\
+        def main(stdout: Stdout):\n    shared jobs = [() => 1]\n    size = () => count(jobs)\n    later = [size]\n    \
+        stdout.print(twice(size) + len(later))\n"
+    );
+    assert_eq!(problems(&elsewhere), Vec::<String>::new());
+}
+
 /// A task can't take a function that captures a generator either, as it can't take the generator:
 /// an arrow function held by a name, a function written inside, or a name given one of them. A
 /// function's type doesn't say what it captures, so it's told from where it's written (#3195).

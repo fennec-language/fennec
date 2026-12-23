@@ -38,6 +38,11 @@ pub(super) struct Fill {
     value: Option<Expr>,
 }
 
+/// The most code one loop is fused into, as `fuse` counts it, with the loops inside it. Each copy
+/// has a loop's body once for each `yield`, so loops over loops over yield functions would double
+/// what's built each time, for ever: the ones past this stay generators.
+const MOST_FUSED: usize = 4000;
+
 impl Lowering<'_> {
     /// Values for what's written out, each made to fit where it goes.
     pub(super) fn items_as(&mut self, items: &[Expr], ty: &Type, span: Span) -> Lowered<Vec<Operand>> {
@@ -120,7 +125,8 @@ impl Lowering<'_> {
             };
             // A name made while fusing a stage is new, and holds the item it's given.
             let dest = if name.starts_with('\0') && self.lookup(name).is_none() {
-                self.declare(name, ty.clone())
+                let declared = self.copied_name_at(target.span);
+                self.declare(name, declared.unwrap_or_else(|| ty.clone()))
             } else {
                 self.named_target(target, name)?
             };
@@ -128,6 +134,32 @@ impl Lowering<'_> {
             self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
             let wanted = self.local_type(dest);
             let part = self.coerce(Operand::Local(part), &wanted, span)?;
+            self.emit(InstKind::Copy { dest, value: part }, span);
+        }
+        Ok(())
+    }
+
+    /// `for name, count in pairs()` with the `yield` of `pairs` copied in: each name is new, and
+    /// holds its item of the tuple as the type the function yields it as.
+    pub(super) fn bind_yielded(&mut self, names: &[Expr], value: &Expr, span: Span) -> Lowered<()> {
+        let value = self.expr(value)?;
+        let Some(Type::Tuple(given)) = crate::type_in(&self.locals, &value) else {
+            return Err("it unpacks something other than a tuple".to_owned());
+        };
+        let first = names.first().map(|name| &name.kind);
+        let yields = if let Some(ExprKind::Name(first)) = first { self.yields_in(first) } else { None };
+        let wanted = match yields {
+            Some(Type::Tuple(items)) if items.len() == given.len() => items.clone(),
+            _ => given.clone(),
+        };
+        for (at, ((name, given), wanted)) in names.iter().zip(given).zip(wanted).enumerate() {
+            let ExprKind::Name(name) = &name.kind else {
+                return Err("it unpacks into something other than names".to_owned());
+            };
+            let part = self.temporary(given);
+            self.emit(InstKind::GetTupleItem { dest: part, value: value.clone(), at }, span);
+            let part = self.coerce(Operand::Local(part), &wanted, span)?;
+            let dest = self.declare(name, wanted);
             self.emit(InstKind::Copy { dest, value: part }, span);
         }
         Ok(())
@@ -226,7 +258,7 @@ impl Lowering<'_> {
         };
         let Some(expansion) = self.expanded(names, iter, &body) else { return Ok(false) };
         self.fills.push(Fill { dest, kind, elem: parts.elem.clone(), value: parts.value.cloned() });
-        let lowered = self.fused(expansion);
+        let lowered = self.fused(names, expansion);
         self.fills.pop();
         lowered?;
         Ok(true)
@@ -278,11 +310,18 @@ impl Lowering<'_> {
             Some(format!("{}.{name}", super::calls::owner_name(&ty)?))
         };
         let around = fuse::Surroundings { generator: &generator, is_local: &is_local, method: &method };
-        fuse::expand(names, iter, body, &around)
+        let expansion = fuse::expand(names, iter, body, &around)?;
+        let within = self.yielded.is_empty() || self.fused_size + expansion.size() < MOST_FUSED;
+        within.then_some(expansion)
     }
 
-    /// Lowers the statements a stage fused into, with the types of a yield function copied.
-    pub(super) fn fused(&mut self, expansion: fuse::Expansion) -> Lowered<()> {
+    /// Lowers the statements a stage fused into, giving its items in `names`, with the types of a
+    /// yield function copied.
+    pub(super) fn fused(&mut self, names: &[String], expansion: fuse::Expansion) -> Lowered<()> {
+        if self.yielded.is_empty() {
+            self.fused_size = 0;
+        }
+        self.fused_size += expansion.size();
         let copied = expansion.copied.and_then(|key| {
             let body = self.context.signatures.types().body(&self.context.base_key(&key))?;
             // A method of a generic type's copy reads its types with that copy's.
@@ -298,9 +337,14 @@ impl Lowering<'_> {
         {
             let signature = match subst {
                 Some(subst) => self.context.instantiate(raw, subst),
-                None => raw.clone(),
+                None => self.context.instantiate(raw, &self.subst),
             };
-            if let Type::Iterator(item, _) = &signature.returns {
+            // One that can fail gives a result holding its iterator.
+            let given = match &signature.returns {
+                Type::Result(given, _) => given,
+                given => given,
+            };
+            if let Type::Iterator(item, _) = given {
                 yields = Some(item.as_ref().clone());
             }
             for (fresh, param) in &expansion.params {
@@ -311,7 +355,7 @@ impl Lowering<'_> {
         }
         let copying = copied.is_some();
         self.copied.extend(copied);
-        self.yielded.push(yields);
+        self.yielded.push((names.to_vec(), yields));
         self.scopes.push(HashMap::new());
         let lowered = self.stmts(&expansion.stmts, Tail::Drop);
         self.scopes.pop();
@@ -323,15 +367,16 @@ impl Lowering<'_> {
     }
 
     /// The type a loop's name holds an item of the yield function copied in, `given` the type of
-    /// the value yielded: what the function yields when that's `given` made optional, as a `1` or
-    /// a `None` yielded where it yields `int?`, so the name reads as the checker has it.
-    pub(super) fn yielded_as(&self, given: Type) -> Type {
-        match self.yielded.last() {
-            Some(Some(Type::Optional(inner))) if **inner == given || given == Type::None => {
-                Type::Optional(inner.clone())
-            }
-            _ => given,
-        }
+    /// the value yielded: what the function says it yields, which can be wider, as `(int, int?)`
+    /// where it yields `(1, None)`, so the name reads as the checker has it.
+    pub(super) fn yielded_as(&self, name: &str, given: Type) -> Type {
+        self.yields_in(name).and_then(|yields| self.held(yields)).unwrap_or(given)
+    }
+
+    /// What the yield function copied in for the loop with this name in it yields. It isn't always
+    /// the innermost one: its `yield` can be in a loop over another, copied into it.
+    fn yields_in(&self, name: &str) -> Option<&Type> {
+        self.yielded.iter().rev().find(|(names, _)| names.iter().any(|each| each == name))?.1.as_ref()
     }
 
     /// One time around a comprehension's loop.

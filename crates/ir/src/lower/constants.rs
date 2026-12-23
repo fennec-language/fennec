@@ -127,11 +127,7 @@ impl<'a> Lowering<'a> {
     /// A function giving a constant's value, and those lifted out of it.
     fn constant(name: &str, context: &'a Context<'a>) -> Lowered<Vec<Function>> {
         let written = context.constants.get(name).ok_or("there's no such constant")?;
-        let body = context.signatures.types().body(&format!("const {name}")).ok_or("it has no types")?;
-        let returns = body.name(written.value.span, name).ok_or("it has no type")?.clone();
-        if !context.holds(&returns) {
-            return Err(format!("it is {returns}"));
-        }
+        let (body, returns) = held_type(context, name, written.value)?;
         let instance = super::generics::FunctionInstance::plain(name);
         let mut lowering = Lowering::new(&instance, context, body, returns);
         lowering.tail_expr(written.value, Tail::Return)?;
@@ -159,14 +155,16 @@ impl<'a> Lowering<'a> {
         {
             return Ok(value);
         }
-        let dest = self.temporary(constant_type(self, name, written.value)?);
+        let dest = self.temporary(held_type(self.context, name, written.value)?.1);
         self.emit(InstKind::Constant { dest, name: name.to_owned() }, expr.span);
         self.narrowed(Operand::Local(dest), expr)
     }
 }
 
-fn constant_type(lowering: &Lowering<'_>, name: &str, value: &Expr) -> Lowered<Type> {
-    let body = lowering.context.signatures.types().body(&format!("const {name}")).ok_or("it has no types")?;
-    let ty = body.name(value.span, name).ok_or("a constant has no type")?;
-    if lowering.context.holds(ty) { Ok(ty.clone()) } else { Err(format!("`{name}` is {ty}")) }
+/// A constant's types, and its own as the IR holds it: a generic one is its copy, as a `Box[int]` is.
+fn held_type<'a>(context: &Context<'a>, name: &str, value: &Expr) -> Lowered<(&'a fennec_check::Body, Type)> {
+    let body = context.signatures.types().body(&format!("const {name}")).ok_or("it has no types")?;
+    let ty = body.name(value.span, name).ok_or("it has no type")?;
+    let held = context.concrete(ty, &super::generics::Subst::new());
+    if context.holds(&held) { Ok((body, held)) } else { Err(format!("`{name}` is {ty}")) }
 }

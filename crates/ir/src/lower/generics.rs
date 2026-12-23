@@ -144,6 +144,13 @@ impl Context<'_> {
         Type::Named(copy)
     }
 
+    /// Whether `key` is a yield function lowered under its own name. One that makes or takes a
+    /// generic type is lowered as a copy, whose name isn't its own.
+    pub(super) fn names_a_generator(&self, key: &str) -> bool {
+        self.generators.contains_key(key)
+            && self.signatures.get(key).is_some_and(|signature| !is_generic(signature))
+    }
+
     pub(super) fn type_instance(&self, name: &str) -> Option<TypeInstance> {
         self.instances.types.borrow().get(name).cloned()
     }
@@ -242,6 +249,10 @@ impl Context<'_> {
             (Type::Param(name), Type::None) if nothing == Nothing::Settles => {
                 subst.entry(name.clone()).or_insert(Type::None);
             }
+            // A function by name, as `job` given for a `T`, is held as a closure.
+            (Type::Param(name), Type::Function(key)) if let Some(arrow) = self.arrow_of(key) => {
+                subst.entry(name.clone()).or_insert(arrow);
+            }
             (Type::Param(name), actual) => {
                 if !matches!(actual, Type::None | Type::Unknown | Type::Var(_)) && !subst.contains_key(name) {
                     subst.insert(name.clone(), actual.clone());
@@ -273,13 +284,14 @@ impl Context<'_> {
                 self.unify_returns(returns, other_returns, subst, nothing);
             }
             // A function passed by name, like `one` for `make: () -> T fails E`: its signature
-            // says what `T` and `E` are.
+            // says what `T` and `E` are, each generic type in it as its copy.
             (Type::Arrow(params, returns), Type::Function(key)) => {
                 let Some(signature) = self.signatures.get(key) else { return };
+                let none = Subst::new();
                 for (param, other) in params.iter().zip(&signature.params) {
-                    self.unify_as(param, &other.ty, subst, nothing);
+                    self.unify_as(param, &self.concrete(&other.ty, &none), subst, nothing);
                 }
-                self.unify_returns(returns, &signature.returns, subst, nothing);
+                self.unify_returns(returns, &self.concrete(&signature.returns, &none), subst, nothing);
             }
             (Type::Generic(name, args), Type::Named(copy)) => {
                 let Some(instance) = self.type_instance(copy).filter(|instance| instance.base == *name)
@@ -326,6 +338,18 @@ impl Lowering<'_> {
                 None => self.concrete(ty),
             })
         })
+    }
+
+    /// The type, as the IR holds it, of the name declared at a span in a yield function copied in.
+    pub(super) fn copied_name_at(&self, span: fennec_syntax::Span) -> Option<Type> {
+        let ty = self.copied.iter().rev().find_map(|(_, body, subst)| {
+            let ty = body.declared_at(span)?;
+            Some(match subst {
+                Some(subst) => self.context.concrete(ty, subst),
+                None => self.concrete(ty),
+            })
+        })?;
+        self.held(&ty)
     }
 
     /// What a call to `key` is to, given the types of its arguments and of what's kept: the

@@ -247,13 +247,17 @@ impl FnCx<'_> {
             span,
             "work out the items under the lock, then yield them after the block",
         );
-        let ty = self.expr(value);
-        self.lent_not_given(value, &ty, "yields");
-        // A function that yields gives back its items one at a time, so it says so, once.
         let declared = match self.declared.clone().map(|declared| self.checker.settled(&declared)) {
             Some(Type::Result(value, _)) => Some(*value),
             declared => declared,
         };
+        let item = match &declared {
+            Some(Type::Iterator(item, _) | Type::List(item)) => Some(item.as_ref()),
+            _ => None,
+        };
+        let ty = self.expr_where(value, item);
+        self.lent_not_given(value, &ty, "yields");
+        // A function that yields gives back its items one at a time, so it says so, once.
         if self.yields.is_empty()
             && let Some(other) = declared
             && !matches!(other, Type::Iterator(..) | Type::List(_) | Type::Unknown)
@@ -272,7 +276,7 @@ impl FnCx<'_> {
             && !self.checker.fits(&item, &ty)
         {
             let what = format!("what `{}` yields", self.name);
-            self.error(crate::messages::mismatch(&what, &item, &ty, value.span));
+            self.mismatched(&what, &item, &ty, value.span);
         }
         self.yields.push(ty);
         Flow::unit()
@@ -860,9 +864,9 @@ impl FnCx<'_> {
     }
 
     fn nested(&mut self, def: &FnDef) {
-        let mut reads = Vec::new();
-        fennec_syntax::visit::in_function(&mut def.clone(), &mut |seen| names_read(seen, &mut reads));
         let own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
+        let reads: Vec<String> =
+            fennec_syntax::sight::used_from_outside(&def.body, &own).into_iter().collect();
         self.note_closure(&def.name, &reads, &own);
         self.note_nested_function(def);
         let key = format!("{}.{}", self.key, def.name);
@@ -898,6 +902,7 @@ impl FnCx<'_> {
         let handed_up: Vec<_> = self.checker.generators_handed_up.drain(handed..).collect();
         self.pending_generators.extend(handed_up);
         self.declare(&def.name, function, false, def.span);
+        self.lent_to_nested(&def.name, &reads);
     }
 
     /// Checks a condition is a bool.
@@ -972,12 +977,52 @@ pub(crate) fn changed_path(expr: &Expr) -> Option<String> {
     })
 }
 
-/// A name, or a path of fields from one: `player.weapon`.
+/// Whether a path is a place a name stood for before it was written in, which is what a check of
+/// that name narrows: an item a `ref` name was, as `row.[item__place9_0]`, or what a `lock` holds,
+/// as `held__lock.value`.
+pub(crate) fn stands_for_name(path: &str) -> bool {
+    match path.rsplit_once('.') {
+        Some((_, last)) if last.starts_with('[') => true,
+        Some((root, "value")) => {
+            crate::lend_lowering::before_hidden(root).ends_with(crate::lock_lowering::HELD)
+        }
+        _ => false,
+    }
+}
+
+/// The path of a name, or of a place that stood for one.
+pub(crate) fn followed(place: &Expr) -> Option<String> {
+    path(place).filter(|path| matches!(place.kind, ExprKind::Name(_)) || stands_for_name(path))
+}
+
+/// The places a condition checks with `is` and `is not`.
+pub(crate) fn checked_places(cond: &Expr) -> Vec<&Expr> {
+    match &cond.kind {
+        ExprKind::Binary { op: BinOp::Is | BinOp::IsNot, lhs, .. } => vec![lhs],
+        ExprKind::Binary { op: BinOp::And | BinOp::Or, lhs, rhs } => {
+            checked_places(lhs).into_iter().chain(checked_places(rhs)).collect()
+        }
+        ExprKind::Unary { op: UnaryOp::Not, expr } => checked_places(expr),
+        _ => Vec::new(),
+    }
+}
+
+/// A name, or a path of fields from one: `player.weapon`. An item is a step of one only where a
+/// `ref` name stood for it before it was written in (`ref_lowering`), as `row.[item__place9_0]`:
+/// one a program reaches by an index of its own can be another by the next time it does.
 pub(crate) fn path(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Name(name) => Some(name.clone()),
         ExprKind::Attr { object, name, optional: false } => {
             path(object).map(|object| format!("{object}.{name}"))
+        }
+        ExprKind::Index { object, index } if crate::compiler_written(expr.span) => {
+            let at = match &index.kind {
+                ExprKind::Name(name) if name.contains("__") => name.clone(),
+                ExprKind::Int(at) => at.to_string(),
+                _ => return None,
+            };
+            path(object).map(|object| format!("{object}.[{at}]"))
         }
         _ => None,
     }

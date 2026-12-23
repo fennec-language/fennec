@@ -778,6 +778,16 @@ pub extern "C" fn shown_text(address: i64) -> i64 {
     super::made_with("fennec_block_text", |state| text_address(state, &shown))
 }
 
+/// As `shown_text`, of a value that writes its own text or holds one that does, whose `def str`
+/// can fail: then there's no text.
+pub extern "C" fn own_shown_text(address: i64) -> i64 {
+    let shown = super::heap::shown::shown(u64::try_from(address).unwrap_or(0));
+    if super::failed() {
+        return 0;
+    }
+    super::made_with("fennec_block_own_text", |state| text_address(state, &shown))
+}
+
 /// `str(x)` for a `u64`: a new string of its digits, unsigned.
 pub extern "C" fn u64_text(n: i64) -> i64 {
     with(|state| text_address(state, &n.cast_unsigned().to_string()))

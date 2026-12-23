@@ -159,6 +159,13 @@ pub struct Expansion {
     pub params: Vec<(String, String)>,
 }
 
+impl Expansion {
+    /// About how much code it is.
+    pub fn size(&self) -> usize {
+        size(&self.stmts)
+    }
+}
+
 /// What [`expand`] needs to know about where the loop is.
 pub struct Surroundings<'a> {
     /// A yield function that can be copied in.

@@ -1335,6 +1335,7 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         "def area(x: int, y: int, n: int) -> int:\n    return x + y + n\n",
         "def step(dt: float, at: int) -> float:\n    return dt\n",
         "def read(fs: Fs) -> int:\n    return 1\n",
+        "enum Light:\n    On\n    Off\n",
         "def total(items: list[int]) -> int:\n    return sum(item for item in items)\n",
     ] {
         assert_eq!(name_rules(fine), NONE, "{fine}");

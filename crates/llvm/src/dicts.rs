@@ -83,7 +83,7 @@ fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> St
 }
 
 impl Emit<'_, '_, '_> {
-    fn word_kind(&self, word: Word) -> Option<Kind> {
+    pub(crate) fn word_kind(&self, word: Word) -> Option<Kind> {
         // A dict holds a string as its block, where strings are otherwise headers.
         if word == Word::Str {
             return Some(Kind::TextBlock);
@@ -241,6 +241,10 @@ impl Emit<'_, '_, '_> {
         {
             return self.find_by_value(dict, id, key);
         }
+        // A key held by a block, like a list, is hashed by what it holds, which the runtime does.
+        if matches!(word, Word::Block(_)) {
+            return self.find_block(dict, key);
+        }
         // A key held as a header is found by its bytes here, as a slice's are: its inline bytes
         // are zero after its length, as a block's text is, so they hash the same.
         if word == Word::Text {
@@ -323,11 +327,17 @@ impl Emit<'_, '_, '_> {
 
     /// The entry of a plain key that's hashed by what it holds.
     fn find_by_value(&mut self, dict: &str, id: u32, key: &str) -> String {
-        self.declare("declare ptr @fennec_dict_find_by_value(ptr, ptr) nounwind");
         let block = self.owned_key_block(id, key);
+        let entry = self.find_block(dict, &block);
+        self.release_quietly(&block);
+        entry
+    }
+
+    /// The entry of a key in a block, which stays the caller's, hashed by what it holds.
+    fn find_block(&mut self, dict: &str, block: &str) -> String {
+        self.declare("declare ptr @fennec_dict_find_by_value(ptr, ptr) nounwind");
         let entry = self.temp();
         self.line(&format!("{entry} = call ptr @fennec_dict_find_by_value(ptr {dict}, ptr {block})"));
-        self.release_quietly(&block);
         entry
     }
 
@@ -490,6 +500,10 @@ impl Emit<'_, '_, '_> {
                 held
             }
             Word::Str => self.dict_word(&Kind::Str, key, true)?,
+            Word::Block(_) => {
+                let kind = self.word_kind(word).ok_or("a dict key the compiler can't build yet")?;
+                self.dict_word(&kind, key, true)?
+            }
             _ => key.to_owned(),
         })
     }
@@ -541,12 +555,18 @@ impl Emit<'_, '_, '_> {
         let slot = self.temp_slot(&dict);
         let (at, end) = self.loop_begin(&length);
         let item = self.item_value(list, held, &at);
-        let item = if *held == Kind::Bool {
-            let wide = self.temp();
-            self.line(&format!("{wide} = zext i1 {item} to i64"));
-            wide
-        } else {
-            item
+        let word = match held {
+            Kind::Bool => Some("zext i1"),
+            Kind::Float | Kind::F32 => Some("bitcast double"),
+            _ => None,
+        };
+        let item = match word {
+            Some(as_word) => {
+                let word = self.temp();
+                self.line(&format!("{word} = {as_word} {item} to i64"));
+                word
+            }
+            None => item,
         };
         self.dict_store_word(&slot, (key, value), &item, "", (None, None))?;
         self.loop_end(&end);
@@ -578,11 +598,18 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(), String> {
         let key = self.key_value(key, key_word)?;
         let held = match value {
-            Some(value) => self.operand(value)?.0,
+            Some(value) => self.dict_value(value, value_word)?,
             None => String::new(),
         };
         let for_store = found.clone().map(|entry| Found { entry, sure: false });
         self.dict_store_word(place, (key_word, value_word), &key, &held, (for_store, found))
+    }
+
+    fn dict_value(&mut self, value: &Operand, value_word: Word) -> Result<String, String> {
+        match self.word_kind(value_word) {
+            Some(kind) => self.value_for_entry(value, &kind),
+            None => Ok(self.operand(value)?.0),
+        }
     }
 
     /// [`Self::dict_store_at`] with a value, given apart where a lookup found the key for the store
@@ -596,7 +623,7 @@ impl Emit<'_, '_, '_> {
         found: (Option<Found>, Option<String>),
     ) -> Result<(), String> {
         let key = self.key_value(key, key_word)?;
-        let held = self.operand(value)?.0;
+        let held = self.dict_value(value, value_word)?;
         self.dict_store_word(place, (key_word, value_word), &key, &held, found)
     }
 
@@ -666,7 +693,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{old} = load i64, ptr {value_at}"));
         let (block, word) = self.word_in(&dict, &value_at);
         self.save_plain(&block, &word, &old);
-        let (held, _) = self.operand(value)?;
+        let held = self.value_for_entry(value, &value_kind)?;
         self.store_field(&value_kind, &held, &value_at, "");
         self.line(&format!("br label %{done}"));
         self.start_block(&old_way);
@@ -1076,8 +1103,9 @@ impl Emit<'_, '_, '_> {
         // A struct held in a block of its own, taken out: the block is made alone too, since a
         // copy of the dict shares it, and what it holds is changed through it. One held in the
         // entry is taken where it is, in a dict that's alone, or that the log marked and is told
-        // of this entry as it was.
-        if asks && in_entry {
+        // of this entry as it was. So is a number or a bool, a word that holds no block.
+        let plain = !value_kind.counted() && !value_kind.in_memory();
+        if asks && (in_entry || plain) {
             self.save_entry_if_marked(dict, &entry);
         }
         let value_at = if taking && value_kind.in_memory() && !in_entry {
@@ -1174,8 +1202,8 @@ impl Emit<'_, '_, '_> {
     }
 
     /// The locals a crash could find a value out of, and those values: each whole value or field
-    /// of one that holds a block, taken out of a dict or a list with something between that and
-    /// its going back that could fail.
+    /// of one that holds a block, taken out of a dict, a list, an array or a `Table` with
+    /// something between that and its going back that could fail.
     pub(crate) fn values_left_out(&self) -> Vec<usize> {
         let mut found = Vec::new();
         for (at, block) in self.function.blocks.iter().enumerate() {
@@ -1183,6 +1211,11 @@ impl Emit<'_, '_, '_> {
                 let (dest, root, path) = match &inst.kind {
                     InstKind::GetIndex { dest, .. } if self.known.is_taken(*dest) => {
                         let Some((root, path)) = self.known.item_home(*dest) else { continue };
+                        (self.holder_of(*dest), *root, path)
+                    }
+                    // `for ref item in table` takes each item out of its slot.
+                    InstKind::Builtin { dest: Some(dest), .. } if self.known.slot_home(*dest).is_some() => {
+                        let Some((root, path)) = self.known.slot_home(*dest) else { continue };
                         (self.holder_of(*dest), *root, path)
                     }
                     InstKind::GetField { dest, .. } => {
@@ -1193,10 +1226,12 @@ impl Emit<'_, '_, '_> {
                 };
                 let held_in = self.place_kind(root, path);
                 let holds = self.kind_of(dest).is_ok_and(|kind| self.holds_a_block(kind));
-                if matches!(held_in, Ok(Kind::Dict(..) | Kind::List(_)))
-                    && holds
-                    && self.left_out_at((at, index), dest)
-                {
+                let in_items = held_in.is_ok_and(|kind| {
+                    matches!(kind, Kind::Dict(..) | Kind::List(_))
+                        || self.array_shape(&kind).is_some()
+                        || self.is_id_map(&kind)
+                });
+                if in_items && holds && self.left_out_at((at, index), dest) {
                     found.extend([root.0, dest.0]);
                 }
             }
@@ -1218,7 +1253,7 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(), String> {
         let value_kind = self.word_kind(value_word).ok_or("a dict value the compiler can't build yet")?;
         let key = self.key_value(key, key_word)?;
-        let (held, _) = self.operand(value)?;
+        let held = self.value_for_entry(value, &value_kind)?;
         let dict = self.temp();
         self.line(&format!("{dict} = load ptr, ptr {place}"));
         let entry = self.find(&dict, (key_word, value_word), &key);
@@ -1415,8 +1450,6 @@ impl Emit<'_, '_, '_> {
         if !matches!(optional, Kind::Enum(_)) {
             return Err(format!("`dict.get` gives a {optional}, which the compiler can't build yet"));
         }
-        let (number, fields) = self.case_of(&optional, "Some")?;
-        let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
         let key = self.key_value(key, key_word)?;
         let entry = self.find(&dict, (key_word, value_word), &key);
         self.remember_entry(&looked_up, &dict, &entry);
@@ -1428,27 +1461,49 @@ impl Emit<'_, '_, '_> {
         self.copy(dest, &Operand::None)?;
         self.line(&format!("br label %{done}"));
         self.start_block(&found);
-        self.release_held(dest)?;
-        let (slot, memory) = (self.slot(dest), optional.memory(self.module.layouts));
-        self.line(&format!("store {memory} zeroinitializer, ptr {slot}"));
-        self.line(&format!("store i64 {number}, ptr {slot}"));
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
             entry_value(key_word)
         ));
-        let value = self.dict_part(value_word, &value_kind, &value_at);
-        let (value_kind, value, owned) = self.as_header(&value_kind, &value);
+        self.some_from_entry(dest, (value_word, &value_kind), &value_at)?;
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        Ok(())
+    }
+
+    /// `Some` of the value at `value_at` in a dict's entry, where a local holds an optional as an enum.
+    fn some_from_entry(
+        &mut self,
+        dest: LocalId,
+        (value_word, value_kind): (Word, &Kind),
+        value_at: &str,
+    ) -> Result<(), String> {
+        let optional = self.kind_of(dest)?.clone();
+        let (number, fields) = self.case_of(&optional, "Some")?;
+        let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
+        self.release_held(dest)?;
+        let (slot, memory) = (self.slot(dest), optional.memory(self.module.layouts));
+        self.line(&format!("store {memory} zeroinitializer, ptr {slot}"));
+        self.line(&format!("store i64 {number}, ptr {slot}"));
+        let at = self.offset(&slot, offset);
+        let place = self.value_place(value_word, value_kind, value_at);
+        if let Some((word, value)) = self.word_for_optional(value_kind, &optional, &place, "")? {
+            self.retain_value(&value, &word);
+            self.store_field(&word, &value, &at, "");
+            return Ok(());
+        }
+        // A struct of its own block is read where the block holds it, not from the entry, which
+        // holds the block's address.
+        let value = self.dict_part(value_word, value_kind, value_at);
+        let (value_kind, value, owned) = self.as_header(value_kind, &value);
         if value_kind.counted() && !owned {
             self.retain_value(&value, &value_kind);
         }
-        let at = self.offset(&slot, offset);
         self.store_field(&value_kind, &value, &at, "");
         if value_kind.in_memory() {
             self.retain_inline(&value_kind, &at);
         }
-        self.line(&format!("br label %{done}"));
-        self.start_block(&done);
         Ok(())
     }
 
@@ -1905,24 +1960,7 @@ found:
             let value_at = self.value_place(value_word, &value_kind, &value_at);
             self.read_into(dest, &value_kind, &value_at, "")?;
         } else {
-            let (number, fields) = self.case_of(&optional, "Some")?;
-            let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            self.release_held(dest)?;
-            let (slot, memory) = (self.slot(dest), optional.memory(self.module.layouts));
-            self.line(&format!("store {memory} zeroinitializer, ptr {slot}"));
-            self.line(&format!("store i64 {number}, ptr {slot}"));
-            // As a get by a plain key reads it: a struct of its own block where the block holds
-            // it, not from the entry, which holds the block's address.
-            let value = self.dict_part(value_word, &value_kind, &value_at);
-            let (value_kind, value, owned) = self.as_header(&value_kind, &value);
-            if value_kind.counted() && !owned {
-                self.retain_value(&value, &value_kind);
-            }
-            let at = self.offset(&slot, offset);
-            self.store_field(&value_kind, &value, &at, "");
-            if value_kind.in_memory() {
-                self.retain_inline(&value_kind, &at);
-            }
+            self.some_from_entry(dest, (value_word, &value_kind), &value_at)?;
         }
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
@@ -2156,9 +2194,12 @@ found:
         key: &str,
         span: Span,
     ) -> Result<(), String> {
-        if let Some(dest) = dest
-            && self.kind_of(dest)? != value_kind
-        {
+        // An optional is held in the entry as an enum, and in a local as one word.
+        let as_word = match dest {
+            Some(dest) => self.kind_of(dest)? != value_kind,
+            None => false,
+        };
+        if as_word && !self.is_optional(value_kind) {
             return Err("it pops a dict's value held in its entry into something else, \
                         which the compiler can't build yet"
                 .to_owned());
@@ -2193,8 +2234,18 @@ found:
         self.line(&format!("store {text} {words}, ptr {out}"));
         self.leave_if_failed();
         self.line(&format!("store ptr {changed}, ptr {place}"));
-        if let Some(dest) = dest {
-            return self.assign_memory_owned(dest, &out);
+        match dest {
+            Some(dest) if as_word => {
+                let wanted = self.kind_of(dest)?.clone();
+                if let Some((word, value)) = self.word_for_optional(value_kind, &wanted, &out, "")? {
+                    self.retain_value(&value, &word);
+                    self.some_of(dest, &wanted, &word, &value)?;
+                } else {
+                    self.read_into(dest, value_kind, &out, "")?;
+                }
+            }
+            Some(dest) => return self.assign_memory_owned(dest, &out),
+            None => {}
         }
         self.release_in_entry(value_kind, &out);
         Ok(())

@@ -58,6 +58,41 @@ def short_text(expr: Expr) -> str?:
     if len(text) > 40: return None
     return text
 
+## A type written in code's brackets, as `() -> int` in `list[() -> int]()`, spelled as the
+## expression `as_type` reads back: `->[int]`, its return type last.
+def bracketed(ty: TypeExpr, span: Span) -> Expr?:
+    if ty.optional:
+        held = bracketed(copy(ty, optional=False), span) else return None
+        return Expr(kind=.Try(held, None), span=span)
+    match ty.name:
+        case "shared" | "with": return None
+        case "tuple":
+            # A tuple type in brackets starts after the bracket's own start, so it's read as one
+            # type, not as the brackets' several.
+            later = Span(start=span.start + 1, end=span.end)
+            items = all_bracketed(ty.args, later) else return None
+            return Expr(kind=.Tuple(items), span=span)
+        case _: pass
+    args = all_bracketed(ty.args, span) else return None
+    if len(args) == 0:
+        if ty.name == "None": return Expr(kind=.Nothing, span=span)
+        size = int.parse(ty.name) except InvalidValue(): return Expr(kind=.Name(ty.name), span=span)
+        return Expr(kind=.Int(size), span=span)
+    if ty.name == "|":
+        mut joined = args[0]
+        for member in args[1:]:
+            joined = Expr(kind=.Binary(.BitOr, lhs=joined, rhs=member), span=span)
+        return joined
+    index = args[0] if len(args) == 1 else Expr(kind=.Tuple(args), span=span)
+    object = Expr(kind=.Name(ty.name), span=span)
+    return Expr(kind=.Index(object, index=index), span=span)
+
+def all_bracketed(types: list[TypeExpr], span: Span) -> list[Expr]?:
+    mut spelled = []
+    for ty in types:
+        spelled.append(bracketed(ty, span) else return None)
+    return spelled
+
 ## `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
 def tuple_item_by_dot(object: Expr, at: int, written: Span) -> Diagnostic:
     shown = short_text(object) else ""
@@ -426,13 +461,13 @@ extend Parser:
     def index(ref self, object: Expr) -> Expr fails Diagnostic:
         mut start: Expr? = None
         if not self.at_punct(":"):
-            first = self.expr()?
+            first = self.index_item()?
             start = first
             # `object[a, b]` indexes with the tuple `(a, b)`.
             if self.at_punct(","):
                 mut items = [first]
                 while self.eat_punct(",") and not self.at_punct("]"):
-                    items.append(self.expr()?)
+                    items.append(self.index_item()?)
                 mut span = self.prev_span()
                 for item in items:
                     span = span.to(item.span)
@@ -445,6 +480,51 @@ extend Parser:
         if is_slice: return Expr(kind=.Slice(object, start=start, end=end), span=span)
         if start is None: fail self.unexpected("an index")
         return Expr(kind=.Index(object, index=start), span=span)
+
+    ## What's between an index's brackets, or one of several there. A type's argument may be
+    ## `shared Room`, as in `list[shared Room]()`: it's read as `shared[Room]`, which `as_type`
+    ## reads as the shared type. A `?` after it makes the shared value optional.
+    def index_item(ref self) -> Expr fails Diagnostic:
+        # `list[() -> int]()`: a function type, read as one written on a name is, and spelled
+        # back as code.
+        if self.at_function_type():
+            ty = self.type_expr()?
+            return bracketed(ty, ty.span) else fail Diagnostic(
+                message="this type can't be written in brackets in code",
+                span=ty.span,
+                help="give it a name with a type, as `runs: list[() -> int] = []`",
+            )
+        ahead = self.peek_at(1)
+        if not (self.at_soft("shared") and (is_name(ahead) or ahead == .Punct("("))):
+            return self.expr()?
+        word = self.advance().span
+        mut held = self.expr()?
+        mut optional = False
+        match held.kind:
+            case .Try(value, context) if context is None:
+                held = value
+                optional = True
+            case _: pass
+        span = word.to(self.prev_span())
+        name = Expr(kind=.Name("shared"), span=word)
+        made = Expr(kind=.Index(name, index=held), span=span)
+        return Expr(kind=.Try(made, None), span=span) if optional else made
+
+    ## Whether a `(` here opens a function type's parameters: its `)` is followed by `->`, which
+    ## follows no expression.
+    def at_function_type(self) -> bool:
+        if not self.at_punct("("): return False
+        mut depth = 0
+        mut at = 0
+        while True:
+            match self.peek_at(at):
+                case .Punct("(") | .Punct("["): depth += 1
+                case .Punct(")") | .Punct("]"):
+                    depth -= 1
+                    if depth == 0: return self.peek_at(at + 1) == .Punct("->")
+                case .Newline | .Indent | .Dedent | .Eof: return False
+                case _: pass
+            at += 1
 
     ## Arguments up to (not including) `)`. A single argument followed by `for` is a generator
     ## expression, as in `sum(x * x for x in xs)`.

@@ -47,11 +47,53 @@ impl Checker {
     /// Whether a value of this type holds a function value, an arrow function or a parameter's, in
     /// it or anything inside it: a list of them, an optional one, a struct's field.
     pub(crate) fn holds_function_value(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
+        self.type_holds(ty, &|_, ty| matches!(ty, Type::Arrow(..)).then_some(true), open)
+    }
+
+    /// Whether a value of this type is or holds a `shared` value, as written, `shared T`, or as
+    /// lowering declares one, in it or anything inside it.
+    pub(crate) fn shows_shared(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
+        self.type_holds(ty, &|checker, ty| checker.program.is_shared(ty).then_some(true), open)
+    }
+
+    /// `holds_function_value`, or a function named as a value, whose type is its own.
+    pub(crate) fn holds_a_function(&mut self, ty: &Type) -> bool {
+        let function =
+            |_: &Checker, ty: &Type| matches!(ty, Type::Arrow(..) | Type::Function(_)).then_some(true);
+        self.type_holds(ty, &function, &mut Vec::new())
+    }
+
+    /// Whether a value of this type is or holds a `shared T`. A function that takes or gives back
+    /// one doesn't hold it.
+    pub(crate) fn holds_a_shared(&mut self, ty: &Type) -> bool {
+        let shared = |_: &Checker, ty: &Type| match ty {
+            Type::Arrow(..) => Some(false),
+            _ => crate::lock::held(ty).map(|_| true),
+        };
+        self.type_holds(ty, &shared, &mut Vec::new())
+    }
+
+    /// Whether a value of this type is or holds a channel's end.
+    pub(crate) fn holds_a_channel(&mut self, ty: &Type) -> bool {
+        let end = |checker: &Checker, ty: &Type| {
+            (checker.handle_of(ty) == Some(Handle::ChannelEnd)).then_some(true)
+        };
+        self.type_holds(ty, &end, &mut Vec::new())
+    }
+
+    /// Whether a type is, or anything inside it is, what `found` says: a type it gives nothing for
+    /// is looked inside, its arguments and then its fields. `open` stops a type that holds itself.
+    fn type_holds(
+        &mut self,
+        ty: &Type,
+        found: &dyn Fn(&Checker, &Type) -> Option<bool>,
+        open: &mut Vec<String>,
+    ) -> bool {
         let ty = self.settled(ty);
-        if matches!(ty, Type::Arrow(..)) {
-            return true;
+        if let Some(found) = found(self, &ty) {
+            return found;
         }
-        if ty.children().iter().any(|child| self.holds_function_value(&(*child).clone(), open)) {
+        if ty.children().into_iter().any(|child| self.type_holds(child, found, open)) {
             return true;
         }
         let (Type::Named(name) | Type::Generic(name, _)) = &ty else { return false };
@@ -61,54 +103,17 @@ impl Checker {
         let Some(info) = self.program.type_info(name) else { return false };
         let def = info.def.clone();
         open.push(name.clone());
-        let fields = def.fields.iter().map(|field| (None, field));
-        let in_cases = def
-            .cases
-            .iter()
-            .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
-        let mut found = false;
-        for (case, field) in fields.chain(in_cases) {
-            let held = self.field_type(name, case, &field.name);
-            if self.holds_function_value(&held, open) {
-                found = true;
-                break;
-            }
-        }
+        let mut fields = def.fields.iter().map(|field| (None, field)).chain(
+            def.cases
+                .iter()
+                .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field))),
+        );
+        let held = fields.any(|(case, field)| {
+            let ty = self.field_type(name, case, &field.name);
+            self.type_holds(&ty, found, open)
+        });
         open.pop();
-        found
-    }
-
-    /// Whether a value of this type is or holds a `shared` value, as written, `shared T`, or as
-    /// lowering declares one, in it or anything inside it.
-    pub(crate) fn shows_shared(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        if self.program.is_shared(ty) {
-            return true;
-        }
-        if ty.children().iter().any(|child| self.shows_shared(&(*child).clone(), open)) {
-            return true;
-        }
-        let (Type::Named(name) | Type::Generic(name, _)) = ty else { return false };
-        if open.contains(name) {
-            return false;
-        }
-        let Some(info) = self.program.type_info(name) else { return false };
-        let def = info.def.clone();
-        open.push(name.clone());
-        let fields = def.fields.iter().map(|field| (None, field));
-        let in_cases = def
-            .cases
-            .iter()
-            .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
-        let mut found = false;
-        for (case, field) in fields.chain(in_cases) {
-            let held = self.field_type(name, case, &field.name);
-            if self.shows_shared(&held, open) {
-                found = true;
-                break;
-            }
-        }
-        open.pop();
-        found
+        held
     }
 
     /// The `shared` type a value of this type holds, in it or anything inside it.

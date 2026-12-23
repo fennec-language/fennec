@@ -22,7 +22,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 2
+at most | none yet | 1
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -199,7 +199,7 @@ interfaces-function-values-traced-across | refused | docs/claims/waits-traced-th
 error-names-implementation-takes-lock | refused | docs/claims/lock-inside-a-lock-refused.fen
 shared-value-holds-plain-values | refused | docs/claims/shared-holds-nothing-lent-refused.fen docs/claims/shared-holds-plain-and-shared.fen
 never-holds-one-own-type | refused | docs/claims/shared-holds-nothing-lent-refused.fen docs/claims/shared-holds-plain-and-shared.fen crates/check/tests/shared.rs::shared_values_never_hold_each_other_in_a_cycle
-cant-store-function-captures-shared | none yet
+cant-store-function-captures-shared | refused | crates/check/tests/shared.rs::a_function_that_captures_a_shared_value_isnt_stored_in_one
 shown-as-what-holds-read | runs | docs/claims/shared-shown-as-what-it-holds.fen crates/fennec/tests/llvm/locks.rs::a_failed_assert_shows_what_a_shared_value_holds
 shared-value-never-compared-nor | refused | crates/check/tests/shared.rs::a_shared_value_is_compared_only_inside_its_lock crates/fennec/tests/llvm/locks.rs::shared_values_inside_other_values_cant_be_compared
 what-holds-would-read-under | explains | read

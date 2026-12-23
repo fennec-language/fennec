@@ -335,10 +335,10 @@ impl Lowering<'_> {
             Type::Result(_, error) => Type::Result(Box::new(Type::Int), error.clone()),
             _ => Type::Int,
         };
-        let inner = self.lifted_name("task", span.start);
+        let inner = self.lifted_name("task");
         let instance =
             FunctionInstance { base: self.base.clone(), name: inner.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, returns.clone());
+        let mut lifted = self.lifting(&instance, returns.clone());
         for (captured, local) in &captures {
             lifted.declare(captured, self.local_type(*local));
         }
@@ -358,10 +358,10 @@ impl Lowering<'_> {
         }
         self.lifted.extend(lifted.finished(captures.len() + 1, Vec::new()));
 
-        let key = self.lifted_name("serve", span.start);
+        let key = self.lifted_name("serve");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut task = Lowering::new(&instance, self.context, self.body, Type::Int);
+        let mut task = self.lifting(&instance, Type::Int);
         let mut args = Vec::with_capacity(captures.len() + 1);
         for (captured, local) in &captures {
             args.push(Operand::Local(task.declare(captured, self.local_type(*local))));
@@ -416,10 +416,10 @@ impl Lowering<'_> {
         }
         // Each `with launch` is written in from the same source, so its span is the same as the
         // others': each is a new one.
-        let key = self.fresh_lifted_name("launch");
+        let key = self.lifted_name("launch");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut task = Lowering::new(&instance, self.context, self.body, Type::Int);
+        let mut task = self.lifting(&instance, Type::Int);
         let held = task.declare("\0launch.task", arrow.clone());
         task.scopes.push(HashMap::new());
         let result = (**returns != Type::Unit).then(|| task.temporary((**returns).clone()));
@@ -657,10 +657,10 @@ impl Lowering<'_> {
         let (Operand::Local(list_local), Operand::Local(range_local)) = (&list, &range) else {
             return Err("a stream's list and range aren't locals".to_owned());
         };
-        let key = self.lifted_name("stream", span.start);
+        let key = self.lifted_name("stream");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, Type::Unit);
+        let mut lifted = self.lifting(&instance, Type::Unit);
         lifted.begin_generator(each.clone());
         let held = lifted.declare(LIST, self.local_type(*list_local));
         let ranged = lifted.declare(RANGE, self.local_type(*range_local));
@@ -769,7 +769,7 @@ impl Lowering<'_> {
     ) -> Lowered<()> {
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.to_owned(), subst: self.subst.clone() };
-        let mut range = Lowering::new(&instance, self.context, self.body, Type::Int);
+        let mut range = self.lifting(&instance, Type::Int);
         let count = params.len();
         let args = params.into_iter().map(|(name, ty)| Operand::Local(range.declare(name, ty))).collect();
         range.scopes.push(HashMap::new());
@@ -835,7 +835,7 @@ impl Lowering<'_> {
         }
         let (names, returns) = named_in(runs);
         let captures = self.captures(names, &[name]);
-        let key = self.lifted_name("parallel", span.start);
+        let key = self.lifted_name("parallel");
         // A range whose items can fail is a function that can, called by the one the runtime runs,
         // which hands its failure over and gives back that it failed.
         let (inner, inner_returns) = match fails {
@@ -846,7 +846,7 @@ impl Lowering<'_> {
         };
         let instance =
             FunctionInstance { base: self.base.clone(), name: inner.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, inner_returns.clone());
+        let mut lifted = self.lifting(&instance, inner_returns.clone());
         for (captured, local) in &captures {
             lifted.declare(captured, self.local_type(*local));
         }

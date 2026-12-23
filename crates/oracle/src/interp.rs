@@ -730,6 +730,18 @@ impl Interp {
         Ok(char_at.unwrap_or_else(|| value.clone()))
     }
 
+    /// Stops the program as reading a place does where it isn't there, as a key a dict doesn't have.
+    pub(crate) fn there(&self, place: &Place, span: Span) -> Run<()> {
+        let mut value = self.root(place)?;
+        for step in &place.path {
+            match step_into(value, step, span)? {
+                Reached::Inside(inner) => value = inner,
+                Reached::Made(_) => break,
+            }
+        }
+        Ok(())
+    }
+
     /// Runs `change` on the value at a place. With `adding`, a key the last step names that a
     /// dict doesn't have yet is added, holding nothing until `change` gives it a value.
     pub(crate) fn change_place<R>(

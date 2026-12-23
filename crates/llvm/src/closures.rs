@@ -26,9 +26,9 @@ const LET_GO: u32 = 24;
 const CAPTURES: u32 = 32;
 
 /// Whether a program keeps a closure anywhere the runtime reads: inside a collection, an
-/// optional, a tuple or another value, in a field, in a generator's block, as a launched task, or
-/// crossing a `shared` value's lock, which the runtime copies. A closure only ever held by a
-/// local, given as an argument or returned stays with generated code.
+/// optional, a tuple or another value, in a field, in a generator's block, as a launched task, sent
+/// on a channel, or crossing a `shared` value's lock, which the runtime copies. A closure only ever
+/// held by a local, given as an argument or returned stays with generated code.
 ///
 /// A field counts only in a type the program holds a value of ([`held_types`]). Every type of the
 /// standard library is in every program, and one that nothing holds keeps no closure anywhere.
@@ -50,10 +50,15 @@ pub(crate) fn runtime_holds_closures(program: &Program) -> bool {
     }
     // A launched task's closure is copied for it by the runtime, by its block's shape, and so is
     // one that crosses a lock's edge, into it or out: a closure made in generated code had no
-    // block there to copy, and the program stopped saying the `shared` value lost it (#2780).
+    // block there to copy, and the program stopped saying the `shared` value lost it (#2780). One
+    // sent on a channel is copied too, whether or not anything receives it: only what receives one
+    // has an optional closure for a local.
     let copied = program.functions.iter().any(|function| {
         function.blocks.iter().flat_map(|block| &block.insts).any(|inst| match &inst.kind {
             InstKind::Builtin { name, .. } if name == "intrinsics.launch" => true,
+            InstKind::Builtin { name, args, .. } if name == "intrinsics.channel_send" => {
+                args.get(1).and_then(|value| function.type_of(value)).is_some_and(|ty| has_one(&ty))
+            }
             InstKind::Builtin { name, args, .. } if name == "shared.in" || name == "shared.out" => {
                 args.first().and_then(|value| function.type_of(value)).is_some_and(|ty| has_one(&ty))
             }
@@ -313,6 +318,11 @@ impl Emit<'_, '_, '_> {
                 args.push(format!("{text} %c{at}"));
             }
             if kind.counted() {
+                // An optional's block goes as what it's an optional of does, when it holds one.
+                let (kind, maybe) = match kind {
+                    Kind::Maybe(kind) => (&**kind, true),
+                    kind => (kind, false),
+                };
                 let free = if matches!(kind, Kind::Closure(..)) {
                     format!(
                         "  %f{at}_at = getelementptr inbounds i8, ptr %h{at}, i64 {LET_GO}\n  %f{at} = load ptr, ptr %f{at}_at\n  call void %f{at}(ptr %h{at})\n"
@@ -323,9 +333,13 @@ impl Emit<'_, '_, '_> {
                     format!("  call void @fennec_free(ptr %h{at})\n")
                 };
                 // A header holds a block only when byte 23's top bit is clear, and may hold none.
-                let block = if *kind == Kind::Str {
+                let block = if matches!(kind, Kind::Str | Kind::MaybeText) {
                     format!(
                         "  %l{at}_at = getelementptr inbounds i64, ptr %c{at}_at, i64 2\n  %l{at} = load i64, ptr %l{at}_at\n  %b{at} = icmp sgt i64 %l{at}, -1\n  %a{at} = load i64, ptr %c{at}_at\n  %p{at} = select i1 %b{at}, i64 %a{at}, i64 0\n  %h{at} = inttoptr i64 %p{at} to ptr\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept{at}, label %held{at}\nheld{at}:\n"
+                    )
+                } else if maybe {
+                    format!(
+                        "  %h{at} = load ptr, ptr %c{at}_at\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept{at}, label %held{at}\nheld{at}:\n"
                     )
                 } else {
                     format!("  %h{at} = load ptr, ptr %c{at}_at\n")

@@ -195,6 +195,13 @@ impl Emit<'_, '_, '_> {
     /// already has one.
     fn some_from(&mut self, dest: LocalId, held: &Kind, at: &str, owned: bool) -> Result<(), String> {
         let optional = self.kind_of(dest)?.clone();
+        if let Some((word, value)) = self.word_for_optional(held, &optional, at, ITEM_ACCESS)? {
+            self.retain_value(&value, &word);
+            if owned {
+                self.let_go_of_item(held, at);
+            }
+            return self.some_of(dest, &optional, &word, &value);
+        }
         // An item in place is copied from where it is.
         let value = if held.in_memory() { at.to_owned() } else { self.load_field(held, at, ITEM_ACCESS) };
         if held.counted() && !owned {
@@ -206,10 +213,21 @@ impl Emit<'_, '_, '_> {
         if matches!(optional, Kind::Maybe(_) | Kind::MaybeText) {
             return self.assign(dest, &value);
         }
-        let (number, fields) = self.case_of(&optional, "Some")?;
+        self.some_of(dest, &optional, held, &value)
+    }
+
+    /// Writes `Some` of a value, with the owner it has, where a local holds an optional as an enum.
+    pub(crate) fn some_of(
+        &mut self,
+        dest: LocalId,
+        optional: &Kind,
+        held: &Kind,
+        value: &str,
+    ) -> Result<(), String> {
+        let (number, fields) = self.case_of(optional, "Some")?;
         let (_, offset, _) = fields.first().cloned().ok_or("an optional with nothing in it")?;
         let base = if let Kind::Boxed(id) = optional {
-            let block = self.new_block(id)?;
+            let block = self.new_block(*id)?;
             self.assign(dest, &block)?;
             self.offset(&block, FIELDS_OFFSET)
         } else {
@@ -220,8 +238,18 @@ impl Emit<'_, '_, '_> {
         };
         self.line(&format!("store i64 {number}, ptr {base}"));
         let place = self.offset(&base, offset);
-        self.store_field(held, &value, &place, "");
+        self.store_field(held, value, &place, "");
         Ok(())
+    }
+
+    /// Lets go of an item where it is.
+    fn let_go_of_item(&mut self, held: &Kind, at: &str) {
+        if held.in_memory() {
+            self.release_inline(held, at);
+        } else if held.counted() {
+            let value = self.load_field(held, at, ITEM_ACCESS);
+            self.release_kind(&value, held);
+        }
     }
 
     /// Clears an item's place once its value has gone elsewhere.
@@ -231,7 +259,13 @@ impl Emit<'_, '_, '_> {
     }
 
     /// Removes the items a test picks, or all of them with no test.
-    fn id_map_remove(&mut self, map: LocalId, parts: &Parts, test: Option<(&str, &Kind)>, span: Span) {
+    fn id_map_remove(
+        &mut self,
+        map: LocalId,
+        parts: &Parts,
+        test: Option<(&str, &[Kind], &Kind)>,
+        span: Span,
+    ) -> Result<(), String> {
         let held = parts.held.clone();
         let memory = held.memory(self.module.layouts);
         let place = self.slot(map);
@@ -251,9 +285,9 @@ impl Emit<'_, '_, '_> {
         let value =
             if held.in_memory() { item_at.clone() } else { self.load_field(&held, &item_at, ITEM_ACCESS) };
         match test {
-            Some((closure, returns)) => {
-                let text = if held.in_memory() { "ptr".to_owned() } else { self.text_of(&held) };
-                let gone = self.call_closure_with(closure, returns, &[format!("{text} {value}")], span);
+            Some((closure, takes, returns)) => {
+                let given = self.item_for_closure(&held, &value, takes.first())?;
+                let gone = self.call_closure_with(closure, returns, &[given], span);
                 self.line(&format!("br i1 {gone}, label %{take}, label %{next}"));
             }
             None => self.line(&format!("br label %{take}")),
@@ -276,6 +310,36 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br label %{next}"));
         self.start_block(&next);
         self.loop_end(&end);
+        Ok(())
+    }
+
+    /// Calls a closure that changes the item at `at` on a copy held as `word`, which then goes back,
+    /// and gives back what the closure did.
+    fn change_apart(
+        &mut self,
+        (closure, returns): (&str, &Kind),
+        (held, at): (&Kind, &str),
+        word: &Kind,
+        span: Span,
+    ) -> Result<String, String> {
+        let is_optional = self.is_optional(held);
+        let (from, access) = if is_optional {
+            let (_, from, access) = self.word_of_optional(held, at, ITEM_ACCESS)?;
+            (from, access)
+        } else {
+            (at.to_owned(), ITEM_ACCESS)
+        };
+        let (value, text) = (self.load_field(word, &from, access), self.text_of(word));
+        let place = self.place_for(word);
+        self.line(&format!("store {text} {value}, ptr {place}"));
+        self.check_stack(span);
+        let (given, failed) = self.call_closure_unchecked(closure, returns, &[format!("ptr {place}")]);
+        let changed = self.temp();
+        self.line(&format!("{changed} = load {text}, ptr {place}"));
+        let back = if is_optional { self.optional_as_enum(&changed, word, held)?.0 } else { changed };
+        self.store_field(held, &back, at, ITEM_ACCESS);
+        self.leave_traced(&failed, span);
+        Ok(given)
     }
 
     /// There's a free slot at `at` now, so nothing above it may be used first.
@@ -361,6 +425,9 @@ impl Emit<'_, '_, '_> {
                     self.part(&block, parts.items, false).1
                 };
                 let place = self.item_address(&items, &memory, &at);
+                if alone {
+                    self.note_item_out(dest, &held, &place);
+                }
                 self.read_into(dest, &held, &place, ITEM_ACCESS)
             }
             "Table.get" => {
@@ -498,13 +565,8 @@ impl Emit<'_, '_, '_> {
                 let at = self.item_address(&items, &memory, &id.0);
                 if let Some(dest) = dest {
                     self.some_from(dest, &held, &at, true)?;
-                } else if held.in_memory() {
-                    self.release_inline(&held, &at);
                 } else {
-                    let value = self.load_field(&held, &at, ITEM_ACCESS);
-                    if held.counted() {
-                        self.release_kind(&value, &held);
-                    }
+                    self.let_go_of_item(&held, &at);
                 }
                 self.clear_item(&held, &at);
                 let tag_word_at = self.slot_at(&tags, &id.0);
@@ -527,16 +589,15 @@ impl Emit<'_, '_, '_> {
             }
             "Table.remove_where" => {
                 let (closure, closure_kind) = self.operand(args.get(1).ok_or("no argument")?)?;
-                let Kind::Closure(_, returns) = closure_kind else {
+                let Kind::Closure(takes, returns) = closure_kind else {
                     return Err("a test that isn't a closure".to_owned());
                 };
-                self.id_map_remove(*map, &parts, Some((&closure, &returns)), span);
-                Ok(())
+                self.id_map_remove(*map, &parts, Some((&closure, &takes, &returns)), span)
             }
             "Table.modify" => {
                 let id = self.id_parts(args.get(1).ok_or("no argument")?)?;
                 let (closure, closure_kind) = self.operand(args.get(2).ok_or("no argument")?)?;
-                let Kind::Closure(_, returns) = closure_kind else {
+                let Kind::Closure(takes, returns) = closure_kind else {
                     return Err("a change that isn't a closure".to_owned());
                 };
                 let place = self.slot(*map);
@@ -547,21 +608,18 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&yes);
                 let items = self.list_for_item(&block, parts.items, &id.0);
                 let at = self.item_address(&items, &memory, &id.0);
-                // A bool is a word in the `Table` but a flag where a closure's parameter is, so the
-                // closure gets a flag of its own, put back as the word once it's done.
-                let flag = (held == Kind::Bool).then(|| {
-                    let flag = self.place_for(&Kind::Bool);
-                    let bit = self.load_field(&held, &at, ITEM_ACCESS);
-                    self.line(&format!("store i1 {bit}, ptr {flag}"));
-                    flag
-                });
-                let given_at = flag.as_deref().unwrap_or(&at).to_owned();
-                let given = self.call_closure_with(&closure, &returns, &[format!("ptr {given_at}")], span);
-                if let Some(flag) = &flag {
-                    let bit = self.temp();
-                    self.line(&format!("{bit} = load i1, ptr {flag}"));
-                    self.store_field(&held, &bit, &at, ITEM_ACCESS);
-                }
+                // What a closure's parameter holds otherwise than the `Table` does gets a place of its
+                // own, put back once the closure's done: a bool is a word there and a flag here, and
+                // an optional an enum there and one word here. One that crashes puts it back too.
+                let apart = match (&held, takes.first()) {
+                    (Kind::Bool, _) => Some(Kind::Bool),
+                    (Kind::Enum(_), Some(word @ (Kind::Maybe(_) | Kind::MaybeText))) => Some(word.clone()),
+                    _ => None,
+                };
+                let given = match apart {
+                    Some(word) => self.change_apart((&closure, &returns), (&held, &at), &word, span)?,
+                    None => self.call_closure_with(&closure, &returns, &[format!("ptr {at}")], span),
+                };
                 if returns.in_memory() {
                     self.release_inline(&returns, &given);
                 } else if returns.counted() {
@@ -574,10 +632,7 @@ impl Emit<'_, '_, '_> {
                     None => Ok(()),
                 }
             }
-            "Table.clear" => {
-                self.id_map_remove(*map, &parts, None, span);
-                Ok(())
-            }
+            "Table.clear" => self.id_map_remove(*map, &parts, None, span),
             // Only gone through in order, it's never made: the loop walks the slots.
             "Table.values" | "Table.items"
                 if dest.is_some_and(|dest| self.known.map_walks.contains_key(&dest.0)) =>
@@ -1065,8 +1120,18 @@ impl Emit<'_, '_, '_> {
                 slot
             };
             self.line(&format!("store ptr {at}, ptr {slot}"));
+            self.note_item_out(dest, &held, &at);
         }
         self.read_into(dest, &held, &at, ITEM_ACCESS)
+    }
+
+    /// Notes that the item at `place` is out in `dest`, or in the local it's changed in, for a
+    /// crash before it goes back to put it back, as for a list's.
+    fn note_item_out(&mut self, dest: LocalId, held: &Kind, place: &str) {
+        let holder = self.holder_of(dest);
+        if self.left_out_at(self.at, holder) {
+            self.note_taken_out(holder, (place, held, ITEM_ACCESS));
+        }
     }
 
     /// `root.table[id].field` or `table[id].field`, taken out to change and put back: the `Table`,
@@ -1139,7 +1204,8 @@ impl Emit<'_, '_, '_> {
             _ => None,
         };
         let value_operand = value;
-        let (value, fresh) = self.value_for(value, &held)?;
+        let (value, fresh) =
+            if put_back { self.value_going_back(value, &held)? } else { self.value_for(value, &held)? };
         let taken_from = taken_from.map(|slot| {
             let at = self.temp();
             self.line(&format!("{at} = load ptr, ptr {slot}"));
@@ -1168,6 +1234,9 @@ impl Emit<'_, '_, '_> {
                 at
             }
         };
+        if put_back {
+            self.taken_is_back(value_operand);
+        }
         if put_back && held.counted() {
             self.proof_goes_back(value_operand, &at);
             let text = self.text_of(&held);

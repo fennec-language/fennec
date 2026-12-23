@@ -619,8 +619,12 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
-    /// Lets go of what a local holds, leaving nothing there.
+    /// Lets go of what a local holds, leaving nothing there. One that stands for another has no
+    /// slot of its own: emptying the other's would lose what it holds, which lets go of itself.
     pub(crate) fn drop_local(&mut self, local: LocalId) -> Result<(), String> {
+        if self.known.alias(local).is_some() {
+            return Ok(());
+        }
         let kind = self.kind_of(local)?.clone();
         if !kind.counted() && !self.holds_inline(&kind) {
             return Ok(());

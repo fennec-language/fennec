@@ -11,9 +11,19 @@ extend Parser:
         if not self.at_soft("match"): return False
         next = self.peek_at(1)
         if next == .Newline or next == .Eof: return False
+        if next == .Punct("("): return self.cases_follow()
+        return next not in [.Punct("="), .Punct("."), .Punct(","), .Punct(")"), .Punct(":")]
+
+    ## Whether this line opens a block of `case`s, so `match (left, right):` is a match over a tuple
+    ## and `match(text)` a call.
+    def cases_follow(self) -> bool:
+        mut ahead = 1
+        while self.peek_at(ahead) != .Newline and self.peek_at(ahead) != .Eof:
+            ahead += 1
         return (
-            next
-            not in [.Punct("="), .Punct("("), .Punct("."), .Punct(","), .Punct(")"), .Punct(":")]
+            self.peek_at(ahead - 1) == .Punct(":")
+            and self.peek_at(ahead + 1) == .Indent
+            and self.peek_at(ahead + 2) == .Name("case")
         )
 
     def match_expr(ref self) -> Expr fails Diagnostic:

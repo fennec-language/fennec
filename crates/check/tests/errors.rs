@@ -10,6 +10,17 @@ fn fixed(source: &str) -> String {
     fennec_syntax::apply_fixes(source, 0, &diagnostics).unwrap_or_else(|| source.to_owned())
 }
 
+/// The same, with the fixes worked out from the program's text too, as one that dots a case is.
+fn fixed_from_text(source: &str) -> String {
+    let mut sources = fennec_syntax::Sources::new();
+    let base = sources.add("program.fen", source);
+    let Ok(mut module) = fennec_syntax::parse_at(source, base) else { return source.to_owned() };
+    module.files = sources.spans();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let diagnostics = fennec_check::with_fixes(diagnostics, &module, &sources);
+    fennec_syntax::apply_fixes(source, base, &diagnostics).unwrap_or_else(|| source.to_owned())
+}
+
 const RISKY: &str = "
 error Oops:
     why: str
@@ -709,8 +720,8 @@ fn a_function_that_cant_fail_goes_where_one_that_fails_does() {
         problems(&refused),
         [
             "this can't fail, so `except` has nothing to handle @ run_it(() => 7)",
-            "`make` should be a () -> int fails Broken, but this is a function @ other",
-            "`make` should be a () -> int fails Broken, but this is a function @ words",
+            "`make` should be a () -> int fails Broken, but this is a () -> int fails Other @ other",
+            "`make` should be a () -> int fails Broken, but this is a () -> str @ words",
         ]
     );
     // Only where it's copied: a list of them changed through `ref` could be given one that fails.
@@ -1340,4 +1351,30 @@ def main(stdout: Stdout):
             "the two sides of this `else` give a float and an int @ half else count",
         ]
     );
+}
+
+/// A one-line `except`'s case that needs a dot is shown, and fixed, where it's written. Its fix once
+/// went into the value after it: `Bad(): pick(0)` became `Bad(): pic..k(0)`.
+#[test]
+fn a_one_line_excepts_case_is_dotted_where_it_is() {
+    let source = "error Oops:\n    Bad(why: str)\n    Worse\n\n\
+                  def risky(count: int) -> int fails Oops:\n    \
+                  if count == 3: fail .Bad(\"three\")\n    return count\n\n\
+                  def main(stdout: Stdout):\n    \
+                  first = risky(3) except Bad(why=_) | Worse: abs(100)\n    \
+                  second = risky(3) except Oops.Bad(why=_) | .Worse: abs(100)\n    \
+                  stdout.print(first, second)\n";
+    let said = problems(source);
+    let undotted: Vec<&str> = said
+        .iter()
+        .filter(|one| one.starts_with("the type here is known"))
+        .filter_map(|one| one.split(" @ ").nth(1))
+        .collect();
+    assert_eq!(
+        undotted,
+        ["except Bad(why=_) | Worse", "except Bad(why=_) | Worse", "except Oops.Bad(why=_) | .Worse"],
+        "{said:?}"
+    );
+    let made = fixed_from_text(source);
+    assert!(made.contains("except .Bad(why=_) | .Worse: abs(100)\n    second = risky(3) except .Bad(why=_) | .Worse: abs(100)"), "{made}");
 }

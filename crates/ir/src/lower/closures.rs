@@ -2,6 +2,8 @@
 //! of its own, whose first parameters are what it captures. Capturing copies, when the
 //! closure is made, so it sees the values as they were then.
 
+use std::collections::HashMap;
+
 use fennec_check::Type;
 use fennec_syntax::{Arg, Expr, ExprKind, FnDef, Span, visit};
 
@@ -26,6 +28,62 @@ impl Lowering<'_> {
             }
         }
         found
+    }
+
+    /// What a `lock` around here holds, copied for a function written inside it: `held.count` in
+    /// one reads a copy of `held` made now, where it's written, as it does any name around it. Its
+    /// own read would take the lock again, which is held here, and later may hold something else.
+    /// `each` goes over the function's expressions, and this gives a scope naming the copies.
+    fn lock_copies(
+        &mut self,
+        each: impl FnOnce(&mut dyn FnMut(&mut Expr)),
+    ) -> Lowered<HashMap<String, LocalId>> {
+        let mut read: Vec<(String, LocalId, Span)> = Vec::new();
+        each(&mut |seen| {
+            let ExprKind::Attr { object, name, optional: false } = &seen.kind else { return };
+            let ExprKind::Name(handle) = &object.kind else { return };
+            let Some(local) = self.lookup(handle).filter(|local| self.locked.contains(local)) else {
+                return;
+            };
+            let Some(held) = fennec_check::held_name(handle).filter(|_| name == "value") else { return };
+            let held = held.to_owned();
+            seen.kind = ExprKind::Name(held.clone());
+            if !read.iter().any(|(before, ..)| *before == held) {
+                read.push((held, local, seen.span));
+            }
+        });
+        let mut copies = HashMap::new();
+        for (held, handle, span) in read {
+            let Type::Named(owner) = self.local_type(handle) else {
+                return Err(format!("`{held}` isn't a lock's"));
+            };
+            let field = self.struct_fields(&owner)?.into_iter().find(|(name, _)| name == "value");
+            let (field, ty) = field.ok_or_else(|| format!("`{owner}` has no `value`"))?;
+            let dest = self.temporary(ty);
+            self.emit(InstKind::GetField { dest, object: Operand::Local(handle), field }, span);
+            copies.insert(held, dest);
+        }
+        Ok(copies)
+    }
+
+    /// The names a function written here reads, and what it captures for them: `each` goes over its
+    /// expressions, and `own` are its parameters.
+    fn captured(
+        &mut self,
+        own: &[&str],
+        mut each: impl FnMut(&mut dyn FnMut(&mut Expr)),
+    ) -> Lowered<(Vec<String>, Captures)> {
+        let copies = self.lock_copies(&mut each)?;
+        let mut names = Vec::new();
+        each(&mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                names.push(name.clone());
+            }
+        });
+        self.scopes.push(copies);
+        let captures = self.captures(names.clone(), own);
+        self.scopes.pop();
+        Ok((names, captures))
     }
 
     /// A closure of `function` over what it captures, as a value of type `ty`.
@@ -55,27 +113,21 @@ impl Lowering<'_> {
         let Type::Arrow(types, returns) = &ty else {
             return Err("an arrow function has another type".to_owned());
         };
-        let mut names = Vec::new();
         let mut written = body.clone();
-        visit::in_expr(&mut written, &mut |seen| {
-            if let ExprKind::Name(name) = &seen.kind {
-                names.push(name.clone());
-            }
-        });
         let own: Vec<&str> = params.iter().map(String::as_str).collect();
-        let captures = self.captures(names, &own);
-        let key = self.lifted_name("arrow", expr.span.start);
+        let (_, captures) = self.captured(&own, |change| visit::in_expr(&mut written, change))?;
+        let key = self.lifted_name("arrow");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, *returns.clone());
+        let mut lifted = self.lifting(&instance, *returns.clone());
         for (name, local) in &captures {
             lifted.declare(name, self.local_type(*local));
         }
         for (param, ty) in params.iter().zip(types) {
             lifted.declare(param, ty.clone());
         }
-        lifted.scopes.push(std::collections::HashMap::new());
-        lifted.tail_expr(body, if **returns == Type::Unit { Tail::Drop } else { Tail::Return })?;
+        lifted.scopes.push(HashMap::new());
+        lifted.tail_expr(&written, if **returns == Type::Unit { Tail::Drop } else { Tail::Return })?;
         lifted.end_function(expr.span)?;
         let count = captures.len() + params.len();
         let mut_params = if changes { vec![captures.len()] } else { Vec::new() };
@@ -87,7 +139,7 @@ impl Lowering<'_> {
     pub(super) fn nested(&mut self, def: &FnDef, span: Span) -> Lowered<()> {
         // Its signature is by the name it was checked with, which `own_apart` may have changed.
         let checked = fennec_syntax::sight::checked_as(&def.name);
-        let key = format!("{}.{checked}", self.name);
+        let key = self.nested_name(checked);
         let base = format!("{}.{checked}", self.base);
         let context = self.context;
         let raw = context.signatures.get(&base).ok_or("a nested function has no signature")?;
@@ -100,26 +152,30 @@ impl Lowering<'_> {
         if !context.holds(&ty) {
             return Err("a nested function takes what the IR doesn't hold".to_owned());
         }
-        let mut names = Vec::new();
         let mut written = def.clone();
-        visit::in_function(&mut written, &mut |seen| {
-            if let ExprKind::Name(name) = &seen.kind {
-                names.push(name.clone());
-            }
-        });
-        let mentions_itself = names.contains(&def.name);
         let mut own: Vec<&str> = signature.params.iter().map(|param| param.name.as_str()).collect();
         own.push(def.name.as_str());
-        let captures = self.captures(names, &own);
+        let (names, captures) = self.captured(&own, |change| visit::in_function(&mut written, change))?;
+        let mentions_itself = names.contains(&def.name);
         let held: Vec<(String, Type)> =
             captures.iter().map(|(name, local)| (name.clone(), self.local_type(*local))).collect();
         let itself = mentions_itself.then_some(&ty);
         let instance = FunctionInstance { base, name: key.clone(), subst: self.subst.clone() };
-        self.lifted.extend(Lowering::function(&instance, def, context, (&held, itself))?);
+        self.lifted.extend(Lowering::function(&instance, &written, context, (&held, itself))?);
         let closure = self.make_closure(key, &captures, ty.clone(), span);
         let local = self.declare(&def.name, ty);
         self.emit(InstKind::Copy { dest: local, value: Operand::Local(closure) }, span);
         Ok(())
+    }
+
+    /// A nested function's name in the IR: `main.job`, and `main.job#1` when it's lowered again, as
+    /// one in the body of a loop is for each `yield` of what it goes over.
+    fn nested_name(&self, name: &str) -> String {
+        let key = format!("{}.{name}", self.name);
+        let again = format!("{key}#");
+        let before =
+            self.lifted.iter().filter(|each| each.name == key || each.name.starts_with(&again)).count();
+        if before == 0 { key } else { format!("{again}{before}") }
     }
 
     /// A nested function with a `ref` parameter: a closure's type can't say which parameters
@@ -131,22 +187,16 @@ impl Lowering<'_> {
         (key, base): (String, String),
         params: &[fennec_check::ParamType],
     ) -> Lowered<()> {
-        let mut names = Vec::new();
         let mut written = def.clone();
-        visit::in_function(&mut written, &mut |seen| {
-            if let ExprKind::Name(name) = &seen.kind {
-                names.push(name.clone());
-            }
-        });
+        let own: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+        let (names, captures) = self.captured(&own, |change| visit::in_function(&mut written, change))?;
         if names.contains(&def.name) {
             return Err("it has a nested function with a `ref` parameter that calls itself".to_owned());
         }
-        let own: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
-        let captures = self.captures(names, &own);
         let held: Vec<(String, Type)> =
             captures.iter().map(|(name, local)| (name.clone(), self.local_type(*local))).collect();
         let instance = FunctionInstance { base, name: key.clone(), subst: self.subst.clone() };
-        self.lifted.extend(Lowering::function(&instance, def, self.context, (&held, None))?);
+        self.lifted.extend(Lowering::function(&instance, &written, self.context, (&held, None))?);
         // What it captures comes first, as parameters no call names.
         let taken = held.iter().map(|(name, ty)| fennec_check::ParamType {
             name: format!("\0{name}"),
@@ -210,7 +260,14 @@ impl Lowering<'_> {
             .context
             .arrow_of(key)
             .ok_or_else(|| format!("it passes `{key}`, which takes what the IR doesn't hold"))?;
-        Ok(Operand::Local(self.make_closure(key.to_owned(), &Vec::new(), ty, expr.span)))
+        // One that takes or gives a generic type is lowered as a copy, as a call to it asks for.
+        let raw = self.context.signatures.get(key);
+        let function = if raw.is_some_and(super::generics::is_generic) {
+            self.resolve(key, &[], None).ok_or_else(|| self.unresolved(key))?.0
+        } else {
+            key.to_owned()
+        };
+        Ok(Operand::Local(self.make_closure(function, &Vec::new(), ty, expr.span)))
     }
 
     /// The type of a callee that's a value rather than a function by name.
@@ -219,7 +276,9 @@ impl Lowering<'_> {
             // An optional closure known not to be `None` here is read as the closure, and so is a
             // union a `match` or an `is` narrowed to its function member.
             ExprKind::Name(name) => match self.local_type(self.lookup(name)?) {
-                Type::Optional(_) | Type::Union(_) => self.type_at(callee.span)?,
+                Type::Optional(_) | Type::Union(_) => {
+                    self.closures_for_functions(&self.type_at(callee.span)?)?
+                }
                 held => held,
             },
             // A function taken from a list or a dict, as `steps[0](5)`, is typed as the function
@@ -253,7 +312,7 @@ impl Lowering<'_> {
         let key = format!("{prefix}{number}");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, *returns.clone());
+        let mut lifted = self.lifting(&instance, *returns.clone());
         // No name a program can write, so nothing it's handed is hidden by one.
         let closure = lifted.declare("\0fitted", from.clone());
         let mut args = Vec::with_capacity(wanted.len());
@@ -261,7 +320,7 @@ impl Lowering<'_> {
             let handed = lifted.declare(&format!("\0handed {at}"), wanted.clone());
             args.push(lifted.coerce(Operand::Local(handed), held, span)?);
         }
-        lifted.scopes.push(std::collections::HashMap::new());
+        lifted.scopes.push(HashMap::new());
         let dest = (**gives != Type::Unit).then(|| lifted.temporary(*gives.clone()));
         lifted.emit(InstKind::CallClosure { dest, closure: Operand::Local(closure), args }, span);
         match dest {

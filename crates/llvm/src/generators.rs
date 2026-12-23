@@ -277,6 +277,25 @@ impl<'p> Emit<'_, '_, 'p> {
         self.line(&failed);
     }
 
+    /// What `expect` says before the error, giving its reason, and whether it was made here, to be
+    /// let go of: one written out is part of a text the program holds from the start.
+    fn expected_because(&mut self, reason: &Operand) -> Result<(String, bool), String> {
+        const BEFORE: &str = "this was expected to succeed (";
+        const AFTER: &str = "), but it failed: ";
+        if let Operand::Str(reason) = reason {
+            return Ok((self.literal(&format!("{BEFORE}{reason}{AFTER}")), false));
+        }
+        let (header, _) = self.operand(reason)?;
+        let given = self.owned_text_block(&header);
+        let (before, after) = (self.literal(BEFORE), self.literal(AFTER));
+        let (opened, whole) = (self.temp(), self.temp());
+        self.line(&format!("{opened} = call ptr @fennec_str_concat(ptr {before}, ptr {given})"));
+        self.line(&format!("{whole} = call ptr @fennec_str_concat(ptr {opened}, ptr {after})"));
+        self.release_quietly(&opened);
+        self.release_quietly(&given);
+        Ok((whole, true))
+    }
+
     /// `result.expect(reason)`: what it holds, or the end of the program, saying why.
     pub(crate) fn expect(
         &mut self,
@@ -284,8 +303,8 @@ impl<'p> Emit<'_, '_, 'p> {
         args: &[Operand],
         span: Span,
     ) -> Result<(), String> {
-        let [result, Operand::Str(reason)] = args else {
-            return Err("it calls `expect` without a reason written out".to_owned());
+        let [result, reason] = args else {
+            return Err("it calls `expect` without a reason".to_owned());
         };
         let (base, kind) = self.operand(result)?;
         let (number, fields) = self.case_of(&kind, "Err")?;
@@ -306,10 +325,9 @@ impl<'p> Emit<'_, '_, 'p> {
         let (bad, ok) = (self.label("unexpected"), self.label("expected"));
         self.line(&format!("br i1 {failed}, label %{bad}, label %{ok}, !prof !0"));
         self.start_block(&bad);
-        self.declare("declare ptr @fennec_block_text(ptr) nounwind");
         self.declare("declare ptr @fennec_str_concat(ptr, ptr) nounwind");
         let at = self.offset(&fields_at, offset);
-        let (error, text, message) = (self.temp(), self.temp(), self.temp());
+        let (error, message) = (self.temp(), self.temp());
         // Whether the error's block was made here, to be let go of as it stops.
         let mut made = false;
         // An error in place goes across as a block made of it.
@@ -329,8 +347,12 @@ impl<'p> Emit<'_, '_, 'p> {
         } else {
             self.line(&format!("{error} = load ptr, ptr {at}"));
         }
-        self.line(&format!("{text} = call ptr @fennec_block_text(ptr {error})"));
-        let prefix = self.literal(&format!("this was expected to succeed ({reason}), but it failed: "));
+        let text = self.text_of_block(&error, &held, |emit| {
+            if made {
+                emit.release_block(&error, &held);
+            }
+        });
+        let (prefix, prefix_made) = self.expected_because(reason)?;
         self.line(&format!("{message} = call ptr @fennec_str_concat(ptr {prefix}, ptr {text})"));
         // Its notes go under it, a line each.
         let message = self.with_notes_under(&message, &at, &held)?;
@@ -339,8 +361,8 @@ impl<'p> Emit<'_, '_, 'p> {
         self.stop_letting_go(&message, span, |emit| {
             emit.release_quietly(&message);
             emit.release_quietly(&text);
-            if made {
-                emit.release_block(&error, &held);
+            if prefix_made {
+                emit.release_quietly(&prefix);
             }
         });
         self.start_block(&ok);

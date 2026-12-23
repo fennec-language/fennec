@@ -1543,6 +1543,10 @@ pub mod io {
     /// Prints the value in a block, read from the block.
     pub extern "C" fn print_block(address: i64) {
         let shown = super::heap::shown::shown(u64::try_from(address).unwrap_or(0));
+        // A `def str` it ran failed, so there's no text of it.
+        if super::failed() {
+            return;
+        }
         super::printing(|state: &mut State| write(state, &shown));
     }
 

@@ -491,10 +491,10 @@ impl<'a> Lowering<'a> {
         }
         let own: Vec<&str> = names.iter().map(String::as_str).collect();
         let captures = self.captures(mentioned, &own);
-        let key = self.lifted_name("generator", expr.span.start);
+        let key = self.lifted_name("generator");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, returns);
+        let mut lifted = self.lifting(&instance, returns);
         lifted.begin_generator((**item).clone());
         let mut params = Vec::new();
         for (name, local) in &captures {
@@ -549,7 +549,7 @@ impl<'a> Lowering<'a> {
         let key = format!("{prefix}{number}");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, returns);
+        let mut lifted = self.lifting(&instance, returns);
         lifted.begin_generator((**wanted).clone());
         let source = lifted.declare(SOURCE, from.clone());
         let each = "\0each".to_owned();
@@ -584,10 +584,10 @@ impl<'a> Lowering<'a> {
         let span = expr.span;
         let source_ty = self.ty(items)?;
         let source_value = self.expr(items)?;
-        let key = self.lifted_name("enumerate", span.start);
+        let key = self.lifted_name("enumerate");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, Type::Unit);
+        let mut lifted = self.lifting(&instance, Type::Unit);
         lifted.owner_passes_up = super::lists::owned_name(items);
         lifted.begin_generator((**pair).clone());
         let source = lifted.declare(SOURCE, source_ty);
@@ -626,10 +626,10 @@ impl<'a> Lowering<'a> {
         let span = expr.span;
         let (first_ty, second_ty) = (self.ty(first)?, self.ty(second)?);
         let args = vec![self.expr(first)?, self.expr(second)?];
-        let key = self.lifted_name("zip", span.start);
+        let key = self.lifted_name("zip");
         let instance =
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
-        let mut lifted = Lowering::new(&instance, self.context, self.body, Type::Unit);
+        let mut lifted = self.lifting(&instance, Type::Unit);
         lifted.owner_passes_up = super::lists::owned_name(first);
         lifted.begin_generator((**pair).clone());
         let params = vec![lifted.declare(FIRST, first_ty), lifted.declare(SECOND, second_ty.clone())];

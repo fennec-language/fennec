@@ -267,11 +267,8 @@ impl Emit<'_, '_, '_> {
                 let fields = self.offset(&block, crate::lists::FIELDS_OFFSET);
                 self.store_field(kind, value, &fields, "");
                 self.retain_inline(kind, &fields);
-                self.declare("declare ptr @fennec_block_text(ptr) nounwind");
-                let text = self.temp();
-                self.line(&format!("{text} = call ptr @fennec_block_text(ptr {block})"));
-                self.release_block(&block, &Kind::Boxed(*id));
-                Ok(text)
+                let boxed = Kind::Boxed(*id);
+                Ok(self.text_of_block(&block, kind, |emit| emit.release_block(&block, &boxed)))
             }
             // An `Id` shows its slot and never its tag, which differs from run to run.
             Kind::Struct(id) if self.module.layouts.get(*id).is_some_and(|layout| layout.name == "Id") => {
@@ -352,7 +349,7 @@ impl Emit<'_, '_, '_> {
                 self.retain(&text);
                 Ok(text)
             }
-            Kind::Cap => Ok(self.text_of_block(value)),
+            Kind::Cap => Ok(self.text_of_block(value, kind, |_| {})),
             other => Err(format!("it formats a {other} inside a struct, which the compiler can't build yet")),
         }
     }
@@ -380,7 +377,12 @@ impl Emit<'_, '_, '_> {
     /// task, in a lock's table if it held one (#2867). A side with no text leaves the failure to
     /// say only that it failed.
     pub(crate) fn assert_sides(&mut self, left: &Operand, right: &Operand, span: Span) -> Result<(), String> {
-        let (left, right) = (self.side_text(left)?, self.side_text(right)?);
+        let left = self.side_text(left)?;
+        let held = self.held_pieces.len();
+        self.held_pieces
+            .extend(left.iter().filter(|(_, made)| *made).map(|(text, _)| Owned::Block(text.clone())));
+        let right = self.side_text(right)?;
+        self.held_pieces.truncate(held);
         let (Some((left_text, _)), Some((right_text, _))) = (&left, &right) else {
             for (text, made) in left.iter().chain(&right) {
                 if *made {
@@ -641,7 +643,7 @@ impl Emit<'_, '_, '_> {
                 Ok(text)
             }
             Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
-                Ok(self.text_of_block(value))
+                Ok(self.text_of_block(value, kind, |_| {}))
             }
             _ => self.plain_text(value, kind),
         }
@@ -684,12 +686,52 @@ impl Emit<'_, '_, '_> {
         })
     }
 
+    /// Whether writing a value runs a type's own `def str`, its own or that of anything it holds
+    /// in a block, however deep.
+    fn runs_own_text(&self, kind: &Kind) -> bool {
+        let own = self.module.reads.own_texts();
+        let (mut seen, mut waiting) = (BTreeSet::new(), vec![kind.clone()]);
+        while !own.is_empty()
+            && let Some(kind) = waiting.pop()
+        {
+            match kind {
+                Kind::List(item) => waiting.extend(self.item_kind(item).ok()),
+                Kind::Dict(key, value) => {
+                    waiting.extend([key, value].into_iter().filter_map(|word| self.word_kind(word)));
+                }
+                Kind::Maybe(held) => waiting.push(*held),
+                Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) if own.contains(&id) => return true,
+                Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) if seen.insert(id) => {
+                    let layouts = self.module.layouts;
+                    let Some(layout) = layouts.get(id) else { continue };
+                    let cases = layout.cases.iter().flatten().flat_map(|case| &case.fields);
+                    let fields = layout.fields.iter().chain(cases);
+                    waiting.extend(fields.filter_map(|field| Kind::from_ty(layouts, field.ty)));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// A new string with the text of a list, a dict or a block of a struct, which the runtime
-    /// writes from the block.
-    fn text_of_block(&mut self, value: &str) -> String {
-        self.declare("declare ptr @fennec_block_text(ptr) nounwind");
+    /// writes from the block. `let_go` lets go of what was made for that. A `def str` it runs can
+    /// fail, and then this leaves.
+    pub(crate) fn text_of_block(
+        &mut self,
+        value: &str,
+        kind: &Kind,
+        let_go: impl FnOnce(&mut Self),
+    ) -> String {
+        let own = self.runs_own_text(kind);
+        let symbol = if own { "fennec_block_own_text" } else { "fennec_block_text" };
+        self.declare(&format!("declare ptr @{symbol}(ptr) nounwind"));
         let text = self.temp();
-        self.line(&format!("{text} = call ptr @fennec_block_text(ptr {value})"));
+        self.line(&format!("{text} = call ptr @{symbol}(ptr {value})"));
+        let_go(self);
+        if own {
+            self.leave_if_failed();
+        }
         text
     }
 
@@ -728,7 +770,7 @@ impl Emit<'_, '_, '_> {
             // A union of plain types is its value's text, written as `print` writes it.
             Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
             Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
-                return Ok(self.text_of_block(value));
+                return Ok(self.text_of_block(value, kind, |_| {}));
             }
             // A name narrowed to `None` is written so.
             Kind::Unit => {
@@ -852,29 +894,37 @@ impl Emit<'_, '_, '_> {
         self.assign(dest, &value)
     }
 
-    /// An f-string's pieces, each read where it is, an empty literal left out.
+    /// An f-string's pieces, each read where it is, an empty literal left out. Making one can fail,
+    /// which lets go of those before it.
     fn format_pieces(&mut self, parts: &[FormatPart], span: Span) -> Result<Vec<Piece>, String> {
         let mut pieces = Vec::with_capacity(parts.len());
+        let held = self.held_pieces.len();
         for part in parts {
             match part {
                 FormatPart::Text(text) if text.is_empty() => {}
                 FormatPart::Text(text) => pieces.push(self.literal_piece(text)),
                 FormatPart::Value { value, spec } => {
-                    pieces.push(self.value_piece(value, spec.as_deref(), span)?);
+                    let piece = self.value_piece(value, spec.as_deref(), span)?;
+                    self.held_pieces.extend(piece.owned.clone());
+                    pieces.push(piece);
                 }
             }
         }
+        self.held_pieces.truncate(held);
         Ok(pieces)
     }
 
     /// Lets go of what was made for an f-string's pieces to be read from, once they're written.
     fn let_go_of_pieces(&mut self, pieces: &[Piece]) {
-        for piece in pieces {
-            match &piece.owned {
-                Some(Owned::Header(header)) => self.release_text(header),
-                Some(Owned::Block(block)) => self.release_quietly(block),
-                None => {}
-            }
+        for owned in pieces.iter().filter_map(|piece| piece.owned.as_ref()) {
+            self.let_go_of_piece(owned);
+        }
+    }
+
+    pub(crate) fn let_go_of_piece(&mut self, owned: &Owned) {
+        match owned {
+            Owned::Header(header) => self.release_text(header),
+            Owned::Block(block) => self.release_quietly(block),
         }
     }
 
@@ -1934,7 +1984,8 @@ struct Piece {
 }
 
 /// What an f-string's piece made to be read from.
-enum Owned {
+#[derive(Clone)]
+pub(crate) enum Owned {
     Header(String),
     Block(String),
 }

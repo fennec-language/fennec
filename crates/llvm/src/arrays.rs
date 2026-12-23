@@ -54,6 +54,7 @@ impl Emit<'_, '_, '_> {
         // An item taken out to change and put back is read from where the array is, made alone
         // first when it's in a block, so the change can't show through a copy of it.
         let home = self.known.is_taken(dest).then(|| self.known.item_home(dest).cloned()).flatten();
+        let taking = home.is_some();
         let base = if let Some((root, path)) = home {
             self.save_for_take(root, &path)?;
             let place = self.place_of(root, &path)?;
@@ -70,6 +71,11 @@ impl Emit<'_, '_, '_> {
         };
         let position = self.array_position(index, shape.count, span)?;
         let at = self.item_at(&base, &shape, &position);
+        // What goes back is the local the item's changed in, as for a dict's value.
+        let holder = self.holder_of(dest);
+        if taking && self.left_out_at(self.at, holder) {
+            self.note_taken_out(holder, (&at, &shape.item, ""));
+        }
         self.read_into(dest, &shape.item, &at, "")
     }
 
@@ -94,8 +100,12 @@ impl Emit<'_, '_, '_> {
         };
         let at = self.item_at(&base, &shape, &position);
         let put_back = matches!(value, Operand::Local(local) if self.known.is_taken(*local));
+        if put_back {
+            self.taken_is_back(value);
+        }
         let item = shape.item;
-        let (value, fresh) = self.value_for(value, &item)?;
+        let (value, fresh) =
+            if put_back { self.value_going_back(value, &item)? } else { self.value_for(value, &item)? };
         if item.counted() {
             if put_back {
                 let text = self.text_of(&item);

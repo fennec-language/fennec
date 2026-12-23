@@ -952,6 +952,9 @@ def main(stdout: Stdout):
     fixed = [1, 2]
     mut text = 'ab'
     mut known: list[LiteralStr] = ['a']
+    shared held = Fox(name='Vex', mood=.Calm, speed=1, small=1)
+    lock held:
+        stdout.print(held)
 ";
     let said = |line: &str| {
         problems(&format!(
@@ -985,6 +988,8 @@ def main(stdout: Stdout):
         ),
         ("items[0], items[1] = 1, 2, 3", "can't unpack 3 values into 2 names @ 1, 2, 3"),
         ("text, items[0] = 1, 2", "`text` holds a str, so it can't be given an int @ text"),
+        ("gone[0], items[0] = 1, 2", "`gone` doesn't exist @ gone"),
+        ("held.small, items[0] = 1, 2", "`held` is `shared`, so it's reached inside a `lock` @ held.small"),
     ] {
         assert_eq!(said(line), [refused], "{line}");
     }
@@ -996,8 +1001,8 @@ def main(stdout: Stdout):
 fn a_place_isnt_found_by_what_its_line_sets_first() {
     let said = |line: &str| {
         problems(&format!(
-            "struct Node:\n    at: int\n    items: list[int]\n\n    def last(self) -> int:\n        return self.at\n\ndef same(n: int) -> int:\n    return n\n\n\
-             def main(stdout: Stdout):\n    mut xs = [1, 0, 2]\n    mut ys = [0, 1, 2]\n    mut at = 0\n    mut node = Node(at=0, items=[1, 2])\n    mut nodes = [node]\n    {line}\n    stdout.print(xs, ys, at, node, nodes)\n"
+            "struct Node:\n    at: int\n    items: list[int]\n\n    def last(self) -> int:\n        return self.at\n\n    def len(self) -> int:\n        return self.at\n\ndef same(n: int) -> int:\n    return n\n\n\
+             def main(stdout: Stdout):\n    mut xs = [1, 0, 2]\n    mut ys = [0, 1, 2]\n    mut at = 0\n    mut node = Node(at=0, items=[1, 2])\n    mut nodes = [node]\n    mut grid = [[1, 2], [3, 4]]\n    {line}\n    stdout.print(xs, ys, at, node, nodes, grid)\n"
         ))
     };
     for (line, target, set) in [
@@ -1014,6 +1019,11 @@ fn a_place_isnt_found_by_what_its_line_sets_first() {
         ("node.at, node.items[node.at] = 1, 2", "node.items[node.at]", "node.at"),
         ("node.at, node.items[node.last()] = 1, 2", "node.items[node.last()]", "node.at"),
         ("ys[0], at, xs[at] = 1, 2, 0", "xs[at]", "at"),
+        ("at, grid[at][0] = 1, 2", "grid[at][0]", "at"),
+        ("at, xs[ys[at]] = 1, 2", "xs[ys[at]]", "at"),
+        ("at, xs[ys.index(at) else 0] = 1, 2", "xs[...]", "at"),
+        ("nodes, nodes[0].at = [node], 3", "nodes[0].at", "nodes"),
+        ("node.at, xs[len(node)] = 1, 2", "xs[len(node)]", "node.at"),
     ] {
         let found = said(line);
         let message = format!("`{target}` is found after this line sets `{set}` @ ");
@@ -1043,6 +1053,9 @@ fn a_place_isnt_found_by_what_its_line_sets_first() {
         "node.at, node.items = 1, [2]",
         "node.at, node = 1, node",
         "nodes[0], nodes[at].at = node, 1",
+        "xs[-1], xs[1] = xs[1], xs[-1]",
+        "xs[at + 1], xs[at + 2] = 1, 2",
+        "xs[-at], xs[~at] = 1, 2",
     ] {
         assert_eq!(said(line), Vec::<String>::new(), "{line}");
     }

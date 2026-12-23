@@ -219,11 +219,7 @@ impl FnCx<'_> {
             let nothing = self.needs_a_value("this tuple would hold", item);
             parts.push(if nothing { Type::Unknown } else { self.checker.with_function_types(&ty) });
         }
-        let whole = Type::Tuple(parts.clone());
-        if let Some(problem) = crate::program::optional_inside(&self.checker.settled(&whole), span) {
-            self.error(problem);
-        }
-        self.record(span, &whole);
+        self.record(span, &Type::Tuple(parts.clone()));
         parts
     }
 
@@ -304,12 +300,33 @@ impl FnCx<'_> {
     fn given_in_place(&mut self, target: &Expr, ty: Type) {
         self.track_place(target);
         if self.known_in_place(target).is_none() {
+            self.given_by_a_name(target, &ty);
             return;
         }
         if let (Some(path), Some(declared)) = (crate::stmt::path(target), self.declared_in_place(target)) {
             let held = self.held_as(&declared, ty);
             self.set_type(&path, held);
         }
+    }
+
+    /// `ref spot = held.at` is written in as the field, once a program's been checked as it was
+    /// written, and `spot = 5` made `spot` a number from there on, so the same goes for the field:
+    /// `spot + 1` after it is `held.at + 1`. A field a program gives a value itself is read as what
+    /// it's declared to hold, which the first check held it to.
+    fn given_by_a_name(&mut self, target: &Expr, ty: &Type) {
+        let Some(path) = crate::stmt::path(target).filter(|path| path.contains('.')) else { return };
+        if !self.checker.again || self.checker.settled(ty).maybe_none() {
+            return;
+        }
+        let declared = self.place_type(target);
+        if !self.checker.settled(&declared).maybe_none() {
+            return;
+        }
+        if self.lookup(&path).is_none() {
+            self.declare(&path, declared.clone(), false, target.span);
+        }
+        let held = self.held_as(&declared, ty.clone());
+        self.set_type(&path, held);
     }
 
     /// The type what's given to a name is checked against: its written type, or what it holds

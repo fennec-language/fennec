@@ -1,0 +1,74 @@
+# Items, fields and names given on one line, where what holds them isn't a plain list: a list in a
+# Deque or a dict, and a `ref` name for a field that may be None.
+from std.collections import Deque
+
+struct Held:
+    at: int?
+    words: list[str]?
+
+def one_after(number: int) -> (int, int):
+    return number + 1, number
+
+def in_other_places(stdout: Stdout):
+    mut rows = Deque[list[str]]()
+    rows.append(["a", "b"])
+    rows.append(["c", "d"])
+    rows[0][0], rows[0][1] = rows[0][1], rows[0][0]
+    stdout.print(rows)
+    mut table = {"x": ["a", "b"]}
+    table["x"][0], table["x"][1] = table["x"][1], table["x"][0]
+    stdout.print(table)
+    # Whole names too, each then changed on its own.
+    mut left = [1]
+    mut right = [2]
+    left, right = right, left
+    left.append(3)
+    stdout.print(left, right)
+
+# What's read twice, or from somewhere near, isn't a swap.
+def nearly_swaps(stdout: Stdout):
+    mut words = ["a", "b", "c", "d"]
+    words[-1], words[1] = words[1], words[1]
+    stdout.print(words)
+    words[0 + 1], words[0 + 2] = words[0 + 2], words[0 + 0]
+    stdout.print(words)
+    mut others = ["e", "f"]
+    words[0], others[1] = others[1], words[0]
+    stdout.print(words, others)
+    words[0], others[1] = words[1], others[0]
+    stdout.print(words, others)
+
+# A `ref` name for a field is what it was last given, on a line of its own or with others.
+def by_a_name(stdout: Stdout):
+    mut held = Held(at=None, words=["a"])
+    mut before = 0
+    ref spot = held.at
+    if spot is None:
+        spot = 5
+        stdout.print(spot + 1)
+    if spot is not None:
+        spot, before = 7, spot
+        stdout.print(spot + before)
+        spot, before = one_after(spot)
+        stdout.print(spot + before)
+    ref words = held.words
+    if words is not None:
+        words, before = ["b", "c"], len(words)
+        words.append("d")
+        stdout.print(words, before)
+    spot, before = None, 9
+    stdout.print(held, before)
+    mut sizes: list[int?] = [1, None]
+    for ref size in sizes:
+        if size is None:
+            size, before = 4, 3
+            stdout.print(size + before)
+        else:
+            size, before = None, size
+            stdout.print(size, before)
+    stdout.print(sizes)
+
+def main(stdout: Stdout):
+    in_other_places(stdout)
+    nearly_swaps(stdout)
+    by_a_name(stdout)

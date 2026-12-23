@@ -8,7 +8,7 @@ use fennec_syntax::read::same_place;
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Module, StmtKind, short_text};
 
 use crate::loops::{Place, place, place_text, statements};
-use crate::old_forms::{bodies_of, by_hand};
+use crate::old_forms::bodies_of;
 
 /// Each target in `module` that one before it on its line decides the place of.
 pub(crate) fn refused(module: &Module) -> Vec<Diagnostic> {
@@ -19,7 +19,6 @@ pub(crate) fn refused(module: &Module) -> Vec<Diagnostic> {
         for stmt in stmts {
             if let StmtKind::Assign { target, .. } = &stmt.kind
                 && let ExprKind::Tuple(targets) = &target.kind
-                && by_hand(target.span)
             {
                 found.extend(in_line(targets));
             }

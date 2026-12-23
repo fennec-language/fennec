@@ -4,12 +4,9 @@ from std.process import Output, ProcessError
 
 def outcome(run: () -> Output fails ProcessError) -> str:
     done = run() except why:
-        case .TimedOut(program=program, after=after):
-            return f"{program} timed out after {after}"
-        case .TooMuchOutput(program=program, most=most):
-            return f"{program} wrote past {most}"
-        case _:
-            return f"{why}"
+        case .TimedOut(program=program, after=after): return f"{program} timed out after {after}"
+        case .TooMuchOutput(program=program, most=most): return f"{program} wrote past {most}"
+        case _: return f"{why}"
     return f"wrote {len(done.stdout)}"
 
 def writing(process: Process, size: int, to = "1") -> str:

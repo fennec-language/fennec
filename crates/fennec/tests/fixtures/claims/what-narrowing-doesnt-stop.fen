@@ -12,10 +12,8 @@ def greeting(net: Net, address: str, port: int) -> str fails NetError:
 
 def denied(why: NetError) -> str:
     match why:
-        case .Denied():
-            return "denied"
-        case _:
-            return f"{why}"
+        case .Denied(): return "denied"
+        case _: return f"{why}"
 
 def opened(net: Net) -> str:
     return own_host(net) except why: return denied(why)

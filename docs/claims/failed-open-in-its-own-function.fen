@@ -5,10 +5,8 @@ def first_line(fs: Fs, path: str) -> str fails IoError:
 
 def main(fs: Fs, stdout: Stdout):
     line = first_line(fs, "missing.txt") except why:
-        case .NotFound():
-            "no such file"
-        case _:
-            f"trouble: {why}"
+        case .NotFound(): "no such file"
+        case _: f"trouble: {why}"
     stdout.print(line)
     fs.write_text("there.txt", "hello\nbye\n")?
     stdout.print(first_line(fs, "there.txt")?)

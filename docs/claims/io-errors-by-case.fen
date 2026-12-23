@@ -3,14 +3,11 @@
 # `Other` from a call on a path starts its reason with the path in quotes.
 def case_of[T](run: () -> T fails IoError) -> str:
     _ = run() except why:
-        case .NotFound(path=path):
-            return f"NotFound path={path}: {why.message()}"
+        case .NotFound(path=path): return f"NotFound path={path}: {why.message()}"
         case .PermissionDenied(path=path, reason=reason):
             return f"PermissionDenied path={path} reason={reason}: {why.message()}"
-        case .AlreadyExists(path=path):
-            return f"AlreadyExists path={path}: {why.message()}"
-        case .Other(reason=reason):
-            return f"Other reason={reason}"
+        case .AlreadyExists(path=path): return f"AlreadyExists path={path}: {why.message()}"
+        case .Other(reason=reason): return f"Other reason={reason}"
     return "fine"
 
 def failures(fs: Fs) -> list[str] fails IoError:

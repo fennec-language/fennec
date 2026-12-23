@@ -22,10 +22,8 @@ def main(stdout: Stdout):
     mut shop = Shop()
     stdout.print(shop.stock.get("nut") else 0)
     sold = sell_twice(ref shop) except why:
-        case .NotFound(item):
-            f"no {item}"
-        case .OutOfStock(item):
-            f"out of {item}"
+        case .NotFound(item): f"no {item}"
+        case .OutOfStock(item): f"out of {item}"
     stdout.print(sold)
     port = int.parse("abc") except InvalidValue(): 8080
     stdout.print(port)

@@ -6,10 +6,8 @@ error Bad:
 
 def size(count: int) -> str:
     return match count:
-        case 0:
-            "empty"
-        case _:
-            "some"
+        case 0: "empty"
+        case _: "some"
 
 def load(at: int) -> int fails Bad:
     if at == 0: fail Bad(reason="no")
@@ -40,8 +38,7 @@ def main(stdout: Stdout):
         case 3:
             shown = "three"
             shown.upper()
-        case _:
-            "other"
+        case _: "other"
     shared count = 5
     held = lock count as ref value:
         value += 1

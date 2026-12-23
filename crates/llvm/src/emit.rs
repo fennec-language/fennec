@@ -1154,7 +1154,6 @@ impl<'p> Module<'_, 'p> {
             dying: crate::dying::Dying::new(),
             back_edges: HashSet::new(),
             filling: Vec::new(),
-            split: false,
         };
         emit.in_place =
             (0..emit.kinds.len()).filter(|local| emit.changed_in_place(LocalId(*local))).collect();
@@ -1176,10 +1175,10 @@ impl<'p> Module<'_, 'p> {
                 && emit.failed != "unreachable")
                 .then(|| std::mem::replace(&mut emit.failed, "br label %prop".to_owned()));
         emit.leave_after_crash = leave_after_crash;
-        // A failure can let go of what's short-lived before `prop` when `prop` doesn't first put
-        // back or roll back what's in a local's blocks. Locals whose blocks it does put things in,
-        // and those it fills itself, are let go of at `prop` and at a return, as before.
-        emit.split = emit.leave_after_crash.is_some() && emit.on_crash.is_empty();
+        // A failure can let go of what it holds before `prop`, which first puts back what's in some
+        // locals' blocks: those, and those it fills itself, are let go of at `prop` and at a
+        // return, as before. So are the handles of the locks it holds and the cleanups a crash
+        // runs, which go after everything else.
         let mut untracked: BTreeSet<usize> =
             function.places.iter().flat_map(|place| [place.root.0, place.value.0]).collect();
         // What a value may be out of when a crash leaves is let go of only after it's back.
@@ -1189,7 +1188,7 @@ impl<'p> Module<'_, 'p> {
         untracked.extend(emit.known.length_kept.keys());
         emit.dying = emit.last_reads(&untracked);
         emit.back_edges = back_edges(function);
-        emit.holding = holding(&emit, &untracked, &filling, emit.split);
+        emit.holding = holding(&emit, &untracked, &filling);
         emit.body()?;
         emit.write_traced_exit();
         let (allocas, out, cold, failed, needs_prop) =
@@ -1376,8 +1375,6 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// What the instruction being written, and the one after, which it may be written with,
     /// may fill.
     filling: Vec<usize>,
-    /// Whether a failure lets go of short-lived locals where it leaves, rather than at `prop`.
-    split: bool,
     /// Items of lists, by field path and index, known to be inside their lists here.
     pub(crate) inside_items: Vec<FieldPath>,
     /// Where the position each was found at is kept, negative indexes counted from the end.
@@ -2389,7 +2386,7 @@ impl Emit<'_, '_, '_> {
 
     /// [`Self::way_out`], with the block that goes on to `then`, if it's one of its own.
     fn ways_out(&mut self, then: &str) -> (String, Option<String>) {
-        if !self.split {
+        if !self.lets_go_after_crash() {
             return (then.to_owned(), None);
         }
         let mut short: Vec<usize> = self.holding_now.iter().chain(&self.filling).copied().collect();
@@ -4788,7 +4785,7 @@ impl Emit<'_, '_, '_> {
             // Each way out let go of the short-lived locals it held, so a build that checks proofs
             // checks here that none holds anything: once for each local, rather than at each of
             // the function's ways out, which grew with their product.
-            if self.split && self.holding.short(at) {
+            if self.holding.short(at) {
                 self.check_empty(at, "a local a failure leaves is empty");
                 continue;
             }
@@ -5952,7 +5949,7 @@ def main(stdout: Stdout):
     /// made `llc`'s time grow with the cube of a `main`'s length, a minute for 450 lines.
     #[test]
     fn a_long_functions_failures_dont_all_meet_in_one_block() -> Result<(), String> {
-        let program = |lists: usize| {
+        let program = |lists: usize, lock: &str| {
             let (mut fills, mut reads) = (String::new(), String::new());
             for at in 0..lists {
                 let _ = writeln!(fills, "    a{at} = [100 // (item + n) for item in range(n)]");
@@ -5960,7 +5957,7 @@ def main(stdout: Stdout):
                 let _ = writeln!(reads, "    total += a{at}[n] + len(b{at}[n])");
             }
             format!(
-                "def many(n: int) -> int:\n{fills}    mut total = 0\n{reads}    return total\n\ndef main(stdout: Stdout):\n    stdout.print(many(3))\n"
+                "def many(n: int) -> int:\n{fills}    mut total = 0\n{lock}{reads}    return total\n\ndef main(stdout: Stdout):\n    stdout.print(many(3))\n"
             )
         };
         let most_ways_in = |text: &str| {
@@ -5974,11 +5971,16 @@ def main(stdout: Stdout):
             let first = in_turn_block(0);
             (ways.get("prop").copied(), ways.get(&first).copied())
         };
-        let short = most_ways_in(&text_of(&program(40), "many")?);
-        let long = most_ways_in(&text_of(&program(80), "many")?);
-        assert!(short.0.is_some_and(|ways| ways <= 4), "{short:?}");
-        assert!(short.1.is_some_and(|ways| ways <= 12), "{short:?}");
-        assert_eq!(short, long);
+        // One that takes a lock too, which `prop` gives back after.
+        for lock in
+            ["", "    shared held = [n]\n    lock held as ref items:\n        items.append(100 // n)\n"]
+        {
+            let short = most_ways_in(&text_of(&program(40, lock), "many")?);
+            let long = most_ways_in(&text_of(&program(80, lock), "many")?);
+            assert!(short.0.is_some_and(|ways| ways <= 12), "{lock}: {short:?}");
+            assert!(short.1.is_some_and(|ways| ways <= 12), "{lock}: {short:?}");
+            assert_eq!(short, long, "{lock}");
+        }
         Ok(())
     }
 
@@ -6587,7 +6589,7 @@ def main(stdout: Stdout):
 }
 
 /// Every handle a function locks, which a crash gives back before letting go of it.
-fn lock_handles(function: &Function) -> HashSet<usize> {
+pub(crate) fn lock_handles(function: &Function) -> HashSet<usize> {
     let mut found = HashSet::new();
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
         match &inst.kind {

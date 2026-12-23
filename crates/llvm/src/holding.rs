@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 use fennec_ir::{InstKind, LocalId};
 
 use crate::analysis::visit;
-use crate::emit::Emit;
+use crate::emit::{Emit, lock_handles};
 
 /// Held at no more than this many instructions, a local is let go of where a failure leaves,
 /// rather than at `prop`.
@@ -125,14 +125,12 @@ pub(crate) fn step(
     }
 }
 
-/// Works it out for the function `emit` is writing. `split` says whether a failure may let go
-/// of short-lived locals before `prop`: not when `prop` first puts back or rolls back what a
-/// local's blocks hold, which needs them still there. `filling` are the lists loops fill.
+/// Works it out for the function `emit` is writing. `untracked` are the locals `prop` lets go of
+/// whatever's known, and `filling` the lists loops fill.
 pub(crate) fn holding(
     emit: &Emit<'_, '_, '_>,
     untracked: &BTreeSet<usize>,
     filling: &BTreeSet<usize>,
-    split: bool,
 ) -> Holding {
     let function = emit.function;
     let locals = function.locals.len();
@@ -175,7 +173,7 @@ pub(crate) fn holding(
             }
         }
     }
-    if split {
+    if emit.lets_go_after_crash() {
         let mut places = vec![0_usize; locals];
         let (mut seen, mut first_filled) = (BTreeSet::new(), Vec::new());
         for (at, block) in function.blocks.iter().enumerate() {
@@ -197,10 +195,18 @@ pub(crate) fn holding(
         }
         holding.short =
             holding.tracked.iter().zip(&places).map(|(tracked, count)| *tracked && *count <= SHORT).collect();
+        // `prop` gives back the locks and runs the cleanups a crash left, then lets go of these.
+        let mut last: BTreeSet<usize> = lock_handles(function).into_iter().collect();
+        last.extend(emit.on_crash.iter().copied());
+        for local in &last {
+            if let Some(short) = holding.short.get_mut(*local) {
+                *short = false;
+            }
+        }
         if holding.short.iter().filter(|short| **short).count() < MANY_SHORT {
             holding.short = vec![false; locals];
         }
-        first_filled.retain(|local| !holding.short(*local));
+        first_filled.retain(|local| !holding.short(*local) && !last.contains(local));
         if first_filled.len() >= MANY_LONG {
             holding.in_turn = first_filled;
         }

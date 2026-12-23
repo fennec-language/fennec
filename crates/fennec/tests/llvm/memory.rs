@@ -1238,7 +1238,7 @@ fn crashing_among_many() -> String {
         let _ = writeln!(reads, "    total += len(kept{line})");
     }
     format!(
-        "from std.concurrent import Crashed\n\ndef many(at: int) -> int:\n{fills}    mut total = 0\n{reads}    return total\n\ndef crashing(at: int) -> int fails Crashed:\n    with launch(() => many(at))? as task:\n        return task.wait()?\n\ndef main(stdout: Stdout):\n    rounds = 3\n    mut crashed = 0\n    for at in range(rounds):\n        got = crashing(at) except Crashed(): -1\n        if got < 0:\n            crashed += 1\n    stdout.print(crashed, many(40))\n"
+        "from std.concurrent import Crashed\n\ndef many(at: int) -> int:\n{fills}    mut total = 0\n{reads}    return total\n\ndef crashing(at: int) -> int fails Crashed:\n    with launch(() => many(at))?:\n        pass\n    return 0\n\ndef main(stdout: Stdout):\n    rounds = 3\n    mut crashed = 0\n    for at in range(rounds):\n        got = crashing(at) except Crashed(): -1\n        if got < 0:\n            crashed += 1\n    stdout.print(crashed, many(40))\n"
     )
 }
 

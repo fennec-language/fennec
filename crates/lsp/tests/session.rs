@@ -1116,6 +1116,18 @@ fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
     let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
     let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
     assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
+    // What the language calls by name: with the name gone, each program still checked and did
+    // something else, as printing a value without its type's `str` does.
+    let own = "struct Money:\n    cents: int\n\n    def str(self, ref out: StrWriter):\n        out.write(f\"${self.cents / 100}\")\n\n    def shown(self) -> str:\n        return f\"{self}\"\n\ndef main(stdout: Stdout):\n    str_of = Money(cents=250).shown()\n    stdout.print(str_of)\n";
+    let refused = rename(&mut editor, own, "str(self", "text");
+    assert_eq!(refused, "printing a value calls `str` by its name, so it keeps it");
+    let refused = rename(&mut editor, own, "shown(self", "str");
+    assert_eq!(refused, "printing a value calls `str` by its name, so nothing else takes it");
+    let refused = rename(&mut editor, own, "main(stdout", "start");
+    assert_eq!(refused, "running the program calls `main` by its name, so it keeps it");
+    assert_eq!(rename(&mut editor, own, "shown(self", "text"), "", "a method of its own");
+    let field = own.replace("cents", "message");
+    assert_eq!(rename(&mut editor, &field, "message: int", "cents"), "", "a field, which nothing calls");
 }
 
 #[test]

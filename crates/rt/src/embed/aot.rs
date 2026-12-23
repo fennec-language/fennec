@@ -78,16 +78,58 @@ pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
             Err(_) => report(b"", "error: the program stopped unexpectedly\n"),
         };
     }
+    #[cfg(target_os = "linux")]
+    let cores = StartCore::keep();
     let ran = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, || execute(entry, &bytes))
-            .map(std::thread::ScopedJoinHandle::join)
+        let started = std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, || {
+            #[cfg(target_os = "linux")]
+            StartCore::leave(cores.as_ref());
+            execute(entry, &bytes)
+        });
+        #[cfg(target_os = "linux")]
+        StartCore::leave(cores.as_ref());
+        started.map(std::thread::ScopedJoinHandle::join)
     });
     match ran {
         Ok(Ok((output, failure))) => report(&output, &failure),
         Ok(Err(_)) => report(b"", "error: the program stopped unexpectedly\n"),
         Err(err) => report(b"", &format!("error: couldn't start the program's thread: {err}\n")),
+    }
+}
+
+/// Starts the program's thread on the core this one is on. Linux would put it on an idle core, and
+/// waking one takes longer than everything else about starting a thread: 0.3 ms of a hello world's
+/// 2.5. This thread only waits from then on, so its core is the program's to use.
+#[cfg(target_os = "linux")]
+struct StartCore {
+    /// The cores the process may use.
+    allowed: rustix::thread::CpuSet,
+}
+
+#[cfg(target_os = "linux")]
+impl StartCore {
+    /// Keeps this thread, and any it starts, to the core it's on until each calls `leave`. Nothing
+    /// if the system won't say which cores there are, or won't keep to one: the program's thread
+    /// then starts wherever Linux puts it.
+    fn keep() -> Option<Self> {
+        let allowed = rustix::thread::sched_getaffinity(None).ok()?;
+        let core = rustix::thread::sched_getcpu();
+        if core >= rustix::thread::CpuSet::MAX_CPU {
+            return None;
+        }
+        let mut one = rustix::thread::CpuSet::new();
+        one.set(core);
+        rustix::thread::sched_setaffinity(None, &one).ok()?;
+        Some(Self { allowed })
+    }
+
+    /// Lets the calling thread run on every core the process may use again.
+    fn leave(kept: Option<&Self>) {
+        if let Some(Self { allowed }) = kept {
+            // It fails only if none of those cores is left to the process, when Linux has already
+            // moved the thread to those that are.
+            let _ = rustix::thread::sched_setaffinity(None, allowed);
+        }
     }
 }
 
@@ -896,6 +938,41 @@ pub extern "C" fn literal(at: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// The program's thread starts on its starter's core, and both may use every core again after.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_thread_started_on_one_core_gets_the_rest_back() {
+        let cores = || rustix::thread::sched_getaffinity(None).map_or(0, |cores| cores.count());
+        let before = cores();
+        let kept = super::StartCore::keep();
+        assert_eq!((kept.is_some(), cores()), (true, 1));
+        let (began_on, left_with) = std::thread::scope(|scope| {
+            let started = scope.spawn(|| {
+                let began_on = cores();
+                super::StartCore::leave(kept.as_ref());
+                (began_on, cores())
+            });
+            started.join().unwrap_or((0, 0))
+        });
+        assert_eq!((began_on, left_with), (1, before));
+        super::StartCore::leave(kept.as_ref());
+        assert_eq!(cores(), before);
+    }
+
+    /// A literal of one ASCII character is the block the table of those has, whichever was asked
+    /// for first, and only the table's blocks are made.
+    #[test]
+    fn a_literal_of_one_character_is_the_table_s() {
+        let mut tables = super::super::Tables::default();
+        let letter = super::heap::literal(&mut tables, "a");
+        let digit = super::heap::literal(&mut tables, "7");
+        super::heap::ascii_table(&mut tables);
+        let at =
+            |character: u8| tables.ascii.get(usize::from(character)).and_then(|at| i64::try_from(*at).ok());
+        assert_eq!((at(b'a'), at(b'7')), (Some(letter), Some(digit)));
+        assert_eq!(tables.statics.len(), 128);
+    }
+
     /// A native block made and not freed is one left held, wherever it was made, and none is once
     /// it's freed: what `live` adds to the runtime's own blocks.
     #[test]

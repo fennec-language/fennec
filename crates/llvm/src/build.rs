@@ -692,15 +692,7 @@ fn whole_object(
             "llvm-link",
         )?;
     }
-    run(
-        Command::new(&tools.opt)
-            .arg(format!("-passes=internalize,{}", pipeline(&format!("{PIPELINE},{CLEANUP}"))))
-            .arg(format!("-internalize-public-api-file={}", kept.display()))
-            .arg(&whole)
-            .arg("-o")
-            .arg(&optimized),
-        "opt",
-    )?;
+    whole_optimized(tools, &whole, kept, &optimized)?;
     run(
         Command::new(&tools.llc)
             .args(["-O3", "-filetype=obj", "-relocation-model=pic"])
@@ -710,6 +702,25 @@ fn whole_object(
         "llc",
     )?;
     std::fs::read(&output).map_err(|err| unreadable(&output, &err))
+}
+
+/// A whole program's module through a release's passes, with nothing seen from outside but the
+/// names in `kept`.
+///
+/// A sum of floats is added up in the order it's written, since adding in another order rounds
+/// differently. LLVM can still work out several of the numbers at once and add them in that order,
+/// but on x86-64 it only does when asked.
+fn whole_optimized(tools: &Tools, whole: &Path, kept: &Path, optimized: &Path) -> Result<(), String> {
+    run(
+        Command::new(&tools.opt)
+            .arg(format!("-passes=internalize,{}", pipeline(&format!("{PIPELINE},{CLEANUP}"))))
+            .arg("-force-ordered-reductions")
+            .arg(format!("-internalize-public-api-file={}", kept.display()))
+            .arg(whole)
+            .arg("-o")
+            .arg(optimized),
+        "opt",
+    )
 }
 
 /// What a tool's output that can't be read is said as: with whether the folder it was written in
@@ -1383,6 +1394,51 @@ mod tests {
         Ok(())
     }
 
+    /// A unit's text as it is on x86-64 Linux, so a test sees that machine's code on any machine.
+    fn for_x86_64(text: &str) -> String {
+        let header = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\n";
+        let body = text.lines().filter(|line| !line.starts_with("target "));
+        header.lines().chain(body).flat_map(|line| [line, "\n"]).collect()
+    }
+
+    /// A release works out several of a float sum's numbers at once on x86-64, and adds them one
+    /// after another in the order they're written, so the sum rounds as it would one at a time.
+    #[test]
+    fn a_release_works_out_a_float_sum_s_numbers_together_and_adds_them_in_order() -> Result<(), String> {
+        let Some(tools) = tools_here()? else {
+            return Ok(());
+        };
+        let source = "def spread(items: list[float], middle: float) -> float:\n    mut total = 0.0\n    for item in items:\n        total += (item - middle) * (item - middle)\n    return total\n\ndef main(stdout: Stdout):\n    stdout.print(spread([1.0, 2.5, 4.0], 2.5))\n";
+        let units = units(source)?;
+        let own = "define swiftcc double @\"f_spread\"(";
+        let unit = units.iter().find(|unit| unit.text.contains(own)).ok_or("no unit for `spread`")?;
+        let work = std::env::temp_dir().join(format!("fennec-float-sum-{}", std::process::id()));
+        std::fs::create_dir_all(&work).map_err(|err| err.to_string())?;
+        let shown = || -> Result<String, String> {
+            let (input, kept) = (work.join("sum.ll"), work.join("kept.txt"));
+            let (optimized, output) = (work.join("sum.bc"), work.join("shown.ll"));
+            std::fs::write(&input, for_x86_64(&unit.text)).map_err(|err| err.to_string())?;
+            std::fs::write(&kept, "f_spread\n").map_err(|err| err.to_string())?;
+            whole_optimized(&tools, &input, &kept, &optimized)?;
+            run(
+                Command::new(&tools.opt)
+                    .args(["-S", "-passes=verify"])
+                    .arg(&optimized)
+                    .arg("-o")
+                    .arg(&output),
+                "opt",
+            )?;
+            std::fs::read_to_string(&output).map_err(|err| err.to_string())
+        };
+        let made = shown();
+        let _ = std::fs::remove_dir_all(&work);
+        let module = made?;
+        assert!(module.contains("fmul <"), "the numbers are worked out one at a time: {module}");
+        assert!(module.contains("call double @llvm.vector.reduce.fadd."), "{module}");
+        assert!(!module.contains("reassoc") && !module.contains("fast"), "{module}");
+        Ok(())
+    }
+
     /// A huge function compiled for x86-64 checks each call's error in `r12`, where the call left
     /// it. The fast instruction selection compared memory at the error pointer the function was
     /// given instead, which crashed. This builds the assembly, so it runs on any machine.
@@ -1393,19 +1449,10 @@ mod tests {
         };
         let units = units(&long_program(400))?;
         let unit = units.iter().find(|unit| huge(&unit.text)).ok_or("no huge function")?;
-        let header = "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\n";
-        let body: String = unit.text.lines().filter(|line| !line.starts_with("target ")).fold(
-            String::new(),
-            |mut text, line| {
-                text.push_str(line);
-                text.push('\n');
-                text
-            },
-        );
         let work = std::env::temp_dir().join(format!("fennec-x86-errors-{}", std::process::id()));
         std::fs::create_dir_all(&work).map_err(|err| err.to_string())?;
         let (input, output) = (work.join("long.ll"), work.join("long.s"));
-        std::fs::write(&input, format!("{header}{body}")).map_err(|err| err.to_string())?;
+        std::fs::write(&input, for_x86_64(&unit.text)).map_err(|err| err.to_string())?;
         let done = Command::new(&tools.llc)
             .args(llc_levels(Way::Quickly))
             .args(["-filetype=asm", "-relocation-model=pic"])

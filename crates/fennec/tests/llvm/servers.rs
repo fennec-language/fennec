@@ -14,30 +14,37 @@ use super::common::{
     whole_request,
 };
 
-/// A server built on the runtime with threads, serving HTTP until the program's asked to stop, with 2 seconds' grace. It answers with the request's
-/// path, `/slow` after a second's work. Gives it running, the port it listens on, and what it
-/// prints after.
+/// A server built on the runtime with threads, serving HTTP until the program's asked to stop, with
+/// `grace` to finish. It answers with the request's path. For `/slow` it first makes the file
+/// `working` in its folder and waits for one named `finish`. Gives its folder, it running, the port
+/// it listens on, and what it prints after.
 #[cfg(unix)]
 fn stopping_server(
     name: &str,
+    grace: &str,
 ) -> std::io::Result<(fennec_temp::Temp, Running, u16, std::io::BufReader<std::process::ChildStdout>)> {
     assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
     let dir = folder(name)?;
     let program = dir.join("serve.fen");
     std::fs::write(
         &program,
-        "from std.net import Request, Response
+        format!(
+            "from std.net import Request, Response
 
-def respond(request: Request, clock: Clock) -> Response:
-    if request.path == \"/slow\": clock.sleep(1s)
+def respond(request: Request, clock: Clock, fs: Fs) -> Response fails IoError:
+    if request.path == \"/slow\":
+        fs.write_text(\"working\", \"\")?
+        while not fs.exists(\"finish\")?:
+            clock.sleep(10ms)
     return Response(status=200, body=request.path.encode())
 
-def main(net: Net, signals: Signals, clock: Clock, stdout: Stdout):
+def main(net: Net, signals: Signals, clock: Clock, fs: Fs, stdout: Stdout):
     with net.listen(0)? as server:
         stdout.print(server.port)
-        server.serve((request) => respond(request, clock), timeout=60s, until=signals, grace=2s)
+        server.serve((request) => respond(request, clock, fs)?, timeout=60s, until=signals, grace={grace})
     stdout.print(\"stopped\")
-",
+"
+        ),
     )?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
@@ -48,6 +55,7 @@ def main(net: Net, signals: Signals, clock: Clock, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new(&executable)
+            .current_dir(&dir)
             .env("FENNEC_LIVE_REPORT", dir.join("live"))
             .stdout(std::process::Stdio::piped())
             .spawn()?,
@@ -65,6 +73,16 @@ fn terminate(running: &Running) -> std::io::Result<()> {
     let sent = Command::new("kill").args(["-TERM", &running.0.id().to_string()]).status()?;
     assert!(sent.success(), "couldn't send SIGTERM");
     Ok(())
+}
+
+/// Waits until `happened`, and fails saying it waited for `what` if it never does.
+#[cfg(unix)]
+fn until(what: &str, happened: impl Fn() -> bool) {
+    let started = std::time::Instant::now();
+    while !happened() {
+        assert!(started.elapsed() < crate::executables::WALL_DEADLINE, "waited too long for {what}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// What a server serving until it's asked to stop prints after, and that it then exits 0.
@@ -100,7 +118,7 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let (dir, server, port, printed) = stopping_server("server_until_threads")?;
+    let (dir, server, port, printed) = stopping_server("server_until_threads", "2s")?;
     let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n/a";
     // Kept alive, answered, and then waiting for a next request.
     let mut idle = connected(port)?;
@@ -291,13 +309,18 @@ fn a_server_asked_to_stop_mid_answer_says_it_closes() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let (dir, server, port, printed) = stopping_server("server_until_mid_answer")?;
+    let (dir, server, port, printed) = stopping_server("server_until_mid_answer", "60s")?;
     let mut working = connected(port)?;
     working.write_all(b"GET /slow HTTP/1.1\r\n\r\n")?;
-    serving(&dir.join("live"), 1);
-    // Well into the handler's second of work.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The handler's at work before the stop, and answers only once the server has taken it. Timed
+    // instead, a slow machine could send the stop after the answer (2026-12-23).
+    until("the handler to start", || dir.join("working").exists());
     terminate(&server)?;
+    until("the server to take the stop", || {
+        std::fs::read_to_string(dir.join("live"))
+            .is_ok_and(|said| said.lines().any(|line| line == "stopping 1"))
+    });
+    std::fs::write(dir.join("finish"), "")?;
     let mut answered = Vec::new();
     working.read_to_end(&mut answered)?;
     assert_eq!(

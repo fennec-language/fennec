@@ -97,6 +97,13 @@ thread_local! {
     static OWN_RANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Swaps what this thread waits in as the code that launched tasks with `launcher`: a server's
+/// round's own, as it's resumed and again as it parks or ends.
+#[cfg(any(test, feature = "threads"))]
+pub(super) fn swap_launcher(launcher: &mut Option<Arc<Launcher>>) {
+    LAUNCHER.with_borrow_mut(|here| std::mem::swap(here, launcher));
+}
+
 /// The name of the range of a waiting `parallel` call running here, if one is (see `RANGE_NAME`).
 #[cfg(any(test, feature = "threads"))]
 pub(super) fn range_named() -> Option<super::deadlock::RangeName> {

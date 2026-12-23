@@ -1893,7 +1893,7 @@ impl Io {
             here.served.connections += 1;
             here.tasks.insert(task);
             self.owners.insert(task, id);
-            self.temporaries.insert(task, super::Temporaries::of_task(named));
+            self.temporaries.insert(task, super::Temporaries::of_replayed_round(named));
             self.ready.push_back((task, Wake::Ready(READY)));
         }
     }

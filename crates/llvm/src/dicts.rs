@@ -22,7 +22,10 @@ pub(crate) struct Found {
     pub(crate) sure: bool,
 }
 
+/// What a word of a string or a struct is multiplied by, and what an int key is: the runtime's
+/// `MIX` and `INT_MIX`.
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+const INT_MIX: u64 = 0x03EB_3F3E_5F14_4005;
 /// Where a dict's count of keys, entries used and slots less one are.
 const KEYS: u32 = 16;
 const USED: u32 = 24;
@@ -133,15 +136,10 @@ impl Emit<'_, '_, '_> {
         dict
     }
 
-    /// A key's hash. `key` is a number, or the address of a string or a plain struct.
+    /// A key's hash. `key` is a number, or the address of a plain struct: a string's bytes are hashed
+    /// where it's looked for.
     fn hash(&mut self, word: Word, key: &str) -> String {
         let mixed = match word {
-            Word::Str => {
-                self.string_hash_helper();
-                let held = self.temp();
-                self.line(&format!("{held} = call i64 @fen_text_hash(ptr {key})"));
-                held
-            }
             Word::Plain(id) => {
                 let words = self.module.layouts.words_held(id);
                 let (seed, mut hash) = (self.hash_seed(), self.temp());
@@ -155,10 +153,22 @@ impl Emit<'_, '_, '_> {
                 }
                 hash
             }
-            _ => {
+            Word::Int
+            | Word::Bool
+            | Word::U64
+            | Word::Float
+            | Word::F32
+            | Word::Str
+            | Word::Text
+            | Word::Block(_)
+            | Word::InPlace(_)
+            | Word::Nothing => {
                 let (seed, seeded) = (self.hash_seed(), self.temp());
                 self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
-                self.folded(&seeded)
+                self.fold_helper("fen_fold_int", INT_MIX);
+                let folded = self.temp();
+                self.line(&format!("{folded} = call i64 @fen_fold_int(i64 {seeded})"));
+                folded
             }
         };
         self.finished(&mixed)
@@ -174,7 +184,7 @@ impl Emit<'_, '_, '_> {
 
     /// Whatever's been hashed so far mixed, by `@fen_fold`.
     fn folded(&mut self, hash: &str) -> String {
-        self.fold_helper();
+        self.fold_helper("fen_fold", MIX);
         let folded = self.temp();
         self.line(&format!("{folded} = call i64 @fen_fold(i64 {hash})"));
         folded
@@ -187,12 +197,12 @@ impl Emit<'_, '_, '_> {
         hash
     }
 
-    /// Defines `@fen_fold`, the hash's one step: the runtime's `folded`.
-    fn fold_helper(&mut self) {
+    /// Defines `name`, the hash's one step with `multiplier`: the runtime's `folded`.
+    fn fold_helper(&mut self, name: &str, multiplier: u64) {
         self.module.add_helper(
-            "fen_fold",
+            name,
             format!(
-                "define internal i64 @fen_fold(i64 %hash) alwaysinline #0 {{\n  %wide = zext i64 %hash to i128\n  %product = mul nuw i128 %wide, {MIX}\n  %low = trunc i128 %product to i64\n  %above = lshr i128 %product, 64\n  %high = trunc nuw i128 %above to i64\n  %folded = xor i64 %low, %high\n  ret i64 %folded\n}}\n\n"
+                "define internal i64 @{name}(i64 %hash) alwaysinline #0 {{\n  %wide = zext i64 %hash to i128\n  %product = mul nuw i128 %wide, {multiplier}\n  %low = trunc i128 %product to i64\n  %above = lshr i128 %product, 64\n  %high = trunc nuw i128 %above to i64\n  %folded = xor i64 %low, %high\n  ret i64 %folded\n}}\n\n"
             ),
         );
     }
@@ -214,18 +224,6 @@ impl Emit<'_, '_, '_> {
             "fen_strong_bytes",
             "define internal i64 @fen_strong_bytes(ptr %bytes, i64 %length) #0 {\nentry:\n  %part = alloca i64\n  %start = call i64 @fennec_dict_strong_step(i64 0, i64 %length)\n  %whole = lshr i64 %length, 3\n  br label %head\nhead:\n  %mixed = phi i64 [ %start, %entry ], [ %after, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %whole\n  br i1 %more, label %body, label %tail\nbody:\n  %place = getelementptr inbounds i64, ptr %bytes, i64 %at\n  %word = load i64, ptr %place, align 1\n  %after = call i64 @fennec_dict_strong_step(i64 %mixed, i64 %word)\n  %next = add i64 %at, 1\n  br label %head\ntail:\n  %rest = and i64 %length, 7\n  %some = icmp ne i64 %rest, 0\n  br i1 %some, label %last, label %done\nlast:\n  store i64 0, ptr %part\n  %from = getelementptr inbounds i64, ptr %bytes, i64 %whole\n  call void @llvm.memcpy.p0.p0.i64(ptr %part, ptr %from, i64 %rest, i1 false)\n  %last_word = load i64, ptr %part\n  %last_mixed = call i64 @fennec_dict_strong_step(i64 %mixed, i64 %last_word)\n  %last_hash = lshr i64 %last_mixed, 1\n  ret i64 %last_hash\ndone:\n  %hash = lshr i64 %mixed, 1\n  ret i64 %hash\n}\n\n".to_owned(),
         );
-    }
-
-    fn string_hash_helper(&mut self) {
-        self.strong_hash_helpers();
-        self.declare("@fennec_hash_seed = external dso_local global i64");
-        self.module.add_helper(
-            "fen_text_hash",
-            format!(
-                "define internal i64 @fen_text_hash(ptr %text) #0 {{\nentry:\n  %length_at = getelementptr inbounds i8, ptr %text, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n{SEEDED_LENGTH}  %rounded = add i64 %length, 7\n  %words = lshr i64 %rounded, 3\n  %first = getelementptr inbounds i8, ptr %text, i64 {TEXT}\n  br label %head\nhead:\n  %hash = phi i64 [ %seeded, %entry ], [ %mixed, %body ]\n  %at = phi i64 [ 0, %entry ], [ %next, %body ]\n  %more = icmp ult i64 %at, %words\n  br i1 %more, label %body, label %done\nbody:\n  %place = getelementptr inbounds i64, ptr %first, i64 %at\n  %word = load i64, ptr %place\n  %xored = xor i64 %hash, %word\n  %mixed = call i64 @fen_fold(i64 %xored)\n  %next = add i64 %at, 1\n  br label %head\ndone:\n  ret i64 %hash\n}}\n\n"
-            ),
-        );
-        self.fold_helper();
     }
 
     /// The address of a key's entry, or zero, in a dict of these keys and values. A dict that
@@ -266,17 +264,6 @@ impl Emit<'_, '_, '_> {
         }
         let hash = self.hash(word, key);
         let (name, key_type) = match word {
-            Word::Str => {
-                self.declare("declare i8 @fennec_box_equal(ptr, ptr) nounwind");
-                let strong = format!(
-                    "  %length_at = getelementptr inbounds i8, ptr %key, i64 {TEXT_BYTES}\n  %length = load i64, ptr %length_at\n  %text_at = getelementptr inbounds i8, ptr %key, i64 {TEXT}\n  %strong_hash = call i64 @fen_strong_bytes(ptr %text_at, i64 %length)\n"
-                );
-                let name = named_for("fen_find_text", width, usual);
-                let mut text = find_start_wide(&name, "ptr", width, &strong);
-                text += "  %other = load ptr, ptr %other_at\n  %same = icmp eq ptr %other, %key\n  br i1 %same, label %found, label %text\ntext:\n  %equal = call i8 @fennec_box_equal(ptr %other, ptr %key)\n  %is = icmp ne i8 %equal, 0\n  br i1 %is, label %found, label %next\n}\n\n";
-                self.module.add_helper(&name, text);
-                (name, "ptr")
-            }
             Word::Plain(id) => {
                 let words = self.module.layouts.words_held(id);
                 let name = named_for(&format!("fen_find_words{words}"), width, usual);
@@ -297,7 +284,16 @@ impl Emit<'_, '_, '_> {
                 self.module.add_helper(&name, text);
                 (name, "ptr")
             }
-            _ => {
+            Word::Int
+            | Word::Bool
+            | Word::U64
+            | Word::Float
+            | Word::F32
+            | Word::Str
+            | Word::Text
+            | Word::Block(_)
+            | Word::InPlace(_)
+            | Word::Nothing => {
                 let name = named_for("fen_find_int", width, usual);
                 let mut text = find_start_wide(&name, "i64", width, STRONG_WORD);
                 text += "  %other = load i64, ptr %other_at\n  %same = icmp eq i64 %other, %key\n  br i1 %same, label %found, label %next\n}\n\n";
@@ -1909,7 +1905,7 @@ found:
     fn string_slice_helpers(&mut self) {
         self.strong_hash_helpers();
         self.declare("@fennec_hash_seed = external dso_local global i64");
-        self.fold_helper();
+        self.fold_helper("fen_fold", MIX);
         self.declare("declare i64 @llvm.smax.i64(i64, i64)");
         self.declare("declare i64 @llvm.smin.i64(i64, i64)");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");

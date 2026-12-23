@@ -1,0 +1,15 @@
+error: a loop over a dict[str, int] gives its keys, one name each
+ --> examples/errors/dict_loop_by_two_names.fen:5:22
+  |
+5 |     for name, age in ages:
+  |                      ^^^^
+  |
+  = help: go over both with `for name, age in ages.items()`
+
+error: a loop over a SortedMap[int, str] gives its keys, one name each
+ --> examples/errors/dict_loop_by_two_names.fen:8:44
+  |
+8 |     stdout.print([word for number, word in levels])
+  |                                            ^^^^^^
+  |
+  = help: go over both with `for number, word in levels.items()`

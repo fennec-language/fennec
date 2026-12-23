@@ -1,0 +1,21 @@
+struct Point:
+    x: int
+
+enum Kind:
+    Late(by: int)
+    Off
+
+def said(count: int, place: Point?, what: Kind | int) -> str:
+    match count:
+        case .Off: return "off"
+        case Point(_): return "a place"
+        case _: pass
+    match place:
+        case .Late(_): return "late"
+        case _: pass
+    return match what:
+        case .Late(by): f"late by {by}"
+        case _: "nothing"
+
+def main(stdout: Stdout):
+    stdout.print(said(1, place=Point(x=2), what=3))

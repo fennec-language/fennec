@@ -638,8 +638,13 @@ pub extern "C" fn fennec_aot_start() {
 /// in huge ones. mimalloc asks for huge pages, 2 MiB each, for all of its memory. They make a
 /// program with much of it faster, but Linux clears a whole one the first time any of it is
 /// touched, and a program touches a little of three before it has done anything: that took half a
-/// millisecond, a third of a hello-world's time, and 4 MB. Small pages for everything made
-/// `k_nucleotide` a quarter slower, so only the first `SMALL_PAGES` are.
+/// millisecond, a third of a hello-world's time, and 4 MB. So the first `SMALL_PAGES` are small.
+///
+/// No more than that are, as each small page stops the program the first time it's touched, for
+/// about a microsecond. On GitHub's Arm machines Linux clears a huge page ten times faster than it
+/// hands out the same memory in small ones. With 8 MB small rather than 4 there, `id_maps` took a
+/// quarter longer and `struct_keys` a sixth. With 2 MB, a hello-world on its x86-64 ones took a
+/// fifth longer.
 ///
 /// If any of it fails, as when a limit on address space leaves no room, mimalloc makes its memory as
 /// it would have.
@@ -665,7 +670,7 @@ fn start_in_small_pages() {
     /// What mimalloc reserves at a time, as `.cargo/config.toml` builds it to.
     const ARENA: usize = 64 << 20;
     /// How much of the first arena stays in small pages.
-    const SMALL_PAGES: usize = 8 << 20;
+    const SMALL_PAGES: usize = 4 << 20;
     /// Linux's `MADV_HUGEPAGE` and `MADV_NOHUGEPAGE`.
     const HUGE: c_int = 14;
     const NOT_HUGE: c_int = 15;

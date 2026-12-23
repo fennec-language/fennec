@@ -54,7 +54,7 @@ fn main() -> ExitCode {
 fn launched(asked: Asked) -> Result<ExitCode, String> {
     let offline = asked.offline || std::env::var_os("FENNEC_OFFLINE").is_some();
     let args = asked.command.as_slice();
-    let home = match std::env::var_os("FENNEC_HOME") {
+    let home = match std::env::var_os("FENNEC_HOME").filter(|home| !home.is_empty()) {
         Some(home) => PathBuf::from(home),
         None => std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(|home| PathBuf::from(home).join(".fennec"))

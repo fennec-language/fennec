@@ -1,0 +1,64 @@
+# What goes through a collection takes any of them, as a `for` loop does: a set, a dict's keys, a
+# tuple, `bytes`, text, an array, a generator and a type with an `iter` of its own.
+from std.collections import Deque, SortedSet
+
+struct Seen:
+    pages: set[int]
+    names: dict[int, str]
+
+def odds() -> set[int]:
+    return {5, 3, 1}
+
+def steps() -> Iterator[int]:
+    yield 3
+    yield 1
+
+def main(stdout: Stdout):
+    seen = Seen(pages={8, 6}, names={2: "b", 1: "a"})
+    grid: array[int, 3] = [3, 9, 4]
+    queue = Deque.of([4, 9, 2])
+    sorted_set = SortedSet.of([4, 9, 2])
+    data = "cab".encode()
+
+    # In the order of a key.
+    stdout.print(sorted(odds(), key=(n) => -n), sorted(seen.names, key=(n) => n))
+    stdout.print(
+        sorted((2, 3, 1), key=(n) => -n),
+        sorted(data, key=(n) => -n),
+        sorted("cab", key=(letter) => letter),
+    )
+    stdout.print(
+        sorted(queue, key=(n) => -n),
+        sorted(grid, key=(n) => -n),
+        sorted(sorted_set, key=(n) => -n),
+    )
+    for flag in [True, False]:
+        stdout.print(sorted(seen.pages, key=(n) => n % 4, reverse=flag), sorted(data, reverse=flag))
+
+    # The set of a dict's keys, and not its values.
+    pages = set(seen.names)
+    stdout.print(pages, pages == {1, 2}, set((3, 1, 3)), set(data), set(queue))
+
+    # Turned around, counted, paired and added up.
+    stdout.print(
+        reversed(odds()),
+        reversed(seen.names),
+        reversed((1, 2)),
+        reversed(data),
+        reversed(queue),
+    )
+    stdout.print(list(enumerate(queue)), list(enumerate(("a", "b"))), list(enumerate(data)))
+    stdout.print(list(zip(queue, data)), list(zip((1, None), sorted_set)), list(zip("ab", odds())))
+    for one, two in zip(steps(), odds()):
+        stdout.print(one, two)
+    for one, two in zip((7, None), (n * 2 for n in queue)):
+        stdout.print(one, two)
+    stdout.print(
+        sum((1, 2)),
+        sum(data),
+        sum({"x"}, start="a"),
+        sum(("b", "c"), start=""),
+        len((1, "a", 2.5)),
+    )
+    stdout.print(max((3, 9)), min(data), max(queue, key=(n) => -n), max((1, 2), (1, 3)))
+    stdout.print(any(n > 8 for n in queue), list((1, None)), list(parallel(odds())))

@@ -70,7 +70,8 @@ pub(super) struct Over<'a> {
 /// them go through a set, a dict or a string: those are given to them as a new list of the set's
 /// items, the dict's keys or the string's characters, where they aren't gone through in place
 /// (`folded_in_place`).
-const WALKED_AS_LISTS: &[&str] = &["max", "min", "sum", "any", "all", "reversed", "zip", "enumerate"];
+const WALKED_AS_LISTS: &[&str] =
+    &["max", "min", "sum", "any", "all", "reversed", "zip", "enumerate", "sorted", "set", "parallel"];
 
 impl Lowering<'_> {
     /// `sum`, `any`, `all`, `max` or `min` of a set, a dict or a string, gone through where it is
@@ -223,23 +224,29 @@ impl Lowering<'_> {
     /// dict's keys or a string's characters as a new list of them, in the order a `for` loop goes
     /// through them. `max` and `min` go through what they're given only when it's one value, with
     /// a `key=` or not: given several they compare them, so two strings stay strings. `sum` goes
-    /// through its first. A string's characters go only to `max`, `min` and `zip`: `enumerate`
-    /// goes through a string as it is already, and `reversed` of one gives a string.
+    /// through its first. A string's characters go only to `max`, `min`, `zip`, `parallel` and `sorted` with a
+    /// `key=`: `enumerate` goes through a string as it is already, and `reversed` of one gives a
+    /// string. `sorted` without a `key=` takes each as it is, and `set` all but a dict, whose
+    /// values it leaves behind.
     pub(super) fn walked_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) {
         let called = name.split('.').next().unwrap_or(name);
         if !WALKED_AS_LISTS.contains(&called) {
             return;
         }
-        let keyed = matches!(name, "max.key" | "min.key");
+        let keyed = matches!(name, "max.key" | "min.key" | "sorted.key" | "sorted.key.reverse");
         let walked = match called {
             "max" | "min" => usize::from(values.len() == if keyed { 2 } else { 1 }),
-            "sum" => values.len().min(1),
+            "sum" | "set" => values.len().min(1),
+            "sorted" => usize::from(keyed),
             _ => values.len(),
         };
         for value in values.iter_mut().take(walked) {
             let item = match crate::type_in(&self.locals, value) {
+                Some(Type::Set(_)) if called == "set" => continue,
                 Some(Type::Set(item) | Type::Dict(item, _)) => *item,
-                Some(Type::Str) if matches!(called, "max" | "min" | "zip") => Type::Str,
+                Some(Type::Str) if matches!(called, "max" | "min" | "zip" | "sorted" | "parallel") => {
+                    Type::Str
+                }
                 _ => continue,
             };
             let list = self.temporary(Type::List(Box::new(item)));
@@ -1312,15 +1319,26 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<(LocalId, Type)> {
         let item = self.tuple_loop_item(names, items, span)?;
+        Ok((self.tuple_as_list_of(&value, items, &item, span)?, item))
+    }
+
+    /// A tuple's items, each as `item`, in a new list.
+    pub(super) fn tuple_as_list_of(
+        &mut self,
+        value: &Operand,
+        items: &[Type],
+        item: &Type,
+        span: Span,
+    ) -> Lowered<LocalId> {
         let mut held = Vec::with_capacity(items.len());
         for (at, item_ty) in items.iter().enumerate() {
             let dest = self.temporary(item_ty.clone());
             self.emit(InstKind::GetTupleItem { dest, value: value.clone(), at }, span);
-            held.push(self.coerce(Operand::Local(dest), &item, span)?);
+            held.push(self.coerce(Operand::Local(dest), item, span)?);
         }
         let list = self.temporary(Type::List(Box::new(item.clone())));
         self.emit(InstKind::MakeList { dest: list, items: held }, span);
-        Ok((list, item))
+        Ok(list)
     }
 
     /// The type a loop over a tuple gives each item: the one its names are declared with at the

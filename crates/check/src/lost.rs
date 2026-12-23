@@ -125,7 +125,8 @@ fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
             StmtKind::While { body, .. }
             | StmtKind::For { body, .. }
             | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
+            | StmtKind::OnFailure { body, .. }
+            | StmtKind::Lend { otherwise: body, .. } => {
                 declared(body, found);
             }
             _ => {}
@@ -198,8 +199,11 @@ fn reads_in(stmts: &[Stmt], live: &mut Live) {
             | StmtKind::Fail(value)
             | StmtKind::Yield(value)
             | StmtKind::Assert(value)
-            | StmtKind::Lend { value, .. }
             | StmtKind::Return(Some(value)) => reads(value, live),
+            StmtKind::Lend { value, otherwise, .. } => {
+                reads(value, live);
+                reads_in(otherwise, live);
+            }
             StmtKind::Assign { target, value, .. } => {
                 reads(target, live);
                 reads(value, live);
@@ -314,7 +318,25 @@ impl<'a> Lost<'a> {
 
     /// What's live before a block, given what's live after it.
     fn block(&mut self, stmts: &'a [Stmt], after: Live) -> Live {
-        stmts.iter().rev().fold(after, |live, stmt| self.stmt(stmt, live))
+        stmts.iter().rev().fold(after, |live, stmt| {
+            self.in_line(stmt, &live);
+            self.stmt(stmt, live)
+        })
+    }
+
+    /// Finds the changes lost in the blocks a statement's own line holds, as `why`'s in
+    /// `x = read() except why:`. What they read is among what the whole line does, so what's live
+    /// before them isn't needed. A `match` that's a statement is walked as one.
+    fn in_line(&mut self, stmt: &'a Stmt, live: &Live) {
+        if matches!(
+            &stmt.kind,
+            StmtKind::Expr(Expr { kind: ExprKind::Match { .. }, .. }) | StmtKind::While { .. }
+        ) {
+            return;
+        }
+        for case in fennec_syntax::read::line_cases(stmt) {
+            self.block(case, live.clone());
+        }
     }
 
     /// What's live before a loop, given what's live after it. A loop's start can come after any
@@ -386,6 +408,13 @@ impl<'a> Lost<'a> {
         let mut before = self.block(body, live);
         reads_in(cleanup, &mut before);
         before
+    }
+
+    /// What's live before a `lend`. The caller's block goes on to what's after it, or fails, when
+    /// the `except:` block is the last to run.
+    fn lent(&mut self, value: &'a Expr, otherwise: &'a [Stmt], mut live: Live) -> Live {
+        live.extend(self.block(otherwise, Live::new()));
+        read_then(value, live)
     }
 
     fn stmt(&mut self, stmt: &'a Stmt, mut live: Live) -> Live {
@@ -466,7 +495,7 @@ impl<'a> Lost<'a> {
             StmtKind::Break => self.loops.last().map_or_else(Live::new, |(exit, _)| exit.clone()),
             StmtKind::Continue => self.loops.last().map_or_else(Live::new, |(_, head)| head.clone()),
             StmtKind::Pass => live,
-            StmtKind::Lend { value, .. } => read_then(value, live),
+            StmtKind::Lend { value, otherwise, .. } => self.lent(value, otherwise, live),
         }
     }
 }

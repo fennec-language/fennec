@@ -246,7 +246,8 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            for block in blocks(stmt) {
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+            for block in inner.collect::<Vec<_>>() {
                 self.loops_in(block, body);
             }
         }
@@ -461,9 +462,6 @@ impl Loops<'_, '_> {
             }
             for block in blocks(stmt) {
                 self.generators_in(block, body);
-            }
-            if let StmtKind::Lend { otherwise, .. } = &stmt.kind {
-                self.generators_in(otherwise, body);
             }
         }
     }
@@ -947,7 +945,8 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
         StmtKind::While { body, .. }
         | StmtKind::For { body, .. }
         | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => vec![body],
+        | StmtKind::OnFailure { body, .. }
+        | StmtKind::Lend { otherwise: body, .. } => vec![body],
         _ => Vec::new(),
     }
 }
@@ -991,7 +990,8 @@ fn refs_in(stmts: &[Stmt], found: &mut Vec<(String, Span)>) {
         if let Some((name, held)) = stmt.kind.local_ref() {
             found.push((name.to_owned(), held.span));
         }
-        for block in blocks(stmt) {
+        let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+        for block in inner.collect::<Vec<_>>() {
             refs_in(block, found);
         }
     }

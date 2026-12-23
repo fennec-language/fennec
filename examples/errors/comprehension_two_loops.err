@@ -1,0 +1,7 @@
+error: a comprehension has one `for`
+ --> examples/errors/comprehension_two_loops.fen:3:40
+  |
+3 |     stdout.print([item for row in rows for item in row])
+  |                                        ^^^
+  |
+  = help: build it with one loop inside another, adding each item to a list

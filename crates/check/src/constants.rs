@@ -34,7 +34,9 @@ impl Checker {
         // Its value is worked out once, when the program starts, apart from the function that reads
         // it first: what it calls is called by the constant, not by that function.
         self.checking.push(format!("const {name}"));
+        let around = self.before_constant();
         let ty = FnCx::check_constant(self, name, written.as_ref(), &value, !prelude);
+        self.constant_kept(around);
         self.checking.pop();
         if !prelude && let Some(inner) = self.shared_inside(&ty, &mut Vec::new()) {
             let message = format!("`{name}` holds `{inner}`, which is `shared`, so it can't be a constant");

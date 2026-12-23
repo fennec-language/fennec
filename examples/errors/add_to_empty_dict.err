@@ -1,0 +1,7 @@
+error: a dict has no method `add`
+ --> examples/errors/add_to_empty_dict.fen:4:9
+  |
+4 |         found.add(number)
+  |         ^^^^^^^^^^^^^^^^^
+  |
+  = help: `{}` is an empty dict: start an empty set as `set[int]()`

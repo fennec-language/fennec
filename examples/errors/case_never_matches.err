@@ -1,0 +1,31 @@
+error: this case can't match: an int has no cases, so it's never `.Off`
+  --> examples/errors/case_never_matches.fen:10:9
+   |
+10 |         case .Off: return "off"
+   |         ^^^^^^^^^^
+   |
+   = help: write an int here instead, or `case _:` for anything else
+
+error: this case can't match: the value is an int, never `Point`
+  --> examples/errors/case_never_matches.fen:11:9
+   |
+11 |         case Point(_): return "a place"
+   |         ^^^^^^^^^^^^^^
+   |
+   = help: take the case out, or write one the value can be
+
+error: this case can't match: a Point has no cases, so it's never `.Late`
+  --> examples/errors/case_never_matches.fen:14:9
+   |
+14 |         case .Late(_): return "late"
+   |         ^^^^^^^^^^^^^^
+   |
+   = help: write a Point here instead, or `case _:` for anything else
+
+error: `.Late` is a case of a Kind, and the value here can be another type too
+  --> examples/errors/case_never_matches.fen:17:9
+   |
+17 |         case .Late(by): f"late by {by}"
+   |         ^^^^^^^^^^^^^^^
+   |
+   = help: check which it is first, as `if value is Kind:`, and `match` it there

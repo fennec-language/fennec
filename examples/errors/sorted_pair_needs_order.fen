@@ -1,0 +1,11 @@
+from std.time import Duration
+
+struct Hit:
+    page: str
+    took: Duration
+
+def main(stdout: Stdout):
+    by_page = {"/": [Hit(page="/", took=12ms)]}
+    stdout.print(sorted(by_page.items()))
+    stdout.print(sorted([(1, {2})]))
+    stdout.print(sum(hit.took for hit in by_page["/"]))

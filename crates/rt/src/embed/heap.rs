@@ -1876,23 +1876,41 @@ pub(crate) fn block_text(block: &[u64]) -> String {
 /// The address of a string literal's block, made while compiling, which lives for the
 /// whole run.
 pub fn literal(tables: &mut Tables, text: &str) -> i64 {
+    // One byte of text is an ASCII character, which the table of those has.
+    if let [byte] = text.as_bytes() {
+        ascii_table(tables);
+        return tables
+            .ascii
+            .get(usize::from(*byte))
+            .map_or(0, |address| i64::try_from(*address).unwrap_or(0));
+    }
     if let Some(address) = tables.literals.get(text) {
         return *address;
     }
-    let block = text_block(tables.str_shape, text, NEVER_FREED_COUNT);
-    let address = i64::try_from(block.as_ptr().addr()).unwrap_or(0);
-    tables.statics.push(block);
+    let address = static_text(tables, text);
     tables.literals.insert(text.to_owned(), address);
     address
 }
 
+/// Makes a string's block that lives for the whole run, and gives its address.
+fn static_text(tables: &mut Tables, text: &str) -> i64 {
+    let block = text_block(tables.str_shape, text, NEVER_FREED_COUNT);
+    let address = i64::try_from(block.as_ptr().addr()).unwrap_or(0);
+    tables.statics.push(block);
+    address
+}
+
 /// The address of a table of the one-character strings of ASCII, by character, made the
-/// first time it's needed.
+/// first time it's needed. None goes among the literals by its text, as `literal` looks here:
+/// hashing all 128 was two fifths of what a hello world's own thread ran.
 pub fn ascii_table(tables: &mut Tables) -> i64 {
     if tables.ascii.is_empty() {
-        let addresses: Vec<u64> = (0_u8..128)
-            .map(|byte| u64::try_from(literal(tables, &char::from(byte).to_string())).unwrap_or(0))
-            .collect();
+        tables.statics.reserve(128);
+        let mut addresses = Vec::with_capacity(128);
+        for byte in 0_u8..128 {
+            let address = static_text(tables, char::from(byte).encode_utf8(&mut [0; 4]));
+            addresses.push(u64::try_from(address).unwrap_or(0));
+        }
         tables.ascii = addresses.into_boxed_slice();
     }
     i64::try_from(tables.ascii.as_ptr().addr()).unwrap_or(0)

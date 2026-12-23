@@ -257,6 +257,45 @@ fn an_if_chain_comparing_one_name_with_values_is_a_match() {
     assert_eq!(rules(commented), NONE, "a comment the rewrite would lose");
 }
 
+/// What a `lend ... except:` block does counts as what the rest of its function does: a `mut`
+/// only it needs stays, where taking it off left a program that didn't compile, and one it
+/// doesn't need goes.
+#[test]
+fn what_a_lends_except_block_does_is_looked_at() {
+    let source = |mut_needed: &str| {
+        format!(
+            "def opening(stdout: Stdout) -> with int:\n    mut state = 1\n    lend state except:\n        {mut_needed}\n        stdout.print(state)\n    stdout.print(state)\n"
+        )
+    };
+    assert!(!rules(&source("state = 2")).contains(&"needless-mut"));
+    assert_eq!(rules(&source("stdout.print(1)")), ["needless-mut"]);
+    let inside = source("mut left = 2\n        stdout.print(left)");
+    assert!(fixed(&inside).contains("\n        left = 2\n"), "{}", fixed(&inside));
+}
+
+/// A type whose `[]` is a `def [](ref self, ...)`, as a `Deque`'s is, is read by position only from
+/// a `mut` value, so that `mut` stays: taking it off left a program that didn't compile. A list
+/// beside one still loses its own.
+#[test]
+fn a_mut_that_reading_by_position_needs_stays() {
+    let deque = |queue: &str| {
+        format!(
+            "from std.collections import Deque\n\ndef main(stdout: Stdout):\n    mut waiting = {queue}\n    mut rows = [[1], [2]]\n    stdout.print(waiting{}[1], rows[0])\n",
+            if queue.starts_with('[') { "[0]" } else { "" }
+        )
+    };
+    for queue in ["Deque.of([1, 2])", "[Deque.of([1, 2])]"] {
+        let source = deque(queue);
+        assert_eq!(fixed(&source), source.replace("mut rows", "rows"));
+    }
+    // One the program declares, held in a field, and read through a `mut` name for it.
+    let own = "struct Ring:\n    items: list[int]\n\n    def [](ref self, at: int) -> int:\n        return self.items[at % len(self.items)]\n\nstruct Game:\n    turns: Ring\n\ndef main(stdout: Stdout):\n    mut game = Game(turns=Ring(items=[1, 2]))\n    mut turns = game.turns\n    stdout.print(turns[5])\n";
+    assert_eq!(rules(own), NONE);
+    // With no such type, reading by position changes nothing.
+    let list = "def main(stdout: Stdout):\n    mut rows = list(range(3))\n    stdout.print(rows[1])\n";
+    assert_eq!(fixed(list), list.replace("mut rows", "rows"));
+}
+
 #[test]
 fn a_parameter_nothing_reads_goes_with_its_arguments() {
     let source = "def damage(power: int, target: str, bonus: int = 1) -> int:\n    return power * 2 + bonus\n\ndef main(stdout: Stdout):\n    stdout.print(damage(3, \"rat\"), damage(power=4, target=\"bat\", bonus=2))\n";
@@ -632,6 +671,7 @@ fn an_unused_item_goes_whole_whatever_is_at_the_margin() {
         "## Fast.\n@hot\ndef quick(n: int) -> int:\n    return n\n",
         "struct Pair:\n    a: int\n\n# Both.\n    b: int\n\n    def sum(\n        self,\n) -> int:\n        return self.a + self.b\n",
         "def short() -> int: return 1\n",
+        "def short() -> int:\n    return 1  # why\n",
     ];
     for item in unused {
         let fixed = |source: &str| fixed_by(source, &|rule| rule == "unused-item");
@@ -642,12 +682,18 @@ fn an_unused_item_goes_whole_whatever_is_at_the_margin() {
             "{item}"
         );
     }
-    // The last line of the string above isn't the doc of the item below it.
-    let above = "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n## a\n## b\"\"\")\n";
-    assert_eq!(
-        fixed_by(&format!("{above}def spare() -> int:\n    return 1\n"), &|rule| rule == "unused-item"),
-        above
-    );
+    // The last line of the string above isn't the doc of the item below it, nor what's marked on it,
+    // and neither is an item on the line above.
+    for above in [
+        "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n## a\n## b\"\"\")\n",
+        "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n@a\n@b\"\"\")\n",
+        "def main(stdout: Stdout):\n    stdout.print(MOST)\n\nMOST = 3\n",
+    ] {
+        assert_eq!(
+            fixed_by(&format!("{above}def spare() -> int:\n    return 1\n"), &|rule| rule == "unused-item"),
+            above
+        );
+    }
 }
 
 /// A span leaves out a bracket its expression starts or ends with, so a fix that puts something in

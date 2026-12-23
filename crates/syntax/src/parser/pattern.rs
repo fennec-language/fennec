@@ -34,6 +34,13 @@ impl Parser {
         let start = self.advance().span;
         let subject = self.or_expr()?;
         self.expect_p(Punct::Colon)?;
+        // Inside brackets a line's end and its indent aren't read, so `case` comes right after `:`.
+        if self.at_soft("case") {
+            return Err(Diagnostic::new("a `match`'s cases can't be read here", self.span()).with_help(
+                "a `match` can't go inside brackets: name what it gives first, as `shown = match kind:`, each \
+                 `case` on a line of its own",
+            ));
+        }
         self.expect_block_start()?;
         let arms = self.arms()?;
         let span = start.to(self.prev_span());

@@ -2374,7 +2374,8 @@ export struct Grid[T]:
     ## Grid([["~", "~", "~"], ["~", "~", "~"]])
     ## ```
     def filled(width: int, height: int, value: T) -> Grid[T]:
-        assert width >= 0 and height >= 0
+        if width < 0 or height < 0:
+            stop(f"a Grid can't be {width} wide and {height} high")
         return Grid(_width=width, _height=height, _cells=[value for _ in range(width * height)])
 
     ## A grid of `rows`, which all have to be the same length.
@@ -2391,8 +2392,9 @@ export struct Grid[T]:
     def of(rows: list[list[T]]) -> Grid[T]:
         width = len(rows[0]) if len(rows) > 0 else 0
         mut cells = []
-        for row in rows:
-            assert len(row) == width
+        for at, row in enumerate(rows):
+            if len(row) != width:
+                stop(f"row {at} of a Grid has {len(row)} cells, where row 0 has {width}")
             cells.extend(row)
         return Grid(_width=width, _height=len(rows), _cells=cells)
 

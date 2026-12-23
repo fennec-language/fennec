@@ -796,7 +796,7 @@ Standard input is a `Reader` through `stdin.reader()`. <!-- claim: standard-inpu
   On a crash, the crash waits while the cleanups run, innermost first, and a cleanup that crashes too is said, with the first crash the one that goes on. <!-- claim: crash-crash-waits-while-cleanups -->
   On a crash, the cleanup runs as it's written, and any failure out of it is noted under the crash and ends it: a `?` anywhere, a `fail`, or a `with` inside it whose source fails. <!-- claim: crash-cleanup-runs-as-written -->
   For a failed block, a cleanup's `x = f()?` is a note too, and the rest of the cleanup is skipped. <!-- claim: for-failed-block-cleanup-x -->
-  A `?` deeper in a line, or on a `with` inside the cleanup, still replaces the block's failure there. <!-- claim: deeper-in-line-with-inside -->
+  A `?` deeper in a line, on a `with` inside the cleanup, or in that `with`'s block or a `parallel` loop's, still replaces the block's failure there. <!-- claim: deeper-in-line-with-inside -->
 - There's nothing for the caller to finish by hand, like a `commit()` or a `close()`, and nothing to forget. <!-- claim: there-nothing-for-caller-finish -->
 - An interface can have a source, as `def transaction(self) -> with Transaction fails SqlError`. <!-- claim: interface-can-source-as-def -->
   A generic function using it, `def saved[D: Database](db: D)`, runs the source of the type it's called with. <!-- claim: generic-function-using-def-saved -->

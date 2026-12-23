@@ -1,0 +1,7 @@
+from std import csv
+
+def names(text: str) -> list[str] fails csv.CsvError:
+    return [row[0] for row in csv.loads(text)?]
+
+def main(stdout: Stdout):
+    stdout.print(names("ana,3\n") else [])

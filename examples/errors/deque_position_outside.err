@@ -1,0 +1,5 @@
+error: index 2 is out of range for a Deque of length 2
+ --> examples/errors/deque_position_outside.fen:6:18
+  |
+6 |     stdout.print(queue[2])
+  |                  ^^^^^^^^

@@ -1,0 +1,5 @@
+error: row 1 of a Grid has 1 cells, where row 0 has 2
+ --> examples/errors/grid_rows_uneven.fen:4:13
+  |
+4 |     board = Grid.of([["#", "."], ["#"]])
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -188,7 +188,9 @@ fn statements_binding(body: &mut [Stmt], each: &mut dyn FnMut(&mut String)) {
                 }
                 statements_binding(otherwise.as_deref_mut().unwrap_or_default(), each);
             }
-            StmtKind::While { body, .. } => statements_binding(body, each),
+            StmtKind::While { body, .. } | StmtKind::Lend { otherwise: body, .. } => {
+                statements_binding(body, each);
+            }
             StmtKind::Def(def) => {
                 each(&mut def.name);
                 def.params.iter_mut().for_each(|param| each(&mut param.name));
@@ -197,7 +199,6 @@ fn statements_binding(body: &mut [Stmt], each: &mut dyn FnMut(&mut String)) {
             StmtKind::Expr(_)
             | StmtKind::Return(_)
             | StmtKind::Fail(_)
-            | StmtKind::Lend { .. }
             | StmtKind::Yield(_)
             | StmtKind::Assert(_)
             | StmtKind::Break

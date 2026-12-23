@@ -505,7 +505,9 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    # Its machines differ by more than twice. On 2026-12-23 one part took 17 minutes, and another, on
+    # a slow one with no cache, had 217 of its 219 tests done when 40 ran out.
+    timeout-minutes: 75
     env:
       FENNEC_EXPECT_LLVM: 1
     steps:

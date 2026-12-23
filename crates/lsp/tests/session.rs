@@ -509,6 +509,25 @@ fn definitions_of_functions_locals_members_and_constants() {
     assert_eq!(nothing, Json::Null);
 }
 
+/// Names in a `with` source's `except:` block are found, and hinted, as anywhere.
+#[test]
+fn names_in_a_lends_except_block_are_found() {
+    let mut editor = Editor::new("lend-except").unwrap();
+    let main = format!(
+        "{MAIN}\ndef arena(stdout: Stdout) -> with int:\n    lend SIZE except:\n        fallen = \
+         Fighter(name=\"Kit\")\n        stdout.print(fallen.describe())\n"
+    );
+    editor.open("src/main.fen", &main);
+    let local = editor.at("textDocument/definition", "src/main.fen", &main, "fallen.describe", 2);
+    assert_eq!(local.as_array().unwrap()[0].at(&["range", "start"]), Some(&position(&main, "fallen =", 0)));
+    let hints = inlays(&mut editor, "src/main.fen");
+    let line = main.lines().position(|line| line.contains("fallen =")).unwrap();
+    assert!(
+        hints.iter().any(|(shown, at, column)| shown == ": Fighter" && (*at, *column) == (line, 14)),
+        "{hints:?}"
+    );
+}
+
 /// A name in a `{}` of an f-string across lines in `"""`s, and code after the string, are found
 /// where they're written, and the string is no mistake (#294).
 #[test]
@@ -1116,6 +1135,18 @@ fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
     let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
     let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
     assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
+    // What the language calls by name: with the name gone, each program still checked and did
+    // something else, as printing a value without its type's `str` does.
+    let own = "struct Money:\n    cents: int\n\n    def str(self, ref out: StrWriter):\n        out.write(f\"${self.cents / 100}\")\n\n    def shown(self) -> str:\n        return f\"{self}\"\n\ndef main(stdout: Stdout):\n    str_of = Money(cents=250).shown()\n    stdout.print(str_of)\n";
+    let refused = rename(&mut editor, own, "str(self", "text");
+    assert_eq!(refused, "printing a value calls `str` by its name, so it keeps it");
+    let refused = rename(&mut editor, own, "shown(self", "str");
+    assert_eq!(refused, "printing a value calls `str` by its name, so nothing else takes it");
+    let refused = rename(&mut editor, own, "main(stdout", "start");
+    assert_eq!(refused, "running the program calls `main` by its name, so it keeps it");
+    assert_eq!(rename(&mut editor, own, "shown(self", "text"), "", "a method of its own");
+    let field = own.replace("cents", "message");
+    assert_eq!(rename(&mut editor, &field, "message: int", "cents"), "", "a field, which nothing calls");
 }
 
 #[test]

@@ -657,6 +657,10 @@ impl Parser {
         let names = self.loop_names()?;
         let iter = self.or_expr()?;
         let cond = if self.eat_kw(Kw::If) { Some(Box::new(self.or_expr()?)) } else { None };
+        if self.at_kw(Kw::For) {
+            return Err(Diagnostic::new("a comprehension has one `for`", self.span())
+                .with_help("build it with one loop inside another, adding each item to a list"));
+        }
         let span = elem.span.to(self.prev_span());
         let kind = ExprKind::Comprehension {
             kind,

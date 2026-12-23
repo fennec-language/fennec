@@ -40,15 +40,26 @@ env:
 
 jobs:
   changed-code:
-    name: Mutate the changed code
+    name: Mutate the changed code, half ${{ matrix.half }} of 2
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # At most three at once, so it can't take the runners required checks are waiting for. The rest
-    # wait, holding no runner, and none is dropped. Which of the three a pull request waits for goes
-    # by the last digit of its number. A newer push still cancels its older run, waiting or not.
+    # A runner tries about 20 mutants an hour, so a big change's are halved between two. Up to
+    # `WHOLE` of them the first takes them all, and the second ends once they're listed. #3340's 57
+    # needed over two hours on one, and had no verdict.
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    env:
+      HALF: ${{ matrix.half }}
+      WHOLE: 30
+    # At most three of each half at once, so it can't take the runners required checks are waiting
+    # for. The rest wait, holding no runner, and none is dropped. Which of the three a pull request
+    # waits for goes by the last digit of its number. A newer push still cancels its older run,
+    # waiting or not.
     concurrency:
-      group: mutants-changed-code-${{ (endsWith(github.event.pull_request.number, '0') || endsWith(github.event.pull_request.number, '3') || endsWith(github.event.pull_request.number, '6') || endsWith(github.event.pull_request.number, '9')) && 'a' || (endsWith(github.event.pull_request.number, '1') || endsWith(github.event.pull_request.number, '4') || endsWith(github.event.pull_request.number, '7')) && 'b' || 'c' }}
+      group: mutants-changed-code-${{ matrix.half }}-${{ (endsWith(github.event.pull_request.number, '0') || endsWith(github.event.pull_request.number, '3') || endsWith(github.event.pull_request.number, '6') || endsWith(github.event.pull_request.number, '9')) && 'a' || (endsWith(github.event.pull_request.number, '1') || endsWith(github.event.pull_request.number, '4') || endsWith(github.event.pull_request.number, '7')) && 'b' || 'c' }}
       queue: max
     steps:
       # For how much of its 120 minutes is left once the tests have been timed.
@@ -70,19 +81,29 @@ jobs:
       - name: Diff against the main it was merged into
         run: |
           git rev-parse -q --verify 'HEAD^2' > /dev/null || { echo "HEAD isn't the pull request merged into main"; exit 1; }
-          git diff HEAD^1 -- crates > changes.diff
+          git diff HEAD^1 -- crates > whole.diff
       # A change with no mutant in it, as one only to tests or comments, ends here, before the
-      # baseline builds and runs anything: listing reads the source, building nothing. And the diff
-      # keeps only the files with a mutant, since it picks the tests each mutant runs: a line changed
-      # in a test of `fennec-fuzz` had 31 mutants in the formatter and the runtime each run its kept
-      # inputs too, twice the tests, and the job had no time to try one (#3318).
+      # baseline builds and runs anything: listing reads the source, building nothing. The mutants
+      # tried are this half's of `whole.diff`, while `changes.diff` keeps only the files this half
+      # has a mutant in, since it picks the tests each mutant runs: a line changed in a test of
+      # `fennec-fuzz` had 31 mutants in the formatter and the runtime each run its kept inputs too,
+      # twice the tests, and the job had no time to try one (#3318).
       - name: Anything to mutate
         id: listed
         run: |
-          listed=$(cargo mutants --list --in-diff changes.diff)
+          listed=$(cargo mutants --list --in-diff whole.diff)
           mutants=$(grep -c . <<< "$listed" || true)
-          echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
-          [ "$mutants" -gt 0 ] || echo "No mutant in this change, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
+          shard=0/1
+          if [ "$mutants" -gt "$WHOLE" ]; then
+            shard=$((HALF - 1))/2
+            listed=$(cargo mutants --list --in-diff whole.diff --shard "$shard")
+            mutants=$(grep -c . <<< "$listed" || true)
+          elif [ "$HALF" -eq 2 ]; then
+            echo "The first half tries all of this change's mutants: $mutants." >> "$GITHUB_STEP_SUMMARY"
+            mutants=0
+          fi
+          { echo "mutants=$mutants"; echo "shard=$shard"; } >> "$GITHUB_OUTPUT"
+          [ "$mutants" -gt 0 ] || echo "No mutant to try here, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
           # A step at a time, as a failure inside a pipe there would be lost.
           files=$(cut -d: -f1 <<< "$listed")
           files=$(sort -u <<< "$files")
@@ -124,20 +145,20 @@ jobs:
         env:
           STARTED: ${{ steps.started.outputs.at }}
           TOOK: ${{ steps.baseline.outputs.took }}
+          MUTANTS: ${{ steps.listed.outputs.mutants }}
         run: |
-          listed=$(cargo mutants --list --in-diff changes.diff)
-          mutants=$(grep -c . <<< "$listed" || true)
           # Five minutes are kept for what follows the mutants: the equivalents, the verdict and
           # the upload.
           left=$((STARTED + 120 * 60 - 5 * 60 - $(date +%s)))
           fits=0
-          .github/scripts/mutants-fits.sh "$mutants" "$TOOK" 2 "$left" > fits.txt || fits=1
+          .github/scripts/mutants-fits.sh "$MUTANTS" "$TOOK" 2 "$left" > fits.txt || fits=1
           tee -a "$GITHUB_STEP_SUMMARY" < fits.txt
           exit "$fits"
       - name: Mutate
         if: steps.listed.outputs.mutants != '0'
         env:
           LIMIT: ${{ steps.baseline.outputs.limit }}
+          SHARD: ${{ steps.listed.outputs.shard }}
         run: |
           # The changed packages' own tests and the end-to-end set, each mutant's limited to five
           # times what they took unmutated. The run is held to 12 GB, as the nightly's is, so a
@@ -145,7 +166,7 @@ jobs:
           { read -r packages; read -r filter; } < <(.github/scripts/mutants-tests.sh --diff changes.diff)
           status=0
           .github/scripts/memory-held.sh 12G \
-            cargo mutants --in-diff changes.diff --no-shuffle --jobs 2 --baseline=skip --timeout "$LIMIT" \
+            cargo mutants --in-diff whole.diff --shard "$SHARD" --no-shuffle --jobs 2 --baseline=skip --timeout "$LIMIT" \
             --test-package "$packages" --cargo-test-arg=-E --cargo-test-arg="$filter" || status=$?
           # A mutant that changes nothing a test can see, as the list says, isn't missed.
           .github/scripts/mutants-equivalent.sh mutants.out
@@ -163,7 +184,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.listed.outputs.mutants != '0'
         with:
-          name: mutants-changed-code
+          name: mutants-changed-code-${{ matrix.half }}
           path: mutants.out
           retention-days: 14
 

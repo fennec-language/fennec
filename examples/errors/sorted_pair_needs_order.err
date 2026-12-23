@@ -1,0 +1,21 @@
+error: `sorted` compares its items with `<`, but a (str, list[Hit]) can't be ordered
+ --> examples/errors/sorted_pair_needs_order.fen:9:18
+  |
+9 |     stdout.print(sorted(by_page.items()))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: `Hit` has no order: define `def <(self, other: ...)` for `Hit`
+
+error: `sorted` compares its items with `<`, but a (int, set[int]) can't be ordered
+  --> examples/errors/sorted_pair_needs_order.fen:10:18
+   |
+10 |     stdout.print(sorted([(1, {2})]))
+   |                  ^^^^^^^^^^^^^^^^^^
+   |
+   = help: a set[int] has no order: say what to order by instead, as `key=(item) => item.name` does
+
+error: `sum` of `Duration` needs a starting value: sum(..., start=0s)
+  --> examples/errors/sorted_pair_needs_order.fen:11:18
+   |
+11 |     stdout.print(sum(hit.took for hit in by_page["/"]))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

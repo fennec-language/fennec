@@ -1,0 +1,15 @@
+error: can't tell the type of `sale`
+  --> examples/errors/arrow_with_nothing_to_say_its_type.fen:10:39
+   |
+10 |     shown = Column(title="Sold", read=(sale) => f"{sale.name}: {sale.count}")
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: write the type parameters of what it's passed to, as `Column[Sale](read=sale => sale.name)`, or a nested `def` with its parameters' types
+
+error: `Sale` has no field `nam`
+  --> examples/errors/arrow_with_nothing_to_say_its_type.fen:12:58
+   |
+12 |     totalled = Column[Sale](title="Sold", read=(sale) => sale.nam)
+   |                                                          ^^^^^^^^
+   |
+   = help: did you mean `.name`?

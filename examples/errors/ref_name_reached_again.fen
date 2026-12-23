@@ -5,10 +5,8 @@ struct Unit:
     def attack(ref self, other: Unit):
         self.hits.append(other.name)
 
-
 def heal(ref unit: Unit, others: list[Unit]):
     unit.hits.append(others[0].name)
-
 
 def main():
     mut units = [Unit(name="fox"), Unit(name="owl")]

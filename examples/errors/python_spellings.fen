@@ -5,7 +5,6 @@ enum Effect:
     Haste(turns: int)
     Calm
 
-
 def main(stdout: Stdout):
     pairs = [("a", 1)]
     stdout.print(dict(pairs), tuple(pairs), frozenset(pairs))
@@ -21,5 +20,5 @@ def main(stdout: Stdout):
     mut groups = dict[int, list[str]]()
     groups.setdefault(3, []).append("fox")
 
-
-def saved[T](value: T) -> str: return json.dumps(value)
+def saved[T](value: T) -> str:
+    return json.dumps(value)

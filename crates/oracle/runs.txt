@@ -18,6 +18,7 @@ cases_of_optionals.fen
 channel_drop_oldest.fen
 channel_to_every.fen
 channel_waits.fen
+closure_over_many.fen
 collections.fen
 collections_equality.fen
 collections_more.fen

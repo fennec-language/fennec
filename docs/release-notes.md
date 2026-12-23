@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **An arrow function can hold any number of the names around it.** One near the start of a function that held several texts, lists and structs together could stop the build with an internal error.
 - **A nested function that changes what it's given can call itself,** as `def visit(at: int, ref seen: set[int]):` inside another function does, and can be called from another nested function, an arrow function or a generator. Those checked, then stopped the build.
 - **Text inside a list shows as it's written in any language:** `["हिन्दी"]` printed a mark in the middle of the word as its code. What can't be seen is written as a program would write it, `\x1b` or `\u200b`, not `\u{1b}`.
 - **A generic type's own `dict[K, int]` and `set[K]` have all their methods,** `discard`, `update`, `setdefault`, `remove` and `union` among them. Those asked for `K: Hashable`, which `places[key]` never did.

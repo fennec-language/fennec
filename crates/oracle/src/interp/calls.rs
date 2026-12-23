@@ -562,13 +562,15 @@ impl Interp {
                     None => unsupported(format!("calling `{name}`")),
                 },
                 Func::Builtin(name) => Ok(Target::Builtin(name)),
-                Func::Nested { def, frame, captured } => Ok(Target::Def {
-                    def,
-                    parent: Some(frame),
-                    receiver: None,
-                    types: Bound::new(),
-                    captured: captured.into_inner(),
-                }),
+                Func::Nested { def, frame, captured } => {
+                    // It calls itself by its name, which the call it was written in may not be
+                    // running to say, as in a generator gone over after.
+                    let itself = Func::Nested { def, frame, captured: captured.clone() };
+                    let mut captured = captured.into_inner();
+                    captured.push((def.name.clone(), Value::Func(Box::new(itself))));
+                    let (parent, types) = (Some(frame), Bound::new());
+                    Ok(Target::Def { def, parent, receiver: None, types, captured })
+                }
                 Func::Lambda { params, body, captured } => {
                     Ok(Target::Lambda { params, body, captured: captured.into_inner() })
                 }

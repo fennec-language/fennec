@@ -1,39 +1,39 @@
 error: `units[0]` overlaps `unit`, which this method changes: `unit` is in `units`
-  --> examples/errors/ref_name_reached_again.fen:16:21
+  --> examples/errors/ref_name_reached_again.fen:14:21
    |
-16 |         unit.attack(units[0])
+14 |         unit.attack(units[0])
    |                     ^^^^^^^^
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `held = bag.items`
 
 error: `ref unit` and `units` overlap: `unit` is in `units`
-  --> examples/errors/ref_name_reached_again.fen:17:24
+  --> examples/errors/ref_name_reached_again.fen:15:24
    |
-17 |         heal(ref unit, units)
+15 |         heal(ref unit, units)
    |                        ^^^^^
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `item = xs[j]`, or make the changes one at a time
 
 error: `units[at]` overlaps `unit`, which this method changes: `unit` is in `units`
-  --> examples/errors/ref_name_reached_again.fen:19:21
+  --> examples/errors/ref_name_reached_again.fen:17:21
    |
-19 |         unit.attack(units[at])
+17 |         unit.attack(units[at])
    |                     ^^^^^^^^^
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `held = bag.items`
 
 error: `named[...]` overlaps `unit`, which this method changes: `unit` is in `named`
-  --> examples/errors/ref_name_reached_again.fen:22:21
+  --> examples/errors/ref_name_reached_again.fen:20:21
    |
-22 |         unit.attack(named["fox"])
+20 |         unit.attack(named["fox"])
    |                     ^^^^^^^^^^^^
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `held = bag.items`
 
 error: `units[0]` overlaps `first`, which this method changes: `first` is `units[0]`
-  --> examples/errors/ref_name_reached_again.fen:25:18
+  --> examples/errors/ref_name_reached_again.fen:23:18
    |
-25 |     first.attack(units[0])
+23 |     first.attack(units[0])
    |                  ^^^^^^^^
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `held = bag.items`

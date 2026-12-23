@@ -102,9 +102,9 @@ pub(crate) enum Func {
     /// A builtin, like `len` or `str`, passed as a value.
     Builtin(String),
     /// A function written inside another, with the names around it that it reads copied where
-    /// it was written, as an arrow function's are. Any other name, as its own for a call of itself
-    /// or a function written after it, it reads from the call it was written in, while that call
-    /// is still running.
+    /// it was written, as an arrow function's are. A call gives it its own name too. Any other
+    /// name, as a function written after it, it reads from the call it was written in, while that
+    /// call is still running.
     Nested { def: &'static FnDef, frame: u64, captured: Held<Vec<(String, Value)>> },
     /// An arrow function, with the names it reads copied when it was made.
     Lambda { params: Vec<String>, body: &'static Expr, captured: Held<Vec<(String, Value)>> },

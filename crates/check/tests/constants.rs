@@ -37,7 +37,11 @@ fn constants_have_the_type_of_their_value() {
 
 #[test]
 fn a_constant_written_with_a_type_has_that_type() {
-    assert_eq!(problems("LIMIT: float = 10\n"), ["`LIMIT` should be a float, but this is an int @ 10"]);
+    assert_eq!(problems("LIMIT: float = 10\n"), Vec::<String>::new());
+    assert_eq!(
+        problems("LIMIT: float = int(10)\n"),
+        ["`LIMIT` should be a float, but this is an int @ int(10)"]
+    );
     assert_eq!(
         problems("NAMES: list[str] = []\n\ndef main(stdout: Stdout):\n    stdout.print(NAMES)\n"),
         Vec::<String>::new()

@@ -7,6 +7,6 @@ def numbers() -> Iterator[int]:
 
 def main(stdout: Stdout):
     shared holder = Holder(items=numbers())
-    lock holder as held:
-        stdout.print(sum(held.items))
+    lock holder:
+        stdout.print(sum(holder.items))
     return

@@ -220,7 +220,12 @@ impl Pool {
         for _ in 0..threads {
             let poll = mio::Poll::new().map_err(refused).ok()?;
             let waker = mio::Waker::new(poll.registry(), super::super::serve::WAKER).map_err(refused).ok()?;
-            polls.push(poll);
+            // Its poll's registry too, which is a file of its own, before any worker runs: made as
+            // each worker started, a server's first clients could take every file before the last
+            // had started, and one with no registry blocked its thread on each connection it was
+            // given, for as long as its client liked (found 2026-12-23).
+            let registry = poll.registry().try_clone().map_err(refused).ok()?;
+            polls.push((poll, registry));
             let (any, asleep) = (AtomicBool::new(false), AtomicBool::new(false));
             mail.push(Mail { jobs: Mutex::new(Vec::new()), any, asleep, waker });
         }
@@ -259,7 +264,7 @@ impl Pool {
         &'static self,
         at: usize,
         deque: Worker<Job>,
-        poll: mio::Poll,
+        poll: (mio::Poll, mio::Registry),
         setup: Option<&(dyn Fn() + Send + Sync)>,
     ) {
         LIMIT.set(crate::embed::stack_here().saturating_sub(WORKER_NATIVE_BYTES));

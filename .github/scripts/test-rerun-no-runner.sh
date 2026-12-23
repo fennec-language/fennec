@@ -67,7 +67,7 @@ rerun() {
 }
 
 mac=$(job 1 "ci / Test (macos-latest, fennec)" cancelled "" 0)
-intel=$(job 2 "ci / Native code on x86-64 macOS (llvm::a)" success "runner 1" 5)
+intel=$(job 2 "ci / Native code on x86-64 macOS (part 1 of 4)" success "runner 1" 5)
 summary=$(job 3 "ci / CI passed" failure "runner 2" 4)
 
 # Only a job that never got a runner failed, and the summary job with it: it runs again.
@@ -99,11 +99,11 @@ ATTEMPTS=12 rerun 12
 [ -f "$work/reran" ] && fail "a 12th attempt of 12 ran again"
 
 # Any other failure beside it, and nothing runs again.
-answers "$mac" "$(job 2 "ci / Native code on x86-64 macOS (llvm::a)" failure "runner 1" 5)" "$summary"
+answers "$mac" "$(job 2 "ci / Native code on x86-64 macOS (part 1 of 4)" failure "runner 1" 5)" "$summary"
 not_acquired 1
 rerun 1
 [ -f "$work/reran" ] && fail "a run with a real failure ran again"
-grep -q 'Native code on x86-64 macOS (llvm::a): failure' "$work/said" || fail "it didn't name the real failure: $(cat "$work/said")"
+grep -q 'Native code on x86-64 macOS (part 1 of 4): failure' "$work/said" || fail "it didn't name the real failure: $(cat "$work/said")"
 
 # A job cancelled with no runner, but with no note of one, isn't a want of runners.
 answers "$mac" "$intel" "$summary"

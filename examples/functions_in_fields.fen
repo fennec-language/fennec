@@ -1,0 +1,65 @@
+# A function kept in a field is called as a method is.
+
+error Refused:
+    why: str
+
+struct Button:
+    label: str
+    on_click: (int) -> str
+    on_hover: ((int) -> str)? = None
+
+struct Maker:
+    make: (str) -> Button
+
+struct Rule:
+    name: str
+    check: (int) -> bool fails Refused
+
+struct Chain[T]:
+    step: (T) -> T
+
+    def twice(self, x: T) -> T:
+        return self.step(self.step(x))
+
+struct Board:
+    scored: (int, int) -> int
+    score = 0
+
+    def add(ref self, points: int):
+        self.score = self.scored(self.score, points)
+
+def is_big(n: int) -> bool fails Refused:
+    if n < 0: fail Refused(f"{n} is below 0")
+    return n > 10
+
+def named(label: str) -> Button:
+    return Button(label, on_click=(at) => f"{label} at {at}")
+
+def triple(n: int) -> int:
+    return n * 3
+
+def main(stdout: Stdout) fails Refused:
+    save = Button("save", on_click=(at) => f"saved at {at}", on_hover=(at) => f"over {at}")
+    stdout.print(save.on_click(3), named("quit").on_click(4).upper())
+    for button in [save, named("quit")]:
+        if button.on_hover is not None:
+            stdout.print(button.label, button.on_hover(5))
+
+    # On what another call gives, and in what another is given.
+    maker = Maker(make=named)
+    stdout.print(maker.make("open").on_click(1))
+    chain = Chain(step=triple)
+    stdout.print(chain.step(chain.step(1)), chain.twice(2))
+
+    # One that can fail is handled as any call is.
+    rule = Rule("big", check=is_big)
+    stdout.print(rule.check(12)?, rule.check(3)?)
+    negative = rule.check(-1) except Refused(): False
+    stdout.print(negative)
+    _ = rule.check(-2) except why:
+        stdout.print(rule.name, "refused:", why.why)
+
+    mut board = Board(scored=(score, points) => score + points * 10)
+    board.add(2)
+    board.add(3)
+    stdout.print(board.score)

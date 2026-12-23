@@ -1323,7 +1323,7 @@ def main(stdout: Stdout):
     assert_eq!(problems(&source), ["`except` and `else` don't go on one line @ None else \"nobody\""]);
 }
 
-/// A number written after `else` takes the size of what it stands in for, and that's all: an int
+/// A whole number written after `else` is a float where it stands in for one, and that's all: an int
 /// and a float still don't mix, whether what's before the `else` is known to be `None` or not.
 #[test]
 fn an_int_and_a_float_dont_mix_across_an_else() {
@@ -1339,13 +1339,16 @@ def main(stdout: Stdout):
     stdout.print(part(0) else 1)
     half: float? = None
     stdout.print(half else 1)
+    count = 1
+    stdout.print(part(0) else count)
+    stdout.print(half else count)
 ";
     assert_eq!(
         problems(source),
         [
             "the two sides of this `else` give an int and a float @ whole(0) else 1.5",
-            "the two sides of this `else` give a float and an int @ part(0) else 1",
-            "the two sides of this `else` give a float and an int @ half else 1",
+            "the two sides of this `else` give a float and an int @ part(0) else count",
+            "the two sides of this `else` give a float and an int @ half else count",
         ]
     );
 }

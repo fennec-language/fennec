@@ -29,13 +29,11 @@ def relays(out: Sender[int]) fails Closed | Crashed:
             out.send(2)?
 
 def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
-    with launch(
-        () => crasher(),
-    )?, launch(
-        () => ends_later(results.sender()),
-    )?, launch(
-        () => relays(results.sender()),
-    )?:
+    with (
+        launch(() => crasher())?,
+        launch(() => ends_later(results.sender()))?,
+        launch(() => relays(results.sender()))?,
+    ):
         for _ in range(3):
             heard = results.receive() else break
             got += heard

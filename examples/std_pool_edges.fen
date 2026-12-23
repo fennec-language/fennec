@@ -29,28 +29,28 @@ struct Tally:
 
 ## A new link, numbered by how many have been opened, failing once `most` are.
 def opened(tally: shared Tally, fragile: bool) -> Link fails Refused:
-    lock tally as ref counts:
-        if counts.opened == counts.most: fail Refused(why="no more links")
-        counts.opened += 1
-        return Link(number=counts.opened, resets=not fragile)
+    lock ref tally:
+        if tally.opened == tally.most: fail Refused(why="no more links")
+        tally.opened += 1
+        return Link(number=tally.opened, resets=not fragile)
 
 ## Lets `most` links be opened in all.
 def allow(tally: shared Tally, most: int):
-    lock tally as ref counts:
-        counts.most = most
+    lock ref tally:
+        tally.most = most
 
 ## The number of links opened so far.
 def opens(tally: shared Tally) -> int:
-    lock tally as counts:
-        return counts.opened
+    lock tally:
+        return tally.opened
 
 ## A new link, crashing when it's the second, as a bug in opening one would. The count is taken
 ## before the crash, since a crash inside a `lock` puts back what it changed.
 def opened_or_crashing(tally: shared Tally) -> Link fails Refused:
     mut number = 0
-    lock tally as ref counts:
-        counts.opened += 1
-        number = counts.opened
+    lock ref tally:
+        tally.opened += 1
+        number = tally.opened
     if number == 2:
         bad = [number]
         _ = bad[number + 5]
@@ -69,9 +69,9 @@ struct Brittle:
 
 ## A new brittle link, numbered by how many have been opened.
 def opened_brittle(tally: shared Tally) -> Brittle fails Refused:
-    lock tally as ref counts:
-        counts.opened += 1
-        return Brittle(number=counts.opened)
+    lock ref tally:
+        tally.opened += 1
+        return Brittle(number=tally.opened)
 
 ## The number of the brittle link `borrowed()` gives, given back as failed, so it's reset.
 def failed_with(links: Pool[Brittle]) -> int fails PoolError:
@@ -103,6 +103,12 @@ def borrowed_number(links: Pool[Link], timeout: Duration) -> int fails PoolError
     lent = links.borrowed(timeout=timeout)?
     lent.give_back(True)
     return lent.value.number
+
+## Renumbers a link, and gives its new number.
+def renumbered(links: Pool[Link], number: int) -> int fails PoolError:
+    with links.take()? as ref link:
+        link.number = number
+        return link.number
 
 test "a pool needs at least one value":
     assert sized(0) fails PoolError.Open(reason="a pool needs at least one value, not 0")
@@ -170,6 +176,13 @@ test "a value whose reset crashes is replaced":
         assert failed_with(links)? == 1
         assert failed_with(links)? == 2
     assert opens(count) == 2
+
+test "a change a block makes to its value goes back with it":
+    shared count = Tally()
+    with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
+        assert renumbered(links, number=7)? == 7
+        with links.take()? as again:
+            assert again.number == 7
 
 def main(stdout: Stdout):
     sized(0) except why:

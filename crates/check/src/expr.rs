@@ -219,10 +219,11 @@ impl FnCx<'_> {
     /// The type of the items of a list, set or dict written out: what they all fit, or a
     /// type still to be worked out when there are none.
     fn join_items(&mut self, items: &[Expr], span: Span, hole: Hole, what: &str) -> Type {
-        let types: Vec<Type> = items.iter().map(|item| self.expr(item)).collect();
+        let mut types: Vec<Type> = items.iter().map(|item| self.expr(item)).collect();
         if types.is_empty() {
             return self.checker.fresh(span, hole);
         }
+        self.whole_items(&items.iter().collect::<Vec<_>>(), &mut types);
         self.join_or_report(&types, span, what)
     }
 
@@ -252,7 +253,7 @@ impl FnCx<'_> {
         let functions =
             types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
-            "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+            "ints and floats don't mix: convert the int with `float(...)`"
         } else if functions {
             "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
@@ -642,7 +643,8 @@ impl FnCx<'_> {
         if matches!((&then_ty, &otherwise_ty), (Type::LiteralStr, Type::LiteralStr)) {
             return Type::LiteralStr;
         }
-        let sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
+        let mut sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
+        self.whole_items(&[then, otherwise], &mut sides);
         if let Some(failing) = self.failing_side((then, otherwise), &sides) {
             let ty = self.recorded(failing.span).map(|ty| self.checker.settled(&ty));
             self.error(crate::messages::unhandled(failing, ty.as_ref()));
@@ -727,8 +729,12 @@ impl FnCx<'_> {
         if !self.usable_operands(&left, &right, span, spans) {
             return Type::Unknown;
         }
+        // `[1.5] * 2.0` is meant for the items, so it's told how to do that, not that it repeats.
+        let for_items =
+            op == BinOp::Mul && matches!(left, Type::List(_)) && right.is_known() && right != Type::Int;
         // A type's own operator, like a struct's `def +` or `str`'s `def *` from std.
-        if let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
+        if !for_items
+            && let (Some(name), Some(method)) = (left.method_owner(), op.method_name())
             && let Some((key, _)) = self.checker.program.method(name, method)
         {
             let key = self.operator_for(&left, key, &right);
@@ -1419,8 +1425,7 @@ impl FnCx<'_> {
         let mut steps = Vec::new();
         else_steps(value, &mut steps);
         self.else_chain.extend(steps.iter().copied());
-        let written = value.span;
-        let value_expr = value;
+        let (value_expr, written) = (value, value.span);
         let value = self.expr(value);
         for step in &steps {
             self.else_chain.remove(step);
@@ -1453,7 +1458,7 @@ impl FnCx<'_> {
         }
         let mut gives_nothing = false;
         let before = self.snapshot();
-        let default = match default.else_block() {
+        let otherwise = match default.else_block() {
             Some((failure, block)) => {
                 // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
                 let discarded = except && self.discarded.contains(&(span.start, span.end));
@@ -1494,9 +1499,11 @@ impl FnCx<'_> {
                 } else {
                     "the two sides of this `else` give"
                 };
-                self.join_or_report(&[*inner, default], span, what)
+                let mut sides = [*inner, otherwise];
+                self.whole_items(&[value_expr, default], &mut sides);
+                self.join_or_report(&sides, span, what)
             }
-            Type::None => default,
+            Type::None => otherwise,
             other => other,
         }
     }
@@ -1715,6 +1722,12 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::Str, Type::Str) => "change text with its methods, as `text.replace(old, new)`",
         (Type::List(_), Type::List(_)) => {
             "work on a list's items, as `[item * 2 for item in items]`, or join lists with `+`"
+        }
+        (Type::List(_), _) if op == BinOp::Mul => {
+            "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
+        }
+        (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
+            "put the number after what it repeats, as `[0] * 3`"
         }
         _ => "convert one side so both are numbers, as `int.parse(text)?` or `float(count)`",
     }

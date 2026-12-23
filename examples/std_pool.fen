@@ -40,14 +40,14 @@ struct Tally:
 ## A new link, numbered by how many have been opened, all of them failing their reset if
 ## `fragile` says.
 def opened(tally: shared Tally, fragile: bool) -> Link fails Refused:
-    lock tally as ref counts:
-        counts.opened += 1
-        return Link(number=counts.opened, resets=not fragile)
+    lock ref tally:
+        tally.opened += 1
+        return Link(number=tally.opened, resets=not fragile)
 
 ## The number of links opened so far.
 def opens(tally: shared Tally) -> int:
-    lock tally as counts:
-        return counts.opened
+    lock tally:
+        return tally.opened
 
 ## A block that fails with the link it took.
 def broken(link: Link) fails Broke:
@@ -115,14 +115,14 @@ test "many tasks share a few values":
         for _ in parallel(range(12)):
             served_once(links, count) except .TimedOut() | .Open() | .Closed: continue
     assert opens(count) <= 3
-    lock count as counts:
-        assert counts.served == 12
+    lock count:
+        assert count.served == 12
 
 ## Takes a link, and counts that it was served.
 def served_once(links: Pool[Link], tally: shared Tally) fails PoolError:
     with links.take()? as _:
-        lock tally as ref counts:
-            counts.served += 1
+        lock ref tally:
+            tally.served += 1
 
 ## Takes a link and fails with it.
 def borrowed_and_broken(links: Pool[Link]) fails PoolError | Broke:

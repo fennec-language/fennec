@@ -7,5 +7,5 @@ def main(stdout: Stdout):
     lock account, account as ref paying, ref paid:
         paying.total -= 5
         paid.total += 5
-    lock account as held:
-        stdout.print(held.total)
+    lock account:
+        stdout.print(account.total)

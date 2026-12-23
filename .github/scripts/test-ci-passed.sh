@@ -68,7 +68,7 @@ decide() {
 
 mac=$(job 1 "Test (macos-latest, fennec)" cancelled "" 0)
 linux=$(job 2 "Test (ubuntu-latest, fennec)" success "runner 1" 3)
-intel=$(job 3 "Native code on x86-64 macOS (llvm::a)" success "runner 2" 3)
+intel=$(job 3 "Native code on x86-64 macOS (part 1 of 4)" success "runner 2" 3)
 needs='{"changes":{"result":"success"},"test":{"result":"failure"},"x86-mac":{"result":"success"}}'
 
 # A macOS job GitHub never gave a runner, on a push: red, and said so plainly.

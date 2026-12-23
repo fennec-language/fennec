@@ -4,4 +4,4 @@ error: Fennec has no format `02x`
 3 |     stdout.print(f"{b:02x}")
   |                     ^
   |
-  = help: a format is an optional `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{x:,}`, `{x:.2f}` or `{n:,d}`
+  = help: a format is an optional width, as `<12`, `>8` or `02`, then `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{name:<12}`, `{x:>8.2f}` or `{n:,}`

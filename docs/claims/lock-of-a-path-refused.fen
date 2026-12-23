@@ -1,0 +1,11 @@
+# A `shared` value reached by a path has no name of its own to go by in the block.
+struct Room:
+    seats: int
+
+def main(stdout: Stdout):
+    shared hall = Room(seats=2)
+    rooms = {"hall": hall}
+    # error: a `lock` names what it holds, for the block
+    # help: write `lock rooms[name] as room:` to read it, or `lock rooms[name] as ref room:` to change it
+    lock rooms["hall"]:
+        stdout.print("in")

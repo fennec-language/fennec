@@ -1,0 +1,19 @@
+struct Button:
+    label: str
+    on_click: (int) -> str
+    on_hover: ((int) -> str)? = None
+
+    def press(self, at: int) -> str:
+        return self.on_click(at)
+
+def shout(at: int) -> str:
+    return f"NO, {at}!"
+
+def main(stdout: Stdout):
+    yes = Button("yes", on_click=(at) => f"clicked at {at}")
+    no = Button("no", on_click=shout, on_hover=(at) => f"over {at}")
+    stdout.print(yes.on_click(3), yes.press(4))
+    for button in [yes, no]:
+        if button.on_hover is not None:
+            stdout.print(button.on_hover(1))
+        stdout.print(button.on_click(2))

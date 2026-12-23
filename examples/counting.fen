@@ -24,8 +24,8 @@ def dropped(ref bag: Counter[str]) -> int:
 
 # A failure under the lock takes back what was counted.
 def play(score: shared Score, who: str, fair: bool) fails Refused:
-    lock score as ref current:
-        current.wins[who] += 1
+    lock ref score:
+        score.wins[who] += 1
         if not fair: fail Refused()
 
 def main(stdout: Stdout):
@@ -63,5 +63,5 @@ def main(stdout: Stdout):
         stdout.print(why)
     play(score, "bo", fair=False) except why:
         stdout.print(why)
-    lock score as current:
-        stdout.print(current.wins)
+    lock score:
+        stdout.print(score.wins)

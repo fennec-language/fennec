@@ -30,8 +30,8 @@ def used() -> (str, int, int):
     with opened() as handle:
         same = handle
         wrapped = Wrapper(handle=same)
-        return (described(same), wrapped.first(), sum(handle.sizes))
-    return ("", 0, 0)
+        return described(same), wrapped.first(), sum(handle.sizes)
+    return "", 0, 0
 
 def main(stdout: Stdout):
     stdout.print(used())

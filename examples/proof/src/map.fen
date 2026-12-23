@@ -61,7 +61,7 @@ struct Map:
         return y * self.tiles.width() + x
 
     def position(self, number: int) -> (int, int):
-        return (number % self.tiles.width(), number // self.tiles.width())
+        return number % self.tiles.width(), number // self.tiles.width()
 
     def walkable(self, at: (int, int)) -> bool:
         tile = self.tiles.get(at)

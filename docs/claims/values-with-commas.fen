@@ -1,0 +1,13 @@
+def bounds(scores: list[int]) -> (int, int):
+    if len(scores) == 0: return 0, 0
+    return min(scores), max(scores)
+
+def main(stdout: Stdout):
+    low, high = bounds([3, 1, 2])
+    stdout.print(low, high)
+    mut front = "a"
+    mut back = "b"
+    front, back = back, front
+    stdout.print(front, back)
+    point = (3, 4)
+    stdout.print(point)

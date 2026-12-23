@@ -539,9 +539,9 @@ fn match_cases_bind_typed_values() {
 
         def b(shape: Shape, other: T):
             match shape:
-                case .Circle(r): r + 1
+                case .Circle(r): r + int(1)
             _ = match other:
-                case .Circle(dotted): dotted + 1
+                case .Circle(dotted): dotted + int(1)
                 case Circle(plain): plain + 1
                 case _: 0
             _ = match 3:
@@ -558,8 +558,8 @@ fn match_cases_bind_typed_values() {
             "can't use `+` on an Oops and an int @ error + 1",
             "can't use `+` on an int and a str @ value + \"a\"",
             "`T` isn't a type @ T",
-            "can't mix int and float in `+` @ r + 1",
-            "can't mix int and float in `+` @ dotted + 1",
+            "can't mix int and float in `+` @ r + int(1)",
+            "can't mix int and float in `+` @ dotted + int(1)",
             "this pattern has 3 parts, but the value has 2, so it can't match @ case (a, b, c):",
         ]
     );

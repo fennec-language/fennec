@@ -4,4 +4,4 @@ error: `scores` is `shared`, so it's reached inside a `lock`
 7 |     stdout.print(scores.best)
   |                  ^^^^^^^^^^^
   |
-  = help: write `lock scores as current:` around this to read it, or `lock scores as ref current:` to change it
+  = help: write `lock scores:` around this to read it, or `lock ref scores:` to change it

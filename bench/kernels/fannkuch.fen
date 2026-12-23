@@ -31,7 +31,7 @@ def fannkuch(n: int) -> (int, int):
         r = 1
         mut going = True
         while going:
-            if r == n: return (checksum, most)
+            if r == n: return checksum, most
             moved = perm[0]
             for i in range(r):
                 perm[i] = perm[i + 1]

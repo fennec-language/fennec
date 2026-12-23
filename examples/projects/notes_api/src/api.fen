@@ -46,8 +46,8 @@ export def respond(
         match request.method:
             case "GET":
                 words = request.query.get("q") else ""
-                lock notes as current:
-                    return answer(request, status=200, text=json.dumps(current.find(words)))
+                lock notes:
+                    return answer(request, status=200, text=json.dumps(notes.find(words)))
             case "POST":
                 body = request.body.decode() except InvalidValue(): ""
                 draft = json.loads[Draft](body) except why:
@@ -60,8 +60,8 @@ export def respond(
                     created=now,
                     changed=now,
                 )
-                lock notes as ref current:
-                    current.add(note)
+                lock ref notes:
+                    notes.add(note)
                 return answer(request, status=201, text=json.dumps(note))
             case _:
                 return problem(
@@ -72,8 +72,8 @@ export def respond(
     if len(parts) > 2: return problem(request, status=404, message="there's nothing here")
     id = parts[1]
     mut found: Note? = None
-    lock notes as current:
-        found = current.get(id)
+    lock notes:
+        found = notes.get(id)
     if found is None: return problem(request, status=404, message=f"there's no note {id}")
     match request.method:
         case "GET": return answer(request, status=200, text=json.dumps(found))
@@ -82,12 +82,12 @@ export def respond(
             draft = json.loads[Draft](body) except why:
                 return problem(request, status=400, message=why.message())
             changed = copy(found, title=draft.title, body=draft.body, changed=clock.time())
-            lock notes as ref current:
-                current.add(changed)
+            lock ref notes:
+                notes.add(changed)
             return answer(request, status=200, text=json.dumps(changed))
         case "DELETE":
-            lock notes as ref current:
-                _ = current.remove(id)
+            lock ref notes:
+                _ = notes.remove(id)
             return Response(status=204)
         case _:
             return problem(
@@ -127,8 +127,8 @@ test "a note is made, read, changed and removed"(clock: Clock, entropy: Entropy)
     )
     assert respond(notes, clock, entropy, sent("DELETE", path=f"/notes/{note.id}")).status == 204
     assert respond(notes, clock, entropy, sent("GET", path=f"/notes/{note.id}")).status == 404
-    lock notes as current:
-        assert current.count() == 0
+    lock notes:
+        assert notes.count() == 0
 
 test "a search keeps the notes that have its words, oldest first"(clock: Clock, entropy: Entropy):
     shared notes = Notes()

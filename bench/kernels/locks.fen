@@ -12,12 +12,12 @@ def main(stdout: Stdout):
     shared hits = Hits()
     shared table = Table()
     for i in range(1_000_000):
-        lock hits as ref held:
-            held.count += 1
+        lock ref hits:
+            hits.count += 1
         key = i * 7919 % 64
-        lock table as ref held:
-            held.counts[key] = (held.counts.get(key) else 0) + 1
-    lock hits as held:
-        stdout.print(held.count)
-    lock table as held:
-        stdout.print(len(held.counts), held.counts[0], held.counts[63])
+        lock ref table:
+            table.counts[key] = (table.counts.get(key) else 0) + 1
+    lock hits:
+        stdout.print(hits.count)
+    lock table:
+        stdout.print(len(table.counts), table.counts[0], table.counts[63])

@@ -9,7 +9,7 @@ use fennec_syntax::{
 
 use crate::Lint;
 use crate::dead::{changed, has_word};
-use crate::rewrites::{replaceable, written};
+use crate::rewrites::{raw, replaceable, written};
 use crate::sizes::{blocks, end_of, functions};
 
 /// How often each name appears in some statements, nested functions included.
@@ -63,7 +63,7 @@ fn moved(sources: &Sources, expr: &Expr) -> Option<String> {
 /// Where a statement really ends: its span can run on to the end of its last line.
 fn end_of_stmt(sources: &Sources, stmt: &Stmt) -> u32 {
     let end = end_of(std::slice::from_ref(stmt)).max(stmt.span.end);
-    let text = written(sources, Span { start: stmt.span.start, end }).unwrap_or_default();
+    let text = raw(sources, Span { start: stmt.span.start, end }).unwrap_or_default();
     end - u32::try_from(text.len() - text.trim_end().len()).unwrap_or(0)
 }
 

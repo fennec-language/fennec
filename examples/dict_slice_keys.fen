@@ -47,14 +47,14 @@ def add_into(ref target: dict[str, str], line: str):
 ## Adds a line under a lock, failing after for a line that starts `Bad`, which undoes it.
 ## A line with no `: ` adds nothing.
 def lock_add(holder: shared Holder, line: str) fails Refused:
-    lock holder as ref held:
+    lock ref holder:
         # Through a parameter, so the dict the lock's log marked goes to the slice's own set.
-        add_into(ref held.headers, line)
+        add_into(ref holder.headers, line)
         if line.startswith("Bad"): fail Refused(why="undone")
 
 def show_held(holder: shared Holder, stdout: Stdout):
-    lock holder as held:
-        stdout.print(shown(held.headers))
+    lock holder:
+        stdout.print(shown(holder.headers))
 
 ## 22, 23 and 24 bytes, so the line is inline, inline at its fullest, and in a block; keys at
 ## either end; an empty key and an empty value; text that isn't ASCII in the key, in the value,

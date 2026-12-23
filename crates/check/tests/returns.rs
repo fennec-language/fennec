@@ -450,10 +450,10 @@ fn abs_calls_the_values_own_abs() {
         Vec::<String>::new()
     );
     assert_eq!(
-        problems_as_written("def main(stdout: Stdout):\n    stdout.print(abs(1) + 'a', abs(1.5) + 1)"),
+        problems_as_written("def main(stdout: Stdout):\n    stdout.print(abs(1) + 'a', abs(1.5) + int(1))"),
         [
             "can't use `+` on an int and a str @ abs(1) + \"a\"",
-            "can't mix int and float in `+` @ abs(1.5) + 1"
+            "can't mix int and float in `+` @ abs(1.5) + int(1)"
         ]
     );
     assert_eq!(

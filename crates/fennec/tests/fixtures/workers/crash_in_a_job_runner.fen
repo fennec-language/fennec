@@ -24,15 +24,12 @@ def feed(work: Channel[Work], sizes: list[int]) fails Closed:
 
 def drive(sizes: list[int], ref got: int) fails Crashed | Closed:
     with channel[int](size=16) as results, channel[Work](size=16) as work:
-        with launch(
-            () => feed(work, sizes),
-        )?, launch(
-            () => worker(work, results),
-        )?, launch(
-            () => worker(work, results),
-        )?, launch(
-            () => worker(work, results),
-        )?:
+        with (
+            launch(() => feed(work, sizes))?,
+            launch(() => worker(work, results))?,
+            launch(() => worker(work, results))?,
+            launch(() => worker(work, results))?,
+        ):
             for _ in range(len(sizes)):
                 _ = results.receive() else break
                 got += 1

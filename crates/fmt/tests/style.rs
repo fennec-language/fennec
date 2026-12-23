@@ -261,23 +261,51 @@ fn breaking_starts_from_the_outside() {
     );
 }
 
-/// A `with` of three launches alike, too long for a line: each launch breaks, not only the second,
-/// which crossed the width, so the three still read alike. A part calling something else keeps
-/// to its line where it fits, as `open` does.
+/// Two calls alike on a line too long for it: each breaks, not only the second, which crossed the
+/// width, so the two still read alike. A part calling something else keeps to its line where it
+/// fits, as `open` does.
 #[test]
 fn parts_of_a_line_written_alike_break_alike() {
     check(
-        "def f():\n    with launch(() => work(1, jobs.inbox(), results.sender()))?, launch(() => work(2, jobs.inbox(), results.sender()))?, launch(() => work(3, jobs.inbox(), results.sender()))?:\n        pass\n",
-        "def f():\n    with launch(\n        () => work(1, jobs.inbox(), results.sender()),\n    )?, launch(\n        () => work(2, jobs.inbox(), results.sender()),\n    )?, launch(\n        () => work(3, jobs.inbox(), results.sender()),\n    )?:\n        pass\n",
+        "def f():\n    with launch((inbox) => squares(inbox, answers.sender()))?, launch((inbox) => squares(inbox, answers.sender()))? as left, right:\n        pass\n",
+        "def f():\n    with launch(\n        (inbox) => squares(inbox, answers.sender()),\n    )?, launch(\n        (inbox) => squares(inbox, answers.sender()),\n    )? as left, right:\n        pass\n",
     );
     check(
-        "def f():\n    with launch((inbox) => squares(inbox, answers.sender()))? as left, launch((inbox) => squares(inbox, answers.sender()))? as right:\n        pass\n",
-        "def f():\n    with launch(\n        (inbox) => squares(inbox, answers.sender()),\n    )? as left, launch(\n        (inbox) => squares(inbox, answers.sender()),\n    )? as right:\n        pass\n",
+        "def f():\n    with open(path)?, launch((inbox) => squares(inbox, answers.sender(), file, more_arguments_here))? as file, left:\n        pass\n",
+        "def f():\n    with open(path)?, launch(\n        (inbox) => squares(inbox, answers.sender(), file, more_arguments_here),\n    )? as file, left:\n        pass\n",
+    );
+}
+
+/// A `with` or a `lock` of several values too long for a line goes in brackets, a line each, whether
+/// it was written so or not, and with names or none.
+#[test]
+fn a_with_too_long_for_a_line_goes_in_brackets() {
+    let broken = "def f():\n    with (\n        open(path)? as file,\n        launch((inbox) => squares(inbox, answers.sender(), file, more_arguments))? as left,\n    ):\n        pass\n";
+    check(
+        "def f():\n    with open(path)? as file, launch((inbox) => squares(inbox, answers.sender(), file, more_arguments))? as left:\n        pass\n",
+        broken,
+    );
+    check(broken, broken);
+    check(
+        "def f():\n    with launch(() => work(1, jobs.inbox(), results.sender()))?, launch(() => work(2, jobs.inbox(), results.sender()))?:\n        pass\n",
+        "def f():\n    with (\n        launch(() => work(1, jobs.inbox(), results.sender()))?,\n        launch(() => work(2, jobs.inbox(), results.sender()))?,\n    ):\n        pass\n",
     );
     check(
-        "def f():\n    with open(path)? as file, launch((inbox) => squares(inbox, answers.sender(), file, more_arguments_here))? as left:\n        pass\n",
-        "def f():\n    with open(path)? as file, launch(\n        (inbox) => squares(inbox, answers.sender(), file, more_arguments_here),\n    )? as left:\n        pass\n",
+        "def f():\n    total = lock players_in_the_first_room as ref first_players, players_in_the_second_room as ref second_players:\n        pass\n",
+        "def f():\n    total = lock (\n        players_in_the_first_room as ref first_players,\n        players_in_the_second_room as ref second_players,\n    ):\n        pass\n",
     );
+}
+
+/// One that fits has none, unless a comment in them needs the lines. Brackets that hold less than
+/// all of it are a tuple's or a value's, and stay.
+#[test]
+fn a_with_that_fits_has_no_brackets() {
+    check(
+        "def f():\n    with (\n        open(a) as x,\n        open(b) as ref y,\n    ): pass\n    lock (a as x, b as ref y): pass\n    lock (ref a, b,): pass\n    lock ref a: pass\n    with (open(a) as x): pass\n",
+        "def f():\n    with open(a) as x, open(b) as ref y:\n        pass\n    lock a as x, b as ref y:\n        pass\n    lock ref a, b:\n        pass\n    lock ref a:\n        pass\n    with open(a) as x:\n        pass\n",
+    );
+    let kept = "def f():\n    with (\n        open(a) as x,  # the first\n        # and the second\n        open(b) as y,\n    ):\n        pass\n    with (a, b) as pair:\n        pass\n    with (a,):\n        pass\n    lock (\n        a as x,  # the first\n        b as y,\n    ):\n        pass\n    lock(1)\n";
+    check(kept, kept);
 }
 
 #[test]
@@ -477,4 +505,23 @@ fn typed_constants_stay_with_the_constants_around_them() {
         "LIMIT: int = 3\nexport struct Point:\n    x = 0\nSCALE: float = 2.0\n",
         "LIMIT: int = 3\n\nexport struct Point:\n    x = 0\n\nSCALE: float = 2.0\n",
     );
+}
+
+/// The brackets around what a `return` gives, or what several names are given, come off, and go
+/// around values too long for one line. They stay where they show where a value ends, around a
+/// tuple of one, under one name, and where a comment is in them.
+#[test]
+fn values_a_return_or_several_names_are_given_need_no_brackets() {
+    check(
+        "def f():\n    # Swapped.\n    (front, back) = (back, front)\n    low, high = (\n        1,\n        2,\n    )\n    if a: return (1, (2, 3))\n    return (min(xs), {1: 2},)\n",
+        "def f():\n    # Swapped.\n    front, back = back, front\n    low, high = 1, 2\n    if a: return 1, (2, 3)\n    return min(xs), {1: 2}\n",
+    );
+    let broken = "def f():\n    first, second = (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n    return (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n";
+    check(broken, broken);
+    check(
+        "def f():\n    return something_long_to_call(with_its, several, arguments), something_long_to_call(with_its, other, arguments)\n",
+        "def f():\n    return (\n        something_long_to_call(with_its, several, arguments),\n        something_long_to_call(with_its, other, arguments),\n    )\n",
+    );
+    let kept = "def f():\n    point = (3, 4)\n    (one,) = (1,)\n    a, b = (1 if c else 2, 3)\n    a, b = (g() else 1, 2)\n    a, b = f(1, 2)\n    x = g() else return (1, 2)\n    lines = (word for a, b in pairs)\n    a, b = (\n        1,  # the first\n        2,\n    )\n    return (1, 2)[0]\n";
+    check(kept, kept);
 }

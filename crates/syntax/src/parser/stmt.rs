@@ -36,10 +36,8 @@ impl Parser {
             Tok::Kw(Kw::With) => self.with_stmt(false),
             // `lend value`, or `lend value except:` with a block, in a `with` source.
             Tok::Name(word) if word == "lend" && starts_value(self.peek_at(1)) => self.lend_stmt(),
-            // `lock scores as ref current:`, where a name follows `lock`.
-            Tok::Name(word) if word == "lock" && matches!(self.peek_at(1), Tok::Name(_)) => {
-                self.with_stmt(true)
-            }
+            // `lock ref scores:`, or `lock rooms[at] as ref room:`.
+            Tok::Name(_) if self.at_lock() => self.with_stmt(true),
             Tok::Kw(Kw::Except) => {
                 Err(Diagnostic::new("`except` goes after the call it handles", self.span()).with_help(
                     "write it on the call's line, as `x = f() except why:`, with the block under it, or a `case` arm under it for each failure",
@@ -61,7 +59,7 @@ impl Parser {
                 self.advance();
                 let at_end = matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent);
                 self.value_at_top = !at_end;
-                StmtKind::Return(if at_end { None } else { Some(self.expr()?) })
+                StmtKind::Return(if at_end { None } else { Some(self.values()?) })
             }
             Tok::Kw(Kw::Fail) => self.keyword_with_expr(StmtKind::Fail)?,
             Tok::Kw(Kw::Yield) => self.keyword_with_expr(StmtKind::Yield)?,
@@ -252,6 +250,7 @@ impl Parser {
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         self.expect_p(Punct::Assign)?;
         let value = self.assigned()?;
+        self.one_value(&value)?;
         Ok(StmtKind::Assign { target, op: None, value, declare_mut: true, ty })
     }
 
@@ -263,6 +262,7 @@ impl Parser {
             let ty = Some(self.type_expr()?);
             self.expect_p(Punct::Assign)?;
             let value = self.assigned()?;
+            self.one_value(&value)?;
             return Ok(StmtKind::Assign { target, op: None, value, declare_mut: false, ty });
         }
         if self.at_p(Punct::Comma) {
@@ -300,7 +300,17 @@ impl Parser {
         if !assignable {
             return Err(Diagnostic::new("this can't be assigned to", target.span));
         }
-        let value = if op.is_none() { self.assigned()? } else { self.expr()? };
+        let value = match (&op, &target.kind) {
+            (None, ExprKind::Tuple(_)) if !self.at_lock() && !self.at(&Tok::Kw(Kw::If)) => {
+                self.value_at_top = true;
+                self.values()?
+            }
+            (None, _) => self.assigned()?,
+            _ => self.expr()?,
+        };
+        if !matches!(target.kind, ExprKind::Tuple(_)) {
+            self.one_value(&value)?;
+        }
         // Python's `a = b = 0`, which gives two names one value.
         if op.is_none()
             && self.at_p(Punct::Assign)
@@ -312,12 +322,63 @@ impl Parser {
         Ok(StmtKind::Assign { target, op, value, declare_mut: false, ty: None })
     }
 
+    /// The value of a `return`, or of what gives several names one each: `return low, high` and
+    /// `front, back = back, front` make a tuple, as brackets do.
+    fn values(&mut self) -> Result<Expr, Diagnostic> {
+        let first = self.expr()?;
+        if !self.at_p(Punct::Comma) {
+            return Ok(first);
+        }
+        let mut items = vec![first];
+        while self.at_p(Punct::Comma) {
+            if let Some(unclear) = self.unclear_comma(items.last()) {
+                return Err(unclear);
+            }
+            let comma = self.advance().span;
+            if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
+                return Err(Diagnostic::new("a value goes after this `,`", comma).with_hint(
+                    "take out the `,`",
+                    comma,
+                    "",
+                ));
+            }
+            items.push(self.expr()?);
+        }
+        let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
+        Ok(Expr { kind: ExprKind::Tuple(items), span })
+    }
+
+    /// Refuses a `,` after the value one name is given: `point = 3, 4` is easy to write by
+    /// mistake, so a tuple kept under one name has its brackets.
+    fn one_value(&self, value: &Expr) -> Result<(), Diagnostic> {
+        if !self.at_p(Punct::Comma) {
+            return Ok(());
+        }
+        Err(self.unclear_comma(Some(value)).unwrap_or_else(|| {
+            Diagnostic::new("several values for one name go in brackets", self.span())
+                .with_help("write them as `point = (3, 4)`")
+        }))
+    }
+
+    /// Why the `,` after `value` can't go on: in `low, high = f() else return 0, 1`, what's after it
+    /// reads as what `return` gives or as `high`. Brackets around either say which.
+    fn unclear_comma(&self, value: Option<&Expr>) -> Option<Diagnostic> {
+        let ExprKind::Else { default, except: false, .. } = &value?.kind else { return None };
+        let ExprKind::Match { arms, .. } = &default.kind else { return None };
+        let gives = arms.iter().flat_map(|arm| &arm.body).any(|stmt| {
+            matches!(&stmt.kind, StmtKind::Return(Some(_)) | StmtKind::Fail(_)) && stmt.span == default.span
+        });
+        (gives && default.span.end == self.prev_span().end).then(|| {
+            Diagnostic::new("this `,` reads two ways", self.span())
+                .with_help("put brackets around the values that go together, as in `else return (low, high)`")
+        })
+    }
+
     /// What `name = ...` is given: a value, or a `lock` block whose last line is the value, as in
     /// `total = lock scores as current:`. A block is written in as the one case of a `match` over
     /// nothing, as an `else:` block is. An `if` over several lines gives no value.
     fn assigned(&mut self) -> Result<Expr, Diagnostic> {
-        if matches!(self.peek(), Tok::Name(word) if word == "lock") && matches!(self.peek_at(1), Tok::Name(_))
-        {
+        if self.at_lock() {
             let start = self.span();
             let locked = self.with_stmt(true)?;
             self.block_ended = true;
@@ -417,31 +478,19 @@ impl Parser {
 
     /// `with game as ref current:`, or several at once: `with a as ref x, b as ref y:`, or
     /// `with a, b as x, y:`, or one source's tuple split: `with conn.split() as reader, writer:`.
-    /// `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values.
+    /// `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values, or
+    /// `lock ref a:`, where what it holds keeps the name it has. Brackets
+    /// around all of it change nothing, and let it take several lines.
     fn with_stmt(&mut self, lock: bool) -> Result<Stmt, Diagnostic> {
         let start = self.advance().span;
-        let mut items = vec![self.expr()?];
-        while self.eat_p(Punct::Comma) {
-            items.push(self.expr()?);
+        let bracketed = self.brackets_name_values(0, lock);
+        if bracketed {
+            self.advance();
         }
-        let mut names = Vec::new();
-        if self.eat_kw(Kw::As) {
-            loop {
-                let at = self.span();
-                let is_mut = self.eat_ref("a `with` name");
-                let name = self.name("a name after `as`")?;
-                names.push(WithName { name, is_mut, span: at.to(self.prev_span()) });
-                if !self.eat_p(Punct::Comma) {
-                    break;
-                }
-                // `with a as ref x, b as ref y:`: the next value comes with its own name.
-                if names.len() == items.len() && !self.at_with_name() {
-                    items.push(self.expr()?);
-                    if !self.eat_kw(Kw::As) {
-                        return Err(self.unexpected("`as` and a name for it"));
-                    }
-                }
-            }
+        let (items, names) =
+            if lock && self.at_names_alone() { self.names_alone()? } else { self.with_items(bracketed)? };
+        if bracketed {
+            self.expect_p(Punct::RParen)?;
         }
         let held = items.len();
         let value = if let [one] = items.as_slice() {
@@ -467,11 +516,113 @@ impl Parser {
         }
         if lock && names.is_empty() {
             return Err(Diagnostic::new("a `lock` names what it holds, for the block", value.span)
-                .with_help("write `lock scores as current:` to read it, or `lock scores as ref current:` to change it"));
+                .with_help("write `lock rooms[name] as room:` to read it, or `lock rooms[name] as ref room:` to change it"));
         }
         self.expect_p(Punct::Colon)?;
         let body = self.block()?;
         Ok(Stmt { kind: StmtKind::With { value, names, body, lock }, span: start.to(self.prev_span()) })
+    }
+
+    /// Whether a `lock` holds only values with names already, as in `lock scores, ref rooms:`, each
+    /// keeping its own in the block.
+    fn at_names_alone(&self) -> bool {
+        let mut at = 0;
+        loop {
+            at += usize::from(matches!(self.peek_at(at), Tok::Kw(Kw::Ref | Kw::Mut)));
+            if !matches!(self.peek_at(at), Tok::Name(_)) {
+                return false;
+            }
+            match self.peek_at(at + 1) {
+                Tok::P(Punct::Comma) if *self.peek_at(at + 2) == Tok::P(Punct::RParen) => return true,
+                Tok::P(Punct::Comma) => at += 2,
+                next => return matches!(next, Tok::P(Punct::Colon | Punct::RParen)),
+            }
+        }
+    }
+
+    /// `scores, ref rooms`, what `at_names_alone` saw.
+    fn names_alone(&mut self) -> Result<(Vec<Expr>, Vec<WithName>), Diagnostic> {
+        let (mut items, mut names) = (Vec::new(), Vec::new());
+        loop {
+            let at = self.span();
+            let is_mut = self.eat_ref("a `lock` name");
+            let word = self.span();
+            let name = self.name("the name of a `shared` value")?;
+            items.push(Expr { kind: ExprKind::Name(name.clone()), span: word });
+            names.push(WithName { name, is_mut, span: at.to(word) });
+            if !self.eat_p(Punct::Comma) || self.at_p(Punct::RParen) {
+                return Ok((items, names));
+            }
+        }
+    }
+
+    /// What a `with` or a `lock` holds and what it names them, in brackets of its own or not, where a
+    /// comma may end them.
+    fn with_items(&mut self, bracketed: bool) -> Result<(Vec<Expr>, Vec<WithName>), Diagnostic> {
+        if self.at_kw(Kw::Ref) {
+            return Err(Diagnostic::new("`ref` goes before the name after `as`", self.span()).with_help(
+                "write `rooms[name] as ref room`. A `lock` of plain names needs no `as`: `lock ref scores:`",
+            ));
+        }
+        let mut items = vec![self.expr()?];
+        while self.eat_p(Punct::Comma) {
+            items.push(self.expr()?);
+        }
+        let mut names = Vec::new();
+        if !self.eat_kw(Kw::As) {
+            return Ok((items, names));
+        }
+        loop {
+            let at = self.span();
+            let is_mut = self.eat_ref("a `with` name");
+            let name = self.name("a name after `as`")?;
+            names.push(WithName { name, is_mut, span: at.to(self.prev_span()) });
+            if !self.eat_p(Punct::Comma) || bracketed && self.at_p(Punct::RParen) {
+                return Ok((items, names));
+            }
+            // `with a as ref x, b as ref y:`: the next value comes with its own name.
+            if names.len() == items.len() && !self.at_with_name() {
+                items.push(self.expr()?);
+                if !self.eat_kw(Kw::As) {
+                    return Err(self.unexpected("`as` and a name for it"));
+                }
+            }
+        }
+    }
+
+    /// Whether a `lock` block starts here, rather than something named `lock`: a name follows it, or
+    /// `ref`, or brackets that hold several values or name them.
+    fn at_lock(&self) -> bool {
+        matches!(self.peek(), Tok::Name(word) if word == "lock")
+            && (matches!(self.peek_at(1), Tok::Name(_) | Tok::Kw(Kw::Ref | Kw::Mut))
+                || self.brackets_name_values(1, true))
+    }
+
+    /// Whether the token `ahead` opens brackets around a `with`'s values and their names, as in
+    /// `with (a as x, b as y):`: an `as` is right inside them, and the `:` right after them.
+    /// A `lock`'s need no `as`: `lock (scores, ref rooms):`.
+    fn brackets_name_values(&self, ahead: usize, lock: bool) -> bool {
+        if *self.peek_at(ahead) != Tok::P(Punct::LParen) {
+            return false;
+        }
+        let mut depth = 0_usize;
+        let mut names = false;
+        for at in ahead.. {
+            match self.peek_at(at) {
+                Tok::P(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
+                Tok::P(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return names && *self.peek_at(at + 1) == Tok::P(Punct::Colon);
+                    }
+                }
+                Tok::Kw(Kw::As) if depth == 1 => names = true,
+                Tok::P(Punct::Comma) | Tok::Kw(Kw::Ref | Kw::Mut) if lock && depth == 1 => names = true,
+                Tok::Newline | Tok::Eof => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// `lend value`, or `lend value except:` and the block that runs when the caller's fails.
@@ -535,11 +686,11 @@ impl Parser {
     }
 
     /// Whether a name after `as` comes next, as in `with a, b as x, y:`, rather than another
-    /// value: `ref` or `mut`, or a name and then `,` or `:`.
+    /// value: `ref` or `mut`, or a name and then `,`, `:` or `)`.
     fn at_with_name(&self) -> bool {
         matches!(self.peek(), Tok::Kw(Kw::Ref | Kw::Mut))
             || matches!(self.peek(), Tok::Name(_))
-                && matches!(self.peek_at(1), Tok::P(Punct::Comma | Punct::Colon))
+                && matches!(self.peek_at(1), Tok::P(Punct::Comma | Punct::Colon | Punct::RParen))
     }
 }
 

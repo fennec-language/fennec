@@ -759,7 +759,7 @@ extend u32:
     ## ```
     def wrapping_mul(self, other: u32) -> u32:
         # In two halves of `other`, so no product is past what an `int` holds.
-        (a, b) = (int(self), int(other))
+        a, b = int(self), int(other)
         high = a * (b >> 16) % 4294967296
         return u32((high * 65536 + a * (b & 65535)) % 4294967296)
 
@@ -800,7 +800,7 @@ extend u32:
     ## 4294967295 42
     ## ```
     def saturating_mul(self, other: u32) -> u32:
-        (a, b) = (int(self), int(other))
+        a, b = int(self), int(other)
         # Checked by division first, so no product is past what an `int` holds.
         if a != 0 and b > 4294967295 // a: return u32(4294967295)
         return u32(a * b)
@@ -928,8 +928,8 @@ extend u64:
     def wrapping_mul(self, other: u64) -> u64:
         # In 32-bit halves, so no product or sum is past what a u64 holds.
         low = u64(4294967295)
-        (a_low, a_high) = (self & low, self >> 32)
-        (b_low, b_high) = (other & low, other >> 32)
+        a_low, a_high = self & low, self >> 32
+        b_low, b_high = other & low, other >> 32
         crossed = ((a_high * b_low) & low) + ((a_low * b_high) & low)
         return (a_low * b_low).wrapping_add((crossed & low) << 32)
 

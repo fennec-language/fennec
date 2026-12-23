@@ -4,10 +4,13 @@ error Spoiled:
     batch: int
 
 def noted(name: str, log: shared list[str]) -> with str:
-    lock log as ref lines: lines.append(f"open {name}")
+    lock log as ref lines:
+        lines.append(f"open {name}")
     lend name except:
-        lock log as ref lines: lines.append(f"lost {name}")
-    lock log as ref lines: lines.append(f"done {name}")
+        lock log as ref lines:
+            lines.append(f"lost {name}")
+    lock log as ref lines:
+        lines.append(f"done {name}")
 
 def oven(batch: int, log: shared list[str]) -> with str:
     with noted(f"oven {batch}", log) as _, noted("lamp", log) as _:
@@ -18,7 +21,8 @@ def bake(batch: int, log: shared list[str]) -> str fails Spoiled:
         with oven(batch, log) as bread:
             if batch == 2: fail Spoiled(batch)
             if batch == 3: return "none left"
-            lock log as ref lines: lines.append(f"baking {bread}")
+            lock log as ref lines:
+                lines.append(f"baking {bread}")
     return "baked"
 
 def main(stdout: Stdout):

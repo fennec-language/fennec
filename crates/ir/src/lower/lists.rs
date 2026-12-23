@@ -861,8 +861,8 @@ impl Lowering<'_> {
     pub(super) fn format(&mut self, parts: &[FStrPart], span: Span) -> Lowered<Operand> {
         let mut reads = super::order::Reads::default();
         for part in parts {
-            if let FStrPart::Expr { expr, spec } = part {
-                let value = if spec.is_none() { self.shown(expr)? } else { self.expr(expr)? };
+            if let FStrPart::Expr { expr, .. } = part {
+                let value = self.shown(expr)?;
                 reads.add(self, value);
             }
         }

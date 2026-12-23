@@ -30,18 +30,18 @@ struct Stats:
 
 ## Counts a request, and gives how many there have been.
 def hit(stats: shared Stats) -> int:
-    lock stats as ref held:
-        return held.hit()
+    lock ref stats:
+        return stats.hit()
 
 ## Counts a note kept, or one that failed.
 def noted(stats: shared Stats, kept: bool):
-    lock stats as ref held:
-        held.noted(kept)
+    lock ref stats:
+        stats.noted(kept)
 
 ## The stats, as text.
 def shown(stats: shared Stats) -> str:
-    lock stats as held:
-        return f"hits={held.hits} notes={held.notes} failed={held.failed}"
+    lock stats:
+        return f"hits={stats.hits} notes={stats.notes} failed={stats.failed}"
 
 ## An int that overflows once `n` is above 0: the checked add crashes the request.
 def overflowed(n: int) -> int:

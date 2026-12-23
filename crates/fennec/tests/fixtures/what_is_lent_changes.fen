@@ -60,14 +60,14 @@ def constant() -> with list[str]:
     lend USUAL
 
 def one_of_two(stdout: Stdout) -> with Sink:
-    kept, other = (Sink(parts=["one"]), Sink(parts=["other"]))
+    kept, other = Sink(parts=["one"]), Sink(parts=["other"])
     lend kept
     stdout.print("one of two", kept.parts, other.parts)
 
 def beside_an_older_name(stdout: Stdout) -> with Sink:
     mut other = Sink(parts=["older"])
     stdout.print("before", other.parts)
-    kept, other = (Sink(parts=["one"]), Sink(parts=["newer"]))
+    kept, other = Sink(parts=["one"]), Sink(parts=["newer"])
     lend kept
     stdout.print("beside an older name", kept.parts, other.parts)
 

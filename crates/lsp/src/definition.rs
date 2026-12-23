@@ -202,9 +202,15 @@ impl Finder<'_> {
         }
     }
 
+    /// What declares `name` here: the innermost block that does, since a comprehension's name, or an
+    /// arrow function's, can be one a block around it has too.
     fn lookup(&self, name: &str) -> Option<Target> {
-        let mut declared = self.scopes.iter().flatten().filter(|(declared, ..)| declared == name);
-        declared.next().map(|(name, name_at, span, function)| local(name, *name_at, *span, function.clone()))
+        let (name, name_at, span, function) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.iter().find(|(declared, ..)| declared == name))?;
+        Some(local(name, *name_at, *span, function.clone()))
     }
 
     /// On the name a declaration in `span` declares, that declaration is what's there.

@@ -1,5 +1,5 @@
 # Several handles in one `with` open left to right and finish innermost first, and a source can lend
-# a tuple, split by several names.
+# a tuple, split by several names. Brackets let a long `with` take several lines.
 
 def door(stdout: Stdout, name: str) -> with str:
     stdout.print(f"open {name}")
@@ -24,8 +24,16 @@ def main(stdout: Stdout):
 
     # a block after `x =` ends with its value, a `lock` block too
     shared tally = Tally()
-    lock tally as ref current:
-        current.count += 2
-    seen = lock tally as current:
-        current.count
+    lock ref tally:
+        tally.count += 2
+    seen = lock tally:
+        tally.count
     stdout.print(seen)
+
+    # one too long for a line goes in brackets, each part on a line of its own
+    with (
+        door(stdout, "the first of three long names") as north,
+        door(stdout, "the second") as east,
+        door(stdout, "the third") as west,
+    ):
+        stdout.print(f"{north}, {east} and {west}")

@@ -1,0 +1,13 @@
+# A whole number written out is a `float` where one goes.
+def sort_of(distance: float) -> str:
+    return match distance:
+        case 5: "five"
+        case _: "other"
+
+def main(stdout: Stdout):
+    speed: float = 5
+    count = 2
+    stdout.print(speed, speed > 5, speed >= 5, 16.0 / 8)
+    stdout.print([0, 0.5, 1], sort_of(speed), sort_of(6), speed * float(count))
+    big: float = 9_007_199_254_740_992
+    stdout.print(big == 9_007_199_254_740_992.0)

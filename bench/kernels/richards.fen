@@ -193,7 +193,7 @@ def simulate() -> (int, int):
     scheduler.add_task(.Device, priority=4000, queue=NONE, v1=NONE, v2=0)
     scheduler.add_task(.Device, priority=5000, queue=NONE, v1=NONE, v2=0)
     scheduler.schedule()
-    return (scheduler.queued, scheduler.holds)
+    return scheduler.queued, scheduler.holds
 
 def main(stdout: Stdout):
     mut queued = 0

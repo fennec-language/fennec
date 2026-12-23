@@ -2,6 +2,7 @@
 //! `{coins:,}` and `{health:.1f}`.
 
 use crate::value::{Instance, Value};
+use fennec_syntax::format::width;
 
 /// The text `stdout.print` and `str()` produce.
 pub(crate) fn display(value: &Value) -> String {
@@ -144,9 +145,13 @@ fn exponent_as_python(text: &str) -> String {
     }
 }
 
-/// Applies an f-string format spec: an optional `,` for thousands separators, an optional
-/// `.N` precision, and an optional `f` or `d`.
+/// Applies an f-string format spec: an optional width, then an optional `,` for thousands
+/// separators, an optional `.N` precision, and an optional `f` or `d`.
 pub(crate) fn with_spec(value: &Value, spec: &str) -> Result<String, String> {
+    if let Some((width, rest)) = width(spec) {
+        let number = matches!(value, Value::Int(_) | Value::Float(_));
+        return Ok(width.filled(&with_spec(value, rest)?, number));
+    }
     let (comma, rest) = spec.strip_prefix(',').map_or((false, spec), |rest| (true, rest));
     let (precision, kind) = match rest.strip_prefix('.') {
         Some(rest) => {
@@ -178,6 +183,9 @@ pub(crate) fn with_spec_u64(n: u64, spec: &str) -> Result<String, String> {
     if let Ok(fits) = i64::try_from(n) {
         return with_spec(&Value::Int(fits), spec);
     }
+    if let Some((width, rest)) = width(spec) {
+        return Ok(width.filled(&with_spec_u64(n, rest)?, true));
+    }
     match spec {
         "" | "d" => Ok(n.to_string()),
         "," | ",d" => Ok(thousands(&n.to_string())),
@@ -188,6 +196,9 @@ pub(crate) fn with_spec_u64(n: u64, spec: &str) -> Result<String, String> {
 /// `with_spec` for an `f32`, held as the `f64` that's exactly it: with a precision it's that
 /// float's, and without one it's the shortest text that reads back as the `f32`.
 pub(crate) fn with_spec_f32(wide: f64, spec: &str) -> Result<String, String> {
+    if let Some((width, rest)) = width(spec) {
+        return Ok(width.filled(&with_spec_f32(wide, rest)?, true));
+    }
     match spec {
         "" | "f" => Ok(float32(wide)),
         "," | ",f" => Ok(thousands(&float32(wide))),

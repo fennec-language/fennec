@@ -137,7 +137,7 @@ pub fn across_files(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = params::of(module, sources);
     found.extend(calls::hints(module));
     found.extend(items::of(module, sources));
-    found
+    rewrites::with_whole_brackets(found, sources)
 }
 
 /// What the lints of one file at a time take from all of a program: which files extend a type,
@@ -176,7 +176,7 @@ fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> 
     found.extend(paths::of(sources));
     found.extend(asserts::of(module));
     found.extend(docs::of(module, sources));
-    found
+    rewrites::with_whole_brackets(found, sources)
 }
 
 /// Where an item is written.
@@ -219,7 +219,7 @@ fn typed_lints_with(module: &Module, sources: &Sources, trials: bool, types: &ty
     }
     found.extend(stale::of(module, sources, types));
     found.extend(compares::of(module, sources, types));
-    found
+    rewrites::with_whole_brackets(found, sources)
 }
 
 /// Each struct copied from one place into another while what it came from can still change, as
@@ -236,7 +236,8 @@ pub fn stale_copies(module: &Module, sources: &Sources) -> Vec<Lint> {
 /// tried, so they're asked for where the whole program is checked anyway.
 #[must_use]
 pub fn needless_conversions(module: &Module, sources: &Sources) -> Vec<Lint> {
-    conversions::of(module, sources, &typed::Types::new(module))
+    let found = conversions::of(module, sources, &typed::Types::new(module));
+    rewrites::with_whole_brackets(found, sources)
 }
 
 /// Every `table[key] if key in table else default` on a dict, in a module that checks, which
@@ -244,7 +245,7 @@ pub fn needless_conversions(module: &Module, sources: &Sources) -> Vec<Lint> {
 /// so they're asked for where the whole program is checked anyway.
 #[must_use]
 pub fn double_lookups(module: &Module, sources: &Sources) -> Vec<Lint> {
-    lookups::of(module, sources, &typed::Types::new(module))
+    rewrites::with_whole_brackets(lookups::of(module, sources, &typed::Types::new(module)), sources)
 }
 
 /// Every `x == x` and `x != x` on a name or field of a plain type, in a module that checks. It

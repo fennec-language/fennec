@@ -44,22 +44,14 @@ impl FnCx<'_> {
         let before = self.snapshot();
         let mut paths = Vec::new();
         let mut values = Vec::new();
+        let mut written = Vec::new();
         // The errors earlier cases took all of, which a later `case Err(name)` or `case _:` can't
         // hold, and the cases taken of each error with cases, which is taken once all of its are.
         let mut taken: Vec<String> = Vec::new();
         let mut cases_taken: Vec<(String, String)> = Vec::new();
         // The members of a union earlier cases took all of, which a later `case _:` doesn't hold.
         let mut members_taken: Vec<Type> = Vec::new();
-        // One `case Ok` or `case Err` a program wrote is enough to say they're gone.
-        let gone = arms.iter().find(|arm| {
-            crate::gone::written_by_hand(arm.span)
-                && alternatives(&arm.pattern).iter().any(|pattern| {
-                    matches!(pattern, Pattern::Variant { name, dotted: false, .. } if name == "Ok" || name == "Err")
-                })
-        });
-        if let Some(arm) = gone {
-            self.error(crate::gone::result_case(arm.header()));
-        }
+        self.result_cases_gone(arms);
         for arm in arms {
             self.push(false);
             self.narrow_to_case(subject, &arm.pattern);
@@ -92,6 +84,9 @@ impl FnCx<'_> {
             if !flow.exits {
                 paths.push(self.snapshot());
                 values.push(flow.ty);
+                let mut last = Vec::new();
+                crate::expect::given_last(&arm.body, &mut last);
+                written.push(last);
             }
             self.restore(&before);
         }
@@ -110,6 +105,7 @@ impl FnCx<'_> {
         if values.is_empty() {
             return Type::Unit;
         }
+        self.whole_beside_floats(&written, &mut values);
         let value = self.join_or_report(&values, span, "the cases of this `match` give");
         let statement = self.statement_matches.contains(&(span.start, span.end));
         if refs && statement && !matches!(self.checker.settled(&value), Type::Unit | Type::Unknown) {
@@ -121,6 +117,19 @@ impl FnCx<'_> {
             );
         }
         value
+    }
+
+    /// Reports the first `case Ok` or `case Err` a program wrote: one is enough to say they're gone.
+    fn result_cases_gone(&mut self, arms: &[MatchArm]) {
+        let gone = arms.iter().find(|arm| {
+            crate::gone::written_by_hand(arm.span)
+                && alternatives(&arm.pattern).iter().any(|pattern| {
+                    matches!(pattern, Pattern::Variant { name, dotted: false, .. } if name == "Ok" || name == "Err")
+                })
+        });
+        if let Some(arm) = gone {
+            self.error(crate::gone::result_case(arm.header()));
+        }
     }
 
     /// The member of a union a `case Table(rows):` takes all of: one named by its type, with
@@ -497,7 +506,7 @@ impl FnCx<'_> {
             Pattern::Wildcard => {}
             Pattern::Literal(literal) => {
                 // `case 0.5:` over an `f32` is an `f32`, as `small == 0.5` is.
-                let ty = if matches!(value, Type::Sized(_)) && crate::expect::number_literal(literal) {
+                let ty = if crate::expect::sizes_literals(&value) && crate::expect::number_literal(literal) {
                     self.expr_as(literal, &value)
                 } else {
                     self.expr(literal)

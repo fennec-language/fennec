@@ -26,15 +26,12 @@ def gather(
     results: Channel[int],
     ref got: int,
 ) fails Closed | Crashed | PoolError:
-    with launch(
-        () => crasher(),
-    )?, launch(
-        () => worker(links, results.sender()),
-    )?, launch(
-        () => worker(links, results.sender()),
-    )?, launch(
-        () => worker(links, results.sender()),
-    )?:
+    with (
+        launch(() => crasher())?,
+        launch(() => worker(links, results.sender()))?,
+        launch(() => worker(links, results.sender()))?,
+        launch(() => worker(links, results.sender()))?,
+    ):
         for _ in range(61):
             _ = results.receive() else break
             got += 1

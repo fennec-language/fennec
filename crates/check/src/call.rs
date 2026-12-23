@@ -12,6 +12,7 @@ use crate::generic::Chosen;
 use crate::infer::Hole;
 use crate::messages::no_method;
 use crate::program::TypeKind;
+use crate::stmt::path;
 use crate::types::{Type, a};
 
 /// A method call: `object.method(args)`.
@@ -869,7 +870,79 @@ impl FnCx<'_> {
         }
         let ty = if method == "expect" { ty } else { self.failing_step(ty, object.span, step) };
         let optional = optional || self.chained_step(&ty, step);
-        self.method_putting(&MethodCall { object, method, types, args, span }, &ty, optional)
+        let call = MethodCall { object, method, types, args, span };
+        if !optional && let Some(held) = self.function_held(object, &ty, method, step) {
+            return self.call_held(&call, held, step);
+        }
+        self.method_putting(&call, &ty, optional)
+    }
+
+    /// A call of the function in a field, which is written in as one of a name for it.
+    fn call_held(&mut self, call: &MethodCall<'_>, held: (Vec<Type>, Type), step: Span) -> Type {
+        let MethodCall { object, method, args, span, .. } = *call;
+        let name = method.to_owned();
+        let kind = ExprKind::Attr { object: Box::new(object.clone()), name, optional: false };
+        self.checker.field_calls.insert((span.start, span.end));
+        self.call_value(&Expr { kind, span: step }, held, args, span)
+    }
+
+    /// What the function in `object`'s field `name` takes and gives, where the field holds one and is
+    /// called right there, as `button.on_click()`. A type's field and method never share a name.
+    fn function_held(
+        &mut self,
+        object: &Expr,
+        ty: &Type,
+        name: &str,
+        step: Span,
+    ) -> Option<(Vec<Type>, Type)> {
+        let (Type::Named(owner) | Type::Generic(owner, _)) = ty else { return None };
+        if !self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name) {
+            return None;
+        }
+        // A field checked for None, as in `if button.on_click is not None:`, is what it holds.
+        let checked = path(object).and_then(|path| self.lookup(&format!("{path}.{name}")));
+        let field = if let Some((held, _)) = checked {
+            held
+        } else {
+            self.checker.field_type(owner, None, name).substitute(&self.checker.program.type_args(ty))
+        };
+        let field = self.checker.settled(&field);
+        let Type::Arrow(params, returns) = &field else { return None };
+        self.private_member(owner, name, step);
+        self.record(step, &field);
+        Some((params.clone(), returns.as_ref().clone()))
+    }
+
+    /// What to say of a call of a field that isn't a function there: one that may be `None`, one
+    /// reached through what may be missing in a chain before `else`, or one that's a plain value.
+    /// `None` where the type has no such field.
+    fn field_called(&mut self, call: &MethodCall<'_>, ty: &Type) -> Option<Diagnostic> {
+        let owner = ty.type_name()?;
+        let name = call.method;
+        if !self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name) {
+            return None;
+        }
+        let field =
+            self.checker.field_type(owner, None, name).substitute(&self.checker.program.type_args(ty));
+        let field = self.checker.settled(&field);
+        let from = fennec_syntax::dotted(call.object).unwrap_or_else(|| "it".to_owned());
+        let (message, help) = match &field {
+            Type::Optional(held) if matches!(**held, Type::Arrow(..)) => (
+                format!("the function in `{name}` might be None"),
+                format!("check it first, as `if {from}.{name} is not None:`"),
+            ),
+            Type::Arrow(..) => (
+                format!(
+                    "`{from}` might be None, and an `else` after the call of a field's function doesn't cover that"
+                ),
+                format!("check `{from}` first, as `if {from} is not None:`"),
+            ),
+            _ => (
+                format!("`{name}` is a field of {}, and {} can't be called", a(ty), a(&field)),
+                "take the `(...)` off to use the value as it is".to_owned(),
+            ),
+        };
+        Some(Diagnostic::new(message, call.object.span.to(call.span)).with_help(help))
     }
 
     /// `method_on`, and what a method that changes its value, or a channel's `send`, is given goes
@@ -904,6 +977,9 @@ impl FnCx<'_> {
             Type::Result(..) => self.unusable(crate::messages::result_used(object, ty), args),
             Type::Named(name) | Type::Generic(name, _) if self.checker.program.type_info(name).is_some() => {
                 self.receive_from_every(object, method, span);
+                if let Some(problem) = self.field_called(call, ty) {
+                    return self.unusable(problem, args);
+                }
                 match self.checker.program.method(name, method) {
                     Some((key, entry)) => {
                         let takes_self = entry.def.takes_self();
@@ -918,8 +994,7 @@ impl FnCx<'_> {
                     // handler here and written in as a call to `handle`.
                     None if crate::routes::is_route(self.checker, name, method) => {
                         self.route_call(object, method, args, span)
-                    }
-                    // Methods written in Rust, like `Regex`'s.
+                    } // Methods written in Rust, like `Regex`'s.
                     None => self.builtin_method(object, ty, method, args, span),
                 }
             }
@@ -1897,7 +1972,13 @@ impl FnCx<'_> {
             let expected = at
                 .and_then(|at| fields.get(at))
                 .map(|field| self.checker.field_type(type_name, case, &field.name).substitute(&target.given));
-            let ty = self.arg_as(arg, &[], expected.as_ref());
+            // An arrow function takes its parameters' types from the field it's given for.
+            let takes = expected.as_ref().map(|ty| self.checker.settled(ty).without_none());
+            let takes = match takes.as_ref().and_then(Type::arrow_member) {
+                Some(Type::Arrow(params, _)) => params,
+                _ => Vec::new(),
+            };
+            let ty = self.arg_as(arg, &takes, expected.as_ref());
             if arg.is_mut {
                 let message = "building a value doesn't change its arguments, so don't pass `ref`";
                 self.error(Diagnostic::new(message, arg.value.span).with_help("take `ref` off the argument"));

@@ -11,13 +11,11 @@ def sends_four(out: Sender[int]) fails Closed:
         out.send(n)?
 
 def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
-    with launch(
-        () => crasher(results.sender()),
-    )?, launch(
-        () => sends_four(results.sender()),
-    )?, launch(
-        () => sends_four(results.sender()),
-    )?:
+    with (
+        launch(() => crasher(results.sender()))?,
+        launch(() => sends_four(results.sender()))?,
+        launch(() => sends_four(results.sender()))?,
+    ):
         for _ in range(9):
             _ = results.receive() else break
             got += 1

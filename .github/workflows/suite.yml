@@ -9,7 +9,8 @@ name: Suite report
 #
 # A push to main measures the two Linux machines. Windows and macOS are measured with them once a
 # night and on demand: every job shares one limit on GitHub, and those two hold a machine for an
-# hour or wait long for one.
+# hour or wait long for one. A run started by hand can name a machine and a few kernels, to try a
+# change in minutes: it measures only those, and nothing after them.
 #
 # The scoreboard's eight real programs get a table of their own on the run's summary page, above
 # the one for every kernel, and each push's and night's numbers join `history.jsonl` on the `bench-history`
@@ -21,6 +22,16 @@ on:
   schedule:
     - cron: "7 22 * * *"
   workflow_dispatch:
+    inputs:
+      os:
+        description: The machine to measure on
+        type: choice
+        options: [all, ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        default: all
+      kernels:
+        description: The kernels to measure, by name with spaces between, or none for everything
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -41,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["windows-latest", "ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || inputs.os && inputs.os != 'all' && format('["{0}"]', inputs.os) || '["windows-latest", "ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A build from nothing takes 10 minutes more on Windows.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}
@@ -93,21 +104,32 @@ jobs:
       - name: Measure every kernel against its twin
         env:
           OS: ${{ matrix.os }}
-        run: ./target/release/fennec-bench llvm-suite --runs 10 --json "suite-$OS.json"
+          KERNELS: ${{ inputs.kernels }}
+        run: |
+          folder=bench/kernels
+          if [ -n "$KERNELS" ]; then
+            folder=bench/some-kernels
+            mkdir "$folder"
+            read -ra names <<< "$KERNELS"
+            for name in "${names[@]}"; do cp "bench/kernels/$name".* "$folder"; done
+          fi
+          ./target/release/fennec-bench llvm-suite --runs 10 --kernels "$folder" --json "suite-$OS.json"
       - name: Measure parallel against rayon
+        if: "!inputs.kernels"
         env:
           OS: ${{ matrix.os }}
         run: ./target/release/fennec-bench parallel --runs 10 --markdown "suite-parallel-$OS.md"
       # Two of them keep a database in the temporary folder, which is `/tmp` when nothing says: a
       # folder Windows doesn't have.
       - name: Measure real programs against Rust with crates
+        if: "!inputs.kernels"
         env:
           OS: ${{ matrix.os }}
           TMPDIR: ${{ runner.temp }}
         run: ./target/release/fennec-bench realworld --runs 10 --markdown "suite-realworld-$OS.md"
       # It reads a server's memory from `ps`, which Windows doesn't have.
       - name: Measure a server under load against Rust and Go
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && !inputs.kernels
         env:
           OS: ${{ matrix.os }}
         run: ./target/release/fennec-bench server --runs 5 --markdown "suite-server-$OS.md"

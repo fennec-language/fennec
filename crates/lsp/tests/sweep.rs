@@ -433,7 +433,9 @@ fn fen_files(folder: &str) -> std::io::Result<Vec<PathBuf>> {
 
 /// Every name in the outlines of `paths` renamed, as an editor renames it: each rename that's made
 /// gives a program that checks, and at least `least` are tried. Gives how many were tried, and
-/// those refused, each saying why, as `rename` checks the program as renamed first (#3002).
+/// those refused, each saying why, as `rename` checks the program as renamed first (#3002). A name
+/// the language itself calls, as `main` or a type's `str`, is right to be refused, so it's left
+/// out of those: what's counted is a rename the editor couldn't work out.
 fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<String>) {
     let results = four_at_a_time(paths, |path| renames_in(path, root));
     let tried: usize = results.iter().map(|(tried, ..)| tried).sum();
@@ -441,6 +443,7 @@ fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<St
     assert!(tried >= least, "only {tried} names were tried");
     assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
     let mut refused: Vec<String> = results.iter().flat_map(|(.., refused)| refused).cloned().collect();
+    refused.retain(|why| !why.ends_with(" by its name, so it keeps it"));
     refused.sort();
     (tried, refused)
 }

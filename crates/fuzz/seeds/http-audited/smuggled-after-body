@@ -2,6 +2,7 @@ GET /ok HTTP/1.1
 Host: h
 
 POST / HTTP/1.1
+Host: h
 Content-Length: 4
 
 abcdGET /hidden HTTP/1.1

@@ -5,3 +5,8 @@ a square of side 2.0
 42 FOX
 True False
 12 3 0
+two Circle(radius=1.0)
+two Circle(radius=2.0)
+Circle(radius=2.0) words
+["words", "words"] Circle(radius=1.0)
+None 5

@@ -2032,6 +2032,37 @@ fn two_rounds_serving_servers_of_their_own_replay_as_they_ran() -> std::io::Resu
     )
 }
 
+/// A round waiting for its own task's answer hears it in a replay too, though another round's task
+/// crashes meanwhile (#3238).
+#[test]
+fn a_round_beside_one_whose_task_crashes_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash-beside-round")?;
+    let program = dir.join("program.fen");
+    std::fs::write(&program, include_str!("fixtures/workers/round_crash_beside_round.fen"))?;
+    let printed = include_str!("fixtures/workers/round_crash_beside_round.out");
+    for recorded_threads in ["1", "4"] {
+        let log = dir.join(format!("recorded-{recorded_threads}.log"));
+        let mut record = fennec_command();
+        record.env("FENNEC_THREADS", recorded_threads);
+        record.args(["run", "--record", &log.to_string_lossy()]).arg(&program).current_dir(&dir);
+        let (out, said, code) = outcome(&record.output_before(DEADLINE)?);
+        assert_eq!((out.as_str(), code), (printed, Some(0)), "recorded at {recorded_threads}: {said}");
+        for threads in ["1", "4"] {
+            let mut replay = fennec_command();
+            replay.env("FENNEC_THREADS", threads);
+            replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+            let (out, said, code) = outcome(&replay.output_before(DEADLINE)?);
+            let at = format!("recorded at {recorded_threads}, replayed at {threads}");
+            assert_eq!((out.as_str(), code), (printed, Some(0)), "{at}: {said}");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A round that prints a line and then makes way at its ticks replays its lines as they ran. Its
 /// worker wrote what it printed after it parked, with no task running, and a recording logged that
 /// as `main`'s: replays of a 4-thread recording put the round's lines among `main`'s, or tore one in
@@ -2178,13 +2209,13 @@ fn a_server_recorded_stopping_when_asked_replays_its_drain() -> std::io::Result<
         Ok(stream)
     };
     let mut idle = connect()?;
-    idle.write_all(b"GET /a HTTP/1.1\r\n\r\n")?;
+    idle.write_all(b"GET /a HTTP/1.1\r\nhost: h\r\n\r\n")?;
     let mut first = [0; 40];
     idle.read_exact(&mut first)?;
     let mut partway = connect()?;
-    partway.write_all(b"GET /b HTTP/1.1\r\n")?;
+    partway.write_all(b"GET /b HTTP/1.1\r\nhost: h\r\n")?;
     let mut stuck = connect()?;
-    stuck.write_all(b"GET /c HTTP/1.1\r\n")?;
+    stuck.write_all(b"GET /c HTTP/1.1\r\nhost: h\r\n")?;
     // The server has taken all three before it's asked to stop, as its live count says.
     crate::llvm::serving(&dir.join("live"), 3);
     let sent = std::process::Command::new("kill").args(["-TERM", &record.id().to_string()]).status()?;

@@ -2434,7 +2434,7 @@ fn a_shared_value_is_locked_for_each_lock_block() {
     let shared = |name: &str| program.structs.iter().find(|def| def.name == name).map(|def| def.shared);
     // `shared Account` is a hidden `shared` type holding a plain `Account`.
     assert_eq!(shared("Account"), Some(false));
-    assert_eq!(shared("Shared__Account"), Some(true));
+    assert_eq!(shared("Shared__[Account]"), Some(true));
     // `Account`'s own methods take no lock: they're called on what a `lock` holds.
     assert_eq!(
         printed(ACCOUNT, "Account.add").unwrap(),
@@ -2463,12 +2463,12 @@ fn a_shared_value_is_locked_for_each_lock_block() {
   local _0 stdout: Stdout
   local _1: list[int]
   local _2: Account
-  local _3: Shared__Account
-  local _4 account: Shared__Account
-  local _5 same: Shared__Account
-  local _6 held__lock: Shared__Account
+  local _3: Shared__[Account]
+  local _4 account: Shared__[Account]
+  local _5 same: Shared__[Account]
+  local _6 held__lock: Shared__[Account]
   local _7: Account
-  local _8 held__lock: Shared__Account
+  local _8 held__lock: Shared__[Account]
   local _9: Account
   local _10: int
   local _11: Account
@@ -2477,7 +2477,7 @@ fn a_shared_value_is_locked_for_each_lock_block() {
   bb0:
     _1 = constant empty list[int]
     _2 = make Account(0, _1)
-    _3 = make Shared__Account(_2)
+    _3 = make Shared__[Account](_2)
     _4 = _3
     _5 = _4
     call pay(_4, 5)
@@ -3121,11 +3121,11 @@ fn a_lock_locks_its_values_for_the_block() {
     assert_eq!(
         printed(TRANSFER, "transfer").unwrap(),
         "fn transfer(_0, _1, _2) -> bool
-  local _0 a: Shared__Account
-  local _1 b: Shared__Account
+  local _0 a: Shared__[Account]
+  local _1 b: Shared__[Account]
   local _2 amount: int
-  local _3 x__lock: Shared__Account
-  local _4 y__lock: Shared__Account
+  local _3 x__lock: Shared__[Account]
+  local _4 y__lock: Shared__[Account]
   local _5: Account
   local _6: int
   local _7: bool
@@ -3162,8 +3162,8 @@ fn a_lock_locks_its_values_for_the_block() {
     assert_eq!(
         printed(TRANSFER, "peek").unwrap(),
         "fn peek(_0) -> int
-  local _0 a: Shared__Account
-  local _1 seen__lock: Shared__Account
+  local _0 a: Shared__[Account]
+  local _1 seen__lock: Shared__[Account]
   local _2: Account
   local _3: int
   local _4: int

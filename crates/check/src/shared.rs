@@ -13,6 +13,20 @@ use crate::stmt::Flow;
 use crate::types::{Type, a};
 use crate::values::Handle;
 
+/// What a value reaches through what it holds.
+#[derive(Default)]
+struct Held {
+    /// The type each `shared` value it reaches holds, by its name.
+    shared: Vec<String>,
+    /// Each type it reaches inside a `shared` value, by its name, with the first it's inside.
+    inside: Vec<(String, Type)>,
+    /// The types looked inside, and whether that was inside a `shared` value.
+    seen: Vec<(Type, bool)>,
+}
+
+/// How deep a type's arguments nest before what's in them isn't looked for a cycle.
+const MOST_NESTED: usize = 24;
+
 /// Whether a type is a capability, through which all I/O goes: one of the eleven in
 /// `values::HANDLE_TYPES`.
 pub(crate) fn is_capability(name: &str) -> bool {
@@ -271,19 +285,27 @@ impl Checker {
                 .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
             for (case, field) in fields.chain(in_cases) {
                 let ty = self.field_type(&def.name, case, &field.name);
-                let mut found = Vec::new();
-                self.shared_held(&ty, &mut Vec::new(), &mut found);
-                if !found.contains(&def.name) {
-                    continue;
-                }
+                let mut found = Held::default();
+                self.shared_held(&ty, None, &mut found);
                 let name = fennec_syntax::rename::shown_type_name(&def.name);
-                let message = match found.first().map(|first| fennec_syntax::rename::shown_type_name(first)) {
-                    Some(first) if first != name => format!(
-                        "a `shared {name}` holds a `shared {first}`, which holds a `shared {name}` again, and `shared` values can't hold each other in a cycle"
-                    ),
-                    _ => format!(
-                        "a `shared {name}` can hold itself, and `shared` values can't hold each other in a cycle"
-                    ),
+                let message = if found.shared.contains(&def.name) {
+                    let first =
+                        found.shared.first().map(|first| fennec_syntax::rename::shown_type_name(first));
+                    match first {
+                        Some(first) if first != name => format!(
+                            "a `shared {name}` holds a `shared {first}`, which holds a `shared {name}` again, and `shared` values can't hold each other in a cycle"
+                        ),
+                        _ => format!(
+                            "a `shared {name}` can hold itself, and `shared` values can't hold each other in a cycle"
+                        ),
+                    }
+                } else if let Some((_, through)) = found.inside.iter().find(|(held, _)| *held == def.name) {
+                    // As a `shared list[Node]` in a `Node`, which holds every `Node` put in it.
+                    format!(
+                        "a `{through}` can hold itself, through a `{name}` in it, and `shared` values can't hold each other in a cycle"
+                    )
+                } else {
+                    continue;
                 };
                 self.diagnostics.push(Diagnostic::new(message, field.span).with_help(
                     "a `shared` value is freed when the last holder lets go, and one in a cycle never is: hold an `Id` from a `Table` on one side",
@@ -292,32 +314,47 @@ impl Checker {
         }
     }
 
-    /// The types of the `shared` values a value of this type reaches through what it holds, at
-    /// any depth, in the order they're met. `seen` is as in [`Self::type_holds`].
-    fn shared_held(&mut self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
-        if let Some(name) = crate::lock::held(ty).and_then(Type::type_name)
-            && !found.iter().any(|seen| seen == name)
-        {
-            found.push(name.to_owned());
+    /// Adds to `found` what a value of this type reaches through what it holds, at any depth, in the
+    /// order it's met. `inside` is the `shared` type it's in, if it's in one.
+    fn shared_held(&mut self, ty: &Type, inside: Option<&Type>, found: &mut Held) {
+        let mut inside = inside;
+        if let Some(held) = crate::lock::held(ty) {
+            if let Some(name) = held.type_name()
+                && !found.shared.iter().any(|seen| seen == name)
+            {
+                found.shared.push(name.to_owned());
+            }
+            inside = inside.or(Some(ty));
         }
+        // An `Id` or a function that takes a type holds none of it.
+        let within = if matches!(ty, Type::Id(_) | Type::Arrow(..)) { None } else { inside };
         for child in ty.children() {
-            self.shared_held(&child.clone(), seen, found);
+            self.shared_held(child, within, found);
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return };
-        if seen.contains(name) {
+        if let Some(inside) = inside
+            && !found.inside.iter().any(|(held, _)| held == name)
+        {
+            found.inside.push((name.clone(), inside.clone()));
+        }
+        // A generic type that holds itself with a bigger type each time is refused where it's
+        // declared, so what's past any real type's nesting isn't looked at.
+        let seen = (ty.clone(), inside.is_some());
+        if ty.depth() > MOST_NESTED || found.seen.contains(&seen) {
             return;
         }
+        found.seen.push(seen);
         let Some(info) = self.program.type_info(name) else { return };
         let def = info.def.clone();
-        seen.push(name.clone());
+        let args = self.program.type_args(ty);
         let fields = def.fields.iter().map(|field| (None, field));
         let in_cases = def
             .cases
             .iter()
             .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
         for (case, field) in fields.chain(in_cases) {
-            let held = self.field_type(name, case, &field.name);
-            self.shared_held(&held, seen, found);
+            let held = self.field_type(name, case, &field.name).substitute(&args);
+            self.shared_held(&held, inside, found);
         }
     }
 }

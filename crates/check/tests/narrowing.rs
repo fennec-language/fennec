@@ -681,6 +681,69 @@ fn what_a_mut_parameter_can_make_none_is_checked_again() {
     assert_eq!(problems(keeps_what_it_knows), Vec::<String>::new());
 }
 
+/// A type parameter two names are given to is all both were declared as, when what each holds now
+/// differs (#2873). Each holds any of that again after the call, and what the function gives back
+/// is it too. One no other argument stretches is still what it's known to hold, so `n + 1` is fine
+/// before and after.
+#[test]
+fn a_generic_ref_is_all_its_place_was_declared_when_another_argument_needs_it() {
+    let program = "
+        struct Crate:
+            side: int
+
+        struct Holder:
+            size: int?
+
+        def trade[T](ref first: T, ref second: T):
+            kept = first
+            first = second
+            second = kept
+
+        def replaced[T](ref slot: T, value: T) -> T:
+            old = slot
+            slot = value
+            return old
+
+        def fine():
+            mut shape: Crate | str = Crate(side=1)
+            mut text: Crate | str = \"text\"
+            trade(ref shape, ref text)
+            mut n: int? = 5
+            if n is not None:
+                old = replaced(ref n, value=6)
+                _ = old + n
+
+        def refused(holder: Holder):
+            mut shape: Crate | str = Crate(side=1)
+            old = replaced(ref shape, value=\"text\")
+            _ = old.side
+            shape = Crate(side=2)
+            _ = replaced(ref shape, value=\"text\")
+            _ = shape.side
+            mut n: int? = 5
+            _ = replaced(ref n, value=None)
+            _ = n + 1
+            mut held = holder
+            if held.size is not None:
+                _ = replaced(ref held.size, value=None)
+                _ = held.size + 1
+            mut crate = Crate(side=3)
+            _ = replaced(ref crate, value=\"text\")
+            _ = replaced(ref shape, value=7)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "a Crate | str has no field `side` @ old.side",
+            "a Crate | str has no field `side` @ shape.side",
+            "this might be None @ n",
+            "this might be None @ held.size",
+            "`value` should be a Crate, but this is a str @ \"text\"",
+            "`value` should be a Crate | str, but this is an int @ 7",
+        ]
+    );
+}
+
 /// What's passed with `ref` has to hold all its parameter does, since the function can put in
 /// anything the parameter holds (#2596): a `list[int]` where a `list[int?]` is changed, a `Crate`
 /// where a `Crate | Heap` is, and a field or an item that holds less. One declared as the whole

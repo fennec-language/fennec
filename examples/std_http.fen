@@ -32,7 +32,7 @@ def refused(net: Net, raw: str) -> str fails NetError:
     return f"{status}: {parts[-1]}"
 
 test "a request's parts reach respond, its path and query decoded"(net: Net):
-    raw = "GET /a%20b?x=1&y=two HTTP/1.1\r\nX: hi\r\nConnection: close\r\n\r\n"
+    raw = "GET /a%20b?x=1&y=two HTTP/1.1\r\nhost: h\r\nX: hi\r\nConnection: close\r\n\r\n"
     said = answered(net, raw, respond=echo)?
     assert (
         said
@@ -47,11 +47,11 @@ test "an HTTP/1.0 request with a body is answered, and closed"(net: Net):
     assert said.endswith("connection: close |  | POST /p {} - abc")
 
 test "blank lines before a request are passed over"(net: Net):
-    raw = "\r\n\r\nGET /after HTTP/1.1\r\nConnection: close\r\n\r\n"
+    raw = "\r\n\r\nGET /after HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n"
     assert answered(net, raw, respond=echo)?.endswith("GET /after {} - ")
 
 test "the answer to HEAD says how long its body is, and doesn't send it"(net: Net):
-    said = answered(net, "HEAD / HTTP/1.1\r\nConnection: close\r\n\r\n", respond=echo)?
+    said = answered(net, "HEAD / HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n", respond=echo)?
     assert said == "HTTP/1.1 200 OK | content-length: 12 | connection: close | "
 
 test "a request the server won't take is answered with why"(net: Net):
@@ -60,63 +60,67 @@ test "a request the server won't take is answered with why"(net: Net):
         == "400 Bad Request: that isn't an HTTP/1.1 request line"
     )
     assert (
-        refused(net, "G(T / HTTP/1.1\r\n\r\n")?
+        refused(net, "G(T / HTTP/1.1\r\nhost: h\r\n\r\n")?
         == "400 Bad Request: that isn't an HTTP/1.1 request line"
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nNoColon\r\n\r\n")? == "400 Bad Request: a header has no `:`"
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nNoColon\r\n\r\n")?
+        == "400 Bad Request: a header has no `:`"
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nBad Name: x\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nBad Name: x\r\n\r\n")?
         == "400 Bad Request: a header's name isn't one"
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\n folded\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\n folded\r\n\r\n")?
         == ("400 Bad Request: a header has a character it can't have")
     )
     assert (
-        refused(net, "GET / HTTP/1.1\nX: y\n\n")?
+        refused(net, "GET / HTTP/1.1\nhost: h\nX: y\n\n")?
         == ("400 Bad Request: a line ended without a carriage return")
     )
 
 test "a body the server can't read is answered with why"(net: Net):
     assert (
-        refused(net, "GET / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nTransfer-Encoding: gzip, chunked\r\n\r\n")?
         == ("501 Not Implemented: the only transfer-encoding taken is `chunked`")
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nContent-Length: x\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nContent-Length: x\r\n\r\n")?
         == ("400 Bad Request: the content length isn't a number")
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nContent-Length: -1\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nContent-Length: -1\r\n\r\n")?
         == ("400 Bad Request: the content length isn't a number")
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nContent-Length: 99999999999\r\n\r\n")?
         == ("413 Content Too Large: the body is too big")
     )
     assert (
-        refused(net, "GET / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nab")?
+        refused(
+            net,
+            "GET / HTTP/1.1\r\nhost: h\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nab",
+        )?
         == ("400 Bad Request: there's more than one `content-length` header")
     )
 
 test "headers past the limit are refused"(net: Net):
     many = "".join([f"X-{at}: y\r\n" for at in range(101)])
     assert (
-        refused(net, f"GET / HTTP/1.1\r\n{many}\r\n")?
+        refused(net, f"GET / HTTP/1.1\r\nhost: h\r\n{many}\r\n")?
         == ("431 Request Header Fields Too Large: the headers are too big")
     )
     long = "y" * 16400
     assert (
-        refused(net, f"GET / HTTP/1.1\r\nX: {long}\r\n\r\n")?
+        refused(net, f"GET / HTTP/1.1\r\nhost: h\r\nX: {long}\r\n\r\n")?
         == ("431 Request Header Fields Too Large: the headers are too big")
     )
 
 test "a request line longer than a whole head may be is refused as a target too long"(net: Net):
     target = "a" * 16400
     assert (
-        refused(net, f"GET /{target} HTTP/1.1\r\n\r\n")?
+        refused(net, f"GET /{target} HTTP/1.1\r\nhost: h\r\n\r\n")?
         == ("414 URI Too Long: the request line is too long")
     )
     # Past what the runtime reads into a line, whatever ends it.
@@ -125,12 +129,16 @@ test "a request line longer than a whole head may be is refused as a target too 
     )
     # A header line that long is still a header too big.
     assert (
-        refused(net, "GET / HTTP/1.1\r\nX: " + "y" * 1048600 + "\r\n\r\n")?
+        refused(net, "GET / HTTP/1.1\r\nhost: h\r\nX: " + "y" * 1048600 + "\r\n\r\n")?
         == ("431 Request Header Fields Too Large: the headers are too big")
     )
 
 test "a response header that would start another is answered as a 500"(net: Net):
-    said = answered(net, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n", respond=smuggling)?
+    said = answered(
+        net,
+        "GET / HTTP/1.1\r\nhost: h\r\nConnection: close\r\n\r\n",
+        respond=smuggling,
+    )?
     assert said.startswith("HTTP/1.1 500 Internal Server Error")
     assert "stolen" not in said
 

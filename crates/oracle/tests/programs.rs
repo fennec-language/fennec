@@ -3711,8 +3711,9 @@ fn a_position_through_a_plain_index_is_worked_out_once() {
             stdout.print(4 in shelf[step(ref n)].tags, n)
             shelves = [shelf]
             stdout.print(shelves[step(ref n) - 3][3].name, n)
+            stdout.print(shelves[step(ref n) - 4][step(ref n) - 4].name, n)
         ",
-        "a 0\n2 1\nTrue 2\nd 3\n",
+        "a 0\n2 1\nTrue 2\nd 3\nb 5\n",
     );
 }
 

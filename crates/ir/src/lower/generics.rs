@@ -56,29 +56,45 @@ impl Instances {
     }
 }
 
-/// Whether a type still has a type parameter in it.
+/// Whether a type still has a type parameter in it, or a generic type not made its copy yet.
 pub(super) fn mentions_param(ty: &Type) -> bool {
+    mentions(ty, |_, _| true)
+}
+
+/// Whether a type has a type parameter in it, or a generic type, but for a `shared Account`, which
+/// is a generic type only as the compiler holds it.
+fn is_open(ty: &Type) -> bool {
+    mentions(ty, |name, args| name != fennec_syntax::SHARED_DECLARATION || args.iter().any(is_open))
+}
+
+/// Whether a type has a type parameter in it, or a generic type whose arguments `open` picks.
+fn mentions(ty: &Type, open: fn(&str, &[Type]) -> bool) -> bool {
     match ty {
-        Type::Param(_) | Type::Generic(..) => true,
+        Type::Param(_) => true,
+        Type::Generic(name, args) => open(name, args),
         Type::List(item)
         | Type::Array(item, _)
         | Type::Iterator(item, _)
         | Type::Set(item)
         | Type::Optional(item)
         | Type::Table(item)
-        | Type::Id(item) => mentions_param(item),
+        | Type::Id(item) => mentions(item, open),
         Type::Dict(first, second) | Type::Result(first, second) => {
-            mentions_param(first) || mentions_param(second)
+            mentions(first, open) || mentions(second, open)
         }
-        Type::Tuple(items) | Type::Union(items) => items.iter().any(mentions_param),
-        Type::Arrow(params, returns) => params.iter().any(mentions_param) || mentions_param(returns),
+        Type::Tuple(items) | Type::Union(items) => items.iter().any(|item| mentions(item, open)),
+        Type::Arrow(params, returns) => {
+            params.iter().any(|param| mentions(param, open)) || mentions(returns, open)
+        }
         _ => false,
     }
 }
 
-/// Whether a signature only makes sense once its type parameters are known.
+/// Whether a signature only makes sense once its type parameters are known. One that takes a
+/// `shared Account` makes sense as it is.
 pub(super) fn is_generic(signature: &Signature) -> bool {
-    !signature.generics.is_empty() || leaves_open(signature)
+    let params = signature.params.iter().map(|param| &param.ty);
+    !signature.generics.is_empty() || params.chain([&signature.returns]).any(is_open)
 }
 
 /// Whether its parameters or what it gives back still mention a type parameter.
@@ -390,7 +406,11 @@ impl Lowering<'_> {
             .map(|instance| instance.subst)
             .unwrap_or_default();
         subst.extend(raw.generics.iter().cloned().zip(written.iter().cloned()));
-        for (param, given) in raw.params.iter().zip(given) {
+        // What's passed with `ref` is all its type parameter is, so it's read first: a value beside
+        // it may be only one member of that, as the `str` in `put_in("words", ref shape)` is.
+        let (lent, plain): (Vec<_>, Vec<_>) =
+            raw.params.iter().zip(given).partition(|(param, _)| param.is_mut);
+        for (param, given) in lent.into_iter().chain(plain) {
             if let Some(given) = given {
                 context.unify(&param.ty, given, &mut subst);
             }

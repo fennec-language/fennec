@@ -82,6 +82,13 @@ impl Checker {
         true
     }
 
+    /// Settles a type to be worked out as `value`, whatever it was settled as before, which is given
+    /// back.
+    pub(crate) fn settle_again(&mut self, id: u32, value: Option<Type>) -> Option<Type> {
+        let slot = usize::try_from(id).ok().and_then(|at| self.vars.get_mut(at))?;
+        std::mem::replace(&mut slot.value, value)
+    }
+
     /// Whether two generators fail the same way: neither can fail, or both fail with the same
     /// error. An error already reported as unknown is the same as any.
     pub(crate) fn same_failure(&self, failure: Option<&Type>, other: Option<&Type>) -> bool {

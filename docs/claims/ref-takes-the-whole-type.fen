@@ -13,6 +13,11 @@ def flatten(ref shape: Crate | Heap):
     if shape is Crate:
         shape = Heap(count=shape.side)
 
+def trade[T](ref first: T, ref second: T):
+    kept = first
+    first = second
+    second = kept
+
 def main(stdout: Stdout):
     mut numbers: list[int?] = [1, 2]
     fill(ref numbers)
@@ -20,3 +25,6 @@ def main(stdout: Stdout):
     if shape is Crate:
         flatten(ref shape)
     stdout.print(numbers, shape)
+    mut other: Crate | Heap = Crate(side=5)
+    trade(ref shape, ref other)
+    stdout.print(shape, other)

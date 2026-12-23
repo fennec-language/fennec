@@ -2182,3 +2182,57 @@ pub(crate) struct SliceRange {
     words: [String; 3],
     ends: [String; 2],
 }
+
+#[cfg(test)]
+mod tests {
+    fn text_of(source: &str, function: &str) -> Result<String, String> {
+        let mut module = fennec_syntax::parse(source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let (units, _, _) = crate::emit(&fennec_ir::lower(&module, &checked))?;
+        units
+            .into_iter()
+            .find(|unit| unit.function == function)
+            .map(|unit| unit.text)
+            .ok_or_else(|| format!("no unit for `{function}`"))
+    }
+
+    /// A function adding `text` to a list that's then joined, which goes straight on the end of the
+    /// one string: what's made for it.
+    fn joined(text: &str) -> Result<String, String> {
+        let source = format!(
+            "def joined(names: list[str], share: float) -> str:\n    mut parts: list[str] = []\n    for at, name in enumerate(names):\n        parts.append({text})\n        parts.append(str(share))\n    return \"\".join(parts)\n\ndef main(stdout: Stdout):\n    stdout.print(joined([\"x\", \"y\"], share=0.5))\n"
+        );
+        text_of(&source, "joined")
+    }
+
+    /// An f-string of a few short literals, strings and ints is put on the end of a longer text in
+    /// one step. One with anything else in it, or a literal longer than a header holds, goes on a
+    /// part at a time. Both print the same, so only what's made for them tells which it was.
+    #[test]
+    fn an_f_string_of_short_parts_goes_on_the_end_of_a_text_in_one_step() -> Result<(), String> {
+        let (fits, long) = ("a".repeat(23), "a".repeat(24));
+        for (text, together) in [
+            ("f\"a{at}b{name}\"".to_owned(), true),
+            (format!("f\"{fits}{{at}}\""), true),
+            (format!("f\"{long}{{at}}\""), false),
+            ("f\"a{at}b{share}\"".to_owned(), false),
+            ("f\"a{at:,}b{name}\"".to_owned(), false),
+        ] {
+            let made = joined(&text)?;
+            assert_eq!(made.contains("label %together"), together, "{text}: {made}");
+        }
+        Ok(())
+    }
+
+    /// A string or an int in an f-string is read as a header, with no block made for it.
+    #[test]
+    fn a_string_or_an_int_in_an_f_string_takes_no_block_of_its_own() -> Result<(), String> {
+        let source = "def made(n: int, name: str) -> str:\n    return f\"{n} {name}\"\n\ndef main(stdout: Stdout):\n    stdout.print(made(1, name=\"z\"))\n";
+        let made = text_of(source, "made")?;
+        assert!(made.contains("@fen_int_header("), "{made}");
+        for block in ["call ptr @fennec_text_block(", "call ptr @fennec_int_text("] {
+            crate::absent::assert_absent(&made, block, &made);
+        }
+        Ok(())
+    }
+}

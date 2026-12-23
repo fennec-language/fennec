@@ -930,18 +930,18 @@ mod tests {
     fn a_thread_started_on_one_core_gets_the_rest_back() {
         let cores = || rustix::thread::sched_getaffinity(None).map_or(0, |cores| cores.count());
         let before = cores();
-        let Some(kept) = super::StartCore::keep() else { return };
-        assert_eq!(cores(), 1);
+        let kept = super::StartCore::keep();
+        assert_eq!((kept.is_some(), cores()), (true, 1));
         let (began_on, left_with) = std::thread::scope(|scope| {
             let started = scope.spawn(|| {
                 let began_on = cores();
-                super::StartCore::leave(Some(&kept));
+                super::StartCore::leave(kept.as_ref());
                 (began_on, cores())
             });
             started.join().unwrap_or((0, 0))
         });
         assert_eq!((began_on, left_with), (1, before));
-        super::StartCore::leave(Some(&kept));
+        super::StartCore::leave(kept.as_ref());
         assert_eq!(cores(), before);
     }
 

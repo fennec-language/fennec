@@ -91,14 +91,7 @@ pub mod serve {
     pub type TaskBody = extern "C" fn(env: i64, thread: i64) -> i64;
 
     /// `with launch(...)` needs tasks, so threads.
-    pub extern "C" fn launch(
-        _body: TaskBody,
-        _env: i64,
-        start: i64,
-        end: i64,
-        _inbox: i64,
-        _stop_after: i64,
-    ) -> i64 {
+    pub extern "C" fn launch(_body: TaskBody, _env: i64, start: i64, end: i64, _inbox: i64) -> i64 {
         let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
         super::fail_with(Diagnostic::new("`launch` needs a program built with threads", site));
         0
@@ -539,8 +532,8 @@ pub(in crate::embed) struct Temporaries {
     lent: Option<std::sync::Arc<table::Table>>,
     round: bool,
     /// For a server's round, what it waits in as the code that launched tasks, once it has: its own,
-    /// not its worker's, which every round there would share, so one round's task crashing would cut
-    /// the others' waits short, and another round's tasks at work would keep its own open.
+    /// not its worker's, which every round there would share, so one round's task failing would
+    /// stop the others.
     launcher: Option<std::sync::Arc<threads::Launcher>>,
     /// Whether it's a round's, run with a launcher of its own (`launcher`).
     own_launcher: bool,
@@ -890,7 +883,30 @@ pub fn finish() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
     // What every thread's queued comes out before what `main` kept, which the exit writes at once.
     writer::finish();
+    #[cfg(any(test, feature = "threads"))]
+    {
+        let (output, failure, leftovers) = finish_run(true);
+        (output, failure.map(said_of_an_uncaught_stop), leftovers)
+    }
+    // Without threads a code launches no tasks, so no task's failure stops it.
+    #[cfg(not(any(test, feature = "threads")))]
     finish_run(true)
+}
+
+/// A code that ends failing as stopped, though nothing told it to stop, was stopped by a failure of
+/// a task it launched, which that task's `with launch` block should have taken in the stop's place:
+/// that's a bug in Fennec, and says so, with what was noted on the way. A launched task told to
+/// stop ends quietly, and never comes here.
+#[cfg(any(test, feature = "threads"))]
+#[cold]
+fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
+    if let Some(notes) = failure.message.strip_prefix(STOPPED_FAILURE) {
+        failure.message = format!(
+            "a task this code launched failed or crashed, and its `with launch` block didn't take its \
+             failure: this is a bug in Fennec, please report it{notes}"
+        );
+    }
+    failure
 }
 
 fn finish_run(leave: bool) -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
@@ -1035,7 +1051,7 @@ fn report_failure(crashed: Crashed) {
     // A replay that couldn't follow its recording says where it first couldn't, once, as it ends:
     // a task's failure after that comes of it, as another task's patience running out with its own.
     let followed = crate::replay::divergence().is_none();
-    if let Some(mut failure) = failure.filter(|_| followed) {
+    if let Some(mut failure) = failure.filter(|_| followed).map(said_of_an_uncaught_stop) {
         write_kept_output();
         // A test's task: its test's failure says why, as no one reads where this report goes.
         if let Some(capture) = capture_given() {

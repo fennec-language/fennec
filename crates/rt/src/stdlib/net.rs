@@ -2468,6 +2468,10 @@ static BLOCKED_READS: Mutex<Vec<(usize, Arc<Stream>)>> = Mutex::new(Vec::new());
 struct BlockedRead {
     #[cfg(any(test, feature = "threads"))]
     noted: Option<(usize, usize)>,
+    /// The same, for a failure of a task the reading code launched, `main`'s included: it shuts
+    /// the socket too, and the read finds the code stopped.
+    #[cfg(any(test, feature = "threads"))]
+    _held: crate::embed::threads::HeldWait,
 }
 
 impl BlockedRead {
@@ -2492,7 +2496,12 @@ impl BlockedRead {
         if let Some(stop) = stop {
             BLOCKED_READS.lock().unwrap_or_else(PoisonError::into_inner).push((stop, Arc::clone(stream)));
         }
-        BlockedRead { noted: stop.map(|stop| (stop, Arc::as_ptr(stream).addr())) }
+        let shut = Arc::clone(stream);
+        let held = crate::embed::threads::HeldWait::noted(Arc::new(move || {
+            let _ = shut.socket.shutdown(Shutdown::Both);
+            wake_waits(&shut);
+        }));
+        BlockedRead { noted: stop.map(|stop| (stop, Arc::as_ptr(stream).addr())), _held: held }
     }
 }
 

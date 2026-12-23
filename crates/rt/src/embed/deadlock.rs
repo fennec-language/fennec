@@ -359,10 +359,10 @@ impl Note {
     }
 }
 
-/// The note of a stuck wait that blocks its thread, with the launchers a crash of whose tasks wakes
-/// it, when that's a channel's wait: a crash wakes it without changing what it waits on, once
-/// nothing else under its code can, so it holds only while it isn't cut short that way. A parked
-/// wait's crash wake is mail, which the check sees, and which takes it out of its worker's waits.
+/// The note of a stuck wait that blocks its thread, with the launchers a failure of whose tasks
+/// stops its code, when that's a wait a failure wakes: it's woken without what it waits on
+/// changing, so it holds only while its code isn't stopped that way. A parked wait's wake is mail,
+/// which the check sees, and which takes it out of its worker's waits.
 #[derive(Clone)]
 struct ThreadNote {
     note: Note,
@@ -373,10 +373,8 @@ struct ThreadNote {
 impl ThreadNote {
     fn holds(&self) -> bool {
         #[cfg(any(test, feature = "threads"))]
-        // Cut short, it's woken, and it's no stuck wait: once a task under its code has crashed,
-        // the last change under it, that let it be cut short, may have come with no one told.
-        if let Some(launcher) = self.launchers.iter().flatten().find(|launcher| launcher.cut_short()) {
-            launcher.wake_all();
+        // Stopped, it's woken, or will be once its cleanup's grace is up: no stuck wait.
+        if self.launchers.iter().flatten().any(|launcher| launcher.stops_its_code()) {
             return false;
         }
         self.note.holds()
@@ -402,13 +400,13 @@ thread_local! {
 }
 
 /// A thread is about to block in a stuck wait, leaving `note`, and counts it: gives whether the
-/// counts now say every context is stuck, so it should look. A wait a crash of a task its code
-/// launched wakes says so, `crash_wakes`: a channel's.
-pub(crate) fn thread_waits(note: Note, crash_wakes: bool) -> bool {
+/// counts now say every context is stuck, so it should look. A wait a failure of a task its code
+/// launched wakes says so, `failure_wakes`: a channel's, or a block's end.
+pub(crate) fn thread_waits(note: Note, failure_wakes: bool) -> bool {
     #[cfg(any(test, feature = "threads"))]
-    let launchers = if crash_wakes { super::threads::Launcher::those_here() } else { [None, None] };
+    let launchers = if failure_wakes { super::threads::Launcher::those_here() } else { [None, None] };
     #[cfg(not(any(test, feature = "threads")))]
-    let _ = crash_wakes;
+    let _ = failure_wakes;
     let note = ThreadNote {
         note,
         #[cfg(any(test, feature = "threads"))]
@@ -543,23 +541,6 @@ pub(crate) fn look() {
         return;
     }
     let Some(notes) = proven(before) else { return };
-    // A task that crashed, with its block's end still to say so, leaves its launcher waiting on it
-    // here: its launcher's waits are cut short instead, and its block ends in `Crashed`. Two
-    // threads can prove the same deadlock at once, as a worker going to sleep and `main` about to
-    // wait: the second finds the crash already cut for and would report, before what was woken has
-    // run. The counts as they were proven say which deadlock it was, as a woken wait moves them.
-    #[cfg(any(test, feature = "threads"))]
-    {
-        static CUT_AT: Mutex<Option<Counts>> = Mutex::new(None);
-        let mut cut_at = CUT_AT.lock().unwrap_or_else(PoisonError::into_inner);
-        if super::threads::Launcher::backstop() {
-            *cut_at = Some(before);
-            return;
-        }
-        if *cut_at == Some(before) {
-            return;
-        }
-    }
     report(&notes);
 }
 

@@ -51,7 +51,7 @@ struct Launched {
     task: Mutex<Option<TaskId>>,
     end: Mutex<End>,
     ended: Condvar,
-    /// The code that launched it, whose waits its crash cuts short.
+    /// The code that launched it, which its failure or crash stops.
     launcher: Arc<threads::Launcher>,
     /// What it is under that code, which it ends as it ends.
     under: Arc<threads::Launcher>,
@@ -144,40 +144,33 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env, start, end, inbox, stop_after)`: starts a task running `body` with a
+/// `fennec_launch(body, env, start, end, inbox)`: starts a task running `body` with a
 /// copy of `env`, a block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's
-/// channel or 0, and `stop_after` its bound in nanos or -1 (see `threads::Launcher`), and gives back
-/// the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
-pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64, stop_after: i64) -> i64 {
+/// channel or 0, and gives back the number `fennec_launch_end` takes. Fails only when there's no
+/// pool to run it on.
+pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
     };
     let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
-    let stop_after = u64::try_from(stop_after).ok().map(Duration::from_nanos);
-    launch_at(pool, body, env, Started { site, inbox, stop_after })
+    launch_at(pool, body, env, Started { site, inbox })
 }
 
 /// `launch_at`, for a test, from no place in the source.
 #[cfg(test)]
 pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64) -> i64 {
-    launch_at(pool, body, env, Started { site: Span::default(), inbox: 0, stop_after: None })
+    launch_at(pool, body, env, Started { site: Span::default(), inbox: 0 })
 }
 
-/// Where a task was launched, its inbox's channel or 0, and its `stop_after`, if it has one.
+/// Where a task was launched, and its inbox's channel or 0.
 struct Started {
     site: Span,
     inbox: i64,
-    stop_after: Option<Duration>,
 }
 
 /// `launch`, on `pool` unless this is a task on a worker, which launches beside itself.
-fn launch_at(
-    pool: &'static Pool,
-    body: TaskBody,
-    env: i64,
-    Started { site, inbox, stop_after }: Started,
-) -> i64 {
+fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, Started { site, inbox }: Started) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -210,7 +203,7 @@ fn launch_at(
     let number = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
     let stop = Arc::new(AtomicU8::new(0));
     let by = threads::Launcher::here();
-    let under = threads::Launcher::under(&by, false, stop_after);
+    let under = threads::Launcher::under(&by);
     let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop), Arc::clone(&under));
     let launched = Arc::new(Launched {
         number,
@@ -277,11 +270,18 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
     if launched.inbox != 0 {
         super::super::channels::channel_close(launched.inbox);
     }
-    // Its launcher may be waiting on it, in a channel, inside the block that launched it. Once one
-    // of its tasks has crashed or failed, and nothing else under it can change what it waits on,
-    // that wait ends, rather than for good, and the block's end says how each did. Until then it
-    // goes on, for what the others send.
-    launched.under.ended(how == CRASHED || how == FAILED);
+    // Failed or crashed, it stops the code that launched it, whose waits are cut short, so that
+    // code comes to the task's block's end, where the failure comes out. The tasks that code
+    // launched after this one, in blocks inside this one's, are stopped now: they're the block's
+    // other tasks, and the code may be computing, not waiting, so it would stop them only later.
+    // Every block in it has ended, so each of its own tasks' failures has been said there: one
+    // that hasn't is a block's end that was never reached.
+    debug_assert!(launched.under.all_said(), "a task ended with a failure of a task it launched unsaid");
+    let failed = how == CRASHED || how == FAILED;
+    launched.under.ended(failed);
+    if failed && !crate::replay::replaying() {
+        stop_those_launched_after(launched);
+    }
     if env != 0 {
         attempt(|state: &mut State| {
             // What it was given was made on the thread that launched it.
@@ -313,6 +313,23 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
         launched.pool.run_on(at, Box::new(move |io: &mut Io| io.wake_token(token)));
     }
     0
+}
+
+/// Stops each task that the code which launched `failed` launched after it, with its block still to
+/// end: launched inside `failed`'s block, it's one of that block's other tasks. In the order they
+/// were launched, so they're stopped the same way each time.
+fn stop_those_launched_after(failed: &Launched) {
+    let mut later: Vec<Arc<Launched>> = tasks(|tasks| {
+        tasks
+            .values()
+            .filter(|other| Arc::ptr_eq(&other.launcher, &failed.launcher) && other.number > failed.number)
+            .cloned()
+            .collect()
+    });
+    later.sort_unstable_by_key(|other| other.number);
+    for other in later {
+        stop(&other, threads::STOPPING);
+    }
 }
 
 /// How a task that failed as a crash does ends. Stopped, it ends quietly. Otherwise its failure is
@@ -375,8 +392,44 @@ pub extern "C" fn launch_end(task: i64, stop_after_ns: i64, failed: i64, failure
     // before any other wait: a program stopped while it waits here has said what it had to say.
     super::super::write_kept_output();
     let outcome = wait_for(&launched, deadline);
+    // Its failure is said here, so the code that launched it is stopped by it no longer: it goes on
+    // past the block with the failure, rather than being cut short at the block's end.
+    let gave_failure = outcome.how == CRASHED || outcome.how == FAILED;
+    if gave_failure {
+        launched.launcher.failure_said();
+        if replaying {
+            crate::replay::a_task_failed();
+        }
+        // In the cleanup of a block a crash ended, the crash may end here: the stop this failure
+        // caused. The cleanup's end says whether it does (`cleanup::crash_caught`).
+        if failed != 0 && !replaying && threads::cleaning_up() && threads::may_catch_here() {
+            launched.launcher.catch_noted();
+        }
+    }
+    let mut how = outcome.how;
+    let mut failure_value = outcome.failure;
+    let mut let_go = 0;
     match held {
-        Some(held) => super::super::fail_with(held),
+        // A crash in flight as the block ended goes on. A failure the task gave back can't go with
+        // it, so it's a note on the crash, and its value is let go of.
+        Some(mut held) => {
+            if gave_failure {
+                let said = if how == CRASHED {
+                    "a task launched in it crashed too"
+                } else {
+                    "a task launched in it failed too"
+                };
+                held.message.push_str("\nnote: ");
+                held.message.push_str(said);
+                how = ENDED;
+                let_go = std::mem::take(&mut failure_value);
+            }
+            super::super::fail_with(held);
+        }
+        // A failure given back is never cut short here as well: the failure would be lost, with its
+        // value and the block's channel. Nor is the end of a block that failed, by a stop that came
+        // from a failure: what's in flight goes on to the next block out.
+        None if gave_failure || (failed != 0 && threads::stopped_by_a_failure()) => {}
         // Stopped or cancelled while it waited, as its recording says.
         None if replaying => {
             if !crate::replay::stopped_in_as_recorded(crate::replay::StoppedIn::BlockEnd) {
@@ -407,11 +460,15 @@ pub extern "C" fn launch_end(task: i64, stop_after_ns: i64, failed: i64, failure
             }
         }
     });
-    *failure = i64::try_from(outcome.failure).unwrap_or(0);
-    if outcome.how == CRASHED || outcome.how == FAILED {
-        launched.launcher.crash_said(&launched.under);
+    // Taken as this code's own above, the value's let go of now.
+    if let_go != 0 {
+        attempt(|state: &mut State| {
+            heap::release(state, let_go);
+            Ok(())
+        });
     }
-    outcome.how
+    *failure = i64::try_from(failure_value).unwrap_or(0);
+    how
 }
 
 /// Cuts short every wait the task's in, and each it comes to: at `threads::STOPPING`, unless it's
@@ -434,18 +491,14 @@ fn stop(launched: &Arc<Launched>, level: u8) {
     );
 }
 
-/// How long a stopped task's cleanup after a crash may still wait, before it's stopped hard: a
-/// rollback over the network, say. A cleanup can't hold a program's end up for longer.
-const CLEANUP_GRACE: Duration = Duration::from_secs(1);
-
 /// Waits for the task to end, stopping it at `deadline`, and hard once its grace is up: parked, in a
-/// task that can, and otherwise blocking. A launcher that's stopped itself stops its task at once.
+/// task that can, and otherwise blocking. A launcher that's stopped itself stops its task at once,
+/// and so does one stopped while it waits: told to, or by a failure of another task it launched.
 fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome {
-    // Waiting here, a task counts as waiting for the code above it once its own tasks do.
-    let _resting = threads::Launcher::rests_here(Some(&launched.under));
     // A replay stops nothing by the clock: a task its recording stopped hard stops itself there.
-    if launched.stop.load(Ordering::Acquire) > 0 && !crate::replay::replaying() {
-        deadline = Some(Instant::now() + CLEANUP_GRACE);
+    let replaying = crate::replay::replaying();
+    if launched.stop.load(Ordering::Acquire) > 0 && !replaying {
+        deadline = Some(Instant::now() + threads::CLEANUP_GRACE);
     }
     loop {
         let mut end = launched.end.lock().unwrap_or_else(PoisonError::into_inner);
@@ -453,10 +506,33 @@ fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome 
             let End::Ended(outcome) = std::mem::replace(&mut *end, End::Taken) else { continue };
             return outcome;
         }
+        let here = (super::can_park(), super::super::parallel::here());
+        let token = super::next_token();
+        // How a failure of another task the waiting code launched wakes this wait: said before the
+        // look at whether the code's stopped, so one that comes between is never missed.
+        let _said = if let (true, Some((pool, at))) = here {
+            threads::Launcher::waiting_here(move || {
+                pool.run_on(at, Box::new(move |io: &mut Io| io.wake_token(token)));
+            })
+        } else {
+            let waking = Arc::downgrade(launched);
+            threads::Launcher::waiting_here(move || {
+                if let Some(launched) = waking.upgrade() {
+                    let _end = launched.end.lock().unwrap_or_else(PoisonError::into_inner);
+                    launched.ended.notify_all();
+                }
+            })
+        };
+        // Stopped, the code waiting here stops its task, and waits for it all the same.
+        if !replaying && launched.stop.load(Ordering::Acquire) == 0 && threads::stopped() {
+            drop(end);
+            stop(launched, threads::STOPPING);
+            deadline = Some(Instant::now() + threads::CLEANUP_GRACE);
+            continue;
+        }
         // With no time limit, it's a stuck wait, which leaves a note for the deadlock check.
         let on = || Arc::clone(launched) as Arc<dyn Awaited>;
-        let parked = if let (true, Some((_, at))) = (super::can_park(), super::super::parallel::here()) {
-            let token = super::next_token();
+        let parked = if let (true, Some((_, at))) = here {
             *end = End::Running(Some((at, token)));
             drop(end);
             let stuck = deadline.is_none().then(|| Note::parked(on(), Kind::BlockEnd));
@@ -474,7 +550,7 @@ fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome 
                 continue;
             }
             // Counted with the end held, so the task's end, which takes it, comes before or after.
-            let look = deadlock::thread_waits(Note::parked(on(), Kind::BlockEnd).blocking(), false);
+            let look = deadlock::thread_waits(Note::parked(on(), Kind::BlockEnd).blocking(), true);
             let end = if look {
                 // The check looks at this task's end, so it's let go of meanwhile, and looked at
                 // again after: an end that came then has told no one.
@@ -506,7 +582,7 @@ fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome 
         if matches!(parked, Some(Parked::TimedOut | Parked::Cancelled)) || late {
             if launched.stop.load(Ordering::Acquire) == 0 {
                 stop(launched, threads::STOPPING);
-                deadline = Some(Instant::now() + CLEANUP_GRACE);
+                deadline = Some(Instant::now() + threads::CLEANUP_GRACE);
             } else {
                 stop(launched, threads::STOPPED_HARD);
                 deadline = None;

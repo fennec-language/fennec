@@ -1,0 +1,27 @@
+# A cleanup after the stop may still wait, for a second from the failure: a short one finishes, and
+# a long one is cut short when the second is up. Either way the failure comes out of the line.
+from std.concurrent import Crashed
+from std.time import Duration
+
+error Refused:
+    code: int
+
+def refusing(clock: Clock) fails Refused:
+    clock.sleep(20ms)
+    fail Refused(code=4)
+
+def held(clock: Clock, stdout: Stdout, cleanup: Duration) -> with int:
+    lend 1 except:
+        clock.sleep(cleanup)
+        stdout.print("cleaned up")
+
+def guarded(clock: Clock, stdout: Stdout, cleanup: Duration) fails Crashed | Refused:
+    with launch(() => refusing(clock))?:
+        with held(clock, stdout=stdout, cleanup=cleanup) as one:
+            clock.sleep(10s)
+            stdout.print("never", one)
+
+def main(clock: Clock, stdout: Stdout):
+    for cleanup in [50ms, 5s]:
+        guarded(clock, stdout=stdout, cleanup=cleanup) except why:
+            stdout.print(f"failed: {why}")

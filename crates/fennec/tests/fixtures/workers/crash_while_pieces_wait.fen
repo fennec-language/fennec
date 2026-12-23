@@ -9,7 +9,8 @@ def child(clock: Clock):
 def waits(number: int, between: Channel[int]) -> int:
     return between.receive() else -1 - number
 
-# Launches a task, then waits in a comprehension for messages that never come.
+# Launches a task, then waits in a comprehension for messages that never come, until the task's
+# crash stops this code, its pieces with it, and the crash comes out of the `with launch` line.
 def both(between: Channel[int], clock: Clock, stdout: Stdout) fails Crashed:
     with launch(() => child(clock))?:
         got = [waits(number, between=between) for number in parallel(range(2))]

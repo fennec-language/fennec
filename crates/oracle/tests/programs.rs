@@ -5473,17 +5473,20 @@ const RACING: &str = "
                     hits.send(2)?
         ";
 
-/// A task that crashes cuts short every wait its block is in, as a closed channel does, so a
-/// receive in the block, itself or in each of its `parallel` pieces, gives `None` and the block
-/// reaches its end, where the crash comes out. A wait the block starts after the crash is cut
-/// short too. The same from main and from a task. What it prints is what the compiled program
-/// printed (`workers/crash_while_pieces_wait.fen`).
+/// A task that crashes stops its block's code: the wait it's in is cut short, failing as stopped,
+/// and the crash comes out of the `with launch` line. A wait the block starts after the crash is cut
+/// short too. With the code waiting in a `parallel` call's pieces, each piece is cut short, which
+/// the oracle refuses: a round that crashes after the rounds after it ran beside it
+/// (`workers/crash_while_pieces_wait.fen`).
 #[test]
-fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
-    let (printed, ended) =
-        ran(include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.fen"));
-    assert_eq!(ended, Ended::Exited(0), "{printed}");
-    assert_eq!(printed, include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.out"));
+fn a_crashing_task_stops_its_block_s_code() {
+    let (_, ended) = ran(include_str!("../../fennec/tests/fixtures/workers/crash_while_pieces_wait.fen"));
+    assert_eq!(
+        ended,
+        Ended::Unsupported(
+            "a `parallel` round that stops the call after the rounds after it ran beside it".to_owned()
+        )
+    );
     prints(
         "
         from std.concurrent import Channel, Crashed, channel
@@ -5503,9 +5506,9 @@ fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
                     stdout.print(f'{why}')
             stdout.print('done')
         ",
-        "block gave -1\nthe task crashed\ndone\n",
+        "the task crashed\ndone\n",
     );
-    // A send waiting for room is cut short as a closed channel's: it fails with `Closed`.
+    // A send waiting for room is cut short as any wait is: the code ends at the block.
     prints(
         "
         from std.concurrent import Channel, Closed, Crashed, channel
@@ -5529,18 +5532,17 @@ fn a_crashing_task_cuts_short_every_wait_its_block_is_in() {
                     stdout.print(f'{why}')
             stdout.print('done')
         ",
-        "second send closed\nblock ends\nthe task crashed\ndone\n",
+        "the task crashed\ndone\n",
     );
 }
 
-/// A task that fails cuts short every wait its block is in, as a crash does, as the runtime has
-/// it: its launcher, waiting for a reply it will never send while still holding a sender of the
-/// replies itself, takes `None`, and the failure comes out where the block ends. A send waiting
-/// for room fails with `Closed`. The oracle cut short waits only for a crash, and refused these as
-/// hangs, as it refused 2 of 200 random programs from `fennec-fuzz`. What it prints is what the compiled
-/// program printed (`workers/failed_while_its_launcher_waits.fen`).
+/// A task that fails stops its block's code, as a crash does, as the runtime has it: its launcher,
+/// waiting for a reply it will never get though it holds a sender of the replies itself, is cut
+/// short there, and so is a send waiting for room, and the failure comes out of the `with launch`
+/// line. What it prints is what the program prints by `docs/language.md`
+/// (`workers/failed_while_its_launcher_waits.fen`).
 #[test]
-fn a_failing_task_cuts_short_every_wait_its_block_is_in() {
+fn a_failing_task_stops_its_block_s_code() {
     let (printed, ended) =
         ran(include_str!("../../fennec/tests/fixtures/workers/failed_while_its_launcher_waits.fen"));
     assert_eq!(ended, Ended::Exited(0), "{printed}");
@@ -5548,6 +5550,185 @@ fn a_failing_task_cuts_short_every_wait_its_block_is_in() {
         printed,
         include_str!("../../fennec/tests/fixtures/workers/failed_while_its_launcher_waits.out")
     );
+}
+
+/// What the programs of `a_failure_stops_the_blocks_other_tasks` share.
+const STOPPING: &str = r#"
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
+
+error Refused:
+    code: int
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+def refuses() fails Refused:
+    fail Refused(code=3)
+
+def held(name: str, stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print("cleaned", name)
+
+def reads(silent: Channel[int], stdout: Stdout):
+    got = silent.receive()
+    stdout.print("never", got)
+
+def main(clock: Clock, stdout: Stdout):
+    with channel[int](size=1) as silent, channel[int](size=1) as other:
+        top(silent, other=other, stdout=stdout, clock=clock) except why:
+            stdout.print(f"failed: {why}")
+    stdout.print("done")
+"#;
+
+/// How a program made of `STOPPING` and `rest`, its `top`, runs.
+fn stopping(rest: &str) -> (String, Ended) {
+    ran(&format!("{STOPPING}{rest}"))
+}
+
+/// A task's failure stops its block's other tasks, and so does a block that fails: one that's only
+/// waiting is cut short where it waits, its own block's task with it, each cleanup running, and it
+/// ends quietly. Each prints what the compiled program does at 1, 4 and 16 threads (#3273).
+#[test]
+fn a_failure_stops_the_blocks_other_tasks() {
+    let cases = [
+        // Launched inside the crashed task's block, waiting on a channel nothing sends to.
+        (
+            r#"
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Crashed:
+    with launch(() => crasher())?:
+        with launch(() => reads(silent, stdout))?:
+            stdout.print("never", other.receive())
+"#,
+            "failed: the task crashed\ndone\n",
+        ),
+        // The code is at the inner block's end, waiting for its task.
+        (
+            r#"
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Crashed | Refused:
+    with launch(() => refuses())?:
+        with launch(() => reads(silent, stdout))?:
+            pass
+        stdout.print("never past", other.receive())
+"#,
+            "failed: Refused(code=3)\ndone\n",
+        ),
+        // Launched before the failed one, and waiting in a block of its own for a task of its own.
+        (
+            r#"
+def cleaning(silent: Channel[int], stdout: Stdout):
+    with held("task", stdout) as one:
+        stdout.print("never", silent.receive(), one)
+
+def middle(silent: Channel[int], stdout: Stdout) fails Crashed:
+    with launch(() => cleaning(silent, stdout))?:
+        pass
+    stdout.print("never past")
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Crashed | Refused:
+    with launch(() => middle(silent, stdout))?:
+        with launch(() => refuses())?:
+            stdout.print("never", other.receive())
+"#,
+            "cleaned task\nfailed: Refused(code=3)\ndone\n",
+        ),
+        // The inbox closes before its task is stopped, so what was sent is read and the loop ends.
+        (
+            r#"
+def listening(inbox: Inbox[int], stdout: Stdout):
+    for number in inbox:
+        stdout.print("heard", number)
+    stdout.print("inbox ended")
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch((inbox) => listening(inbox, stdout))? as sends:
+        sends.send(1)?
+        sends.send(2)?
+        fail Refused(code=9)
+"#,
+            "heard 1\nheard 2\ninbox ended\nfailed: Refused(code=9)\ndone\n",
+        ),
+        // Waiting for room.
+        (
+            r#"
+def fills(out: Channel[int], stdout: Stdout) fails Closed:
+    out.send(1)?
+    out.send(2)?
+    stdout.print("never sent")
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => fills(other, stdout))?:
+        with launch(() => refuses())?:
+            stdout.print("never", silent.receive())
+"#,
+            "failed: Refused(code=3)\ndone\n",
+        ),
+    ];
+    for (rest, expected) in cases {
+        assert_eq!(stopping(rest), (expected.to_owned(), Ended::Exited(0)), "{rest}");
+    }
+}
+
+/// Where a wait of what a failure stops could have ended before the stop or after it, the program
+/// is refused, as what it prints hangs on time: a message another task sends beside the failure, a
+/// block's end beside it, a sleep, and a wait that could still time out.
+#[test]
+fn a_stop_that_could_come_before_a_wait_or_after_it_is_refused() {
+    let by_time = "a stop that could come before a wait ends or after it, which hangs on time";
+    let cases = [
+        r#"
+def sends(out: Sender[int]) fails Closed:
+    out.send(1)?
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => sends(other.sender()))?:
+        with launch(() => refuses())?:
+            stdout.print("got", other.receive())
+            _ = silent.receive()
+"#,
+        r#"
+def quick():
+    pass
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Refused | Crashed:
+    with launch(() => refuses())?:
+        with launch(() => quick())?:
+            pass
+        stdout.print("past it")
+"#,
+        r#"
+def sleeps(clock: Clock, stdout: Stdout):
+    clock.sleep(1ms)
+    stdout.print("slept")
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Refused | Crashed:
+    with launch(() => sleeps(clock, stdout))?:
+        fail Refused(code=1)
+"#,
+        r#"
+def times_out(silent: Channel[int], out: Sender[int]) fails Closed:
+    _ = silent.receive_within(1s) except TimedOut(): 0
+    out.send(1)?
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => times_out(silent, other.sender()))?:
+        with launch(() => refuses())?:
+            stdout.print("got", other.receive())
+"#,
+    ];
+    for rest in cases {
+        let (_, ended) = stopping(rest);
+        assert_eq!(ended, Ended::Unsupported(by_time.to_owned()), "{rest}");
+    }
+    let (_, ended) = stopping(
+        r"
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Refused | Crashed:
+    with launch(() => crasher())?:
+        with launch(() => refuses())?:
+            _ = silent.receive()
+",
+    );
+    assert_eq!(ended, Ended::Unsupported("two failures stopping the same tasks".to_owned()));
 }
 
 /// A task that ends with messages left in its inbox: whether its launcher's sends of them came
@@ -5585,7 +5766,11 @@ fn a_task_ending_with_messages_left_runs_where_every_order_ends_the_same() {
         ");
     assert_eq!(
         ended,
-        Ended::Unsupported("a `with launch` block that fails, which cuts its task short at once".to_owned())
+        Ended::Unsupported(
+            "what it prints, or how it ends, hangs on the order its tasks' messages come in: \
+             line 2 is nothing in one order and \"the channel is closed\" in another"
+                .to_owned()
+        )
     );
     let (_, ended) = ran("
         from std.concurrent import Closed, Crashed, Inbox

@@ -1735,13 +1735,11 @@ fn a_stop_reaches_the_pieces_a_task_s_comprehension_waits_for() -> std::io::Resu
     Ok(())
 }
 
-/// A crash of a task cuts short the waits of the code that launched it, once nothing else under
-/// that code is at work, so that code reaches its block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
-/// its pieces', on other threads: they're cut short the same way, from `main` and from a task.
-/// From `main` they never were, and the program hung: the pieces waited for good on a channel while
-/// `main` waited for them.
+/// A launched task that crashes stops the code that launched it, where that code is waiting in a
+/// comprehension: the waits are its pieces', on other threads, and each is cut short, so the code
+/// ends at the `with launch` line, where the crash comes out. The same from `main` and from a task.
 #[test]
-fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> std::io::Result<()> {
+fn a_crash_of_a_launched_task_stops_the_pieces_its_launcher_waits_for() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }
@@ -1751,8 +1749,7 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     std::fs::create_dir_all(&dir)?;
     let source = include_str!("fixtures/workers/crash_while_pieces_wait.fen");
     let built = build_on_threads(&dir, source, "crash_while_pieces_wait")?;
-    let wanted = "pieces gave [-1, -2]\nmain: the task crashed\n\
-                  pieces gave [-1, -2]\ntask: the task crashed\ndone\n";
+    let wanted = include_str!("fixtures/workers/crash_while_pieces_wait.out");
     for threads in ["1", "4", "16"] {
         let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
         assert_eq!(
@@ -1767,12 +1764,12 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     Ok(())
 }
 
-/// A launched task that fails cuts short every wait its block is in, as a crash does, once nothing
-/// else under the block is at work: its launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
-/// takes `None`, and the failure comes out where the block ends. A send waiting for room fails
-/// with `Closed`. `docs/language.md` says so, and the oracle holds the fixture to the same output.
+/// A launched task that fails stops the code that launched it, as a crash does: its launcher,
+/// waiting for a reply it will never get though it holds a sender of the replies itself, is cut
+/// short there, as is a send waiting for room, and the failure comes out of the `with launch` line.
+/// `docs/language.md` says so, and the oracle holds the fixture to the same output.
 #[test]
-fn a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in() -> std::io::Result<()> {
+fn a_failure_of_a_launched_task_stops_the_code_that_launched_it() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }
@@ -1808,43 +1805,16 @@ macro_rules! workers_fixture {
     };
 }
 
-/// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
-const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
-    workers_fixture!("crash_loses_nothing_the_others_send"),
-    workers_fixture!("crash_in_a_job_runner"),
-    workers_fixture!("crash_then_requests_and_replies"),
-    workers_fixture!("crash_then_a_pool_take"),
-    workers_fixture!("crash_beside_a_parallel_call"),
-    workers_fixture!("crash_beside_nested_launches"),
-    workers_fixture!("crash_with_a_full_inbox_beside_a_ticker"),
-    workers_fixture!("crash_then_a_timed_receive_beside_a_ticker"),
-    workers_fixture!("crash_with_senders_waiting_for_room"),
-    workers_fixture!("crash_then_a_thousand_pool_borrows"),
-    workers_fixture!("crash_beside_workers_borrowing_from_a_pool"),
-    workers_fixture!("crash_beside_heartbeats"),
-    workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
-    workers_fixture!("crash_beside_a_sleeping_worker"),
-    workers_fixture!("crash_beside_a_socket_read"),
-    workers_fixture!("crash_closes_its_inbox_beside_a_working_task"),
-];
-
-/// The fixtures `a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long`
-/// runs.
-const BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 5] = [
-    workers_fixture!("crash_beside_a_bounded_socket_read"),
-    workers_fixture!("crash_beside_a_bounded_task_and_what_it_launched"),
-    workers_fixture!("crash_beside_a_server_and_three_batches"),
-    workers_fixture!("crash_heard_from_an_unbounded_worker_past_a_bound"),
-    workers_fixture!("crash_cuts_a_parallel_call_s_waits_at_a_bound"),
-];
-
-/// The fixtures `a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer` runs: in each,
-/// something must happen before a bound, so the bound is a second, which a busy machine's late wake
-/// can't push it past. They take a few seconds each, so they're a test of their own.
-const SECOND_BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 3] = [
-    workers_fixture!("crash_beside_a_bounded_computing_task"),
-    workers_fixture!("crash_then_a_bounded_task_launched_after_it"),
-    workers_fixture!("crash_then_timed_receives_beside_a_bound"),
+/// The fixtures `a_task_s_failure_stops_its_block_and_comes_out_of_its_line` runs.
+const STOPPED_FIXTURES: [(&str, &str, &str); 8] = [
+    workers_fixture!("stop_cuts_a_sleep"),
+    workers_fixture!("stop_computes_to_its_next_wait"),
+    workers_fixture!("stop_passes_an_outer_task"),
+    workers_fixture!("failed_inside_a_task"),
+    workers_fixture!("stop_reaches_the_block_s_other_tasks"),
+    workers_fixture!("stop_gives_cleanups_a_grace"),
+    workers_fixture!("stop_waits_for_a_computing_task"),
+    workers_fixture!("round_crash_beside_round"),
 ];
 
 /// Builds each of `fixtures` in a folder named for `named`, and runs it at 1, 4 and 16 threads, each
@@ -1871,30 +1841,19 @@ fn each_runs_as_pinned(named: &str, fixtures: &[(&str, &str, &str)]) -> std::io:
     Ok(())
 }
 
-/// A task launched with `stop_after` keeps a crashed block's waits open for at most that long after
-/// the crash: past it, a `receive` gives `None` though the task's still running, and the block ends
-/// with `Crashed`. Past its bound, nothing under it counts either. Nothing's stopped: a server
-/// launched first outlives three batches whose workers crash, and answers after them. A worker with
-/// no `stop_after` is heard for as long as it works, and the ranges of the launcher's `parallel`
-/// call are cut with it. Before, a task at work that never ended held the waits for good.
+/// A task that fails or crashes stops its block's code at once, and its failure comes out of the
+/// `with launch` line: a sleep is cut short; code that's computing runs on to its next wait; a
+/// failure passing out through an outer block stops that block's task; the block's other tasks stop
+/// though its code's computing; a cleanup after the stop may wait for a second, and is cut short
+/// after; the block's end still waits for a task that's computing; and one server round's task
+/// crashing stops only that round (#3238). `docs/language.md` says so, and each output is worked
+/// out from it.
 #[test]
-fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long() -> std::io::Result<()> {
+fn a_task_s_failure_stops_its_block_and_comes_out_of_its_line() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
         return Ok(());
     }
-    each_runs_as_pinned("crash-bounded", &BOUNDED_CRASH_FIXTURES)
-}
-
-/// After a crash, a task with `stop_after` is heard until its bound and no longer: what a computing
-/// task sends before it comes through, a task launched after the crash is heard for its bound from
-/// its own launch, and a timed receive shorter than the bound times out by its own limit, while a
-/// longer one gives `None` at the bound.
-#[test]
-fn a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer() -> std::io::Result<()> {
-    if !ready() || !threads_runtime_built() {
-        return Ok(());
-    }
-    each_runs_as_pinned("crash-bounded-second", &SECOND_BOUNDED_CRASH_FIXTURES)
+    each_runs_as_pinned("stopped-blocks", &STOPPED_FIXTURES)
 }
 
 /// A task that returns closes its inbox, as one that crashes or fails does: a send to it fails with
@@ -1908,53 +1867,6 @@ fn a_task_s_inbox_closes_when_it_returns() -> std::io::Result<()> {
         "inbox-on-return",
         &[workers_fixture!("returned_task_closes_its_inbox_beside_a_ticker")],
     )
-}
-
-/// A crash in a server's round cuts short that round's waits alone: another round on the same worker,
-/// waiting for its own task's answer, still gets it. On one thread, every round shared its worker's
-/// launcher, so the other round's `receive` gave `None` (#3238).
-#[test]
-fn a_crash_in_one_server_round_leaves_another_s_waits_alone() -> std::io::Result<()> {
-    if !ready() || !threads_runtime_built() {
-        return Ok(());
-    }
-    each_runs_as_pinned("round-crash", &[workers_fixture!("round_crash_beside_round")])
-}
-
-/// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
-/// and its waits end as a closed channel's do once none of those is still at work, each having
-/// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says
-/// so. Each fixture is the reviewer's case or the first-hour job runner's. Cut short as soon as a
-/// task crashed, `main` found its channel empty while the others were at work, and lost what they
-/// sent: all 60 answers of the seeded rounds at 1 thread; a pool's borrows failed with `Closed`, or
-/// with three workers borrowing, a keeper waited for good; tasks still sending on a channel of one
-/// ended in a deadlock report. A task computing, or reading a socket, is still at work, and keeps
-/// the waits going: a timed receive times out. The crashed task's inbox closes at its crash, so a
-/// send to it fails with `Closed` at once, where it went on until another working task ended.
-#[test]
-fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Result<()> {
-    if !ready() || !threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = fennec_temp::Temp::at(
-        std::env::temp_dir().join(format!("fennec-parallel-crash-hears-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&dir)?;
-    for (name, source, wanted) in CRASH_FIXTURES {
-        let built = build_on_threads(&dir, source, name)?;
-        for threads in ["1", "4", "16"] {
-            let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
-            assert_eq!(
-                ran.status.code(),
-                Some(0),
-                "{name} on {threads} threads: {}",
-                String::from_utf8_lossy(&ran.stderr)
-            );
-            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name} on {threads} threads");
-        }
-    }
-    std::fs::remove_dir_all(&dir)?;
-    Ok(())
 }
 
 /// A launched task can serve: its rounds read what it gave them, and other tasks on its worker go on

@@ -407,7 +407,8 @@ fn in_stmts(body: &[Stmt], name: &str, written: &mut Vec<u32>, made: &mut Vec<u3
             }
             StmtKind::While { body: block, .. }
             | StmtKind::For { body: block, .. }
-            | StmtKind::With { body: block, .. } => in_stmts(block, name, written, made),
+            | StmtKind::With { body: block, .. }
+            | StmtKind::Lend { otherwise: block, .. } => in_stmts(block, name, written, made),
             StmtKind::OnFailure { cleanup, body: block, .. } => {
                 in_stmts(cleanup, name, written, made);
                 in_stmts(block, name, written, made);

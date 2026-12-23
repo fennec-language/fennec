@@ -665,3 +665,10 @@ fn a_way_out_in_a_loops_own_line_needs_a_loop_around_it() {
     assert_eq!(found(inside), empty);
     assert_eq!(found("for n in items:\n    stdout.print(first(items) else break)\n    items = [n]\n"), empty);
 }
+
+/// A loop in a `with` source's `except:` block is held to the same.
+#[test]
+fn a_loop_in_a_lends_except_block_cant_change_what_it_goes_over() {
+    let program = "def opening(stdout: Stdout) -> with int:\n    mut names = [\"ash\"]\n    lend 1 except:\n        for name in names:\n            names.append(name)\n        stdout.print(names)\n\ndef main(stdout: Stdout):\n    with opening(stdout) as n: stdout.print(n)\n";
+    assert_eq!(problems(program), ["you can't change `names` while looping over it @ names.append(name)"]);
+}

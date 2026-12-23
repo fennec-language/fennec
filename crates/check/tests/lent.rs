@@ -3,7 +3,7 @@
 //! an arrow function kept outside it. A second name for it in the block is fine, and so are reading
 //! it, handing it to a function and building values from what's read from it.
 
-use crate::problems;
+use crate::{in_main, problems};
 
 /// A source the program writes, lending a `Tx` to its caller's block, and a struct holding one.
 const STORE: &str = "
@@ -420,4 +420,29 @@ fn an_interfaces_source_runs_from_a_generic_function_not_a_method() {
                        with repo.db.transaction()? as tx:\n        return tx.log\n    return \"\"\n";
     let empty: [&str; 0] = [];
     assert_eq!(source(in_function), empty);
+}
+
+/// What's wrong in a `with` source's `except:` block is what's wrong in any function's body: each
+/// pass that walks statements walks that block too.
+#[test]
+fn a_lends_except_block_is_held_to_what_a_body_is() {
+    let wrong = [
+        "mut items = [1, 2]\nfor x in items:\n    items.append(x)\nstdout.print(items)\n",
+        "mut items = [1, 2]\nfor i in range(2):\n    mut own = items\n    own.append(i)\nstdout.print(items)\n",
+        "mut total = 0\nfor i in parallel(range(3)):\n    total += i\nstdout.print(total)\n",
+        "if True:\n    y = 2\nstdout.print(y)\n",
+        "x = 1\nx = 2\nstdout.print(x)\n",
+        "x: Missing = 1\nstdout.print(x)\n",
+        "x = missing(1)\nstdout.print(x)\n",
+        "mut kept = list[int]()\nkept.append(\"a\")\nstdout.print(kept)\n",
+        "break\n",
+    ];
+    for body in wrong {
+        let inside: String = body.lines().flat_map(|line| ["        ", line, "\n"]).collect();
+        let found = problems(&format!(
+            "def opening(stdout: Stdout) -> with int:\n    lend 1 except:\n{inside}\ndef main(stdout: Stdout):\n    with opening(stdout) as n: stdout.print(n)\n"
+        ));
+        assert!(!found.is_empty(), "{body}");
+        assert_eq!(found, in_main(body), "{body}");
+    }
 }

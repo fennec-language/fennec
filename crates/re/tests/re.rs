@@ -127,6 +127,8 @@ fn a_repeat_ends_at_a_time_round_that_takes_nothing() {
     assert_eq!(search("(|a)+", "aab"), Some(String::new()));
     assert_eq!(search("c(|a+a?.)*.b", "cabacb"), Some("cab".into()));
     assert_eq!(search("(a|b??)*c", "abc"), Some("abc".into()));
+    assert_eq!(search("(a??)*", "aa"), Some(String::new()));
+    assert_eq!(search("(?:a??)+b?", "aab"), Some(String::new()));
     assert_eq!(search("(?:a?)*?b", "aab"), Some("aab".into()));
 }
 

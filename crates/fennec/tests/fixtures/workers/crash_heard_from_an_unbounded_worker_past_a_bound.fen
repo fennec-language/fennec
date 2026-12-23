@@ -24,9 +24,9 @@ def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetE
         port = server.port
         started = clock.now()
         with (
-            launch(() => crasher())? as broken,
-            launch(() => reads(net, port), stop_after=200ms)? as reader,
-            launch(() => works(clock, results.sender()))? as worker,
+            launch(() => crasher())?,
+            launch(() => reads(net, port), stop_after=200ms)?,
+            launch(() => works(clock, results.sender()))?,
         ):
             heard = results.receive()
             took = clock.now() - started

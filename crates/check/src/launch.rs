@@ -12,7 +12,6 @@ use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, FnDef, Item, Span, Stmt, Wi
 
 use crate::function::FnCx;
 use crate::infer::Hole;
-use crate::stmt::Flow;
 use crate::types::{Type, a};
 
 /// What to do instead of handing a generator to a task or a `shared` value.
@@ -345,66 +344,57 @@ impl FnCx<'_> {
         }
     }
 
-    /// A `with` block's body, checked. Where its value is a launch whose task takes no inbox and
-    /// it names one, a problem where that name is read says why it holds nothing.
-    pub(crate) fn with_body(
-        &mut self,
-        (value, names): (&Expr, &[WithName]),
-        body: &[Stmt],
-        used: bool,
-    ) -> Flow {
-        let nothing = self.lent_nothing(value, names);
-        let flow = self.stmts(body, used);
-        self.say_why_nothing(nothing);
-        flow
+    /// `with launch(...) as name:` where the task takes no inbox is refused, saying so: `as` names
+    /// the sending end of a task's inbox, and there's none. Says which of a `with`'s names are.
+    pub(crate) fn names_no_inbox(&mut self, names: &[WithName], items: &[&Expr], body: &[Stmt]) -> Vec<bool> {
+        let nothing: Vec<bool> =
+            items.iter().map(|item| self.launched_with_no_inbox(item).is_some()).collect();
+        let mut read: Vec<&str> = Vec::new();
+        fennec_syntax::read::in_stmts(body, &mut |expr| {
+            if let ExprKind::Name(name) = &expr.kind {
+                read.extend(names.iter().map(|held| held.name.as_str()).filter(|held| held == name));
+            }
+        });
+        // Every value of a `with` is named or none is, so names come off only together.
+        let unnamed = nothing.iter().all(|nothing| *nothing) && read.is_empty();
+        for (held, item) in names.iter().zip(items) {
+            let Some(gives) = self.launched_with_no_inbox(item) else { continue };
+            let message = format!("this task takes no inbox, so `as {}` has nothing to name", held.name);
+            let refused = Diagnostic::new(message, held.span);
+            self.error(if read.contains(&held.name.as_str()) {
+                let example =
+                    if gives.is_known() && gives != Type::Unit { gives.to_string() } else { "int".to_owned() };
+                refused.with_help(format!(
+                    "a task gives back no result, and `as` names the sending end of its inbox. To get a value back, send it on a channel, as `with channel[{example}](size=1) as results:`"
+                ))
+            } else if !unnamed {
+                refused.with_help("launch it in a `with` of its own, with no `as`")
+            } else if held.span.start == item.span.end + 4 {
+                refused
+                    .with_help(format!("take `as {}` off: `fennec fix` makes this change", held.name))
+                    .with_fix(Span { start: item.span.end, end: held.span.end }, "")
+            } else {
+                // Not ` as name` right after the launch, as where that's in brackets.
+                refused.with_help(format!("take `as {}` off", held.name))
+            });
+        }
+        nothing
     }
 
-    /// `with launch(...) as name:` where the task takes no inbox, so `name` holds nothing. It's
-    /// noted for the block, with how many problems were said before it and why it holds nothing,
-    /// for `say_why_nothing` when the block's checked.
-    fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
+    /// What the task of a `with` value that launches one gives back, where the task takes no inbox.
+    fn launched_with_no_inbox(&mut self, value: &Expr) -> Option<Type> {
         let call = match &value.kind {
             ExprKind::Try { value, .. } => value,
             _ => value,
         };
-        let [held] = names else { return None };
         let launch = self.checker.launches.get(&(call.span.start, call.span.end))?;
-        if launch.message.is_some() {
+        // A parameter that isn't an inbox is refused already.
+        if !matches!(&launch.task.kind, ExprKind::Lambda { params, .. } if params.is_empty()) {
             return None;
         }
-        let gives = self.checker.settled(&launch.value);
-        let example =
-            if gives.is_known() && gives != Type::Unit { gives.to_string() } else { "int".to_owned() };
-        let name = held.name.clone();
-        let why = format!(
-            "`{name}` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[{example}](size=1) as results:`"
-        );
-        self.lending_nothing.push(name.clone());
-        Some(LentNothing { name, said_before: self.checker.diagnostics.len(), why })
+        let gives = launch.value.clone();
+        Some(self.checker.settled(&gives))
     }
-
-    /// Each problem a block said at a read of the name `lent_nothing` noted for it says why that
-    /// name holds nothing, where it said only that it's nothing.
-    fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
-        let Some(LentNothing { name, said_before, why }) = noted else { return };
-        self.lending_nothing.pop();
-        let (reads, others): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.reads_of_nothing).into_iter().partition(|(read, _)| *read == name);
-        self.reads_of_nothing = others;
-        for diagnostic in self.checker.diagnostics.iter_mut().skip(said_before) {
-            if reads.iter().any(|(_, at)| *at == diagnostic.span) {
-                diagnostic.help = Some(why.clone());
-            }
-        }
-    }
-}
-
-/// The name a `with launch(...) as name:` gives where the task takes no inbox, how many problems
-/// were said before its block, and why it holds nothing.
-struct LentNothing {
-    name: String,
-    said_before: usize,
-    why: String,
 }
 
 /// A task's errors and `Crashed`, which every task can end with.

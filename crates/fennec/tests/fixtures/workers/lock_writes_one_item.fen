@@ -133,7 +133,7 @@ def crashing(lobby: shared Lobby, way: int, name: str, at: int, turn: int):
         current.numbers[name] = nothing[turn + 1]
 
 def launched(lobby: shared Lobby, way: int, name: str, at: int, turn: int) fails Crashed:
-    with launch(() => crashing(lobby, way=way, name=name, at=at, turn=turn)) as task:
+    with launch(() => crashing(lobby, way=way, name=name, at=at, turn=turn))?:
         pass
 
 ## A number for a text, the same on every machine.

@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`with launch(...)` always takes its `?`,** as `with launch(() => work())?:`, since a task can crash and a failure passes up only with `?`. Without it, a crash passed up with nothing at the line to say so, in `main`, a test and a function that says `fails Crashed`. `fennec fix` adds it.
+- **`as` on a `with launch(...)` whose task takes no inbox is refused,** since it names the sending end of an inbox that isn't there: write `with launch(() => work())?:`. The name held nothing, and reading it could stop the compiler. `fennec fix` takes it off where nothing reads it.
 - **In an editor, a variable declared again inside a block, a comprehension or an arrow function is its own.** Renaming either one in `n = 9` and `[n for n in range(3)]` changed parts of both, leaving a program that ran and did something else, and go to definition went to the outer one.
 - **A long function builds much sooner.** Build time grew with the cube of a function's length when it kept many lists, strings or dicts: a `main` of 485 lines took 40 seconds and takes 8.
 - **`std.re`: after an empty match, `find_all`, `replace` and `split` look for a longer one in the same place,** as Python's do: `Regex("a??").find_all("a")` finds `""`, `"a"` and `""`, and it went past the `a` before. And a part that takes nothing, time after time, ends its repeat: `(|a)*` matches `""` at an `a`, as Python's does.

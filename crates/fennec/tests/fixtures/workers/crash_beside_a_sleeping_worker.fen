@@ -13,10 +13,7 @@ def sleepy(clock: Clock, out: Sender[int]) fails Closed:
 
 def waited(clock: Clock, stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as results:
-        with (
-            launch(() => crasher())? as broken,
-            launch(() => sleepy(clock, results.sender()))? as sleeper,
-        ):
+        with launch(() => crasher())?, launch(() => sleepy(clock, results.sender()))?:
             heard = results.receive()
             stdout.print("heard", heard is not None)
 

@@ -12,9 +12,9 @@ def sends_four(out: Sender[int]) fails Closed:
 
 def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
     with (
-        launch(() => crasher(results.sender()))? as broken,
-        launch(() => sends_four(results.sender()))? as first,
-        launch(() => sends_four(results.sender()))? as second,
+        launch(() => crasher(results.sender()))?,
+        launch(() => sends_four(results.sender()))?,
+        launch(() => sends_four(results.sender()))?,
     ):
         for _ in range(9):
             _ = results.receive() else break

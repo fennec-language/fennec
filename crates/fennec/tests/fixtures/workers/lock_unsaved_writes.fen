@@ -58,7 +58,7 @@ def crashing(tally: shared Tally, at: int):
         held.count += values[at]
 
 def launched(tally: shared Tally, at: int) fails Crashed:
-    with launch(() => crashing(tally, at)) as task:
+    with launch(() => crashing(tally, at))?:
         pass
 
 ## A write, then a sum that overflows: the sum's check is all that's after the write.
@@ -68,7 +68,7 @@ def overflowing(tally: shared Tally, by: int):
         _ = held.count + by
 
 def overflowed(tally: shared Tally, by: int) fails Crashed:
-    with launch(() => overflowing(tally, by)) as task:
+    with launch(() => overflowing(tally, by))?:
         pass
 
 def main(stdout: Stdout):

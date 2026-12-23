@@ -27,10 +27,10 @@ def gather(
     ref got: int,
 ) fails Closed | Crashed | PoolError:
     with (
-        launch(() => crasher())? as broken,
-        launch(() => worker(links, results.sender()))? as one,
-        launch(() => worker(links, results.sender()))? as two,
-        launch(() => worker(links, results.sender()))? as three,
+        launch(() => crasher())?,
+        launch(() => worker(links, results.sender()))?,
+        launch(() => worker(links, results.sender()))?,
+        launch(() => worker(links, results.sender()))?,
     ):
         for _ in range(61):
             _ = results.receive() else break

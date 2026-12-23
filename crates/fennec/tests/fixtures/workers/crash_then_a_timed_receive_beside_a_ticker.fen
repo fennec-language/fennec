@@ -13,11 +13,12 @@ def ticker(inbox: Inbox[int]):
         if heard is None: return
 
 def waited(results: Channel[int], stdout: Stdout) fails Closed | Crashed:
-    with launch(() => crasher())? as broken, launch((inbox) => ticker(inbox))? as ticks:
-        heard = results.receive_within(Duration(nanos=200_000_000)) except TimedOut():
-            stdout.print("timed out")
-            return
-        stdout.print("heard", heard is not None)
+    with launch(() => crasher())?:
+        with launch((inbox) => ticker(inbox))? as ticks:
+            heard = results.receive_within(Duration(nanos=200_000_000)) except TimedOut():
+                stdout.print("timed out")
+                return
+            stdout.print("heard", heard is not None)
 
 def main(stdout: Stdout):
     with channel[int](size=1) as results:

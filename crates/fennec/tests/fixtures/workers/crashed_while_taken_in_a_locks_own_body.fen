@@ -33,7 +33,7 @@ def by_sum(shelf: shared Shelf, big: int, count: int, by_name: bool):
     return
 
 def ran(shelf: shared Shelf, texts: list[str], count: int, by_name: bool, sums: bool) fails Crashed:
-    with launch(() => run_one(shelf, texts=texts, count=count, by_name=by_name, sums=sums)) as task:
+    with launch(() => run_one(shelf, texts=texts, count=count, by_name=by_name, sums=sums))?:
         pass
     return
 

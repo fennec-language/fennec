@@ -370,7 +370,7 @@ export struct Net:
     ## from std.net import Response
     ##
     ## net.script("GET https://example.com/a?n=1", Response(status=200))
-    ## net.get("https://example.com/a", params={"n": "1"})?
+    ## _ = net.get("https://example.com/a", params={"n": "1"})?
     ## assert net.requests() == ["GET https://example.com/a?n=1"]
     ## ```
     @intrinsic

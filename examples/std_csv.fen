@@ -58,7 +58,7 @@ test "records use the first row's names":
     assert csv.dumps_records(["b", "a"], [{"a": "1", "c": "3"}], delimiter=";")? == "b;a\n;1\n"
 
 def problem[T](run: () -> T fails ParseError) -> str:
-    run() except why:
+    _ = run() except why:
         return why.message()
     return "no problem"
 
@@ -100,6 +100,6 @@ def main(stdout: Stdout):
     stdout.write(dumps_value)
 
 def problem_of[T](run: () -> T fails InvalidValue) -> str:
-    run() except why:
+    _ = run() except why:
         return why.message()
     return ""

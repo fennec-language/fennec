@@ -139,7 +139,7 @@ export def loads[T: Deserializable](data: bytes, limits: Limits? = None) -> T fa
             _most_empty=held.empty,
             _explain=True,
         )
-        again._header(shape_hash[T](), type_name[T]())?
+        _ = again._header(shape_hash[T](), type_name[T]())?
         read_value[T](ref again)?
 
 ## The first byte of what a `Packer` writes, `F`, which no record starts with but a header.
@@ -185,8 +185,8 @@ export struct Packer:
     ##
     ## mut names = Table[str]()
     ## gone = names.add("gone")
-    ## names.add("kept")
-    ## names.remove(gone)
+    ## _ = names.add("kept")
+    ## _ = names.remove(gone)
     ## mut out = pack.Packer.exact()
     ## out.add(names)
     ## mut src = pack.Unpacker.of(out.bytes())
@@ -1006,7 +1006,7 @@ struct PackReader:
             if self._at == before:
                 self._took_nothing()?
             if self._explain:
-                self._path.pop()
+                _ = self._path.pop()
         self._depth -= 1
         return found
 
@@ -1025,7 +1025,7 @@ struct PackReader:
             if self._at == before:
                 self._took_nothing()?
             if self._explain:
-                self._path.pop()
+                _ = self._path.pop()
         self._depth -= 1
         return found
 
@@ -1044,10 +1044,10 @@ struct PackReader:
             if self._explain:
                 self._path[len(self._path) - 1] = fields[at][0]
             return True
-        self._next.pop()
+        _ = self._next.pop()
         self._depth -= 1
         if self._explain:
-            self._path.pop()
+            _ = self._path.pop()
         return False
 
     ## Where the reader is, as messages say it.
@@ -1224,7 +1224,7 @@ struct PackByName:
 
     def _read_layout(ref self) fails ParseError:
         # The first is an int, which the slots of a `Table` saved slot for slot are read as.
-        self._made(INT)
+        _ = self._made(INT)
         self._at = 0
         mut open = list[int]()
         self._expect = self._node(ref open, 0)?
@@ -1264,7 +1264,7 @@ struct PackByName:
                 name = self._word()?
                 self._kid(node, name, ref open, depth)?
             if kind == STRUCT:
-                open.pop()
+                _ = open.pop()
         elif kind == ENUM:
             n = self._count()?
             open.append(node)
@@ -1276,7 +1276,7 @@ struct PackByName:
                     self._kid(case_name, field, ref open, depth + 1)?
                 self._kids[node].append(case_name)
                 self._names[node].append(name)
-            open.pop()
+            _ = open.pop()
         elif kind == OWN:
             self._names[node].append(self._word()?)
         elif (
@@ -1340,15 +1340,15 @@ struct PackByName:
         self._raw._deeper()?
         kind = self._kinds[node]
         if kind == INT or kind == U64:
-            self._raw._varint()?
+            _ = self._raw._varint()?
         elif kind == FLOAT:
-            self._raw._word()?
+            _ = self._raw._word()?
         elif kind == F32:
-            self._raw.f32()?
+            _ = self._raw.f32()?
         elif kind == BOOL:
-            self._raw.bool()?
+            _ = self._raw.bool()?
         elif kind == TEXT or kind == BYTES:
-            self._raw._run()?
+            _ = self._raw._run()?
         elif kind == LIST or kind == MAP:
             n = self._raw._length()?
             self._raw._items(n)?
@@ -1372,9 +1372,9 @@ struct PackByName:
                 self._skip_list(0)?
             self._skip_list(self._kids[node][0])?
         elif kind == ID:
-            self._raw._varint()?
+            _ = self._raw._varint()?
             if self._raw._exact:
-                self._raw._varint()?
+                _ = self._raw._varint()?
         else:
             what = self._saved_as(node)
             fail self._raw._fail(
@@ -1469,7 +1469,7 @@ struct PackByName:
             found.append(self.value[T]()?)
             if self._raw._at == before:
                 self._raw._took_nothing()?
-            self._path.pop()
+            _ = self._path.pop()
         self._raw._depth -= 1
         self._expect = node
         return found
@@ -1491,7 +1491,7 @@ struct PackByName:
             found.append((key, value))
             if self._raw._at == before:
                 self._raw._took_nothing()?
-            self._path.pop()
+            _ = self._path.pop()
         self._raw._depth -= 1
         self._expect = node
         return found
@@ -1534,10 +1534,10 @@ struct PackByName:
             self._skip(self._kids[node][at])?
         # The fields the data didn't have are made from their defaults, so they count too.
         self._raw._items(len(fields) - self._matched[top])?
-        self._open.pop()
-        self._next.pop()
-        self._matched.pop()
-        self._path.pop()
+        _ = self._open.pop()
+        _ = self._next.pop()
+        _ = self._matched.pop()
+        _ = self._path.pop()
         self._raw._depth -= 1
         return False
 
@@ -1593,9 +1593,9 @@ struct PackByName:
         return self.value[T]()?
 
     def end_items(ref self) fails ParseError:
-        self._open.pop()
-        self._next.pop()
-        self._matched.pop()
+        _ = self._open.pop()
+        _ = self._next.pop()
+        _ = self._matched.pop()
         self._raw._depth -= 1
 
     def exact(self) -> bool:

@@ -51,8 +51,8 @@ def overflowed(n: int) -> int:
 ## Keeps note `n`, and lets go of notes far older, so the database stays small.
 def keep_note(db: Database, n: int, body: str) -> int fails SqlError:
     with db.transaction()? as tx:
-        tx.execute(t"insert into notes (id, body) values ({n}, {body})")?
-        tx.execute(t"delete from notes where id < {n - 2000}")?
+        _ = tx.execute(t"insert into notes (id, body) values ({n}, {body})")?
+        _ = tx.execute(t"delete from notes where id < {n - 2000}")?
     return db.query[int](t"select count(*) from notes")?[0]
 
 ## Writes `body` to one of the soak's files, reads it back, and gives its length.
@@ -87,7 +87,7 @@ def main(net: Net, fs: Fs, args: Args, stdout: Stdout) fails NetError | SqlError
         fs.make_dir(dir)?
     shared stats = Stats()
     with sqlite.open(fs, f"{dir}/soak.db")? as db:
-        db.execute(t"create table if not exists notes (id integer primary key, body text)")?
+        _ = db.execute(t"create table if not exists notes (id integer primary key, body text)")?
         with net.listen(0)? as server:
             stdout.print(server.port)
             server.serve((request) => respond(stats, db, fs, dir, request))

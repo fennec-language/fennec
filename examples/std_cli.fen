@@ -10,7 +10,7 @@ def greet() -> Cli:
     return cli.positional("names", help="who to greet", required=False, many=True)
 
 def problem(run: () -> CliArgs fails CliError) -> str:
-    run() except why:
+    _ = run() except why:
         return why.message()
     return "no problem"
 

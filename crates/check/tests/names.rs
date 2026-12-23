@@ -583,8 +583,8 @@ fn a_type_another_std_module_imports_still_needs_its_own_import() {
 }
 
 /// A value nobody uses is an error, since dropping it is usually a mistake, like `sorted(xs)`
-/// for `xs.sort()`. `_ = ...` throws one away on purpose. A call that may have done something
-/// else can drop its value, as the next test says.
+/// for `xs.sort()`. `_ = ...` throws one away on purpose, and a function's last line is what it
+/// gives back.
 #[test]
 fn a_value_nobody_uses_is_an_error() {
     let empty: [&str; 0] = [];
@@ -601,41 +601,9 @@ fn a_value_nobody_uses_is_an_error() {
     );
     assert_eq!(problems("def last(xs: list[int]) -> int:\n    return len(xs)\n"), empty);
     assert_eq!(
-        in_main("xs = [1]\nif len(xs) > 1:\n    stdout.print(1)\nelse:\n    len(xs)\nstdout.print(xs)\n"),
-        ["this gives back an int, and nothing uses it @ len(xs)"]
+        in_main("mut xs = [1]\nfor x in [1, 2]:\n    xs.pop()\nstdout.print(xs)\n"),
+        ["this gives back an int?, and nothing uses it @ xs.pop()"]
     );
-}
-
-/// A call lent something as `ref`, given what reaches outside the program or another task, or made
-/// through a function value may have done something, so its value can be dropped. Its failure can't.
-#[test]
-fn a_call_that_may_have_done_something_can_drop_its_value() {
-    let empty: [&str; 0] = [];
-    let program = |line: &str| {
-        format!(
-            "error Full:\n    Now\n\nstruct Log:\n    stdout: Stdout\n\ndef push(ref xs: list[int]) -> int fails Full:\n    if len(xs) > 9: fail .Now\n    xs.append(1)\n    return len(xs)\n\ndef say(stdout: Stdout) -> int:\n    stdout.print(1)\n    return 1\n\ndef note(log: Log) -> int:\n    return say(log.stdout)\n\ndef double(n: int) -> int:\n    return n * 2\n\ndef main(stdout: Stdout) fails Full:\n    mut xs = [1]\n    push(ref xs)?\n    log = Log(stdout)\n    call: (int) -> int = (n) => n + 1\n    {line}\n    stdout.print(xs, note(log), call(1), double(1))\n"
-        )
-    };
-    for line in [
-        "xs.pop()",
-        "xs.pop() else 1",
-        "push(ref xs)?",
-        "push(ref xs) except .Now: 0",
-        "push(ref xs) except why:\n        stdout.print(why)",
-        "say(stdout)",
-        "note(log)",
-        "call(1)",
-        "for x in [1, 2]:\n        xs.pop()",
-        "match len(xs):\n        case 1: xs.pop()\n        case _: pass",
-        "if len(xs) > 1:\n        xs.pop()\n    else:\n        say(stdout)",
-    ] {
-        assert_eq!(problems(&program(line)), empty, "{line}");
-    }
-    assert_eq!(problems(&program("push(ref xs)")), ["this can fail, but nothing handles it @ push(ref xs)"]);
-    for (line, gives) in [("double(1)", "an int"), ("len(xs)", "an int"), ("str(xs)", "a str")] {
-        let said = format!("this gives back {gives}, and nothing uses it @ {line}");
-        assert_eq!(problems(&program(line)), [said]);
-    }
 }
 
 #[test]

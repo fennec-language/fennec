@@ -390,7 +390,7 @@ must-cover-everything-call-fails | refused | docs/claims/except-on-one-line-refu
 when-leaves-case-out-compile | refused | docs/claims/except-on-one-line-refused.fen
 any-failure-x-f-except | runs | docs/claims/except-any-failure.fen
 block-gives-x-value-leaves | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::an_else_block_gives_a_value_or_leaves crates/check/tests/errors.rs::fail_why_passes_up_only_what_the_earlier_cases_left
-f-except-why-block-neednt | runs | docs/claims/dropped-values.fen docs/claims/except-any-failure.fen crates/check/tests/errors.rs::an_except_on_a_value_given_to_underscore_needs_no_value
+f-except-why-block-neednt | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::an_except_on_a_value_given_to_underscore_needs_no_value
 why-used-every-way-out | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
 used-when-read-into-something | runs | docs/claims/except-any-failure.fen crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
 being-subject-match-is-doesnt | refused | crates/check/tests/errors.rs::except_drops_no_failure_without_a_word
@@ -460,10 +460,7 @@ handler-cant-fail-handles-failures | refused | crates/check/tests/library.rs::a_
 two-routes-one-router-in | refused | crates/check/tests/library.rs::a_route_names_its_handlers_parameters_and_clashes_with_none_before_it
 each-written-in-as-router | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
 server-serve-takes-one-handler | runs | crates/fennec/tests/llvm/servers.rs::routes_added_with_their_methods_answer_natively
-ignoring-returned-value-error-with | refused | docs/claims/dropped-value-refused.fen docs/claims/case-dot-required-refused.fen examples/errors/unused_result.fen crates/check/tests/names.rs::a_value_nobody_uses_is_an_error
-call-that-may-have-done | runs | docs/claims/dropped-values.fen
-so-names-pop-takes-last | runs | docs/claims/dropped-values.fen
-failure-never-dropped-with-it | refused | docs/claims/dropped-failure-refused.fen docs/claims/dropped-values.fen
+ignoring-returned-value-error-with | refused | docs/claims/case-dot-required-refused.fen examples/errors/unused_result.fen crates/check/tests/names.rs::a_value_nobody_uses_is_an_error
 case-required-when-type-known | refused | docs/claims/case-dot-required-refused.fen
 when-union-types-share-case | refused | examples/errors/case_both_errors_have.fen
 help-shows-each-type-form | refused | examples/errors/case_both_errors_have.fen

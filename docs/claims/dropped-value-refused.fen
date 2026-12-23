@@ -1,7 +1,0 @@
-def main(stdout: Stdout):
-    scores = [3, 1]
-    # error: `sorted` gives back a new list and leaves `scores` as it is
-    sorted(scores)
-    # error: this gives back an int, and nothing uses it
-    len(scores)
-    stdout.print(scores)

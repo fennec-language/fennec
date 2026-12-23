@@ -133,7 +133,7 @@ def add_note(app: App, owner: str, request: Request) -> Response fails SqlError:
     note = request.json[Note]() except why:
         return problem(400, error=why.message())
     if note.title == "": return problem(400, error="a note needs a title")
-    app.db.execute(
+    _ = app.db.execute(
         t"insert into notes (owner, title, body) values ({owner}, {note.title}, {note.body})",
     )?
     return json_response(note, status=201)
@@ -283,12 +283,12 @@ def run_load(net: Net, server: Server, router: Router) -> list[Visit] fails Cras
         return visits
 
 def made(db: Database) fails SqlError:
-    db.execute(t"create table if not exists users (name text primary key, salt text, hash text)")?
-    db.execute(
+    _ = db.execute(t"create table if not exists users (name text primary key, salt text, hash text)")?
+    _ = db.execute(
         t"create table if not exists notes (id integer primary key, owner text, title text, body text)",
     )?
-    db.execute(t"delete from users")?
-    db.execute(t"delete from notes")?
+    _ = db.execute(t"delete from users")?
+    _ = db.execute(t"delete from notes")?
 
 # How much the database kept.
 struct Kept:

@@ -93,15 +93,6 @@ pub(crate) struct BodyType {
     pub(crate) unmarked_tail: bool,
 }
 
-/// Where what the block being checked ends on goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BlockEnds {
-    Given,
-    /// In a function that doesn't say it gives anything back, and in a `match` or an `if` that's a
-    /// statement in one.
-    Nowhere,
-}
-
 pub(crate) struct FnCx<'c> {
     pub(crate) checker: &'c mut Checker,
     /// Each name the body gives a value with `=`, and where: one read above that line is read too
@@ -212,10 +203,6 @@ pub(crate) struct FnCx<'c> {
     /// The fields and method calls in the chain before an `else`, which may be on a value
     /// that might be missing.
     pub(crate) else_chain: std::collections::HashSet<(u32, u32)>,
-    pub(crate) block_ends: BlockEnds,
-    /// The places calls changed, by span: a method's `ref self`, and what was given to a `ref`
-    /// parameter.
-    pub(crate) changed_places: std::collections::HashSet<(u32, u32)>,
     /// The values given to `_`, by span: an `except` block on one needn't give a value.
     pub(crate) discarded: std::collections::HashSet<(u32, u32)>,
     /// The subjects of the `match`es `except` arms are written in as, by span, so a case they
@@ -293,8 +280,6 @@ impl<'c> FnCx<'c> {
             ref_loops: Vec::new(),
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
-            block_ends: BlockEnds::Given,
-            changed_places: std::collections::HashSet::new(),
             discarded: std::collections::HashSet::new(),
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
@@ -433,7 +418,6 @@ impl<'c> FnCx<'c> {
         cx.main_is_given_capabilities(params, def);
         cx.self_locked(params, def);
         cx.tail = if cx.generator || cx.lends.is_some() { None } else { cx.declared.clone() };
-        cx.block_ends = if cx.declared.is_some() { BlockEnds::Given } else { BlockEnds::Nowhere };
         let flow = cx.stmts(&def.body, cx.lends.is_none());
         if cx.lends.is_some() {
             cx.source_finished(def, &flow);

@@ -4,7 +4,7 @@
 use fennec_syntax::{BinOp, CompKind, Diagnostic, Edit, Expr, ExprKind, FStrPart, Span, StmtKind, UnaryOp};
 
 use crate::builtins;
-use crate::function::{BlockEnds, FnCx};
+use crate::function::FnCx;
 use crate::infer::Hole;
 use crate::messages::{bad_spec, describe, might_be_none, unhandled_result, unknown_name};
 use crate::program::TypeKind;
@@ -1535,10 +1535,8 @@ impl FnCx<'_> {
             self.declare(failure, error, false, written);
         }
         let tail = std::mem::replace(&mut self.tail, instead.clone());
-        let ends = if discarded { BlockEnds::Nowhere } else { BlockEnds::Given };
-        let block_ends = std::mem::replace(&mut self.block_ends, ends);
         let flow = self.stmts(block, true);
-        (self.tail, self.block_ends) = (tail, block_ends);
+        self.tail = tail;
         self.pop();
         if flow.exits {
             return None;

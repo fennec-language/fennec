@@ -48,7 +48,6 @@ impl FnCx<'_> {
         if self.template_changed(expr) {
             return;
         }
-        self.changed_places.insert((expr.span.start, expr.span.end));
         if !matches!(expr.kind, ExprKind::Name(_))
             && let Some(handle) = self.through_shared(expr)
         {

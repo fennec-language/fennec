@@ -16,7 +16,7 @@ def slow_screen(
     for score in scores.listen(when_behind=.DropOldest):
         if not ready:
             listening.send(True)?
-            go.receive()
+            _ = go.receive()
             ready = True
             continue
         stdout.print(score)
@@ -35,7 +35,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
             # Says 0 until the screen is listening, so it hears what comes next.
             while True:
                 scores.send(0)?
-                listening.receive_within(10ms) except TimedOut(): continue
+                _ = listening.receive_within(10ms) except TimedOut(): continue
                 break
             # Ten scores, while the screen hears none: it keeps the newest four.
             for score in range(1, 11):

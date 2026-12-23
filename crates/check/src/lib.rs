@@ -1287,7 +1287,6 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
         cases,
         float_sums,
         whole_floats,
-        dropped,
         field_calls,
         sized_sums,
         defaults,
@@ -1607,7 +1606,6 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
     named::put_in_order(module, &checked.named_patterns);
     unqualified_cases(module, &checked.signatures);
-    fennec_syntax::visit::thrown_away(module, &checked.dropped);
     if !checked.cases.is_empty()
         || !checked.float_sums.is_empty()
         || !checked.whole_floats.is_empty()
@@ -1932,8 +1930,6 @@ pub struct Checked {
     /// The calls to `sum` of floats with no start, which start at `0.0`.
     float_sums: BTreeSet<(u32, u32)>,
     whole_floats: BTreeSet<(u32, u32)>,
-    /// The statements whose value is thrown away, which are given to `_`.
-    dropped: BTreeSet<(u32, u32)>,
     /// The calls of a function a field holds, which are written in as calls of a name for it.
     field_calls: BTreeSet<(u32, u32)>,
     sized_sums: BTreeMap<(u32, u32), bool>,

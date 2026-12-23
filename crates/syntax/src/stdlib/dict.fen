@@ -35,7 +35,7 @@ extend dict[K: Hashable, V]:
     ## assert ages == {"bo": 40}
     ## ```
     def discard(ref self, key: K):
-        self.pop(key)
+        _ = self.pop(key)
 
 extend dict[K: Hashable & Serializable, V: Serializable]:
     ## Writes the dict for `json.dumps`, `pack.dumps` and the rest, which call it.

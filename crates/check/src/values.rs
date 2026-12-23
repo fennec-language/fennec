@@ -118,10 +118,8 @@ impl Checker {
                 Some(if self.library_shared(ty) { Handle::Resource } else { Handle::Shared })
             }
             Type::Named(name) | Type::Generic(name, _) => {
-                // `Clock`, `Process`, `Entropy` and `Args` have no declaration in the library to find,
-                // so what isn't declared is the library's too, and only a program's own type isn't.
                 let kind = handle_type(name)?;
-                self.program.type_info(name).is_none_or(|info| info.prelude).then_some(kind)
+                self.program.type_info(name).is_some_and(|info| info.prelude).then_some(kind)
             }
             _ => None,
         }

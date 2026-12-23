@@ -548,8 +548,8 @@ export interface Serializer:
     ##         return Roster(players=src.value[Table[str]]()?)
     ##
     ## mut players = Table[str]()
-    ## players.add("ana")
-    ## players.add("bo")
+    ## _ = players.add("ana")
+    ## _ = players.add("bo")
     ## assert json.dumps(Roster(players=players)) == "[\"ana\", \"bo\"]"
     ## assert json.loads[Roster]("[\"cy\"]")?.players.values() == ["cy"]
     ## ```
@@ -568,7 +568,7 @@ export interface Serializer:
     ##         out.bool(out.exact())
     ##
     ##     def deserialize(ref src: Deserializer) -> Probe fails ParseError:
-    ##         src.bool()?
+    ##         _ = src.bool()?
     ##         return Probe(slot_for_slot=src.exact())
     ##
     ## assert json.dumps(Probe(slot_for_slot=True)) == "false"
@@ -1113,7 +1113,7 @@ export interface Deserializer:
     ##         out.bool(out.exact())
     ##
     ##     def deserialize(ref src: Deserializer) -> Sample fails ParseError:
-    ##         src.bool()?
+    ##         _ = src.bool()?
     ##         return Sample(slot_for_slot=src.exact())
     ##
     ## assert json.loads[Sample]("true")? == Sample(slot_for_slot=False)

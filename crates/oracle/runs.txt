@@ -30,7 +30,6 @@ dict_slice_keys.fen
 dicts_large.fen
 discard.fen
 doc_examples.fen
-dropped_values.fen
 durations.fen
 early_returns.fen
 else_block.fen

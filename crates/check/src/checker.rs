@@ -216,7 +216,6 @@ tables! {
     cases: BTreeMap<(u32, u32), String>,
     float_sums: BTreeSet<(u32, u32)>,
     whole_floats: BTreeSet<(u32, u32)>,
-    dropped: BTreeSet<(u32, u32)>,
     field_calls: BTreeSet<(u32, u32)>,
     sized_sums: BTreeMap<(u32, u32), bool>,
     defaults: BTreeMap<(u32, u32), Vec<(String, Expr)>>,
@@ -407,9 +406,6 @@ pub(crate) struct Checker {
     /// The whole numbers written out where a `float` or an `f32` goes, by their spans: `5` in
     /// `speed: float = 5`, which is `5.0` once it's written in.
     pub(crate) whole_floats: BTreeSet<(u32, u32)>,
-    /// The statements that are a call made for what it does, by their spans, whose value goes nowhere:
-    /// `items.pop()`, which is `_ = items.pop()` once it's written in.
-    pub(crate) dropped: BTreeSet<(u32, u32)>,
     /// The calls of a function a field holds, by their spans: `button.on_click()`, which is
     /// `on_click = button.on_click` and then `on_click()` once it's written in.
     pub(crate) field_calls: BTreeSet<(u32, u32)>,
@@ -659,7 +655,6 @@ impl Checker {
             cases: BTreeMap::new(),
             float_sums: BTreeSet::new(),
             whole_floats: BTreeSet::new(),
-            dropped: BTreeSet::new(),
             field_calls: BTreeSet::new(),
             sized_sums: BTreeMap::new(),
             defaults: BTreeMap::new(),
@@ -1203,7 +1198,6 @@ impl Checker {
             cases: self.cases,
             float_sums: self.float_sums,
             whole_floats: self.whole_floats,
-            dropped: self.dropped,
             field_calls: self.field_calls,
             sized_sums: self.sized_sums,
             defaults: self.defaults,

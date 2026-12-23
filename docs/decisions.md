@@ -409,11 +409,6 @@ _ = sorted(scores)   # fine
 ```
 *Why:* A function that returns something usually returns the point of calling it.
 
-**A call that may have done something can drop its value.** `names.pop()`, `db.execute(...)?` and `enemies.add(Enemy())` are lines of their own, without `_ =`. That's a call given something as `ref`, a method that takes `ref self`, a call given a capability, a resource, a channel's end or a `shared` value, or something holding one, a call of a function value, and a call of a method on a type parameter's value, which may be any of those. A failure still has to be handled. This narrows the rule above. Decided 2026-12-22.
-- It's read from the call and its types alone, so what a function's body does never changes whether its callers compile.
-- A builtin or a type given a capability only holds or reads it, so its value still counts as unused.
-*Why:* Of about 420 `_ =` lines in this repository, about 330 were a call made for what it does, and the `_ =` there told a reader nothing. The mistake the rule is for, `sorted(scores)` for `scores.sort()`, is a call that can't have done anything else, and stays an error.
-
 **`copy(x, field=...)` makes a changed copy,** and re-runs any `where` rules on the fields it changes. `list(iterable)` builds a list, as in Python.
 ```fennec
 healed = copy(unit, health=100)
@@ -1438,7 +1433,7 @@ kind = match tok:
 *Why:* The library's own source isn't something the reader can fix, or even see.
 
 **Taking from an empty `list`, `Deque`, `Heap` or `PriorityQueue` gives `None`.** `pop`, `popleft` and `peek` return optionals, so the checker makes the empty case visible: `next = todo.pop() else break`.
-- Every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and a list's and a set's `remove(item)` do, while `items[at]` stops on a miss. `discard` stays, for a line that only takes something out. Decided 2026-12-07. Since 2026-12-22 `remove(item)` can be such a line too.
+- Every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and a list's and a set's `remove(item)` do, while `items[at]` stops on a miss. `discard` stays, for a line that only takes something out. Decided 2026-12-07.
 - A dict takes a key out with `pop(key)` alone, since `remove(key)` would be the same method: `d.remove(k)` is refused with a help line that points at `pop(key)`. `pop` is Python's name, and the repo used it 43 times to `remove`'s 13. A list's and a set's `remove(item)` take an item, not a key, so they stay. Decided 2026-12-08.
 *Why:* Draining a list or a queue until it's empty is the normal way to use one, so the empty case is expected, not a mistake.
 

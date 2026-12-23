@@ -107,7 +107,7 @@ test "a copy is independent":
         map[key] = key
     saved = map
     for key in range(50):
-        map.remove(key)
+        _ = map.remove(key)
     map[1000] = 1
     assert len(saved) == 100 and saved.keys() == range(100)
     assert len(map) == 51 and map.first() == (50, 50)

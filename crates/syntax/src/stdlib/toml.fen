@@ -708,7 +708,7 @@ def insert(
                 mut children = tables
                 # Taken off the end too, so it's changed where it is.
                 mut last = children[-1]
-                children.pop()
+                _ = children.pop()
                 insert(ref last, path, step + 1, keys, value, where)?
                 children.append(last)
                 table.values[place] = .Tables(tables=children)
@@ -769,7 +769,7 @@ def define(
             case .Tables(tables):
                 mut children = tables
                 mut last = children[-1]
-                children.pop()
+                _ = children.pop()
                 define(ref last, keys, step + 1, array, where)?
                 children.append(last)
                 table.values[held] = .Tables(tables=children)
@@ -942,7 +942,7 @@ struct TomlReader:
                     count += 1
                     self._here = item
                     found.append(T.deserialize(ref self)?)
-                    self._path.pop()
+                    _ = self._path.pop()
             case .Tables(tables):
                 mut count = 0
                 for table in tables:
@@ -950,7 +950,7 @@ struct TomlReader:
                     count += 1
                     self._here = .Table(table=table)
                     found.append(T.deserialize(ref self)?)
-                    self._path.pop()
+                    _ = self._path.pop()
             case _: fail self._misfit(f"list[{type_name[T]()}]")
         return found
 
@@ -967,7 +967,7 @@ struct TomlReader:
                     self._path.append(f"""["{cut_input(key)}"]""")
                     self._here = table.values[at]
                     found.append((read, V.deserialize(ref self)?))
-                    self._path.pop()
+                    _ = self._path.pop()
                     at += 1
             case _: fail self._misfit(f"dict[{type_name[K]()}, {type_name[V]()}]")
         return found
@@ -987,9 +987,9 @@ struct TomlReader:
         top = len(self._frames) - 1
         frame = self._frames[top]
         if frame.at > 0:
-            self._path.pop()
+            _ = self._path.pop()
         if frame.at >= len(frame.table.keys):
-            self._frames.pop()
+            _ = self._frames.pop()
             return False
         key = frame.table.keys[frame.at]
         self._frames[top].at = frame.at + 1
@@ -1080,11 +1080,11 @@ struct TomlReader:
         self._tuples.append((items, read + 1))
         self._path.append(f"[{read}]")
         found = T.deserialize(ref self)?
-        self._path.pop()
+        _ = self._path.pop()
         return found
 
     def end_items(ref self) fails ParseError:
-        self._tuples.pop()
+        _ = self._tuples.pop()
 
     def at_item(self, at: int, message: str) -> ParseError:
         return ParseError(reason=f"`{self._dotted()}[{at}]` {message}", line=0, column=0)
@@ -1158,7 +1158,7 @@ struct TomlReader:
             case _: fail self._misfit(union)
 
     def end_member(ref self) fails ParseError:
-        self._path.pop()
+        _ = self._path.pop()
 
 ## `text` read as a `T`, through its own `def deserialize`.
 def native_loads[T: Deserializable](text: str) -> T fails ParseError:
@@ -1291,8 +1291,8 @@ struct TomlWriter:
             return
         table = self._tables[-1]
         wrap = self._wraps[-1]
-        self._tables.pop()
-        self._wraps.pop()
+        _ = self._tables.pop()
+        _ = self._wraps.pop()
         self._done = .Table(table=table)
         if wrap != "":
             mut outer = TomlTable()
@@ -1316,7 +1316,7 @@ struct TomlWriter:
     def end_member(ref self):
         mut outer = TomlTable()
         outer.add(self._members[-1], self._done)
-        self._members.pop()
+        _ = self._members.pop()
         self._done = .Table(table=outer)
 
     def table[T: Serializable](ref self, kind: str, ids: list[Id[T]], items: list[T]):
@@ -1475,7 +1475,7 @@ def write_table(ref out: TomlOut, ref path: list[str], table: TomlTable, array: 
                 for inner in all_tables(items) else list[TomlTable]():
                     write_table(ref out, ref path, inner, True)
             case _: pass
-        path.pop()
+        _ = path.pop()
 
 ## `value` as TOML text, through its own `def serialize`. Each table's header names its whole path,
 ## so a value nested deep writes text that grows with the square of its depth: 800 levels write

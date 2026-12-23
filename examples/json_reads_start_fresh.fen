@@ -25,7 +25,7 @@ struct World:
 
 ## Why reading `run` failed, or "loaded".
 def failure[T](run: () -> T fails ParseError) -> str:
-    run() except why:
+    _ = run() except why:
         return why.message()
     return "loaded"
 
@@ -33,7 +33,7 @@ def failure[T](run: () -> T fails ParseError) -> str:
 def two_units() -> str:
     mut world = World()
     ash = world.units.add(Unit(name="ash", health=10))
-    world.units.add(Unit(name="vex", health=8, target=ash))
+    _ = world.units.add(Unit(name="vex", health=8, target=ash))
     world.selected = [ash]
     return json.dumps(world)
 

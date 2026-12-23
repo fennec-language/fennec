@@ -56,26 +56,6 @@ fn a_capability_isnt_compared_or_a_key() {
     );
 }
 
-/// So is one a module of the standard library makes, which `main` is given the same way.
-#[test]
-fn a_standard_library_modules_capability_isnt_compared_or_a_key() {
-    let program = "
-        from std.time import Clock
-
-        def main(stdout: Stdout, clock: Clock):
-            stdout.print(clock == clock)
-            seen = {clock: 1}
-            stdout.print(len(seen))
-    ";
-    assert_eq!(
-        problems(program),
-        [
-            "`==` can't compare a capability: it's how a program reaches outside itself, not a value @ clock",
-            "`Clock` can't be a dict key or set item, because a capability is how a program reaches outside itself, not a value @ seen",
-        ]
-    );
-}
-
 /// What holds a capability isn't a value either, the way what holds a `shared` one isn't (#2858).
 /// So a struct or tuple holding one isn't compared with `==`, `!=` or `in`, given where `T: Eq`
 /// or `T: Hashable` goes, or made a set item or dict key. Each compared by what else it held, and

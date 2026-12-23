@@ -52,10 +52,10 @@ def main(stdout: Stdout):
     step(ref world, 2.0)
     stdout.print(world.enemies[near].position)
 
-    world.enemies.modify(far, (foe) => foe.take_damage(25))
+    _ = world.enemies.modify(far, (foe) => foe.take_damage(25))
     stdout.print(world.enemies[far].health)
 
-    world.enemies.remove(near)
+    _ = world.enemies.remove(near)
     attack(ref world, near) except why:
         stdout.print(why)
     stdout.print(len(world.enemies), world.enemies.get(near))
@@ -71,7 +71,7 @@ test "attacking a distant enemy fails":
 test "attacking a removed enemy fails":
     mut world = World()
     id = world.enemies.add(Enemy(position=Vec3.zero()))
-    world.enemies.remove(id)
+    _ = world.enemies.remove(id)
     assert attack(ref world, id) fails TargetGone(id)
 
 test "update replaces a live enemy, and leaves a removed one's Id alone":
@@ -80,6 +80,6 @@ test "update replaces a live enemy, and leaves a removed one's Id alone":
     moved = Enemy(position=Vec3(x=1.0, y=0.0, z=0.0))
     assert world.enemies.update(id, moved)
     assert world.enemies[id].position.x == 1.0
-    world.enemies.remove(id)
+    _ = world.enemies.remove(id)
     assert not world.enemies.update(id, moved)
     assert len(world.enemies) == 0

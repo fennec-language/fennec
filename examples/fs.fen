@@ -35,6 +35,6 @@ def main(stdout: Stdout, fs: Fs):
     stdout.print(sources(fs, folder="no/such/folder"))
     fs.remove("no/such/folder/save.txt") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         stdout.print("there's nothing to remove")
-    fs.metadata("no/such/folder/save.txt") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
+    _ = fs.metadata("no/such/folder/save.txt") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         stdout.print("there's nothing to look at")
         return

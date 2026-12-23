@@ -6,8 +6,8 @@ struct Frame:
 def main(stdout: Stdout):
     mut frames = [Frame(), Frame(depth=2)]
     mut words = ["a", "b"]
-    frames.pop()
-    words.pop()
+    _ = frames.pop()
+    _ = words.pop()
     _, word = 1, "x"
     _, number = "y", 2
     stdout.print(len(frames), len(words), word, number)

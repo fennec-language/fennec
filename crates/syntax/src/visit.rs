@@ -415,68 +415,6 @@ fn handled_call(expr: &mut Expr) -> Option<&mut Expr> {
     }
 }
 
-/// The `_` a statement at `span` is given to by [`thrown_away`], apart from every other's, as each
-/// `_` a program writes is.
-pub fn thrown_name(span: crate::Span) -> String {
-    format!("_{HIDDEN}at{}", span.start)
-}
-
-/// Writes in each statement of `spans` as given to `_`: `items.pop()` as `_ = items.pop()`.
-pub fn thrown_away(module: &mut Module, spans: &BTreeSet<(u32, u32)>) {
-    fn nested(body: &mut [Stmt], spans: &BTreeSet<(u32, u32)>) {
-        for each in body {
-            let thrown = spans.contains(&(each.span.start, each.span.end));
-            match &mut each.kind {
-                // Two copies of a source's text can share its spans, one of them with its `?` written
-                // as a `match` already, which gives nothing.
-                StmtKind::Expr(value) if thrown && !matches!(value.kind, ExprKind::Match { .. }) => {
-                    let start = crate::Span { start: each.span.start, end: each.span.start };
-                    let nothing = Expr { kind: ExprKind::Bool(false), span: start };
-                    each.kind = StmtKind::Assign {
-                        target: Expr { kind: ExprKind::Name(thrown_name(each.span)), span: start },
-                        op: None,
-                        value: std::mem::replace(value, nothing),
-                        declare_mut: false,
-                        ty: None,
-                    };
-                }
-                StmtKind::If { branches, otherwise } => {
-                    for (_, body) in branches {
-                        nested(body, spans);
-                    }
-                    nested(otherwise.as_deref_mut().unwrap_or_default(), spans);
-                }
-                StmtKind::OnFailure { cleanup, body, .. } => {
-                    nested(cleanup, spans);
-                    nested(body, spans);
-                }
-                StmtKind::Def(def) => nested(&mut def.body, spans),
-                StmtKind::With { body, .. }
-                | StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::Lend { otherwise: body, .. } => nested(body, spans),
-                _ => {}
-            }
-        }
-    }
-    if spans.is_empty() {
-        return;
-    }
-    functions_mut(module, &mut |def| nested(&mut def.body, spans));
-    for item in &mut module.items {
-        if let Item::Test(test) = item {
-            nested(&mut test.body, spans);
-        }
-    }
-    exprs_mut(module, &mut |value| {
-        if let ExprKind::Match { arms, .. } = &mut value.kind {
-            for arm in arms {
-                nested(&mut arm.body, spans);
-            }
-        }
-    });
-}
-
 /// Calls `edit` on each written type that has a default beside it: a field's, a case's field's and a
 /// parameter's, a nested function's too.
 pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {

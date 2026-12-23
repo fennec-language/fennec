@@ -16,11 +16,11 @@
 ## least = 5
 ## with postgres.connect(net, entropy, "postgres://hoard@localhost/hoard", password=secret)? as db:
 ##     with db.transaction()? as tx:
-##         tx.execute(t"insert into entries values ({path}, {size})")?
+##         _ = tx.execute(t"insert into entries values ({path}, {size})")?
 ##         rows = tx.query[Entry](t"select path, size from entries where size > {least}")?
 ##         stdout.print(len(rows))
 ##     with db.borrow()? as conn:
-##         conn.execute(t"delete from entries where path = {path}")?
+##         _ = conn.execute(t"delete from entries where path = {path}")?
 ## ```
 ##
 ## `connect` lends a pool of connections, 10 unless `pool_size=` says, each kept by a task of its
@@ -260,12 +260,12 @@ def columns(ref part: PgBody) -> PgMessage fails SqlError:
     for _ in range(count):
         names.append(part.text()?)
         # The table and column it's from, then its type, size, modifier and format.
-        part.int32()?
-        part.int16()?
+        _ = part.int32()?
+        _ = part.int16()?
         types.append(part.int32()?)
-        part.int16()?
-        part.int32()?
-        part.int16()?
+        _ = part.int16()?
+        _ = part.int32()?
+        _ = part.int16()?
     return .Columns(names=names, types=types)
 
 def row(ref part: PgBody) -> PgMessage fails SqlError:
@@ -837,7 +837,7 @@ def signed_in(
 ##
 ## def ordered(db: PgPool, item: str) fails SqlError | TimedOut:
 ##     with db.transaction()? as tx:
-##         tx.execute(t"insert into orders (item) values ({item})")?
+##         _ = tx.execute(t"insert into orders (item) values ({item})")?
 ##
 ## def main(net: Net, entropy: Entropy) fails SqlError | TimedOut:
 ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
@@ -860,8 +860,8 @@ export struct PgPool:
     ##     with postgres.connect(net, entropy, "postgres://app@localhost/bank", tls=False)? as db:
     ##         cents = 250
     ##         with db.transaction()? as tx:
-    ##             tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
-    ##             tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
+    ##             _ = tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
+    ##             _ = tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
     ## ```
     def transaction(self) -> with PgTransaction fails SqlError | TimedOut:
         with self.borrow()? as db:
@@ -880,7 +880,7 @@ export struct PgPool:
     ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | TimedOut:
     ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
     ##         with db.borrow()? as conn:
-    ##             conn.execute(t"set statement_timeout = '5s'")?
+    ##             _ = conn.execute(t"set statement_timeout = '5s'")?
     ##             stdout.print(conn.query[str](t"select item from orders order by item")?)
     ## ```
     def borrow(self) -> with PgDatabase fails SqlError | TimedOut:
@@ -961,16 +961,16 @@ export struct PgDatabase:
     ## def main(net: Net, entropy: Entropy) fails SqlError | TimedOut:
     ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
     ##         with db.borrow()? as conn:
-    ##             conn.execute(t"set lock_timeout = '2s'")?
+    ##             _ = conn.execute(t"set lock_timeout = '2s'")?
     ##             with conn.transaction()? as tx:
-    ##                 tx.execute(t"delete from stock where count = 0")?
-    ##                 tx.execute(t"insert into log (what) values ('cleared empty stock')")?
+    ##                 _ = tx.execute(t"delete from stock where count = 0")?
+    ##                 _ = tx.execute(t"insert into log (what) values ('cleared empty stock')")?
     ## ```
     def transaction(self) -> with PgTransaction fails SqlError:
-        self._run(t"begin")?
+        _ = self._run(t"begin")?
         tx = PgTransaction(_db=self)
         lend tx except:
-            self._run(t"rollback") except .Constraint() | .Busy() | .Column() | .Failed():
+            _ = self._run(t"rollback") except .Constraint() | .Busy() | .Column() | .Failed():
                 PgResult()
         kept = self._run(t"commit")?
         # A transaction that had a failure in it is rolled back by the commit, with no error.
@@ -1123,8 +1123,8 @@ export struct PgDatabase:
     ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | TimedOut:
     ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
     ##         with db.borrow()? as conn:
-    ##             conn.execute(t"begin")?
-    ##             conn.execute(t"delete from stock")?
+    ##             _ = conn.execute(t"begin")?
+    ##             _ = conn.execute(t"delete from stock")?
     ##             # rolls back what's open, and says whether the connection can go on being used
     ##             stdout.print(conn.reset())
     ## ```
@@ -1174,8 +1174,8 @@ export struct PgDatabase:
 ## from std.sql import SqlError
 ##
 ## def moved(tx: PgTransaction, cents: int) fails SqlError:
-##     tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
-##     tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
+##     _ = tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
+##     _ = tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
 ##
 ## def main(net: Net, entropy: Entropy) fails SqlError | TimedOut:
 ##     with postgres.connect(net, entropy, "postgres://app@localhost/bank", tls=False)? as db:
@@ -1210,7 +1210,7 @@ export struct PgTransaction:
     ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | TimedOut:
     ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
     ##         with db.transaction()? as tx:
-    ##             tx.execute(t"insert into orders (item) values ('teapot')")?
+    ##             _ = tx.execute(t"insert into orders (item) values ('teapot')")?
     ##             stdout.print(tx.query[int](t"select count(*) from orders")?)
     ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError:

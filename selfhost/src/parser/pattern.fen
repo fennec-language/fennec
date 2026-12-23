@@ -19,7 +19,7 @@ extend Parser:
     def match_expr(ref self) -> Expr fails Diagnostic:
         start = self.advance().span
         subject = self.or_expr()?
-        self.expect_punct(":")?
+        _ = self.expect_punct(":")?
         self.expect_block_start()?
         arms = self.arms()?
         return Expr(kind=.Match(subject, arms), span=start.to(self.prev_span()))
@@ -33,7 +33,7 @@ extend Parser:
             arm_start = self.advance().span
             pattern = self.pattern()?
             guard = self.guard()?
-            self.expect_punct(":")?
+            _ = self.expect_punct(":")?
             body = self.block()?
             arms.append(
                 MatchArm(
@@ -108,7 +108,7 @@ extend Parser:
             while not self.at_punct(")"):
                 items.append(self.pattern()?)
                 if not self.eat_punct(","): break
-            self.expect_punct(")")?
+            _ = self.expect_punct(")")?
             return .Tuple(items)
         self.pos -= 1
         fail self.unexpected("a pattern")
@@ -131,13 +131,13 @@ extend Parser:
                     )
                 if named:
                     field = self.name("a field")?
-                    self.advance()
+                    _ = self.advance()
                     if field in fields:
                         fail Diagnostic(message=f"this pattern names `{field}` twice", span=start)
                     fields.append(field)
                 args.append(self.pattern()?)
                 if not self.eat_punct(","): break
-            self.expect_punct(")")?
+            _ = self.expect_punct(")")?
         return args, fields
 
 def literal(kind: ExprKind, span: Span) -> Pattern:

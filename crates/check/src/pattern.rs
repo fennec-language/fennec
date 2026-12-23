@@ -5,7 +5,7 @@
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, MatchArm, Pattern, Span};
 
-use crate::function::{BlockEnds, FnCx};
+use crate::function::FnCx;
 use crate::named::POSITIONAL;
 use crate::program::TypeKind;
 use crate::types::{Type, a};
@@ -39,12 +39,6 @@ impl FnCx<'_> {
     ) -> Type {
         let ty = self.expr(subject);
         let outer = std::mem::replace(&mut self.tail, wanted);
-        // A `match` that's a statement gives what it's in what that wants of it (`stmt`).
-        let statement = self.statement_matches.contains(&(span.start, span.end));
-        let around = self.block_ends;
-        if !statement {
-            self.block_ends = BlockEnds::Given;
-        }
         let before = self.snapshot();
         let mut paths = Vec::new();
         let mut values = Vec::new();
@@ -99,7 +93,7 @@ impl FnCx<'_> {
             }
             self.restore(&before);
         }
-        (self.tail, self.block_ends) = (outer, around);
+        self.tail = outer;
         self.merge(&paths);
         // A `match` that might take no case goes on past it from where it started, so a source
         // has lent after it only if it had before it.
@@ -116,6 +110,7 @@ impl FnCx<'_> {
         }
         self.whole_beside_floats(&written, &mut values);
         let value = self.join_or_report(&values, span, "the cases of this `match` give");
+        let statement = self.statement_matches.contains(&(span.start, span.end));
         if refs && statement && !matches!(self.checker.settled(&value), Type::Unit | Type::Unknown) {
             self.error(
                 Diagnostic::new("a `match` with a `ref` case gives back nothing", span)

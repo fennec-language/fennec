@@ -31,7 +31,7 @@ test "what isn't there is no, for exists, and a failure for everything else"(fs:
 
 ## Which case of `IoError` `run` fails with, or "fine" if it doesn't.
 def case_of[T](run: () -> T fails IoError) -> str:
-    run() except error:
+    _ = run() except error:
         case .NotFound(): return "NotFound"
         case .PermissionDenied(): return "PermissionDenied"
         case .AlreadyExists(): return "AlreadyExists"
@@ -194,7 +194,7 @@ test "opening what isn't there, or reading a folder, fails"(fs: Fs):
 
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def why[T](run: () -> T fails IoError) -> str:
-    run() except error:
+    _ = run() except error:
         return error.message()
     return "fine"
 
@@ -233,6 +233,6 @@ test "a file opened to read can't be written, and one being made can't be read"(
 
 def main(stdout: Stdout, fs: Fs):
     # A failure is named where it happens, and the program carries on.
-    fs.read_text("no/such/file.txt") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
+    _ = fs.read_text("no/such/file.txt") except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
         stdout.print("there's no such file")
         ""

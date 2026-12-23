@@ -260,7 +260,7 @@ struct Unit:
 
 def main(stdout: Stdout):
     mut units = Table[Unit]()
-    units.add(Unit(health=2))
+    _ = units.add(Unit(health=2))
     names = ["Ana"]
     mut scores = [1, 2]
     for unit in units:
@@ -926,7 +926,7 @@ def take_orders(net: Net, entropy: Entropy) fails NetError | SqlError | TimedOut
             for conn in parallel(server):
                 item = conn.read_line()? else continue
                 with db.transaction()? as tx:
-                    tx.execute(t"insert into orders (item) values ({item})")?
+                    _ = tx.execute(t"insert into orders (item) values ({item})")?
 
 def main(net: Net, entropy: Entropy) fails NetError | SqlError | TimedOut:
     take_orders(net, entropy)?
@@ -936,7 +936,7 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
     for conn in parallel(server):
         item = conn.read_line()? else continue
         with db.transaction()? as tx:
-            tx.execute(t"insert into orders (item) values ({item})")?
+            _ = tx.execute(t"insert into orders (item) values ({item})")?
 ```
 
 - `postgres.connect` always lends a pool. <!-- claim: postgres-connect-always-lends-pool -->
@@ -1262,7 +1262,7 @@ score = load_score(fs, path) except why:
   When it leaves a case out, it's a compile error that names it and shows `except why:` with arms. <!-- claim: when-leaves-case-out-compile -->
 - **Any failure**, `x = f() except why:`, names it. <!-- claim: any-failure-x-f-except -->
   The block gives `x` a value, or leaves with `return`, `fail`, `break` or `continue`, each checked against the function's signature. <!-- claim: block-gives-x-value-leaves -->
-  On `_ = f() except why:`, or `f() except why:` on a line that drops the value, the block needn't give one. <!-- claim: f-except-why-block-neednt -->
+  On `_ = f() except why:` the block needn't give a value. <!-- claim: f-except-why-block-neednt -->
 - **`why` is used on every way out.** <!-- claim: why-used-every-way-out -->
   It's used when it's read into something that goes somewhere: an argument, an f-string, a field read, or `fail why`. <!-- claim: used-when-read-into-something -->
   Being the subject of a `match` or an `is` doesn't count, and neither does `_ = why`. <!-- claim: being-subject-match-is-doesnt -->
@@ -1369,10 +1369,7 @@ user = found else return f"Nobody here is called {name}."
   Two routes on one router in one function are refused when they're the same route, or when they call a parameter in the same place by two names. <!-- claim: two-routes-one-router-in -->
   Each is written in as `router.handle("GET /notes/{id}", ...)`, which reads the parameters by place. <!-- claim: each-written-in-as-router -->
   `server.serve` takes one handler type, `(Request) -> Response fails E`, so a router is served as `server.serve((request) => router.respond(request))`. <!-- claim: server-serve-takes-one-handler -->
-- Ignoring a returned value is an error when giving it is all the call does, as `sorted(scores)` or `len(scores)` on a line of its own, with `_ = call()` to throw one away on purpose. <!-- claim: ignoring-returned-value-error-with -->
-  A call that may have done something else too can drop its value: one given something as `ref`, one of a method that takes `ref self`, one given a capability, a connection, a channel's end or a `shared` value, or something holding one, one of a function value, and one of a method on a type parameter's value, which may be any of those. <!-- claim: call-that-may-have-done -->
-  So `names.pop()` takes the last name out, and `db.execute(t"...")?` runs its statement, each on a line of its own. <!-- claim: so-names-pop-takes-last -->
-  A failure is never dropped with it: the call still takes a `?`, an `except` or `.expect`. <!-- claim: failure-never-dropped-with-it -->
+- Ignoring a returned value is an error, with `_ = call()` to discard one. <!-- claim: ignoring-returned-value-error-with -->
 - `.Case` is required when the type is known, in values and in `case` patterns; `fennec fix` writes it. <!-- claim: case-required-when-type-known -->
 - When a union's types share a case name, as `IoError | NetError` both have `NotFound` and `Other`, `.NotFound` is a compile error that names both types, and the fix writes `IoError.NotFound()`. <!-- claim: when-union-types-share-case -->
   The help shows each type's form. <!-- claim: help-shows-each-type-form -->
@@ -1423,7 +1420,7 @@ user = found else return f"Nobody here is called {name}."
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
   A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->
   A list's and a set's `remove(item)` give `T?` the same way, never stopping on what isn't there. <!-- claim: list-set-remove-item-give -->
-  `discard(x)` takes it out if it's there and gives nothing, on all three. <!-- claim: discard-x-takes-out-if -->
+  `discard(x)` takes it out if it's there and gives nothing, on all three, for a line that only takes something out: `items.remove(x)` on a line of its own is refused, since nothing uses what it gives back, and the fix writes `discard`. <!-- claim: discard-x-takes-out-if -->
   `items.get(at)` gives `T?` for a position that may not be there, counting from the end when it's negative as `items[at]` does. <!-- claim: items-get-at-gives-t -->
   `items.insert(at, x)` counts the same way, so `-1` puts `x` before the last item, and a place before the first item or past the end stops the program. <!-- claim: items-insert-at-x-counts -->
 - `if x is not None:` lets `x` be read as what it holds, inside the block, and so does a field path, as `holder.cell`. <!-- claim: if-x-is-not-none -->
@@ -1476,7 +1473,7 @@ struct Settings:
     opened_at: Instant? = None
 
 def load_saved(fs: Fs) -> Settings fails IoError:
-    fs.read_text("settings.json")?
+    _ = fs.read_text("settings.json")?
     return Settings()
 
 def load_settings(fs: Fs, log: Log, clock: Clock) -> Settings:
@@ -2003,7 +2000,7 @@ def serve(conn: Connection, rooms: shared dict[str, Room], db: Database) fails N
     for line in conn.lines()?:
         say(rooms, room_name=room_name, user=user, text=line)
         with db.transaction()? as tx:
-            tx.execute(
+            _ = tx.execute(
                 t"insert into messages (room, author, text) values ({room_name}, {user}, {line})",
             )?
         # the network write waits, so it happens after the lock is released
@@ -2022,7 +2019,7 @@ def main(net: Net, fs: Fs, clock: Clock, stdout: Stdout):
     log = Log(out=stdout)
     shared rooms = dict[str, Room]()
     with sqlite.open(fs, "chat.db")? as db:
-        db.execute(t"create table if not exists messages (room text, author text, text text)")?
+        _ = db.execute(t"create table if not exists messages (room text, author text, text text)")?
         with launch(() => autosave(rooms, fs, clock), stop_after=5s)?:
             with net.listen(9000)? as server:
                 # each connection gets its own task, and closes when its round ends

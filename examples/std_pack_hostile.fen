@@ -55,14 +55,14 @@ struct Everything:
 
 ## Why loading fails, or "loaded" if it doesn't.
 def why_not[T](run: () -> T fails ParseError) -> str:
-    run() except why:
+    _ = run() except why:
         return why.message()
     return "loaded"
 
 ## Why reading the first value of a stream from `data` fails, or "read".
 def stream_failure(data: bytes) -> str:
     mut values = Unpacker.of(data)
-    values.next[Point]() except why:
+    _ = values.next[Point]() except why:
         return why.message()
     return "read"
 

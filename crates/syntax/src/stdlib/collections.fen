@@ -47,7 +47,7 @@ export struct Deque[T]:
     ## from std.collections import Deque
     ##
     ## mut queue = Deque.of([1, 2, 3])
-    ## queue.pop()
+    ## _ = queue.pop()
     ## stdout.print(len(queue))
     ## ```
     ## ```output
@@ -339,7 +339,7 @@ export struct Heap[T: Ordered]:
     ## from std.collections import Heap
     ##
     ## mut heap = Heap.of([3, 1, 2])
-    ## heap.pop()
+    ## _ = heap.pop()
     ## stdout.print(len(heap))
     ## ```
     ## ```output
@@ -1066,8 +1066,8 @@ export struct TreeNode[T]:
 ## mut files = Tree[str]()
 ## home = files.add("home")
 ## docs = files.add("docs", parent=home)
-## files.add("notes.txt", parent=docs)
-## files.add("music", parent=home)
+## _ = files.add("notes.txt", parent=docs)
+## _ = files.add("music", parent=home)
 ## stdout.print([files[id] for id in files.descendants(home)])
 ## ```
 ## ```output
@@ -1084,7 +1084,7 @@ export struct Tree[T]:
     ##
     ## mut tree = Tree[str]()
     ## top = tree.add("top")
-    ## tree.add("leaf", parent=top)
+    ## _ = tree.add("leaf", parent=top)
     ## stdout.print(len(tree))
     ## ```
     ## ```output
@@ -1210,8 +1210,8 @@ export struct Tree[T]:
     ##
     ## mut tree = Tree[str]()
     ## top = tree.add("top")
-    ## tree.add("left", parent=top)
-    ## tree.add("right", parent=top)
+    ## _ = tree.add("left", parent=top)
+    ## _ = tree.add("right", parent=top)
     ## stdout.print([tree[id] for id in tree.children(top)])
     ## ```
     ## ```output
@@ -1226,8 +1226,8 @@ export struct Tree[T]:
     ## from std.collections import Tree
     ##
     ## mut tree = Tree[str]()
-    ## tree.add("first")
-    ## tree.add("second")
+    ## _ = tree.add("first")
+    ## _ = tree.add("second")
     ## stdout.print([tree[id] for id in tree.roots()])
     ## ```
     ## ```output
@@ -1267,8 +1267,8 @@ export struct Tree[T]:
     ## mut tree = Tree[int]()
     ## one = tree.add(1)
     ## two = tree.add(2, parent=one)
-    ## tree.add(4, parent=one)
-    ## tree.add(3, parent=two)
+    ## _ = tree.add(4, parent=one)
+    ## _ = tree.add(3, parent=two)
     ## stdout.print([tree[id] for id in tree.descendants(one)])
     ## ```
     ## ```output
@@ -1318,7 +1318,7 @@ export struct Tree[T]:
     ## mut tree = Tree[str]()
     ## top = tree.add("top")
     ## branch = tree.add("branch", parent=top)
-    ## tree.add("leaf", parent=branch)
+    ## _ = tree.add("leaf", parent=branch)
     ## tree.make_root(branch)
     ## stdout.print([tree[id] for id in tree.roots()], tree.children(top))
     ## ```
@@ -1338,7 +1338,7 @@ export struct Tree[T]:
     ## mut tree = Tree[str]()
     ## top = tree.add("top")
     ## branch = tree.add("branch", parent=top)
-    ## tree.add("leaf", parent=branch)
+    ## _ = tree.add("leaf", parent=branch)
     ## tree.remove(branch)
     ## stdout.print(len(tree), tree.children(top))
     ## ```
@@ -1348,9 +1348,9 @@ export struct Tree[T]:
     def remove(ref self, id: Id[TreeNode[T]]):
         doomed = self.descendants(id)
         self._unlink(id)
-        self._nodes.remove(id)
+        _ = self._nodes.remove(id)
         for at in doomed:
-            self._nodes.remove(at)
+            _ = self._nodes.remove(at)
 
     ## Takes a node out of its parent's children, or out of the roots.
     def _unlink(ref self, id: Id[TreeNode[T]]):
@@ -1574,8 +1574,8 @@ export struct SortedMap[K: Ordered, V]:
             if found and leaf:
                 if len(taken) == 0:
                     taken.append(self._nodes[at].values[i])
-                self._nodes[at].keys.pop(i)
-                self._nodes[at].values.pop(i)
+                _ = self._nodes[at].keys.pop(i)
+                _ = self._nodes[at].values.pop(i)
                 break
             if found:
                 # The key moves down to a child that can spare one, or into a merged child.
@@ -1773,7 +1773,7 @@ export struct SortedMap[K: Ordered, V]:
                 if len(node.children) == 0:
                     for key in node.keys:
                         yield key
-                trail.pop()
+                _ = trail.pop()
                 continue
             trail[-1] = (at, spot + 1)
             yield node.keys[spot]
@@ -1867,14 +1867,14 @@ export struct SortedMap[K: Ordered, V]:
         moved = self._nodes[right]
         key = self._nodes[parent].keys[i]
         value = self._nodes[parent].values[i]
-        self._nodes[parent].keys.pop(i)
-        self._nodes[parent].values.pop(i)
+        _ = self._nodes[parent].keys.pop(i)
+        _ = self._nodes[parent].values.pop(i)
         self._nodes[left].keys.append(key)
         self._nodes[left].values.append(value)
         self._nodes[left].keys.extend(moved.keys)
         self._nodes[left].values.extend(moved.values)
         self._nodes[left].children.extend(moved.children)
-        self._nodes[parent].children.pop(i + 1)
+        _ = self._nodes[parent].children.pop(i + 1)
         self._release(right)
 
     ## When merging emptied the root, the merged child takes its place.
@@ -1897,11 +1897,11 @@ export struct SortedMap[K: Ordered, V]:
             self._nodes[child].values.insert(0, self._nodes[at].values[i - 1])
             self._nodes[at].keys[i - 1] = self._nodes[left].keys[-1]
             self._nodes[at].values[i - 1] = self._nodes[left].values[-1]
-            self._nodes[left].keys.pop()
-            self._nodes[left].values.pop()
+            _ = self._nodes[left].keys.pop()
+            _ = self._nodes[left].values.pop()
             if len(self._nodes[left].children) > 0:
                 grandchild = self._nodes[left].children[-1]
-                self._nodes[left].children.pop()
+                _ = self._nodes[left].children.pop()
                 self._nodes[child].children.insert(0, grandchild)
             return child
         if i + 1 < siblings and len(self._nodes[self._nodes[at].children[i + 1]].keys) > fewest:
@@ -1910,11 +1910,11 @@ export struct SortedMap[K: Ordered, V]:
             self._nodes[child].values.append(self._nodes[at].values[i])
             self._nodes[at].keys[i] = self._nodes[right].keys[0]
             self._nodes[at].values[i] = self._nodes[right].values[0]
-            self._nodes[right].keys.pop(0)
-            self._nodes[right].values.pop(0)
+            _ = self._nodes[right].keys.pop(0)
+            _ = self._nodes[right].values.pop(0)
             if len(self._nodes[right].children) > 0:
                 grandchild = self._nodes[right].children[0]
-                self._nodes[right].children.pop(0)
+                _ = self._nodes[right].children.pop(0)
                 self._nodes[child].children.append(grandchild)
             return child
         if i + 1 < siblings:
@@ -2097,7 +2097,7 @@ export struct SortedSet[T: Ordered]:
     ## SortedSet(["bo"])
     ## ```
     def discard(ref self, item: T):
-        self._items.remove(item)
+        _ = self._items.remove(item)
 
     ## Takes out `item` and gives it back, or `None` when it isn't there, as a set's `remove` does.
     ##
@@ -2721,8 +2721,8 @@ export struct Graph[N, E]:
     ## from std.collections import Graph
     ##
     ## mut towns = Graph[str, int]()
-    ## towns.add_node("Ely")
-    ## towns.add_node("York")
+    ## _ = towns.add_node("Ely")
+    ## _ = towns.add_node("York")
     ## stdout.print(len(towns))
     ## ```
     ## ```output
@@ -2808,8 +2808,8 @@ export struct Graph[N, E]:
     ## from std.collections import Graph
     ##
     ## mut towns = Graph[str, int]()
-    ## towns.add_node("Ely")
-    ## towns.add_node("York")
+    ## _ = towns.add_node("Ely")
+    ## _ = towns.add_node("York")
     ## stdout.print([towns[id] for id in towns.nodes()])
     ## ```
     ## ```output
@@ -3250,7 +3250,7 @@ extend Id[T]:
     ##     captain: Id[str]
     ##
     ## mut players = Table[str]()
-    ## players.add("ana")
+    ## _ = players.add("ana")
     ## captain = players.add("bo")
     ## stdout.print(json.dumps(Team(players=players, captain=captain)))
     ## ```
@@ -3302,7 +3302,7 @@ extend Table[T]:
     ## mut players = Table[str]()
     ## ana = players.add("ana")
     ## bo = players.add("bo")
-    ## players.remove(bo)
+    ## _ = players.remove(bo)
     ## stdout.print(players.update(ana, "Ana"), players.update(bo, "Bo"))
     ## stdout.print(players.values())
     ## ```
@@ -3323,8 +3323,8 @@ extend Table[T: Serializable]:
     ## from std.collections import Table
     ##
     ## mut players = Table[str]()
-    ## players.add("ana")
-    ## players.add("bo")
+    ## _ = players.add("ana")
+    ## _ = players.add("bo")
     ## stdout.print(json.dumps(players))
     ## ```
     ## ```output

@@ -22,6 +22,6 @@ def main(stdout: Stdout):
     two_value = two(ref enough) except Empty(): -1
     stdout.print(two_value)
     mut short = Countdown(left=1)
-    two(ref short) except why:
+    _ = two(ref short) except why:
         stdout.print(why.what)
         0

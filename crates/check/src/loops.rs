@@ -16,6 +16,7 @@ use fennec_syntax::{Arg, CompKind, Diagnostic, Expr, ExprKind, FnDef, Span, Stmt
 use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
+use crate::ref_names::RefNames;
 use crate::types::Type;
 pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
 use fennec_syntax::read::{all_cases, line_cases, stmt_exprs};
@@ -73,7 +74,7 @@ pub(crate) fn place(expr: &Expr) -> Option<Place> {
 /// The collections a loop goes over: `xs` in `for x in xs`, also through `enumerate(xs)`,
 /// `reversed(xs)`, `zip(xs, ys)` and a dict's `keys()`, `values()` and `items()`. A slice is
 /// a copy, so a loop over one goes over nothing that can change.
-fn looped_over(iter: &Expr) -> Vec<(Place, &Expr)> {
+pub(crate) fn looped_over(iter: &Expr) -> Vec<(Place, &Expr)> {
     match &iter.kind {
         ExprKind::Call { callee, args } => match &callee.kind {
             ExprKind::Name(name) if matches!(name.as_str(), "enumerate" | "reversed" | "zip") => {
@@ -182,6 +183,8 @@ struct Loops<'c, 's> {
     lowest: usize,
     /// How many calls have come back into a function not settled yet.
     calls_back: usize,
+    /// The names the places in a call's arguments are said by, while those are checked.
+    names: RefNames,
     problems: Vec<Diagnostic>,
 }
 
@@ -200,14 +203,17 @@ pub(crate) fn check_function(
         places: HashMap::new(),
         lowest: usize::MAX,
         calls_back: 0,
+        names: RefNames::default(),
         problems: Vec::new(),
     };
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
     loops.nested_reads_in(&def.body, checker.typed.get(key));
     loops.ref_cases_in(&def.body, checker.typed.get(key));
-    loops.arguments_changing_their_call(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
+    let (placed, names) = crate::ref_names::as_places(&def.body);
+    loops.names = names;
+    loops.arguments_changing_their_call(&placed, checker.typed.get(key));
     loops.problems
 }
 
@@ -443,8 +449,10 @@ impl Loops<'_, '_> {
             if changes.iter().any(|inner| called_on.under(inner).overlaps(&given))
                 && !written_apart(&arg.value, object)
             {
-                let (first, second) = (written(&arg.value, false), written(object, false));
+                let (first, second) =
+                    (written(&arg.value, false, &self.names), written(object, false, &self.names));
                 let message = format!("{first} overlaps {second}, which this method changes");
+                let message = self.names.told(message, [&arg.value, object]);
                 self.problems.push(Diagnostic::new(message, arg.value.span).with_help(RECEIVER_FIX));
             }
         }
@@ -746,39 +754,40 @@ impl Loops<'_, '_> {
 /// function's body or a nested function's. What a method is called on counts as an argument.
 pub(crate) fn check_arguments(stmts: &[Stmt]) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
-    arguments_in_block(stmts, &mut problems);
+    let (placed, names) = crate::ref_names::as_places(stmts);
+    arguments_in_block(&placed, &names, &mut problems);
     problems
 }
 
-fn arguments_in_block(stmts: &[Stmt], problems: &mut Vec<Diagnostic>) {
+fn arguments_in_block(stmts: &[Stmt], names: &RefNames, problems: &mut Vec<Diagnostic>) {
     for stmt in stmts {
         for expr in exprs(stmt) {
-            arguments_in(expr, problems);
+            arguments_in(expr, names, problems);
         }
         for block in blocks(stmt) {
-            arguments_in_block(block, problems);
+            arguments_in_block(block, names, problems);
         }
         if let StmtKind::Def(def) = &stmt.kind {
-            arguments_in_block(&def.body, problems);
+            arguments_in_block(&def.body, names, problems);
         }
     }
 }
 
-fn arguments_in(expr: &Expr, problems: &mut Vec<Diagnostic>) {
+fn arguments_in(expr: &Expr, names: &RefNames, problems: &mut Vec<Diagnostic>) {
     if let ExprKind::Call { callee, args } = &expr.kind {
-        overlapping_arguments(callee, args, problems);
+        overlapping_arguments(callee, args, names, problems);
     }
     if let ExprKind::Match { arms, .. } = &expr.kind {
         for arm in arms {
-            arguments_in_block(&arm.body, problems);
+            arguments_in_block(&arm.body, names, problems);
         }
     }
     for inner in crate::effects::children(expr) {
-        arguments_in(inner, problems);
+        arguments_in(inner, names, problems);
     }
 }
 
-fn overlapping_arguments(callee: &Expr, args: &[Arg], problems: &mut Vec<Diagnostic>) {
+fn overlapping_arguments(callee: &Expr, args: &[Arg], names: &RefNames, problems: &mut Vec<Diagnostic>) {
     let receiver = match &callee.kind {
         ExprKind::Attr { object, .. } => place(object).map(|found| (found, object.as_ref())),
         _ => None,
@@ -796,19 +805,20 @@ fn overlapping_arguments(callee: &Expr, args: &[Arg], problems: &mut Vec<Diagnos
         });
         let held = receiver.as_ref().filter(|(called_on, _)| arg.is_mut && given.overlaps(called_on));
         if let Some((_, other, is_mut)) = clash {
-            let (first, second) = (written(other, *is_mut), written(&arg.value, arg.is_mut));
-            let message = format!("{first} and {second} overlap");
+            let (first, second) = (written(other, *is_mut, names), written(&arg.value, arg.is_mut, names));
+            let message = names.told(format!("{first} and {second} overlap"), [other, &arg.value]);
             let items = arg.is_mut && *is_mut && first != second && given.steps.contains(&None);
             let fix = if items { ITEMS_FIX } else { OVERLAP_FIX };
             problems.push(Diagnostic::new(message, arg.value.span).with_help(fix));
         } else if let Some((_, called_on)) = held {
-            let (first, second) = (written(&arg.value, true), written(called_on, false));
+            let (first, second) = (written(&arg.value, true, names), written(called_on, false, names));
             let message = format!("{first} overlaps {second}, which this method is called on");
+            let message = names.told(message, [&arg.value, called_on]);
             problems.push(Diagnostic::new(message, arg.value.span).with_help(OVERLAP_FIX));
         }
         earlier.push((given, &arg.value, arg.is_mut));
     }
-    picked_by_a_mut_argument(callee, args, problems);
+    picked_by_a_mut_argument(callee, args, names, problems);
 }
 
 /// Every place an expression gives a call as `ref`, which the call may give a new value, with the
@@ -852,7 +862,7 @@ fn steps_of(expr: &Expr) -> Vec<&Expr> {
 
 /// `units[at].step(mut at)` and `f(mut xs[i], mut i)`: a `mut` argument changes what picks the
 /// place another argument names, so which place that is would depend on when it's read.
-fn picked_by_a_mut_argument(callee: &Expr, args: &[Arg], problems: &mut Vec<Diagnostic>) {
+fn picked_by_a_mut_argument(callee: &Expr, args: &[Arg], names: &RefNames, problems: &mut Vec<Diagnostic>) {
     let receiver = match &callee.kind {
         ExprKind::Attr { object, .. } => Some(object.as_ref()),
         _ => None,
@@ -864,7 +874,7 @@ fn picked_by_a_mut_argument(callee: &Expr, args: &[Arg], problems: &mut Vec<Diag
             other.span != arg.value.span && place(other).is_some() && picks_with(other, &changed)
         });
         if let Some(other) = picked {
-            let (first, second) = (written(&arg.value, true), written(other, false));
+            let (first, second) = (written(&arg.value, true, names), written(other, false, names));
             let message = format!("{first} changes what picks {second}");
             problems.push(
                 Diagnostic::new(message, arg.value.span)
@@ -917,9 +927,9 @@ fn passed_as_a_value(ty: Option<&Type>) -> bool {
 }
 
 /// An argument that names a place, in backticks as it's written.
-fn written(expr: &Expr, is_mut: bool) -> String {
+fn written(expr: &Expr, is_mut: bool, names: &RefNames) -> String {
     let word = if is_mut { "ref " } else { "" };
-    format!("`{word}{}`", place_text(expr))
+    format!("`{word}{}`", names.place_text(expr))
 }
 
 pub(crate) fn place_text(expr: &Expr) -> String {

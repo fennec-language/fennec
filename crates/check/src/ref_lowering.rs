@@ -295,7 +295,7 @@ fn by_place(each: &Stmt, through: Through) -> Option<Vec<Stmt>> {
     Some(held)
 }
 
-/// `items` with each index along it that isn't a number held in a name ahead of the loop, named
+/// `items` with each index along it that isn't a number or text held in a name ahead of the loop, named
 /// by `holder` from how many are held before it.
 pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held: &mut Vec<Stmt>) -> Expr {
     let kind = match &items.kind {
@@ -306,7 +306,7 @@ pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held:
         },
         ExprKind::Index { object, index } => {
             let object = Box::new(indexes_held(object, holder, held));
-            let index = if matches!(index.kind, ExprKind::Int(_)) {
+            let index = if matches!(index.kind, ExprKind::Int(_) | ExprKind::Str(_)) {
                 index.clone()
             } else {
                 let named = holder(held.len());

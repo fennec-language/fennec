@@ -4,6 +4,15 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A function's last line can't drop what it gives,** as `line.pop()` under `def shorten(ref line: list[int]):`, which built and lost the item with nothing said. Write `_ = line.pop()`, as on any other line, or a return type if the function is meant to give it back.
+- **A whole number goes where a float does,** as `Vec3(x=3, y=4)`. An `int` in a name still doesn't: write `float(count)`.
+- **A long `with` can take brackets,** as `with (first() as x, second() as y):`, one to a line.
+- **`lock ref scores:` changes what `scores` holds under its own name.** `lock scores as ref held:` still works.
+- **`return low, high` gives back several values with no brackets,** and `fennec fmt` takes off the ones it no longer needs.
+- **Python's everyday spellings work:** `{score:>6}` for a width, `0xFF8800`, `[0] * 100`, and the same quotes inside an f-string's braces, as `f"{names["fox"]}"`.
+- **A function in a field is called where it is,** as `button.on_click(3)`. A type can no longer have a field and a method of the same name.
+- **Comparing a `Clock`, a `Process`, an `Entropy` or an `Args` is refused,** and so is keying a dict by one, as for every other capability.
+- **`fennec fmt` keeps a short `case` on one line,** as `case .Red: "stop"`, and `fennec lint` has a new error, `needless-return`, and finds more comparisons for `chained-compare`. `fennec fix` writes both.
 - **`with launch(...)` always takes its `?`,** as `with launch(() => work())?:`, since a task can crash and a failure passes up only with `?`. Without it, a crash passed up with nothing at the line to say so, in `main`, a test and a function that says `fails Crashed`. `fennec fix` adds it.
 - **`as` on a `with launch(...)` whose task takes no inbox is refused,** since it names the sending end of an inbox that isn't there: write `with launch(() => work())?:`. The name held nothing, and reading it could stop the compiler. `fennec fix` takes it off where nothing reads it.
 - **In an editor, a variable declared again inside a block, a comprehension or an arrow function is its own.** Renaming either one in `n = 9` and `[n for n in range(3)]` changed parts of both, leaving a program that ran and did something else, and go to definition went to the outer one.

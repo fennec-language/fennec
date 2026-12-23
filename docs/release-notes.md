@@ -20,6 +20,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A `ref` name can be swapped for another wherever its place is,** as `first, other = other, first` where `first` is in a `Deque`, or in an optional known not to be None. That checked, then stopped the build.
 - **`unused-name` leaves a `ref` name that's given a new value,** as `row = 4` under `for ref row in rows:`, which changes the list. `fennec fix` made it `_ = 4`, and the program did something else.
 - **`unused-param` leaves a `ref` parameter that's written,** as `place` in `place = value`. `fennec fix` took it out.
+- **A `ref` name for a field that may be None holds what it's given,** as `spot + 1` after `spot = 5`, where `spot` is `held.at`. That checked, then stopped the build.
 - **A `shared` value can start as what a `ref` name lends,** as `shared left = item` under `for key, ref item in words.items():`, which stopped the build.
 - **A test's random inputs can be of nearly any type,** as `test "it adds up" for shelf: Shelf[int], sizes: set[u8]:`, where many kinds didn't build. A type `fennec test` can't make values of, as one with a `where` rule, is named, and the file's other tests run.
 - **The lints look inside a `match`'s cases, and what an `except` or `else` block gives,** where 16 of them, `needless-mut`, `unused-name` and `short-name` among them, said nothing. Code there may have new errors: `fennec fix` makes the fixes it makes elsewhere.

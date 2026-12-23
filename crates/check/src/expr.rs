@@ -1387,7 +1387,7 @@ impl FnCx<'_> {
             self.set_apart();
         }
         self.value_functions += 1;
-        self.bind_names(names, &item, false, (iter.span, span));
+        self.bind_looped(names, (iter, &item), false, span);
         if let Some(cond) = cond {
             self.condition(cond, "if");
             self.track(cond);

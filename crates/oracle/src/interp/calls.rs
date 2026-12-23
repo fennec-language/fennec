@@ -447,7 +447,7 @@ impl Interp {
         if name != "len" || arg.is_mut || arg.name.is_some() || self.is_bound(name) {
             return Ok(None);
         }
-        let Some(place) = self.place_of(&arg.value)? else { return Ok(None) };
+        let Some(place) = self.place_read(&arg.value)? else { return Ok(None) };
         let counted = self.peek_place(&place, span, |value| match value {
             Value::Str(text) => Some(text.char_count()),
             Value::List(items) | Value::Tuple(items) | Value::Set(items) => Some(items.len()),

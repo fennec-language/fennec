@@ -1582,7 +1582,7 @@ impl Emit<'_, '_, '_> {
     /// `fennec_int_header` makes it: no call, so LLVM can fold it into where it's used.
     ///
     /// One of eight digits or fewer is worked out in registers, all eight digits at once: the number
-    /// is split into two fours, those into four twos and those into eight ones, each in a lane of one
+    /// is split into two fours, those into four twos and those into eight ones, each in a byte of one
     /// word, and the zeros before it are shifted off. Written to memory a pair at a time and read back
     /// as words, a processor has to wait for the writes to land before the read: a tenth of the
     /// time `json` takes to print.

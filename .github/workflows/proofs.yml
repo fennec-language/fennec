@@ -20,9 +20,16 @@ name: Proofs
 # lines weekly, in `big-codebase-weekly.yml`). The night's
 # report is kept as `nightly-report`, which
 # `.github/scripts/nightly-report.sh` copies into the maintainers' notes. No pull request waits on this.
+#
+# The nightly runs, this one, `mutants.yml`'s and `fuzz.yml`'s, share six of the repository's 20 or so
+# machines, by `concurrency` groups `night-1` to `night-6`: a job waits, holding none, until the one
+# before it in its group ends. On 2026-12-23 they ran all at once, held up to 14 until 9:22 AM in New
+# York, and fixes waited hours for their tests. Each group's jobs took eight to nine hours that day, so
+# put a new job in the group with the least. GitHub starts a schedule two to seven hours late, so
+# these are set for the late afternoon in New York, to end before the morning's report.
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 21 * * *"
   workflow_dispatch:
 
 permissions:
@@ -43,6 +50,10 @@ jobs:
   proofs:
     name: Every proof checked
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-1
+      queue: max
     timeout-minutes: 300
     permissions:
       contents: read
@@ -318,6 +329,10 @@ jobs:
   oracle-programs:
     name: The tests' programs against the oracle
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-2
+      queue: max
     timeout-minutes: 240
     permissions:
       contents: read
@@ -371,6 +386,10 @@ jobs:
   tsan:
     name: Programs under ThreadSanitizer
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-3
+      queue: max
     timeout-minutes: 120
     permissions:
       contents: read
@@ -424,6 +443,10 @@ jobs:
   soak:
     name: Soak ${{ matrix.program }} for ${{ matrix.minutes }} minutes, in ${{ matrix.in }}
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-${{ matrix.night }}
+      queue: max
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -462,15 +485,19 @@ jobs:
             timeout: 220
           - program: game_server
             in: main
+            night: 5
             rss_most: 113664
           - program: game_server
             in: task
+            night: 6
             rss_most: 99328
           - program: web_backend
             in: main
+            night: 2
             rss_most: 72704
           - program: web_backend
             in: task
+            night: 3
             rss_most: 63488
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -511,6 +538,10 @@ jobs:
   big-codebase:
     name: Check, build and test a big codebase at three sizes
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-2
+      queue: max
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -549,6 +580,10 @@ jobs:
   miri:
     name: Runtime tests under Miri (shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-latest
+    # One of the six machines the nightly runs share: see `on` above.
+    concurrency:
+      group: night-${{ matrix.night }}
+      queue: max
     # A shard took about half an hour. A test past its 240 s runs again with 960 s, and one whose
     # only undefined behavior is crossbeam-epoch's runs again under Tree Borrows, which takes about
     # twice as long (see `miri.sh`), so there's room for both.
@@ -560,6 +595,15 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        include:
+          - { shard: 1, night: 6 }
+          - { shard: 2, night: 5 }
+          - { shard: 3, night: 5 }
+          - { shard: 4, night: 4 }
+          - { shard: 5, night: 6 }
+          - { shard: 6, night: 6 }
+          - { shard: 7, night: 5 }
+          - { shard: 8, night: 6 }
     env:
       MIRI_TOOLCHAIN: nightly-2026-10-15
       MIRI_SEED: ${{ github.run_id }}

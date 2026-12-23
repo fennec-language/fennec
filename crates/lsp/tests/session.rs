@@ -1080,7 +1080,7 @@ fn a_name_declared_again_inside_renames_apart_from_the_one_outside() {
                 &editor,
                 "src/main.fen",
                 &marked,
-                &marked[at..],
+                marked.get(at..).unwrap(),
                 vec![("newName", Json::string("size"))],
             );
             let edit = editor.request("textDocument/rename", params);

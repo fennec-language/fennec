@@ -1249,10 +1249,6 @@ enum Places {
 type CopiedText = ((usize, usize), (usize, usize));
 
 /// One function being written.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says something of its own about the function being written"
-)]
 pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) module: &'e mut Module<'w, 'p>,
     pub(crate) function: &'p Function,

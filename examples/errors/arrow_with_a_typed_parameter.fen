@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    names = ["fox", "badger"]
+    stdout.print(sorted(names, key=(name: str) => len(name)))

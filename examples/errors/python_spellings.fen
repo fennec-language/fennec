@@ -1,4 +1,5 @@
 from std import json
+from std.collections import Deque
 
 enum Effect:
     Haste(turns: int)
@@ -16,6 +17,7 @@ def main(stdout: Stdout):
     effect: Effect = .Haste(2)
     stdout.print(effect is Effect.Haste)
     stdout.print(inf, nan, pi)
+    stdout.print(Deque(pairs))
     mut groups = dict[int, list[str]]()
     groups.setdefault(3, []).append("fox")
 

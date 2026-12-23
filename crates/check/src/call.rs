@@ -2018,7 +2018,13 @@ impl FnCx<'_> {
                     .filter_map(|&at| fields.get(at))
                     .map(|field| field.name.as_str())
                     .collect();
-                self.error(unmatched(&display, ("field", "value"), &names, arg));
+                let mut problem = unmatched(&display, ("field", "value"), &names, arg);
+                // `Deque(jobs)`, Python's way to make one from a list.
+                if names.is_empty() && self.checker.program.method(type_name, "of").is_some() {
+                    let help = format!("write `{display}.of(items)` for one made from a list");
+                    problem = problem.with_help(help);
+                }
+                self.error(problem);
                 unmatched_args = true;
                 continue;
             };
@@ -2052,14 +2058,14 @@ fn given_twice(what: &str, name: &str, arg: &Arg) -> Diagnostic {
         .with_help(format!("keep one `{name}=...` and take the other out"))
 }
 
-/// An argument that matches no parameter or field. `nouns` names what's being matched and
-/// what's being passed, like `("parameter", "argument")`.
 /// How many type parameters can be written in brackets: the program's own, not the ones it has
 /// for parameters typed by an interface.
 fn written_generics(generics: &[Generic]) -> usize {
     generics.iter().filter(|generic| !generic.is_hidden()).count()
 }
 
+/// An argument that matches no parameter or field. `nouns` names what's being matched and
+/// what's being passed, like `("parameter", "argument")`.
 fn unmatched(owner: &str, nouns: (&str, &str), names: &[&str], arg: &Arg) -> Diagnostic {
     let (matched, passed) = nouns;
     let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
@@ -2070,7 +2076,9 @@ fn unmatched(owner: &str, nouns: (&str, &str), names: &[&str], arg: &Arg) -> Dia
     };
     let message = match &arg.name {
         Some(name) => format!("`{owner}` has no {matched} called `{name}`"),
-        None => format!("`{owner}` takes {} {passed}(s)", names.len()),
+        None => {
+            format!("`{owner}` takes {} {passed}{}", names.len(), if names.len() == 1 { "" } else { "s" })
+        }
     };
     Diagnostic::new(message, arg.value.span).with_help(help)
 }

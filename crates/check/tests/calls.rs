@@ -108,7 +108,7 @@ fn structs_get_every_field_without_a_default() {
         [
             "`Enemy` needs a value for `name` @ Enemy(health=5)",
             "`Enemy` has no field called `hp` @ 5",
-            "`Enemy` takes 2 value(s) @ 3",
+            "`Enemy` takes 2 values @ 3",
             "this field is given twice @ 'Kit'".replace('\'', "\"").as_str(),
             "`name` should be a str, but this is an int @ 5",
         ]

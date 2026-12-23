@@ -766,6 +766,13 @@ impl Parser {
                 let span = start.to(self.expect_p(Punct::RParen)?);
                 return Ok(Expr { span, ..made });
             }
+            // `(inbox: Inbox[Job]) => ...`, a parameter written as a `def`'s is.
+            if self.at_p(Punct::Colon) && matches!(item.kind, ExprKind::Name(_)) {
+                let message = "an arrow function's parameters are written with no types";
+                return Err(Diagnostic::new(message, self.span()).with_help(
+                    "they take them from where it goes, as in `sorted(names, key=(name) => len(name))`; a nested `def` says its own",
+                ));
+            }
             items.push(item);
             trailing_comma = self.eat_p(Punct::Comma);
             if !trailing_comma {

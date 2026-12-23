@@ -521,7 +521,7 @@ fn no_other_file_reaches_a_types_underscore_names() {
     // By position, values go to the public fields alone, so there's none left for `100`.
     assert_eq!(
         in_main("    forged = Account(\"x\", 100)\n    stdout.print(forged.owner)\n"),
-        ["`Account` takes 1 value(s) @ 100"]
+        ["`Account` takes 1 value @ 100"]
     );
     assert_eq!(
         in_main("    forged = copy(account, _balance=9)\n    stdout.print(forged.owner)\n"),

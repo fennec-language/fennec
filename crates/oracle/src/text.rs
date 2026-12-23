@@ -2,6 +2,8 @@
 //! Python writes them, strings in quotes inside a collection, and f-string format specs.
 //! Rests on: unpromised text-written-as-python.
 
+use std::fmt::Write as _;
+
 /// A float as Fennec prints it: the fewest digits that read back as the same float, always with a
 /// point or an exponent, and with an exponent below 1e-4 and from 1e16 up, written as Python does,
 /// as in `1e-05` and `1.5e+17`.
@@ -64,11 +66,12 @@ pub(crate) fn quoted(text: &str) -> String {
             continue;
         }
         let code = u32::from(c);
-        out.push_str(&match code {
-            0..0x100 => format!("\\x{code:02x}"),
-            0x100..0x1_0000 => format!("\\u{code:04x}"),
-            _ => format!("\\U{code:08x}"),
-        });
+        let (letter, digits) = match code {
+            0..0x100 => ('x', 2),
+            0x100..0x1_0000 => ('u', 4),
+            _ => ('U', 8),
+        };
+        let _ = write!(out, "\\{letter}{code:0digits$x}");
     }
     out.push('"');
     out

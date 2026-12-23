@@ -65,6 +65,11 @@ impl FnCx<'_> {
             return self.typed_method_call(object, index, args, span);
         };
         let Some(Member::Name(member)) = self.module_member(owner, name, object.span) else {
+            // `choir.singers[0]("La")`: brackets after a field take an item out of what it holds.
+            let held = self.peek_type(owner);
+            if self.has_field(&held, name) {
+                return None;
+            }
             return self.typed_method_call(object, index, args, span);
         };
         let named = Expr { kind: ExprKind::Name(member), span: object.span };
@@ -514,6 +519,13 @@ impl FnCx<'_> {
         }
     }
 
+    /// Has an argument written by position run as `name=...`, so what runs the program puts it
+    /// where the check did.
+    fn goes_by_name(&mut self, arg: &Arg, name: &str) {
+        let place = (arg.value.span.start, arg.value.span.end);
+        self.checker.field_args.insert(place, name.to_owned());
+    }
+
     /// `bind_args`, all but what's lent.
     fn bind_args_to(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
         let mut given = vec![false; params.len()];
@@ -521,7 +533,7 @@ impl FnCx<'_> {
         let mut next = 0;
         // The arguments so far, each with its parameter and its type.
         let mut passed = Vec::new();
-        for arg in args {
+        for (written, arg) in args.iter().enumerate() {
             let at = if let Some(name) = &arg.name {
                 params.iter().position(|param| &param.name == name)
             } else {
@@ -529,10 +541,14 @@ impl FnCx<'_> {
                 Some(next - 1)
             };
             let found = at.and_then(|at| params.get(at).map(|param| (at, param)));
-            if let (None, Some((_, param))) = (&arg.name, found)
-                && param.default.is_some()
-            {
-                self.error(passed_by_name(&param.name, &arg.value));
+            if let (None, Some((at, param))) = (&arg.name, found) {
+                // One after an argument given by name, as the 1 in `drawn(color="red", 1)`.
+                if at != written {
+                    self.goes_by_name(arg, &param.name);
+                }
+                if param.default.is_some() {
+                    self.error(passed_by_name(&param.name, &arg.value));
+                }
             }
             // An arrow function passed for a function parameter receives its parameters' types,
             // as it does for a union's one function member.
@@ -551,6 +567,8 @@ impl FnCx<'_> {
             }
             let ty = self.arg_as(arg, &receives, found.map(|(_, param)| &param.ty));
             self.direct_read = outer;
+            let gives_nothing = self.needs_a_value("this argument would be", &arg.value);
+            let ty = if gives_nothing { Type::Unknown } else { ty };
             let ty = self.widened(params, &mut passed, (found.map(|(at, _)| at), arg, ty));
             self.handle_passed(&arg.value, &ty);
             if arg.is_mut
@@ -571,10 +589,7 @@ impl FnCx<'_> {
             };
             if let Some(slot) = given.get_mut(at) {
                 if *slot {
-                    self.error(
-                        Diagnostic::new(format!("`{}` is given twice", param.name), arg.value.span)
-                            .with_help(format!("keep one `{}=...` and take the other out", param.name)),
-                    );
+                    self.error(given_twice(&format!("`{}`", param.name), &param.name, arg));
                 }
                 *slot = true;
             }
@@ -976,13 +991,19 @@ impl FnCx<'_> {
         Some((params.clone(), returns.as_ref().clone()))
     }
 
+    /// Whether the type a program declared as `ty` has a field called `name`.
+    fn has_field(&self, ty: &Type, name: &str) -> bool {
+        let declared = ty.type_name().and_then(|owner| self.checker.program.type_info(owner));
+        declared.is_some_and(|info| info.def.fields.iter().any(|field| field.name == name))
+    }
+
     /// What to say of a call of a field that isn't a function there: one that may be `None`, one
     /// reached through what may be missing in a chain before `else`, or one that's a plain value.
     /// `None` where the type has no such field.
     fn field_called(&mut self, call: &MethodCall<'_>, ty: &Type) -> Option<Diagnostic> {
         let owner = ty.type_name()?;
         let name = call.method;
-        if !self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name) {
+        if !self.has_field(ty, name) {
             return None;
         }
         let field =
@@ -2017,20 +2038,19 @@ impl FnCx<'_> {
         let settable: Vec<usize> = (0..fields.len())
             .filter(|&at| !(outside && fields.get(at).is_some_and(|field| field.name.starts_with('_'))))
             .collect();
+        let mut by_position = settable.iter().copied();
         for (position, arg) in args.iter().enumerate() {
             let at = match &arg.name {
                 Some(name) => fields.iter().position(|field| &field.name == name),
-                None => settable.get(position).copied(),
+                None => by_position.next(),
             };
-            // A value given by position that skips a `_` field is written in by its field's name,
-            // so what runs the program puts it where the check did.
+            // A value given by position after one by name, or that skips a `_` field, is written
+            // in by its field's name, so what runs the program puts it where the check did.
             if arg.name.is_none()
                 && at != Some(position)
                 && let Some(field) = at.and_then(|at| fields.get(at))
             {
-                self.checker
-                    .field_args
-                    .insert((arg.value.span.start, arg.value.span.end), field.name.clone());
+                self.goes_by_name(arg, &field.name);
             }
             let expected = at
                 .and_then(|at| fields.get(at))
@@ -2041,7 +2061,10 @@ impl FnCx<'_> {
                 Some(Type::Arrow(params, _)) => params,
                 _ => Vec::new(),
             };
-            let ty = self.arg_as(arg, &takes, expected.as_ref());
+            let mut ty = self.arg_as(arg, &takes, expected.as_ref());
+            if self.needs_a_value(&format!("`{display}` would hold"), &arg.value) {
+                ty = Type::Unknown;
+            }
             if arg.is_mut {
                 let message = "building a value doesn't change its arguments, so don't pass `ref`";
                 self.error(Diagnostic::new(message, arg.value.span).with_help("take `ref` off the argument"));
@@ -2057,10 +2080,7 @@ impl FnCx<'_> {
                 continue;
             };
             if *slot {
-                self.error(
-                    Diagnostic::new("this field is given twice", arg.value.span)
-                        .with_help(format!("keep one `{}=...` and take the other out", field.name)),
-                );
+                self.error(given_twice("this field", &field.name, arg));
             }
             *slot = true;
             let expected = expected.unwrap_or(Type::Unknown);
@@ -2081,6 +2101,12 @@ impl FnCx<'_> {
             }
         }
     }
+}
+
+/// An argument for a parameter or field, `what`, that has one already.
+fn given_twice(what: &str, name: &str, arg: &Arg) -> Diagnostic {
+    Diagnostic::new(format!("{what} is given twice"), arg.value.span)
+        .with_help(format!("keep one `{name}=...` and take the other out"))
 }
 
 /// An argument that matches no parameter or field. `nouns` names what's being matched and

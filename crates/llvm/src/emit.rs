@@ -6330,7 +6330,7 @@ def main(stdout: Stdout):
     /// with release and read with acquire, so another thread that sees it sees its count and tag.
     #[test]
     fn a_shared_case_is_published_with_release_and_read_with_acquire() -> Result<(), String> {
-        let source = "enum Twig:\n    Leaf\n    Node(left: Twig, right: Twig, tag: str)\n\ndef leaf() -> Twig:\n    return .Leaf\n\ndef main(stdout: Stdout):\n    stdout.print(leaf() is Twig.Leaf)\n";
+        let source = "enum Twig:\n    Leaf\n    Node(left: Twig, right: Twig, tag: str)\n\ndef leaf() -> Twig:\n    return .Leaf\n\ndef main(stdout: Stdout):\n    grown = match leaf():\n        case .Leaf: 0\n        case .Node(): 1\n    stdout.print(grown)\n";
         let text = text_of(source, "leaf")?;
         assert!(
             text.contains("load atomic ptr, ptr @\"fen_case_") && text.contains("acquire, align 8"),
@@ -6351,7 +6351,7 @@ def main(stdout: Stdout):
     /// symbol is checked to be in the text, so the test can't pass on a text without it.
     #[test]
     fn a_function_reads_the_same_after_types_are_added_before_it() -> Result<(), String> {
-        let program = "struct Spot:\n    x: int\n    y: int\n\nstruct Info:\n    hits: int\n    seen: bool\n\nenum Twig:\n    Leaf\n    Node(left: Twig, right: Twig, tag: str)\n\ndef shapes(keys: list[Spot]) -> int:\n    mut by_spot = dict[Spot, int]()\n    mut infos = dict[str, Info]()\n    mut runs = dict[str, list[int]]()\n    for key in keys:\n        by_spot[key] = key.x\n        infos[f\"{key.x}\"] = Info(hits=key.y, seen=True)\n        runs[f\"{key.y}\"] = [key.x]\n    return len(by_spot) + len(infos) + len(runs)\n\ndef nested(count: int) -> int:\n    mut rows = list[list[list[int]]]()\n    for at in range(count):\n        rows.append([[at]])\n    return len(rows)\n\ndef leaf() -> Twig:\n    return .Leaf\n\ndef main(stdout: Stdout):\n    stdout.print(shapes([Spot(x=1, y=2)]) + nested(3))\n    stdout.print(leaf() is Twig.Leaf)\n";
+        let program = "struct Spot:\n    x: int\n    y: int\n\nstruct Info:\n    hits: int\n    seen: bool\n\nenum Twig:\n    Leaf\n    Node(left: Twig, right: Twig, tag: str)\n\ndef shapes(keys: list[Spot]) -> int:\n    mut by_spot = dict[Spot, int]()\n    mut infos = dict[str, Info]()\n    mut runs = dict[str, list[int]]()\n    for key in keys:\n        by_spot[key] = key.x\n        infos[f\"{key.x}\"] = Info(hits=key.y, seen=True)\n        runs[f\"{key.y}\"] = [key.x]\n    return len(by_spot) + len(infos) + len(runs)\n\ndef nested(count: int) -> int:\n    mut rows = list[list[list[int]]]()\n    for at in range(count):\n        rows.append([[at]])\n    return len(rows)\n\ndef leaf() -> Twig:\n    return .Leaf\n\ndef main(stdout: Stdout):\n    stdout.print(shapes([Spot(x=1, y=2)]) + nested(3))\n    grown = match leaf():\n        case .Leaf: 0\n        case .Node(): 1\n    stdout.print(grown)\n";
         let before = "struct Early:\n    first: int\n    second: int\n\nstruct Kept:\n    count: int\n    flag: bool\n\ndef early(count: int) -> int:\n    mut grid = list[list[str]]()\n    mut kept = dict[str, Kept]()\n    mut spots = dict[Early, list[str]]()\n    for at in range(count):\n        grid.append([f\"{at}\"])\n        kept[f\"{at}\"] = Kept(count=at, flag=True)\n        spots[Early(first=at, second=at)] = [f\"{at}\"]\n    return len(grid) + len(kept) + len(spots)\n\n";
         let with_early = format!(
             "{before}{}",
@@ -6680,8 +6680,6 @@ fn written_in_std(function: &Function) -> bool {
     spans.find(|span| *span != Span::default()).is_some_and(Span::in_prelude)
 }
 
-/// Whether a function is one `fennec test` makes for a test, named `test:` and its number, or for
-/// an attempt of a property test's shrinking.
 /// How many locals a function checks empty one at a time at each return, in a build that checks
 /// proofs. Past this it checks them through a table: see [`Emit::check_all_empty`].
 const CHECKED_ONE_BY_ONE: usize = 256;
@@ -6747,14 +6745,14 @@ out:
 
 ";
 
+/// Whether a function is one `fennec test` makes for a test, named `test:` and its number, or for
+/// an attempt of a property test's shrinking.
 pub(crate) fn is_test(name: &str) -> bool {
     name.strip_prefix("test:")
         .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
         || is_attempt(name)
 }
 
-/// Whether a function is one `fennec test` makes for an attempt of a property test's shrinking,
-/// named `test:`, the test's number and `_attempt`.
 /// The local an instruction reads a value into out of something that may hold that value too,
 /// and which gets no check of its own that a list it holds has one owner: an item, a field, a
 /// case's field, a union's member, what a result holds, a tuple's part, and what a closure or a
@@ -6779,8 +6777,13 @@ fn reads_held(inst: &InstKind) -> Option<LocalId> {
     }
 }
 
+/// Whether a function is one `fennec test` makes for an attempt of a property test's shrinking,
+/// named `test:`, the test's number and `_attempt`.
+/// One given a value of a generic type is a copy of its own, named with brackets after that.
 fn is_attempt(name: &str) -> bool {
-    name.strip_prefix("test:")
+    name.strip_suffix("[]")
+        .unwrap_or(name)
+        .strip_prefix("test:")
         .and_then(|rest| rest.strip_suffix("_attempt"))
         .is_some_and(|number| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
 }

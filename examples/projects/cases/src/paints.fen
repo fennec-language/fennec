@@ -1,0 +1,18 @@
+## Two enums that share case names. `main.fen` imports `Mood` and not `Hue`, and still builds a
+## `Paint` with `.Red`: the field says which enum it is.
+
+enum Hue:
+    Red
+    Blue(depth: int)
+
+enum Mood:
+    Red
+    Calm
+
+struct Paint:
+    hue: Hue
+
+def mixed(hue: Hue) -> Hue:
+    match hue:
+        case .Red: return .Blue(1)
+        case .Blue(depth): return .Blue(depth + 1)

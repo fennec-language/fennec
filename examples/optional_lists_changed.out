@@ -1,0 +1,6 @@
+["ASH0", "BO1"]
+["ASH0!", "BO1!", "ASH0!", "BO1!"]
+Held(names=["cy!", "cy!"])
+["l", "r"]
+Table(["ash!?"])
+Deque([10, 20])

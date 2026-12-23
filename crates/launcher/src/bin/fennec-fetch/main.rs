@@ -7,16 +7,15 @@
 //! fennec-fetch fetch <url> <most>   the bytes at the URL, at most so many, on its output
 //! fennec-fetch redirect <url>       where the URL redirects to, without following it
 //! ```
-#![expect(clippy::print_stdout, reason = "where a redirect goes is said on its output")]
-#![expect(clippy::print_stderr, reason = "and why a fetch failed on its errors")]
 
 mod web;
 
+use fennec_daemon::{arguments, eprintln, printed, println};
 use std::io::Write as _;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = arguments();
     // The fetch runs on a thread of its own, and the program ends at a whole fetch's limit
     // whatever it's doing then: looking the host up, connecting, the TLS handshake or the body,
     // none of which the system bounds well. This also bounds a `fennec-fetch` whose launcher was
@@ -34,13 +33,13 @@ fn main() -> ExitCode {
             std::sync::mpsc::RecvTimeoutError::Disconnected => "the fetch stopped partway".to_owned(),
         })
     });
-    match done {
+    printed::ended(match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("error: {why}");
             ExitCode::FAILURE
         }
-    }
+    })
 }
 
 fn run(args: &[String]) -> Result<(), String> {

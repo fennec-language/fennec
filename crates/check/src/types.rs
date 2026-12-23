@@ -580,6 +580,23 @@ impl Type {
         })
     }
 
+    /// What each member of a union is saved as: its type as the program writes it, a kit's without
+    /// the kit, as inside its own kit. Two kits' types of one name are told apart by their kits.
+    /// `None` when a member has no written form.
+    #[must_use]
+    pub fn member_labels(members: &[Type]) -> Option<Vec<String>> {
+        let written = members
+            .iter()
+            .map(|member| Some(fennec_syntax::rename::shown_key(&member.source()?)))
+            .collect::<Option<Vec<_>>>()?;
+        let bare: Vec<String> = written.iter().map(|label| fennec_syntax::without_kits(label)).collect();
+        let shared = |label: &String| bare.iter().filter(|other| *other == label).count() > 1;
+        let labels = written.iter().zip(&bare).map(|(written, label)| {
+            if shared(label) { written.replace(fennec_syntax::KIT_MARK, ".") } else { label.clone() }
+        });
+        Some(labels.collect())
+    }
+
     /// The type as it's written in source, like `list[int]` or `Enemy?`. `None` for a type
     /// that has no written form, like one of several errors, or nothing at all.
     pub fn source(&self) -> Option<String> {

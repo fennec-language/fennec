@@ -1,0 +1,13 @@
+# A `shared` name can hold a type the program never names or imports, as `clock.now()` gives
+# std's `Instant`.
+from std.time import Clock
+
+def main(clock: Clock, stdout: Stdout):
+    shared started = clock.now()
+    lock started as began:
+        stdout.print(clock.now() >= began)
+    lock ref started:
+        started = clock.now()
+    shared pair = (clock.now(), "seen")
+    lock pair as held:
+        stdout.print(held[1])

@@ -90,6 +90,10 @@ impl Queue {
 static OUT: Queue = Queue::new();
 static ERR: Queue = Queue::new();
 
+/// Whether standard output may have a failure to write that nothing's said yet, read without the
+/// lock by every print.
+static UNSAID: AtomicBool = AtomicBool::new(false);
+
 /// Set once a run is ending: everything's been written, and what comes after is written at once.
 static FINISHED: AtomicBool = AtomicBool::new(false);
 
@@ -99,6 +103,14 @@ impl Inner {
         match stream {
             Stream::Out => &mut self.failed_out,
             Stream::Err => &mut self.failed_err,
+        }
+    }
+
+    /// Keeps `stream`'s failure to write, unless it has an earlier one still to say.
+    fn fail(&mut self, stream: Stream, failed: std::io::Error) {
+        self.failed(stream).get_or_insert(failed);
+        if stream == Stream::Out {
+            UNSAID.store(true, Ordering::Release);
         }
     }
 }
@@ -161,6 +173,24 @@ pub(crate) fn write_owned(stream: Stream, bytes: Vec<u8>) -> std::io::Result<()>
     send(stream, bytes)
 }
 
+/// Keeps standard output's failure to write, which came where there's nothing to pass it to, for
+/// the next print to say.
+pub(crate) fn keep_failure(failed: std::io::Error) {
+    queue_for(Stream::Out).lock().fail(Stream::Out, failed);
+}
+
+/// Standard output's failure to write that nothing's said yet, if there is one: what each print
+/// asks first. A program that prints a little between waits writes only at the waits, which have
+/// nothing to pass a failure to, so its prints never met one, and it went on to its end and exited
+/// with 0, its output lost.
+#[inline]
+pub(crate) fn unsaid() -> std::io::Result<()> {
+    if !UNSAID.load(Ordering::Acquire) || !UNSAID.swap(false, Ordering::AcqRel) {
+        return Ok(());
+    }
+    queue_for(Stream::Out).lock().failed(Stream::Out).take().map_or(Ok(()), Err)
+}
+
 /// Queues `bytes` for `stream`'s writer, without waiting, whatever's waiting already: this is
 /// called with the runtime's state in use, where nothing can park. What printed waits for room
 /// after (`wait_for_room`).
@@ -204,7 +234,7 @@ fn write_on(queue: &'static Queue) {
         let wrote = put(stream, &burst);
         inner = queue.lock();
         if let Err(failed) = wrote {
-            inner.failed(stream).get_or_insert(failed);
+            inner.fail(stream, failed);
         }
         inner.waiting = inner.waiting.saturating_sub(burst.len());
         inner.done += 1;

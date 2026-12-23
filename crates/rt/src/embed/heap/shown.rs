@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use fennec_syntax::rename::shown_type_name;
+use fennec_syntax::rename::printed_type_name;
 
 use super::named::{is_array, is_id_map, is_one_of_several, is_option, is_result};
 use super::{
@@ -312,7 +312,7 @@ pub(in crate::embed) fn item(
         Element::Struct { name, fields, .. } if is_id_map(name) => id_map(state, fields, words, out),
         Element::Struct { name, .. } if own_value((name, element.words()), words, out) => {}
         Element::Struct { name, fields, .. } => {
-            out.push_str(shown_type_name(type_name(name)));
+            out.push_str(printed_type_name(type_name(name)));
             named_fields(state, fields, words, out);
         }
         Element::Enum { name, words: size, .. }
@@ -357,7 +357,7 @@ fn enum_case(
         }
         out.push(')');
     } else {
-        let _ = write!(out, "{}.{case}", shown_type_name(type_name(name)));
+        let _ = write!(out, "{}.{case}", printed_type_name(type_name(name)));
         if fields.iter().any(|(field, _)| crate::packed::shown(field)) {
             named_fields(state, fields, words, out);
         }

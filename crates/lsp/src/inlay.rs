@@ -14,6 +14,7 @@ use crate::completion::{Known, Written, owner};
 use crate::definition::name_in;
 use crate::json::Json;
 use crate::text;
+use crate::typed;
 
 /// Each expression's type, by where it starts and ends.
 type Typed<'a> = HashMap<(u32, u32), &'a Type>;
@@ -93,7 +94,7 @@ fn types(sources: &Sources, checked: &Checked, local: &dyn Fn(Span) -> Option<us
             seen.push(end);
             found.push(Hint {
                 at: end,
-                label: format!(": {ty}"),
+                label: format!(": {}", typed::as_written(ty)),
                 kind: Some(TYPE),
                 before: false,
                 tooltip: None,

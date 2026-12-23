@@ -5,6 +5,7 @@
 //! actually did, which is how to show that a hot path copies and allocates nothing. What it prints
 //! is left out.
 
+use fennec_daemon::{eprint, eprintln, println};
 use std::process::ExitCode;
 
 /// What the report says, then what a run of the program did, built through LLVM and run with

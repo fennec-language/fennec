@@ -336,12 +336,6 @@ fn renamed(text: &str, edits: &[Json]) -> String {
     changed
 }
 
-/// The most renames of `RENAMED`'s names `rename` refuses. Each is refused rather than made,
-/// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
-/// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
-/// those uses get targets.
-const RENAMES_REFUSED_AT_MOST: usize = 12;
-
 /// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
 /// structs and their methods, an interface and errors in `fails` and `except`, enums and their
 /// cases, a union's `case` bindings, a `match` that leaves, channels, generic methods, and
@@ -372,14 +366,18 @@ fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
     let params = Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri.as_str()))]))]);
     let mut names = Vec::new();
     outlined(&editor.request("textDocument/documentSymbol", params).unwrap_or(Json::Null), &mut names);
-    // A test's name is text, and an operator method's is no name.
-    names.retain(|(name, ..)| name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'));
+    // A test's name is text, an operator method's is no name, and `main` keeps its own.
+    names.retain(|(name, ..)| {
+        name != "main" && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    });
     let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
     let (mut broken, mut refused) = (Vec::new(), Vec::new());
     for (name, line, column) in &names {
         let mut params = editor.at(*line, *column);
+        // A type and a case keep their capital, which a pattern goes by.
+        let new = if name.starts_with(char::is_uppercase) { "Renamed" } else { "renamed_" };
         if let Json::Object(fields) = &mut params {
-            fields.push(("newName".to_owned(), Json::string(format!("renamed_{name}").as_str())));
+            fields.push(("newName".to_owned(), Json::string(format!("{new}{name}").as_str())));
         }
         let edit = match editor.answer("textDocument/rename", params) {
             Ok(edit) => edit,
@@ -449,18 +447,15 @@ fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<St
 }
 
 /// Every name the outlines of `RENAMED`'s examples list, each of their types, members and
-/// functions, renamed as an editor renames it, with `RENAMES_REFUSED_AT_MOST` refused at most.
+/// functions, renamed as an editor renames it. None is refused but a name the language calls, as an
+/// error's `message`: renamed, the program would check and print something else.
 #[test]
 fn each_name_in_examples_of_each_kind_renames_to_a_program_that_checks() {
     let root = repo().unwrap();
     let paths: Vec<PathBuf> =
         RENAMED.iter().map(|name| root.join("examples").join(format!("{name}.fen"))).collect();
-    let (tried, refused) = renames_check(&root, &paths, 77);
-    assert!(
-        refused.len() <= RENAMES_REFUSED_AT_MOST,
-        "{} of {tried} renames were refused, more than {RENAMES_REFUSED_AT_MOST}:\n{refused:#?}",
-        refused.len()
-    );
+    let (tried, refused) = renames_check(&root, &paths, 67);
+    assert!(refused.is_empty(), "{} of {tried} renames were refused:\n{refused:#?}", refused.len());
 }
 
 /// Every name in every example's outline renamed, as the gate's sweep renames `RENAMED`'s. The

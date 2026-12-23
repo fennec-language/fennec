@@ -254,6 +254,32 @@ fn a_loop_cant_change_what_it_goes_over() {
     );
 }
 
+/// A function that gives its `ref` parameter a new value changes the place it's given, as one that
+/// appends to it does. It wasn't seen to, and the loop read items changed under it.
+#[test]
+fn a_function_giving_its_place_a_new_value_changes_what_a_loop_goes_over() {
+    let gives = "def keep(ref place: str, value: str):\n    place = value\n\n\
+                 def louder(ref place: str):\n    place += \"!\"\n\n\
+                 def reset(ref items: list[str]):\n    items = [\"z\"]\n\n\
+                 def both(ref items: list[str]):\n    louder(ref items[0])\n\n";
+    let empty: [&str; 0] = [];
+    let start = "mut names = [\"a\", \"b\"]\nmut other = \"c\"\n";
+    let said = |at: &str| [format!("you can't change `names` while looping over it @ {at}")];
+    let main = |body: &str| in_main_after(gives, &format!("{start}{body}stdout.print(names, other)\n"));
+    assert_eq!(main("for name in names:\n    keep(ref names[1], name)\n"), said("names[1]"));
+    assert_eq!(main("for name in names:\n    louder(ref names[0])\n"), said("names[0]"));
+    assert_eq!(main("for name in names:\n    reset(ref names)\n"), said("names"));
+    assert_eq!(main("for ref name in names:\n    both(ref names)\n    name += \"?\"\n"), said("names"));
+    assert_eq!(main("for name in names:\n    keep(ref other, name)\n"), empty);
+    // A `ref` name's place, and a `ref` loop's own list given a new value.
+    assert_eq!(
+        main("ref first = names[0]\nreset(ref names)\nfirst += \"!\"\n"),
+        ["this changes `names` while `first` is a `ref` to `names[0]` @ names"]
+    );
+    assert_eq!(main("for ref name in names:\n    names = [\"d\"]\n    name += \"!\"\n"), said("names"));
+    assert_eq!(main("for name in names:\n    names = [name]\n"), empty);
+}
+
 /// `ref first = names[0]` has its place to itself from the `ref` to the last line that uses it:
 /// nothing else may change what it's in, and it's one `ref` into it at a time. Reads are fine,
 /// and so is a change once its last use is past, or to another field.
@@ -664,6 +690,31 @@ fn a_way_out_in_a_loops_own_line_needs_a_loop_around_it() {
         "for _ in range(2):\n    for n in range(first(items) else break):\n        stdout.print(n)\n";
     assert_eq!(found(inside), empty);
     assert_eq!(found("for n in items:\n    stdout.print(first(items) else break)\n    items = [n]\n"), empty);
+}
+
+/// A block written in a line, as a `match`'s cases and an `except`'s are, and a `with` source's
+/// cleanup were passed over: a list grown while it was looped over there went unsaid, or stopped
+/// the compiler once the source was written in.
+#[test]
+fn a_loop_in_a_case_or_a_cleanup_keeps_what_its_over() {
+    let said = ["you can't change `items` while looping over it @ items.append(item)"];
+    let grown = "for item in items: items.append(item)";
+    for body in [
+        format!("match len(items):\n        case _:\n            {grown}"),
+        format!(
+            "total = match len(items):\n        case _:\n            {grown}\n            4\n    assert total > 0"
+        ),
+        format!(
+            "total = int.parse(\"x\") except why:\n        {grown}\n        len(str(why))\n    assert total > 0"
+        ),
+    ] {
+        let program = format!("def main():\n    mut items = [1]\n    {body}\n    assert len(items) > 0\n");
+        assert_eq!(problems(&program), said, "{program}");
+    }
+    let source = format!(
+        "def given() -> with int:\n    mut items = [1]\n    lend 1 except:\n        {grown}\n        assert len(items) > 0\n\ndef main():\n    with given() as one: assert one == 1\n"
+    );
+    assert_eq!(problems(&source), said);
 }
 
 /// A loop in a `with` source's `except:` block is held to the same.

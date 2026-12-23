@@ -931,6 +931,53 @@ fn a_program_piped_into_head_stops_at_the_print_that_fails() -> std::io::Result<
     Ok(())
 }
 
+/// A program that prints a little between waits stops at a print once its output can't be written,
+/// and one whose last lines can't be says so as it ends. The waits write what's been printed, with
+/// nothing to pass a failure to, so it was lost with the lines: a program printing between sleeps
+/// ran on into a full disk or a closed pipe, to its end, and exited with 0.
+#[cfg(unix)]
+#[test]
+fn output_a_wait_cant_write_stops_the_program() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let main = "from std.time import Clock\n\ndef main(stdout: Stdout, stderr: Stderr, clock: Clock):\n";
+    let prints = "    for i in range(12):\n        stdout.print(i, \"a line of a hundred letters or so \" * 3)\n        clock.sleep(2ms)\n";
+    // Past the 512 bytes it may write at its sixth line, so with prints to come, and at its last.
+    let programs = [
+        (format!("{main}{prints}    stderr.write_line(\"went on\")?\n    return\n"), false),
+        (
+            format!("{main}{}    stderr.write_line(\"went on\")?\n    return\n", prints.replace("12", "5")),
+            true,
+        ),
+    ];
+    for (source, to_its_end) in programs {
+        let dir = folder("wait_cant_write")?;
+        let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
+        std::fs::write(&program, source)?;
+        let built = crate::executables::fennec_command()
+            .arg("build")
+            .arg(&program)
+            .arg("-o")
+            .arg(&executable)
+            .env("FENNEC_HOME", &dir)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new("sh")
+            .arg("-c")
+            .arg("trap '' XFSZ; ulimit -f 1; exec \"$0\" > \"$1\"")
+            .arg(&executable)
+            .arg(dir.join("printed.txt"))
+            .output_within()?;
+        std::fs::remove_dir_all(&dir)?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert!(err.contains("error: couldn't write output"), "{err}");
+        assert_eq!(err.contains("went on"), to_its_end, "{err}");
+        assert_eq!(ran.status.code(), Some(1), "{err}");
+    }
+    Ok(())
+}
+
 /// A product past the check is known not to have overflowed, which lets LLVM drop later checks:
 /// one that does overflow still fails, from either sign, and one that doesn't goes on to its sums.
 /// Two ints known not negative multiply unsigned: past `i64::MAX` and past `u64::MAX` both fail.
@@ -4565,6 +4612,67 @@ test \"texts are numbers\" for text: str:
     assert!(said.contains("it failed for x = 9.0;"), "{said}");
     assert!(said.contains("it failed for p = Point(x="), "{said}");
     assert!(said.contains("it failed for text = \"\""), "{said}");
+    Ok(())
+}
+
+/// A property test takes each kind of value a program declares or writes, and says what it failed
+/// for. All but the plain ones checked, and then stopped the test with "LLVM couldn't build it".
+#[test]
+fn a_property_test_takes_every_kind_of_input() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("test_inputs_of_every_kind")?;
+    let program = dir.join("inputs.fen");
+    std::fs::write(
+        &program,
+        r#"from std import json
+
+enum Tree[T]:
+    Fork(left: Tree[T], right: Tree[T], extra: Tree[T])
+    Leaf(value: T)
+
+enum Hue:
+    Red
+    Mix(part: int, name: str)
+
+struct Box[T]:
+    item: T
+    names = dict[str, T]()
+
+error Lost:
+    at: int?
+
+struct Ruled:
+    size: int where size > 0
+
+type Either = int | str
+
+def leaves(tree: Tree[int]) -> int:
+    match tree:
+        case .Fork(left, right, extra): return leaves(left) + leaves(right) + leaves(extra)
+        case .Leaf(_): return 1
+
+test "a type that holds itself" for tree: Tree[int]: assert leaves(tree) % 2 == 1
+test "a generic type" for box: Box[Hue]: assert json.loads[Box[Hue]](json.dumps(box))? == box
+test "an error and an alias" for lost: Lost, either: Either: assert (lost, either) == (lost, either)
+test "collections" for rows: list[dict[int, set[str]]], few: array[float, 3]:
+    assert rows == rows and len(few) == 3
+test "sized numbers" for byte: u8, low: i8, wide: u64, half: f32:
+    assert byte <= 255 and low >= -128 and wide >= 0 and half < 500.0
+test "bytes" for data: bytes: assert bytes(list(data)) == data
+
+test "a failing one" for box: Box[Either]: assert str(box) == ""
+test "one with a rule" for ruled: Ruled?: assert ruled is None
+"#,
+    )?;
+    let path = program.to_string_lossy().into_owned();
+    let ran = fennec(&["test", "--all", &path], &dir)?;
+    let (told, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    std::fs::remove_dir_all(&dir)?;
+    assert!(told.ends_with("6 passed, 2 failed\n"), "{told}{said}");
+    assert!(said.contains("it failed for box = Box(item="), "{said}");
+    assert!(said.contains("error: `fennec test` can't make values of `Ruled` yet"), "{said}");
     Ok(())
 }
 

@@ -290,11 +290,7 @@ impl Emit<'_, '_, '_> {
                 let mut text = self.literal(if tuple { "(" } else { "" });
                 self.retain(&text);
                 if !tuple {
-                    // A program's own type named like one of std's is marked apart inside, not when shown.
-                    let shown = fennec_syntax::without_kits(layout.name.trim_end_matches('\''));
-                    // A generic type's layout is named with its arguments, like `Grid[Tile]`, and
-                    // its values just `Grid`, as the runtime shows one it holds as a block.
-                    let shown = shown.split_once('[').map_or(shown.as_str(), |(declared, _)| declared);
+                    let shown = fennec_syntax::rename::printed_type_name(&layout.name);
                     let name = self.literal(&format!("{shown}("));
                     text = self.joined(&text, &name, false);
                 }
@@ -332,16 +328,14 @@ impl Emit<'_, '_, '_> {
                 let layouts = self.module.layouts;
                 let layout = layouts.get(*id).ok_or("no such layout")?;
                 let cases = layout.cases.as_ref().ok_or("an enum with no cases")?;
+                let shown = fennec_syntax::rename::printed_type_name(&layout.name);
                 let tag = self.temp();
                 self.line(&format!("{tag} = load i64, ptr {value}"));
-                let mut text = self.literal(&format!(
-                    "{}.{}",
-                    layout.name,
-                    cases.first().map_or("", |case| case.name.as_str())
-                ));
+                let first = cases.first().map_or("", |case| case.name.as_str());
+                let mut text = self.literal(&format!("{shown}.{first}"));
                 for (number, case) in cases.iter().enumerate().skip(1) {
                     let (this, same, picked) =
-                        (self.literal(&format!("{}.{}", layout.name, case.name)), self.temp(), self.temp());
+                        (self.literal(&format!("{shown}.{}", case.name)), self.temp(), self.temp());
                     self.line(&format!("{same} = icmp eq i64 {tag}, {number}"));
                     self.line(&format!("{picked} = select i1 {same}, ptr {this}, ptr {text}"));
                     text = picked;

@@ -4,6 +4,34 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A value can be stored inside itself,** as `many[0].folders = many` or `one.folders[0] = one`: what goes in is the value as it was. It went in as the same value that held it, so printing it never ended, and it was never let go of.
+- **An index from the end works anywhere along a place that's changed,** as in `teams[-1].scores[0].add(4)`. That stopped with `index -1 is out of range`.
+- **A crash lets go of everything when a place is out of another,** as `row` is in `for ref row in cell.grid` inside `for ref cell in cells`, where `grid` is an array. The list `row` had become was never let go of, so a server lost it at each crash.
+- **An index that isn't there, in a place given by `ref`, is shown at the place,** as `names[9]` in `clear(ref names[9])`, not as the whole call.
+- **An index is checked against every list it goes into.** In `grid[0][at] + grid[1][at]` only the first row was checked, so a shorter second row was read, or written, past its end. The same went for a list in a dict's values, a struct's field or an enum's case.
+- **A place a function gives another value keeps its changes to itself.** After `give(ref names, others)`, where `give` does `place = value`, `names.append("c")` could change `others` too. So could a change to a struct that holds one of its own kind.
+- **A list copied out of another value never changes with it.** `kept = [many[0].items]` could change when a function was given `ref many[0].items[0]`, and a `for ref` loop over a list held in two places could read the other one's changes.
+- **An item a `for ref` loop lends can be stored in a field,** as `held.value = item`, or given to `copy(held, value=item)`. The list lost that item, or the program crashed, when the loop did little else with it.
+- **A function that gives its `ref` parameter a new value changes what it's given,** as `place = value` or `place += 1` does, so it can't be given part of what a loop is going over, or of what a `ref` name stands for. The loop could read the wrong items.
+- **`for ref` goes over an optional list known not to be None,** as under `if names is not None:`, and `names.extend(names)` works there. Both checked, then stopped the build.
+- **A `with` source can set its place to something else when the place is in a `Deque`,** as `place = before` after `lend place` does under `with trimmed(ref lines[0], 2) as ref first:`. That checked, then stopped the build.
+- **A `ref` name can be swapped for another wherever its place is,** as `first, other = other, first` where `first` is in a `Deque`, or in an optional known not to be None. That checked, then stopped the build.
+- **`unused-name` leaves a `ref` name that's given a new value,** as `row = 4` under `for ref row in rows:`, which changes the list. `fennec fix` made it `_ = 4`, and the program did something else.
+- **`unused-param` leaves a `ref` parameter that's written,** as `place` in `place = value`. `fennec fix` took it out.
+- **A `shared` value can start as what a `ref` name lends,** as `shared left = item` under `for key, ref item in words.items():`, which stopped the build.
+- **A test's random inputs can be of nearly any type,** as `test "it adds up" for shelf: Shelf[int], sizes: set[u8]:`, where many kinds didn't build. A type `fennec test` can't make values of, as one with a `where` rule, is named, and the file's other tests run.
+- **The lints look inside a `match`'s cases, and what an `except` or `else` block gives,** where 16 of them, `needless-mut`, `unused-name` and `short-name` among them, said nothing. Code there may have new errors: `fennec fix` makes the fixes it makes elsewhere.
+- **A program that prints a little between waits stops when its output can't be written,** as on a full disk or in `program | head`. The failure was lost, so it ran on to its end and exited with 0, its lines gone. A failure that isn't anywhere in the program, as this one, no longer points at the program's first line.
+- **`fennec check | head` ends quietly,** as every command does once nothing reads its output. Each said a thread had panicked. On a full disk a command says so, and exits with 1.
+- **A file's name that isn't text crashes nothing,** given to a program or to `fennec`, as `*` can. Both stopped before they had started. What isn't text shows as `�`.
+- **`fennec build` never puts its program over code,** as `-o main.fen` did, and as building a file with no `.fen` in its name did. The code was lost.
+- **`fennec fmt` writes the file a link leads to,** where it put a file of its own in the link's place. And `fennec fix` never leaves a file cut short, as on a full disk.
+- **In an editor, renaming and going to a definition reach more of the places a name can be:** what a function `fails` with, what a pattern names, a type's own `T`, an `extend`, a `where` rule, `lock ref scores:`, `copy(fox, health=3)` and `Self(...)`. Each rename was refused. A type of your own named like one of std's, as `Deque`, has its members offered, found and renamed. So is a name an import gives with `as`, whose rename stays in its file. Hovers say what a function `fails` with.
+- **A kit's types print and save by their own names,** as `Note(text="a")`, which showed as `notes·Note(text="a")`. A union saved as JSON or TOML is tagged with `Note` too, so what was saved with the old tag doesn't load.
+- **A leading-dot case takes its enum from where it goes in every file,** as `Paint(hue=.Red)` where `Hue` is in another file and this one imports a different enum with a `Red`.
+- **`is` between two values is refused,** as `count is count`, which answered False. It asks whether something is None, or which type it is: write `==`.
+- **One name can't be given to two things in one place:** two parameters, fields or cases, `for x, x in pairs:`, `case (a, a):`, or an argument given twice, as `copy(point, x=3, x=4)`. The last one won, with nothing said.
+- **A call that gives nothing can't be used as a value,** as the item in `[ping()]`, nor can `key=` be something other than a function. Both checked, then stopped the build.
 - **`FENNEC_HOME` set to nothing is as good as not set.** It was taken for the folder a command ran in, which filled with `cache`, `work` and `llvm-tools`.
 - **A field or method a type doesn't have is answered with what it has.** `grid.width` was told `did you mean ._width?`, a name only std can reach: it's a method, `grid.width()`. A type with up to 16 methods has them all listed, so `heap.append(3)` is shown `push`, and `3 * 24h` is told to write `24h * 3`.
 - **`{}` where a set goes is one error, and `fennec fix` writes `set[str]()`.** It was "should be a set[str], but this is a dict[value, value]", said twice for a field's default. `add` on an empty `{}` says how to start a set, and a `match` inside brackets that it can't go there, where it asked for an indent already there.

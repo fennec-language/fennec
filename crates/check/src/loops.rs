@@ -17,8 +17,8 @@ use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
 use crate::types::Type;
-use fennec_syntax::read::line_cases;
 pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
+use fennec_syntax::read::{all_cases, line_cases, stmt_exprs};
 
 /// A step along a place: a field, or an index, which could be any item.
 type Step = Option<String>;
@@ -216,7 +216,11 @@ impl Loops<'_, '_> {
     fn loops_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
         for stmt in stmts {
             if let StmtKind::For { names, iter, is_mut, body: block } = &stmt.kind {
-                let changes = self.changes_in(block, body);
+                let mut changes = self.changes_in(block, body);
+                // Given a new value, a list isn't the one `for ref` puts each item back into.
+                if *is_mut {
+                    given_new_values(block, &mut changes);
+                }
                 for (looped, written) in looped_over(iter) {
                     let shown = fennec_syntax::dotted(written).unwrap_or_else(|| "it".to_owned());
                     for (changed, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&looped)) {
@@ -294,14 +298,8 @@ impl Loops<'_, '_> {
             for block in blocks(stmt) {
                 self.local_refs_in(block, body);
             }
-            for value in exprs(stmt) {
-                fennec_syntax::read::in_expr(value, &mut |inner| {
-                    if let ExprKind::Match { arms, .. } = &inner.kind {
-                        for arm in arms {
-                            self.local_refs_in(&arm.body, body);
-                        }
-                    }
-                });
+            for case in exprs(stmt).into_iter().flat_map(all_cases) {
+                self.local_refs_in(case, body);
             }
         }
     }
@@ -513,7 +511,7 @@ impl Loops<'_, '_> {
             }
         }
         let callee_key = self.function_key(callee, body);
-        for (at, arg) in args.iter().enumerate() {
+        for (at, arg) in placed(args) {
             let Some(given) = place(&arg.value).filter(|_| arg.is_mut) else { continue };
             let inner = callee_key.as_ref().and_then(|key| self.param_changes(key, at, arg.name.as_ref()));
             for inner in inner.unwrap_or_else(|| vec![Vec::new()]) {
@@ -591,7 +589,7 @@ impl Loops<'_, '_> {
                 }
             }
             let callee_key = self.function_key(callee, body);
-            for (at, arg) in args.iter().enumerate() {
+            for (at, arg) in placed(args) {
                 let Some(given) = place(&arg.value).filter(|_| arg.is_mut) else { continue };
                 let inner =
                     callee_key.as_ref().and_then(|key| self.param_changes(key, at, arg.name.as_ref()));
@@ -728,7 +726,11 @@ impl Loops<'_, '_> {
         let mutable: Vec<&str> =
             def.params.iter().filter(|param| param.is_mut).map(|param| param.name.as_str()).collect();
         let mut summary = Summary::new();
-        for (changed, _) in self.changes_in(&def.body, checker.typed.get(key)) {
+        // A parameter given a new value, as `place = value` or `place += 1`, changes the place it was
+        // given as much as `place.clear()` does.
+        let mut changes = self.changes_in(&def.body, checker.typed.get(key));
+        given_new_values(&def.body, &mut changes);
+        for (changed, _) in changes {
             if mutable.contains(&changed.root.as_str()) {
                 let found = summary.entry(changed.root).or_default();
                 if !found.contains(&changed.steps) {
@@ -936,6 +938,43 @@ pub(crate) fn place_text(expr: &Expr) -> String {
     }
 }
 
+/// Each argument of a call, with how many by position come before it: where one by position goes.
+fn placed(args: &[Arg]) -> impl Iterator<Item = (usize, &Arg)> {
+    args.iter().scan(0, |next, arg| {
+        let at = *next;
+        *next += usize::from(arg.name.is_none());
+        Some((at, arg))
+    })
+}
+
+/// Every statement in `body`, those in blocks inside it included, a `match` case's among them,
+/// but not those in a `def` written inside it, which is walked as its own.
+pub(crate) fn statements<'s>(body: &'s [Stmt], all: &mut Vec<&'s Stmt>) {
+    for stmt in body {
+        all.push(stmt);
+        match &stmt.kind {
+            StmtKind::If { branches, otherwise } => {
+                for (_, body) in branches {
+                    statements(body, all);
+                }
+                if let Some(body) = otherwise {
+                    statements(body, all);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::With { body, .. }
+            | StmtKind::Lend { otherwise: body, .. } => statements(body, all),
+            StmtKind::OnFailure { cleanup, body, .. } => {
+                statements(cleanup, all);
+                statements(body, all);
+            }
+            _ => {}
+        }
+        stmt_exprs(stmt).into_iter().flat_map(all_cases).for_each(|body| statements(body, all));
+    }
+}
+
 /// The blocks directly inside a statement, but not a nested function's.
 pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
     match &stmt.kind {
@@ -990,8 +1029,7 @@ fn refs_in(stmts: &[Stmt], found: &mut Vec<(String, Span)>) {
         if let Some((name, held)) = stmt.kind.local_ref() {
             found.push((name.to_owned(), held.span));
         }
-        let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
-        for block in inner.collect::<Vec<_>>() {
+        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
             refs_in(block, found);
         }
     }

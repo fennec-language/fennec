@@ -83,7 +83,9 @@ impl FnCx<'_> {
                     .with_help(crate::launch::GENERATOR_HELP),
             );
         }
-        self.checker.shared_values.insert((value.span.start, value.span.end), held.clone());
+        // Found again by where the name is, not the value: a loop's or a local's `ref` name is
+        // written in as its place first, which has a span of its own.
+        self.checker.shared_values.insert((at.start, at.end), held.clone());
         self.record(at, &shared(held.clone()));
         self.declare(name, shared(held), false, at);
     }

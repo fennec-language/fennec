@@ -150,7 +150,7 @@ impl Lowering<'_> {
         body: &[Stmt],
         span: Span,
     ) -> Lowered<()> {
-        let holder = self.held_place(iter, span)?;
+        let holder = self.looped_place(iter, span)?;
         let ty = self.steps_type(&holder)?;
         let (length, _) = self
             .resolve(&format!("{owner}.len"), &[Some(ty.clone())], None)

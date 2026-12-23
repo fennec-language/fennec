@@ -1,0 +1,50 @@
+# What goes through a list goes through a tuple of one type too, and `len` counts any tuple. An
+# argument by position goes where it would with those given by name taken out, and so does a
+# field's value.
+struct Card:
+    name: str
+    points: int
+
+    def <(self, other: Card) -> bool:
+        return self.points < other.points
+
+struct Spot:
+    x = 0
+    y = 0
+    z = 0
+
+def number(hundreds: int, tens: int, ones: int) -> int:
+    return hundreds * 100 + tens * 10 + ones
+
+def put(ref items: list[int], last: int, more = 0):
+    items.append(last + more)
+
+def main(stdout: Stdout):
+    pair = (4, 2)
+    texts = ("b", "a", "c")
+    gaps = (1, None, 3)
+    cards = (Card(name="fox", points=3), Card(name="owl", points=1))
+    stdout.print(len(pair), len(texts), len((1, "mixed")), len(cards))
+    stdout.print(sum(pair), sum(pair, start=10), max(pair), min(texts), max(pair, (9, 1)))
+    stdout.print(sorted(pair), sorted(texts, reverse=True), sorted(pair, key=(n) => -n))
+    stdout.print(
+        min(cards).name,
+        sorted(cards)[0].name,
+        max(cards, key=(card) => -card.points).name,
+    )
+    stdout.print(list(pair), list(gaps), set(texts) == {"a", "b", "c"}, reversed(pair))
+    stdout.print(any((False, True)), all((False, True)), sum((1.5, 2.5)))
+    stdout.print(list(enumerate(texts)), list(zip(pair, texts)))
+    for at, text in enumerate(texts):
+        stdout.print(at, text)
+    for text, count in zip(texts, [1, 2, 3]):
+        stdout.print(text, count)
+    for text in sorted(texts):
+        stdout.print(text)
+    stdout.print([first + other for first, other in zip(pair, pair)], sum(n * 2 for n in pair))
+    stdout.print(number(1, 2, 3), number(ones=3, 1, 2), number(1, ones=3, 2))
+    mut items = [1]
+    put(more=5, ref items, 2)
+    stdout.print(items)
+    stdout.print(None is gaps[1], None is not gaps[1])
+    stdout.print(Spot(z=3, 5), Spot(z=3, 5, 6), Spot(x=3))

@@ -920,7 +920,7 @@ impl Lowering<'_> {
             && names.len() == 1
             && (by_id || matches!(self.type_at(iter.span), Some(Type::List(_) | Type::Array(..))));
         let back =
-            if changes_items { Some(Back { place: self.held_place(iter, span)?, by_id }) } else { None };
+            if changes_items { Some(Back { place: self.looped_place(iter, span)?, by_id }) } else { None };
         let over = Over { names, iter, back };
         self.looping(over, span, |lowering| lowering.stmts(body, Tail::Drop))
     }

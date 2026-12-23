@@ -762,6 +762,21 @@ impl Pattern {
             Pattern::Wildcard | Pattern::Bind(_) | Pattern::MutBind(_) | Pattern::Literal(_) => false,
         }
     }
+
+    /// Adds the names it binds with `ref`, each standing for part of what's matched.
+    pub fn ref_names(&self, found: &mut std::collections::HashSet<String>) {
+        match self {
+            Pattern::RefBind(name) => {
+                found.insert(name.clone());
+            }
+            Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+                for pattern in patterns {
+                    pattern.ref_names(found);
+                }
+            }
+            Pattern::Wildcard | Pattern::Bind(_) | Pattern::MutBind(_) | Pattern::Literal(_) => {}
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

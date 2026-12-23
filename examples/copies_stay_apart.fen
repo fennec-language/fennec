@@ -1,0 +1,38 @@
+# A list copied out of another value, or put in one, has its own items: changing either changes
+# nothing in the other, however each is reached.
+
+struct Held:
+    items: list[str]
+
+def keep(ref place: str, value: str):
+    place = value
+
+def spread(ref held: Held, tag: str):
+    # The rows start as the list the loop goes over, and stop sharing it at the first change.
+    mut rows = [held.items]
+    for ref item in held.items:
+        for ref row in rows:
+            row[0] = item
+            if len(tag) > 1: break
+        keep(ref rows[0][2], item)
+
+def main(stdout: Stdout):
+    mut many = [Held(items=["a", f"b{1}"])]
+    many[0].items[1] += "c"
+    kept = [many[0].items]
+    named = {"first": many[0].items}
+    for turn in range(2):
+        keep(ref many[0].items[0], f"z{turn}")
+        many[0].items[1] += "!"
+    stdout.print(many, kept, named)
+
+    mut held = Held(items=[f"a{at}" for at in range(3)])
+    spread(ref held, "abc")
+    stdout.print(held)
+
+    mut grid = [["p"], [f"q{2}"]]
+    row = grid[1]
+    keep(ref grid[1][0], "r")
+    grid[0] = grid[1]
+    keep(ref grid[1][0], "s")
+    stdout.print(grid, row)

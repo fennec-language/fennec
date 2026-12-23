@@ -1,0 +1,20 @@
+# A case is shown by its enum's own name: a generic enum's without its types, and one named like a
+# std type as the program writes it.
+enum Deque:
+    Full
+    Empty
+
+enum Choice[T]:
+    Nothing
+    Everything
+
+def flipped(line: Deque) -> Deque:
+    match line:
+        case .Full: return .Empty
+        case .Empty: return .Full
+
+def main(stdout: Stdout):
+    line = flipped(.Full)
+    choice: Choice[int] = .Everything
+    stdout.print(line, choice, [line], (choice, 1))
+    stdout.print(f"{line} {choice}", str(flipped(line)))

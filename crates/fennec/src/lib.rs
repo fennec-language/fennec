@@ -1,6 +1,4 @@
 //! The `fennec` command.
-#![expect(clippy::print_stdout, reason = "the command line prints its results")]
-#![expect(clippy::print_stderr, reason = "the command line reports errors")]
 
 /// What `fennec` allocates through, programs it runs included, counted, so the build daemon knows
 /// what it holds (`kept::fit_budget`).
@@ -49,6 +47,7 @@ pub(crate) fn own_temp(what: &str) -> std::path::PathBuf {
     fennec_daemon::own_temp_in(&fennec_build::work_folder(), what)
 }
 
+use fennec_daemon::{eprint, eprintln, print, println};
 use std::process::ExitCode;
 
 /// Which of std's names a command lets a program import.
@@ -339,7 +338,7 @@ pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
 /// build. In `fennec run`, the words after the program's path are the program's, so either one
 /// written there is handed to the program, as `asked_or_misused` says.
 fn arguments() -> Option<Vec<String>> {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = fennec_daemon::arguments();
     let own =
         |args: &[String], option: &str| args.get(..own_words(args))?.iter().position(|arg| arg == option);
     if let Some(at) = own(&args, "--cpu") {
@@ -398,7 +397,7 @@ pub fn main_with(names: StdNames) -> ExitCode {
         fennec_syntax::let_programs_import_std_private_names();
         ALONE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    command()
+    fennec_daemon::printed::ended(command())
 }
 
 /// Loading a kit parses only the files that changed since a parse of them was kept, and the

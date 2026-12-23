@@ -17,7 +17,7 @@ use crate::types::Type;
 
 /// What a lowering writes in, and what it found.
 struct Lowering<'d> {
-    /// The type each `shared name = value` holds, by the value's span.
+    /// The type each `shared name = value` holds, by the name's span.
     declared: &'d BTreeMap<(u32, u32), Type>,
     /// Whether a `shared` type or value is written, which needs the declaration.
     holds: bool,
@@ -138,7 +138,7 @@ impl Lowering<'_> {
         // The held type, written in as a written type built from it, never as text, so a program's
         // own type the checker holds under a name no source can write, as `Log'`, comes through as
         // it is.
-        let held = self.declared.get(&(value.span.start, value.span.end));
+        let held = self.declared.get(&(target.start, target.end));
         let Some(held) = held.and_then(|held| held.written(Span::default())) else { return };
         self.holds = true;
         // Types are found by span, so what's made has spans of its own: the call runs from the name
@@ -148,7 +148,12 @@ impl Lowering<'_> {
         let at = Span { start: target.start, end: target.start };
         let callee = Box::new(Expr { kind: ExprKind::Name(SHARED_DECLARATION.to_owned()), span: at });
         let arg = Arg { name: Some("value".to_owned()), is_mut: false, value: given };
-        let whole = Span { start: target.start, end: span.end };
+        // A value written in, as a `ref` name's place is, is in no text to run to.
+        let whole = if crate::lend_lowering::written_in(span) {
+            crate::lend_lowering::here(span)
+        } else {
+            Span { start: target.start, end: span.end }
+        };
         *value = Expr { kind: ExprKind::Call { callee, args: vec![arg] }, span: whole };
         *ty = Some(TypeExpr {
             name: SHARED.to_owned(),
@@ -232,13 +237,7 @@ impl Lowering<'_> {
 
     /// The statements in a `match`'s arms, anywhere in `value`.
     fn exprs(&mut self, value: &mut Expr) {
-        fennec_syntax::visit::in_expr(value, &mut |expr| {
-            if let ExprKind::Match { arms, .. } = &mut expr.kind {
-                for arm in arms {
-                    self.stmts(&mut arm.body);
-                }
-            }
-        });
+        fennec_syntax::visit::all_outer_cases(value, &mut |body| self.stmts(body));
     }
 }
 

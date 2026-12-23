@@ -1351,3 +1351,85 @@ def main(stdout: Stdout):
 ";
     assert_eq!(problems(text), ["300 doesn't fit in u8 @ 300"]);
 }
+
+/// `is` between two values was taken, and answered False even for `count is count`: it asks only
+/// whether something is None, or which of a union's types it is.
+#[test]
+fn is_between_two_values_points_at_equals() {
+    let program = "
+        enum Light:
+            On
+            Off
+
+        def main(stdout: Stdout):
+            count = 1
+            light = Light.On
+            stdout.print(count is count, count is not 2, 'a' is 'a', light is Light.On)
+            seen: int? = count
+            stdout.print(seen is None, None is seen, seen is not None, seen is count)
+    ";
+    let is = "`is` asks whether something is None, or which type it is @";
+    assert_eq!(
+        problems(program),
+        [
+            format!("{is} count is count"),
+            "`is not` asks whether something is None, or which type it is @ count is not 2".to_owned(),
+            format!("{is} \"a\" is \"a\""),
+            format!("{is} light is Light.On"),
+            format!("{is} seen is count"),
+        ]
+    );
+    assert_eq!(
+        helps("def same(a: int, b: int) -> bool: return a is not b\n"),
+        ["compare two values with `!=`"]
+    );
+}
+
+/// A call that gives back nothing leaves nothing for a list to hold, an argument to be or `==` to
+/// compare: each was taken, and then couldn't be built.
+#[test]
+fn a_call_giving_nothing_is_no_value() {
+    let program = "
+        struct Box[T]:
+            item: T
+
+        def ping(): pass
+
+        def same[T](item: T) -> T: return item
+
+        def main(stdout: Stdout):
+            stdout.print([ping()], (1, ping()), {1: ping()}, [ping() for _ in range(2)])
+            stdout.print(ping() == ping(), ping() is None, repr(ping()))
+            _ = Box(ping())
+            _ = same(ping())
+            match ping():
+                case _: stdout.print(1)
+    ";
+    let nothing = "nothing: what it calls gives back nothing @ ping()";
+    assert_eq!(
+        problems(program),
+        [
+            format!("this list would hold {nothing}"),
+            format!("this tuple would hold {nothing}"),
+            format!("this dict would hold {nothing}"),
+            format!("this would hold {nothing}"),
+            format!("this compares {nothing}"),
+            format!("this asks about {nothing}"),
+            format!("`repr` of this would show {nothing}"),
+            format!("`Box` would hold {nothing}"),
+            format!("this argument would be {nothing}"),
+            format!("this `match` would look at {nothing}"),
+        ]
+    );
+}
+
+/// A union's members are saved by their names, a kit's without the kit unless two kits have a type
+/// of that name: a saved value would load as the wrong one.
+#[test]
+fn a_unions_members_are_saved_by_names_that_tell_them_apart() {
+    let named = |name: &str| fennec_check::Type::Named(name.to_owned());
+    let members =
+        [named("one·Note"), named("two·Note"), named("two·Tag"), named("Deque'"), fennec_check::Type::Int];
+    let labels = fennec_check::Type::member_labels(&members).unwrap();
+    assert_eq!(labels, ["one.Note", "two.Note", "Tag", "Deque", "int"]);
+}

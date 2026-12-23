@@ -323,6 +323,8 @@ fn a_parameter_nothing_reads_goes_with_its_arguments() {
     let method =
         "struct Dog:\n    age: int\n\n    def speak(self, loud: bool) -> str:\n        return \"woof\"\n";
     assert!(!all_rules(method).contains(&"unused-param"), "an interface may need it");
+    let written = "def f(ref place: int, value: int):\n    place = value\n\ndef g() -> int:\n    mut n = 1\n    f(ref n, 2)\n    return n\n";
+    assert!(!all_rules(written).contains(&"unused-param"), "what a `ref` one is given is the caller's");
     let read_inside = "def f(n: int, scale: int) -> list[int]:\n    return [x * scale for x in range(n)]\n";
     assert!(!all_rules(read_inside).contains(&"unused-param"), "read in a comprehension");
     // An argument that does something when it's worked out, as a call that prints or bumps a
@@ -1237,6 +1239,39 @@ fn a_ref_case_changes_what_the_match_is_over() {
     }
 }
 
+/// A name that stands for a place gives it what it's given, so nothing has to read the name.
+/// `fennec fix` made `row = 4` into `_ = 4`, and the program printed something else.
+#[test]
+fn a_new_value_for_a_ref_name_isnt_unused() {
+    let types = "enum Slot:\n    Empty\n    Full(at: int)\n\nstruct Held:\n    size: int\n    rows: list[int]\n    slot: Slot\n\ndef lent(ref place: int) -> with int:\n    lend place\n\n";
+    for body in [
+        "for ref row in held.rows:\n        row = 4\n        shown.append(1)",
+        "for at, ref row in enumerate(held.rows):\n        row = at\n        shown.append(1)",
+        "ref size = held.size\n    size = 7",
+        "with lent(ref held.size) as ref left:\n        left = 9\n        shown.append(1)",
+        "shared count = 3\n    lock count as ref inside:\n        inside = 8\n        shown.append(1)",
+        "match held.slot:\n        case .Full(ref at):\n            at = 5\n            shown.append(1)\n        case .Empty: pass",
+    ] {
+        let source = format!(
+            "{types}def change(ref held: Held, ref shown: list[int]):\n    {body}\n    shown.append(2)\n"
+        );
+        assert!(!rules(&source).contains(&"unused-name"), "{body}");
+    }
+    let given = "def reset(ref size: int, ref shown: list[int]):\n    size = 0\n    shown.append(1)\n";
+    assert!(!rules(given).contains(&"unused-name"));
+    // One that nothing gives a value, or reads, is unused as any is.
+    let unused = "def f(ref held: list[int]) -> int:\n    ref first = held[0]\n    return 1\n";
+    assert_eq!(rules(unused), ["unused-name"]);
+}
+
+/// A `with` source's cleanup changes a name as any block does. The lints passed over it, so
+/// `fennec fix` took off a `mut` it needs.
+#[test]
+fn a_change_in_a_sources_cleanup_counts() {
+    let source = "def given(stdout: Stdout) -> with int:\n    mut count = 1\n    stdout.print(count)\n    lend 4 except:\n        count = 2\n        stdout.print(count)\n";
+    assert_eq!(rules(source), NONE);
+}
+
 #[test]
 fn mut_on_a_local_nothing_changes_goes() {
     let source = "def f() -> int:\n    mut speed = 4\n    return speed + 1\n";
@@ -1752,4 +1787,55 @@ fn held_to(found: &[String], listed: &str) -> Held {
         held.pinned.push(shown(key, kept));
     }
     held
+}
+
+/// A mistake is found, and fixed, wherever a statement can be: in a `match`'s case, what an
+/// `except` or an `else` gives instead, and a cleanup, as in a function's body.
+#[test]
+fn a_block_in_a_line_is_linted_like_any_other() {
+    let mistakes = [
+        ("mut total = 3\ng(total)", "needless-mut"),
+        ("g(1)\npass", "needless-pass"),
+        ("unread = 3\ng(1)", "unused-name"),
+        ("return\ng(1)", "unreachable"),
+        ("if a: g(1)\nelse: g(1)", "identical-branches"),
+        ("if a: g(1)\nelif a: g(2)", "duplicate-condition"),
+        ("mut at = 0\nwhile at < 9:\n    g(at)\n    at += 1", "counted-while"),
+        ("mut total = 0\nfor item in items: total += item\ng(total)", "manual-builtin"),
+        ("for at, item in enumerate(items): g(item)", "needless-enumerate"),
+    ];
+    let places = [
+        ("", "    "),
+        ("    match a:\n        case True:\n", "            "),
+        ("    kept = match a:\n        case True:\n", "            "),
+        ("    kept = read() except why:\n", "        "),
+        ("    kept = seen else:\n", "        "),
+        ("    lend a except:\n", "        "),
+    ];
+    for (mistake, rule) in mistakes {
+        for (before, indent) in places {
+            let lines = format!("{indent}{}\n", mistake.replace('\n', &format!("\n{indent}")));
+            let source =
+                format!("def f(a: bool, items: list[int], seen: int?):\n{before}{lines}{indent}g(kept)\n");
+            assert_eq!(rules(&source), [rule], "{source}");
+            assert!(!fixed(&source).starts_with("this doesn't parse"), "{source}");
+        }
+    }
+}
+
+/// `break` in `receive() else break` is no deeper than its line, but an `if` in a case is.
+#[test]
+fn a_block_in_a_line_is_as_deep_as_its_line() {
+    let inside = |line: &str| {
+        let mut source = "def f(a: bool):\n".to_owned();
+        for level in 1..=4 {
+            source += &"    ".repeat(level);
+            source += "if a:\n";
+        }
+        source + &format!("{}{line}\n", "    ".repeat(5))
+    };
+    assert_eq!(rules(&inside("g(receive() else 3)")), NONE);
+    assert_eq!(rules(&inside("item = receive() else break")), NONE);
+    let deeper = "match a:\n                        case True:\n                            if a: g(1)";
+    assert_eq!(rules(&inside(deeper)), ["deep-nesting"]);
 }

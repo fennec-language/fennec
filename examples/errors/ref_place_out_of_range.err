@@ -1,0 +1,5 @@
+error: index 1 is out of range for length 1
+  --> examples/errors/ref_place_out_of_range.fen:11:15
+   |
+11 |     clear(ref parties[len(parties)].names)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^

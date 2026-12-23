@@ -1,0 +1,15 @@
+["b", "a"] ["b", "a", "d"]
+["c"] ["c", "d"]
+[["b", "a", "d"], ["c", "d"]] ["c"]
+["b", "a", "d"]
+["c", "d"]
+[["b", "a", "d"], ["c", "d"]]
+Note(text="one 2", tags=["x"])
+Note(text="two", tags=[])
+[Note(text="one 2", tags=["x", "one 2"]), Note(text="two", tags=["two"])]
+[["p", "r"], ["q", "r"]] ["q"]
+[Row(names=["first", "more"]), Row(names=["second", "more"])] Row(names=["second"])
+["hi", "en", "kept"]
+["salut", "fr", "kept"]
+{"en": ["hi", "en"], "fr": ["salut", "fr"]} ["salut"]
+[["b", "a", "d", "z"], ["c", "d"]] ["b", "a", "d"]

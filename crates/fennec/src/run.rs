@@ -2,6 +2,7 @@
 //! build LLVM makes, as `fennec build` does, compiled a function at a time so an edit
 //! recompiles only what it touched. Where LLVM can't build the program yet, it says why.
 
+use fennec_daemon::{eprint, eprintln};
 use std::process::ExitCode;
 
 /// How a program runs.

@@ -1,6 +1,7 @@
 //! `fennec dev fallbacks [path]`: every function in what `main` reaches that the compiler can't
 //! build yet, which keeps the program from building.
 
+use fennec_daemon::{eprintln, println};
 use std::process::ExitCode;
 
 /// `fennec dev checks [path]`: each check native code keeps in what `main` reaches, where it is

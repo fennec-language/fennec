@@ -509,6 +509,22 @@ fn definitions_of_functions_locals_members_and_constants() {
     assert_eq!(nothing, Json::Null);
 }
 
+/// What a `with` source's cleanup uses is found where it's declared, and its calls show their
+/// parameters' names, as in any block.
+#[test]
+fn a_sources_cleanup_has_definitions_and_hints() {
+    let mut editor = Editor::new("cleanup").unwrap();
+    let main = format!(
+        "{MAIN}\ndef lent(fighter: Fighter) -> with int:\n    lend 1 except:\n        last = hit(fighter, 4)\n        \
+         _ = last + SIZE\n"
+    );
+    editor.open("src/main.fen", &main);
+    let local = editor.at("textDocument/definition", "src/main.fen", &main, "last + SIZE", 0);
+    assert_eq!(local.as_array().unwrap()[0].at(&["range", "start"]), Some(&position(&main, "last =", 0)));
+    let hints = inlays(&mut editor, "src/main.fen");
+    assert!(hints.contains(&("power:".to_owned(), 12, 28)), "{hints:?}");
+}
+
 /// Names in a `with` source's `except:` block are found, and hinted, as anywhere.
 #[test]
 fn names_in_a_lends_except_block_are_found() {
@@ -632,6 +648,38 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     assert_eq!(shown(&field), "```fennec\nhealth = 100\n```");
     let size = editor.at("textDocument/hover", "src/main.fen", MAIN, "SIZE)", 0);
     assert_eq!(shown(&size), "```fennec\nSIZE = 10\n```\n\nThe arena's size.");
+}
+
+/// A program's type named like one of std's is known as any other: its members are offered, found
+/// and shown, and its name shows as it's written. It's checked under a name of its own, `Deque'`,
+/// which was shown, and nothing was found under.
+#[test]
+fn a_type_named_like_one_of_stds_is_the_programs_own() {
+    let mut editor = Editor::new("own-deque").unwrap();
+    editor.open("src/main.fen", MAIN);
+    let text = "struct Deque:\n    size: int\n\n    ## One more.\n    def grown(self) -> Deque fails InvalidValue:\n        bigger = Deque(size=self.size + int.parse(\"1\")?)\n        return bigger\n\ndef main(stdout: Stdout):\n    fox = Deque(size=1).grown()?\n    stdout.print(fox.size)\n";
+    editor.change("src/main.fen", text);
+    let shown = |hover: &Json| hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().to_owned();
+    for (name, wanted) in [
+        ("fox =", "fox: Deque"),
+        ("bigger =", "bigger: Deque"),
+        ("size + int", "size: int"),
+        ("grown()?", "def grown(self) -> Deque fails InvalidValue"),
+    ] {
+        let hover = editor.at("textDocument/hover", "src/main.fen", text, name, 0);
+        assert!(shown(&hover).starts_with(&format!("```fennec\n{wanted}\n```")), "{name}: {hover:?}");
+    }
+    let hints: Vec<String> =
+        inlays(&mut editor, "src/main.fen").into_iter().map(|(label, ..)| label).collect();
+    assert_eq!(hints, [": Deque", "text:", ": Deque"]);
+    let typing = text.replace("fox.size)", "fox.)");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "fox.)", 4));
+    assert_eq!(offered, ["size", "grown"]);
+    let typing = text.replace("fox.size)", "fox.grown())");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "fox.grown(", 10);
+    assert_eq!(signatures(&help).0, ["grown() -> Deque fails InvalidValue"]);
 }
 
 /// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
@@ -1111,10 +1159,128 @@ fn a_name_declared_again_inside_renames_apart_from_the_one_outside() {
     }
 }
 
+/// Names to rename, each with a program that `@` stands for it in.
+const RENAMED: &[(&str, &str)] = &[
+    (
+        "Lost",
+        "error @:\n    at: int\n\ndef find(id: int) -> int fails @:\n    if id > 3: fail @(at=id)\n    return id\n\ntest \"lost\":\n    assert find(9) fails @(at=9)\n\ndef main(stdout: Stdout):\n    near = find(9) except @(): 0\n    far = find(8) except why:\n        case @(at): at\n    stdout.print(near, far)\n",
+    ),
+    (
+        "at",
+        "error Lost:\n    @: int\n\ndef find(id: int) -> int fails Lost:\n    fail Lost(@=id)\n\ntest \"lost\":\n    assert find(9) fails Lost(@=9)\n\ndef main(stdout: Stdout):\n    near = find(9) except Lost(@=place): place\n    stdout.print(near)\n",
+    ),
+    (
+        "speed",
+        "enum Move:\n    Walk(@: int)\n    Run(speed: int)\n\ndef main(stdout: Stdout):\n    move: Move = .Walk(@=3)\n    match move:\n        case .Walk(@=pace) | .Run(speed=pace): stdout.print(pace)\n",
+    ),
+    (
+        "pace",
+        "enum Move:\n    Walk(speed: int)\n    Run(speed: int)\n\ndef main(stdout: Stdout):\n    move: Move = .Walk(speed=3)\n    match move:\n        case .Walk(speed=@) | .Run(speed=@): stdout.print(@)\n",
+    ),
+    (
+        "Fox",
+        "struct @:\n    age = 1\n\nstruct Owl:\n    age: int\n\nextend @:\n    def old(self) -> bool: return self.age > 3\n\ndef both(first: (@, Owl), second: (@) -> int) -> int: return second(first[0])\n\ndef named(seen: @ | Owl) -> str:\n    return match seen:\n        case @(age=1): \"young\"\n        case @(): \"fox\"\n        case Owl(): \"owl\"\n\ndef main(stdout: Stdout):\n    stdout.print(both((@(), Owl(age=2)), fox => fox.age), named(@()), @().old())\n",
+    ),
+    (
+        "T",
+        "struct Shelf[@]:\n    items: list[@]\n\n    def first(self) -> @?: return self.items[0] if len(self.items) > 0 else None\n\ndef main(stdout: Stdout):\n    stdout.print(Shelf[int](items=[1]).first())\n",
+    ),
+    (
+        "level",
+        "struct Player:\n    @: int where @ >= 1\n\ndef main(stdout: Stdout):\n    player = Player(@=2)\n    stdout.print(player.@)\n",
+    ),
+    (
+        "seconds",
+        "struct Length:\n    seconds: float\n\nstruct Moment:\n    @: float\n\n    def -(self, other: Moment) -> Length:\n        return Length(seconds=self.@ - other.@)\n\n    def -(self, length: Length) -> Moment:\n        return Moment(@=self.@ - length.seconds)\n\ndef main(stdout: Stdout):\n    stdout.print(Moment(@=3.0) - Length(seconds=1.0))\n",
+    ),
+    (
+        "name",
+        "from std import html\nfrom std.html import Html, HtmlError\n\ndef row(@: str) -> Html fails HtmlError:\n    return html.render(t\"<li>{@}</li><b>{@.upper()}</b>\")?\n\ndef main(stdout: Stdout):\n    stdout.print(row(\"fox\")?.text())\n",
+    ),
+    // Another enum has a case and a field of the same names.
+    (
+        "Red",
+        "enum Light:\n    @(level: int)\n    Green\n\nenum Paint:\n    Red(level: int)\n    Blue\n\nerror Wrong:\n    Red\n\ndef lit(light: Light) -> int fails Wrong:\n    if light == .Green: fail .Red\n    return match light:\n        case .@(level=3): 3\n        case .@(level=level): level\n        case .Green: 0\n\ndef mixed(light: Light, paint: Paint) -> bool:\n    return match (light, paint):\n        case (.@(level=_), .Red(level=_)): True\n        case _: False\n\ndef main(stdout: Stdout):\n    light: Light = .@(level=3)\n    given = lit(light) except .Red: 0\n    stdout.print(given, mixed(.@(level=1), .Red(level=2)))\n",
+    ),
+    (
+        "level",
+        "enum Light:\n    Red(@: int)\n    Green\n\nenum Paint:\n    Red(level: int)\n    Blue\n\ndef mixed(light: Light, paint: Paint) -> bool:\n    return match (light, paint):\n        case (.Red(@=_), .Red(level=_)): True\n        case _: False\n\ndef main(stdout: Stdout):\n    light: Light = .Red(@=3)\n    stdout.print(mixed(light, .Red(level=2)))\n",
+    ),
+    (
+        "health",
+        "struct Fox:\n    @: int\n\n    def healed(self) -> Self: return copy(self, @=self.@ + 1)\n\n    def young() -> Self: return Self(@=3)\n\ndef main(stdout: Stdout):\n    fox = Fox.young().healed()\n    stdout.print(copy(fox, @=1), fox.@)\n",
+    ),
+    // Names an import gives with `as`, beside the program's own of the same names.
+    (
+        "blend",
+        "from std.math import lerp as @\n\ndef lerp(low: float) -> float: return @(low, end=1.0, amount=0.5)\n\ndef main(stdout: Stdout):\n    stdout.print(@(0.0, end=1.0, amount=0.5), lerp(1.0))\n",
+    ),
+    (
+        "lerp",
+        "from std.math import lerp as blend\n\ndef @(low: float) -> float: return blend(low, end=1.0, amount=0.5)\n\ndef main(stdout: Stdout):\n    stdout.print(blend(0.0, end=1.0, amount=0.5), @(1.0))\n",
+    ),
+    (
+        "data",
+        "from std import json as @\nimport std.math as geometry\n\ndef main(stdout: Stdout):\n    stdout.print(@.dumps([1]), geometry.sqrt(4.0))\n",
+    ),
+    (
+        "geometry",
+        "from std import json as data\nimport std.math as @\n\ndef main(stdout: Stdout):\n    stdout.print(data.dumps([1]), @.sqrt(4.0))\n",
+    ),
+    // One of the standard library's types is a `Deque` too.
+    (
+        "size",
+        "struct Deque[T]:\n    @: int\n    held: T\n\n    def grown(self) -> Deque[T]: return Deque[T](@=self.@ + 1, held=self.held)\n\ndef make() -> Deque[str]: return Deque[str](@=1, held=\"\")\n\ndef main(stdout: Stdout):\n    stdout.print(make().grown().grown().@)\n",
+    ),
+    (
+        "score",
+        "def add(@: shared int):\n    lock ref @: @ += 1\n\ndef main(stdout: Stdout):\n    shared score = 1\n    add(score)\n    lock score: stdout.print(score)\n",
+    ),
+];
+
+/// A name is renamed from any place it's written, everywhere it's written: in what a function `fails`
+/// with, a pattern, a type's own brackets, an `extend`, a `where` rule and a
+/// `lock`. Each was missed, so the rename was refused.
+#[test]
+fn a_rename_reaches_every_place_a_name_can_be() {
+    // In four editors at once, since each rename checks the program over.
+    std::thread::scope(|scope| {
+        for lot in 0..4 {
+            scope.spawn(move || {
+                let mut editor = Editor::new(&format!("rename-places-{lot}")).unwrap();
+                editor.open("src/main.fen", MAIN);
+                for (name, marked) in RENAMED.iter().skip(lot).step_by(4) {
+                    renames_from_everywhere(&mut editor, name, marked).unwrap();
+                }
+            });
+        }
+    });
+}
+
+/// Renames `name`, which `@` stands for in the program `marked`, from each place it's written.
+fn renames_from_everywhere(editor: &mut Editor, name: &str, marked: &str) -> Result<(), String> {
+    let text = marked.replace('@', name);
+    let new = if name.starts_with(char::is_uppercase) { "New" } else { "new_name" };
+    let want = marked.replace('@', new);
+    editor.change("src/main.fen", &text);
+    for (at, _) in marked.match_indices('@') {
+        let before = marked.get(..at).unwrap_or_default().replace('@', name);
+        let params = Json::object([
+            ("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))])),
+            ("position", position(&text, "", before.len())),
+            ("newName", Json::string(new)),
+        ]);
+        let edit = editor.request("textDocument/rename", params);
+        let edits = edit.at(&["changes", editor.uri("src/main.fen").as_str()]).and_then(Json::as_array);
+        let edits = edits.ok_or_else(|| format!("no rename from byte {} of:\n{text}", before.len()))?;
+        assert_eq!(applied(&text, edits), want, "from byte {}", before.len());
+    }
+    Ok(())
+}
+
 /// A rename never leaves a program that doesn't check, nor merges what it renames with something
-/// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
-/// field's `where` rule, is said rather than left with the old name. A new name something in the
-/// way already has is refused, and so is a case more than one enum has, which renamed by its
+/// else (#3002). It's checked as renamed first, so a use the lookup misses is said rather than left
+/// with the old name. A new name something in the way already has is refused, as `main`'s is, and so is a case more than one enum has, which renamed by its
 /// leading dot would be renamed in every enum.
 #[test]
 fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
@@ -1125,15 +1291,19 @@ fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
         editor.refusal("textDocument/rename", params)
     };
     editor.open("src/main.fen", MAIN);
-    let ruled = "struct Player:\n    level: int where level >= 1\n\ndef main(stdout: Stdout):\n    player = Player(level=2)\n    stdout.print(player.level)\n";
-    let refused = rename(&mut editor, ruled, "level)", "rank");
-    assert!(refused.starts_with("renamed, the program would have a mistake at "), "{refused}");
     let two = "def main(stdout: Stdout):\n    mut total = 1\n    mut count = 2\n    total += count\n    stdout.print(total, count)\n";
     let refused = rename(&mut editor, two, "count = 2", "total");
     assert!(refused.starts_with("`total` names something already, at "), "{refused}");
     assert_eq!(rename(&mut editor, two, "count = 2", "extra"), "", "a name nothing has");
-    let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
-    let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
+    let refused = rename(&mut editor, two, "main", "start");
+    assert_eq!(refused, "running the program calls `main` by its name, so it keeps it");
+    let shown = "struct Fox:\n    age: int\n\n    def str(self, ref out: StrWriter):\n        out.write(\"a fox\")\n\ndef main(stdout: Stdout):\n    stdout.print(Fox(age=1))\n";
+    let refused = rename(&mut editor, shown, "str(", "words");
+    assert_eq!(refused, "printing a value calls `str` by its name, so it keeps it");
+    let named = "from std.math import lerp as blend\n\ndef main(stdout: Stdout):\n    low = 0.0\n    stdout.print(blend(low, end=1.0, amount=0.5))\n";
+    assert_eq!(rename(&mut editor, named, "blend(", "low"), "`low` names something in this file already");
+    let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\nenum Held:\n    One(shape: Shape)\n    Two(mark: Mark)\n\ndef main(stdout: Stdout):\n    held: Held = .One(.Line)\n    given = match held:\n        case .One(.Point): 1\n        case .Two(.Cross): 2\n        case _: 3\n    stdout.print(given)\n";
+    let refused = rename(&mut editor, shared, "Point): 1", "Dot");
     assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
     // What the language calls by name: with the name gone, each program still checked and did
     // something else, as printing a value without its type's `str` does.
@@ -1147,6 +1317,39 @@ fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
     assert_eq!(rename(&mut editor, own, "shown(self", "text"), "", "a method of its own");
     let field = own.replace("cents", "message");
     assert_eq!(rename(&mut editor, &field, "message: int", "cents"), "", "a field, which nothing calls");
+}
+
+/// A name an import gives with `as` is its file's own: it leads to what it stands for, and renaming
+/// it leaves that, and every other file, as it was.
+#[test]
+fn a_name_given_with_as_is_its_files_own() {
+    let mut editor = Editor::new("given-with-as").unwrap();
+    let moves = "struct Fox:\n    age: int\n\ndef step(fox: Fox) -> Fox: return Fox(age=fox.age + 1)\n";
+    let main = "import combat as going\nfrom combat import Fox as Animal, step as advance\nfrom std.json import loads as read\n\ndef main(stdout: Stdout):\n    fox: Animal = advance(Animal(age=1))\n    stdout.print(going.step(fox), read[int](\"1\")?)\n";
+    editor.open("src/combat.fen", moves);
+    editor.open("src/main.fen", main);
+    let file = editor.uri("src/main.fen");
+    for (needle, shown) in [
+        ("advance(", "def step("),
+        ("Animal(", "struct Fox"),
+        ("read[", "def loads["),
+        ("read\n", "def loads["),
+    ] {
+        let hover = editor.at("textDocument/hover", "src/main.fen", main, needle, 0);
+        let text = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+        assert!(text.contains(shown) && !text.contains("---"), "{needle}: {text}");
+    }
+    for (old, new) in [("going", "moves"), ("Animal", "Beast"), ("advance", "walk"), ("read", "parsed")] {
+        let params = params_at(&editor, "src/main.fen", main, old, vec![("newName", Json::string(new))]);
+        let edit = editor.request("textDocument/rename", params);
+        let Some(Json::Object(changes)) = edit.get("changes") else { panic!("{old}: {edit:?}") };
+        let [(renamed, edits)] = changes.as_slice() else { panic!("{old} changed {changes:?}") };
+        assert_eq!(renamed, &file);
+        assert_eq!(applied(main, edits.as_array().unwrap()), main.replace(old, new));
+    }
+    let params = params_at(&editor, "src/main.fen", main, "combat", vec![("newName", Json::string("moves"))]);
+    let refused = editor.refusal("textDocument/rename", params);
+    assert_eq!(refused, "`combat` is named by its file: rename the file, and what imports it");
 }
 
 #[test]

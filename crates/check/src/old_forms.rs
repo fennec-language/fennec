@@ -13,6 +13,7 @@ use fennec_syntax::{
     Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
 };
 
+use crate::loops::statements;
 use crate::types::Type;
 
 /// Whether a local can't take `name`: a builtin's, a built-in type's, or `case`.
@@ -333,7 +334,7 @@ fn reserved_type_parameters(item: &Item, found: &mut Vec<Diagnostic>) {
 }
 
 /// Whether a program wrote what's at `span`, rather than the library or a lowering.
-fn by_hand(span: Span) -> bool {
+pub(crate) fn by_hand(span: Span) -> bool {
     !span.in_prelude() && !crate::lend_lowering::written_in(span) && span.start < span.end
 }
 
@@ -461,42 +462,29 @@ fn nested_matches(module: &Module) -> Vec<Diagnostic> {
 }
 
 /// The body of each function, method and test in a module, those written inside them included.
-fn bodies_of(module: &Module) -> Vec<&[Stmt]> {
-    let mut defs = Vec::new();
-    let mut bodies: Vec<&[Stmt]> = Vec::new();
+pub(crate) fn bodies_of(module: &Module) -> Vec<&[Stmt]> {
+    let tests = module.items.iter().filter_map(|item| match item {
+        Item::Test(test) => Some(test.body.as_slice()),
+        _ => None,
+    });
+    tests.chain(every_def(module).into_iter().map(|def| def.body.as_slice())).collect()
+}
+
+/// Each function and method in a module, those written inside them and inside tests included.
+pub(crate) fn every_def(module: &Module) -> Vec<&FnDef> {
+    let mut all = Vec::new();
+    fennec_syntax::read::each_function(module, &mut |def| nested(def, &mut all));
     for item in &module.items {
-        match item {
-            Item::Function(def) => defs.push(def),
-            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => defs.extend(&def.methods),
-            Item::Extend(extension) => defs.extend(&extension.methods),
-            Item::Test(test) => bodies.push(&test.body),
-            _ => {}
+        if let Item::Test(test) = item {
+            nested_in(&test.body, &mut all);
         }
     }
-    let mut all = Vec::new();
-    for def in defs {
-        nested(def, &mut all);
-    }
-    bodies.extend(all.iter().map(|def| def.body.as_slice()));
-    bodies
+    all
 }
 
 /// Each `def`'s value on its last line without `return`.
 fn old_returns(module: &Module) -> Vec<Diagnostic> {
-    let mut defs = Vec::new();
-    for item in &module.items {
-        match item {
-            Item::Function(def) => defs.push(def),
-            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => defs.extend(&def.methods),
-            Item::Extend(extension) => defs.extend(&extension.methods),
-            _ => {}
-        }
-    }
-    let mut all = Vec::new();
-    for def in defs {
-        nested(def, &mut all);
-    }
-    all.iter().filter(|def| by_hand(def.span)).flat_map(|def| def_return(def)).collect()
+    every_def(module).into_iter().filter(|def| by_hand(def.span)).flat_map(def_return).collect()
 }
 
 /// The forms of before 2026-11-11 the standard library's own code still has, of those that need
@@ -514,49 +502,16 @@ pub(crate) fn in_library() -> Vec<Diagnostic> {
 /// A `def` and each one written inside it, however deep.
 fn nested<'d>(def: &'d FnDef, all: &mut Vec<&'d FnDef>) {
     all.push(def);
+    nested_in(&def.body, all);
+}
+
+/// Each `def` written inside `body`, however deep.
+fn nested_in<'d>(body: &'d [Stmt], all: &mut Vec<&'d FnDef>) {
     let mut stmts = Vec::new();
-    statements(&def.body, &mut stmts);
+    statements(body, &mut stmts);
     for stmt in stmts {
         if let StmtKind::Def(inner) = &stmt.kind {
             nested(inner, all);
-        }
-    }
-}
-
-/// Every statement in `body`, those in blocks inside it included, a `match` case's among them,
-/// but not those in a `def` written inside it, which is walked as its own.
-fn statements<'s>(body: &'s [Stmt], all: &mut Vec<&'s Stmt>) {
-    for stmt in body {
-        all.push(stmt);
-        match &stmt.kind {
-            StmtKind::If { branches, otherwise } => {
-                for (_, body) in branches {
-                    statements(body, all);
-                }
-                if let Some(body) = otherwise {
-                    statements(body, all);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::Lend { otherwise: body, .. } => statements(body, all),
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                statements(cleanup, all);
-                statements(body, all);
-            }
-            _ => {}
-        }
-        if !matches!(stmt.kind, StmtKind::Def(_)) {
-            let mut cases = Vec::new();
-            fennec_syntax::read::in_stmts(std::slice::from_ref(stmt), &mut |expr| {
-                if let ExprKind::Match { arms, .. } = &expr.kind {
-                    cases.extend(arms.iter().map(|arm| arm.body.as_slice()));
-                }
-            });
-            for body in cases {
-                statements(body, all);
-            }
         }
     }
 }

@@ -160,6 +160,10 @@ impl FnCx<'_> {
                         if new {
                             self.unpacked(text);
                         }
+                    } else {
+                        // Only lowering writes a place here: what a `ref` name or a lock's stands for.
+                        let held = self.place_type(name);
+                        self.record(name.span, &held);
                     }
                 }
             }

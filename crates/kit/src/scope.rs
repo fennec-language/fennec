@@ -110,6 +110,17 @@ pub(crate) fn resolve(
     resolved
 }
 
+/// What's wrong with a name a file imports from the standard library that another of the kit's files
+/// declares.
+fn clashes_with_std(name: &str, declared: &str, span: Span) -> Diagnostic {
+    let renamed = format!("rename the one in {declared}");
+    let is_type = name.starts_with(|c: char| c.is_ascii_uppercase());
+    let help =
+        if is_type { renamed } else { format!("{renamed}, or give the import another name with `as`") };
+    Diagnostic::new(format!("`{name}` is imported here, and {declared} defines a `{name}` too"), span)
+        .with_help(format!("a kit's files share one set of top-level names: {help}"))
+}
+
 /// Renames what an item defines to what the merged module calls it.
 fn name_with_prefix(item: &mut Item, prefix: &str) {
     let name = match item {
@@ -593,6 +604,11 @@ impl Resolver<'_> {
             return;
         }
         if let Some(owner) = self.kit.owner(&self.kit.merged(self.file, name)) {
+            // Importing it from the other file too would only bind it twice.
+            if self.bound.contains(name) {
+                self.errors.push(clashes_with_std(name, self.kit.shown(owner), span));
+                return;
+            }
             let import = format!("from {} import {name}", self.kit.name(owner));
             let mut problem = Diagnostic::new(
                 format!("`{name}` is defined in {}, which this file doesn't import", self.kit.shown(owner)),

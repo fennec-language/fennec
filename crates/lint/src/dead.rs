@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use fennec_syntax::{
-    Diagnostic, Expr, ExprKind, FnDef, Import, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
+    Diagnostic, Expr, ExprKind, FnDef, Import, Item, Module, Param, Sources, Span, Stmt, StmtKind, TokenKind,
     lex_source, parse_at,
 };
 
@@ -144,6 +144,58 @@ fn assigned_only(stmts: &[Stmt], counts: &mut HashMap<String, i64>) {
     }
 }
 
+/// The names in a body that stand for a place, by `ref`: giving one a new value changes the place,
+/// as `row = 4` under `for ref row in rows:` does, so it isn't lost when nothing reads the name.
+fn stand_for_places(stmts: &[Stmt], found: &mut HashSet<String>) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::For { names, is_mut: true, .. } => found.extend(names.iter().cloned()),
+            StmtKind::With { names, .. } => {
+                found.extend(names.iter().filter(|name| name.is_mut).map(|name| name.name.clone()));
+            }
+            kind => found.extend(kind.local_ref().map(|(name, _)| name.to_owned())),
+        }
+        for block in blocks(stmt) {
+            stand_for_places(block, found);
+        }
+    }
+    fennec_syntax::read::in_stmts(stmts, &mut |expr| {
+        if let ExprKind::Match { arms, .. } = &expr.kind {
+            for arm in arms {
+                arm.pattern.ref_names(found);
+            }
+        }
+    });
+}
+
+/// The names a body gives a new value, other than where they're declared as a place's.
+fn given_values(stmts: &[Stmt], found: &mut HashSet<String>) {
+    for stmt in stmts {
+        if let StmtKind::Assign { target, op: None, .. } = &stmt.kind
+            && let ExprKind::Name(name) = &target.kind
+            && stmt.kind.local_ref().is_none()
+        {
+            found.insert(name.clone());
+        }
+        for block in blocks(stmt) {
+            given_values(block, found);
+        }
+    }
+}
+
+/// How often each name in a function's body is read, for `unused-name`: as [`reads`] counts, with
+/// each given a new value that a place outside keeps counted as read.
+fn reads_and_places(params: &[Param], body: &[Stmt]) -> HashMap<String, i64> {
+    let mut counts = reads(body);
+    let mut places: HashSet<String> =
+        params.iter().filter(|param| param.is_mut).map(|param| param.name.clone()).collect();
+    stand_for_places(body, &mut places);
+    let mut given = HashSet::new();
+    given_values(body, &mut given);
+    counts.extend(places.intersection(&given).map(|name| (name.clone(), 1)));
+    counts
+}
+
 /// Locals assigned and never read. A block's last statement is left alone, since its value may be
 /// what the block gives back.
 fn unused_names(stmts: &[Stmt], counts: &HashMap<String, i64>, found: &mut Vec<Lint>) {
@@ -238,15 +290,11 @@ fn changed_directly(body: &[Stmt]) -> HashSet<String> {
     let mut found = HashSet::new();
     changed_by_statements(body, &mut found);
     fennec_syntax::read::in_stmts(body, &mut |expr| {
-        // A `match` is an expression, so its arms' statements are only found from here.
-        if let ExprKind::Match { subject, arms, .. } = &expr.kind {
-            for arm in arms {
-                changed_by_statements(&arm.body, &mut found);
-            }
-            // `case .Button(ref clicks):` changes the field in what the `match` is over.
-            if arms.iter().any(|arm| arm.pattern.holds_ref()) {
-                found.extend(root(subject).map(str::to_owned));
-            }
+        // `case .Button(ref clicks):` changes the field in what the `match` is over.
+        if let ExprKind::Match { subject, arms, .. } = &expr.kind
+            && arms.iter().any(|arm| arm.pattern.holds_ref())
+        {
+            found.extend(root(subject).map(str::to_owned));
         }
         if let ExprKind::Call { callee, args } = &expr.kind {
             // `src.next[Event]()` calls a method as `src.next()` does, with its type given.
@@ -411,9 +459,10 @@ pub(crate) fn of(module: &Module, sources: &Sources, extending: &[&str], items_b
     let tests = module
         .items
         .iter()
-        .filter_map(|item| if let Item::Test(test) = item { Some(&test.body) } else { None });
-    for body in functions(module).into_iter().map(|def| &def.body).chain(tests) {
-        unused_names(body, &reads(body), &mut found);
+        .filter_map(|item| if let Item::Test(test) = item { Some((&[][..], &test.body)) } else { None });
+    let defs = functions(module).into_iter().map(|def| (def.params.as_slice(), &def.body));
+    for (params, body) in defs.chain(tests) {
+        unused_names(body, &reads_and_places(params, body), &mut found);
         let mut needs_mut = changed(body);
         if items_by_ref {
             needs_mut.extend(with_what_its_part_of(read_by_position(body), body));

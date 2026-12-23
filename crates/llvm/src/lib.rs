@@ -361,12 +361,15 @@ fn optionals_agree(ty: &fennec_check::Type, first: &Layouts, finished: &Layouts)
 }
 
 /// A `main` that gives back a result is run by one that doesn't, which fails the program if the
-/// result is an error, at `main`'s own place in the source.
+/// result is an error, at `main`'s own place in the source. What calls `main` in the program still
+/// gets its result.
 pub fn wrap_main(program: &mut Program, span: fennec_syntax::Span) {
-    let Some(main) = program.functions.iter_mut().find(|function| function.name == "main") else { return };
-    if main.returns == fennec_check::Type::Unit {
+    let main = |function: &fennec_ir::Function| function.name == "main";
+    if !program.functions.iter().any(|it| main(it) && it.returns != fennec_check::Type::Unit) {
         return;
     }
+    program.call_instead("main", "main.given_back");
+    let Some(main) = program.functions.iter_mut().find(|function| main(function)) else { return };
     "main.given_back".clone_into(&mut main.name);
     let (returns, params) = (main.returns.clone(), main.params);
     let mut locals: Vec<fennec_ir::Local> = main.locals.iter().take(params).cloned().collect();

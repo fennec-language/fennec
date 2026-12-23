@@ -1125,10 +1125,13 @@ def record(scores: shared Scores, name: str, points: int):
 **A `shared` value is never compared (2026-11-29).** `==`, `!=` and `in` on a `shared` value, or on a value holding one, are compile errors that show the lock form. So are `index`, `count` and `remove(item)` on a `list[shared T]`, and a generic's `T: Eq` given one. Showing one stays, in print, an f-string, `str` and a failed `assert`, since it's for people and nothing is decided from it. Decided in the 2026-11-29 simplicity pass. This replaces the 2026-11-14 decision (#1713) that `==` compares what two `shared` values hold, under both locks.
 *Why:* The answer is old by the time it's used: `if a == b:` acts after both locks are gone. Two new empty rooms were equal, and `north in [south]` was `True`. A value holding several was compared a pair at a time, so it could say `True` for a state that never existed. It was a lock hidden in an operator, in a language that says a `shared` value is reached only inside `lock`. Deciding inside the lock puts the comparison where it's true, and "is it the same one?" is asked of the key or `Id` it was found by.
 
+**A `shared` value's type may hold a type parameter, as `shared list[T]` in a generic struct or function.** `shared T` is one generic type inside the compiler, so generic code's is the one it's given.
+*Why:* A cache or a pool for any type is written once, and holds what every task can reach.
+
 **Lock deadlocks can't compile.** No `lock` is taken inside another, however many calls down, and a `lock` naming several values takes them in a fixed order. Values the compiler can't tell apart, like two accounts from one dict, are locked together in one `lock` statement, never one inside the other, and naming the same value twice there is a bug, as an index that isn't there is: a compile error where the checker can see both are the same value, through the same name or the same path, and otherwise the program stops with exit code 1. Interfaces and function values are traced across the whole program, with no annotations, and an error names the implementation that takes the lock.
 *Why:* Every program is compiled whole from source, so the compiler can see every lock any call might take, and nobody writes lock annotations.
 
-**A `shared` value holds plain values and other `shared` values, never something borrowed from a `with`.** It can't hold one of its own type or form a cycle of types, directly or through other types and channels, so trees use `Table` and `Id`s. It can't store a function that captures a `shared` value. It's freed when its last holder lets go, with no cleanup code.
+**A `shared` value holds plain values and other `shared` values, never something borrowed from a `with`.** It can't hold one of its own type or form a cycle of types, directly or through other types, collections and channels, so trees use `Table` and `Id`s. It can't store a function that captures a `shared` value. It's freed when its last holder lets go, with no cleanup code.
 *Why:* With no cycles nothing can leak, and with no resources inside, freeing it is only giving memory back.
 
 **`with launch(...)` runs a task until its block ends.** The arrow is the call you'd write anyway, and `launch`'s own options, `stop_after=` and `inbox_size=`, sit outside it. A parameter typed `Inbox[T]` makes `launch` create the channel, giving the task the receiving end and you the sending end. A task with no messages takes none, `with launch(() => autosave(rooms, fs, clock))?:`, and an `as` on it is refused, having nothing to name. `launch` is only ever written as `with launch(...)`, and the `?` on its line covers the task's failure and `Crashed`. This replaces `with launch(physics_loop) as physics:`, where the first parameter was the inbox. The task runs on the runtime's threads, with what it captured copied for it, and its failure or `Crashed` passes up where the block ends.
@@ -1748,8 +1751,6 @@ Nothing here exists yet. Where `language.md` says what isn't built, it's the aut
 **A float comparison costs what IEEE's does where the compiler proves neither side is NaN.**
 
 **`abs(x)` works on the sized numbers.**
-
-**A `shared` value's type may hold a type parameter, as `shared list[T]` in a generic struct or function.**
 
 **Every `parallel` call runs its rounds at once (#3210),** a list loop with `break` or `continue`, a `for ref` one whose body can fail, and a comprehension or sum with an `if` included.
 

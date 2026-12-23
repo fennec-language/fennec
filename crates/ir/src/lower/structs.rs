@@ -144,7 +144,12 @@ impl Lowering<'_> {
         if let Some(rules) = self.context.rules.get(base.as_str()) {
             return self.make_checked(type_name, (&fields, values), rules, span);
         }
-        let dest = self.temporary(Type::Named(type_name.to_owned()));
+        let made = Type::Named(type_name.to_owned());
+        // The checker refuses one where it sees it. In generic code, `T` may be one.
+        if self.context.is_handle(&made) && fields.iter().any(|(_, held)| self.holds_generator(held)) {
+            return Err("it keeps a generator in a `shared` value".to_owned());
+        }
+        let dest = self.temporary(made);
         self.emit(InstKind::Make { dest, type_name: type_name.to_owned(), fields: values }, span);
         Ok(Operand::Local(dest))
     }

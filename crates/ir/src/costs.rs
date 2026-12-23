@@ -233,12 +233,10 @@ fn allocation(
     let of = |id: &crate::LocalId| function.locals.get(id.0).map(|local| &local.ty);
     match inst {
         InstKind::Make { type_name, .. } if handles.contains(type_name.as_str()) => {
-            // `shared T` is made as a hidden `Shared__T`, whose name says `T` when `T` is a name.
-            match type_name.strip_prefix("Shared__") {
-                Some(held) if held.chars().all(|c| c.is_ascii_alphanumeric()) => {
-                    Some(format!("this `shared {held}`"))
-                }
-                Some(_) => Some("this `shared` value".to_owned()),
+            // `shared T` is made as a hidden `Shared__[T]`.
+            let held = type_name.strip_prefix(fennec_syntax::SHARED_DECLARATION);
+            match held.and_then(|held| held.strip_prefix('[')?.strip_suffix(']')) {
+                Some(held) => Some(format!("this `shared {held}`")),
                 None => Some(format!("this `shared` {type_name}")),
             }
         }

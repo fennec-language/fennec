@@ -119,6 +119,36 @@ fn a_shared_values_fields_change_only_in_a_lock() {
     assert_eq!(problems(&text), ["`account` is `shared`, so it's reached inside a `lock` @ account.total"]);
 }
 
+/// A `shared` value holds itself through what's in it too, as a `shared list[Folder]` whose folders
+/// each hold one: it built, and one that held itself was never freed. What a generic type is given
+/// is looked in, and an `Id`, a function that takes a type or a list with nothing `shared` isn't.
+#[test]
+fn a_shared_value_never_holds_itself_through_what_it_holds() {
+    let through = |shared: &str, ty: &str, field: &str| {
+        format!(
+            "a `shared {shared}` can hold itself, through a `{ty}` in it, and `shared` values can't hold each other in a cycle @ {field}"
+        )
+    };
+    let text = "struct Folder:\n    inside: shared list[Folder]\n\n\
+                struct Node[T]:\n    item: T\n    after: shared dict[str, Node[T]]\n\n\
+                struct Pool[T]:\n    items: shared list[T]\n\n\
+                struct Job:\n    pool: Pool[Job]\n\n\
+                enum Step:\n    Many(steps: shared list[Step])\n    One\n";
+    assert_eq!(
+        problems(text),
+        [
+            through("list[Folder]", "Folder", "inside: shared list[Folder]"),
+            through("dict[str, Node[T]]", "Node", "after: shared dict[str, Node[T]]"),
+            through("list[Job]", "Job", "pool: Pool[Job]"),
+            through("list[Step]", "Step", "steps: shared list[Step]"),
+        ]
+    );
+    let fine = "from std.collections import Id\n\n\
+                struct Folder:\n    folders: list[Folder]\n    names: shared list[str]\n\n\
+                struct Leaf:\n    others: shared list[Id[Leaf]]\n    named: shared dict[str, (Leaf) -> int]\n";
+    assert_eq!(problems(fine), Vec::<String>::new());
+}
+
 /// A `shared` value can hold another, but taking the inner one's lock inside the outer's is
 /// refused for now, however many calls down: `shared Name:` allowed it, inner lock first.
 #[test]
@@ -158,30 +188,39 @@ fn a_lock_body_takes_no_other_lock() {
     assert_eq!(problems(&text), ["this `lock` waits for another lock while `held` is locked @ bank"]);
 }
 
-/// A `shared` value of a type with a type parameter in it, as `shared list[T]` in a generic struct's
-/// field, a generic function's parameter or a `shared` value it makes, is refused as not built
-/// yet (#2650). Before, each checked and stopped once rewritten for running: "internal error: ...
-/// `T` isn't a type". One written out, inside generic code or not, is fine.
+/// A `shared` value's type may hold a type parameter, in a generic struct's field, a generic
+/// function's parameter or a `shared` value it makes, and what generic code gives back is the
+/// `shared` value of the type it was given (#2653). One written out works as it does anywhere.
 #[test]
-fn a_shared_value_of_a_type_parameter_isnt_built_yet() {
-    let not_built = "a `shared` value of a type parameter, as `shared list[T]`, isn't built yet";
-    for (program, at) in [
-        ("struct Pool[T]:\n    items: shared list[T]\n", "shared list[T]"),
-        ("struct Rooms[T]:\n    by_name: dict[str, shared T]\n", "shared T"),
-        (
-            "def add_first[T](items: shared list[T], first: T):\n    lock items as ref held:\n        held.append(first)\n    return\n",
-            "shared list[T]",
-        ),
-        (
-            "def held_one[T](item: T) -> int:\n    shared kept = [item]\n    lock kept as held:\n        return len(held)\n",
-            "[item]",
-        ),
-    ] {
-        assert_eq!(problems(program), [format!("{not_built} @ {at}")], "{program}");
-    }
-    let written_out = "struct Pool[T]:\n    first: T\n    counts: shared list[int]\n\n\
-                       def counted[T](pool: Pool[T]) -> int:\n    lock pool.counts as held:\n        return len(held)\n";
-    assert_eq!(problems(written_out), Vec::<String>::new());
+fn a_shared_value_may_hold_a_type_parameter() {
+    let generic = "struct Pool[T]:\n    items: shared list[T]\n    counts: shared list[int]\n\n\
+                   def pool_of[T](first: T, counts: shared list[int]) -> Pool[T]:\n    shared items = [first]\n    \
+                   return Pool(items=items, counts=counts)\n\n\
+                   def add[T](items: shared list[T], item: T) -> int:\n    lock items as ref held:\n        \
+                   held.append(item)\n        return len(held)\n\n\
+                   def main(stdout: Stdout):\n    shared counts = [1]\n    pool = pool_of(\"a\", counts)\n    \
+                   stdout.print(add(pool.items, \"b\"), add(pool.counts, 2), add(counts, 3))\n";
+    assert_eq!(problems(generic), Vec::<String>::new());
+    let wrong = generic.replace("add(counts, 3)", "add(pool.items, 3)");
+    assert_eq!(problems(&wrong), ["`item` should be a str, but this is an int @ 3"]);
+}
+
+/// A generic function that stores what it's given in a `shared` value can't be given a function
+/// that captures one, as one with its types written out can't (#2653).
+#[test]
+fn a_function_that_captures_a_shared_value_cant_be_kept_in_one_through_generic_code() {
+    let text = "def kept_in[T](item: T) -> shared list[T]:\n    shared kept = [item]\n    return kept\n\n\
+                def size(items: shared list[int]) -> int:\n    lock items as held:\n        return len(held)\n\n\
+                def main(stdout: Stdout):\n    shared inner = [1]\n    held = kept_in(() => size(inner))\n    \
+                lock held as every:\n        stdout.print(len(every))\n";
+    assert_eq!(
+        problems(text),
+        [
+            "`kept_in` stores a function it's given here in a `shared` value, and the function captures `inner`, which is `shared` too @ () => size(inner)"
+        ]
+    );
+    let plain = text.replace("() => size(inner)", "() => 1");
+    assert_eq!(problems(&plain), Vec::<String>::new());
 }
 
 #[test]

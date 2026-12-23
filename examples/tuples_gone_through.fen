@@ -1,6 +1,4 @@
-# What goes through a list goes through a tuple of one type too, and `len` counts any tuple. An
-# argument by position goes where it would with those given by name taken out, and so does a
-# field's value.
+# What goes through a list goes through a tuple of one type too, and `len` counts any tuple.
 struct Card:
     name: str
     points: int
@@ -42,9 +40,9 @@ def main(stdout: Stdout):
     for text in sorted(texts):
         stdout.print(text)
     stdout.print([first + other for first, other in zip(pair, pair)], sum(n * 2 for n in pair))
-    stdout.print(number(1, 2, 3), number(ones=3, 1, 2), number(1, ones=3, 2))
+    stdout.print(number(1, 2, 3), number(1, 2, ones=3), number(1, ones=3, tens=2))
     mut items = [1]
-    put(more=5, ref items, 2)
+    put(ref items, 2, more=5)
     stdout.print(items)
     stdout.print(None is gaps[1], None is not gaps[1])
-    stdout.print(Spot(z=3, 5), Spot(z=3, 5, 6), Spot(x=3))
+    stdout.print(Spot(5, z=3), Spot(5, 6, z=3), Spot(x=3))

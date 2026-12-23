@@ -2,27 +2,34 @@ name: Suite report
 
 # Every kernel built by `fennec build --release` beside its overflow-checked Rust twin:
 # counted with Valgrind on Linux and timed on x86-64 Windows, x86-64 Linux, Arm Linux and Arm
-# macOS, best of ten runs that take turns with the twin, with the median beside it, after each push
-# to main and on demand. In that order each machine shares its OS or its architecture with the
-# next, so a gap between two shows whether it comes from the code made for one or from the OS. Its Go and Java
-# twins are timed against it the same way, to show where Fennec stands against them.
+# macOS, best of ten runs that take turns with the twin, with the median beside it. In that order
+# each machine shares its OS or its architecture with the next, so a gap between two shows whether it
+# comes from the code made for one or from the OS. Its Go and Java twins are timed against it the
+# same way, to show where Fennec stands against them.
+#
+# A push to main measures the two Linux machines. Windows and macOS are measured with them once a
+# night and on demand: every job shares one limit on GitHub, and those two hold a machine for an
+# hour or wait long for one.
+#
 # The scoreboard's eight real programs get a table of their own on the run's summary page, above
-# the one for every kernel, and each push's numbers join `history.jsonl` on the `bench-history`
+# the one for every kernel, and each push's and night's numbers join `history.jsonl` on the `bench-history`
 # branch, so trends show. Nothing waits on this, and being slow never fails it: only a kernel
 # that prints something other than its twin does.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "7 22 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Main's runs take turns, since each adds to the history. A group keeps only its newest
-# waiting run, so a dispatched run, which adds nothing to the history, gets a group of its own
-# and is never dropped for one of main's.
+# A push's runs take turns, and a group keeps only its newest waiting run, so a busy evening's
+# pushes don't pile up. A nightly run and a dispatched one each get a group of their own, so neither
+# is ever dropped for a push's.
 concurrency:
-  group: suite-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'report' }}
+  group: suite-${{ github.event_name == 'push' && 'report' || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -34,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["windows-latest", "ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A build from nothing takes 10 minutes more on Windows.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}
@@ -265,7 +272,7 @@ jobs:
           done
       # Only main's own runs join the history, one line per machine.
       - name: Add the run to the history
-        if: github.event_name == 'push'
+        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
@@ -273,19 +280,25 @@ jobs:
           shopt -s nullglob
           runs=(runs/*.json)
           [ "${#runs[@]}" -gt 0 ] || exit 0
-          git init -q history
-          cd history
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch -q --depth 1 origin bench-history; then
-            git checkout -q -b bench-history FETCH_HEAD
-          else
-            git checkout -q --orphan bench-history
-          fi
           date=$(date -u +%Y-%m-%dT%H:%MZ)
-          for run in "${runs[@]}"; do
-            jq -c --arg date "$date" --arg commit "$SHA" '. + {date: $date, commit: $commit}' "../$run" >> history.jsonl
+          # A push's run and the night's can end together, and the second to push is refused: it
+          # starts again from what the first left.
+          for attempt in 1 2 3; do
+            rm -rf history
+            git init -q history
+            git -C history remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            if git -C history fetch -q --depth 1 origin bench-history; then
+              git -C history checkout -q -b bench-history FETCH_HEAD
+            else
+              git -C history checkout -q --orphan bench-history
+            fi
+            for run in "${runs[@]}"; do
+              jq -c --arg date "$date" --arg commit "$SHA" '. + {date: $date, commit: $commit}' "$run" >> history/history.jsonl
+            done
+            git -C history add history.jsonl
+            git -C history -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Suite report for ${SHA:0:10}"
+            if git -C history push -q origin bench-history; then exit 0; fi
+            echo "The history moved on while this was added (try $attempt of 3)."
           done
-          git add history.jsonl
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Suite report for ${SHA:0:10}"
-          git push -q origin bench-history
+          exit 1

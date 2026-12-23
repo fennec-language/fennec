@@ -3729,6 +3729,7 @@ fn hostile_tls_client() -> std::io::Result<std::sync::Arc<rustls::ClientConfig>>
     {
         roots.add(certificate.map_err(|_| std::io::ErrorKind::InvalidData)?).map_err(unusable)?;
     }
+    #[expect(deprecated, reason = "`Cargo.toml` says why it's `ring`")]
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

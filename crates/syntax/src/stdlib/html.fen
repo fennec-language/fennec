@@ -225,6 +225,7 @@ struct PageScan:
     refused = ""
     refusal = ""
 
+    ## Reads one character of the template. A `<` straight after another can start a tag of its own.
     def step(ref self, c: str):
         match self.spot:
             case .Text:
@@ -241,7 +242,10 @@ struct PageScan:
                 elif is_letter(c):
                     self.start_tag(c, closing=False)
                 elif c != "<":
+<<<<<<< HEAD
                     # A `<` straight after another can start a tag of its own.
+=======
+>>>>>>> html-links-main
                     self.spot = .Text
             case .EndTagOpen:
                 if is_letter(c):
@@ -287,9 +291,13 @@ struct PageScan:
                     self.spot = .AttributeName
                     self.attribute = c.lower()
             case .BeforeValue:
+<<<<<<< HEAD
                 self.value = ""
                 self.in_link = ""
                 self.coded = False
+=======
+                self.before_value()
+>>>>>>> html-links-main
                 if c == "\"":
                     self.spot = .DoubleQuoted
                 elif c == "'":
@@ -354,6 +362,15 @@ struct PageScan:
         self.content = ""
         self.in_content = ""
 
+<<<<<<< HEAD
+=======
+    ## An attribute's value is about to start, with nothing of it read yet.
+    def before_value(ref self):
+        self.value = ""
+        self.in_link = ""
+        self.coded = False
+
+>>>>>>> html-links-main
     ## A character of the template inside an attribute's quotes.
     def quoted(ref self, c: str):
         if c == "&" and not settled(self.value):

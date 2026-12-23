@@ -40,12 +40,11 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
             .map(|(_, body)| body.as_slice())
             .chain(otherwise.iter().map(Vec::as_slice))
             .collect(),
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => {
+        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
             vec![body.as_slice()]
         }
+        StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup.as_slice(), body.as_slice()],
+        StmtKind::Lend { otherwise, .. } => vec![otherwise.as_slice()],
         _ => Vec::new(),
     }
 }

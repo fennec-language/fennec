@@ -3077,6 +3077,67 @@ crashed
     )
 }
 
+/// A crash while a place is out of another that's out lets go of everything: the inner one goes
+/// back in the outer one before the outer one goes back. The outer one went back first, holding
+/// what the inner one was, and what the inner one had become was leaked, at each crash.
+#[test]
+fn a_crash_puts_back_a_place_out_of_another() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_crash_puts_back_a_place_out_of_another",
+        r#"from std.concurrent import Crashed
+
+struct Cell:
+    grid: array[list[int], 2]
+
+struct Board:
+    cells: array[Cell, 2]
+
+def grow(ref items: list[int], n: int):
+    for at in range(40): items.append(at)
+    items[n] = 1
+
+def in_a_loop(given: list[Cell], n: int):
+    mut cells = given
+    for ref cell in cells:
+        for ref row in cell.grid: grow(ref row, n)
+
+def in_an_array(given: list[Cell], n: int):
+    mut boards = [Board(cells=[given[0], given[1]])]
+    for ref board in boards:
+        for ref cell in board.cells: grow(ref cell.grid[1], n)
+
+def set_past_the_end(given: list[Cell], n: int):
+    mut cells = given
+    cells[0].grid[1][n] = 4
+    assert len(cells) > n
+
+def work(cells: list[Cell], which: int):
+    match which:
+        case 0: in_a_loop(cells, 90)
+        case 1: in_an_array(cells, 90)
+        case _: set_past_the_end(cells, 90)
+
+def tried(stdout: Stdout, cells: list[Cell], which: int) fails Crashed:
+    with launch(() => work(cells, which))?:
+        stdout.print("running")
+
+def main(stdout: Stdout):
+    cells = [Cell(grid=[[1], [2]]), Cell(grid=[[3], [4]])]
+    for which in range(3):
+        tried(stdout, cells, which) except Crashed():
+            stdout.print("crashed")
+    in_a_loop(cells, 5)
+    in_an_array(cells, 5)
+    stdout.print(cells)
+"#,
+        "running\ncrashed\nrunning\ncrashed\nrunning\ncrashed\n\
+         [Cell(grid=[[1], [2]]), Cell(grid=[[3], [4]])]\n",
+    )
+}
+
 /// A crash while an item of an array or a `Table` is out with a `ref` parameter or a `for ref`
 /// body, which has changed it, leaves the value whole: the item goes back first, so what it was is
 /// let go of once and what it became isn't leaked. The array and the `Table` kept the address of

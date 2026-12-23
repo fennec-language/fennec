@@ -880,8 +880,9 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn put_places_back_after_crash(&mut self) -> Result<(), String> {
         let mut out: Vec<(usize, String)> =
             self.places_out.iter().map(|(value, slot)| (*value, slot.clone())).collect();
-        // A value out of a dict or a list last, so what's out of it in turn is back in it by then.
-        out.sort_unstable_by_key(|(value, _)| (self.out_of_dicts.contains(value), *value));
+        // The last taken first, and a value out of a dict last of all, so what's out of each in
+        // turn is back in it by then.
+        out.sort_unstable_by_key(|(value, _)| (self.out_of_dicts.contains(value), std::cmp::Reverse(*value)));
         for (value, slot) in out {
             // A slot a lock's end checked, for a place no block takes out, is never anything but
             // null.

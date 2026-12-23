@@ -97,6 +97,123 @@ no:
 /// How LLVM holds a header.
 pub(crate) const HEADER: &str = "[3 x i64]";
 
+/// Makes the inline header of the 23 bytes or fewer at `%from`. More than eight are read as their
+/// first and last words, which overlap, and the last shifted down to where it goes; fewer the same
+/// way as halves, or as a first, middle and last byte. Nothing outside the bytes is read.
+const INLINE_FROM: &str = "define internal [3 x i64] @fen_inline_from(ptr %from, i64 %n) #0 {
+entry:
+  %words = icmp ugt i64 %n, 8
+  %bits = shl nuw nsw i64 %n, 3
+  br i1 %words, label %wide, label %narrow
+wide:
+  %first = load i64, ptr %from, align 1
+  %back = add nsw i64 %n, -8
+  %last_from = getelementptr inbounds i8, ptr %from, i64 %back
+  %last = load i64, ptr %last_from, align 1
+  %past = sub nsw i64 0, %bits
+  %down = and i64 %past, 63
+  %end = lshr i64 %last, %down
+  %three = icmp ugt i64 %n, 16
+  br i1 %three, label %middle, label %done
+middle:
+  %mid_from = getelementptr inbounds i8, ptr %from, i64 8
+  %mid = load i64, ptr %mid_from, align 1
+  br label %done
+narrow:
+  %half_word = icmp uge i64 %n, 4
+  br i1 %half_word, label %halves, label %bytes
+halves:
+  %h_first = load i32, ptr %from, align 1
+  %h_back = add nsw i64 %n, -4
+  %h_last_from = getelementptr inbounds i8, ptr %from, i64 %h_back
+  %h_last = load i32, ptr %h_last_from, align 1
+  %h_low = zext i32 %h_first to i64
+  %h_high = zext i32 %h_last to i64
+  %h_up = add nsw i64 %bits, -32
+  %h_end = shl i64 %h_high, %h_up
+  %h_word = or i64 %h_low, %h_end
+  br label %done
+bytes:
+  %none = icmp eq i64 %n, 0
+  br i1 %none, label %done, label %some
+some:
+  %b_first = load i8, ptr %from, align 1
+  %half = lshr i64 %n, 1
+  %b_mid_from = getelementptr inbounds i8, ptr %from, i64 %half
+  %b_mid = load i8, ptr %b_mid_from, align 1
+  %b_back = add nsw i64 %n, -1
+  %b_last_from = getelementptr inbounds i8, ptr %from, i64 %b_back
+  %b_last = load i8, ptr %b_last_from, align 1
+  %b_low = zext i8 %b_first to i64
+  %b_middle = zext i8 %b_mid to i64
+  %b_high = zext i8 %b_last to i64
+  %b_mid_up = shl nuw nsw i64 %half, 3
+  %b_last_up = add nsw i64 %bits, -8
+  %b_mid_end = shl i64 %b_middle, %b_mid_up
+  %b_last_end = shl i64 %b_high, %b_last_up
+  %b_two = or i64 %b_low, %b_mid_end
+  %b_word = or i64 %b_two, %b_last_end
+  br label %done
+done:
+  %one = phi i64 [ %first, %wide ], [ %first, %middle ], [ %h_word, %halves ], [ 0, %bytes ], [ %b_word, %some ]
+  %two = phi i64 [ %end, %wide ], [ %mid, %middle ], [ 0, %halves ], [ 0, %bytes ], [ 0, %some ]
+  %rest = phi i64 [ 0, %wide ], [ %end, %middle ], [ 0, %halves ], [ 0, %bytes ], [ 0, %some ]
+  %size = shl i64 %n, 56
+  %tag = or i64 %size, -9223372036854775808
+  %tagged = or i64 %rest, %tag
+  %h0 = insertvalue [3 x i64] poison, i64 %one, 0
+  %h1 = insertvalue [3 x i64] %h0, i64 %two, 1
+  %h2 = insertvalue [3 x i64] %h1, i64 %tagged, 2
+  ret [3 x i64] %h2
+}
+
+";
+
+/// Joins two inline headers whose bytes fit in one. `%b`'s words are moved up by `%a`'s bytes past
+/// its last whole word, then along by its whole words. The lengths add up in the header's last
+/// byte, where the tag's bit is put back.
+const INLINE_JOINED: &str = "define internal [3 x i64] @fen_inline_joined([3 x i64] %a, [3 x i64] %b) #0 {
+  %a0 = extractvalue [3 x i64] %a, 0
+  %a1 = extractvalue [3 x i64] %a, 1
+  %a2 = extractvalue [3 x i64] %a, 2
+  %b0 = extractvalue [3 x i64] %b, 0
+  %b1 = extractvalue [3 x i64] %b, 1
+  %b2 = extractvalue [3 x i64] %b, 2
+  %text = and i64 %b2, 72057594037927935
+  %length_b = and i64 %b2, 9151314442816847872
+  %high = lshr i64 %a2, 56
+  %n = and i64 %high, 31
+  %bits = shl nuw nsw i64 %n, 3
+  %up = and i64 %bits, 63
+  %down = xor i64 %up, 63
+  %m0 = shl i64 %b0, %up
+  %l1 = shl i64 %b1, %up
+  %l2 = shl i64 %text, %up
+  %o0 = lshr i64 %b0, 1
+  %o1 = lshr i64 %b1, 1
+  %c0 = lshr i64 %o0, %down
+  %c1 = lshr i64 %o1, %down
+  %m1 = or i64 %l1, %c0
+  %m2 = or i64 %l2, %c1
+  %in_first = icmp ult i64 %n, 8
+  %in_last = icmp ugt i64 %n, 15
+  %p0 = select i1 %in_first, i64 %m0, i64 0
+  %q1 = select i1 %in_first, i64 %m1, i64 %m0
+  %p1 = select i1 %in_last, i64 0, i64 %q1
+  %q2 = select i1 %in_first, i64 %m2, i64 %m1
+  %p2 = select i1 %in_last, i64 %m0, i64 %q2
+  %r0 = or i64 %a0, %p0
+  %r1 = or i64 %a1, %p1
+  %bytes = or i64 %a2, %p2
+  %r2 = add i64 %bytes, %length_b
+  %h0 = insertvalue [3 x i64] poison, i64 %r0, 0
+  %h1 = insertvalue [3 x i64] %h0, i64 %r1, 1
+  %h2 = insertvalue [3 x i64] %h1, i64 %r2, 2
+  ret [3 x i64] %h2
+}
+
+";
+
 /// The most bytes a header holds itself.
 const INLINE_BYTES: usize = 23;
 
@@ -523,22 +640,7 @@ impl Emit<'_, '_, '_> {
             (self.label("concat_words"), self.label("concat_runtime"), self.label("concat_done"));
         self.line(&format!("br i1 {quick}, label %{words}, label %{runtime}"));
         self.start_block(&words);
-        let (from_a, from_b, out) = (self.place_for_text(), self.place_for_text(), self.place_for_text());
-        self.line(&format!("store {HEADER} {a}, ptr {from_a}"));
-        self.line(&format!("store {HEADER} {b}, ptr {from_b}"));
-        self.line(&format!("store {HEADER} zeroinitializer, ptr {out}"));
-        self.small_copy(&out, &from_a, &a_length);
-        let after = self.temp();
-        self.line(&format!("{after} = getelementptr inbounds i8, ptr {out}, i64 {a_length}"));
-        self.small_copy(&after, &from_b, &b_length);
-        let (tag, tag_at) = (self.temp(), self.temp());
-        self.line(&format!("{tag} = or i64 {total}, 128"));
-        self.line(&format!("{tag_at} = getelementptr inbounds i8, ptr {out}, i64 23"));
-        let byte = self.temp();
-        self.line(&format!("{byte} = trunc i64 {tag} to i8"));
-        self.line(&format!("store i8 {byte}, ptr {tag_at}"));
-        let joined_words = self.temp();
-        self.line(&format!("{joined_words} = load {HEADER}, ptr {out}"));
+        let joined_words = self.inline_joined(a, b);
         let words_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&runtime);
@@ -891,7 +993,7 @@ more:
     /// How many characters an inline header's text has: its bytes but the ones that go on a
     /// character, `10xxxxxx` in UTF-8, counted a word at a time. Its bytes are zero after its
     /// length, and the last word's top byte, its tag, is left out.
-    fn inline_chars(&mut self, header: &str, length: &str) -> String {
+    pub(crate) fn inline_chars(&mut self, header: &str, length: &str) -> String {
         self.declare("declare i64 @llvm.ctpop.i64(i64)");
         let mut chars = length.to_owned();
         for at in 0..3 {
@@ -1065,17 +1167,21 @@ more:
         self.line(&format!("call void @fen_small_copy(ptr {to}, ptr {from}, i64 {length})"));
     }
 
-    /// An inline header of `length` bytes copied from `from`.
-    fn inline_from(&mut self, from: &str, length: &str) -> String {
-        let out = self.place_for_text();
-        self.line(&format!("store {HEADER} zeroinitializer, ptr {out}"));
-        self.small_copy(&out, from, length);
-        let (tag, byte, tag_at, header) = (self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{tag} = or i64 {length}, 128"));
-        self.line(&format!("{byte} = trunc i64 {tag} to i8"));
-        self.line(&format!("{tag_at} = getelementptr inbounds i8, ptr {out}, i64 23"));
-        self.line(&format!("store i8 {byte}, ptr {tag_at}"));
-        self.line(&format!("{header} = load {HEADER}, ptr {out}"));
+    /// An inline header of the `length` bytes at `from`, 23 at most, put together in registers:
+    /// bytes written in pieces and then read back as words would have to wait for each other.
+    pub(crate) fn inline_from(&mut self, from: &str, length: &str) -> String {
+        self.module.add_helper("fen_inline_from", INLINE_FROM.to_owned());
+        let header = self.temp();
+        self.line(&format!("{header} = call {HEADER} @fen_inline_from(ptr {from}, i64 {length})"));
+        header
+    }
+
+    /// Two inline headers as one, when both fit in it: the second's words moved past the first's
+    /// bytes, all in registers.
+    pub(crate) fn inline_joined(&mut self, a: &str, b: &str) -> String {
+        self.module.add_helper("fen_inline_joined", INLINE_JOINED.to_owned());
+        let header = self.temp();
+        self.line(&format!("{header} = call {HEADER} @fen_inline_joined({HEADER} {a}, {HEADER} {b})"));
         header
     }
 

@@ -1548,6 +1548,102 @@ fn a_join_at_every_length_past_a_header_equals_the_same_text_made_another_way() 
     prints_with_nothing_left(&dir, &program, &expected, &["1"])
 }
 
+/// Short text is put together in registers: a number's text, a slice, two joined, and an f-string's
+/// pieces put on the end of a longer text in one step. Each is right at every length up to a
+/// header's 23 bytes and past it, for text that's ASCII and text that isn't, and for numbers
+/// either side of each power of ten and at both ends of an int.
+#[test]
+fn short_text_is_right_at_every_length_every_way_its_made() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too("short_text", SHORT_TEXT, SHORT_TEXT_PRINTS)
+}
+
+const SHORT_TEXT_PRINTS: &str = r#"[0, 9223372036854775807, -9223372036854775808, 0, 0, 1] -9223372036854775808
+0
+0 0 0
+0 0
+718 "":-5,é0→…"a":1234562,aaé1→a…"naïve":2469129,naïvenaïveé2→naïve…"exactly eight":3703696,exactly eightexactly eighté3→exactly eight…"日本語テキスト":4938263,日本語テキスト日本語テキストé4→日本語テキスト…"abcdefghijklmnopqrstuv":6172830,abcdefghijklmnopqrstuvabcdefghijklmnopqrstuvé5→abcdefghijklmnopqrstuv…"abcdefghijklmnopqrstuvw":7407397,abcdefghijklmnopqrstuvwabcdefghijklmnopqrstuvwé6→abcdefghijklmnopqrstuvw…"abcdefghijklmnopqrstuvwx":8641964,abcdefghijklmnopqrstuvwxabcdefghijklmnopqrstuvwxé7→abcdefghijklmnopqrstuvwx…"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ":9876531,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZé8→abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ…
+"#;
+
+const SHORT_TEXT: &str = r#"## Every way short text is put together in registers: numbers, slices, joins, and pieces added on.
+
+def spelled(text: str, start: int, end: int) -> str:
+    return "".join([text[at] for at in range(start, end)])
+
+def numbers() -> list[int]:
+    mut found = [0, 9223372036854775807, -9223372036854775807 - 1]
+    mut power = 1
+    for _ in range(18):
+        for near in [power - 1, power, power + 1, power * 7 + 3]:
+            found.append(near)
+            found.append(-near)
+        power *= 10
+    return found
+
+def numbers_wrong() -> int:
+    mut wrong = 0
+    for number in numbers():
+        mut digits = ""
+        mut left = number
+        while left != 0:
+            digit = left % 10 if left > 0 else (10 - left % 10) % 10
+            digits = "0123456789"[digit] + digits
+            left = (left - digit) // 10 if left > 0 else (left + digit) // 10
+        if number == 0:
+            digits = "0"
+        if number < 0:
+            digits = "-" + digits
+        if (
+            str(number) != digits
+            or f"<{number}>" != "<" + digits + ">"
+            or len(str(number)) != len(digits)
+        ):
+            wrong += 1
+    return wrong
+
+def slices_wrong(text: str) -> int:
+    mut wrong = 0
+    for start in range(len(text) + 1):
+        for end in range(start, len(text) + 1):
+            part = text[start:end]
+            if part != spelled(text, start, end) or len(part) != end - start:
+                wrong += 1
+    return wrong
+
+def joins_wrong(text: str) -> int:
+    mut wrong = 0
+    for a in range(26):
+        for b in range(26):
+            joined = text[:a] + text[a:a + b]
+            if joined != spelled(text, 0, a + b) or len(joined) != a + b:
+                wrong += 1
+    return wrong
+
+def added(names: list[str], ref out: list[str]):
+    for at, name in enumerate(names):
+        out.append(f"\"{name}\":{at * 1234567 - 5},")
+        out.append(f"{name}{name}")
+        out.append(f"é{at}→{name}…")
+
+def main(stdout: Stdout):
+    stdout.print(numbers()[:6], str(-9223372036854775807 - 1))
+    stdout.print(numbers_wrong())
+    ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    stdout.print(
+        slices_wrong(ascii),
+        slices_wrong(ascii[:20]),
+        slices_wrong("aé→😀bcdefghijklmnopqréstuvwxyz"),
+    )
+    stdout.print(joins_wrong(ascii), joins_wrong("ñ" + ascii))
+    mut out = []
+    names = ["", "a", "naïve", "exactly eight", "日本語テキスト"]
+    added(names + [ascii[:22], ascii[:23], ascii[:24], ascii], ref out)
+    whole = "".join(out)
+    stdout.print(len(whole), whole)
+"#;
+
 /// `text += piece` with a piece held in its header and no room left in the text's block makes
 /// the joined text natively, in a block with room to double, letting the old text go, as the
 /// runtime grows one: the piece used to be boxed into a block of its own to hand to the runtime,

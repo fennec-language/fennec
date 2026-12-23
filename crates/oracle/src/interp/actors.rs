@@ -1539,7 +1539,7 @@ impl Interp {
                     return Ok(Value::Int(2));
                 }
                 // With no room, a stop cuts it short.
-                if cut_short(&mut state, (me, sender), number, timeout > 0)? {
+                if cut_short(&mut state, (me, sender), number, timeout.is_positive())? {
                     return Err(stopped());
                 }
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
@@ -1619,7 +1619,7 @@ impl Interp {
                     thread_took_in(&mut state, receiver, me);
                     return Ok(taken);
                 }
-                if cut_short(&mut state, (me, receiver), channel, timeout > 0)? {
+                if cut_short(&mut state, (me, receiver), channel, timeout.is_positive())? {
                     return Err(stopped());
                 }
                 if timeout == 0 {

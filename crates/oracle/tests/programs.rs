@@ -5732,7 +5732,7 @@ def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock)
 }
 
 /// Programs a failure stops whose results hang on more than the stop, each with why it's refused.
-const STOPPING_REFUSED: [(&str, &str); 7] = [
+const STOPPING_REFUSED: [(&str, &str); 10] = [
     // The wait is over first here, and the task fails some turns later.
     (
         r#"
@@ -5857,6 +5857,68 @@ def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock)
 "#,
         "a `parallel` round that stops the call after the rounds after it ran beside it",
     ),
+    // A cleanup of the stopped code, outside the block of another task it launched.
+    (
+        r#"
+def waited(silent: Channel[int]) -> int:
+    got = silent.receive_within(1ms) except TimedOut():
+        return 0
+    return got else 1
+
+def cleans(silent: Channel[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print("waited", waited(silent))
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => refuses())?:
+        with cleans(silent, stdout) as one:
+            with launch(() => reads(silent, stdout))?:
+                stdout.print("never", silent.receive(), one)
+"#,
+        "a wait with a time limit in a cleanup after a stop",
+    ),
+    // The same in a task stopped by its block's failure.
+    (
+        r#"
+def waited(silent: Channel[int]) -> int:
+    got = silent.receive_within(1ms) except TimedOut():
+        return 0
+    return got else 1
+
+def cleans(silent: Channel[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print("waited", waited(silent))
+
+def inside(silent: Channel[int], stdout: Stdout) fails Crashed:
+    with cleans(silent, stdout) as one:
+        with launch(() => reads(silent, stdout))?:
+            stdout.print("never", silent.receive(), one)
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => inside(silent, stdout))?:
+        fail Refused(code=9)
+"#,
+        "a wait with a time limit in a cleanup after a stop",
+    ),
+    // The cleanup's wait is for room.
+    (
+        r#"
+def sends(out: Sender[int]) fails Closed | TimedOut:
+    out.send(1)?
+    out.send_within(2, 1ms)?
+
+def cleans(other: Channel[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        sends(other.sender()) except why:
+            stdout.print("sent one, then", why)
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => refuses())?:
+        with cleans(other, stdout) as one:
+            stdout.print("never", silent.receive(), one)
+"#,
+        "a wait with a time limit in a cleanup after a stop",
+    ),
 ];
 
 #[test]
@@ -5926,6 +5988,49 @@ def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock)
     assert_eq!(printed, "");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(said.contains("index 5 is out of range"), "{said}");
+}
+
+/// A cleanup after a stop that waits with no time limit, for a message or for room: cut short once
+/// its second is up, and the program goes on as if the wait had failed at once.
+#[test]
+fn a_cleanup_after_a_stop_doesnt_wait_forever() {
+    let ends = |rest: &str| {
+        let expected = "failed: Refused(code=3)\ndone\n".to_owned();
+        assert_eq!(stopping(rest), (expected, Ended::Exited(0)), "{rest}");
+    };
+    ends(
+        r#"
+def cleans(other: Channel[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print("cleaned", other.receive())
+
+def cleaning(silent: Channel[int], other: Channel[int], stdout: Stdout):
+    with cleans(other, stdout) as one:
+        stdout.print("never", silent.receive(), one)
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => refuses())?:
+        with launch(() => cleaning(silent, other, stdout))?:
+            pass
+"#,
+    );
+    ends(
+        r#"
+def sends(out: Sender[int]) fails Closed:
+    out.send(1)?
+    out.send(2)?
+
+def cleans(other: Channel[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        sends(other.sender()) except why:
+            stdout.print("sent one, then", why)
+
+def top(silent: Channel[int], other: Channel[int], stdout: Stdout, clock: Clock) fails Closed | Refused | Crashed:
+    with launch(() => refuses())?:
+        with cleans(other, stdout) as one:
+            stdout.print("never", silent.receive(), one)
+"#,
+    );
 }
 
 /// A task that ends with messages left in its inbox: whether its launcher's sends of them came

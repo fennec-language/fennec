@@ -113,7 +113,6 @@ jobs:
             read -ra names <<< "$KERNELS"
             for name in "${names[@]}"; do cp "bench/kernels/$name".* "$folder"; done
           fi
-          if [ -n "$KERNELS" ]; then bench/pages/try.sh; exit; fi
           ./target/release/fennec-bench llvm-suite --runs 10 --kernels "$folder" --json "suite-$OS.json"
       - name: Measure parallel against rayon
         if: "!inputs.kernels"

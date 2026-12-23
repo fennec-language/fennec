@@ -236,44 +236,7 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 /// for an address sanitizer to watch.
 #[cfg(not(feature = "sanitize"))]
 #[global_allocator]
-static ALLOCATOR: Trying = Trying;
-
-#[cfg(not(feature = "sanitize"))]
-struct Trying;
-static BIG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
-#[cfg(not(feature = "sanitize"))]
-fn filled(block: *mut u8, size: usize) -> *mut u8 {
-    if size >= BIG.load(std::sync::atomic::Ordering::Relaxed) && !block.is_null() {
-        unsafe extern "C" {
-            fn madvise(start: *mut std::ffi::c_void, length: usize, advice: i32) -> i32;
-        }
-        let from = (block as usize).next_multiple_of(4096);
-        let to = (block as usize + size) & !4095;
-        if to > from {
-            unsafe { madvise(from as *mut _, to - from, 23) };
-        }
-    }
-    block
-}
-#[cfg(not(feature = "sanitize"))]
-unsafe impl std::alloc::GlobalAlloc for Trying {
-    #[inline]
-    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        filled(unsafe { mimalloc::MiMalloc.alloc(layout) }, layout.size())
-    }
-    #[inline]
-    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
-        filled(unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) }, layout.size())
-    }
-    #[inline]
-    unsafe fn dealloc(&self, block: *mut u8, layout: std::alloc::Layout) {
-        unsafe { mimalloc::MiMalloc.dealloc(block, layout) }
-    }
-    #[inline]
-    unsafe fn realloc(&self, block: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
-        unsafe { mimalloc::MiMalloc.realloc(block, layout, size) }
-    }
-}
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(not(feature = "sanitize"))]
 unsafe extern "C" {
@@ -701,20 +664,7 @@ fn start_in_small_pages() {
     /// What mimalloc reserves at a time, as `.cargo/config.toml` builds it to.
     const ARENA: usize = 64 << 20;
     /// How much of the first arena stays in small pages.
-    unsafe extern "C" {
-        fn getenv(name: *const std::ffi::c_char) -> *const std::ffi::c_char;
-        fn atol(text: *const std::ffi::c_char) -> std::ffi::c_long;
-    }
-    let knob = |name: &std::ffi::CStr, usual: usize| unsafe {
-        let text = getenv(name.as_ptr());
-        if text.is_null() { usual } else { atol(text) as usize }
-    };
-    let SMALL_PAGES: usize = knob(c"FNS", 8 << 10) << 10;
-    let first = knob(c"FNP", 0) << 10;
-    let big = knob(c"FNB", 0) << 10;
-    if big > 0 {
-        BIG.store(big, std::sync::atomic::Ordering::Relaxed);
-    }
+    const SMALL_PAGES: usize = 8 << 20;
     /// Linux's `MADV_HUGEPAGE` and `MADV_NOHUGEPAGE`.
     const HUGE: c_int = 14;
     const NOT_HUGE: c_int = 15;
@@ -732,9 +682,6 @@ fn start_in_small_pages() {
             // Where Linux gives huge pages without being asked, it has to be told not to.
             madvise(start, SMALL_PAGES, NOT_HUGE);
             madvise(start.byte_add(SMALL_PAGES), size - SMALL_PAGES, HUGE);
-            if first > 0 {
-                madvise(start, first, 23);
-            }
         }
     }
 }

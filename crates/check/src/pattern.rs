@@ -578,7 +578,17 @@ impl FnCx<'_> {
     fn bind_variant(&mut self, pattern: &Pattern, target: &Type, span: Span) {
         let Pattern::Variant { name, dotted, args, fields: given } = pattern else { return };
         let dotted = *dotted;
+        let said = self.checker.diagnostics.len();
         let owner = self.variant_owner(name, dotted, target, span);
+        if self.checker.diagnostics.len() == said {
+            self.case_that_cant_match(
+                name,
+                dotted,
+                owner.as_ref().map(|(owner, _)| owner.as_str()),
+                target,
+                span,
+            );
+        }
         let fields = owner.as_ref().map(|(owner, case)| self.field_names(owner, case.as_deref()));
         // A generic type's fields are of the types its parameters are in what's matched, as
         // `value` in `.Picked(value)` is an `int` over a `Choice[int]`.
@@ -640,6 +650,57 @@ impl FnCx<'_> {
             let field = place.and_then(|at| types.get(at)).cloned().unwrap_or(Type::Unknown);
             self.bind_pattern(arg, &field, span);
         }
+    }
+
+    /// Reports a case of a type that what's matched never is, as `.Late(by)` or `Point(x, y)` over an
+    /// `int`: `owner` is the type it's of, where that's known.
+    fn case_that_cant_match(
+        &mut self,
+        name: &str,
+        dotted: bool,
+        owner: Option<&str>,
+        target: &Type,
+        span: Span,
+    ) {
+        let value = self.checker.settled(target).without_none();
+        let case = name.rsplit_once('.').map_or(name, |(_, case)| case);
+        let (message, help) = match &value {
+            // A mistake said already, or what's worked out where it's known. An error's own cases
+            // are looked up by the name of each it can be.
+            Type::Unknown | Type::Var(_) | Type::Param(_) | Type::Errors(_) | Type::Result(..) => return,
+            Type::Named(held) | Type::Generic(held, _) if owner == Some(held) => return,
+            // Where two members have the name, as `Box` in `Box[int] | Box[str]`, the `match` is told
+            // it leaves them out.
+            Type::Union(members) if members.iter().any(|held| held.type_name() == Some(name)) => return,
+            Type::Union(members) => {
+                let having = members.iter().find(|member| {
+                    let info = member.type_name().and_then(|held| self.checker.program.type_info(held));
+                    info.is_some_and(|info| info.def.cases.iter().any(|known| known.name == case))
+                });
+                match having {
+                    Some(member) => (
+                        format!(
+                            "`.{case}` is a case of {}, and the value here can be another type too",
+                            a(member)
+                        ),
+                        format!("check which it is first, as `if value is {member}:`, and `match` it there"),
+                    ),
+                    None => (
+                        format!("this case can't match: the value is {}, which is never `{name}`", a(&value)),
+                        "write one of its types here instead, or `case _:` for anything else".to_owned(),
+                    ),
+                }
+            }
+            _ if dotted => (
+                format!("this case can't match: {} has no cases, so it's never `.{case}`", a(&value)),
+                format!("write {} here instead, or `case _:` for anything else", a(&value)),
+            ),
+            _ => (
+                format!("this case can't match: the value is {}, and this is `{name}`", a(&value)),
+                format!("write {} here instead, or `case _:` for anything else", a(&value)),
+            ),
+        };
+        self.error(Diagnostic::new(message, span).with_help(help));
     }
 
     /// Where the field a pattern names is among its type's fields, reporting a name it doesn't have.
@@ -789,6 +850,8 @@ impl FnCx<'_> {
         {
             return Some((written.to_owned(), Some(case.to_owned())));
         }
+        // Over a `Shape?`, a case is one of a `Shape`'s.
+        let subject = &subject.without_none();
         // `case Err(.Bad(text))` on a result that fails with `ParseError | RangeError`.
         if let Type::Errors(owners) = subject {
             let having: Vec<String> = owners

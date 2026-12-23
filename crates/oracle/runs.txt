@@ -12,6 +12,7 @@ builtins.fen
 bytes.fen
 calculator.fen
 case_guards.fen
+cases_of_optionals.fen
 channel_drop_oldest.fen
 channel_to_every.fen
 channel_waits.fen

@@ -908,6 +908,11 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
         "Self" => diagnostic.with_help(
             "`Self` means the type a method belongs to, so it goes in a method of a type or an interface",
         ),
+        // `csv.Problem`, where the module has no such type.
+        _ if name.contains('.') => {
+            let (module, _) = name.rsplit_once('.').unwrap_or_default();
+            diagnostic.with_help(format!("check the spelling: `{module}` has no type of that name"))
+        }
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }
 }

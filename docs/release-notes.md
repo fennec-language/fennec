@@ -4,6 +4,9 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A `match` over an optional gives a case's fields their types.** `case .Text(text)` over a `Content?` was refused with `can't work out the type of this` unless the enum's name was written out, and a misspelled case wasn't noticed.
+- **A `case` that can never match is refused.** `.Off` or `Point(_)` over an `int`, or an enum's case over a value that can be another type too, as a `Kind | int`, passed `fennec check` and an editor, and only `fennec build` stopped, saying it `isn't lowered yet`. Check for the enum first, as `if value is Kind:`.
+- **The help for `del` works for a dict,** `_ = scores.pop("ana")`: it named a `remove` that dicts don't have. And a type that a module doesn't have, as `csv.CsvError`, is no longer answered with how to declare one.
 - **A wrong position in a `Deque`, and a `Grid` that can't be made, say what's wrong.** `queue[5]` stops with `index 5 is out of range for a Deque of length 2` at the line that asked, where it said `this assertion failed` in the standard library. `Grid.filled` with a negative size and `Grid.of` with rows of different lengths say so too.
 - **`fennec fix` keeps the `mut` a `Deque` read by position needs.** It took it off `mut queue = Deque.of([1, 2])` when all that followed was `queue[1]`, which then didn't compile.
 - **An editor doesn't rename what the language calls by name:** `main`, and a type's own `str`, `message`, `hash`, `serialize`, `deserialize` and `is_live`. Renaming a type's `str` left a program that ran and printed the value's fields instead.

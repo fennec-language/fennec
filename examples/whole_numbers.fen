@@ -22,6 +22,22 @@ def half(value: float) -> float:
     if value < 0: return 0
     return value / 2
 
+error Stopped:
+    at: float = 1
+
+## A source whose cleanup has whole numbers for floats in it, a default's included.
+def slowing(ref speed: float) -> with float fails Stopped:
+    lend 1 except:
+        def less(value: float, by: float = 2) -> float:
+            return value / by
+        speed = less(speed)
+        fallen: list[float] = [3, speed]
+        speed += sum(fallen)
+
+def stop(ref speed: float) fails Stopped:
+    with slowing(ref speed)? as at:
+        fail Stopped(at=at)
+
 def main(stdout: Stdout):
     enemy = Vec(x=3, y=-4)
     ratio = 16.0 / 9
@@ -69,3 +85,4 @@ def main(stdout: Stdout):
     )
     zeros: list[float] = [0 for _ in range(3)]
     stdout.print(zeros, 2 ** 0.5, 7 // 2.0, distance % 3, float(3) + 1, -(1 + 2) * 0.5)
+    stop(ref speed) except why: stdout.print(why, speed)

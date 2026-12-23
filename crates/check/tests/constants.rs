@@ -120,3 +120,28 @@ fn mut_at_the_top_level_is_a_mistake() {
     );
     assert_eq!(problems("a.b = 1\n"), ["parse: a constant is one name, like `LIMIT = 10`"]);
 }
+
+/// A constant's value takes its type from the one written, as a local name's does: `255` for a `u8`
+/// and `[1, "a"]` for a `list[int | str]` were refused.
+#[test]
+fn a_constants_value_takes_the_type_written() {
+    for constant in [
+        "LIMIT: u8 = 255",
+        "HALF: f32? = 0.5",
+        "LEVELS: list[u8?] = [1, None]",
+        "MIXED: list[int | str] = [1, 'a']",
+        "NAMED: dict[str, int | str] = {'a': 1, 'b': 'c'}",
+        "PAIR: (u8, f32) = (1, 0.5)",
+        "ROOMS: array[int, 2] = [1, 2]",
+        "BOX: Box[int | str] = Box(held=1)",
+        "KINDS: list[Kind] = [.One, .Two]",
+        "KIND: Kind = .One if 1 > 2 else .Two",
+    ] {
+        let program = format!(
+            "struct Box[T]:\n    held: T\n\nenum Kind:\n    One\n    Two\n\nenum Side:\n    One\n    Two\n\n{constant}\n"
+        );
+        assert_eq!(problems(&program), Vec::<String>::new(), "{constant}");
+    }
+    assert_eq!(problems("LIMIT: u8 = 256\n").len(), 1);
+    assert_eq!(problems("LIMIT: u8 = 'a'\n"), ["`LIMIT` should be a u8, but this is a str @ \"a\""]);
+}

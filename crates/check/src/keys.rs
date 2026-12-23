@@ -11,6 +11,27 @@ use crate::program::TypeKind;
 use crate::types::Type;
 use crate::values::Handle;
 
+/// Reports a dict or set in a function that holds optionals, where what it holds came from what was
+/// put in it or a call, as `set(names)` of a `list[str?]`. One written out is refused where it is,
+/// so this looks only in a function with nothing else wrong.
+pub(crate) fn check_no_optionals_held(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Type>) {
+    if cx.reported > 0 {
+        return;
+    }
+    let found = exprs.iter().find_map(|((start, end), ty)| {
+        optional_held(&cx.checker.settled(ty), Span { start: *start, end: *end })
+    });
+    if let Some(problem) = found {
+        cx.error(problem);
+    }
+}
+
+/// What's wrong with the first dict or set in a type that holds optionals.
+fn optional_held(ty: &Type, span: Span) -> Option<Diagnostic> {
+    crate::program::optional_inside(ty, span)
+        .or_else(|| ty.children().into_iter().find_map(|child| optional_held(child, span)))
+}
+
 /// Reports each dict or set in a function whose keys can't be keys.
 pub(crate) fn check_dict_keys(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Type>) {
     let mut seen = HashSet::new();

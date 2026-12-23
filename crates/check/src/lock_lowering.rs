@@ -19,6 +19,8 @@ struct Lowering<'d> {
     /// The type each `shared name = value` holds, by the value's span.
     declared: &'d BTreeMap<(u32, u32), Type>,
     made: BTreeMap<String, TypeExpr>,
+    /// What each type alias the program declares stands for.
+    aliases: BTreeMap<String, TypeExpr>,
     /// Whether anything was written in.
     changed: bool,
 }
@@ -26,9 +28,19 @@ struct Lowering<'d> {
 /// What ends the name a lowered `lock` gives what it holds: `s__lock` for `lock x as ref s:`.
 pub(crate) const HELD: &str = "__lock";
 
+/// The name a `lock` gave what it holds, by its handle's: `s` for `s__lock`.
+pub fn held_name(handle: &str) -> Option<&str> {
+    handle.strip_suffix(HELD)
+}
+
 /// Lowers every `shared T`, `shared s = e` and `lock` in `module`, saying whether there were any.
 pub(crate) fn lower(module: &mut Module, declared: &BTreeMap<(u32, u32), Type>) -> bool {
-    let mut lowering = Lowering { declared, made: BTreeMap::new(), changed: false };
+    let aliases = module.items.iter().filter_map(|item| match item {
+        Item::TypeAlias { name, ty, .. } => Some((name.clone(), ty.clone())),
+        _ => None,
+    });
+    let aliases = aliases.collect();
+    let mut lowering = Lowering { declared, made: BTreeMap::new(), aliases, changed: false };
     for item in &mut module.items {
         match item {
             Item::Function(def) => lowering.function(def),
@@ -125,15 +137,17 @@ impl Lowering<'_> {
     }
 
     /// The declaration for each `shared T`, here or anywhere inside a written type. What's
-    /// written stays as it is, and means that declaration once it exists.
+    /// written means that declaration once it exists, by the types its aliases stand for, so a
+    /// `shared Shape` is the `shared Circle | Square` a value given to it is.
     fn written(&mut self, ty: Option<&mut TypeExpr>) {
         let Some(ty) = ty else { return };
         for arg in &mut ty.args {
             self.written(Some(arg));
         }
         if ty.name == SHARED
-            && let [held] = ty.args.as_slice()
+            && let [held] = ty.args.as_mut_slice()
         {
+            *held = meant(held, &self.aliases, ALIASES_WITHIN);
             self.made(held.clone());
         }
     }
@@ -242,6 +256,28 @@ impl Lowering<'_> {
             }
         });
     }
+}
+
+/// How many aliases one may stand for in turn. The checker refuses one that stands for itself.
+const ALIASES_WITHIN: usize = 64;
+
+/// A written type with what each alias in it stands for in its place, and a union's types in one
+/// order, however it was written: the type the checker holds, written.
+fn meant(ty: &TypeExpr, aliases: &BTreeMap<String, TypeExpr>, within: usize) -> TypeExpr {
+    if let (Some(alias), [], Some(within)) =
+        (aliases.get(&ty.name), ty.args.as_slice(), within.checked_sub(1))
+    {
+        let held = meant(alias, aliases, within);
+        return TypeExpr { optional: ty.optional || held.optional, span: ty.span, ..held };
+    }
+    let mut args: Vec<TypeExpr> = ty.args.iter().map(|arg| meant(arg, aliases, within)).collect();
+    if ty.name == "|" {
+        let (unions, others): (Vec<_>, Vec<_>) =
+            args.into_iter().partition(|arg| arg.name == "|" && !arg.optional);
+        args = others.into_iter().chain(unions.into_iter().flat_map(|union| union.args)).collect();
+        args.sort_by_key(crate::program::written);
+    }
+    TypeExpr { args, ..ty.clone() }
 }
 
 /// Where a lowered lock's handle is, read in place of the name at `named`: empty at the name's

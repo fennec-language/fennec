@@ -9,13 +9,25 @@ impl Parser {
     /// Whether `match` here starts a match rather than naming something called `match`.
     pub(super) fn at_match(&self) -> bool {
         self.at_soft("match")
-            && !matches!(
-                self.peek_at(1),
-                Tok::P(
-                    Punct::Assign | Punct::LParen | Punct::Dot | Punct::Comma | Punct::RParen | Punct::Colon
-                ) | Tok::Newline
-                    | Tok::Eof
-            )
+            && match self.peek_at(1) {
+                Tok::P(Punct::LParen) => self.cases_follow(),
+                Tok::P(Punct::Assign | Punct::Dot | Punct::Comma | Punct::RParen | Punct::Colon)
+                | Tok::Newline
+                | Tok::Eof => false,
+                _ => true,
+            }
+    }
+
+    /// Whether this line opens a block of `case`s, so `match (left, right):` is a match over a tuple
+    /// and `match(text)` a call.
+    fn cases_follow(&self) -> bool {
+        let mut ahead = 1;
+        while !matches!(self.peek_at(ahead), Tok::Newline | Tok::Eof) {
+            ahead += 1;
+        }
+        matches!(self.peek_at(ahead - 1), Tok::P(Punct::Colon))
+            && matches!(self.peek_at(ahead + 1), Tok::Indent)
+            && matches!(self.peek_at(ahead + 2), Tok::Name(name) if name == "case")
     }
 
     pub(super) fn match_expr(&mut self) -> Result<Expr, Diagnostic> {

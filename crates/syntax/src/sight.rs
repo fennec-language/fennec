@@ -99,6 +99,19 @@ pub fn bound_in(body: &[Stmt], params: &[String]) -> std::collections::BTreeSet<
     bound.into_inner()
 }
 
+/// Every name `body` uses that it means from outside itself: nothing in sight of the use binds it
+/// in `body`, and it's none of `params`.
+#[must_use]
+pub fn used_from_outside(body: &[Stmt], params: &[String]) -> std::collections::BTreeSet<String> {
+    let used = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let params: Vec<_> = params.iter().map(|param| (param.clone(), None)).collect();
+    hide_bound_and_free(&mut body.to_vec(), &params, &|_, _| None, &|name, _| {
+        used.borrow_mut().insert(name.to_owned());
+        None
+    });
+    used.into_inner()
+}
+
 /// `name` written as meaning what it does where a `with` source is written, a top-level function
 /// or constant, though something in sight where the source is written in names it too. Only the
 /// compiler writes it: the checker reads it as that top-level name, and IR lowering gives what's in
@@ -490,6 +503,21 @@ mod tests {
         let module = crate::parse(source).unwrap();
         let Some(crate::Item::Function(def)) = module.items.into_iter().next() else { panic!("no function") };
         def.body
+    }
+
+    /// What a body uses from outside itself isn't what it binds, however it binds it, nor a
+    /// parameter; a name it also uses out of sight of what binds it is.
+    #[test]
+    fn what_a_body_uses_from_outside_is_told_from_its_own() {
+        let source = "def f(given: int):\n    \
+                      mut own = given\n    \
+                      own += outside\n    \
+                      for at in items:\n        own += at\n    \
+                      def inner(taken: int) -> int:\n        return taken + deep\n    \
+                      work = (held) => held + inner(own)\n    \
+                      both = [both_ways for both_ways in range(both_ways)]\n";
+        let used = used_from_outside(&body(source), &["given".to_owned()]);
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), ["both_ways", "deep", "items", "outside", "range"]);
     }
 
     /// A use under something that names it again is that thing's, not the one in sight: a

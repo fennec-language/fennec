@@ -1,0 +1,19 @@
+picked
+bo!
+undone
+-1 Game(world=World(spots=[Spot(at=1, name="ada"), Spot(at=2, name="bo")], count=0), turns=0)
+picked
+bo!
+7 Game(world=World(spots=[Spot(at=1, name="ada"), Spot(at=2, name="bo!?")], count=0), turns=0)
+picked
+bo!
+3
+-1 Game(world=World(spots=[Spot(at=1, name="ada"), Spot(at=2, name="bo!?")], count=-100), turns=0)
+picked
+bo!
+3
+ada!
+6 Game(world=World(spots=[Spot(at=1, name="ada!?"), Spot(at=2, name="bo!?!?")], count=6), turns=0)
+ada! 1
+0
+Game(world=World(spots=[Spot(at=1, name="ada!?"), Spot(at=2, name="bo")], count=2), turns=1)

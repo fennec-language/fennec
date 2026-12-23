@@ -76,10 +76,12 @@ impl Lowering<'_> {
     }
 
     /// Gives a builtin that goes through what it's given each array's items as a
-    /// new list.
+    /// new list. A method, as `cells.append(array)` on a list of arrays, takes the array itself:
+    /// `list` is only `list(array)`.
     pub(super) fn arrays_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) -> Lowered<()> {
         let called = name.split('.').next().unwrap_or(name);
-        if !TAKE_ITEMS.contains(&called) {
+        let method = called != name && matches!(called, "list" | "set" | "dict" | "tuple");
+        if method || !TAKE_ITEMS.contains(&called) {
             return Ok(());
         }
         for value in values {

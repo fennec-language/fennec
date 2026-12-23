@@ -1420,8 +1420,8 @@ pub(crate) fn retype_one(written: &mut TypeExpr, given: &BTreeMap<String, (TypeE
 }
 
 /// Each parameter given its value, and the value a method is called on: a `ref` parameter is
-/// the caller's own name for what it changes, and the others are copies, given their values
-/// first, under hidden names.
+/// the caller's own name for what it changes, or a `ref` name for a field or item of it, and the
+/// others are copies, given their values first, under hidden names.
 fn bound(
     def: &FnDef,
     callee: &Expr,
@@ -1446,8 +1446,22 @@ fn bound(
             param.default.clone()?
         };
         if param.is_mut {
-            let ExprKind::Name(place) = &value.kind else { return None };
-            renamed.push((param.name.clone(), place.clone()));
+            match &value.kind {
+                ExprKind::Name(place) => renamed.push((param.name.clone(), place.clone())),
+                // A field or an item, as `ref world.units[at]`: a `ref` name for it, which
+                // `ref_lowering` writes in as the place itself.
+                ExprKind::Attr { optional: false, .. } | ExprKind::Index { .. } => {
+                    let ty = TypeExpr {
+                        name: fennec_syntax::REF.to_owned(),
+                        args: Vec::new(),
+                        optional: false,
+                        span: here(value.span),
+                    };
+                    renamed.push((param.name.clone(), hidden(&param.name)));
+                    written.push(assign(&hidden(&param.name), value, false, Some(ty)));
+                }
+                _ => return None,
+            }
         } else {
             renamed.push((param.name.clone(), hidden(&param.name)));
             written.push(assign(&hidden(&param.name), value, false, param.ty.clone()));
@@ -2970,8 +2984,9 @@ fn can_fail(body: &[Stmt]) -> bool {
     let mut own = body.to_vec();
     functions_emptied(&mut own);
     let mut found = fails_in(&mut own);
+    let types = optionals_named(&mut own);
     fennec_syntax::visit::in_stmts(&mut own, &mut |expr| match &mut expr.kind {
-        ExprKind::Try { .. } => found = true,
+        ExprKind::Try { .. } => found |= !types.contains(&(expr.span.start, expr.span.end)),
         ExprKind::Match { arms, .. } => {
             for arm in arms {
                 found |= fails_in(&mut arm.body);
@@ -2980,6 +2995,24 @@ fn can_fail(body: &[Stmt]) -> bool {
         _ => {}
     });
     found
+}
+
+/// Where a `?` in `body` is an optional type's, not a failure passing up: in the brackets of a
+/// call, which name types, as `list[int?]()` does.
+fn optionals_named(body: &mut [Stmt]) -> BTreeSet<(u32, u32)> {
+    let mut types = BTreeSet::new();
+    fennec_syntax::visit::in_stmts(body, &mut |expr| {
+        if let ExprKind::Call { callee, .. } = &mut expr.kind
+            && let ExprKind::Index { index, .. } = &mut callee.kind
+        {
+            fennec_syntax::visit::in_expr(index, &mut |inner| {
+                if matches!(inner.kind, ExprKind::Try { .. }) {
+                    types.insert((inner.span.start, inner.span.end));
+                }
+            });
+        }
+    });
+    types
 }
 
 /// Whether `body` has a `fail` statement of its own, in its blocks but not in a function

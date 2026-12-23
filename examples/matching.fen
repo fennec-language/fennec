@@ -62,3 +62,19 @@ def main(stdout: Stdout):
     empty = ()
     match empty:
         case (): stdout.print("no numbers")
+
+    # A match over a tuple written where it's matched, or over anything else in brackets, and a
+    # function called `match`, which its call is still.
+    for left, right in [(0, 0), (0, 5), (6, 5)]:
+        match (left, right):
+            case (0, 0): stdout.print("neither")
+            case (0, only): stdout.print(f"only {only}")
+            case (first, second): stdout.print(first * second)
+    match (triple[0] + 1) % 3:
+        case 0: stdout.print("a multiple of three")
+        case other: stdout.print(other)
+    if match("fox"):
+        stdout.print(match("cat"))
+
+def match(text: str) -> bool:
+    return text.startswith("f")

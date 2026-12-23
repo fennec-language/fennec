@@ -11,17 +11,6 @@ use crate::emit::{CANT_BUILD_YET, Emit, ITEM_ACCESS};
 use crate::kinds::{Kind, ty_named};
 use crate::lists::FIELDS_OFFSET;
 
-/// What a sort, `max` or `min` is given that holds or gives the values it orders.
-#[derive(Clone, Copy)]
-pub(crate) enum Ordered<'a> {
-    /// A list of them.
-    Items(&'a Operand),
-    /// A key, giving what it orders by.
-    Keys(&'a Operand),
-    /// One of them, as `max(a, b)` is given.
-    Values(&'a Operand),
-}
-
 /// A loop that's underway: the slot holding its count, and where it goes back to and out to.
 pub(crate) struct LoopEnd {
     counter: String,
@@ -80,6 +69,23 @@ impl Emit<'_, '_, '_> {
         if held.in_memory() { place } else { self.load_field(held, &place, ITEM_ACCESS) }
     }
 
+    /// An item, as [`Self::item_value`] gives it, as an argument for a closure that takes `takes`: an
+    /// optional, held in a list or a table as an enum, is passed as one word.
+    pub(crate) fn item_for_closure(
+        &mut self,
+        held: &Kind,
+        value: &str,
+        takes: Option<&Kind>,
+    ) -> Result<String, String> {
+        if let (Kind::Enum(_), Some(word @ (Kind::Maybe(_) | Kind::MaybeText))) = (held, takes) {
+            let (_, from, access) = self.word_of_optional(held, value, ITEM_ACCESS)?;
+            let value = self.load_field(word, &from, access);
+            return Ok(format!("{} {value}", self.text_of(word)));
+        }
+        let text = if held.in_memory() { "ptr".to_owned() } else { self.text_of(held) };
+        Ok(format!("{text} {value}"))
+    }
+
     /// Puts a value in a new list's empty place, with an owner of its own. A struct kept in
     /// place is copied as it is, so each block it holds gets an owner for the copy too, as what
     /// it's copied from keeps its own.
@@ -109,14 +115,20 @@ impl Emit<'_, '_, '_> {
             Some(block) => self.offset(block, 16),
             None => place.to_owned(),
         };
-        let offsets: Vec<u32> = self
-            .module
-            .layouts
-            .get(*id)
-            .map(|layout| layout.fields.iter().map(|field| field.offset).collect())
-            .unwrap_or_default();
-        for ((kind, value), offset) in parts.into_iter().zip(offsets) {
+        let layouts = self.module.layouts;
+        let fields: Vec<(u32, Option<Kind>)> = layouts.get(*id).map_or_else(Vec::new, |layout| {
+            layout.fields.iter().map(|field| (field.offset, Kind::from_ty(layouts, field.ty))).collect()
+        });
+        for ((kind, value), (offset, goes_in)) in parts.into_iter().zip(fields) {
             let at = self.offset(&base, offset);
+            // A list's optional is an enum, and a tuple holds it as one word.
+            if let (Kind::Enum(_), Some(word @ (Kind::Maybe(_) | Kind::MaybeText))) = (kind, goes_in) {
+                let (_, from, access) = self.word_of_optional(kind, value, ITEM_ACCESS)?;
+                let value = self.load_field(&word, &from, access);
+                self.retain_value(&value, &word);
+                self.store_field(&word, &value, &at, "");
+                continue;
+            }
             let (kind, value, owned) = self.as_header(kind, value);
             if kind.counted() && !owned {
                 self.retain_value(&value, &kind);
@@ -258,30 +270,6 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// What stops a sort, `max` or `min` whose order the compiler can't build yet: what it orders,
-    /// with the type as the program writes it, and the nearby form that builds, `with_key`, a key
-    /// giving what it can order (#2820). Any other failure is given as it is.
-    pub(crate) fn cant_order(&self, why: String, ordered: Ordered<'_>, with_key: &str) -> String {
-        if !why.ends_with(CANT_BUILD_YET) {
-            return why;
-        }
-        let (ty, what) = match ordered {
-            Ordered::Items(list) => match self.function.type_of(list) {
-                Some(Type::List(item)) => (Some(*item), "values"),
-                _ => (None, "values"),
-            },
-            Ordered::Keys(key) => match self.function.type_of(key) {
-                Some(Type::Arrow(_, gives)) => (Some(*gives), "keys"),
-                _ => (None, "keys"),
-            },
-            Ordered::Values(value) => (self.function.type_of(value), "values"),
-        };
-        let said = ty.map_or(why, |ty| format!("it orders `{ty}` {what}, {CANT_BUILD_YET}"));
-        format!(
-            "{said}\n  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `{with_key}`"
-        )
-    }
-
     pub(crate) fn sorted(&mut self, dest: LocalId, list: &Operand) -> Result<(), String> {
         let (list, _, held) = self.list_operand(list)?;
         let result = self.temp();
@@ -295,13 +283,12 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!(
                     "{result} = call ptr @fennec_list_sorted_with(ptr {list}, ptr {compare})"
                 ));
-                self.leave_if_failed();
             }
         }
         self.assign(dest, &result)
     }
 
-    /// How a sort orders values of this kind: a list or a tuple by a function comparing two, and
+    /// How a sort orders values of this kind: a list, bytes or a tuple by a function comparing two, and
     /// anything else by one of the runtime's own orders.
     fn sort_order(&mut self, held: &Kind) -> Result<SortOrder, String> {
         if Self::ordered_by_function(held) {
@@ -312,42 +299,40 @@ impl Emit<'_, '_, '_> {
 
     /// Whether a sort orders values of this kind by a function comparing two of them.
     fn ordered_by_function(kind: &Kind) -> bool {
-        matches!(kind, Kind::Struct(_) | Kind::Boxed(_) | Kind::List(_))
+        matches!(kind, Kind::Struct(_) | Kind::Boxed(_) | Kind::List(_) | Kind::Bytes)
     }
 
     /// The function comparing two items of a list by their addresses, as the runtime's sorts call
-    /// it, for lists and tuples. It orders them as `<` does, item by item all the way down, and
+    /// it, for lists, bytes and tuples. It orders them as `<` does, item by item all the way down, and
     /// gives below zero, zero or above zero as the first comes before the second, ties with it or
     /// comes after it. It's written as a function of its own, with its own places on the stack.
     fn ordering_function(&mut self, held: &Kind) -> Result<String, String> {
-        // A type's own `<` can fail, and a comparison the runtime calls has nowhere to say so.
+        // What orders by a type's own `<`, which can fail, is lowered to calls of it, so none comes
+        // here, where a comparison the runtime calls has nowhere to say so.
         if !self.orders_plainly(held) {
-            return Err(format!(
-                "it sorts by a {held} holding a type's own `<`, or something else it can't order, {CANT_BUILD_YET}"
-            ));
+            return Err(format!("it sorts by a {held} holding something it can't order, {CANT_BUILD_YET}"));
         }
         let ty = match held {
             Kind::List(item) => Ty::List(*item),
             Kind::Struct(id) => Ty::Struct(*id),
             Kind::Boxed(id) => Ty::Boxed(*id),
+            Kind::Bytes => Ty::Bytes,
             _ => return Err("a sort of something else".to_owned()),
         };
         let name = format!("@\"order_{}\"", ty_named(self.module.layouts, ty));
         if self.module.has_helper(&name) {
             return Ok(name);
         }
-        let callers = std::mem::take(&mut self.allocas);
         let mut ordering = Err(String::new());
         let body = self.written_apart(|emit| {
             "entry".clone_into(&mut emit.current);
             ordering = emit.items_order(held);
         });
-        let allocas = std::mem::replace(&mut self.allocas, callers);
         let ordering = ordering?;
         self.module.add_helper(
             &name,
             format!(
-                "define internal i64 {name}(i64 %x_at, i64 %y_at) #0 {{\nentry:\n{allocas}  %x_item = inttoptr i64 %x_at to ptr\n  %y_item = inttoptr i64 %y_at to ptr\n{body}  ret i64 {ordering}\n}}\n\n"
+                "define internal i64 {name}(i64 %x_at, i64 %y_at) #0 {{\nentry:\n  %x_item = inttoptr i64 %x_at to ptr\n  %y_item = inttoptr i64 %y_at to ptr\n{body}  ret i64 {ordering}\n}}\n\n"
             ),
         );
         Ok(name)
@@ -373,6 +358,10 @@ impl Emit<'_, '_, '_> {
             Kind::List(item) => {
                 let (x, y) = loaded(self);
                 self.list_order(*item, (&x, &y), span)
+            }
+            Kind::Bytes => {
+                let (x, y) = loaded(self);
+                Ok(self.bytes_order(&x, &y))
             }
             _ => Err("a sort of something else".to_owned()),
         }
@@ -421,7 +410,6 @@ impl Emit<'_, '_, '_> {
             SortOrder::Function(compare) => {
                 self.declare("declare void @fennec_list_sort_with(ptr, ptr) nounwind");
                 self.line(&format!("call void @fennec_list_sort_with(ptr {owned}, ptr {compare})"));
-                self.leave_if_failed();
             }
         }
         Ok(())
@@ -449,7 +437,6 @@ impl Emit<'_, '_, '_> {
                     "call void @fennec_list_sort_by_keys_with(ptr {owned}, ptr {keys}, ptr {compare})"
                 ));
                 self.release_quietly(&keys);
-                self.leave_if_failed();
             }
         }
         Ok(())
@@ -527,7 +514,9 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(String, Kind), String> {
         let (closure, kind) = self.operand(key)?;
-        let Kind::Closure(_, returns) = kind else { return Err("a key that isn't a closure".to_owned()) };
+        let Kind::Closure(takes, returns) = kind else {
+            return Err("a key that isn't a closure".to_owned());
+        };
         if !Self::ordered_by_function(&returns) {
             Self::sort_kind(&returns)?;
         }
@@ -539,8 +528,8 @@ impl Emit<'_, '_, '_> {
             Kind::F32 => ListItem::F32,
             Kind::Struct(id) => ListItem::Struct(id),
             Kind::Boxed(id) => ListItem::Boxed(id),
-            // A list held in a list is named by the type of list it is.
-            Kind::List(_) => {
+            // A list or bytes held in a list are named by the type of list it is.
+            Kind::List(_) | Kind::Bytes => {
                 let Some(Type::Arrow(_, gives)) = self.function.type_of(key) else {
                     return Err("a key that isn't a function".to_owned());
                 };
@@ -559,8 +548,8 @@ impl Emit<'_, '_, '_> {
         let key_text = returns.memory(self.module.layouts);
         let (at, end) = self.loop_begin(&length);
         let value = self.item_value(list, held, &at);
-        let text = if held.in_memory() { "ptr".to_owned() } else { self.text_of(held) };
-        let (got, failed) = self.call_closure_unchecked(&closure, &returns, &[format!("{text} {value}")]);
+        let given = self.item_for_closure(held, &value, takes.first())?;
+        let (got, failed) = self.call_closure_unchecked(&closure, &returns, &[given]);
         // A key that fails lets go of the keys made so far, the rest still zero, before leaving.
         let (let_go, kept) = (self.label("keys_let_go"), self.label("keys_kept"));
         self.line(&format!("br i1 {failed}, label %{let_go}, label %{kept}, !prof !0"));
@@ -739,28 +728,43 @@ impl Emit<'_, '_, '_> {
         let held = Kind::from_ty(self.module.layouts, item.ty())
             .ok_or("a list item the compiler can't build yet")?;
         let (closure, kind) = self.operand(test)?;
-        let Kind::Closure(_, returns) = kind else { return Err("a test that isn't a closure".to_owned()) };
+        let Kind::Closure(takes, returns) = kind else {
+            return Err("a test that isn't a closure".to_owned());
+        };
         let list = self.unshared(*local);
         let length = self.list_length(&list);
         let kept = self.counter();
         let memory = held.memory(self.module.layouts);
         let (at, end) = self.loop_begin(&length);
         let value = self.item_value(&list, &held, &at);
-        let text = if held.in_memory() { "ptr".to_owned() } else { self.text_of(&held) };
-        let gone = self.call_closure_with(&closure, &returns, &[format!("{text} {value}")], span);
+        let given = self.item_for_closure(&held, &value, takes.first())?;
+        let gone = self.call_closure_with(&closure, &returns, &[given], span);
         let (drop, keep, next) = (self.label("drop"), self.label("keep"), self.label("next"));
+        // The place an item leaves is emptied each time, dropped or moved, so a test that crashes later
+        // leaves each item in one place: one in two was let go of twice, with the list behind a
+        // `lock` still holding it.
+        let from = self.item_address(&list, &memory, &at);
+        let owns = held.counted() || !self.inline_parts(&held).is_empty();
         self.line(&format!("br i1 {gone}, label %{drop}, label %{keep}"));
         self.start_block(&drop);
         if held.counted() {
             self.release_kind(&value, &held);
         }
         self.release_inline(&held, &value);
+        if owns {
+            self.line(&format!("store {memory} zeroinitializer, ptr {from}{ITEM_ACCESS}"));
+        }
         self.line(&format!("br label %{next}"));
         self.start_block(&keep);
         let (place_number, later) = (self.temp(), self.temp());
         self.line(&format!("{place_number} = load i64, ptr {kept}"));
         let place = self.item_address(&list, &memory, &place_number);
-        self.store_field(&held, &value, &place, ITEM_ACCESS);
+        let moved = self.temp();
+        self.line(&format!("{moved} = load {memory}, ptr {from}{ITEM_ACCESS}"));
+        if owns {
+            self.line(&format!("store {memory} zeroinitializer, ptr {from}{ITEM_ACCESS}"));
+        }
+        self.line(&format!("store {memory} {moved}, ptr {place}{ITEM_ACCESS}"));
         self.line(&format!("{later} = add i64 {place_number}, 1"));
         self.line(&format!("store i64 {later}, ptr {kept}"));
         self.line(&format!("br label %{next}"));
@@ -872,12 +876,10 @@ impl Emit<'_, '_, '_> {
             ("any", [list]) => result(dest).and_then(|dest| self.all_or_any(dest, list, false)),
             ("enumerate", [list]) => result(dest).and_then(|dest| self.enumerate(dest, list)),
             ("zip", [a, b]) => result(dest).and_then(|dest| self.zip(dest, a, b)),
-            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)).map_err(|why| {
-                self.cant_order(why, Ordered::Items(list), "sorted(items, key=(item) => ...)")
-            }),
-            ("sorted.key", [list, key]) => result(dest)
-                .and_then(|dest| self.sorted_by(dest, list, key, span))
-                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "sorted(items, key=(item) => ...)")),
+            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)),
+            ("sorted.key", [list, key]) => {
+                result(dest).and_then(|dest| self.sorted_by(dest, list, key, span))
+            }
             ("list.pop", _) => self.pop(dest, args, span),
             ("list.insert", _) => self.insert(args, "fennec_list_insert", span),
             ("list.remove_where", _) => self.remove_where(args, span),

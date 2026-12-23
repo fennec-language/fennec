@@ -42,17 +42,18 @@ pub(super) fn definitions(modules: &[&Module], signatures: &Signatures) -> Vec<S
         .collect()
 }
 
-/// Adds the copies of generic types a program uses, whose fields can ask for more.
+/// Adds the copies of generic types a program uses, whose fields, and those of the program's own
+/// types and errors, can ask for more.
 pub(super) fn add_copies(
     context: &Context<'_>,
-    structs: &mut Vec<StructDef>,
+    (structs, errors): (&mut Vec<StructDef>, &mut [StructDef]),
     enums: &mut Vec<crate::EnumDef>,
 ) {
     let signatures = &context.signatures;
     let concrete = |fields: &[(String, Type)], subst: &super::generics::Subst| -> Vec<(String, Type)> {
         fields.iter().map(|(name, ty)| (name.clone(), context.concrete(ty, subst))).collect()
     };
-    for def in structs.iter_mut() {
+    for def in structs.iter_mut().chain(errors) {
         def.fields = concrete(&def.fields, &super::generics::Subst::new());
     }
     for def in enums.iter_mut() {

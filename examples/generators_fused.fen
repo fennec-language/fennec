@@ -30,6 +30,13 @@ def three() -> Iterator[int]:
     yield 2
     yield 3
 
+def sized(words: list[str]) -> Iterator[(str, int?)]:
+    for word in words:
+        if word == "":
+            yield ("empty", None)
+        else:
+            yield (word, len(word))
+
 def noisy(out: Stdout, value: int) -> int:
     out.print("worked out", value)
     return value
@@ -97,6 +104,64 @@ def leaves_in_a_line(stdout: Stdout):
             stdout.print("inside", n)
             break
 
+def pairs(stdout: Stdout):
+    # The items of a tuple a copy yields go in the loop's own names, each of the type it's yielded
+    # as, and those names are new in each loop.
+    for word, size in sized(["one", "", "three"]):
+        stdout.print(word, size else 0)
+    for word, size in sized(["", "four"]):
+        if size is None: continue
+        stdout.print(word, size + 1)
+    word = "outside"
+    stdout.print([other * (size else 1) for other, size in sized(["ab", ""])], word)
+
+def by_turns(limit: int) -> Iterator[(int, int?)]:
+    # A copy of one yield function inside another's, and a third inside `enumerate`.
+    for n in three():
+        if n > limit:
+            yield (n, None)
+    for at, n in enumerate(three()):
+        for left, right in zip(three(), three()):
+            if left == n:
+                yield (at, right * limit)
+
+def numbered(limit: int) -> Iterator[(int, str?)] fails TooBig:
+    for n in checked(limit)?:
+        yield (n, None if n == 1 else str(n))
+    yield (-1, None)
+
+def named(stdout: Stdout) fails TooBig:
+    for n, name in numbered(2)?:
+        stdout.print(n, name else "none")
+
+def inside_a_copy(stdout: Stdout):
+    # The loop's body is copied for each `yield`, with the functions written in it, each holding
+    # what that copy's loop does.
+    for n in three():
+        def times(k: int) -> int:
+            return k * n
+        order = sorted([1, 2, 3], key=(k) => (k + n) % 3)
+        stdout.print(n, times(5), order, sum(times(k) for k in order))
+        for at, other in by_turns(n):
+            stdout.print(at, other else -1)
+
+# A name first given `None` holds what it's declared to.
+def with_last(words: list[str]) -> Iterator[(str?, str)]:
+    mut last: str? = None
+    for word in words:
+        yield (last, word)
+        last = word
+
+# So does one holding a copy of a generic struct, here and in what's yielded.
+struct Cell[T]:
+    held: T
+
+def cells(words: list[str]) -> Iterator[(int, Cell[str])]:
+    mut cell = Cell(held="none")
+    for at, word in enumerate(words):
+        yield (at, cell)
+        cell = Cell(held=word)
+
 def main(stdout: Stdout):
     stdout.print(pipeline(stdout, ["  ab ", "   ", "c"]))
     stdout.print(sum(n * 2 for n in odd(upto(stdout, 5))))
@@ -140,6 +205,19 @@ def main(stdout: Stdout):
     changes_later(stdout)
     worked_out_first(stdout)
     leaves_in_a_line(stdout)
+    pairs(stdout)
+    inside_a_copy(stdout)
+    named(stdout) except why: stdout.print("failed", why)
+    for last, word in with_last(["a", "b"]):
+        def both() -> str:
+            return (last else "-") + word
+        stdout.print(both())
+    for at, cell in cells(["a", "b", "c"]):
+        def shown() -> str:
+            return f"{at} {cell.held}"
+        stdout.print(shown())
+    for pair, n in zip(cells(["a", "b"]), three()):
+        stdout.print(pair[0], pair[1].held, n)
 
     for limit in [4, 1000]:
         total = up_to_failure(limit) except why:

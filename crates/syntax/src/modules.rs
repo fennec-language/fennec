@@ -1,6 +1,7 @@
 //! Imports of the standard library's modules, which are listed in `stdlib`. The checker and
 //! the compiler both read imports through here, so they agree on what an import brings in.
 
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ast::{Expr, ExprKind, Import};
@@ -165,11 +166,30 @@ pub fn written_type(ty: &crate::TypeExpr) -> String {
 }
 
 /// The name of the declaration lowering makes for `shared T`, from how `T` is written: what a
-/// written `shared T` means once it's made.
+/// written `shared T` means once it's made. Two types never share one: each mark a type is written
+/// with has letters of its own, so `list[int?]` and `list[int]?` are told apart.
 #[must_use]
 pub fn shared_declaration(held: &str) -> String {
-    let letters: String = held.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    format!("Shared__{letters}")
+    let mut name = "Shared__".to_owned();
+    for mark in held.chars() {
+        match mark {
+            _ if mark.is_ascii_alphanumeric() => name.push(mark),
+            '_' => name.push_str("__"),
+            '[' => name.push_str("_of_"),
+            ']' => name.push_str("_end"),
+            '(' => name.push_str("_both_"),
+            ')' => name.push_str("_done"),
+            ',' => name.push_str("_and_"),
+            '|' => name.push_str("_or_"),
+            '?' => name.push_str("_maybe"),
+            '.' => name.push_str("_dot_"),
+            ' ' => {}
+            other => {
+                let _ = write!(name, "_u{:x}_", u32::from(other));
+            }
+        }
+    }
+    name
 }
 
 /// `a.b.c` for a chain of names and attributes, like the module path in `std.json.loads`.

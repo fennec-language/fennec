@@ -8,8 +8,9 @@
 //!         case .Int(value): .Int(value)   # the return type makes it ExprKind.Int
 //! ```
 
-use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span};
+use fennec_syntax::{BinOp, CompKind, Diagnostic, Expr, ExprKind, Span};
 
+use crate::checker::Checker;
 use crate::function::FnCx;
 use crate::program::TypeKind;
 use crate::types::{Type, a};
@@ -19,6 +20,25 @@ impl FnCx<'_> {
     pub(crate) fn expr_as(&mut self, expr: &Expr, expected: &Type) -> Type {
         self.expecting = Some(expected.clone());
         self.expr(expr)
+    }
+
+    /// An expression's type, where a value of type `expected` goes if that's known, as in the sides of
+    /// `a if c else b`, a default after `else`, what a function yields and an arrow gives back. A
+    /// case may be written with its enum's name here too.
+    pub(crate) fn expr_where(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        let Some(expected) = expected else { return self.expr(expr) };
+        self.cases_may_be_named(expr);
+        self.expr_as(expr, expected)
+    }
+
+    /// Lets each case this is, or is written out with, be written with its enum's name.
+    pub(crate) fn cases_may_be_named(&mut self, expr: &Expr) {
+        if named_case(expr).is_some() {
+            self.named_cases.insert((expr.span.start, expr.span.end));
+        }
+        for part in parts_written_out(expr) {
+            self.cases_may_be_named(part);
+        }
     }
 
     /// An expression's type, given what's expected of it. Only leading-dot cases, `match`es and
@@ -52,8 +72,8 @@ impl FnCx<'_> {
             ExprKind::Match { subject, arms } => {
                 self.match_expr(subject, arms, expr.span, Some(expected.clone()))
             }
-            // `.Red if stop else .Green`: each side's case is of the enum expected.
-            ExprKind::Cond { then, cond, otherwise } if gives_case(then) || gives_case(otherwise) => {
+            // Each side of `a if c else b` goes where the whole does.
+            ExprKind::Cond { then, cond, otherwise } => {
                 self.cond_value((then, cond, otherwise), Some(expected), expr.span)
             }
             // `Box(value=1)` where a `Box[int | str]` goes: a generic type built where one of it
@@ -69,9 +89,9 @@ impl FnCx<'_> {
             ExprKind::Lambda { params, body }
                 if let Some(arrow @ Type::Arrow(..)) =
                     self.checker.settled(expected).without_none().arrow_member()
-                    && let Type::Arrow(types, _) = &arrow =>
+                    && let Type::Arrow(types, returns) = &arrow =>
             {
-                let ty = self.lambda(params, body, types, expr.span);
+                let ty = self.lambda(params, body, (types, Some(returns)), expr.span);
                 match self.widened_arrow(&ty, Some(&arrow)) {
                     Some(widened) => {
                         self.record(expr.span, &widened);
@@ -79,6 +99,13 @@ impl FnCx<'_> {
                     }
                     None => ty,
                 }
+            }
+            // `[.One for k in keys]`: each item goes where one of what's expected does.
+            ExprKind::Comprehension { kind, elem, value, names, iter, cond } => {
+                let parts = (elem.as_ref(), value.as_deref(), cond.as_deref());
+                let expected = self.checker.settled(expected).without_none();
+                let goes = items_go(*kind, &expected);
+                self.comprehension_value(*kind, parts, (names, iter), goes, expr.span)
             }
             ExprKind::List(items)
                 if let Type::Array(item, size) = self.checker.settled(expected).without_none() =>
@@ -305,38 +332,41 @@ impl FnCx<'_> {
         fits.then_some(types)
     }
 
-    /// A list, set or dict written where one holding a union goes: each item is checked as a
+    /// A list, set, dict or tuple written where one holding a union goes: each item is checked as a
     /// member, as `[Circle(...), Square(...)]` is where a `list[Shape]` goes. So is one holding
     /// a generic type, so `[Box(value=1)]` where a `list[Box[int | str]]` goes builds each
-    /// item as one.
+    /// item as one, and one holding an array or a function in a collection of its own, as in
+    /// `start: (array[int, 2], str) = ([0, 0], "up")`.
     fn union_literal(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
-        let union = |checker: &mut crate::checker::Checker, ty: &Type| {
-            matches!(
-                checker.settled(ty).without_none(),
-                Type::Union(_) | Type::Generic(..) | Type::LiteralStr
-            )
-        };
-        match (&expr.kind, self.checker.settled(expected).without_none()) {
-            (ExprKind::List(items), Type::List(item)) if union(self.checker, &item) => {
+        let checker = &mut *self.checker;
+        match (&expr.kind, checker.settled(expected).without_none()) {
+            (ExprKind::List(items), Type::List(item)) if items_written_as(checker, &item) => {
                 for each in items {
                     self.item_as(each, &item);
                 }
                 Some(Type::List(item))
             }
-            (ExprKind::Set(items), Type::Set(item)) if union(self.checker, &item) => {
+            (ExprKind::Set(items), Type::Set(item)) if items_written_as(checker, &item) => {
                 for each in items {
                     self.item_as(each, &item);
                 }
                 Some(Type::Set(item))
             }
             (ExprKind::Dict(pairs), Type::Dict(key, value))
-                if union(self.checker, &key) || union(self.checker, &value) =>
+                if items_written_as(checker, &key) || items_written_as(checker, &value) =>
             {
                 for (each_key, each_value) in pairs {
                     self.item_as(each_key, &key);
                     self.item_as(each_value, &value);
                 }
                 Some(Type::Dict(key, value))
+            }
+            // A tuple is what its items are, so `pair: (int, Shape) = (5, Circle(...))` is still
+            // known to hold a `Circle`.
+            (ExprKind::Tuple(items), Type::Tuple(types))
+                if items.len() == types.len() && types.iter().any(|ty| written_as(checker, ty)) =>
+            {
+                Some(Type::Tuple(items.iter().zip(&types).map(|(each, ty)| self.expr_as(each, ty)).collect()))
             }
             _ => None,
         }
@@ -366,7 +396,7 @@ impl FnCx<'_> {
     fn note_named_case(&mut self, expr: &Expr, expected: &Type) {
         let Some((object, case)) = named_case(expr) else { return };
         // Lowering can write a value in where its type is said, as `shared light = Light.Red`'s is.
-        if self.checker.as_rewritten() {
+        if self.checker.as_rewritten() || self.named_cases.contains(&(expr.span.start, expr.span.end)) {
             return;
         }
         // An enum a kit has written in for a leading dot covers no source, so there it is one.
@@ -489,13 +519,14 @@ impl FnCx<'_> {
     fn function_item(&mut self, each: &Expr, item: &Type) {
         let got = self.expr_as(each, item);
         if !self.checker.fits(item, &got) {
-            self.error(crate::messages::mismatch("an item here", item, &got, each.span));
+            self.mismatched("an item here", item, &got, each.span);
         }
     }
 
     fn item_as(&mut self, each: &Expr, item: &Type) {
         let got = self.expr_as(each, item);
         if !self.checker.fits(item, &got) {
+            let got = self.checker.with_function_types(&got);
             let message = format!("this holds {}, not {}", a(item), a(&got));
             let mut diagnostic = Diagnostic::new(message, each.span);
             if matches!(item, Type::LiteralStr) {
@@ -545,24 +576,24 @@ fn named_case(expr: &Expr) -> Option<(&Expr, &str)> {
     }
 }
 
-/// Whether a collection written out has a leading-dot case among its items, at any depth, as
-/// `[.Broken("bulb")]` or `{"hall": [.Off]}` do.
-pub(crate) fn written_with_cases(expr: &Expr) -> bool {
-    let held = gives_case;
+/// The items of a collection or tuple written out, the sides of `a if c else b` and what a
+/// comprehension makes: what each is goes where one of the whole's does.
+pub(crate) fn parts_written_out(expr: &Expr) -> Vec<&Expr> {
     match &expr.kind {
-        ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().any(held),
-        ExprKind::Dict(pairs) => pairs.iter().any(|(key, value)| held(key) || held(value)),
-        _ => false,
+        ExprKind::List(items) | ExprKind::Set(items) | ExprKind::Tuple(items) => items.iter().collect(),
+        ExprKind::Dict(pairs) => pairs.iter().flat_map(|(key, value)| [key, value]).collect(),
+        ExprKind::Cond { then, otherwise, .. } => vec![then, otherwise],
+        ExprKind::Comprehension { elem, value, .. } => {
+            std::iter::once(elem.as_ref()).chain(value.as_deref()).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
-/// Whether what an expression gives is written with a leading-dot case: one alone, one in a
-/// collection written out, or either side of a one-line `if`.
-pub(crate) fn gives_case(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Cond { then, otherwise, .. } => gives_case(then) || gives_case(otherwise),
-        _ => leading_dot(expr) || written_with_cases(expr),
-    }
+/// Whether a collection written out has a leading-dot case among its items, at any depth, as
+/// `[.Broken("bulb")]` or `{"hall": [.Off]}` do.
+pub(crate) fn written_with_cases(expr: &Expr) -> bool {
+    parts_written_out(expr).into_iter().any(|item| leading_dot(item) || written_with_cases(item))
 }
 
 /// Whether an expression is a leading-dot case: `.Circle` or `.Circle(radius=1.0)`.
@@ -629,6 +660,25 @@ fn holds_optional(ty: &Type) -> bool {
     }
 }
 
+/// Whether a value written out where a `ty` goes takes its type from there, at any depth: a union's
+/// member, a generic type's parts, a list that's an array, an arrow's parameters.
+fn written_as(checker: &mut Checker, ty: &Type) -> bool {
+    matches!(checker.settled(ty).without_none(), Type::Array(..) | Type::Arrow(..))
+        || items_written_as(checker, ty)
+}
+
+/// [`written_as`], but for an array or a function itself, which `items_where_they_go` checks when
+/// it's a list's or a dict's item.
+fn items_written_as(checker: &mut Checker, ty: &Type) -> bool {
+    match checker.settled(ty).without_none() {
+        Type::Union(_) | Type::Generic(..) | Type::LiteralStr => true,
+        Type::List(item) | Type::Set(item) => written_as(checker, &item),
+        Type::Dict(key, value) => written_as(checker, &key) || written_as(checker, &value),
+        Type::Tuple(items) => items.iter().any(|item| written_as(checker, item)),
+        _ => false,
+    }
+}
+
 fn holds_sized(ty: &Type) -> bool {
     match ty {
         Type::Sized(_) => true,
@@ -636,5 +686,17 @@ fn holds_sized(ty: &Type) -> bool {
         Type::Dict(key, value) => holds_sized(key) || holds_sized(value),
         Type::Tuple(items) => items.iter().any(holds_sized),
         _ => false,
+    }
+}
+
+/// Where a comprehension's items go when the whole goes where an `expected` does: a dict's keys and
+/// values, or any other's items alone.
+fn items_go(kind: CompKind, expected: &Type) -> (Option<&Type>, Option<&Type>) {
+    match (kind, expected) {
+        (CompKind::List, Type::List(item))
+        | (CompKind::Set, Type::Set(item))
+        | (CompKind::Generator, Type::Iterator(item, _)) => (Some(item), None),
+        (CompKind::Dict, Type::Dict(key, value)) => (Some(key), Some(value)),
+        _ => (None, None),
     }
 }

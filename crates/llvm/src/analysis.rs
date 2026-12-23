@@ -2215,17 +2215,21 @@ fn comes_back(function: &Function, block: usize, without: usize) -> bool {
     false
 }
 
-/// Finds the locals written and read once, whose read can happen more times than their write.
+/// Finds the locals written once with a read that can happen more times than their write.
 fn find_reads_again(function: &Function, known: &mut Analysis) {
     let mut written_in: HashMap<usize, usize> = HashMap::new();
-    let mut read_in: HashMap<usize, usize> = HashMap::new();
+    let mut read_in: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (at, block) in function.blocks.iter().enumerate() {
         for inst in &block.insts {
+            // Letting go of a local at a lock's edge isn't a read of it, as `count_uses` says.
+            if matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "shared.drop") {
+                continue;
+            }
             visit(
                 &inst.kind,
                 |operand| {
                     if let Operand::Local(local) = operand {
-                        read_in.insert(local.0, at);
+                        read_in.entry(local.0).or_default().insert(at);
                     }
                 },
                 |local| {
@@ -2236,16 +2240,14 @@ fn find_reads_again(function: &Function, known: &mut Analysis) {
         if let Terminator::Return(Some(Operand::Local(local)))
         | Terminator::Branch { cond: Operand::Local(local), .. } = &block.end
         {
-            read_in.insert(local.0, at);
+            read_in.entry(local.0).or_default().insert(at);
         }
     }
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "each local is checked alone, and what's found goes into a set"
-    )]
-    for (local, read) in read_in {
+    for (local, reads) in read_in {
         let written = written_in.get(&local).copied().unwrap_or(usize::MAX);
-        if read != written && comes_back(function, read, written) {
+        if known.writes.get(local) == Some(&1)
+            && reads.into_iter().any(|read| read != written && comes_back(function, read, written))
+        {
             known.read_again.insert(local);
         }
     }
@@ -4266,40 +4268,34 @@ enum Within {
 /// without going through the header again, that lead back to it, and the header. A loop around
 /// this one is left out: it isn't this loop's turn.
 fn loop_of(function: &Function, header_at: usize, body_at: usize) -> Vec<usize> {
-    let reached = |from: usize, forward: bool| -> HashSet<usize> {
-        let mut seen = HashSet::from([from]);
-        let mut waiting = vec![from];
-        while let Some(at) = waiting.pop() {
-            if forward && at == header_at {
-                continue;
-            }
-            let next: Vec<usize> = if forward {
-                function
-                    .blocks
-                    .get(at)
-                    .map(|block| block.end.targets().iter().map(|target| target.0).collect())
-                    .unwrap_or_default()
-            } else {
-                function
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, block)| block.end.targets().iter().any(|target| target.0 == at))
-                    .map(|(from, _)| from)
-                    .collect()
-            };
-            for block in next {
-                if seen.insert(block) {
-                    waiting.push(block);
-                }
+    // Where each block the body reaches is come to from, the header's own way on left out. A way
+    // from one of them back to the header is through others of them, so no other block is looked at:
+    // a function can have as many loops as it has blocks to look through.
+    let mut from: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut ahead = HashSet::from([body_at]);
+    let mut waiting = vec![body_at];
+    while let Some(at) = waiting.pop() {
+        if at == header_at {
+            continue;
+        }
+        for target in function.blocks.get(at).map(|block| block.end.targets()).unwrap_or_default() {
+            from.entry(target.0).or_default().push(at);
+            if ahead.insert(target.0) {
+                waiting.push(target.0);
             }
         }
-        seen
-    };
-    let (ahead, behind) = (reached(body_at, true), reached(header_at, false));
-    let mut looped: Vec<usize> = ahead.intersection(&behind).copied().chain([header_at]).collect();
+    }
+    let mut looped = HashSet::from([header_at]);
+    let mut waiting = vec![header_at];
+    while let Some(at) = waiting.pop() {
+        for before in from.get(&at).into_iter().flatten() {
+            if looped.insert(*before) {
+                waiting.push(*before);
+            }
+        }
+    }
+    let mut looped: Vec<usize> = looped.into_iter().collect();
     looped.sort_unstable();
-    looped.dedup();
     looped
 }
 
@@ -4560,8 +4556,6 @@ impl Analysis {
         measured == list.0 || self.aliases.get(&measured) == Some(&list)
     }
 
-    /// Whether reading `from` is the only thing that ever reads what it holds, so a copy can
-    /// take over its owner rather than sharing.
     /// Whether a local holds the one value it was given wherever it's read: written at most once,
     /// and never given by `ref` to a call, which changes it where it lies with no write of its own
     /// to count. "Nothing writes it again" alone isn't that: a slice read where it lies then read
@@ -4574,10 +4568,15 @@ impl Analysis {
         writes + given <= 1 && !self.given_mut.contains(&local.0)
     }
 
+    /// Whether reading `from` is the only thing that ever reads what it holds, so a copy can
+    /// take over its owner rather than sharing.
     pub(crate) fn moves(&self, from: LocalId) -> bool {
-        self.reads.get(from.0) == Some(&1)
-            && self.writes.get(from.0) == Some(&1)
-            && !self.read_again.contains(&from.0)
+        self.reads.get(from.0) == Some(&1) && self.writes.get(from.0) == Some(&1) && self.read_once(from)
+    }
+
+    /// Whether no loop reads a local again after one write of it.
+    pub(crate) fn read_once(&self, local: LocalId) -> bool {
+        !self.read_again.contains(&local.0)
     }
 
     /// Whether the copy at this place in this block is the last anything does with its source.
@@ -5175,12 +5174,9 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
         // whatever called it.
         || name == "intrinsics.stop"
         || is_socket_method(name)
-        // Sorting what isn't a plain number, string or bool orders by its type's own `<`, which
-        // can fail.
-        || (name == "sorted"
-            && args.first().and_then(|list| function.type_of(list)).is_some_and(|ty| {
-                !matches!(&ty, Type::List(item) if matches!(**item, Type::Int | Type::Float | Type::Str | Type::Bool))
-            }))
+        // A type's own `def str`, which can fail, writes what holds one.
+        || (matches!(name, "str" | "repr")
+            && args.first().and_then(|value| function.type_of(value)).is_some_and(|ty| may_write_itself(&ty)))
         // `bytes(list)` fails on an item that isn't a byte, which `bytes()` and `bytes([])` can't
         // have.
         || (name == "bytes" && !makes_no_bytes(function, args))
@@ -5203,6 +5199,7 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
                     | "list.pop"
                     | "list.insert"
                     | "sorted.key"
+                    | "list.sort.key"
                     | "list.remove_where"
                     | "Table.remove_where"
                     | "Table.modify"
@@ -5236,6 +5233,17 @@ pub(crate) fn builtin_fails(function: &Function, name: &str, args: &[Operand]) -
                     | "parallel.stream_next"
                     | "parallel.sum"
         )
+}
+
+/// Whether a value of a type may be, or hold, one of a type with a `def str` of its own.
+fn may_write_itself(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Float | Type::Sized(_) | Type::Str | Type::Bytes | Type::Bool => false,
+        Type::List(item) | Type::Set(item) | Type::Optional(item) => may_write_itself(item),
+        Type::Dict(key, value) => may_write_itself(key) || may_write_itself(value),
+        Type::Tuple(items) => items.iter().any(may_write_itself),
+        _ => true,
+    }
 }
 
 /// Whether `bytes(...)` given `args` makes empty bytes, so can't fail: given nothing, or a list
@@ -5308,9 +5316,7 @@ fn fails_itself(function: &Function, known: &Analysis, (threads, cells): (bool, 
             (Some(Type::Int), BinOp::Add | BinOp::Sub | BinOp::Mul) => !known.is_safe(*dest),
             (Some(Type::Int), BinOp::FloorDiv | BinOp::Mod | BinOp::Div) => !matches!(rhs, Operand::Int(1..)),
             (Some(Type::Float), BinOp::Div | BinOp::FloorDiv | BinOp::Mod) => !known.is_nonzero(rhs),
-            // Items of a list may order by a type's own `<`, which can fail.
-            (Some(Type::Int), BinOp::Pow | BinOp::ShiftLeft | BinOp::ShiftRight)
-            | (Some(Type::List(_)), BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => true,
+            (Some(Type::Int), BinOp::Pow | BinOp::ShiftLeft | BinOp::ShiftRight) => true,
             _ => false,
         },
         InstKind::Unary { dest, op: UnaryOp::Neg, value } => {

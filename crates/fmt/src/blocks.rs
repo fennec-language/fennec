@@ -60,8 +60,15 @@ pub(crate) struct Driver<'s, 't> {
 
 impl<'s, 't> Driver<'s, 't> {
     pub(crate) fn new(source: &'s str, tokens: &'t [SourceToken], comments: Comments<'s>) -> Self {
-        let all =
+        let mut all: Vec<Tok<'s>> =
             tokens.iter().map(|token| Tok { kind: token.kind, text: text(source, token.span) }).collect();
+        for at in 0..all.len() {
+            if matches_in_brackets(&all, at)
+                && let Some(word) = all.get_mut(at)
+            {
+                word.kind = TokenKind::Keyword;
+            }
+        }
         Driver {
             tokens,
             all,
@@ -358,9 +365,10 @@ fn opened_kind(toks: &[Tok<'_>]) -> BlockKind {
         return BlockKind::TypeBody;
     }
     let starts_match = toks.windows(2).any(|pair| {
-        matches!(pair, [word, next] if word.kind == TokenKind::Name
-            && word.text == "match"
-            && !matches!(next.text, "=" | "(" | "." | "," | ")" | ":"))
+        matches!(pair, [word, next] if word.text == "match"
+            && (word.kind == TokenKind::Keyword
+                || word.kind == TokenKind::Name
+                    && !matches!(next.text, "=" | "(" | "." | "," | ")" | ":")))
     });
     // `x = f() except why:` opens a block whose `case` arms are a match's, written the same way.
     let handles = matches!(toks, [.., word, name, colon] if word.kind == TokenKind::Keyword
@@ -368,4 +376,17 @@ fn opened_kind(toks: &[Tok<'_>]) -> BlockKind {
         && name.kind == TokenKind::Name
         && colon.text == ":");
     if starts_match || handles { BlockKind::MatchBody } else { BlockKind::Other }
+}
+
+/// Whether token `at` is the `match` of `match (left, right):`, as the parser has it: its line opens
+/// a block of `case`s. Any other `match(` is a call.
+fn matches_in_brackets(all: &[Tok<'_>], at: usize) -> bool {
+    let Some([word, next, rest @ ..]) = all.get(at..) else { return false };
+    if word.kind != TokenKind::Name || word.text != "match" || next.text != "(" {
+        return false;
+    }
+    let Some(end) = rest.iter().position(|tok| tok.kind == TokenKind::Newline) else { return false };
+    end.checked_sub(1).and_then(|last| rest.get(last)).is_some_and(|last| last.text == ":")
+        && matches!(rest.get(end + 1..end + 3), Some([indent, case])
+            if indent.kind == TokenKind::Indent && case.text == "case")
 }

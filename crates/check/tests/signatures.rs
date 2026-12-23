@@ -22,7 +22,7 @@ fn return_types_come_from_the_last_expression_and_returns() {
         ("def f(n: int):\n    if n > 0:\n        return n\n    None\n", optional(Type::Int)),
         ("def f(n: int):\n    if n > 0:\n        return None\n    n\n", optional(Type::Int)),
         ("def f(n: int):\n    if n > 0:\n        'a'\n    else:\n        'b'\n", Type::Str),
-        ("def f(n: int):\n    if n > 0:\n        'a'\n", Type::Unit),
+        ("def f(n: int):\n    if n > 0:\n        _ = 'a'\n", Type::Unit),
         ("def f(n: int):\n    while True:\n        return n\n", Type::Int),
         ("def f(n: int):\n    while True:\n        if n > 0:\n            break\n    'done'\n", Type::Str),
         ("def f(n: int):\n    for i in [n]:\n        yield i\n", Type::iterator(Type::Int)),

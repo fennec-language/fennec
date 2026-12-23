@@ -159,6 +159,33 @@ fn a_short_run_of_every_target_finds_nothing() {
     }
 }
 
+/// Most inputs don't parse or check, and the formatter's and the checker's targets pass over those.
+/// One that passed over every input would find nothing either, so each says how many it took all the
+/// way.
+#[test]
+fn some_inputs_are_formatted_and_lowered() {
+    let _beside = beside_others();
+    let dir = std::env::temp_dir().join(format!("fennec-fuzz-tallied-{}", std::process::id()));
+    let output = fuzz()
+        .args(["run", "--seed", "1", "--inputs", "100", "--found"])
+        .arg(&dir)
+        .args(["formatter", "checker"])
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{}", ended(&output));
+    for (target, done) in [("formatter", "formatted"), ("checker", "lowered")] {
+        let count = printed.lines().find_map(|line| {
+            line.strip_prefix(&format!("{target}: 100 inputs, 0 failures, "))?
+                .strip_suffix(&format!(" {done}"))?
+                .parse::<u32>()
+                .ok()
+        });
+        assert!(count.is_some_and(|count| count > 0), "{target} {done} nothing: {printed}");
+    }
+}
+
 /// Large inputs a stranger could send, each through the target that reads it, all run clean. A
 /// reader takes time and memory in proportion to what it's given, never that squared, and never
 /// what a length in it claims. `fennec-fuzz one` stops a reader past 10 seconds of CPU time or

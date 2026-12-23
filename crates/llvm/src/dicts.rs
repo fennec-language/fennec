@@ -33,7 +33,7 @@ const MASK: u32 = 32;
 /// Where a dict says how its keys are hashed: 0 the fast way, 1 the strong way.
 const HOW_HASHED: u32 = 40;
 /// Where an entry's key is.
-const ENTRY_KEY: u32 = 8;
+const ENTRY_KEY: usize = 8;
 /// The hash a removed entry has.
 const REMOVED: i64 = -1;
 
@@ -50,19 +50,12 @@ const STRONG_BYTES: &str = "  %strong_hash = call i64 @fen_strong_bytes(ptr %key
 const SEEDED_LENGTH: &str =
     "  %seed = load i64, ptr @fennec_hash_seed, !invariant.load !1\n  %seeded = xor i64 %length, %seed\n";
 
+/// How many words an entry takes in a dict of one-word values whose keys are strings, held as their
+/// headers: a hash, the header's three and a value.
+const HEADER_ENTRY_WORDS: usize = 5;
+
 fn header_bytes() -> i64 {
     i64::try_from(DICT_HEADER_WORDS * 8).unwrap_or(40)
-}
-
-/// How many words a dict's entries take, by what its keys are: a string held as its header
-/// takes three, any other key one.
-fn entry_words(key: Word) -> usize {
-    if key == Word::Text { 5 } else { ENTRY_WORDS }
-}
-
-/// Where an entry's value is, after its hash and key.
-fn entry_value(key: Word) -> u32 {
-    u32::try_from(entry_words(key) * 8 - 8).unwrap_or(16)
 }
 
 /// The start of a function that looks up a key: gives back its entry's address, or zero.
@@ -99,16 +92,38 @@ impl Emit<'_, '_, '_> {
         Kind::from_ty(self.module.layouts, word_ty(word))
     }
 
-    /// How many words an entry takes in a dict with these keys and values: its hash, its key, and
-    /// its value, which is one word unless it's held in the entry itself.
-    fn stride(&self, key: Word, value: Word) -> usize {
-        let held = match value {
-            Word::InPlace(_) => self
-                .word_kind(value)
-                .map_or(1, |kind| usize::try_from(kind.size(self.module.layouts) / 8).unwrap_or(1)),
+    /// How many words a dict's entry holds a key or a value as: one, unless it's held in the entry
+    /// itself, as a string key's header is, and a struct whose words are the entry's.
+    fn words_in_entry(&self, word: Word) -> usize {
+        let words = match word {
+            Word::Text => 3,
+            Word::InPlace(_) => match self.word_kind(word) {
+                Some(Kind::Struct(id) | Kind::Enum(id)) => self.module.layouts.words_held(id),
+                Some(kind) => kind.size(self.module.layouts) / 8,
+                None => 1,
+            },
             _ => 1,
         };
-        entry_words(key) - 1 + held
+        usize::try_from(words).unwrap_or(1)
+    }
+
+    /// How many words an entry takes in a dict with these keys and values: its hash, its key and
+    /// its value.
+    fn stride(&self, key: Word, value: Word) -> usize {
+        1 + self.words_in_entry(key) + self.words_in_entry(value)
+    }
+
+    /// Where an entry's value is, in bytes: after its hash and its key.
+    fn entry_value(&self, key: Word) -> usize {
+        8 + self.words_in_entry(key) * 8
+    }
+
+    /// The struct or enum a dict holds its keys as in its entries, when it does.
+    fn key_in_entry(&self, key: Word) -> Option<u32> {
+        match (key, self.word_kind(key)) {
+            (Word::InPlace(_), Some(Kind::Struct(id) | Kind::Enum(id))) => Some(id),
+            _ => None,
+        }
     }
 
     /// The number of the shape of a dict with these keys and values, which the runtime sets: in a
@@ -136,40 +151,28 @@ impl Emit<'_, '_, '_> {
         dict
     }
 
-    /// A key's hash. `key` is a number, or the address of a plain struct: a string's bytes are hashed
-    /// where it's looked for.
+    /// A key's hash. `key` is a number, or the address of a struct's words. A string's is worked out
+    /// from its bytes, where it's looked up.
     fn hash(&mut self, word: Word, key: &str) -> String {
-        let mixed = match word {
-            Word::Plain(id) => {
-                let words = self.module.layouts.words_held(id);
-                let (seed, mut hash) = (self.hash_seed(), self.temp());
-                self.line(&format!("{hash} = xor i64 {words}, {seed}"));
-                for at in 0..words {
-                    let (place, word_held, mixed) = (self.temp(), self.temp(), self.temp());
-                    self.line(&format!("{place} = getelementptr inbounds i64, ptr {key}, i64 {at}"));
-                    self.line(&format!("{word_held} = load i64, ptr {place}"));
-                    self.line(&format!("{mixed} = xor i64 {hash}, {word_held}"));
-                    hash = self.folded(&mixed);
-                }
-                hash
+        let mixed = if let Word::InPlace(_) = word {
+            let words = self.words_in_entry(word);
+            let (seed, mut hash) = (self.hash_seed(), self.temp());
+            self.line(&format!("{hash} = xor i64 {words}, {seed}"));
+            for at in 0..words {
+                let (place, word_held, mixed) = (self.temp(), self.temp(), self.temp());
+                self.line(&format!("{place} = getelementptr inbounds i64, ptr {key}, i64 {at}"));
+                self.line(&format!("{word_held} = load i64, ptr {place}"));
+                self.line(&format!("{mixed} = xor i64 {hash}, {word_held}"));
+                hash = self.folded(&mixed);
             }
-            Word::Int
-            | Word::Bool
-            | Word::U64
-            | Word::Float
-            | Word::F32
-            | Word::Str
-            | Word::Text
-            | Word::Block(_)
-            | Word::InPlace(_)
-            | Word::Nothing => {
-                let (seed, seeded) = (self.hash_seed(), self.temp());
-                self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
-                self.fold_helper("fen_fold_int", INT_MIX);
-                let folded = self.temp();
-                self.line(&format!("{folded} = call i64 @fen_fold_int(i64 {seeded})"));
-                folded
-            }
+            hash
+        } else {
+            let (seed, seeded) = (self.hash_seed(), self.temp());
+            self.line(&format!("{seeded} = xor i64 {key}, {seed}"));
+            self.fold_helper("fen_fold_int", INT_MIX);
+            let folded = self.temp();
+            self.line(&format!("{folded} = call i64 @fen_fold_int(i64 {seeded})"));
+            folded
         };
         self.finished(&mixed)
     }
@@ -230,13 +233,11 @@ impl Emit<'_, '_, '_> {
     /// holds its values in the entry has wider entries, so its lookups are functions of their own.
     fn find(&mut self, dict: &str, (word, value): (Word, Word), key: &str) -> String {
         self.strong_hash_helpers();
-        let (width, usual) = (self.stride(word, value), entry_words(word));
+        let (width, usual) = (self.stride(word, value), self.stride(word, Word::Nothing));
         if matches!(word, Word::Float | Word::F32) {
             return self.find_float_key(dict, key, width);
         }
-        if let Word::Plain(id) = word
-            && self.key_by_value(id)
-        {
+        if let Word::Plain(id) = word {
             return self.find_by_value(dict, id, key);
         }
         // A key held by a block, like a list, is hashed by what it holds, which the runtime does.
@@ -263,67 +264,48 @@ impl Emit<'_, '_, '_> {
             return entry;
         }
         let hash = self.hash(word, key);
-        let (name, key_type) = match word {
-            Word::Plain(id) => {
-                let words = self.module.layouts.words_held(id);
-                let name = named_for(&format!("fen_find_words{words}"), width, usual);
-                let strong = format!("  %strong_hash = call i64 @fen_strong_words(ptr %key, i64 {words})\n");
-                let mut text = find_start_wide(&name, "ptr", width, &strong);
-                // A key with no words is equal to every other of its type.
-                let first = if words == 0 { "found" } else { "w0" };
-                let _ = writeln!(text, "  %other = load ptr, ptr %other_at\n  br label %{first}");
-                for at in 0..words {
-                    let after = if at + 1 == words { "found".to_owned() } else { format!("w{}", at + 1) };
-                    let bytes = 16 + at * 8;
-                    let _ = write!(
-                        text,
-                        "w{at}:\n  %a{at}_at = getelementptr inbounds i8, ptr %other, i64 {bytes}\n  %b{at}_at = getelementptr inbounds i64, ptr %key, i64 {at}\n  %a{at} = load i64, ptr %a{at}_at\n  %b{at} = load i64, ptr %b{at}_at\n  %s{at} = icmp eq i64 %a{at}, %b{at}\n  br i1 %s{at}, label %{after}, label %next\n"
-                    );
-                }
-                text += "}\n\n";
-                self.module.add_helper(&name, text);
-                (name, "ptr")
+        let (name, key_type) = if let Word::InPlace(_) = word {
+            let words = self.words_in_entry(word);
+            let name = named_for(&format!("fen_find_words{words}"), width, usual);
+            let strong = format!("  %strong_hash = call i64 @fen_strong_words(ptr %key, i64 {words})\n");
+            let mut text = find_start_wide(&name, "ptr", width, &strong);
+            // A key with no words is equal to every other of its type.
+            let first = if words == 0 { "found" } else { "w0" };
+            let _ = writeln!(text, "  br label %{first}");
+            for at in 0..words {
+                let after = if at + 1 == words { "found".to_owned() } else { format!("w{}", at + 1) };
+                let _ = write!(
+                    text,
+                    "w{at}:\n  %a{at}_at = getelementptr inbounds i64, ptr %other_at, i64 {at}\n  %b{at}_at = getelementptr inbounds i64, ptr %key, i64 {at}\n  %a{at} = load i64, ptr %a{at}_at\n  %b{at} = load i64, ptr %b{at}_at\n  %s{at} = icmp eq i64 %a{at}, %b{at}\n  br i1 %s{at}, label %{after}, label %next\n"
+                );
             }
-            Word::Int
-            | Word::Bool
-            | Word::U64
-            | Word::Float
-            | Word::F32
-            | Word::Str
-            | Word::Text
-            | Word::Block(_)
-            | Word::InPlace(_)
-            | Word::Nothing => {
-                let name = named_for("fen_find_int", width, usual);
-                let mut text = find_start_wide(&name, "i64", width, STRONG_WORD);
-                text += "  %other = load i64, ptr %other_at\n  %same = icmp eq i64 %other, %key\n  br i1 %same, label %found, label %next\n}\n\n";
-                self.module.add_helper(&name, text);
-                (name, "i64")
-            }
+            text += "}\n\n";
+            self.module.add_helper(&name, text);
+            (name, "ptr")
+        } else {
+            let name = named_for("fen_find_int", width, usual);
+            let mut text = find_start_wide(&name, "i64", width, STRONG_WORD);
+            text += "  %other = load i64, ptr %other_at\n  %same = icmp eq i64 %other, %key\n  br i1 %same, label %found, label %next\n}\n\n";
+            self.module.add_helper(&name, text);
+            (name, "i64")
         };
         let entry = self.temp();
         self.line(&format!("{entry} = call ptr @{name}(ptr {dict}, {key_type} {key}, i64 {hash})"));
         entry
     }
 
-    /// Whether a plain key is hashed by what it holds, which the runtime does: strings and lists,
-    /// or floats, whose bits don't say what's equal.
-    fn key_by_value(&self, id: u32) -> bool {
-        self.module.layouts.holds_counted(id) || self.holds_a_float(id)
-    }
-
-    /// A plain key as a block of its own, with owners of what it holds.
-    fn owned_key_block(&mut self, id: u32, key: &str) -> String {
-        let block = self.key_block(id, key).unwrap_or_default();
+    /// A plain key as a block of its own, owned once, with owners of what it holds.
+    fn key_block(&mut self, id: u32, key: &str) -> Result<String, String> {
         let kind = Kind::from_ty(self.module.layouts, Ty::Struct(id)).unwrap_or(Kind::Struct(id));
+        let block = self.new_block_of(id, key)?;
         let fields = self.offset(&block, crate::lists::FIELDS_OFFSET);
         self.retain_inline(&kind, &fields);
-        block
+        Ok(block)
     }
 
     /// The entry of a plain key that's hashed by what it holds.
     fn find_by_value(&mut self, dict: &str, id: u32, key: &str) -> String {
-        let block = self.owned_key_block(id, key);
+        let block = self.key_block(id, key).unwrap_or_default();
         let entry = self.find_block(dict, &block);
         self.release_quietly(&block);
         entry
@@ -391,7 +373,7 @@ impl Emit<'_, '_, '_> {
     /// [`Self::find_text_key`] for a key of any length, compared by its bytes.
     fn find_long_text_key(&mut self, dict: &str, bytes: &str, length: &str, width: usize) -> String {
         self.string_slice_helpers();
-        let name = named_for("fen_find_header_key", width, entry_words(Word::Text));
+        let name = named_for("fen_find_header_key", width, HEADER_ENTRY_WORDS);
         let mut find = find_start_wide(&name, "ptr", width, STRONG_BYTES)
             .replace("(ptr %d, ptr %key, i64 %given)", "(ptr %d, ptr %key, i64 %length, i64 %given)");
         find += &format!(
@@ -455,7 +437,7 @@ impl Emit<'_, '_, '_> {
             }
             // A plain struct or enum as a value: a block of its own, with owners of what it holds.
             Kind::Struct(id) | Kind::Enum(id) => {
-                let block = self.key_block(*id, value)?;
+                let block = self.new_block_of(*id, value)?;
                 let fields = self.offset(&block, crate::lists::FIELDS_OFFSET);
                 self.retain_inline(kind, &fields);
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
@@ -468,8 +450,8 @@ impl Emit<'_, '_, '_> {
         Ok(word)
     }
 
-    /// A plain struct key as a block of its own, owned once, as a dict keeps it.
-    fn key_block(&mut self, id: u32, key: &str) -> Result<String, String> {
+    /// A block of its own holding a plain struct's words, with no owners taken of what they hold.
+    fn new_block_of(&mut self, id: u32, key: &str) -> Result<String, String> {
         let words = self.module.layouts.words_held(id);
         let block = self.new_block(id)?;
         for at in 0..words {
@@ -482,15 +464,43 @@ impl Emit<'_, '_, '_> {
         Ok(block)
     }
 
+    /// Puts the words of a key a dict holds in its entries into this thread's buffer, for the
+    /// runtime's calls that take one there, and gives where the next word goes. Nothing may use the
+    /// buffer between this and the call. It's done out of line, with the words passed as they are,
+    /// as the calls are off the path a program is usually on: the key's place is never handed out,
+    /// so it can live in registers.
+    fn key_to_buffer(&mut self, words: usize, key: &str) -> String {
+        self.declare("declare ptr @fennec_dict_value_words() nounwind");
+        let name = format!("fen_key_to_buffer{words}");
+        let (mut params, mut stores, mut args) = (Vec::new(), String::new(), Vec::new());
+        for at in 0..words {
+            params.push(format!("i64 %w{at}"));
+            let _ = write!(
+                stores,
+                "  %at{at} = getelementptr inbounds i64, ptr %buffer, i64 {at}\n  store i64 %w{at}, ptr %at{at}\n"
+            );
+            let (from, word) = (self.temp(), self.temp());
+            self.line(&format!("{from} = getelementptr inbounds i64, ptr {key}, i64 {at}"));
+            self.line(&format!("{word} = load i64, ptr {from}"));
+            args.push(format!("i64 {word}"));
+        }
+        self.module.add_helper(
+            &name,
+            format!(
+                "define internal ptr @{name}({}) noinline #0 {{\n  %buffer = call ptr @fennec_dict_value_words()\n{stores}  %after = getelementptr inbounds i64, ptr %buffer, i64 {words}\n  ret ptr %after\n}}\n\n",
+                params.join(", ")
+            ),
+        );
+        let after = self.temp();
+        self.line(&format!("{after} = call ptr @{name}({})", args.join(", ")));
+        after
+    }
+
     /// A key as the word the runtime takes, an owner handed over if it's a block.
     fn key_word(&mut self, word: Word, key: &str) -> Result<String, String> {
         Ok(match word {
             Word::Plain(id) => {
-                let block = if self.key_by_value(id) {
-                    self.owned_key_block(id, key)
-                } else {
-                    self.key_block(id, key)?
-                };
+                let block = self.key_block(id, key)?;
                 let held = self.temp();
                 self.line(&format!("{held} = ptrtoint ptr {block} to i64"));
                 held
@@ -683,7 +693,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         let old = self.temp();
         self.line(&format!("{old} = load i64, ptr {value_at}"));
@@ -790,9 +800,9 @@ impl Emit<'_, '_, '_> {
         let entry = self.found_in(&dict, found, |emit| emit.find(&dict, (key_word, value_word), &key));
         let missing = self.temp();
         self.line(&format!("{missing} = icmp eq ptr {entry}, null"));
-        // A short new key held inline, a plain key compared by its words, or an int, for values
-        // holding no block, goes straight in.
-        let words_key = word_key(key_word) || matches!(key_word, Word::Plain(id) if !self.key_by_value(id));
+        // A short new key held inline, a struct held in the entry, or an int, for values holding no
+        // block, goes straight in.
+        let words_key = added_here(key_word);
         let absent = if (key_word == Word::Text || words_key) && plain_value(value_word) {
             self.label("absent")
         } else {
@@ -801,24 +811,14 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br i1 {missing}, label %{absent}, label %{change}"));
         if absent != slow && words_key {
             self.start_block(&absent);
-            // The dict keeps the key as a block of its own, made once here: given to the runtime
-            // with it, when there's no room for it here.
-            let add = self.add_plain_key_helper();
+            let (add, key_type) = self.add_key_helper((key_word, value_word), true);
             let hash = self.hash(key_word, &key);
-            let key_held = self.key_word(key_word, &key)?;
             let word = self.dict_word(&value_kind, &held, false)?;
-            let (added, not_added) = (self.temp(), self.label("not_added"));
+            let added = self.temp();
             self.line(&format!(
-                "{added} = call i1 @{add}(ptr {dict}, i64 {hash}, i64 {key_held}, i64 {word})"
+                "{added} = call i1 @{add}(ptr {dict}, i64 {hash}, {key_type} {key}, i64 {word})"
             ));
-            self.line(&format!("br i1 {added}, label %{done}, label %{not_added}"));
-            self.start_block(&not_added);
-            let changed = self.temp();
-            self.line(&format!(
-                "{changed} = call ptr @fennec_dict_set(ptr {dict}, i64 {key_held}, i64 {word})"
-            ));
-            self.line(&format!("store ptr {changed}, ptr {place}"));
-            self.line(&format!("br label %{done}"));
+            self.line(&format!("br i1 {added}, label %{done}, label %{slow}"));
         } else if absent != slow {
             self.start_block(&absent);
             let add = self.add_short_key_helper(KeyBytes::Header, None);
@@ -834,7 +834,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         if value_kind.in_memory() {
             // The value's block, when the dict is its only owner, takes the new value where it is:
@@ -883,6 +883,15 @@ impl Emit<'_, '_, '_> {
             self.line(&format!(
                 "{changed} = call ptr @fennec_dict_set_header(ptr {dict}, i64 {a}, i64 {b}, i64 {c}, i64 {value_held})"
             ));
+        } else if self.key_in_entry(key_word).is_some() {
+            // With where a lookup found the key, which the runtime checks, for a dict a lock
+            // changes in place.
+            self.key_to_buffer(self.words_in_entry(key_word), &key);
+            let entry = checked.unwrap_or_else(|| "null".to_owned());
+            self.declare("declare ptr @fennec_dict_set_key(ptr, ptr, i64) nounwind");
+            self.line(&format!(
+                "{changed} = call ptr @fennec_dict_set_key(ptr {dict}, ptr {entry}, i64 {value_held})"
+            ));
         } else if let Some(entry) = checked {
             // Where the lookup found the key, for a dict a lock changes in place to write the
             // value there without a second search: the runtime checks it's still that key's entry.
@@ -920,8 +929,8 @@ impl Emit<'_, '_, '_> {
     /// `dict[key] = value` for a dict that holds its values in the entry, with the key and where
     /// the value's words are already worked out. In a dict nothing else holds, a key that's there
     /// has the new value written over the old one where it is: what the new one holds gains an
-    /// owner, what the old one held loses one, and nothing's made. An int key that isn't there
-    /// is added where it goes, when there's room. Anything else is the runtime's: the value's
+    /// owner, what the old one held loses one, and nothing's made. An int or struct key that isn't
+    /// there is added where it goes, when there's room. Anything else is the runtime's: the value's
     /// words go in its buffer, with an owner of each block they hold.
     fn dict_store_in_entry(
         &mut self,
@@ -951,18 +960,18 @@ impl Emit<'_, '_, '_> {
         let entry = self.found_in(&dict, found, |emit| emit.find(&dict, (key_word, value_word), key));
         let missing = self.temp();
         self.line(&format!("{missing} = icmp eq ptr {entry}, null"));
-        let absent = if word_key(key_word) { self.label("absent") } else { slow.clone() };
+        let absent = if added_here(key_word) { self.label("absent") } else { slow.clone() };
         self.line(&format!("br i1 {missing}, label %{absent}, label %{change}"));
         if absent != slow {
-            // An int key that isn't there goes straight in when the dict has room: the slot and
-            // the entry's hash and key are written as the runtime writes them, then the value's
-            // words, with an owner of each block they hold. Growing, and a key too far from its
-            // slot, are the runtime's, given the same key.
+            // An int or a struct key that isn't there goes straight in when the dict has room: the
+            // slot and the entry's hash and key are written as the runtime writes them, then the
+            // value's words, with an owner of each block they hold. Growing, and a key too far from
+            // its slot, are the runtime's, given the same key.
             self.start_block(&absent);
-            let add = self.add_entry_helper(self.stride(key_word, value_word));
+            let (add, key_type) = self.add_key_helper((key_word, value_word), false);
             let hash = self.hash(key_word, key);
             let (value_to, placed, write) = (self.temp(), self.temp(), self.label("write_new"));
-            self.line(&format!("{value_to} = call ptr @{add}(ptr {dict}, i64 {hash}, i64 {key})"));
+            self.line(&format!("{value_to} = call ptr @{add}(ptr {dict}, i64 {hash}, {key_type} {key})"));
             self.line(&format!("{placed} = icmp ne ptr {value_to}, null"));
             self.line(&format!("br i1 {placed}, label %{write}, label %{slow}"));
             self.start_block(&write);
@@ -974,7 +983,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         self.retain_in_entry(&value_kind, held);
         self.release_in_entry(&value_kind, &value_at);
@@ -996,6 +1005,12 @@ impl Emit<'_, '_, '_> {
             self.line(&format!(
                 "{changed} = call ptr @fennec_dict_set_words_header(ptr {dict}, i64 {a}, i64 {b}, i64 {c})"
             ));
+        } else if self.key_in_entry(key_word).is_some() {
+            self.declare("declare ptr @fennec_dict_set_words_key(ptr) nounwind");
+            self.retain_in_entry(&value_kind, held);
+            let after = self.key_to_buffer(self.words_in_entry(key_word), key);
+            self.store_field(&value_kind, held, &after, "");
+            self.line(&format!("{changed} = call ptr @fennec_dict_set_words_key(ptr {dict})"));
         } else {
             let key_held = self.key_word(key_word, key)?;
             self.declare("declare ptr @fennec_dict_set_words(ptr, i64) nounwind");
@@ -1081,6 +1096,10 @@ impl Emit<'_, '_, '_> {
             self.line(&format!(
                 "call void @fennec_dict_missing_header(ptr {dict}, i64 {a}, i64 {b}, i64 {c}, i8 0, i64 {from}, i64 {to})"
             ));
+        } else if self.key_in_entry(key_word).is_some() {
+            self.key_to_buffer(self.words_in_entry(key_word), &key);
+            self.declare("declare void @fennec_dict_missing_key(ptr, i64, i64) #1");
+            self.line(&format!("call void @fennec_dict_missing_key(ptr {dict}, i64 {from}, i64 {to})"));
         } else {
             self.declare("declare void @fennec_dict_missing(ptr, i64, i8, i64, i64) #1");
             let shown = self.key_word(key_word, &key)?;
@@ -1094,7 +1113,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         // A struct held in a block of its own, taken out: the block is made alone too, since a
         // copy of the dict shares it, and what it holds is changed through it. One held in the
@@ -1263,7 +1282,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         if value_kind.in_memory() {
             let at = self.value_place(value_word, &value_kind, &value_at);
@@ -1323,7 +1342,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         // A value held in the entry has its fields right there, in a dict that's alone, or that
         // the log marked and is told of this entry as it was. Any other is a block of its own: a
@@ -1435,7 +1454,7 @@ impl Emit<'_, '_, '_> {
             let value_at = self.temp();
             self.line(&format!(
                 "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-                entry_value(key_word)
+                self.entry_value(key_word)
             ));
             let value_at = self.value_place(value_word, &value_kind, &value_at);
             self.read_into(dest, &value_kind, &value_at, "")?;
@@ -1460,7 +1479,7 @@ impl Emit<'_, '_, '_> {
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         self.some_from_entry(dest, (value_word, &value_kind), &value_at)?;
         self.line(&format!("br label %{done}"));
@@ -1541,7 +1560,7 @@ impl Emit<'_, '_, '_> {
                 let signature =
                     format!("define internal i1 @{name}(ptr %d, ptr %bytes, i64 %length, i64 %value) #0 {{");
                 let written = "  %value_to = getelementptr inbounds i64, ptr %added, i64 4\n  store i64 %value, ptr %value_to\n";
-                (name, signature, entry_words(Word::Text), written, "  ret i1 true", "  ret i1 false")
+                (name, signature, HEADER_ENTRY_WORDS, written, "  ret i1 true", "  ret i1 false")
             }
             Some(width) => {
                 let name = format!("fen_add_short_{}_e{width}", from.name());
@@ -1623,26 +1642,23 @@ no:
         name
     }
 
-    /// Defines `@fen_add_plain(dict, hash, key, value)`, which adds a key that isn't there, the
-    /// address of a plain struct's block compared by its words, or an int, to a dict that's
-    /// alone, hashed the fast way and with room, and says whether it did. Anything else, it
-    /// leaves alone for the runtime: a dict to grow, or a key too far from its slot, which the
-    /// runtime answers by hashing the dict the strong way.
-    fn add_plain_key_helper(&mut self) -> String {
-        let name = "fen_add_plain";
-        self.module.add_helper(name, add_key_text(name, ENTRY_WORDS, true));
-        name.to_owned()
-    }
-
-    /// Defines `@fen_add_entry_e<width>(dict, hash, key)`, which adds an int key that isn't there
-    /// to a dict that holds its values in entries `width` words wide, as `@fen_add_plain` adds
-    /// one: the slot, and the entry's hash and key, are written, and it gives back where the
-    /// entry's value goes, for the caller to write. Null when it adds nothing, leaving the dict
-    /// to the runtime.
-    fn add_entry_helper(&mut self, width: usize) -> String {
-        let name = format!("fen_add_entry_e{width}");
-        self.module.add_helper(&name, add_key_text(&name, width, false));
-        name
+    /// Defines the helper that adds a key that isn't there to a dict that's alone, and gives its
+    /// name and the type it takes the key as: an int as its word, and a struct held in the entry by
+    /// where its words are. It adds only to a dict hashed the fast way and with room. Anything
+    /// else, it leaves alone for the runtime: a dict to grow, or a key too far from its slot, which
+    /// the runtime answers by hashing the dict the strong way.
+    ///
+    /// With `value`, it's `(dict, hash, key, value)`, for one-word values that hold no block, and
+    /// says whether it added. Without, it's `(dict, hash, key)`: the slot, and the entry's hash and
+    /// key, are written, and it gives back where the entry's value goes, for the caller to write,
+    /// or null when it added nothing.
+    fn add_key_helper(&mut self, (key, held): (Word, Word), value: bool) -> (String, &'static str) {
+        let width = self.stride(key, held);
+        let words = self.key_in_entry(key).map(|_| self.words_in_entry(key));
+        let of = words.map_or("int".to_owned(), |words| format!("words{words}"));
+        let name = if value { format!("fen_add_{of}") } else { format!("fen_add_{of}_e{width}") };
+        self.module.add_helper(&name, add_key_text(&name, width, words, value));
+        (name, if words.is_some() { "ptr" } else { "i64" })
     }
 
     /// Defines `@fen_find_short_<from>(dict, bytes, length)`: the entry of a key of 23 bytes or
@@ -1652,7 +1668,7 @@ no:
     fn find_short_key_helper(&mut self, from: KeyBytes, width: usize) -> String {
         self.string_slice_helpers();
         let header = header_bytes();
-        let name = named_for(&format!("fen_find_short_{}", from.name()), width, entry_words(Word::Text));
+        let name = named_for(&format!("fen_find_short_{}", from.name()), width, HEADER_ENTRY_WORDS);
         let key = short_key(from);
         self.module.add_helper(
             &name,
@@ -1881,7 +1897,7 @@ found:
         self.line(&format!("{none} = icmp eq ptr {entry}, null"));
         self.line(&format!(
             "{value_place} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         self.line(&format!("{found} = select i1 {none}, ptr null, ptr {value_place}"));
         found
@@ -2170,6 +2186,10 @@ found:
             self.line(&format!(
                 "{changed} = call ptr @fennec_set_remove_header(ptr {held}, i64 {a}, i64 {b}, i64 {c})"
             ));
+        } else if self.key_in_entry(key_word).is_some() {
+            self.key_to_buffer(self.words_in_entry(key_word), &key);
+            self.declare("declare ptr @fennec_set_remove_key(ptr) nounwind");
+            self.line(&format!("{changed} = call ptr @fennec_set_remove_key(ptr {held})"));
         } else {
             let key_held = self.key_word(key_word, &key)?;
             self.declare("declare ptr @fennec_set_remove(ptr, i64) nounwind");
@@ -2213,6 +2233,12 @@ found:
             let [a, b, c] = [0, 1, 2].map(|at| self.header_word(key, at));
             self.line(&format!(
                 "{changed} = call ptr @fennec_dict_pop_words_header(ptr {held}, i64 {a}, i64 {b}, i64 {c}, i64 {from}, i64 {to})"
+            ));
+        } else if self.key_in_entry(key_word).is_some() {
+            self.key_to_buffer(self.words_in_entry(key_word), key);
+            self.declare("declare ptr @fennec_dict_pop_words_key(ptr, i64, i64) nounwind");
+            self.line(&format!(
+                "{changed} = call ptr @fennec_dict_pop_words_key(ptr {held}, i64 {from}, i64 {to})"
             ));
         } else {
             let key_held = self.key_word(key_word, key)?;
@@ -2272,6 +2298,12 @@ found:
             let [a, b, c] = [0, 1, 2].map(|at| self.header_word(&key, at));
             self.line(&format!(
                 "{changed} = call ptr @fennec_dict_pop_header(ptr {held}, i64 {a}, i64 {b}, i64 {c}, i64 {from}, i64 {to})"
+            ));
+        } else if self.key_in_entry(key_word).is_some() {
+            self.key_to_buffer(self.words_in_entry(key_word), &key);
+            self.declare("declare ptr @fennec_dict_pop_key(ptr, i64, i64) nounwind");
+            self.line(&format!(
+                "{changed} = call ptr @fennec_dict_pop_key(ptr {held}, i64 {from}, i64 {to})"
             ));
         } else {
             let key_held = self.key_word(key_word, &key)?;
@@ -2373,7 +2405,7 @@ found:
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         let value_at = self.value_place(value_word, &value_kind, &value_at);
         self.read_into(dest, &value_kind, &value_at, "")?;
@@ -2460,7 +2492,7 @@ found:
         let value_at = self.temp();
         self.line(&format!(
             "{value_at} = getelementptr inbounds i8, ptr {entry_at}, i64 {}",
-            entry_value(key_word)
+            self.entry_value(key_word)
         ));
         // A set's entries hold no value, so only what's wanted is read.
         match what {
@@ -2519,7 +2551,8 @@ found:
         (key_word, value_word): (Word, Word),
         key: bool,
     ) -> Result<(), String> {
-        let (word, offset) = if key { (key_word, ENTRY_KEY) } else { (value_word, entry_value(key_word)) };
+        let (word, offset) =
+            if key { (key_word, ENTRY_KEY) } else { (value_word, self.entry_value(key_word)) };
         let kind = self.word_kind(word).ok_or("a dict part the compiler can't build yet")?;
         let at = self.temp();
         self.line(&format!("{at} = getelementptr inbounds i8, ptr {entry_at}, i64 {offset}"));
@@ -2620,7 +2653,7 @@ found:
     }
 
     /// A key or value from where a dict keeps it: a plain struct key is in a block of its own, and
-    /// a struct held in the entry is right there. A string held in the entry as its header is read
+    /// one held in the entry is right there. A string held in the entry as its header is read
     /// as any header is.
     fn dict_part(&mut self, word: Word, kind: &Kind, at: &str) -> String {
         if matches!(word, Word::InPlace(_)) && kind.in_memory() {
@@ -2644,7 +2677,7 @@ fn word_ty(word: Word) -> Ty {
         Word::F32 => Ty::F32,
         Word::Bool => Ty::Bool,
         Word::Str | Word::Text => Ty::Str,
-        // No dict made here holds its values in place yet: the kind is the runtime's so far.
+        // `Emit::word_kind` asks the layouts what one held in place is.
         Word::Nothing | Word::InPlace(_) => Ty::Unit,
         Word::Plain(id) => Ty::Struct(id),
         Word::Block(number) => Ty::Block(number),
@@ -2656,31 +2689,55 @@ fn plain_value(word: Word) -> bool {
     matches!(word, Word::Int | Word::Float | Word::Bool | Word::Nothing | Word::U64 | Word::F32)
 }
 
-/// Whether a key is an int, held as its own word: no block is made for it, so a native add that
-/// can't add hands the runtime the same word.
-fn word_key(word: Word) -> bool {
-    word == Word::Int
+/// Whether native code adds a key of this kind itself when there's room (see `Emit::add_key_helper`):
+/// an int, or a struct held in the entry as its words. No block is made for either.
+fn added_here(word: Word) -> bool {
+    matches!(word, Word::Int | Word::InPlace(_))
 }
 
 /// The text of a native add of a key that isn't there, to a dict whose entries are `width` words
-/// wide (see `Emit::add_plain_key_helper`). The slot takes the entry's number, the entry its
-/// hash and key, and the dict counts one key and one entry more, as the runtime's `set_words`
-/// does in an empty slot. With `value`, it takes the entry's one-word value too and says whether
-/// it added; without, it gives back where the value goes, or null.
-fn add_key_text(name: &str, width: usize, value: bool) -> String {
+/// wide (see `Emit::add_key_helper`). The slot takes the entry's number, the entry its hash and key,
+/// and the dict counts one key and one entry more, as the runtime's `set_words` does in an empty
+/// slot. The key is `words` words from where it's given, or, with none said, the word it's given
+/// as. With `value`, it takes the entry's one-word value too and says whether it added; without, it
+/// gives back where the value goes, or null.
+fn add_key_text(name: &str, width: usize, words: Option<usize>, value: bool) -> String {
     let header = header_bytes();
+    let key_type = if words.is_some() { "ptr" } else { "i64" };
+    let mut key = String::new();
+    match words {
+        Some(words) => {
+            for at in 0..words {
+                let _ = write!(
+                    key,
+                    "  %from{at} = getelementptr inbounds i64, ptr %key, i64 {at}
+  %word{at} = load i64, ptr %from{at}
+  %to{at} = getelementptr inbounds i64, ptr %added, i64 {}
+  store i64 %word{at}, ptr %to{at}
+",
+                    at + 1
+                );
+            }
+        }
+        None => {
+            key +=
+                "  %key_to = getelementptr inbounds i64, ptr %added, i64 1\n  store i64 %key, ptr %key_to\n";
+        }
+    }
+    let value_to =
+        format!("  %value_to = getelementptr inbounds i64, ptr %added, i64 {}\n", 1 + words.unwrap_or(1));
     let (signature, written, added, refused) = if value {
         (
-            format!("define internal i1 @{name}(ptr %d, i64 %hash, i64 %key, i64 %value) #0 {{"),
-            "  %value_to = getelementptr inbounds i64, ptr %added, i64 2\n  store i64 %value, ptr %value_to\n",
-            "  ret i1 true",
+            format!("define internal i1 @{name}(ptr %d, i64 %hash, {key_type} %key, i64 %value) #0 {{"),
+            format!("{value_to}  store i64 %value, ptr %value_to\n"),
+            "  ret i1 true".to_owned(),
             "  ret i1 false",
         )
     } else {
         (
-            format!("define internal ptr @{name}(ptr %d, i64 %hash, i64 %key) #0 {{"),
-            "",
-            "  %value_to = getelementptr inbounds i64, ptr %added, i64 2\n  ret ptr %value_to",
+            format!("define internal ptr @{name}(ptr %d, i64 %hash, {key_type} %key) #0 {{"),
+            String::new(),
+            format!("{value_to}  ret ptr %value_to"),
             "  ret ptr null",
         )
     };
@@ -2724,9 +2781,7 @@ place:
   %entries = getelementptr inbounds i64, ptr %slots, i64 %count
   %added = getelementptr inbounds [{width} x i64], ptr %entries, i64 %used
   store i64 %hash, ptr %added
-  %key_to = getelementptr inbounds i64, ptr %added, i64 1
-  store i64 %key, ptr %key_to
-{written}  %keys_at = getelementptr inbounds i8, ptr %d, i64 {KEYS}
+{key}{written}  %keys_at = getelementptr inbounds i8, ptr %d, i64 {KEYS}
   %keys = load i64, ptr %keys_at
   %more_keys = add i64 %keys, 1
   store i64 %more_keys, ptr %keys_at

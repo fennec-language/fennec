@@ -63,11 +63,19 @@ fn elements() -> Vec<Rc<Element>> {
     ]
 }
 
+/// The kinds of dict a run here has whose keys are held in place, each a `Visit`: with a number, a
+/// `Point` in place, a string's block and nothing for values.
+fn keyed_in_place() -> Vec<(Word, Word)> {
+    let visit = Word::InPlace(4);
+    vec![(visit, Word::Int), (visit, Word::InPlace(0)), (visit, Word::Str), (visit, Word::Nothing)]
+}
+
 /// Starts a run with those kinds of item.
 fn started() {
     let tables = Tables {
         shapes: vec![Rc::new(Element::Str)],
         elements: elements(),
+        dicts: keyed_in_place(),
         str_shape: 0,
         ..Tables::default()
     };
@@ -254,6 +262,9 @@ fn a_shape_says_its_values_are_in_place_and_which_kind() {
     // counted down is an ordinary one's, or none.
     assert_eq!(super::shape_kinds(5, super::TOP_BLOCK_DICT + 1), None);
     assert_eq!(super::shape_kinds(5, super::BELOW_COUNTED_DOWN), None);
+    // Nor has a dict whose keys are in place a word for its key.
+    assert_eq!(super::shape_kinds(5, super::TOP_NUMBERED_DICT), None);
+    assert_eq!(super::shape_kinds(5, super::BELOW_COUNTED_DOWN + 1), None);
     assert_eq!(super::shape_kinds(5, 5 + 1), Some((Word::Int, Word::Int)));
 }
 
@@ -365,7 +376,7 @@ fn a_value_in_place_taken_out_leaves_as_its_words_with_what_they_hold() {
         with(|state| Some(super::take_key::<true>(state, dict, &[key]))),
         Some(super::Taken::Removed(0))
     ));
-    let words = with(|state| super::buffered(state, 5)).unwrap();
+    let words = with(|state| super::buffered(state, 0, 5)).unwrap();
     assert_eq!(words.len(), 5);
     let taken = with(|state| Some(heap::read_in_place(state, &point(), &words))).unwrap();
     assert_eq!(taken, a_point(2, LONG, &[]));
@@ -621,7 +632,7 @@ fn a_call_for_one_word_values_on_a_dict_of_values_in_place_stops_the_program() {
     // falls back to, and by a string's header. Each used to change nothing and say nothing.
     let set = "a dict that holds its values in place was set a value of one word";
     assert_eq!(stops(|| with(|state| super::set_in(state, signed(dict), 7, 5))), set);
-    assert_eq!(with(|state| super::set_at_entry(state, signed(dict), 1, 7, 5)), None);
+    assert_eq!(with(|state| super::set_at_entry(state, signed(dict), 1, &[7], 5)), None);
     assert_eq!(stops(|| with(|state| super::set_by_header(state, signed(by_text), header, 5))), set);
     // And to take one out as a word, which used to leave it in the buffer, where a caller of
     // these doesn't look.
@@ -657,8 +668,8 @@ fn a_call_for_values_in_place_on_a_dict_of_one_word_values_stops_the_program() {
     );
     let header = super::super::text::inline(b"k");
     let set = "a dict of one-word values was set a value held in place";
-    assert_eq!(stops(|| with(|state| super::set_buffered(state, signed(dict), &[1]))), set);
-    assert_eq!(stops(|| with(|state| super::set_buffered(state, signed(by_text), &header))), set);
+    assert_eq!(stops(|| with(|state| super::set_buffered(state, signed(dict), &[1], 0))), set);
+    assert_eq!(stops(|| with(|state| super::set_buffered(state, signed(by_text), &header, 0))), set);
     // Taken out this way, the value would be left where `popped` gives it, and the caller would
     // read whatever went through the buffer last as the value it took.
     let taken = "a value was taken as one held in place out of a dict of one-word values";
@@ -686,19 +697,20 @@ fn the_buffer_is_made_for_each_run_as_long_as_that_runs_widest_kind() {
         ..Tables::default()
     };
     start(tables, crate::Inputs::default());
-    assert_eq!(with(|state| super::buffered(state, 4).map(|words| words.len())), Some(4));
-    assert_eq!(with(|state| super::buffered(state, 5)), None);
+    // Room for two of them: a key held in place, and its value.
+    assert_eq!(with(|state| super::buffered(state, 4, 4).map(|words| words.len())), Some(4));
+    assert_eq!(with(|state| super::buffered(state, 4, 5)), None);
     // It stays where it is for the whole run.
     let first = super::value_buffer();
     assert_ne!(first, 0);
     assert_eq!(super::value_buffer(), first);
     finish();
     // A second run on the same thread, whose widest is six words: it has a buffer of its own,
-    // where the first run's, four words long, used to be handed out again for native code to
+    // where the first run's, for four words, used to be handed out again for native code to
     // write six words into.
     started();
-    assert_eq!(with(|state| super::buffered(state, 6).map(|words| words.len())), Some(6));
-    assert_eq!(with(|state| super::buffered(state, 7)), None);
+    assert_eq!(with(|state| super::buffered(state, 6, 6).map(|words| words.len())), Some(6));
+    assert_eq!(with(|state| super::buffered(state, 6, 7)), None);
     finish();
 }
 
@@ -749,12 +761,12 @@ fn unsigned(at: i64) -> u64 {
 fn a_value_set_from_the_buffer_is_placed_replaced_and_grown_for() {
     started();
     let before = live();
-    // The buffer is as long as the widest kind of item, an optional `Point`, and stays put.
+    // The buffer has room for two of the widest kind of item, an optional `Point`, and stays put.
     let at = super::value_buffer();
     assert_ne!(at, 0);
     assert_eq!(super::value_buffer(), at);
-    assert_eq!(with(|state| super::buffered(state, 6).map(|words| words.len())), Some(6));
-    assert_eq!(with(|state| super::buffered(state, 7)), None);
+    assert_eq!(with(|state| super::buffered(state, 6, 6).map(|words| words.len())), Some(6));
+    assert_eq!(with(|state| super::buffered(state, 6, 7)), None);
     let mut dict = made(Word::Int, 0, &dict_of(Vec::new()));
     let mut wanted = Vec::new();
     for key in 0..30_i64 {
@@ -808,6 +820,21 @@ fn a_value_set_by_a_strings_header_takes_the_key_as_the_dict_holds_it() {
     );
     audited(&[dict]);
     let_go(dict);
+    // Of a dict that holds its keys as blocks, the header's own block is the key, or a new one.
+    let mut dict = signed(made(Word::Str, 0, &dict_of(Vec::new())));
+    let long = with(|state| Some(super::super::text::header(state, LONG))).unwrap();
+    for header in [long, short] {
+        buffer(&a_point(3, "n", &[]));
+        dict = super::set_in_place_header(dict, header[0], header[1], header[2]);
+    }
+    let dict = unsigned(dict);
+    let point = a_point(3, "n", &[]);
+    assert_eq!(
+        read(dict),
+        dict_of(vec![(Value::str(LONG), point.clone()), (Value::str("short key"), point)])
+    );
+    audited(&[dict]);
+    let_go(dict);
     assert_eq!(live(), before);
     finish();
 }
@@ -818,7 +845,7 @@ fn a_value_popped_is_in_the_buffer_and_a_missing_key_fails_and_changes_nothing()
     let before = live();
     let dict = made(Word::Int, 0, &points());
     assert_eq!(unsigned(super::pop_in_place(signed(dict), 40, 0, 0)), dict);
-    let words = with(|state| super::buffered(state, 5)).unwrap();
+    let words = with(|state| super::buffered(state, 0, 5)).unwrap();
     assert_eq!(
         with(|state| Some(heap::read_in_place(state, &point(), &words))),
         Some(a_point(3, LONG, &[9]))
@@ -826,7 +853,7 @@ fn a_value_popped_is_in_the_buffer_and_a_missing_key_fails_and_changes_nothing()
     // One that isn't there fails, gives the dict back and leaves the buffer as it was.
     assert_eq!(unsigned(super::pop_in_place(signed(dict), 41, 0, 0)), dict);
     assert!(super::super::failed());
-    assert_eq!(with(|state| super::buffered(state, 5)), Some(words.clone()));
+    assert_eq!(with(|state| super::buffered(state, 0, 5)), Some(words.clone()));
     let mut held = Vec::new();
     heap::held_addresses(&point(), &words, &mut held);
     for address in held {
@@ -888,11 +915,16 @@ const DICT_AT: usize = heap::HEADER_WORDS;
 /// Starts a run as `started` does, with a `Holder` to put under a lock: struct shapes come before
 /// the string's.
 fn started_with_a_holder() {
-    let dicts = usize::try_from(shape(1, Word::Int, Word::InPlace(0)).unwrap()).unwrap();
-    let holder = named("Holder", vec![("by_key", Element::Boxed(dicts))]);
+    started_with_a_holder_of(shape(1, Word::Int, Word::InPlace(0)).unwrap());
+}
+
+/// Starts a run with a `Holder` of a dict of this shape.
+fn started_with_a_holder_of(dicts: u64) {
+    let holder = named("Holder", vec![("by_key", Element::Boxed(usize::try_from(dicts).unwrap()))]);
     let tables = Tables {
         shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
         elements: elements(),
+        dicts: keyed_in_place(),
         str_shape: 1,
         ..Tables::default()
     };
@@ -921,8 +953,12 @@ fn blocks() -> usize {
 /// dict marked as native code marks a value it's about to change where it is. Gives back the cell
 /// and the dict.
 fn locked() -> (i64, i64) {
+    locked_with(signed(made(Word::Int, 0, &points())))
+}
+
+/// `locked` with this dict in the `Holder`.
+fn locked_with(made: i64) -> (i64, i64) {
     use super::super::guarded::{rollback, shared_enter, shared_new};
-    let made = signed(made(Word::Int, 0, &points()));
     let cell = heap::alloc(HOLDER);
     set_word(cell, DICT_AT, made);
     shared_new(cell);
@@ -1004,7 +1040,7 @@ fn a_value_taken_out_under_a_locks_log_goes_back_on_a_crash_and_stays_out_at_an_
     for crashed in [false, true] {
         let (cell, dict) = locked();
         assert_eq!(super::pop_in_place(dict, 40, 0, 0), dict, "taken out where it lies, crashed: {crashed}");
-        let words = with(|state| super::buffered(state, 5)).unwrap();
+        let words = with(|state| super::buffered(state, 0, 5)).unwrap();
         assert_eq!(
             with(|state| Some(heap::read_in_place(state, &point(), &words))),
             Some(a_point(3, LONG, &[9]))
@@ -1029,7 +1065,7 @@ fn a_value_taken_out_under_a_locks_log_goes_back_on_a_crash_and_stays_out_at_an_
             // the dict back, and takes nothing out of it or of the buffer.
             assert_eq!(super::pop_in_place(dict, 41, 0, 0), dict);
             assert!(super::super::failed());
-            assert_eq!(with(|state| super::buffered(state, 5)), Some(words.clone()));
+            assert_eq!(with(|state| super::buffered(state, 0, 5)), Some(words.clone()));
         }
         ended(cell, crashed);
         let (now, count) = held_by(cell);
@@ -1107,7 +1143,7 @@ fn a_dict_of_strings_holds_its_values_as_headers_in_place() {
     // Popped, the value's header is in the buffer, its block's owner the caller's.
     let [a, b, c] = key_header("key 3");
     assert_eq!(unsigned(super::pop_in_place_header(signed(dict), a, b, c, 0, 0)), dict);
-    let words = with(|state| super::buffered(state, 3)).unwrap();
+    let words = with(|state| super::buffered(state, 0, 3)).unwrap();
     let header: [u64; 3] = words.as_slice().try_into().unwrap();
     assert_eq!(
         with(|state| Some(super::super::text::text_of(state, &header))).unwrap(),
@@ -1125,7 +1161,7 @@ fn a_dict_of_strings_holds_its_values_as_headers_in_place() {
 
 /// Lets go of what a value popped into the buffer holds, as native code would once it's done.
 fn let_go_of_buffered(element: &Element, count: usize) {
-    let words = with(|state| super::buffered(state, count)).unwrap();
+    let words = with(|state| super::buffered(state, 0, count)).unwrap();
     let mut held = Vec::new();
     heap::held_addresses(element, &words, &mut held);
     for address in held {
@@ -1238,5 +1274,413 @@ fn every_slice_and_header_finds_the_key_with_its_text() {
             }
         }
     }
+    finish();
+}
+
+/// Puts a `Visit` in this thread's buffer as native code puts a key held in place there.
+fn buffer_key(cost: i64, from: i64) {
+    with(|state| {
+        super::value_buffer_of(state, |buffer| {
+            for (kept, word) in buffer.iter().zip([cost, from]) {
+                kept.set(word.cast_unsigned());
+            }
+        });
+    });
+}
+
+/// Puts a `Visit` in this thread's buffer, with a `Point` after it.
+fn buffer_key_and_value((cost, from): (i64, i64), value: &Value) {
+    buffer(value);
+    with(|state| {
+        let words = super::buffered(state, 0, 5)?;
+        super::value_buffer_of(state, |buffer| {
+            for (kept, word) in buffer.iter().skip(2).zip(words) {
+                kept.set(word);
+            }
+        });
+        Some(())
+    })
+    .unwrap();
+    buffer_key(cost, from);
+}
+
+/// A dict's block made from a `Value`, of the kind `keyed_in_place` has at `number`.
+fn keyed(number: usize, value: &Value) -> u64 {
+    let shape = super::numbered_shape(number).unwrap();
+    unsigned(with(|state| super::write(state, shape, value)).unwrap())
+}
+
+#[test]
+fn a_dict_keyed_in_place_has_a_shape_of_its_own_and_entries_as_wide_as_its_key_and_value() {
+    started();
+    let widths = with(|state| {
+        (0..4)
+            .map(|number| {
+                let layout = super::shape_layout(state, super::numbered_shape(number).unwrap()).unwrap();
+                (layout.key, layout.value, layout.value_at(), layout.width())
+            })
+            .collect::<Vec<_>>()
+    });
+    let kinds = keyed_in_place();
+    let expected: Vec<_> =
+        kinds.iter().zip([4, 8, 4, 4]).map(|((key, value), width)| (*key, *value, 3, width)).collect();
+    assert_eq!(widths, expected);
+    // A pair this run doesn't have is no dict, and nor is one past every number there could be.
+    let past = super::numbered_shape(4).unwrap();
+    assert_eq!(with(|state| super::shape_layout(state, past)), None);
+    let last = usize::try_from(super::NUMBERED_KINDS - 1).unwrap();
+    assert_eq!(super::numbered_shape(last), Some(super::BELOW_COUNTED_DOWN + 1));
+    assert_eq!(super::numbered_shape(last + 1), None);
+    // Its shapes are nothing else's: the ones either side are of values in place, and lists.
+    let above = shape(0, Word::Bool, Word::InPlace(u32::try_from(super::IN_PLACE_KINDS - 1).unwrap()));
+    assert_eq!(above, Some(super::numbered_shape(0).unwrap() + 1));
+    // Only a number names it: its key and value alone don't, and nor does it say them.
+    assert_eq!(shape(0, Word::InPlace(4), Word::Int), None);
+    assert_eq!(super::shape_kinds(0, super::numbered_shape(0).unwrap()), None);
+    assert_eq!(super::shape_kinds(0, super::TOP_BLOCK_DICT), Some((Word::Int, Word::Block(0))));
+    finish();
+    // Nor is a pair whose value has no words, which no dict could find again. A key may have none.
+    let marker = Word::InPlace(0);
+    let tables = Tables {
+        shapes: vec![Rc::new(Element::Str)],
+        elements: vec![Rc::new(named("Marker", Vec::new()))],
+        dicts: vec![(marker, marker), (marker, Word::Int)],
+        str_shape: 0,
+        ..Tables::default()
+    };
+    start(tables, crate::Inputs::default());
+    let widths = [0, 1].map(|number| {
+        let shape = super::numbered_shape(number).unwrap();
+        with(|state| super::shape_layout(state, shape).map(super::Layout::width))
+    });
+    assert_eq!(widths, [None, Some(2)]);
+    finish();
+}
+
+/// A key in place is hashed by all its words, as native code hashes it to look it up: the fast way
+/// and the strong way.
+#[test]
+fn a_key_in_place_is_hashed_by_its_words() {
+    started();
+    let hash = |key: &[u64], how| with(|state| super::hash_key(state, Word::InPlace(4), key, how));
+    for words in [[0, 0], [1, 2], [2, 1]] {
+        assert_eq!(hash(&words, super::Hashing::Fast), super::hash_words(&words));
+        assert_eq!(hash(&words, super::Hashing::Strong), super::strong_hash(2, &words));
+    }
+    assert_ne!(super::hash_words(&[1, 2]), super::hash_words(&[2, 1]));
+    assert_ne!(super::strong_hash(2, &[1, 2]), super::strong_hash(2, &[2, 1]));
+    finish();
+}
+
+/// A key in a block of its own is hashed by what it holds, not by its words: two zeros are the same
+/// key, whichever sign each has.
+#[test]
+fn a_key_holding_a_float_is_hashed_by_what_it_holds() {
+    let tables = Tables {
+        shapes: vec![Rc::new(named("At", vec![("x", Element::Float)])), Rc::new(Element::Str)],
+        str_shape: 1,
+        ..Tables::default()
+    };
+    start(tables, crate::Inputs::default());
+    let hashes = [0.0, -0.0, 1.5].map(|x| {
+        let block = heap::alloc(0);
+        set_float(block, x);
+        let hashes = with(|state| super::block_key_hashes(state, unsigned(block)));
+        let_go(unsigned(block));
+        hashes
+    });
+    assert_eq!(hashes[0], hashes[1]);
+    assert!(hashes[0].0 != hashes[2].0 && hashes[0].1 != hashes[2].1);
+    finish();
+}
+
+fn set_float(block: i64, value: f64) {
+    with(|state| {
+        let words = state.heap.block_mut(unsigned(block)).unwrap();
+        words[heap::HEADER_WORDS] = value.to_bits();
+    });
+}
+
+/// The buffer has just the room for a key and a value that are both of the run's widest kind.
+#[test]
+fn a_key_and_a_value_of_the_widest_kind_both_fit_the_buffer() {
+    let cell = named("Cell", vec![("x", Element::Int), ("y", Element::Int), ("z", Element::Int)]);
+    let tables = Tables {
+        shapes: vec![Rc::new(Element::Str)],
+        elements: vec![Rc::new(cell)],
+        dicts: vec![(Word::InPlace(0), Word::InPlace(0))],
+        str_shape: 0,
+        ..Tables::default()
+    };
+    start(tables, crate::Inputs::default());
+    let mut dict = signed(keyed(0, &dict_of(Vec::new())));
+    for step in 0..9 {
+        with(|state| {
+            super::value_buffer_of(state, |buffer| {
+                assert_eq!(buffer.len(), 6);
+                for (at, place) in (0..).zip(buffer) {
+                    place.set(step * 10 + at);
+                }
+            });
+        });
+        dict = super::set_in_place_by_key(dict);
+    }
+    let text = shown(unsigned(dict));
+    assert!(text.starts_with("{Cell(x=0, y=1, z=2): Cell(x=3, y=4, z=5), "), "{text}");
+    assert!(text.ends_with("Cell(x=80, y=81, z=82): Cell(x=83, y=84, z=85)}"), "{text}");
+    let_go(unsigned(dict));
+    finish();
+}
+
+#[test]
+fn a_dict_keyed_in_place_reads_back_shows_and_equals_by_its_keys_words() {
+    started();
+    let before = live();
+    let pairs = vec![(a_visit(1, 2), Value::Int(10)), (a_visit(-3, 4), Value::Int(20))];
+    let turned: Vec<_> = pairs.iter().rev().cloned().collect();
+    let (dict, other) = (keyed(0, &dict_of(pairs.clone())), keyed(0, &dict_of(turned)));
+    let different =
+        keyed(0, &dict_of(vec![(a_visit(1, 2), Value::Int(10)), (a_visit(4, -3), Value::Int(20))]));
+    assert_eq!(read(dict), dict_of(pairs));
+    assert_eq!(shown(dict), "{Visit(cost=1, from=2): 10, Visit(cost=-3, from=4): 20}");
+    assert!(with(|state| heap::same(state, dict, other)));
+    assert!(!with(|state| heap::same(state, dict, different)));
+    let named = keyed(2, &dict_of(vec![(a_visit(1, 2), Value::str(LONG))]));
+    assert_eq!(shown(named), format!("{{Visit(cost=1, from=2): {LONG:?}}}"));
+    let set = keyed(3, &Value::Set(Rc::new([a_visit(5, 6), a_visit(7, 8)].into_iter().collect())));
+    assert_eq!(shown(set), "{Visit(cost=5, from=6), Visit(cost=7, from=8)}");
+    audited(&[dict, other, different, named, set]);
+    // A key of the wrong kind makes no dict, and leaves nothing.
+    let wrong = dict_of(vec![(a_visit(1, 2), Value::str(LONG)), (Value::Int(1), Value::str(LONG))]);
+    let shape = super::numbered_shape(2).unwrap();
+    let held = live();
+    assert_eq!(with(|state| super::write(state, shape, &wrong)), None);
+    assert_eq!(live(), held);
+    for at in [dict, other, different, named, set] {
+        let_go(at);
+    }
+    assert_eq!(live(), before);
+    finish();
+}
+
+/// Puts, puts again and takes out in a scattered order, as long as it takes to grow and to leave
+/// removed entries behind, in a dict of numbers and one of `Point`s, each hashed the fast way and
+/// then the strong way, against a list of what each should hold.
+#[test]
+fn keys_in_place_are_put_found_and_taken_out_by_their_words() {
+    for strong in [false, true] {
+        started();
+        let before = live();
+        let (mut numbers, mut points) = (keyed(0, &dict_of(Vec::new())), keyed(1, &dict_of(Vec::new())));
+        if strong {
+            with(|state| {
+                for (at, number) in [(numbers, 0), (points, 1)] {
+                    let shape = super::numbered_shape(number).unwrap();
+                    let layout = super::shape_layout(state, shape).unwrap();
+                    super::strengthen(state, at, layout).unwrap();
+                }
+            });
+        }
+        let mut wanted: Vec<((i64, i64), i64)> = Vec::new();
+        for step in 0..400_i64 {
+            let key = (step * 7 % 13, step * step % 11);
+            let place = wanted.iter().position(|(held, _)| *held == key);
+            if step % 5 == 4
+                && let Some(place) = place
+            {
+                let (_, value) = wanted.remove(place);
+                buffer_key(key.0, key.1);
+                numbers = unsigned(super::pop_by_key(signed(numbers), 0, 0));
+                assert_eq!(super::popped(), value);
+                buffer_key(key.0, key.1);
+                points = unsigned(super::pop_in_place_by_key(signed(points), 0, 0));
+                assert_eq!(with(|state| super::buffered(state, 0, 1)), Some(vec![value.cast_unsigned()]));
+                let_go_of_buffered(&point(), 5);
+            } else {
+                buffer_key(key.0, key.1);
+                numbers = unsigned(super::set_by_key(signed(numbers), 0, step));
+                buffer_key_and_value(key, &a_point(step, LONG, &[step]));
+                points = unsigned(super::set_in_place_by_key(signed(points)));
+                match place {
+                    Some(place) => wanted[place].1 = step,
+                    None => wanted.push((key, step)),
+                }
+            }
+        }
+        let expected = |value: &dyn Fn(i64) -> Value| {
+            dict_of(wanted.iter().map(|((cost, from), held)| (a_visit(*cost, *from), value(*held))).collect())
+        };
+        assert!(wanted.len() > 50, "{}", wanted.len());
+        assert_eq!(read(numbers), expected(&Value::Int));
+        assert_eq!(read(points), expected(&|step| a_point(step, LONG, &[step])));
+        audited(&[numbers, points]);
+        assert!(!super::super::failed());
+        let_go(numbers);
+        let_go(points);
+        assert_eq!(live(), before);
+        finish();
+    }
+}
+
+#[test]
+fn a_shared_dict_keyed_in_place_is_copied_to_change_and_a_missing_key_says_which() {
+    started();
+    let before = live();
+    let one = dict_of(vec![(a_visit(1, 2), Value::Int(10))]);
+    let dict = keyed(0, &one);
+    with(|state| heap::retain(state, dict));
+    buffer_key(3, 4);
+    let other = unsigned(super::set_by_key(signed(dict), 0, 5));
+    assert_ne!(other, dict);
+    assert_eq!(read(dict), one);
+    assert_eq!(shown(other), "{Visit(cost=1, from=2): 10, Visit(cost=3, from=4): 5}");
+    // A set lets go of a key it has, and is left as it is by one it hasn't.
+    let set = keyed(3, &Value::Set(Rc::new([a_visit(5, 6), a_visit(7, 8)].into_iter().collect())));
+    buffer_key(6, 5);
+    assert_eq!(unsigned(super::set_remove_by_key(signed(set))), set);
+    buffer_key(5, 6);
+    assert_eq!(unsigned(super::set_remove_by_key(signed(set))), set);
+    assert_eq!(shown(set), "{Visit(cost=7, from=8)}");
+    // A pop of a key that isn't there names it, and the dict is as it was, shared or not.
+    buffer_key(2, 1);
+    assert_eq!(unsigned(super::pop_by_key(signed(dict), 0, 0)), dict);
+    assert_eq!(read(dict), one);
+    for at in [dict, other, set] {
+        let_go(at);
+    }
+    assert_eq!(live(), before);
+    let said = |failure: Option<fennec_syntax::Diagnostic>| failure.unwrap().message;
+    assert_eq!(said(finish().1), "the dict has no key Visit(cost=2, from=1)");
+    // So does a read of one.
+    started();
+    let dict = keyed(1, &dict_of(Vec::new()));
+    buffer_key(-2, 1);
+    super::missing_by_key(signed(dict), 0, 0);
+    let_go(dict);
+    assert_eq!(said(finish().1), "the dict has no key Visit(cost=-2, from=1)");
+}
+
+#[test]
+fn a_keys_words_given_for_a_dict_that_holds_its_keys_otherwise_stop_the_program() {
+    started();
+    let pairs = dict_of(vec![(Value::Int(1), Value::Int(2))]);
+    let plain = shape(0, Word::Int, Word::Int).unwrap();
+    let dict = signed(unsigned(with(|state| super::write(state, plain, &pairs)).unwrap()));
+    buffer_key(1, 2);
+    let said = "a dict that doesn't hold its keys in place was given a key's words";
+    assert_eq!(stops(|| with(|state| super::key_in_buffer(state, dict))), said);
+    assert_eq!(read(unsigned(dict)), pairs);
+    let_go(unsigned(dict));
+    finish();
+}
+
+/// Under a lock whose log marked the dict, a value put where a lookup found its key, one put with no
+/// lookup to go by, a new key and one taken out go back on a crash, and stay at a normal end.
+#[test]
+fn keys_in_place_put_under_a_locks_log_go_back_on_a_crash_and_stay_at_an_end() {
+    let pairs = |held: &[(i64, i64, i64)]| {
+        dict_of(held.iter().map(|(cost, from, n)| (a_visit(*cost, *from), Value::Int(*n))).collect())
+    };
+    let was = pairs(&[(1, 2, 10), (3, 4, 20), (5, 6, 30)]);
+    for crashed in [true, false] {
+        started_with_a_holder_of(super::numbered_shape(0).unwrap());
+        let (cell, dict) = locked_with(signed(keyed(0, &was)));
+        // Where the second entry is: after the header, the slots and an entry of four words.
+        let slots = word(dict, 4) + 1;
+        let second = dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + slots + 4);
+        buffer_key(3, 4);
+        assert_eq!(with(|state| super::set_at_entry(state, dict, second, &[3, 4], 21)), Some(dict));
+        assert_eq!(super::set_by_key(dict, second, 22), dict);
+        // An entry that isn't the key's is no matter: the key is looked for.
+        assert_eq!(with(|state| super::set_at_entry(state, dict, second, &[1, 2], 11)), None);
+        buffer_key(1, 2);
+        assert_eq!(super::set_by_key(dict, second, 11), dict);
+        buffer_key(7, 8);
+        assert_eq!(super::set_by_key(dict, 0, 41), dict);
+        buffer_key(5, 6);
+        assert_eq!(super::pop_by_key(dict, 0, 0), dict);
+        assert_eq!(super::popped(), 30);
+        let changed = pairs(&[(1, 2, 11), (3, 4, 22), (7, 8, 41)]);
+        assert_eq!(read(unsigned(dict)), changed);
+        ended(cell, crashed);
+        let (now, count) = held_by(cell);
+        assert_eq!(now, if crashed { was.clone() } else { changed }, "crashed: {crashed}");
+        assert_eq!(count, 1, "crashed: {crashed}");
+        finish();
+    }
+}
+
+/// An int's value put by where a lookup found it, under a lock whose log marked the dict, is written
+/// there with no second search, and goes back on a crash. A dict of values in place, even of one
+/// word, isn't put to so: that's the wrong call.
+#[test]
+fn a_value_put_where_an_int_key_was_found_is_written_there() {
+    let was = dict_of(vec![(Value::Int(7), Value::Int(10)), (Value::Int(8), Value::Int(20))]);
+    let changed = |last| dict_of(vec![(Value::Int(7), Value::Int(10)), (Value::Int(8), Value::Int(last))]);
+    let second = |dict| dict + 8 * (i64::try_from(super::DICT_HEADER_WORDS).unwrap() + word(dict, 4) + 1 + 3);
+    let plain = shape(1, Word::Int, Word::Int).unwrap();
+    for crashed in [true, false] {
+        started_with_a_holder_of(plain);
+        let (cell, dict) = locked_with(with(|state| super::write(state, plain, &was)).unwrap());
+        let entry = second(dict);
+        assert_eq!(with(|state| super::set_at_entry(state, dict, entry, &[8], 21)), Some(dict));
+        assert_eq!(super::set_found(dict, entry, 8, 22), dict);
+        assert_eq!(read(unsigned(dict)), changed(22));
+        ended(cell, crashed);
+        assert_eq!(held_by(cell), (changed(if crashed { 20 } else { 22 }), 1), "crashed: {crashed}");
+        finish();
+    }
+    let wide = shape(1, Word::Int, Word::InPlace(0)).unwrap();
+    let step = |at| {
+        let fields = vec![(Rc::from("at"), Value::Int(at))];
+        let (type_name, case) = (Rc::from("Step"), None);
+        let step = Instance { type_name, case, fields, is_error: false, cause: None, notes: None };
+        Value::Instance(Rc::new(step))
+    };
+    let holder = named("Holder", vec![("by_key", Element::Boxed(usize::try_from(wide).unwrap()))]);
+    let tables = Tables {
+        shapes: vec![Rc::new(holder), Rc::new(Element::Str)],
+        elements: vec![Rc::new(named("Step", vec![("at", Element::Int)]))],
+        str_shape: 1,
+        ..Tables::default()
+    };
+    start(tables, crate::Inputs::default());
+    let was = dict_of(vec![(Value::Int(7), step(1)), (Value::Int(8), step(2))]);
+    let (cell, dict) = locked_with(with(|state| super::write(state, wide, &was)).unwrap());
+    let entry = second(dict);
+    assert_eq!(with(|state| super::set_at_entry(state, dict, entry, &[8], 21)), None);
+    assert_eq!(read(unsigned(dict)), was);
+    ended(cell, false);
+    finish();
+}
+
+/// A dict that can't be made, as one pair's key or value is of the wrong kind, leaves nothing of
+/// that pair either: the block of the one that was right was left behind.
+#[test]
+fn a_pair_of_which_one_part_is_wrong_leaves_nothing_of_the_other() {
+    started();
+    let before = live();
+    let (number, text) = (Value::Int(1), Value::str(LONG));
+    let point = a_point(1, LONG, &[1]);
+    let kinds = [
+        (Word::Text, Word::Str, (number.clone(), text.clone())),
+        (Word::Text, Word::Str, (text.clone(), number.clone())),
+        (Word::Str, Word::Int, (text.clone(), text.clone())),
+        (Word::Text, Word::InPlace(0), (number.clone(), point)),
+        (Word::Text, Word::InPlace(0), (text, number)),
+    ];
+    for (key, value, pair) in kinds {
+        let shape = shape(0, key, value).unwrap();
+        assert_eq!(with(|state| super::write(state, shape, &dict_of(vec![pair]))), None);
+        assert_eq!(live(), before, "{key:?} {value:?}");
+    }
+    // A number is only a number, whatever block it might be the address of.
+    let text = with(|state| heap::text_from_bytes(state, LONG.as_bytes(), LONG.len()));
+    let shape = shape(0, Word::Int, Word::Int).unwrap();
+    let pair = (Value::str(LONG), Value::Int(signed(unsigned(text))));
+    assert_eq!(with(|state| super::write(state, shape, &dict_of(vec![pair]))), None);
+    audited(&[unsigned(text)]);
+    let_go(unsigned(text));
+    assert_eq!(live(), before);
     finish();
 }

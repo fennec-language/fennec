@@ -1,7 +1,8 @@
 # Structs with no words, one with no fields and one whose only field is such a struct, as a dict's
-# values and keys, in a list and in a set. Each is held as a block of its own with
+# values and keys, in a list and in a set. As a value each is held as a block of its own with
 # nothing past its header, and a copy of one into its block wrote a word past the block's end
-# (#2764). Two such keys are the same key.
+# (#2764). As a key it's held in the dict's entry, taking no words there. Two such keys are the
+# same key.
 struct Marker:
     pass
 

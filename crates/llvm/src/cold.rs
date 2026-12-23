@@ -17,10 +17,11 @@ use std::collections::BTreeMap;
 
 /// The runtime's functions that only a failing check, or a failure on its way out, calls, and the
 /// one that reads a character the program's own code doesn't: of a short text that isn't ASCII.
-const SELDOM: [&str; 10] = [
+const SELDOM: [&str; 11] = [
     "fennec_at_call",
     "fennec_dict_missing",
     "fennec_dict_missing_header",
+    "fennec_dict_missing_key",
     "fennec_fail",
     "fennec_no_case",
     "fennec_no_match",

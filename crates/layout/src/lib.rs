@@ -6,6 +6,7 @@
 // emits, or the order it checks in, differ from run to run. Iterate a sorted copy or a BTreeMap.
 #![deny(clippy::iter_over_hash_type)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -322,9 +323,7 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
         }
         Ty::List(item) => Element::List(Rc::new(describe(layouts, item.ty())?)),
         Ty::Dict(key, value) => {
-            let str_shape = numbering.str_shape();
-            let shape = dicts::shape(str_shape, key, layouts.dict_value_for_runtime(value))?;
-            Element::Boxed(usize::try_from(shape).ok()?)
+            Element::Boxed(usize::try_from(numbering.dict_shape(layouts, (key, value))?).ok()?)
         }
         Ty::Struct(id) => {
             let layout = layouts.get(id)?;
@@ -354,6 +353,9 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
 pub struct Numbering {
     kept: Vec<u32>,
     numbers: HashMap<u32, u64>,
+    /// The keys and values of the dicts asked for whose keys are held in place, as the runtime
+    /// knows them, in the order each was first asked for: the number its shape goes by.
+    dicts: RefCell<Vec<(Word, Word)>>,
 }
 
 impl Numbering {
@@ -362,7 +364,7 @@ impl Numbering {
     pub fn all(layouts: &Layouts) -> Numbering {
         let kept: Vec<u32> = (0..layouts.len()).filter_map(|id| u32::try_from(id).ok()).collect();
         let numbers = kept.iter().map(|id| (*id, u64::from(*id))).collect();
-        Numbering { kept, numbers }
+        Numbering { kept, numbers, dicts: RefCell::default() }
     }
 
     /// The layouts `used` names and every one their fields, cases, items and dicts hold,
@@ -384,7 +386,7 @@ impl Numbering {
         let kept: Vec<u32> = kept.into_iter().collect();
         let numbers =
             kept.iter().enumerate().filter_map(|(at, id)| Some((*id, u64::try_from(at).ok()?))).collect();
-        Numbering { kept, numbers }
+        Numbering { kept, numbers, dicts: RefCell::default() }
     }
 
     /// A layout's shape number, if the image has it.
@@ -397,6 +399,20 @@ impl Numbering {
     #[must_use]
     pub fn str_shape(&self) -> u64 {
         u64::try_from(self.kept.len()).unwrap_or(0)
+    }
+
+    /// The shape number of dicts with these keys and values.
+    fn dict_shape(&self, layouts: &Layouts, (key, value): (Word, Word)) -> Option<u64> {
+        let (key, value) = (layouts.dict_word_for_runtime(key), layouts.dict_word_for_runtime(value));
+        if !matches!(key, Word::InPlace(_)) {
+            return dicts::shape(self.str_shape(), key, value);
+        }
+        let mut known = self.dicts.borrow_mut();
+        let number = known.iter().position(|dict| *dict == (key, value)).unwrap_or_else(|| {
+            known.push((key, value));
+            known.len() - 1
+        });
+        dicts::numbered_shape(number)
     }
 }
 
@@ -546,10 +562,10 @@ impl<'l> Registry<'l> {
         }
     }
 
-    /// Strings' shape number in these tables, after every layout's they have.
+    /// The shape number of dicts with these keys and values, which `fennec_dict_new` takes.
     #[must_use]
-    pub fn str_shape(&self) -> u64 {
-        self.tables.str_shape
+    pub fn dict_shape(&self, words: (Word, Word)) -> Option<u64> {
+        self.numbering.dict_shape(self.layouts, words)
     }
 
     /// The number of a string literal, which `fennec_aot_literal` takes.
@@ -566,13 +582,17 @@ impl<'l> Registry<'l> {
     /// The finished tables, for a program's image.
     #[must_use]
     pub fn finish(self) -> Tables {
-        self.tables
+        Tables { dicts: self.numbering.dicts.into_inner(), ..self.tables }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Layouts, ListItem, Registry, Ty};
+    use fennec_check::Type;
+    use fennec_rt::embed::dicts::numbered_shape;
+    use fennec_rt::packed::Element;
+
+    use super::{Layouts, ListItem, Registry, Ty, Word, Written, describe};
 
     #[test]
     fn each_kind_and_string_gets_one_number() {
@@ -587,5 +607,37 @@ mod tests {
         assert_eq!(registry.shape(Ty::Str), Some(0));
         let tables = registry.finish();
         assert_eq!((tables.elements.len(), tables.strings.len(), tables.shapes.len()), (2, 2, 1));
+    }
+
+    /// Each kind of dict that holds its keys in its entries gets a number the first time it's
+    /// asked for, and the runtime's tables say what its keys and values are. A dict of any other
+    /// keys has the shape its key and value make, and takes no number.
+    #[test]
+    fn a_dict_that_holds_its_keys_in_its_entries_is_known_by_a_number() {
+        let cell = Type::Named("Cell".to_owned());
+        let of = |fields| vec![("Cell".to_owned(), Written::Struct(fields))];
+        let layouts = Layouts::from_definitions(&of(vec![("x".to_owned(), Type::Int, None)]));
+        let dict = |key: &Type, value: Type| {
+            let ty = layouts.ty(&Type::Dict(Box::new(key.clone()), Box::new(value)));
+            let Ty::Dict(key, value) = ty else { panic!("{ty:?}") };
+            (key, value)
+        };
+        let (ints, bools) = (dict(&cell, Type::Int), dict(&cell, Type::Bool));
+        let plain = dict(&Type::Int, Type::Int);
+        let registry = Registry::new(&layouts);
+        assert_eq!(registry.dict_shape(ints), numbered_shape(0));
+        assert_eq!(registry.dict_shape(bools), numbered_shape(1));
+        assert_eq!(registry.dict_shape(ints), numbered_shape(0));
+        assert_eq!(registry.dict_shape(plain), super::dicts::shape(1, Word::Int, Word::Int));
+        let boxed = |shape: Option<u64>| Some(Element::Boxed(usize::try_from(shape.unwrap()).unwrap()));
+        assert_eq!(describe(&layouts, Ty::Dict(ints.0, ints.1)), boxed(numbered_shape(0)));
+        assert_eq!(registry.shape(Ty::Str), Some(1));
+        let tables = registry.finish();
+        let key = layouts.dict_word_for_runtime(ints.0);
+        assert!(matches!(key, Word::InPlace(_)));
+        assert_eq!(tables.dicts, [(key, Word::Int), (key, Word::Bool)]);
+        // What a build goes by to tell whether anything's laid out anew says which keys these are.
+        let floats = Layouts::from_definitions(&of(vec![("x".to_owned(), Type::Float, None)]));
+        assert_ne!(layouts.whole_fingerprint(), floats.whole_fingerprint());
     }
 }

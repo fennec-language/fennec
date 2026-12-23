@@ -141,6 +141,19 @@ fn a_launch_with_no_inbox_has_nothing_to_name() {
             vec!["answer"],
             vec![value.to_owned()],
         ),
+        // The channel shown takes what the task gives, or an int where it gives nothing.
+        (
+            "launch(() => \"owl\")? as answer",
+            "stdout.print(answer)",
+            vec!["answer"],
+            vec![value.replace("[int]", "[str]")],
+        ),
+        (
+            "launch(() => stdout.print(1))? as answer",
+            "stdout.print(answer)",
+            vec!["answer"],
+            vec![value.to_owned()],
+        ),
         ("launch(() => 6 * 7)? as task", "pass", vec!["task"], vec![off("task")]),
         ("launch(() => 6 * 7)? as _", "pass", vec!["_"], vec![off("_")]),
         ("(launch(() => 6 * 7)?) as task", "pass", vec!["task"], vec!["take `as task` off".to_owned()]),
@@ -160,6 +173,12 @@ fn a_launch_with_no_inbox_has_nothing_to_name() {
         (
             "launch((inbox) => takes(inbox))? as taker, launch(() => 2)? as two",
             "taker.send(1) except Closed(): pass",
+            vec!["two"],
+            vec![alone.to_owned()],
+        ),
+        (
+            "launch((inbox) => takes(inbox))? as taker, launch(() => 2)? as two",
+            "pass",
             vec!["two"],
             vec![alone.to_owned()],
         ),

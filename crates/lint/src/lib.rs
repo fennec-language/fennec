@@ -210,7 +210,7 @@ pub fn kit_lints(module: &Module) -> Vec<Lint> {
 
 /// What the five lints that need the program's types find, from one typed check of it shared among
 /// them, rather than one each: `needless_conversions` and `double_lookups` when `trials` says to,
-/// then `stale_copies`, `self_compares` and `needless_elses`. The first two try their fixes by checking the program
+/// then `stale_copies`, `self_compares` and `unused_elses`. The first two try their fixes by checking the program
 /// again with them made, which a run leaves out so it never waits on that (#2315). A program
 /// none of them finds anything to ask about in isn't checked at all.
 #[must_use]
@@ -266,7 +266,7 @@ pub fn self_compares(module: &Module, sources: &Sources) -> Vec<Lint> {
 /// Every `items[0] else default` and `max(items) else default`, whose left side is never `None`, in
 /// a module that checks. It needs the types, so it's asked for as `self_compares` is.
 #[must_use]
-pub fn needless_elses(module: &Module) -> Vec<Lint> {
+pub fn unused_elses(module: &Module) -> Vec<Lint> {
     elses::of(module, &typed::Types::new(module))
 }
 

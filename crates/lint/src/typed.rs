@@ -1,5 +1,5 @@
 //! The types of a program's expressions, which `needless-conversion`, `double-lookup`,
-//! `stale-copy`, `self-compare` and `needless-else` read. Each lint asks only once it has found something to ask
+//! `stale-copy`, `self-compare` and `unused-else` read. Each lint asks only once it has found something to ask
 //! about, and the program is checked the first time one asks, once for all of them: before, each
 //! checked all of the program again for itself.
 

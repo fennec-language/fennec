@@ -1,4 +1,4 @@
-//! `needless-else`: `items[0] else default` and `max(items) else default`, whose left side is never
+//! `unused-else`: `items[0] else default` and `max(items) else default`, whose left side is never
 //! `None`. It gives a value or stops the program, so the default is never used, though it reads as
 //! if it were there for an empty list.
 
@@ -56,7 +56,7 @@ pub(crate) fn of(module: &Module, types: &Types<'_>) -> Vec<Lint> {
                 "check it first, as `items[0] if len(items) > 0 else 0`, or for a dict write `table.get(key) else 0`"
             };
             let message = format!("this is never None, so its `else` is never used: {stops}");
-            found.push(Lint::new("needless-else", Diagnostic::new(message, span).with_help(help)));
+            found.push(Lint::new("unused-else", Diagnostic::new(message, span).with_help(help)));
         }
     }
     found

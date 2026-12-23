@@ -4,7 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
-- **`needless-else` is a new lint,** for `names[0] else "none"` and `max(sizes) else 0`. The left side is never None: it stops the program when there's nothing there, so the `else` was never used, with nothing said.
+- **`unused-else` is a new lint,** for `names[0] else "none"` and `max(sizes) else 0`. The left side is never None: it stops the program when there's nothing there, so the `else` was never used, with nothing said.
 - **More of Python's and Rust's spellings are named in what's said,** `b"abc"`, `except return None`, `case .Moved(..)` and `type Pairs[T] = ...` among them, and a loop with two names over a list or a `Table` says to use `enumerate(names)` or `units.items()`. `whole ^ small` on an `int` and a `u8` says they don't mix, not that `^` works on ints.
 - **An arrow function can hold any number of the names around it.** One near the start of a function that held several texts, lists and structs together could stop the build with an internal error.
 - **A nested function that changes what it's given can call itself,** as `def visit(at: int, ref seen: set[int]):` inside another function does, and can be called from another nested function, an arrow function or a generator. Those checked, then stopped the build.

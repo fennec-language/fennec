@@ -771,10 +771,17 @@ impl Conn {
             if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
                 return;
             }
+            #[cfg(test)]
+            std::thread::sleep(LINGER_READ_TAKES.get());
             let read = locked(&self.stream).read(&mut sink);
             match read {
                 Ok(0) => return,
-                Ok(_) => {}
+                // More may be here already, for as long as it lingers, so it makes way as it goes.
+                // It parked only when a read would block, so a client sending flat out kept its
+                // worker for the 2 seconds, and nothing else on it ran (found 2026-12-22).
+                Ok(_) => {
+                    task_tick();
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     // A client that's gone quiet has nothing more on the way.
                     let quiet = Until::after(Some(LINGER_QUIET));
@@ -3236,6 +3243,13 @@ fn blocking_jobs_change(from: std::thread::ThreadId, by: i64) {
 pub(crate) fn blocking_jobs_of(thread: std::thread::ThreadId) -> (i64, i64) {
     let jobs = BLOCKING_JOBS.lock().unwrap_or_else(PoisonError::into_inner);
     jobs.as_ref().and_then(|jobs| jobs.get(&thread).copied()).unwrap_or((0, 0))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How long each read of a linger on this thread takes more than it would: for a test whose
+    /// client has to send faster than the server reads, on any machine.
+    pub(super) static LINGER_READ_TAKES: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
 /// How long a task runs before it makes way for others on its worker, at the next tick.

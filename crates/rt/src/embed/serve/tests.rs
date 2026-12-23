@@ -1123,6 +1123,43 @@ fn a_round_that_never_waits_makes_way_for_a_connection_that_arrives_meanwhile() 
     });
 }
 
+/// A round lingering on a client that sends flat out makes way as it reads, so on a single worker
+/// another connection is answered long before the linger's 2 seconds are up. Its reads never found
+/// the client quiet, and only then did it park, so the other waited for all of them. The reads are
+/// slowed, so the server never catches up with the client: on Linux it does, now and then.
+#[test]
+fn a_round_lingering_on_a_client_sending_flat_out_makes_way_for_other_connections() {
+    let lingers_or_pongs: Handler = Arc::new(|conn: Conn| {
+        let line = conn.read_line(None).ok().flatten().unwrap_or_default();
+        let _ = conn.write(b"pong\n");
+        if line == b"linger" {
+            super::LINGER_READ_TAKES.set(Duration::from_micros(200));
+            conn.linger();
+        }
+        0
+    });
+    run(1, &lingers_or_pongs, move |address| {
+        let mut flooding = std::net::TcpStream::connect(address).unwrap();
+        flooding.write_all(b"linger\n").unwrap();
+        let mut back = String::new();
+        BufReader::new(flooding.try_clone().unwrap()).read_line(&mut back).unwrap();
+        assert_eq!(back, "pong\n");
+        let answered = std::time::Instant::now();
+        let sending = std::thread::spawn(move || {
+            let sent = vec![b'x'; 256 * 1024];
+            while answered.elapsed() < Duration::from_secs(10) && flooding.write(&sent).is_ok() {}
+            answered.elapsed()
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let asked = std::time::Instant::now();
+        assert_eq!(ask(address, "ping").as_deref(), Some("pong\n"));
+        let waited = asked.elapsed();
+        let let_go = sending.join().unwrap();
+        assert!(let_go >= crate::stdlib::net::LINGER, "it lingered only {let_go:?}");
+        assert!(waited < Duration::from_secs(1), "the other connection waited {waited:?}");
+    });
+}
+
 /// A served connection with TLS: its handshake is done before its round runs, its reads and writes
 /// go through it, and one that fails its handshake closes without its round running.
 mod tls {

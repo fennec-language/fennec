@@ -95,7 +95,8 @@ jobs:
         if: steps.listed.outputs.mutants != '0'
         run: |
           grep -q '^+++ b/crates/fuzz/' changes.diff || exit 0
-          cargo build --locked -p fennec -p fennec-runtime
+          # With `std-private`, so `fennec-std-tests`, which the `postgres` reader is built with, is too.
+          cargo build --locked -p fennec -p fennec-runtime --features fennec/std-private
           for features in threads audit threads,audit; do
             dir="target/${features//,/-}"
             name="fennec_runtime_${features//,/_}"
@@ -104,7 +105,7 @@ jobs:
           done
           # In a folder of its own: the baseline's build could put another `fennec` in Cargo's.
           mkdir "$RUNNER_TEMP/fennec"
-          cp target/debug/fennec target/debug/libfennec_runtime*.a "$RUNNER_TEMP/fennec"
+          cp target/debug/fennec target/debug/fennec-std-tests target/debug/libfennec_runtime*.a "$RUNNER_TEMP/fennec"
           echo "FENNEC=$RUNNER_TEMP/fennec/fennec" >> "$GITHUB_ENV"
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline

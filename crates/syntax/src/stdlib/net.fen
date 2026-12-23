@@ -1245,6 +1245,16 @@ def read_request(
         case .Refused(status, reason): return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
+    return whole_request(start_line, target, headers, body)
+
+## The request `start_line` opens, whose `target` is its path and query, as a program gets it, once
+## its `headers` and `body` are read.
+def whole_request(
+    start_line: RequestLine,
+    target: str,
+    headers: dict[str, str],
+    body: bytes,
+) -> RequestRead:
     keep = keeps(start_line.version, headers.get("connection") else "")
     mut path = target
     # Most targets have no query: they share one kept empty one, with no dict made for it.

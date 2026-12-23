@@ -1,0 +1,6 @@
+# There's no top-level shared state: neither a `shared` name nor a constant of a `shared` type.
+COUNT: shared int = 0
+# error: `COUNT` should be a shared int, but this is an int
+
+def main(stdout: Stdout):
+    stdout.print(1)

@@ -1023,6 +1023,12 @@ impl BinOp {
             | BinOp::Div
             | BinOp::FloorDiv
             | BinOp::Mod
+            | BinOp::Pow
+            | BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor
+            | BinOp::ShiftLeft
+            | BinOp::ShiftRight
             | BinOp::Lt
             | BinOp::Eq => Some(self.symbol()),
             _ => None,

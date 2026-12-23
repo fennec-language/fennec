@@ -1612,6 +1612,20 @@ mod tests {
             panic!("a line past the most was read")
         };
         assert_eq!(long, "a line the server sent is longer than 102,400 bytes");
+        // Lines within the most a line may be, coming to `size` bytes with the head's other lines.
+        let lines_to = |size: usize| {
+            let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
+            while size - answer.len() > 60_000 {
+                answer.extend_from_slice(format!("x-a: {}\r\n", "v".repeat(50_000)).as_bytes());
+            }
+            let left = size - answer.len() - "x-a: \r\n\r\n".len();
+            answer.extend_from_slice(format!("x-a: {}\r\n\r\n", "v".repeat(left)).as_bytes());
+            assert_eq!(answer.len(), size);
+            head_read_slowly(answer).0
+        };
+        assert!(lines_to(1_048_576).is_ok());
+        let Err(Failure::Other(much)) = lines_to(1_048_577) else { panic!("a head past the most was read") };
+        assert_eq!(much, "the server sent too much before the response's body");
     }
 
     use super::super::net::Failure;

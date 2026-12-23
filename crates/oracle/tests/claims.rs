@@ -35,6 +35,8 @@ fn every_claim_program_prints_its_written_output_in_the_oracle() {
         }
         match (&outcome.ended, stops) {
             (Ended::Exited(0), None) => {}
+            // A `main` that gives back 1 says nothing as it ends.
+            (Ended::Exited(1), Some(stops)) if stops.trim().is_empty() => {}
             (Ended::Stopped(said), Some(stops)) => {
                 for line in stops.lines().filter(|line| !line.trim().is_empty()) {
                     if !said.contains(line) {

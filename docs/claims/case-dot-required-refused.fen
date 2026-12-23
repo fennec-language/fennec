@@ -1,0 +1,20 @@
+# `.Case` is required when the type is known, in values and in `case` patterns. Ignoring a returned
+# value is an error.
+enum Light:
+    Red
+    Green
+
+def next(light: Light) -> Light:
+    return match light:
+        case Light.Red:
+            .Green
+        # error: the type here is known, so write this case as `.Red`
+        case .Green:
+            Light.Red
+        # error: the type here is known, so write `.Red` without `Light`
+
+def main(stdout: Stdout):
+    next(.Red)
+    # error: this gives back a Light, and nothing uses it
+    _ = next(.Green)
+    stdout.print("done")

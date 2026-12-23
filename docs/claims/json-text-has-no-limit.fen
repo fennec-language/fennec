@@ -1,0 +1,13 @@
+# JSON and TOML don't limit how long the text, a string or a collection is.
+from std import json, toml
+
+struct Notes:
+    all: list[str]
+
+def main(stdout: Stdout):
+    long = "x" * 10_000
+    notes = Notes(all=[long, long])
+    stdout.print(json.loads[Notes](json.dumps(notes))? == notes)
+    stdout.print(toml.loads[Notes](toml.dumps(notes))? == notes)
+    many = [i for i in range(5_000)]
+    stdout.print(json.loads[list[int]](json.dumps(many))? == many)

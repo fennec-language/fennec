@@ -1,0 +1,44 @@
+# A new failure raised inside `except` carries the words of the one handled as a note, under
+# `except why:` and under `except Case():` alike. `fail why` and `fail why.with_note(...)` raise the
+# same failure, with what it had.
+error Low:
+    reason: str
+
+error High:
+    reason: str
+
+    def message(self) -> str:
+        return f"high: {self.reason}"
+
+def low(at: int) -> int fails Low:
+    if at > 0: fail Low(reason="deep").with_note("first note")
+    return at
+
+def made(reason: str) -> High:
+    return High(reason=reason)
+
+def named(at: int) -> int fails High:
+    return low(at) except why: fail High(reason="named")
+
+def by_case(at: int) -> int fails High:
+    return low(at) except Low(): fail High(reason="by case")
+
+def helped(at: int) -> int fails High:
+    return low(at) except why: fail made("helped")
+
+def noted(at: int) -> int fails High:
+    return low(at) except why: fail High(reason="noted").with_note("one more")
+
+def again(at: int) -> int fails Low:
+    return low(at) except why: fail why
+
+def again_noted(at: int) -> int fails Low:
+    return low(at) except why: fail why.with_note(f"while at {at}")
+
+def main(stdout: Stdout):
+    _ = named(1) except why: stdout.print(why, why.notes())
+    _ = by_case(1) except why: stdout.print(why, why.notes())
+    _ = helped(1) except why: stdout.print(why, why.notes())
+    _ = noted(1) except why: stdout.print(why.reason, len(why.notes()))
+    _ = again(1) except why: stdout.print(why.reason, why.notes())
+    _ = again_noted(1) except why: stdout.print(why.reason, why.notes())

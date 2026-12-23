@@ -1,0 +1,10 @@
+# A field may use a keyword as its name, and a method can't.
+struct Plan:
+    if = 1
+
+    def for(self) -> int:
+        # error: expected a function name, found `for`
+        return self.if
+
+def main(stdout: Stdout):
+    stdout.print(Plan().for())

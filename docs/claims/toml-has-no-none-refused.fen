@@ -1,0 +1,14 @@
+# A `None` in a list, a dict's value or a tuple can't be written in TOML: it's a compile error.
+from std import toml
+
+struct Inventory:
+    slots: list[int?]
+
+struct Pair:
+    held: (int, str?)
+
+def main(stdout: Stdout):
+    stdout.print(toml.dumps(Inventory(slots=[1, None])))
+    # error: TOML has no None, so it can write one only as a field's value
+    stdout.print(toml.dumps(Pair(held=(1, None))))
+    # error: TOML has no None, so it can write one only as a field's value

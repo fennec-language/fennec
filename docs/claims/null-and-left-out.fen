@@ -1,0 +1,32 @@
+# A JSON `null` is a value, and a field left out is missing. A default fills only a field left out. A
+# field that isn't optional fails on `null`, default or not, and an optional one holds `None` for it
+# even when its default is something else.
+from std import json
+
+struct Point:
+    x: int
+    note: str?
+    y = 7
+    name: str? = "origin"
+
+def tried(text: str, stdout: Stdout):
+    point = json.loads[Point](text) except why:
+        words = f"{why}"
+        for said in [
+            "`x` should be an int, but it's null",
+            "`y` should be an int, but it's null",
+            "`x` is missing",
+        ]:
+            if said in words:
+                stdout.print(said)
+        return
+    stdout.print(point)
+
+def main(stdout: Stdout):
+    tried("{\"x\": 1}", stdout)
+    tried("{\"x\": 1, \"name\": null, \"note\": null}", stdout)
+    tried("{\"x\": null}", stdout)
+    tried("{\"x\": 1, \"y\": null}", stdout)
+    tried("{\"y\": 1}", stdout)
+    point = Point(x=1, name=None, note=None)
+    stdout.print(json.loads[Point](json.dumps(point))? == point)

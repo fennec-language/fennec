@@ -1,0 +1,16 @@
+# A pipe is written where it is, where a plain file's new contents take its place whole. Unix only.
+def main(fs: Fs, process: Process, stdout: Stdout):
+    # what reads the pipe runs on past the shell that starts it, its outputs elsewhere
+    _ = process.run(
+        "sh",
+        ["-c", "rm -f a_pipe got; mkfifo a_pipe; (cat a_pipe > got; mv got read) >&- 2>&- &"],
+    )?
+    fs.write_text("a_pipe", "through the pipe")?
+    shown = process.run(
+        "sh",
+        [
+            "-c",
+            "while [ ! -f read ]; do sleep 0.01; done; cat read; test -p a_pipe && echo , still a pipe",
+        ],
+    )?
+    stdout.print(shown.stdout.strip())

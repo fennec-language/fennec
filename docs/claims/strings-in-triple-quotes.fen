@@ -1,0 +1,31 @@
+# A string in `"""`s keeps its newlines but the one right after it opens. A closing `"""` on its own line
+# takes its spaces off every line, and closing after text takes nothing off.
+def main(stdout: Stdout):
+    name = "kit"
+    first = """
+    one
+      two
+
+    three
+    """
+    stdout.print(first == "one\n  two\n\nthree\n")
+    second = """top
+      kept
+    """
+    stdout.print(second == "top\n  kept\n")
+    third = """
+      left as it is
+    done"""
+    stdout.print(third == "      left as it is\n    done")
+    fourth = f"""
+    hello {name}\t\"quoted\" \"\"\"
+    """
+    stdout.print(fourth == "hello kit\t\"quoted\" \"\"\"\n")
+    fifth = r"""
+    a\n{name}
+    """
+    stdout.print(fifth == "a\\n{name}\n")
+    sixth = t"""
+    dear {name}
+    """
+    stdout.print(sixth.strings == ["dear ", "\n"])

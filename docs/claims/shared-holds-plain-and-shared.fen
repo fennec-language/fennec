@@ -1,0 +1,29 @@
+# A `shared` value holds plain values and other `shared` values, and a tree uses a `Table` and
+# `Id`s.
+from std.collections import Id, Table
+
+struct Node:
+    name: str
+    children = list[Id[Node]]()
+
+struct Bank:
+    name: str
+    accounts = dict[str, shared int]()
+
+def main(stdout: Stdout):
+    shared ana = 5
+    shared bank = Bank(name="den")
+    lock bank as ref held:
+        held.accounts["ana"] = ana
+    lock ana as ref balance:
+        balance += 1
+    stdout.print(bank)
+
+    mut nodes = Table[Node]()
+    leaf = nodes.add(Node(name="leaf"))
+    root = nodes.add(Node(name="root", children=[leaf]))
+    shared tree = nodes
+    lock tree as ref held:
+        held[leaf].name = "changed"
+    lock tree as held:
+        stdout.print(held[held[root].children[0]].name)

@@ -1,0 +1,30 @@
+# `where` rules run again on load, and unknown fields are refused unless `extra=` says otherwise. A key
+# given twice fails, naming it. Every load makes a fresh value.
+from std import json, toml
+
+struct Settings:
+    volume: int where volume <= 10
+
+    # what a program does to one load never reaches another
+    def louder(ref self):
+        self.volume += 1
+
+def tried(text: str, stdout: Stdout):
+    found = json.loads[Settings](text) except why:
+        stdout.print("refused", "volume" in f"{why}" or "color" in f"{why}")
+        return
+    stdout.print(found)
+
+def main(stdout: Stdout):
+    tried("{\"volume\": 9}", stdout)
+    tried("{\"volume\": 11}", stdout)
+    tried("{\"volume\": 1, \"color\": 2}", stdout)
+    text = "{\"volume\": 1, \"color\": 2}"
+    mut first = json.loads[Settings](text, extra=.Ignore)?
+    second = json.loads[Settings](text, extra=.Ignore)?
+    first.louder()
+    stdout.print(first, second)
+    _ = toml.loads[Settings]("volume = 1\ncolor = 2\n") except why:
+        stdout.print("refused", "color" in f"{why}")
+    _ = json.loads[dict[str, int]]("{\"a\": 1, \"a\": 2}") except why:
+        stdout.print("the text has `a` twice" in f"{why}")

@@ -1,0 +1,5 @@
+# A program can't call C: `extern` and `unsafe` are reserved, and not in the language.
+def main(stdout: Stdout):
+    extern = 1
+    # error: `extern` is reserved: Fennec code has no `extern` or `unsafe`
+    stdout.print(extern)

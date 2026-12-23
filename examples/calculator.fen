@@ -39,7 +39,7 @@ def fold(calc: Calc) -> Calc:
         case other: return other
 
 def grow(depth: int, seed: int) -> Calc:
-    if depth == 0: return Calc.Arg if seed % 3 == 0 else .Lit(seed % 7)
+    if depth == 0: return .Arg if seed % 3 == 0 else .Lit(seed % 7)
     left_side = grow(depth - 1, seed=seed * 5 + 1)
     right_side = grow(depth - 1, seed=seed * 3 + 2)
     match seed % 6:

@@ -1,0 +1,41 @@
+# Reading a path as checked is refused after what could change it: an assignment to it or to what holds
+# it, a `ref` call given what holds it, or a method taking `ref self` on it.
+struct Cell:
+    health: int
+
+struct Holder:
+    cell: Cell?
+
+    def clear(ref self):
+        self.cell = None
+
+def empty(ref holder: Holder):
+    holder.cell = None
+
+def first(cell: Cell?, stdout: Stdout):
+    mut holder = Holder(cell=cell)
+    if holder.cell is not None:
+        holder.cell = cell
+        stdout.print(holder.cell.health)
+        # error: this might be None
+
+def second(cell: Cell?, stdout: Stdout):
+    mut holder = Holder(cell=cell)
+    if holder.cell is not None:
+        holder = Holder(cell=cell)
+        stdout.print(holder.cell.health)
+        # error: this might be None
+
+def third(cell: Cell?, stdout: Stdout):
+    mut holder = Holder(cell=cell)
+    if holder.cell is not None:
+        empty(ref holder)
+        stdout.print(holder.cell.health)
+        # error: this might be None
+
+def fourth(cell: Cell?, stdout: Stdout):
+    mut holder = Holder(cell=cell)
+    if holder.cell is not None:
+        holder.clear()
+        stdout.print(holder.cell.health)
+        # error: this might be None

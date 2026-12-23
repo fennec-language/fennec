@@ -1,0 +1,12 @@
+# A cleanup that crashes as a crash passes is said, and the first crash is the one that goes on.
+def handle(stdout: Stdout, name: str) -> with str:
+    numbers = [1]
+    lend name except:
+        stdout.print(f"undo {name}")
+        if name == "inner":
+            stdout.print(numbers[len(name)])
+
+def main(stdout: Stdout):
+    empty = dict[str, int]()
+    with handle(stdout, "outer") as _, handle(stdout, "inner") as _:
+        stdout.print(empty["first"])

@@ -1,0 +1,10 @@
+# A parameter with a default is passed by name, and a literal default gives it its type. An empty
+# collection's default is its constructor.
+def scan(rows: list[str], limit = 8, items = list[str](), scale = 1.5, loud = False) -> str:
+    text = f"{len(rows[:limit]) + 0} {items} {scale / 2.0}"
+    return text.upper() if loud else text
+
+def main(stdout: Stdout):
+    rows = ["x" for _ in range(20)]
+    stdout.print(scan(rows))
+    stdout.print(scan(rows, limit=3, items=["y"], scale=3.0, loud=True))

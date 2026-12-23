@@ -1,0 +1,7 @@
+# `?` and `.expect("reason")` nest anywhere in a line.
+def total(a_text: str, b_text: str) -> int fails InvalidValue:
+    return max(int.parse(a_text)? + int.parse(b_text)?, int.parse("3").expect("3 is a number"))
+
+def main(stdout: Stdout):
+    stdout.print(total("1", "1")?, total("4", "5")?)
+    stdout.print(total("4", "x")? + 1)

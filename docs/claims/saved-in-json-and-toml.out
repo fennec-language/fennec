@@ -1,0 +1,5 @@
+{"name": "home", "place": [1, "a"], "shape": {"Circle": {"radius": 1.0}}, "mood": "Calm", "other": {"Angry": {"level": 3}}, "owner": null}
+True
+False True True
+True
+True

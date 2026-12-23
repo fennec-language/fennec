@@ -1,0 +1,22 @@
+# `x is not None` holds for a field path until something could change it. A change inside it, or to a
+# field beside it, leaves it checked.
+struct Cell:
+    health: int
+
+struct Holder:
+    cell: Cell?
+    count = 0
+
+    def tick(ref self):
+        self.count += 1
+
+def main(stdout: Stdout):
+    mut holder = Holder(cell=Cell(health=3))
+    if holder.cell is not None:
+        holder.cell.health += 1
+        holder.count += 1
+        stdout.print(holder.cell.health, holder.count)
+    shared count = 0
+    if holder.cell is not None:
+        lock count as ref held: held += 1
+        stdout.print(holder.cell.health)

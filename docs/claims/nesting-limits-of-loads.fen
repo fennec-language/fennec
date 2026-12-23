@@ -1,0 +1,17 @@
+# JSON and TOML nest at most 500 deep. Past it a load fails with something its caller can handle.
+from std import json, toml
+
+struct Nested:
+    inner: list[Nested]
+
+def nested(depth: int) -> str:
+    return "{\"inner\": [" * depth + "]}" * depth
+
+def main(stdout: Stdout):
+    # each level is an object and a list
+    _ = json.loads[Nested](nested(250))?
+    stdout.print("500 deep loads")
+    _ = json.loads[Nested](nested(251)) except why: stdout.print("past it:", "500" in f"{why}")
+    _ = toml.loads[dict[str, Nested]]("a = " + "[" * 600) except why: stdout.print(
+        "500" in f"{why}",
+    )

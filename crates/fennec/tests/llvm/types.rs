@@ -2282,3 +2282,19 @@ fn a_type_parameter_calls_its_types_function() -> std::io::Result<()> {
     assert_eq!(ours.0, "7 other\n7 2\n");
     Ok(())
 }
+
+/// What's written where its type is known takes that type: a case with a leading dot after `else`
+/// and on either side of a one-line `if`, a number where an optional or a failing sized type goes,
+/// and a function and an enum's case a `shared` value holds. Each was refused or stopped the
+/// compiler.
+#[test]
+fn what_is_written_where_its_type_is_known_takes_that_type() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    super::common::prints_holding_nothing(
+        "written_where_known",
+        include_str!("../fixtures/written_where_its_type_is_known.fen"),
+        include_str!("../fixtures/written_where_its_type_is_known.out"),
+    )
+}

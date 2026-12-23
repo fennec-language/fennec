@@ -1,0 +1,36 @@
+# A file made by `fs.create` goes in beside its path and takes the path's place when its block ends,
+# and a block that fails leaves the old file. `durable=False` still never shows half of it, for
+# `fs.create` and `write_text`. A file that may not be there yet is read with
+# `read_text_if_present` and an `else`. A file's own methods fail with no path.
+def saved(fs: Fs, text: str, durable: bool, breaks: bool) -> str fails IoError:
+    with fs.create("swap.txt", durable=durable)? as file:
+        file.write_text(text[:2])?
+        file.flush()?
+        file.sync()?
+        during = fs.read_text_if_present("swap.txt")? else "nothing"
+        if breaks: fail .Other(reason=f"stopped with {during} there")
+        file.write_text(text[2:])?
+        return during
+    return "never"
+
+def misused(fs: Fs) fails IoError:
+    with fs.open("swap.txt")? as file:
+        file.write_text("no")?
+
+def main(stdout: Stdout, fs: Fs) fails IoError:
+    missing = fs.read_text_if_present("swap.txt")? else ""
+    stdout.print([missing])
+    for durable in [True, False]:
+        stdout.print(saved(fs, f"first {durable}", durable=durable, breaks=False)?)
+        stdout.print(fs.read_text("swap.txt")?)
+    _ = saved(fs, "second", durable=True, breaks=True) except why:
+        stdout.print(why)
+    stdout.print(fs.read_text("swap.txt")?)
+    fs.write_text("swap.txt", "third", durable=False)?
+    stdout.print(fs.read_text("swap.txt")?)
+    misused(fs) except why:
+        stdout.print("swap.txt" in why.message())
+    folder = fs.read_text_if_present(".") except why:
+        stdout.print(f"a folder isn't nothing: {why}")
+        return
+    stdout.print(folder)

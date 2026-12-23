@@ -719,15 +719,16 @@ pub(crate) fn article(name: &str) -> String {
 }
 
 /// Whether a name is said starting with a vowel, which takes "an": by its first letter, but for
-/// the cheap common cases where the sound differs. `Unit`, `Union`, `User` and `Url` start with
-/// "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes "an".
+/// the cheap common cases where the sound differs. `Unit`, `Union`, `User`, `Url` and `UdpSocket`
+/// start with "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes
+/// "an".
 pub(crate) fn starts_with_a_vowel_sound(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // "uni" says "you" before most letters, as `Unit`, `Union` and `Unique`, but not in `un-`
     // words that begin "unin" and "unim".
     let you = lower.starts_with("uni") && !lower.starts_with("unin") && !lower.starts_with("unim");
     let says_you = you
-        || ["use", "usa", "usu", "uti", "uri", "url", "utf", "uuid", "eu"]
+        || ["use", "usa", "usu", "uti", "uri", "url", "utf", "udp", "uuid", "eu"]
             .iter()
             .any(|start| lower.starts_with(start));
     if says_you || lower.starts_with("one") || lower.starts_with("once") {
@@ -753,6 +754,7 @@ mod said_with {
             ("User", "a User"),
             ("Url", "a Url"),
             ("Uuid", "a Uuid"),
+            ("UdpSocket", "a UdpSocket"),
             ("OneShot", "a OneShot"),
             ("Euro", "a Euro"),
             ("Hour", "an Hour"),

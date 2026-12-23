@@ -1,0 +1,56 @@
+# With its default limits `std.pack` holds a text or `bytes` to 16,000,000 bytes, a load to 16,000,000
+# items in all and to 65,536 that take no bytes, and nesting to 64. `Limits` given to `loads` changes
+# them.
+from std import pack
+
+struct Empty:
+    @skip
+    left_out = 0
+
+struct Nested:
+    inner: Nested? = None
+
+def fits[T: Deserializable](data: bytes, limits: pack.Limits) -> bool:
+    _ = pack.loads[T](data, limits=limits) except ParseError(): return False
+    return True
+
+def nested(depth: int) -> Nested:
+    mut value = Nested()
+    for _ in range(depth - 1):
+        value = Nested(inner=value)
+    return value
+
+def main(stdout: Stdout):
+    usual = pack.Limits()
+    most = "x" * 16_000_000
+    stdout.print(
+        fits[str](pack.dumps(most), limits=usual),
+        fits[str](pack.dumps(most + "x"), limits=usual),
+    )
+    data = most.encode()
+    stdout.print(
+        fits[bytes](pack.dumps(data), limits=usual),
+        fits[bytes](pack.dumps(data + bytes([1])), limits=usual),
+    )
+    items = [i < 5 for i in range(16_000_001)]
+    stdout.print(
+        fits[list[bool]](pack.dumps(items[1:]), limits=usual),
+        fits[list[bool]](pack.dumps(items), limits=usual),
+    )
+    # half of them in each of two lists is as many in all
+    halves = [items[:8_000_001], items[8_000_001:]]
+    stdout.print(fits[list[list[bool]]](pack.dumps(halves), limits=usual))
+    empties = [Empty() for _ in range(65_537)]
+    stdout.print(
+        fits[list[Empty]](pack.dumps(empties[1:]), limits=usual),
+        fits[list[Empty]](pack.dumps(empties), limits=usual),
+    )
+    stdout.print(
+        fits[Nested](pack.dumps(nested(64)), limits=usual),
+        fits[Nested](pack.dumps(nested(65)), limits=usual),
+    )
+    stdout.print(
+        fits[Nested](pack.dumps(nested(65)), limits=pack.Limits(depth=65)),
+        fits[str](pack.dumps("four"), limits=pack.Limits(length=3)),
+        fits[list[Empty]](pack.dumps(empties), limits=pack.Limits(empty=70_000)),
+    )

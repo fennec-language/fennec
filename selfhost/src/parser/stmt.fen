@@ -29,7 +29,7 @@ extend Parser:
             fail Diagnostic(
                 message="`except` goes after the call it handles",
                 span=self.span(),
-                help="write it on the call's line, as `x = f() except why:`, with the block under it",
+                help="write it on the call's line, as `x = f() except why:`, with the block under it, or a `case` arm under it for each failure",
             )
         if self.at_keyword("def"):
             function = self.function()?

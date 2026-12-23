@@ -1191,14 +1191,13 @@ impl Lowering<'_> {
         // so the block's changes are what the source's cleanup sees, or else a name of its own,
         // apart from the source's hidden ones.
         let lent_as = format!("{}__lent{}", held.name, self.made);
-        let exit = hidden("exit");
-        let returned = hidden("returned");
-        let failed = hidden("failed");
+        let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
+        let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
         if !replace_lend(&mut body, &mut |value, otherwise| {
             let mut block = block.to_vec();
             let (place, binding) = match &value.kind {
-                ExprKind::Name(place) => (place.clone(), None),
+                ExprKind::Name(place) if in_place => (place.clone(), None),
                 _ => (lent_as.clone(), Some(assign(&lent_as, value, true, None))),
             };
             given_as(&mut block, (split, names), &held.name, &place, at);
@@ -1691,6 +1690,104 @@ fn replace_lend(body: &mut Vec<Stmt>, with_block: &mut LentAs<'_>) -> bool {
         }
     }
     false
+}
+
+/// Whether the block uses what `def` lends under the source's own name for it, which is then made
+/// one that can change: the block may change it, as `fill(ref out)` does, whatever the source
+/// called it. A name the caller gave a `ref` parameter can change already, a function never
+/// changes, and a constant, whose name isn't hidden with `suffix`, is lent as a copy.
+fn lent_in_place(
+    def: &FnDef,
+    (written, body): (&mut [Stmt], &mut [Stmt]),
+    renamed: &[(String, String)],
+    suffix: &str,
+) -> bool {
+    let Some(lent) = lent_name(body) else { return true };
+    let mut given = def.params.iter().zip(renamed);
+    if lends_function(def) || given.any(|(param, (_, place))| param.is_mut && *place == lent) {
+        return true;
+    }
+    if !lent.ends_with(suffix) {
+        return false;
+    }
+    let declared = written.iter_mut().any(|each| declared_mut(each, &lent));
+    lent_can_change(body, &lent, declared);
+    true
+}
+
+/// Whether what a source lends is a function.
+fn lends_function(def: &FnDef) -> bool {
+    def.ret.as_ref().and_then(|with| with.args.first()).is_some_and(|lent| lent.name == "->")
+}
+
+/// The name a source's body lends, when what it lends is a name.
+fn lent_name(body: &[Stmt]) -> Option<String> {
+    let mut found = None;
+    replace_lend(&mut body.to_vec(), &mut |value, _| {
+        if let ExprKind::Name(lent) = value.kind {
+            found = Some(lent);
+        }
+        Some(Vec::new())
+    });
+    found
+}
+
+/// Makes the name a source's body lends one that can change where it's declared, saying whether
+/// the `lend` is in `body`. `declared` is whether it was before `body`, in a block around it: what
+/// gives it another value after that declares nothing.
+fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
+    for each in body {
+        if matches!(each.kind, StmtKind::Lend { .. }) {
+            return true;
+        }
+        declared = declared || declared_mut(each, lent);
+        if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind
+            && let ExprKind::Match { arms, .. } = &mut value.kind
+        {
+            for arm in arms {
+                // Nothing gives a name a pattern binds another value, so its case declares nothing.
+                if !declared {
+                    bound_mut(&mut arm.pattern, lent);
+                }
+                if lent_can_change(&mut arm.body, lent, declared) {
+                    return true;
+                }
+            }
+        }
+        for block in blocks_in(each) {
+            if lent_can_change(block, lent, declared) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Writes `mut` on a statement that declares `lent`, alone or among several names, saying whether
+/// it does.
+fn declared_mut(each: &mut Stmt, lent: &str) -> bool {
+    let StmtKind::Assign { target, op: None, declare_mut, .. } = &mut each.kind else { return false };
+    let is_lent = |target: &Expr| matches!(&target.kind, ExprKind::Name(name) if name == lent);
+    let declares = match &target.kind {
+        ExprKind::Tuple(targets) => targets.iter().any(is_lent),
+        _ => is_lent(target),
+    };
+    *declare_mut |= declares;
+    declares
+}
+
+/// Makes `lent` a name its case's body may change where a pattern binds it.
+fn bound_mut(pattern: &mut Pattern, lent: &str) {
+    match pattern {
+        Pattern::Bind(name) if name == lent => *pattern = Pattern::MutBind(std::mem::take(name)),
+        // Each alternative binds the same names, so each is made to.
+        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+            for each in patterns {
+                bound_mut(each, lent);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Whether a failure inside this statement's body leaves as a failure, not held by the block and

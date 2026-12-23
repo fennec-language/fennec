@@ -1,0 +1,2 @@
+Node(value=1, next=Node(value=2, next=None))
+Lost(path="a", line=0) Move.Step(to=3, fast=False) Move.Step(to=3, fast=True)

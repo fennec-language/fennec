@@ -1,0 +1,15 @@
+# A builtin's name can't be a function's, a type's, a constant's or a type parameter's.
+def sum(items: list[int]) -> int:
+    # error: `sum` is a builtin's name, which a function can't take
+    return items[0]
+
+struct list:
+    # error: `list` is a builtin's name, which a type can't take
+    size: int
+
+max = 3
+# error: `max` is a builtin's name, which a constant can't take
+
+def first[set](items: set) -> set:
+    # error: `set` is a builtin's name, which a type parameter can't take
+    return items

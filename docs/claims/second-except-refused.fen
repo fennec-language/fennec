@@ -1,0 +1,20 @@
+# A second `except` line under the first is refused, and points at `case` arms.
+error Closed:
+    pass
+
+error TimedOut:
+    after: int
+
+def receive(at: int) -> int fails Closed | TimedOut:
+    if at == 1: fail Closed()
+    if at == 2: fail TimedOut(after=5)
+    return at
+
+def main(stdout: Stdout):
+    found = receive(1) except Closed():
+        0
+    except TimedOut():
+        # error: `except` goes after the call it handles
+        # help: case
+        1
+    stdout.print(found)

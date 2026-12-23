@@ -1,0 +1,35 @@
+# A source of your own takes `-> with T` and one `lend`, outside any loop, that every way through it
+# reaches unless it fails, and it can't `lend` while it holds a lock it took.
+error Shut:
+    pass
+
+def twice() -> with int:
+    lend 1
+    lend 2
+    # error: `twice` lends twice, but a `with` source lends once
+
+def in_a_loop() -> with int:
+    for n in range(3):
+        lend n
+        # error: this `lend` is in a loop, so it could lend more than once
+
+def maybe(flag: bool) -> with int:
+    # error: `maybe` can finish without lending: every way through a `with` source that doesn't fail reaches its `lend`
+    if flag:
+        lend 1
+
+def never() -> with int:
+    # error: `never` gives back `with`, so it lends an int with `lend`
+    pass
+
+def locked(count: shared int) -> with int:
+    lock count as n:
+        lend n
+        # error: a `lend` runs its caller's block, which can wait, while `n` is locked
+
+def sure(flag: bool) -> with int fails Shut:
+    if not flag: fail Shut()
+    lend 1
+
+def main(stdout: Stdout):
+    stdout.print("done")

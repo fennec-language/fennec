@@ -1,0 +1,26 @@
+# Anything that may allocate or copy in a `@hot` function, or in what it calls, is an error.
+struct Unit:
+    tags: list[str]
+
+def tagged(ref unit: Unit):
+    unit.tags.append("hit")
+    # error: growing it with `list.append` may allocate in `tagged`, which `@hot` `tick` calls
+
+@hot
+def tick(ref units: list[Unit]):
+    for ref unit in units:
+        tagged(ref unit)
+
+@hot
+def snapshot(ref counts: list[int]) -> int:
+    held = counts
+    for ref count in counts:
+        # error: `counts` is copied here, since `held` still holds it and is used again in `@hot` `snapshot`
+        count += 5
+    return len(held)
+
+def main(stdout: Stdout):
+    mut units = [Unit(tags=[])]
+    tick(ref units)
+    mut counts = [1]
+    stdout.print(units, snapshot(ref counts), counts)

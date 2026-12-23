@@ -1,0 +1,43 @@
+# `net.hosts` holds a kit to names, not to where they lead, and opens no UDP socket. `process.only` holds
+# it to a program's name, and that program can still start another and see the whole environment.
+from std.net import NetError
+from std.process import ProcessError
+
+def reached(net: Net, address: str, port: int) -> str:
+    return greeting(net, address=address, port=port) except why: return denied(why)
+
+def greeting(net: Net, address: str, port: int) -> str fails NetError:
+    with net.connect(address, port)? as _:
+        return "reached"
+
+def denied(why: NetError) -> str:
+    match why:
+        case .Denied():
+            return "denied"
+        case _:
+            return f"{why}"
+
+def opened(net: Net) -> str:
+    return own_host(net) except why: return denied(why)
+
+def own_host(net: Net) -> str fails NetError:
+    with net.udp()? as socket:
+        return socket.host
+
+def main(net: Net, process: Process, stdout: Stdout) fails NetError | ProcessError:
+    with net.listen(0)? as server:
+        narrowed = net.hosts(["localhost"])
+        # a listed name that leads to this machine
+        stdout.print(reached(narrowed, address="localhost", port=server.port))
+        stdout.print(reached(narrowed, address="127.0.0.1", port=server.port))
+        stdout.print(
+            reached(net.hosts([f"127.0.0.1:{server.port}"]), address="127.0.0.1", port=server.port),
+        )
+        stdout.print(reached(net.hosts(["127.0.0.1:1"]), address="127.0.0.1", port=server.port))
+        stdout.print(opened(narrowed))
+    shell = process.only("sh")
+    _ = shell.run("echo", ["hello"]) except .NotRun() | .LooksLikeAnOption() | .TimedOut() | .TooMuchOutput():
+        stdout.print("not run")
+    stdout.print(
+        shell.run("sh", ["-c", "echo another; test -n \"$PATH\" && echo sees PATH"])?.stdout,
+    )

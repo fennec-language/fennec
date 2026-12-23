@@ -1,0 +1,20 @@
+# From many tasks at once, only the read-only methods of what a `with` lent can be called.
+from std.concurrent import Crashed
+
+struct Handle:
+    uses: int
+
+    def shown(self) -> str:
+        return f"{self.uses} uses"
+
+    def use(ref self):
+        self.uses += 1
+
+def opened() -> with Handle:
+    lend Handle(uses=0)
+
+def main(stdout: Stdout) fails Crashed:
+    with opened() as ref handle:
+        with launch(() => handle.use())?:
+            # error: an arrow function can't change `handle`, which is defined outside it
+            stdout.print(handle.shown())

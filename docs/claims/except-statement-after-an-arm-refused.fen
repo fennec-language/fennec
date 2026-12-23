@@ -1,0 +1,7 @@
+# An `except` block is all arms or all statements, never both: no statement goes after an arm.
+def main(stdout: Stdout):
+    found = int.parse("x") except why:
+        case InvalidValue(_): 1
+        stdout.print("after")
+        # error: expected `case`, found `stdout`
+    stdout.print(found)

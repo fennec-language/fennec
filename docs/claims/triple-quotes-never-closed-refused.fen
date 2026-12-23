@@ -1,0 +1,6 @@
+# A `"""` that's never closed is a compile error naming the line it opened on.
+def main(stdout: Stdout):
+    text = """
+# error: the `"""` on line 3 is never closed
+    one
+    stdout.print(text)

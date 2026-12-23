@@ -1,0 +1,4 @@
+open a, open b, open c, abc, close c, close b, close a
+broke at a
+open a, undo a, broke at b
+open a, open b, open c, abc, undo c, undo b, undo a, broke at block

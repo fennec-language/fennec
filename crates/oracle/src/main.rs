@@ -514,7 +514,7 @@ fn kill_group(group: u32) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Command, Limits, Seen, cpu_seconds, limited};
+    use super::{Command, Limits, Seen, cpu_seconds, kill_group, limited};
 
     #[test]
     fn cpu_time_is_read_as_macos_and_linux_write_it() {
@@ -523,6 +523,31 @@ mod tests {
         assert_eq!(cpu_seconds("00:01:15"), Some(75.0));
         assert_eq!(cpu_seconds("2-00:00:01"), Some(172_801.0));
         assert_eq!(cpu_seconds("TIME"), None);
+    }
+
+    #[test]
+    fn a_killed_group_ends_and_nothing_outside_it_does() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let sleeper = || Command::new("sleep").arg("60").process_group(0).spawn().unwrap();
+        let (mut killed, mut other) = (sleeper(), sleeper());
+        kill_group(killed.id());
+        let ended = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = killed.try_wait().unwrap() {
+                break Some(status);
+            }
+            if std::time::Instant::now() > ended {
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let other_runs = other.try_wait().unwrap().is_none();
+        for left in [&mut killed, &mut other] {
+            let _ = left.kill();
+            let _ = left.wait();
+        }
+        assert_eq!(status.and_then(|status| status.signal()), Some(9));
+        assert!(other_runs);
     }
 
     #[test]

@@ -1,0 +1,18 @@
+# The enum is the protocol: only its cases can be sent, and the task handles each one.
+from std.concurrent import Closed, Crashed, Inbox
+
+enum Sound:
+    Play(name: str)
+    StopAll
+
+def audio(inbox: Inbox[Sound], stdout: Stdout):
+    for sound in inbox:
+        match sound:
+            # error: this `match` doesn't handle `Sound.StopAll`
+            case .Play(name):
+                stdout.print("play", name)
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with launch((inbox) => audio(inbox, stdout))? as sounds:
+        sounds.send("jump")?
+        # error: `message` should be a Sound, but this is a str

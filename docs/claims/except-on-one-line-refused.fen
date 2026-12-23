@@ -1,0 +1,18 @@
+# One case on the line must cover everything the call fails with: one that leaves a case out is a
+# compile error that names it and shows `except why:` with arms.
+error Closed:
+    pass
+
+error TimedOut:
+    after: int
+
+def receive(at: int) -> int fails Closed | TimedOut:
+    if at == 1: fail Closed()
+    if at == 2: fail TimedOut(after=5)
+    return at
+
+def main(stdout: Stdout):
+    found = receive(1) except Closed(): 0
+    # error: this `except` doesn't handle `TimedOut`
+    # help: case
+    stdout.print(found)

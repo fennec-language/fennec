@@ -1,0 +1,7 @@
+# `channel[T](size)` is the only way to make one: its type isn't called.
+from std.concurrent import Channel
+
+def main():
+    jobs = Channel[int](size=4)
+    # error: `Channel` has no field called `size`
+    jobs.close()

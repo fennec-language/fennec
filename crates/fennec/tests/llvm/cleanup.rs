@@ -6,7 +6,7 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Within, runtime_built};
 
 use super::common::{
-    count, counts_of, fennec, folder, printed_by, prints_in_both_builds, ready,
+    count, counts_of, fennec, folder, printed_by, prints_holding_nothing, prints_in_both_builds, ready,
     same_as_expected_in_both_builds,
 };
 
@@ -2937,5 +2937,20 @@ def main(stdout: Stdout) fails Nope:
     stdout.print(held(Holder(db=Mem(size=42)))?, held(Holder(db=Lite(name="x")))?)
 "#,
         "lite 3 pg 6\nlite+lite pg+pg mem7+mem7\n5 4\n",
+    )
+}
+
+/// A `with` block changes what its source lends whatever the source calls it, by a method and
+/// through a `ref` parameter, and the source reads after its `lend` what the block left. A name
+/// the source gave it stopped the compiler before: it was lent as one that can't change.
+#[test]
+fn a_block_changes_what_its_source_lends_whatever_the_source_calls_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "what_is_lent_changes",
+        include_str!("../fixtures/what_is_lent_changes.fen"),
+        include_str!("../fixtures/what_is_lent_changes.out"),
     )
 }

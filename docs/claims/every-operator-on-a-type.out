@@ -1,0 +1,6 @@
+(x + y) (x - y) (x * y) (x / y) (x // y) (x % y)
+(x ** y) (x & y) (x | y) (x ^ y) (x << y) (x >> y)
+x to the 2 and x moved 3
+(x | (y & z)) (x ** (y ** z)) (x << (y + z)) ((x ^ y) | z)
+((((((x ** y) & y) | y) ^ y) << y) >> y)
+(Tiles(held=2), Tiles(held=7))

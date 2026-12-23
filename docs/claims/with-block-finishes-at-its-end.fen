@@ -1,0 +1,44 @@
+# The end of a `with` block is where what it lent finishes. A failure while finishing is the
+# `with` statement's failure, covered by the `?` on its line, which covers opening too. Code after
+# `lend` runs when the block succeeds, `return`, `break` and `continue` out of it included, and
+# `lend x except:` when it fails, whose own failure is the one that passes up.
+error Broke:
+    at: str
+
+def source(ref log: list[str], fails_at: str) -> with str fails Broke:
+    log.append("open")
+    if fails_at == "open": fail Broke(at="open")
+    lend "it" except:
+        log.append("undo")
+    log.append("finish")
+    if fails_at == "finish": fail Broke(at="finish")
+
+def used(ref log: list[str], fails_at: str) -> str fails Broke:
+    with source(ref log, fails_at)? as name:
+        log.append(f"use {name}")
+        if fails_at == "block": fail Broke(at="block")
+    return "used"
+
+def returned(ref log: list[str], fails_at: str) -> str fails Broke:
+    with source(ref log, fails_at)?:
+        return "returned early"
+    return "never"
+
+def looped(ref log: list[str]) fails Broke:
+    for n in range(3):
+        with source(ref log, "nothing")?:
+            if n == 0: continue
+            break
+
+def main(stdout: Stdout) fails Broke:
+    for fails_at in ["nothing", "open", "block", "finish"]:
+        mut log = list[str]()
+        got = used(ref log, fails_at) except Broke(at): f"broke at {at}"
+        stdout.print(got, log)
+    for fails_at in ["nothing", "finish"]:
+        mut log = list[str]()
+        got = returned(ref log, fails_at) except Broke(at): f"broke at {at}"
+        stdout.print(got, log)
+    mut log = list[str]()
+    looped(ref log)?
+    stdout.print(log)

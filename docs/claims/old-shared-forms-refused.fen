@@ -1,0 +1,19 @@
+# There's no `shared Name:` declaration, no `with` on a `shared` value and no `def del`: each is a
+# compile error whose help says what to write.
+shared Account:
+    # error: `shared Account:` is gone
+    total = 0
+
+struct Held:
+    size = 0
+
+    def del(self):
+        # error: there's no `def del`: nothing runs when a `Held` goes away
+        pass
+
+def main(stdout: Stdout):
+    shared count = Held()
+    with count as ref _:
+        # error: a `shared` value is reached with `lock`, not `with`
+        pass
+    stdout.print(Account())

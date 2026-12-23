@@ -1,0 +1,8 @@
+NotFound path=io_errors/./save.json: nothing is at "io_errors/./save.json"
+NotFound path=io_errors/./save.json: nothing is at "io_errors/./save.json"
+NotFound path=io_errors/./save.json: nothing is at "io_errors/./save.json"
+PermissionDenied path=io_errors/outside.txt reason=it's outside what this Fs can reach: "io_errors/outside.txt": it's outside what this Fs can reach
+PermissionDenied path=io_errors/new.txt reason=this Fs only reads, so it can't change it: "io_errors/new.txt": this Fs only reads, so it can't change it
+AlreadyExists path=io_errors/outside.txt: something is at "io_errors/outside.txt" already
+Other reason="io_errors/saves": it's a folder, not a file
+fine

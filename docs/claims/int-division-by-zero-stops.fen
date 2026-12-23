@@ -1,0 +1,8 @@
+# `x // 0` stops the program, as `x / 0.0` does.
+def shares(count: int) -> int:
+    return 10 // count
+
+def main(stdout: Stdout):
+    stdout.print(shares(5))
+    stdout.print(shares(0))
+    stdout.print("never")

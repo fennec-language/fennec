@@ -1,0 +1,10 @@
+# Not in the language: destructors.
+struct Held:
+    name: str
+
+    def __del__(self):
+        # error: Fennec doesn't have `__del__`
+        pass
+
+def main(stdout: Stdout):
+    stdout.print(Held(name="a"))

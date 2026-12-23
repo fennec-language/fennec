@@ -1,0 +1,20 @@
+# A `shared` value is reached only inside its `lock`, and changed only inside `lock ... as ref`.
+struct Scores:
+    total = 0
+
+    def add(ref self, points: int):
+        self.total += points
+
+def main(stdout: Stdout):
+    shared scores = Scores()
+    stdout.print(scores.total)
+    # error: `scores` is `shared`, so it's reached inside a `lock`
+    scores.total = 5
+    # error: `scores` is `shared`, so it's reached inside a `lock`
+    scores.add(1)
+    # error: `scores` is `shared`, so it's reached inside a `lock`
+    lock scores as seen:
+        seen.total = 5
+        # error: `seen` isn't `ref`
+    lock scores as ref held:
+        held.total = 5

@@ -1,0 +1,18 @@
+# Inside a lock body nothing shows a `shared` value, or a value holding one, the locked one
+# included. The name the lock gives is shown there, or the value after the block.
+struct Bank:
+    accounts: list[shared int]
+
+def main(stdout: Stdout):
+    shared count = 1
+    shared other = 2
+    bank = Bank(accounts=[other])
+    lock count as n:
+        stdout.print(count)
+        # error: printing this would take the lock
+        stdout.print(f"{other}")
+        # error: this f-string would take the lock
+        text = str(bank)
+        # error: `str` of this would take the lock
+        stdout.print(n, text)
+    stdout.print(count, bank)

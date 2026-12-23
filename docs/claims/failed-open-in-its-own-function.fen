@@ -1,0 +1,14 @@
+# To handle a failed open in place, put the `with` in a function of its own and handle that call.
+def first_line(fs: Fs, path: str) -> str fails IoError:
+    with fs.open(path)? as file:
+        return file.read_line()? else ""
+
+def main(fs: Fs, stdout: Stdout):
+    line = first_line(fs, "missing.txt") except why:
+        case .NotFound():
+            "no such file"
+        case _:
+            f"trouble: {why}"
+    stdout.print(line)
+    fs.write_text("there.txt", "hello\nbye\n")?
+    stdout.print(first_line(fs, "there.txt")?)

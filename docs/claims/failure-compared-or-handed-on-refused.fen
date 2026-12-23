@@ -1,0 +1,10 @@
+# What can fail is never a plain value: comparing it or handing it on is a compile error.
+def doubled(count: int) -> int:
+    return count * 2
+
+def main(stdout: Stdout):
+    same = int.parse("3") == 3
+    # error: this is the result of something that can fail
+    stdout.print(doubled(int.parse("5")))
+    # error: `count` should be an int, but this can fail, and nothing handles that here
+    stdout.print(same)

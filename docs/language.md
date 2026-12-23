@@ -672,9 +672,9 @@ SQLite's transactions are sources too, in `std.sqlite`: `with db.transaction()? 
 - A struct holding something borrowed is borrowed too, so a wrapper like `LineProtocol(conn=conn)` works inside the block and can't leak out. <!-- claim: struct-holding-something-borrowed-borrowed -->
 - Several handles in one `with` open left to right and finish innermost first, as one `with` inside another. <!-- claim: several-handles-in-one-with -->
   If one fails to open, the ones already open run their `except:` cleanup. <!-- claim: if-one-fails-open-ones -->
-- `with conn.split() as reader, writer:` gives a connection's read and write sides, for one task reading while another writes. <!-- claim: with-conn-split-as-reader -->
+- `conn.reader()` and `conn.writer()` give a connection's read and write sides, for one task reading while another writes. <!-- claim: with-conn-split-as-reader -->
   Several names split what a source lends as a tuple, `-> with (Reader, Writer)`, as `examples/with_several.fen` does. <!-- claim: several-names-split-what-source -->
-  Not built yet: `conn.split()`; a connection gives `conn.reader()` and `conn.writer()` today. <!-- claim: not-built-yet-conn-split -->
+  Not built yet: `with conn.split() as reader, writer:`, which gives both. <!-- claim: not-built-yet-conn-split -->
 - `with` never locks. <!-- claim: with-never-locks -->
 
 Writing your own takes `-> with T` and one `lend`, outside any loop, that every way through it reaches unless it fails: a source that could finish without lending is a compile error, so once its call works, the caller's block runs. <!-- claim: writing-your-own-takes-with -->
@@ -1498,7 +1498,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
   That's the whole list: a builtin added later comes with a `fennec fix` rename. <!-- claim: whole-list-builtin-added-later -->
   The error says a name to take instead, as `total` for `sum`, and `fennec fix` renames a local to it through its function. <!-- claim: error-says-name-take-instead -->
   A parameter can't take one either, since inside its function it would hide the builtin. <!-- claim: parameter-cant-take-one-either -->
-  Fields and methods may, as they may use keywords. <!-- claim: fields-methods-may-as-they -->
+  Fields and methods may, and a field may use a keyword too, as a method can't. <!-- claim: fields-methods-may-as-they -->
 - A builtin that isn't reserved, like `round`, `copy` or `reversed`, can name a program's own function, and that function is the program's alone: the standard library's code and a dependency's still call the builtin. <!-- claim: builtin-isnt-reserved-like-round -->
   The standard library's own helpers and constants are its own too, so a program's `padding` or `MOST_ROUTE_PARAMETERS` changes nothing std does, and a program reaches std's exported constants, like `math.INFINITY`, only by importing them. <!-- claim: standard-library-own-helpers-constants -->
 - A name with two underscores in a row, like `conn__lend1`, is the compiler's: a name written by hand with them is a compile error that suggests it with one, wherever a name goes, an f-string's braces included. <!-- claim: name-with-two-underscores-in -->
@@ -1597,9 +1597,8 @@ back = json.loads[World](text)?
 - JSON has no NaN or infinity, so `json.dumps` of a value holding one stops the program, saying where it is, as in "`[1].values[1]` is nan, which JSON can't write". <!-- claim: json-no-nan-infinity-json -->
   It's a bug in the program, as a NaN reaching `int()` is, so `dumps` itself can't fail. <!-- claim: bug-in-program-as-nan -->
 - `@skip` and `@serialize(name="uid")` on a field say how it's saved. <!-- claim: skip-serialize-name-uid-field -->
-  A kit may define annotations of its own for fields, which generic code reads through `fields(T)`. <!-- claim: kit-may-define-annotations-own -->
   A generic function's `for f in fields(T):` is checked once, with each field's name and value, as `examples/fields_of_types.fen` shows. <!-- claim: generic-function-for-f-in -->
-  Not built yet: annotations a kit defines, and reading them. <!-- claim: not-built-yet-annotations-kit -->
+  Not built yet: annotations a kit defines for fields, and generic code reading them through `fields(T)`. <!-- claim: not-built-yet-annotations-kit -->
   A function takes only `@hot`, so routes are registered in plain code, as in `router.get("/todos/{id}", show_todo)`. <!-- claim: function-takes-only-hot-routes -->
 - A `Secret[str]`, from `std.crypto`, can't be saved, printed or logged, and its text comes out only through `expose_secret()`, whose name says so. <!-- claim: secret-str-from-std-crypto -->
   It can be loaded, as what it holds, so a password in a request's body comes in as a `Secret` and never sits in a plain `str`: loading brings a secret in, where saving would let one out. <!-- claim: can-loaded-as-what-holds -->
@@ -1879,7 +1878,7 @@ Not built yet: first-party kits binding C, and a window. <!-- claim: not-built-y
 
 Fennec has no sandbox for untrusted code: don't run code you don't trust, and don't add dependencies you don't understand. <!-- claim: fennec-no-sandbox-for-untrusted -->
 Capabilities limit what any dependency can do, with no `unsafe` and no C outside std and first-party kits, but that's no licence to run code nobody has read. <!-- claim: capabilities-limit-what-any-dependency -->
-The Den scans, lints and reports each kit's capabilities, and never runs a kit's code. <!-- claim: den-scans-lints-reports-each -->
+Not built yet: the Den scans, lints and reports each kit's capabilities, and never runs a kit's code. <!-- claim: den-scans-lints-reports-each -->
 No program loads and runs code at run time. <!-- claim: no-program-loads-runs-code -->
 
 What each dependency holds is worked out by the compiler, never written. <!-- claim: what-each-dependency-holds-worked -->
@@ -1909,12 +1908,12 @@ See the guide's Dependencies. <!-- claim: see-guide-dependencies -->
 
 A program's own `main` is its grant: what `main` takes is everything it may do, and what a dependency holds is worked out and kept in `kit.lock`. <!-- claim: program-own-main-grant-what -->
 `fennec fix` never adds to a `main`. <!-- claim: fennec-fix-never-adds-main -->
-A kit's program is `src/main.fen`, and every other program, for another place it runs, a tool or a task, is a file of its own in `entries/`, run as `fennec run <name>`. <!-- claim: kit-program-src-main-fen -->
-`kit.lock` records what each program takes, kept up to date by every build: a `main` that takes more builds, and the lock gets what was added, said as it's built, so a widening shows in the source and in the lock. <!-- claim: kit-lock-records-what-each -->
-A bare name is a program in `entries/`, anything else a path; a program imports the kit's `src` modules, nothing imports a program, a program's file may hold tests, and a dependency's programs are never built or reached. <!-- claim: bare-name-program-in-entries -->
+A kit's program is `src/main.fen`. <!-- claim: kit-program-src-main-fen -->
+Not built yet: every other program, for another place it runs, a tool or a task, is a file of its own in `entries/`, run as `fennec run <name>`. <!-- claim: not-built-yet-every-other -->
+Not built yet: `kit.lock` records what each program takes, kept up to date by every build: a `main` that takes more builds, and the lock gets what was added, said as it's built, so a widening shows in the source and in the lock. <!-- claim: kit-lock-records-what-each -->
+Not built yet: a bare name is a program in `entries/`, anything else a path; a program imports the kit's `src` modules, nothing imports a program, a program's file may hold tests, and a dependency's programs are never built or reached. <!-- claim: bare-name-program-in-entries -->
 A program is only a `main`, forever: no `cfg`, no feature flags, no profiles, no shell-string scripts and no install, pre or post hooks. <!-- claim: program-only-main-forever-no -->
 Settings are plain values in a `Config` each `main` builds. <!-- claim: settings-plain-values-in-config -->
-Not built yet: `entries/`, `kit.lock`'s record of what each program takes. <!-- claim: not-built-yet-entries-kit -->
 See the guide's Several programs in one kit. <!-- claim: see-guide-several-programs-in -->
 
 ## Capabilities
@@ -2059,8 +2058,7 @@ def main(net: Net, fs: Fs, clock: Clock, stdout: Stdout):
 - `sum()` over floats, `dot()`, and `std.math`'s vector and matrix reductions add in one fixed pattern, 8 running totals combined pairwise, so they're fast, the same bits on every platform, and more accurate than adding left to right. <!-- claim: sum-over-floats-dot-std -->
   That holds for `sum`, over a list or one item at a time, and for `math.dot(a, b)` over lists. <!-- claim: holds-for-sum-over-list -->
   `std.math`'s sums of four, as in `Vec4.dot` and `Mat4`'s products, keep glam's left-to-right order, which is as fixed, so they match glam bit for bit. <!-- claim: std-math-sums-four-as -->
-  `math.fma(a, b, c)` rounds `a * b + c` once, the same everywhere. <!-- claim: math-fma-a-b-c -->
-  Not built yet: `math.fma`. <!-- claim: not-built-yet-math-fma -->
+  Not built yet: `math.fma(a, b, c)`, which rounds `a * b + c` once, the same everywhere. <!-- claim: not-built-yet-math-fma -->
 - A float `sum` over `parallel(...)` may round differently from the same sum in a plain loop, and from the same sum written with an `if` or a step that can fail, since each form adds in a pattern of its own. <!-- claim: float-sum-over-parallel-may -->
   Each form gives the same bits on every run and at any thread count: `sum(x for x in parallel(items))` and `sum(x for x in parallel(items) if True)` can differ in their last digits, but neither ever changes. <!-- claim: each-form-gives-same-bits -->
 - `@hot` turns a hidden copy into a compile error, and the tracer shows where each copy happens and why. <!-- claim: hot-turns-hidden-copy-into -->

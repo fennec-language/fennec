@@ -1,0 +1,14 @@
+kept going: Low(reason="at 0")
+left: at 1
+10 -1
+no load ["Low(reason=\"at 2\")"]
+at 2
+skipped at 0
+skipped at 1
+skipped at 2
+got 3
+got 4
+down 5
+down 4
+down 3
+stopped at 2

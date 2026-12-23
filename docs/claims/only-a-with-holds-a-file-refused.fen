@@ -1,0 +1,16 @@
+# `with` is the only way to hold a file, a socket, a server or a transaction open across lines.
+from std import sqlite
+from std.net import NetError
+from std.sql import SqlError
+
+def main(net: Net, fs: Fs) fails IoError | NetError | SqlError:
+    file = fs.open("notes.txt")?
+    # error: this lends a File for a block, so it's used in a `with`
+    server = net.listen(0)?
+    # error: this lends a Server for a block, so it's used in a `with`
+    conn = net.connect("localhost", 80)?
+    # error: this lends a Connection for a block, so it's used in a `with`
+    with sqlite.open(fs, "notes.db")? as db:
+        tx = db.transaction()?
+        # error: this lends a Transaction for a block, so it's used in a `with`
+        _ = (file, server, conn, tx)

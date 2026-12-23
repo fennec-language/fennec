@@ -1,0 +1,14 @@
+# Nothing the runtime keeps open for this run is saved or loaded, nor anything holding one.
+from std import json
+from std.fs import File
+
+struct Report:
+    file: File
+
+struct Reports:
+    all: list[Report]
+
+def main(stdout: Stdout):
+    found = json.loads[Reports]("{}")?
+    # error: JSON can't hold `Report.file`, which is a `File`, kept open by the runtime for this run
+    stdout.print(len(found.all))

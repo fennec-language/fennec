@@ -1,0 +1,8 @@
+# A line with fewer spaces than the closing `"""` is a compile error, which says how far to indent it.
+def main(stdout: Stdout):
+    text = """
+    one
+  two
+# error: this line is indented less than the closing `"""`
+    """
+    stdout.print(text)

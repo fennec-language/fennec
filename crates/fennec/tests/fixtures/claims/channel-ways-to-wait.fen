@@ -1,0 +1,50 @@
+# A channel is bounded, and `send` waits when it's full. `send_within` fails with `TimedOut` or
+# `Closed` and `receive_within` with `TimedOut`, on a `Channel`, a `Sender` and an `Inbox` alike.
+# `receive` gives the next message, or `None` once the channel is closed and empty, which `close()`
+# or the end of its block makes it.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, TimedOut, channel
+
+def sent(jobs: Channel[int], message: int) -> str:
+    jobs.send_within(message, 10ms) except why:
+        case TimedOut():
+            return "timed out"
+        case Closed():
+            return "closed"
+    return "sent"
+
+def sent_by(end: Sender[int], message: int) -> str:
+    end.send_within(message, 10ms) except why:
+        case TimedOut():
+            return "timed out"
+        case Closed():
+            return "closed"
+    return "sent"
+
+def received(jobs: Channel[int]) -> str:
+    message = jobs.receive_within(10ms) except TimedOut(): return "timed out"
+    return f"{message}"
+
+def received_by(end: Inbox[int]) -> str:
+    message = end.receive_within(10ms) except TimedOut(): return "timed out"
+    return f"{message}"
+
+def takes_late(inbox: Inbox[int], clock: Clock, stdout: Stdout):
+    clock.sleep(30ms)
+    stdout.print("about to take one")
+    _ = inbox.receive()
+
+def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
+    with channel[int](size=2) as jobs:
+        end = jobs.sender()
+        inbox = jobs.inbox()
+        stdout.print(received(jobs), received_by(inbox))
+        stdout.print(sent(jobs, message=1), sent_by(end, message=2))
+        stdout.print(sent(jobs, message=3), sent_by(end, message=3))
+        with launch(() => takes_late(inbox, clock, stdout))?:
+            jobs.send(3)?
+            stdout.print("the send waited")
+        end.close()
+        stdout.print(sent(jobs, message=4), sent_by(end, message=4))
+        stdout.print(received(jobs), received_by(inbox))
+        stdout.print(received(jobs), received_by(inbox))
+        stdout.print(jobs.receive(), inbox.receive())

@@ -715,6 +715,166 @@ fn postgres_works_against_a_real_server() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The language page's whole program, the chat server, does what the page says of it: rooms are
+/// shared by every connection, each message is kept in the database, and a client whose round fails
+/// ends only that round, here by a line past the most a line may hold. Without its `except why:`, the same
+/// client ends the server. It's run as it's written on the page, but for its port.
+#[cfg(unix)]
+#[test]
+fn the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client() -> std::io::Result<()> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let (source, unhandled) = the_pages_chat_server()?;
+    let (dir, executable) = hostile_built_from("page_chat", &source)?;
+    let mut server =
+        Running(Command::new(&executable).current_dir(&*dir).stdout(std::process::Stdio::piped()).spawn()?);
+    let mut printed = BufReader::new(server.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+    let mut port = String::new();
+    printed.read_line(&mut port)?;
+    let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let joined = |user: &str| -> std::io::Result<(std::net::TcpStream, BufReader<std::net::TcpStream>)> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(format!("{user}\nden\n").as_bytes())?;
+        let heard = BufReader::new(stream.try_clone()?);
+        Ok((stream, heard))
+    };
+    // What a client hears once it says `line`: the room's last messages, its own the last of them.
+    let says = |(stream, heard): &mut (std::net::TcpStream, BufReader<std::net::TcpStream>),
+                line: &str,
+                own: &str|
+     -> std::io::Result<Vec<String>> {
+        stream.write_all(format!("{line}\n").as_bytes())?;
+        let mut messages = Vec::new();
+        while messages.last().is_none_or(|last| last != own) {
+            let mut message = String::new();
+            if heard.read_line(&mut message)? == 0 {
+                break;
+            }
+            messages.push(message.trim_end().to_owned());
+        }
+        Ok(messages)
+    };
+    let too_long = [b"x".repeat(65_537), b"\n".to_vec()].concat();
+    let mut ana = joined("ana")?;
+    assert_eq!(says(&mut ana, "hello", "ana: hello")?, ["ana joined", "ana: hello"]);
+    let mut bo = joined("bo")?;
+    assert_eq!(says(&mut bo, "hi", "bo: hi")?, ["ana joined", "ana: hello", "bo joined", "bo: hi"]);
+    bo.0.write_all(&too_long)?;
+    let mut dropped = String::new();
+    printed.read_line(&mut dropped)?;
+    assert!(dropped.contains("dropped a client: "), "{dropped}");
+    let heard = says(&mut ana, "still here", "ana: still here")?;
+    assert_eq!(heard.last().map(String::as_str), Some("ana: still here"));
+    drop(server);
+    let kept = rows_of(&dir.join("chat.db"), "select author || ': ' || text from messages order by rowid")?;
+    assert_eq!(kept, ["ana: hello", "bo: hi", "ana: still here"]);
+
+    let (dir, executable) = hostile_built_from("page_chat_unhandled", &unhandled)?;
+    let mut server = Running(
+        Command::new(&executable)
+            .current_dir(&*dir)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.write_all(b"bo\nden\n")?;
+    client.write_all(&too_long)?;
+    let deadline = std::time::Instant::now() + crate::executables::WALL_DEADLINE;
+    let ended = loop {
+        if let Some(status) = server.0.try_wait()? {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "the server went on past a failure nothing handled");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert_eq!(ended.code(), Some(1));
+    Ok(())
+}
+
+/// The chat server on the language page, on any port, which it prints: as it's written, and with a
+/// client's failure passed up by `?` rather than handled.
+#[cfg(unix)]
+fn the_pages_chat_server() -> std::io::Result<(String, String)> {
+    let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/language.md"))?;
+    let (_, after) = page.split_once("## A whole program").ok_or(std::io::ErrorKind::NotFound)?;
+    let (_, after) = after.split_once("```fennec\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let (written, _) = after.split_once("```\n").ok_or(std::io::ErrorKind::NotFound)?;
+    let source = written.replace(
+        "net.listen(9000)? as server:\n",
+        "net.listen(0)? as server:\n                stdout.print(server.port)\n",
+    );
+    assert_ne!(source, written, "the page's chat server listens on another port");
+    let handled = " except why:\n                        log.warn(f\"dropped a client: {why}\")\n";
+    let unhandled = source.replace(handled, "?\n");
+    assert_ne!(source, unhandled, "the page's chat server handles a client's failure another way");
+    let unhandled = unhandled.replace("stdout: Stdout):\n    log = Log(out=stdout)\n", "stdout: Stdout):\n");
+    let unhandled = unhandled.replace("from std.log import Log\n", "");
+    Ok((source, unhandled))
+}
+
+/// The one column `query` gives from the SQLite database at `path`, read by a program of its own.
+#[cfg(unix)]
+fn rows_of(path: &Path, query: &str) -> std::io::Result<Vec<String>> {
+    let source = format!(
+        "from std import sqlite\nfrom std.sql import SqlError\n\ndef main(fs: Fs, stdout: Stdout) fails SqlError:\n    \
+         with sqlite.open(fs, {:?})? as db:\n        for row in db.query[str](t\"{query}\")?:\n            stdout.print(row)\n",
+        path.to_string_lossy()
+    );
+    Ok(printed_by("rows_of", &source)?.lines().map(str::to_owned).collect())
+}
+
+/// A Postgres pool lends a connection of its own to each block that borrows one or runs a
+/// transaction, up to `pool_size`, and a block past that waits up to `timeout`, then fails with
+/// `TimedOut`. It needs `FENNEC_TEST_POSTGRES`, as `postgres_works_against_a_real_server` does.
+#[test]
+fn a_postgres_pool_lends_each_block_its_own_connection_and_times_out_past_its_size() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    if std::env::var_os("FENNEC_TEST_POSTGRES").is_none() {
+        eprintln!(
+            "skipped the real server: set FENNEC_TEST_POSTGRES to postgres://user:password@host:port/database"
+        );
+        return Ok(());
+    }
+    let source = r#"from std import postgres
+from std.concurrent import TimedOut
+from std.postgres import PgPool
+from std.sql import SqlError
+
+## Which connection a block was lent, by the number the server has for it.
+def lent(pool: PgPool) -> int fails SqlError | TimedOut:
+    with pool.borrow()? as conn:
+        return conn.query[int](t"select pg_backend_pid()")?[0]
+
+def told(pool: PgPool) -> str:
+    _ = lent(pool) except why:
+        case TimedOut(after=after): return f"none came free in {after}"
+        case _: return f"{why}"
+    return "lent"
+
+def main(stdout: Stdout, net: Net, entropy: Entropy, env: Env) fails SqlError | TimedOut:
+    url = env.secret("FENNEC_TEST_POSTGRES") except .Missing(): return
+    with postgres.connect(net, entropy, url, pool_size=2, timeout=100ms, tls=False)? as pool:
+        with pool.borrow()? as conn:
+            first = conn.query[int](t"select pg_backend_pid()")?[0]
+            stdout.print(conn.execute(t"create temp table held as select 1 as n")?)
+            with pool.transaction()? as tx:
+                second = tx.query[int](t"select pg_backend_pid()")?[0]
+                stdout.print(first != second)
+                stdout.print(told(pool))
+            # The transaction's connection is free again.
+            stdout.print(told(pool))
+"#;
+    assert_eq!(printed_by("postgres_pool", source)?, "1\nTrue\nnone came free in 100ms\nlent\n");
+    Ok(())
+}
+
 /// Tasks using one SQLite connection wait their turn at it parked: a server's handlers insert on
 /// one connection, one of them running a slow query on it, for 70 clients at once. Each call went
 /// to a blocking thread that then waited for the connection's lock, so 63 calls behind a slow one
@@ -3091,6 +3251,46 @@ fn a_client_past_a_servers_limits_is_refused_and_the_next_is_served() -> std::io
     hostile_cases("hostile_limits", &cases)
 }
 
+/// A request's target is a path, `*` for `OPTIONS`, or a whole `http` or `https` URL, whose host
+/// then stands for the `host` header and whose path is `/` when it has none. Anything else is a 400,
+/// a URL that names a user among them, since that could read as another host's.
+#[test]
+fn a_requests_target_is_a_path_a_star_for_options_or_a_whole_url() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    host = request.headers.get("host") else "no host"
+    return Response(status=200, body=f"{request.path} on {host}".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let (_dir, executable) = hostile_built_from("http_request_targets", source)?;
+    let (_server, port) = hostile_started(&executable, "1")?;
+    let refused = hostile_refusal("400 Bad Request", "the target isn't a path or a URL");
+    for (line, wanted) in [
+        ("GET /path?q=1", hostile_answer("/path on sent.example")),
+        ("OPTIONS *", hostile_answer("* on sent.example")),
+        ("GET http://whole.example/there?q=1", hostile_answer("/there on whole.example")),
+        ("GET HTTPS://whole.example:8443?q=1", hostile_answer("/ on whole.example:8443")),
+        ("GET http://whole.example", hostile_answer("/ on whole.example")),
+        ("GET *", refused.clone()),
+        ("GET path", refused.clone()),
+        ("GET ftp://whole.example/there", refused.clone()),
+        ("GET http://ana@whole.example/there", refused.clone()),
+        ("GET http:///there", refused),
+    ] {
+        let said = hostile_said(port, format!("{line} HTTP/1.1\r\nhost: sent.example\r\n\r\n").as_bytes())?;
+        assert_eq!(said, wanted, "{line}");
+    }
+    Ok(())
+}
+
 /// A client that stops sending partway, closing its side, is answered for what it sent: a whole
 /// request, then the close; a head with no end, or a body shorter than its length, is a 400; and
 /// nothing at all is closed with nothing said. A client that sends two thousand requests and hangs
@@ -3209,6 +3409,16 @@ fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::R
             "both-framings",
             post("transfer-encoding: chunked\r\ncontent-length: 3\r\n", "den"),
             hostile_refusal("400 Bad Request", "there's both a transfer-encoding and a content-length"),
+        ),
+        (
+            "chunked-not-last",
+            post("transfer-encoding: chunked, gzip\r\n", "0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "a request's transfer-encoding ends with `chunked`"),
+        ),
+        (
+            "coding-on-http-1.0",
+            b"POST /framed HTTP/1.0\r\ntransfer-encoding: chunked\r\n\r\n0\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "an HTTP/1.0 request has no transfer-encoding"),
         ),
         (
             "coding-twice",

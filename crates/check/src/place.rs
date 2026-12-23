@@ -147,7 +147,8 @@ impl FnCx<'_> {
                 for (name, ty) in names.iter().zip(parts) {
                     if let ExprKind::Name(text) = &name.kind {
                         let new = self.lookup(text).is_none();
-                        self.assign_name(text, name.span, None, ty, false);
+                        // Only lowering writes these as `mut`: a source's name for what it lends.
+                        self.assign_name(text, name.span, None, ty, declare_mut && new);
                         if new {
                             self.unpacked(text);
                         }

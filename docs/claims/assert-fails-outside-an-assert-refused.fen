@@ -1,0 +1,5 @@
+# `fails` in an `if` is a compile error that points at `except why:`.
+def main(stdout: Stdout):
+    if int.parse("x") fails InvalidValue(): stdout.print("no")
+    # error: `fails` checks a failure only in `assert`
+    # help: except why:

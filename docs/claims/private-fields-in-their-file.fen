@@ -1,0 +1,39 @@
+# Code in the file that declares a type reads, sets and calls its `_` names, builds it with them and
+# matches them in a `case`: its methods, the file's functions and other types, and an `extend` there.
+# Printing it shows its public fields alone, saving leaves the `_` ones out, and loading gives them
+# their defaults.
+from std import json
+
+struct Score:
+    points: int
+    _best = 5
+
+    def _bump(ref self):
+        self._best += 1
+
+struct Board:
+    top: Score
+
+    def raise(ref self):
+        self.top._best += 10
+
+extend Score:
+    def best(self) -> int:
+        return self._best
+
+def read(score: Score) -> int:
+    return match score:
+        case Score(points=_, _best=best):
+            best
+
+def main(stdout: Stdout):
+    mut score = Score(points=1, _best=7)
+    score._bump()
+    score._best *= 2
+    stdout.print(score._best, score.best(), read(score))
+    mut board = Board(top=score)
+    board.raise()
+    stdout.print(board.top.best(), board)
+    text = json.dumps(score)
+    stdout.print(text)
+    stdout.print(json.loads[Score](text)?.best())

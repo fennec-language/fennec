@@ -1,0 +1,7 @@
+play jump 0.8
+stop all
+play land 0.5
+task ended
+block ended
+saved ["hall", "yard"]
+done

@@ -1,32 +1,38 @@
 # Landing a change
 
 A change merges into `main` once `CI passed` is green on its pull request, and not before. GitHub
-runs those checks, on Linux and Windows, and tests macOS after the merge, so a change can be made and
+runs those checks on Linux, and tests Windows and macOS every night, so a change can be made and
 landed from any machine.
 A red run on `main` gets a fix or a revert straight away.
 
 ```
-your branch -> a pull request to main -> CI passed on Linux and Windows -> merged -> macOS and the longer checks on main
+your branch -> a pull request to main -> CI passed on Linux -> merged -> the longer checks on main -> Windows and macOS that night
 ```
 
 ## What runs when
 
 - **On every pull request:** formatting, the lints and the docs; every test, and every example and
-  kit, on Linux (x86-64 and Arm) and Windows; release builds; an install from a checkout;
+  kit, on Linux (x86-64 and Arm); release builds; an install from a checkout;
   `std.postgres` against a real server; licenses and advisories; the website and the workflows. The
   jobs run side by side.
 - **On a pull request that changes the compiler, the runtime or `bench/`:** also the benchmarks and
   the instant-feedback budgets. Wrong output, a program below its floor or an operation over its pin
   fails. A program slower than before the change only warns.
-- **On `main`, after each merge:** all of that again, with the Arm and Intel Macs, AddressSanitizer,
-  ThreadSanitizer and CodeQL.
+- **On a pull request that touches Windows' or macOS' own code:** also every test on that system.
+  `.github/scripts/own-systems.sh` says which, from the change: a function compiled for only one of
+  them, a dependency only it has, or its scripts.
+- **On `main`, after each merge:** all of that again on Linux, with AddressSanitizer, ThreadSanitizer
+  and CodeQL.
+- **Every night, on `main`:** every test on Windows, an Arm Mac and an Intel Mac, in the workflow
+  "CI Windows and macOS". A job that fails files an issue, "Windows or macOS tests failed on main",
+  which is fixed before other work.
 - **On a schedule:** coverage and the heap audit every four hours, and fuzzing, Miri, the proofs and
   mutation testing every night.
 
-A pull request that changes only documentation skips what builds or tests code.
+A pull request that changes only documentation or the website skips what builds or tests Fennec.
 
-No pull request waits for a Mac, since GitHub can have none to give for hours. A change likely to
-break macOS can be tested on one first: `gh workflow run "CI macOS" --ref <branch>`.
+A change likely to break Windows or macOS in some other way can be tested there first:
+`gh workflow run "CI Windows and macOS" --ref <branch>`.
 
 ## The gate on your machine
 
@@ -119,8 +125,8 @@ A maintainer reads the ledger each day.
 
 ## When CI on `main` fails
 
-1. Find the failed job in the Actions tab, under the workflow "CI", "CI macOS" or "CodeQL". A macOS
-   job that fails also files an issue, "A macOS job failed on main". Close it once `main` passes.
+1. Find the failed job in the Actions tab, under the workflow "CI", "CI Windows and macOS" or
+   "CodeQL". Close the issue the Windows and macOS run filed once they pass.
 2. If your change caused it, open a fix straight away, or a revert of your change if the fix will
    take a while.
 3. If a check fails only now and then, open an issue for it, and fix the check that day.
@@ -128,9 +134,9 @@ A maintainer reads the ledger each day.
 A run that's going is never cancelled by a newer push. The newest push takes the place of one that's
 still waiting, and since each commit holds the ones before it, nothing goes unchecked.
 
-On `main`, the macOS jobs run in a workflow of their own, "CI macOS", the same way: GitHub has few macOS
-runners, and a job can wait hours for one, so "CI" checks Linux and Windows without waiting on
-them. A macOS job that never got a runner runs again by itself every half hour. `.github/scripts/main-ci.sh` says whether each is green.
+Windows and macOS run in a workflow of their own, so "CI" never waits on them: GitHub has few macOS
+runners, and a job can wait hours for one. One that never got a runner runs again by itself every
+half hour. `.github/scripts/main-ci.sh` says whether each workflow is green.
 
 ## Outside contributions
 

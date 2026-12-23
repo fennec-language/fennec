@@ -1,0 +1,24 @@
+# A `with` source every member of a union has is the union's too, and runs the source of the type
+# the value holds.
+struct FileStore:
+    name: str
+
+    def opened(self, stdout: Stdout) -> with str:
+        stdout.print("file open")
+        lend f"file {self.name}"
+        stdout.print("file closed")
+
+struct MemoryStore:
+    size: int
+
+    def opened(self, stdout: Stdout) -> with str:
+        lend f"memory {self.size}"
+        stdout.print("memory gone")
+
+def use(store: FileStore | MemoryStore, stdout: Stdout):
+    with store.opened(stdout) as held:
+        stdout.print("in", held)
+
+def main(stdout: Stdout):
+    use(FileStore(name="a"), stdout)
+    use(MemoryStore(size=3), stdout)

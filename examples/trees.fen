@@ -56,7 +56,7 @@ def simplify(expr: Expr) -> Expr:
         case other: return other
 
 def build(depth: int, seed: int) -> Expr:
-    if depth == 0: return Expr.Var(seed % 2) if seed % 4 == 0 else .Num(seed % 10)
+    if depth == 0: return .Var(seed % 2) if seed % 4 == 0 else .Num(seed % 10)
     left = build(depth - 1, seed=seed * 3 + 1)
     right = build(depth - 1, seed=seed * 7 + 2)
     match seed % 5:

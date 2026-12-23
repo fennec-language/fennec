@@ -1,0 +1,20 @@
+from std.concurrent import Crashed
+
+# Prints `count` lines of 100 bytes each.
+def prints(stdout: Stdout, count: int):
+    for at in range(count):
+        stdout.print(str(at).zfill(99))
+
+def holds(stdout: Stdout, shown: shared int):
+    lock shown as ref held:
+        held = 1
+        prints(stdout, count=12_000)
+        held = 2
+
+def main(stdout: Stdout, stderr: Stderr, clock: Clock) fails IoError | Crashed:
+    shared shown = 0
+    with launch(() => holds(stdout, shown))?:
+        clock.sleep(300ms)
+        stderr.write_line("asking")?
+        seen = lock shown as held: held
+        stderr.write_line(f"the lock had {seen}")?

@@ -1,0 +1,59 @@
+# Naming a local after a builtin or a built-in type is a compile error that suggests another name.
+def main(stdout: Stdout):
+    len = 1
+    # error: `len` is a built-in function, so a local can't take its name: try `count`
+    abs = 1
+    # error: `abs` is a built-in function, so a local can't take its name: try `size`
+    sum = 1
+    # error: `sum` is a built-in function, so a local can't take its name: try `total`
+    sorted = 1
+    # error: `sorted` is a built-in function, so a local can't take its name: try `in_order`
+    min = 1
+    # error: `min` is a built-in function, so a local can't take its name: try `smallest`
+    max = 1
+    # error: `max` is a built-in function, so a local can't take its name: try `largest`
+    range = 1
+    # error: `range` is a built-in function, so a local can't take its name: try `span`
+    enumerate = 1
+    # error: `enumerate` is a built-in function, so a local can't take its name: try `numbered`
+    zip = 1
+    # error: `zip` is a built-in function, so a local can't take its name: try `pairs`
+    int = 1
+    # error: `int` is a built-in type, so a local can't take its name: try `number`
+    float = 1
+    # error: `float` is a built-in type, so a local can't take its name: try `amount`
+    bool = 1
+    # error: `bool` is a built-in type, so a local can't take its name: try `flag`
+    str = 1
+    # error: `str` is a built-in type, so a local can't take its name: try `text`
+    bytes = 1
+    # error: `bytes` is a built-in type, so a local can't take its name: try `data`
+    list = 1
+    # error: `list` is a built-in type, so a local can't take its name: try `items`
+    dict = 1
+    # error: `dict` is a built-in type, so a local can't take its name: try `table`
+    set = 1
+    # error: `set` is a built-in type, so a local can't take its name: try `seen`
+    array = 1
+    # error: `array` is a built-in type, so a local can't take its name: try `items`
+    i8 = 1
+    # error: `i8` is a built-in type, so a local can't take its name: try `number`
+    i16 = 1
+    # error: `i16` is a built-in type, so a local can't take its name: try `number`
+    i32 = 1
+    # error: `i32` is a built-in type, so a local can't take its name: try `number`
+    i64 = 1
+    # error: `i64` is a built-in type, so a local can't take its name: try `number`
+    u8 = 1
+    # error: `u8` is a built-in type, so a local can't take its name: try `number`
+    u16 = 1
+    # error: `u16` is a built-in type, so a local can't take its name: try `number`
+    u32 = 1
+    # error: `u32` is a built-in type, so a local can't take its name: try `number`
+    u64 = 1
+    # error: `u64` is a built-in type, so a local can't take its name: try `number`
+    f32 = 1
+    # error: `f32` is a built-in type, so a local can't take its name: try `amount`
+    f64 = 1
+    # error: `f64` is a built-in type, so a local can't take its name: try `amount`
+    stdout.print(1)

@@ -1,0 +1,5 @@
+# Not in the language: a `global` statement.
+def main(stdout: Stdout):
+    global count
+    # error: Fennec doesn't have `global`
+    stdout.print(count)

@@ -1,0 +1,27 @@
+# Workers reading one queue end once its producer closes it and they've drained it, with no stop
+# message for each. Both ends are plain values, so there can be many senders and receivers, and each
+# message goes to one receiver.
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+def work(jobs: Inbox[int], done: Sender[int]) fails Closed:
+    total = sum(job for job in jobs)
+    done.send(total)?
+
+def produce(to: Sender[int], first: int) fails Closed:
+    for job in range(first, first + 50):
+        to.send(job)?
+
+def fill(to: Sender[int]) fails Closed | Crashed:
+    with launch(() => produce(to, first=1))?:
+        with launch(() => produce(to, first=51))?:
+            pass
+    to.close()
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=4) as jobs, channel[int](size=3) as done:
+        with launch(() => work(jobs.inbox(), done.sender()))?:
+            with launch(() => work(jobs.inbox(), done.sender()))?:
+                with launch(() => work(jobs.inbox(), done.sender()))?:
+                    fill(jobs.sender())?
+        done.close()
+        stdout.print(sum(done))

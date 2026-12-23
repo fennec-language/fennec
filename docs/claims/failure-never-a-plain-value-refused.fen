@@ -1,0 +1,10 @@
+# What can fail is never a plain value: holding it in a name, printing it or putting it in a
+# collection is a compile error.
+def main(stdout: Stdout):
+    held = int.parse("1")
+    # error: this can fail, but nothing handles it
+    stdout.print(int.parse("2"))
+    # error: this can fail, but nothing handles it
+    items = [int.parse("4")]
+    # error: this can fail, but nothing handles it
+    stdout.print(held, len(items))

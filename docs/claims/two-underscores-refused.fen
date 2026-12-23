@@ -1,0 +1,7 @@
+# A name with two underscores in a row is the compiler's: one written by hand is a compile error that
+# suggests it with one.
+def main(stdout: Stdout):
+    stdout.print("text with conn__lend1 is text")
+    conn__lend1 = 1
+    # error: `conn__lend1` has two underscores in a row, which only names the compiler writes in have
+    # help: conn_lend1

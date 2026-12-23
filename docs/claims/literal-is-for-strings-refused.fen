@@ -1,0 +1,7 @@
+# `LiteralStr` is for strings only: no other type has one.
+def twice(count: LiteralInt) -> int:
+    # error: `LiteralInt` isn't a type
+    return count * 2
+
+def main(stdout: Stdout):
+    stdout.print(twice(2))

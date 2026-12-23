@@ -1,0 +1,16 @@
+# A method can't call an interface's source: it's a compile error that shows the generic function to
+# write.
+interface Database:
+    def transaction(self) -> with int
+
+struct Repo[D: Database]:
+    db: D
+
+    def save(self) -> int:
+        with self.db.transaction() as tx:
+            # error: `transaction` is a `with` source of `D`'s interface, which runs from a generic function, not from a method like `Repo.save`
+            return tx
+        return 0
+
+def main(stdout: Stdout):
+    stdout.print("done")

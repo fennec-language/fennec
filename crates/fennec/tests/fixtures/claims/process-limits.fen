@@ -1,0 +1,24 @@
+# A program `process.run` starts is stopped past `timeout=`, or past `most_output=` bytes of standard output
+# or error, 16 MB unless given, and each fails as a case of its own. Unix only, for its `sh`.
+from std.process import Output, ProcessError
+
+def outcome(run: () -> Output fails ProcessError) -> str:
+    done = run() except why:
+        case .TimedOut(program=program, after=after):
+            return f"{program} timed out after {after}"
+        case .TooMuchOutput(program=program, most=most):
+            return f"{program} wrote past {most}"
+        case _:
+            return f"{why}"
+    return f"wrote {len(done.stdout)}"
+
+def writing(process: Process, size: int, to = "1") -> str:
+    script = f"head -c {size} /dev/zero | tr '\\0' x >&{to}"
+    return outcome(() => process.run("sh", ["-c", script])?)
+
+def main(process: Process, stdout: Stdout):
+    stdout.print(outcome(() => process.run("sleep", ["60"], timeout=100ms)?))
+    stdout.print(outcome(() => process.run("yes", [], most_output=1000)?))
+    stdout.print(writing(process, size=16_777_216))
+    stdout.print(writing(process, size=16_777_217))
+    stdout.print(writing(process, size=16_777_217, to="2"))

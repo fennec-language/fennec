@@ -1,0 +1,19 @@
+# An arrow that can fail goes where its type does, as into a list of functions that can fail, and
+# a function that can't fail goes there too.
+error Shut:
+    door: int
+
+def opened(door: int) -> int fails Shut:
+    if door == 2: fail Shut(door)
+    return door
+
+def main(stdout: Stdout):
+    mut tries = list[() -> int fails Shut]()
+    tries.append(() => opened(1)?)
+    tries.append(() => opened(2)?)
+    tries.append(() => 7)
+    for attempt in tries:
+        given = attempt() except Shut(door):
+            stdout.print("shut", door)
+            continue
+        stdout.print("opened", given)

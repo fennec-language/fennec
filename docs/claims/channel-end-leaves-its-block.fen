@@ -1,0 +1,38 @@
+# A channel's end leaves its `with` block as a number does, since it's made to be handed on, and one
+# used after its block fails with `Closed`.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, channel
+
+struct Ends:
+    sender: Sender[int]
+    inbox: Inbox[int]
+
+def ends() -> Ends:
+    with channel[int](size=4) as jobs:
+        return Ends(sender=jobs.sender(), inbox=jobs.inbox())
+    return ends()
+
+def whole() -> Channel[int]:
+    with channel[int](size=4) as jobs:
+        return jobs
+    return whole()
+
+def add_up(inbox: Inbox[int], stdout: Stdout):
+    stdout.print("task heard", sum(inbox))
+
+def mailbox_of(stdout: Stdout) -> Sender[int] fails Closed | Crashed:
+    mut kept = list[Sender[int]]()
+    with launch((inbox) => add_up(inbox, stdout))? as mailbox:
+        mailbox.send(3)?
+        mailbox.send(4)?
+        kept.append(mailbox)
+    return kept[0]
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    kept = ends()
+    kept.sender.send(1) except Closed():
+        stdout.print("the sender is closed")
+    stdout.print(kept.inbox.receive())
+    whole().send(1) except Closed():
+        stdout.print("the channel is closed")
+    mailbox_of(stdout)?.send(5) except Closed():
+        stdout.print("the mailbox is closed")

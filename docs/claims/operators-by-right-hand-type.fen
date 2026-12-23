@@ -1,0 +1,40 @@
+# A type may define each operator once for each right-hand type, chosen by the exact type. Units of
+# measure use it with no new syntax.
+struct Vec2:
+    x: float
+    y: float
+
+struct Mat2:
+    scale: float
+
+    def *(self, other: Mat2) -> Mat2:
+        return Mat2(scale=self.scale * other.scale)
+
+    def *(self, point: Vec2) -> Vec2:
+        return Vec2(x=self.scale * point.x, y=self.scale * point.y)
+
+struct Speed:
+    value: float
+
+struct Seconds:
+    value: float
+
+struct Meters:
+    value: float
+
+    def /(self, time: Seconds) -> Speed:
+        return Speed(value=self.value / time.value)
+
+    def /(self, by: float) -> Meters:
+        return Meters(value=self.value / by)
+
+    def +(self, other: Meters) -> Meters:
+        return Meters(value=self.value + other.value)
+
+def main(stdout: Stdout):
+    double = Mat2(scale=2.0)
+    stdout.print(double * double, double * Vec2(x=1.0, y=3.0))
+    mut run = Meters(value=100.0)
+    stdout.print(run / Seconds(value=10.0), run / 4.0)
+    run += Meters(value=1.0)
+    stdout.print(run)

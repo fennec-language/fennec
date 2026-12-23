@@ -1,0 +1,8 @@
+# A `shared` value of a type with a type parameter in it is a compile error that says it isn't
+# built, and to write the type out outside generic code and pass the shared value on.
+struct Pool[T]:
+    items: shared list[T]
+    # error: a `shared` value of a type parameter, as `shared list[T]`, isn't built yet
+
+def main(stdout: Stdout):
+    stdout.print("done")

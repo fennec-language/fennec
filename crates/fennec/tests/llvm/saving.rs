@@ -2162,7 +2162,7 @@ struct NewEvent:
 def main(stdout: Stdout):
     mut out = Packer()
     for at in range(100):
-        out.add(Event(who=at, kind=Kind.Move if at % 2 == 0 else Kind.Say(text="hi")))
+        out.add(Event(who=at, kind=.Move if at % 2 == 0 else .Say(text="hi")))
     data = out.bytes()
     one = pack.dumps(Event(who=1, kind=.Move))
     stdout.print("stream", len(data), "one value alone", len(one), "a hundred alone", len(one) * 100)

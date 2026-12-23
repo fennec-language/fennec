@@ -1,0 +1,32 @@
+# A channel's message may be optional: `receive()` gives an `int??`, `None` once it's closed and
+# empty, kept apart from a `None` that was sent, and a loop goes through every message. An optional
+# inside a tuple, a struct or an enum is sent as any field is.
+from std.concurrent import Closed, Crashed, Inbox, channel
+
+struct Pick:
+    slot: int?
+
+enum Move:
+    Step(slot: int?)
+
+def names(inbox: Inbox[str?], stdout: Stdout):
+    for name in inbox:
+        stdout.print("name", name)
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with channel[int?](size=4) as slots:
+        slots.send(None)?
+        slots.send(5)?
+        slots.send(None)?
+        slots.close()
+        stdout.print([slot is None for slot in slots])
+        stdout.print(slots.receive() is None)
+    with channel[int?](size=1) as slots:
+        slots.send(None)?
+        stdout.print(slots.receive() is None)
+    with launch((inbox) => names(inbox, stdout))? as named:
+        named.send("fox")?
+        named.send(None)?
+    with channel[(int?, Pick, Move)](size=1) as moves:
+        moves.send((None, Pick(slot=None), .Step(slot=3)))?
+        stdout.print(moves.receive())

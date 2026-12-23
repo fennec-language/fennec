@@ -1,0 +1,20 @@
+# A function that can't fail goes where one that `fails E` is wanted. A generic's `E` is then nothing,
+# so a call to it that gives back `T fails E` gives a plain `T`, and inside it `?` and `except` do
+# nothing.
+error Shut:
+    door: int
+
+def twice[E](work: (int) -> int fails E) -> int fails E:
+    first = work(1)?
+    second = work(first)?
+    return second
+
+def careful(work: (int) -> int fails Shut) -> int:
+    return work(5) except why: why.door
+
+def next(at: int) -> int:
+    return at + 1
+
+def main(stdout: Stdout):
+    stdout.print(twice(next) + 1, twice((at) => at * 10))
+    stdout.print(careful(next), careful((at) => at))

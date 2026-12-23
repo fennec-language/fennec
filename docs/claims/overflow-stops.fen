@@ -1,0 +1,6 @@
+# An `int` that overflows stops the program, in every build.
+def main(stdout: Stdout):
+    mut size = 4611686018427387904
+    size += size - 1
+    stdout.print(size)
+    stdout.print(size + 1)

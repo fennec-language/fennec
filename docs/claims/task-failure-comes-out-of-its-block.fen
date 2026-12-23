@@ -1,0 +1,23 @@
+# The `?` on a `with launch` line covers the task: its failure comes out where its block ends, and a
+# crash comes out as `Crashed`.
+from std.concurrent import Crashed
+
+error Refused:
+    why: str
+
+def work(count: int) fails Refused:
+    if count > 2: fail Refused(why=f"{count} is over 2")
+    _ = 10 // count
+
+def run(count: int, stdout: Stdout) fails Refused | Crashed:
+    with launch(() => work(count))?:
+        stdout.print("in the block")
+    stdout.print("after the block")
+
+def main(stdout: Stdout):
+    for count in [1, 3, 0]:
+        run(count, stdout) except why:
+            case Refused(why=words):
+                stdout.print("refused:", words)
+            case Crashed():
+                stdout.print("crashed")

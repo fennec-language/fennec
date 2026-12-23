@@ -1,0 +1,7 @@
+(Light.Red, Light.Red) (Light.Green, Light.Green)
+None 200 7 2.0
+Light.Red Light.Green
+0.5 1.5
+Light.Red Light.Green [Light.Green] Light.Green
+Light.Green
+3

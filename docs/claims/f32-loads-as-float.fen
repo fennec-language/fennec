@@ -1,0 +1,19 @@
+# A `float` field loads an `f32` saved before, exactly, and an `f32` field doesn't load a `float`, which it
+# would round.
+from std import pack
+
+struct Exact:
+    size: float
+
+struct Small:
+    size: f32
+
+def main(stdout: Stdout):
+    small = pack.dumps(Small(size=0.1))
+    exact = pack.dumps(Exact(size=0.1))
+    # the f32 nearest 0.1, which isn't the float nearest it
+    stdout.print(
+        pack.loads[Exact](small)?.size == 0.1,
+        pack.loads[Exact](small)?.size == float(f32(0.1)),
+    )
+    _ = pack.loads[Small](exact) except ParseError(): stdout.print("not loaded")

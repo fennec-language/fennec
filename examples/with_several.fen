@@ -9,7 +9,7 @@ def door(stdout: Stdout, name: str) -> with str:
 
 def ends(stdout: Stdout) -> with (str, str):
     stdout.print("split")
-    lend("reader", "writer")
+    lend ("reader", "writer")
     stdout.print("joined")
 
 struct Tally:

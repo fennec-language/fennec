@@ -1208,6 +1208,13 @@ impl Lowering<'_> {
         if let Some(instead) = self.instead.take() {
             fail_instead(&mut body, &instead);
         }
+        // The caller's name for what's lent: the source's own name for it, when it lends one,
+        // so the block's changes are what the source's cleanup sees, or else a name of its own,
+        // apart from the source's hidden ones. That one has the type the source says it lends,
+        // written at the call and copied as its parameters' are: `lend 1` is a `u8` where that's lent.
+        let lent_as = format!("{}__lent{}", held.name, self.made);
+        let lends = def.ret.as_ref().and_then(|with| with.args.first()).cloned();
+        written.push(assign(&lent_as, name(&lent_as, at), true, lends));
         typed_for_call(source, &mut written, &mut body)?;
         // Types are found by span, and each call gives the body types of its own, as `None` for a
         // parameter one call leaves out and another gives, or a member of a union a parameter is
@@ -1221,10 +1228,9 @@ impl Lowering<'_> {
         let before = copies_made();
         copied_apart(Region::Program, &mut [&mut written, &mut body])?;
         own_copies_noted(def, call.span, &before);
-        // The caller's name for what's lent: the source's own name for it, when it lends one,
-        // so the block's changes are what the source's cleanup sees, or else a name of its own,
-        // apart from the source's hidden ones.
-        let lent_as = format!("{}__lent{}", held.name, self.made);
+        let Some(StmtKind::Assign { ty: lends, .. }) = written.pop().map(|each| each.kind) else {
+            return None;
+        };
         let in_place = lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
         let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
@@ -1232,7 +1238,7 @@ impl Lowering<'_> {
             let mut block = block.to_vec();
             let (place, binding) = match &value.kind {
                 ExprKind::Name(place) if in_place => (place.clone(), None),
-                _ => (lent_as.clone(), Some(assign(&lent_as, value, true, None))),
+                _ => (lent_as.clone(), Some(assign(&lent_as, value, true, lends.clone()))),
             };
             given_as(&mut block, (split, names), &held.name, &place, at);
             // A generator let go at a `yield` in the block goes on once, to leave by `return`,

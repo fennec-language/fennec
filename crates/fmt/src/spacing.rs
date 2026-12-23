@@ -195,7 +195,7 @@ impl<'a> Analyzer<'_, 'a> {
     }
 
     /// Whether a name is acting as a soft keyword: `case` in a match, `where` after a
-    /// field's type, `match` starting a match, or `fails` after a value.
+    /// field's type, `match` starting a match, `lend` starting a line, or `fails` after a value.
     fn soft_keyword(&self, at: usize, word: &str, after_operand: bool, block: BlockKind) -> bool {
         match word {
             "case" => at == 0 && block == BlockKind::MatchBody,
@@ -214,6 +214,11 @@ impl<'a> Analyzer<'_, 'a> {
                     _ => false,
                 });
                 !after_operand && !after_operator && !matches!(next, "" | "=" | "(" | "." | "," | ")" | ":")
+            }
+            // As the parser has it: what starts a value after it at a line's start is lent.
+            "lend" => {
+                let next = self.tok(at + 1).map_or("", |next| next.text);
+                at == 0 && matches!(next, "(" | "[" | "{" | "." | "-")
             }
             "lock" => holder_brackets(self.toks).is_some_and(|(open, _)| open == at + 1),
             _ => false,

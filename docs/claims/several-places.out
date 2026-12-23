@@ -1,0 +1,11 @@
+["b", "a", "c"]
+Fox(name="Ash", x=2.0, y=0.0)
+2 c ["b", "a", "Ash"]
+{"wide": 4, "tall": 3}
+worked out 7
+worked out 8
+worked out 0
+worked out 1
+[7, 8]
+[1, 0, 2]
+[2, 0, 1]

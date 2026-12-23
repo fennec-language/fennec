@@ -113,6 +113,13 @@ pub(crate) const MOST_ITEMS: usize = 20_000_000;
 /// Rests on: harness.
 const MOST_TEXT: usize = 1 << 30;
 
+/// What an item is given: a value still to work out, which comes after its index is, or one that's
+/// worked out already, as each part of `a[0], a[1] = a[1], a[0]` is.
+enum Given {
+    Read(&'static Expr),
+    Made(Value),
+}
+
 /// How a statement or expression ended, other than with a value.
 #[derive(Debug)]
 pub(crate) enum Flow {
@@ -1055,10 +1062,22 @@ impl Interp {
                 self.set_name(name, given, span)
             }
             (ExprKind::Tuple(targets), None) => {
-                let value = self.eval(value)?;
-                self.destructure(targets, value, span)
+                let given = match (&value.kind, self.eval(value)?) {
+                    // Each of several written out is put in its own place, as one alone is.
+                    (ExprKind::Tuple(items), Value::Tuple(parts)) if items.len() == targets.len() => {
+                        let parts = targets.iter().zip(items).zip(parts).map(|((target, item), part)| {
+                            let wanted = self.static_type(target.span).map_or(0, |ty| typed::levels(&ty));
+                            self.put_in(part, item.span, wanted)
+                        });
+                        Value::Tuple(Held::new(parts.collect()))
+                    }
+                    (_, given) => given,
+                };
+                self.destructure(targets, given, span)
             }
-            (ExprKind::Index { object, index }, _) => self.assign_indexed(object, index, op, value, span),
+            (ExprKind::Index { object, index }, _) => {
+                self.assign_indexed(object, index, op, Given::Read(value), span)
+            }
             _ => {
                 let mark = self.write_backs.len();
                 let changed = (|| {
@@ -1087,7 +1106,7 @@ impl Interp {
         object: &'static Expr,
         index: &'static Expr,
         op: Option<BinOp>,
-        value: &'static Expr,
+        value: Given,
         span: Span,
     ) -> Run<()> {
         let mark = self.write_backs.len();
@@ -1100,7 +1119,7 @@ impl Interp {
         object: &'static Expr,
         index: &'static Expr,
         op: Option<BinOp>,
-        value: &'static Expr,
+        value: Given,
         span: Span,
     ) -> Run<()> {
         let Some(place) = self.place_for_change(object)? else {
@@ -1116,10 +1135,10 @@ impl Interp {
             let new = match op {
                 Some(op) => {
                     let old = self.read_place(&place, span)?;
-                    let right = self.eval(value)?;
+                    let right = self.given(value)?;
                     self.binary_values(op, old, right, span)?
                 }
-                None => self.eval(value)?,
+                None => self.given(value)?,
             };
             return self.write_place(&place, new, span);
         };
@@ -1131,10 +1150,10 @@ impl Interp {
             let new = match op {
                 Some(op) => {
                     let old = self.read_place(&item, span)?;
-                    let right = self.eval(value)?;
+                    let right = self.given(value)?;
                     self.binary_values(op, old, right, span)?
                 }
-                None => self.eval(value)?,
+                None => self.given(value)?,
             };
             return self.write_place(&item, new, span);
         }
@@ -1145,16 +1164,24 @@ impl Interp {
             Some(op) => {
                 let held = self.read_place(&place, span)?;
                 let old = self.index_value(held, key.clone(), span)?;
-                let right = self.eval(value)?;
+                let right = self.given(value)?;
                 self.binary_values(op, old, right, span)?
             }
-            None => self.eval(value)?,
+            None => self.given(value)?,
         };
         let given = vec![calls::ArgVal::Value(None, key), calls::ArgVal::Value(None, new)];
         self.call_def(setter, None, Some(calls::Receiver::Place(place)), given, span).map(drop)
     }
 
-    /// `a, b = pair`, a name or `_` for each part, and parts that are tuples again.
+    fn given(&mut self, value: Given) -> Run<Value> {
+        match value {
+            Given::Read(value) => self.eval(value),
+            Given::Made(value) => Ok(value),
+        }
+    }
+
+    /// `a, b = pair`, a name, `_`, a field or an item for each part, and parts that are tuples
+    /// again. Each is given its own before the next one's place is worked out.
     fn destructure(&mut self, targets: &'static [Expr], value: Value, span: Span) -> Run<()> {
         let parts = match value {
             Value::Tuple(parts) | Value::List(parts) => parts,
@@ -1167,7 +1194,18 @@ impl Interp {
             match &target.kind {
                 ExprKind::Name(name) => self.set_name(name, part, span)?,
                 ExprKind::Tuple(inner) => self.destructure(inner, part, span)?,
-                _ => return unsupported("taking a tuple apart into something that isn't a name"),
+                ExprKind::Index { object, index } => {
+                    self.assign_indexed(object, index, None, Given::Made(part), span)?;
+                }
+                _ => {
+                    let mark = self.write_backs.len();
+                    let changed = match self.place_for_change(target) {
+                        Ok(Some(place)) => self.write_place(&place, part, span),
+                        Ok(None) => unsupported("taking a tuple apart into something that isn't a place"),
+                        Err(stop) => Err(stop),
+                    };
+                    self.settled(mark, changed, span)?;
+                }
             }
         }
         Ok(())

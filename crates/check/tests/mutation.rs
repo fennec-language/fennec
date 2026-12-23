@@ -909,3 +909,141 @@ fn embed_is_renamed_to_embed_file() {
     let fixed: Vec<&str> = diagnostic.fixes.iter().map(|fix| fix.text.as_str()).collect();
     assert_eq!(fixed, ["embed_file"]);
 }
+
+/// Names, fields and items on the left of one `=` are each held to what they are on their own:
+/// what they're in has to change, and each value fits its own, taking its type from there.
+#[test]
+fn several_places_are_each_held_to_what_they_take() {
+    let types = "
+enum Mood:
+    Calm
+    Angry
+
+enum Sky:
+    Calm
+    Grey
+
+struct Fox:
+    name: str
+    mood: Mood
+    speed: float
+    small: u8
+
+struct Board:
+    cells: list[int]
+
+    def [](self, at: int) -> int:
+        return self.cells[at]
+
+    def []=(ref self, at: int, value: float):
+        self.cells[at] = int(value)
+
+def pair() -> (int, str):
+    return 1, 'a'
+
+def go():
+    pass
+
+def main(stdout: Stdout):
+    mut fox = Fox(name='Ash', mood=.Calm, speed=1, small=1)
+    mut board = Board(cells=[1, 2])
+    mut sky = Sky.Grey
+    mut items = [1, 2]
+    fixed = [1, 2]
+    mut text = 'ab'
+    mut known: list[LiteralStr] = ['a']
+";
+    let said = |line: &str| {
+        problems(&format!(
+            "{types}    {line}\n    stdout.print(fox, board, sky, items, fixed, text, known)\n"
+        ))
+    };
+    // Each value takes its type from its own place.
+    for fine in [
+        "items[0], items[1] = items[1], items[0]",
+        "fox.mood, sky = .Calm, .Calm",
+        "fox.speed, fox.small = 2, 255",
+        "items[0], fox.name = pair()",
+        "board[0], items[0] = 3, 4",
+        "known[0], items[0] = 'b', 1",
+        "(items[0], items[1]) = (items[1], items[0])",
+        "items[0], fresh = 1, 'new'\n    stdout.print(fresh)",
+    ] {
+        assert_eq!(said(fine), Vec::<String>::new(), "{fine}");
+    }
+    for (line, refused) in [
+        ("items[0], fixed[0] = 1, 2", "`fixed` isn't mut @ fixed[0]"),
+        ("items[0], fox.name = fox.name, 'b'", "this should be an int, but this is a str @ fox.name"),
+        ("items[0], items[1] = pair()", "this should be an int, but this is a str @ pair()"),
+        ("fox.small, items[0] = 256, 1", "256 doesn't fit in u8 @ 256"),
+        ("board[0], items[0] = 'a', 1", "`value` should be a float, but this is a str @ \"a\""),
+        ("items[0], text[0] = 1, 'x'", "a `str` can't be changed in place @ text[0]"),
+        ("known[0], items[0] = text, 1", "this should be a LiteralStr, but this is a str @ text"),
+        (
+            "items[0], items[1] = go(), 1",
+            "this tuple would hold nothing: what it calls gives back nothing @ go()",
+        ),
+        ("items[0], items[1] = 1, 2, 3", "can't unpack 3 values into 2 names @ 1, 2, 3"),
+        ("text, items[0] = 1, 2", "`text` holds a str, so it can't be given an int @ text"),
+    ] {
+        assert_eq!(said(line), [refused], "{line}");
+    }
+}
+
+/// A place found by what its own line has just set, and one place given two values, are refused.
+/// One that only reads what's set after it, or how long a list is, isn't.
+#[test]
+fn a_place_isnt_found_by_what_its_line_sets_first() {
+    let said = |line: &str| {
+        problems(&format!(
+            "struct Node:\n    at: int\n    items: list[int]\n\n    def last(self) -> int:\n        return self.at\n\ndef same(n: int) -> int:\n    return n\n\n\
+             def main(stdout: Stdout):\n    mut xs = [1, 0, 2]\n    mut ys = [0, 1, 2]\n    mut at = 0\n    mut node = Node(at=0, items=[1, 2])\n    mut nodes = [node]\n    {line}\n    stdout.print(xs, ys, at, node, nodes)\n"
+        ))
+    };
+    for (line, target, set) in [
+        ("at, xs[at] = 1, 2", "xs[at]", "at"),
+        ("at, xs[at + 1] = 1, 2", "xs[...]", "at"),
+        ("at, xs[same(at)] = 1, 2", "xs[same(at)]", "at"),
+        ("at, nodes[at].at = 1, 2", "nodes[at].at", "at"),
+        ("at, nodes[0].items[at] = 1, 2", "nodes[0].items[at]", "at"),
+        ("xs[0], xs[xs[0]] = xs[xs[0]], xs[0]", "xs[xs[0]]", "xs[0]"),
+        ("xs[at], ys[xs[at]] = 1, 2", "ys[xs[at]]", "xs[at]"),
+        ("xs, xs[0] = [1, 2], 3", "xs[0]", "xs"),
+        ("xs, ys[len(xs) - 1] = [1, 2], 3", "ys[...]", "xs"),
+        ("nodes[0], nodes[0].at = node, 3", "nodes[0].at", "nodes[0]"),
+        ("node.at, node.items[node.at] = 1, 2", "node.items[node.at]", "node.at"),
+        ("node.at, node.items[node.last()] = 1, 2", "node.items[node.last()]", "node.at"),
+        ("ys[0], at, xs[at] = 1, 2, 0", "xs[at]", "at"),
+    ] {
+        let found = said(line);
+        let message = format!("`{target}` is found after this line sets `{set}` @ ");
+        assert!(
+            found.len() == 1 && found.iter().all(|found| found.starts_with(&message)),
+            "{line}: {found:?}"
+        );
+    }
+    for line in [
+        "xs[0], xs[0] = 1, 2",
+        "node.at, node.at = 1, 2",
+        "xs[at + 1], xs[at + 1] = 1, 2",
+        "xs[-1], xs[-1] = 1, 2",
+        "xs[at], ys[0], xs[at] = 1, 2, 3",
+    ] {
+        let found = said(line);
+        assert!(found.len() == 1 && found.iter().all(|found| found.contains("twice")), "{line}: {found:?}");
+    }
+    for line in [
+        "xs[at], at = 1, 2",
+        "xs[xs[0]], xs[0] = xs[0], xs[xs[0]]",
+        "xs[0], xs[1] = xs[1], xs[0]",
+        "xs[at], xs[at + 1] = xs[at + 1], xs[at]",
+        "xs[0], xs[len(xs) - 1] = xs[len(xs) - 1], xs[0]",
+        "xs[0], ys[node.at] = 1, 2",
+        "node.at, xs[at] = 1, 2",
+        "node.at, node.items = 1, [2]",
+        "node.at, node = 1, node",
+        "nodes[0], nodes[at].at = node, 1",
+    ] {
+        assert_eq!(said(line), Vec::<String>::new(), "{line}");
+    }
+}

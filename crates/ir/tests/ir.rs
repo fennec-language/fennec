@@ -3431,3 +3431,36 @@ fn counting_with_plus_equals_looks_the_item_up_once() {
     assert_eq!(own.matches(".add").count(), 0, "{own}");
     assert_eq!(own.matches(".[]=").count(), 1, "{own}");
 }
+
+/// `a, b = b, a` makes no tuple: each value is held apart until every one's worked out. Two items
+/// of one list that hold a block, as text does, change places where they lie, once both indexes
+/// are checked by reading them, and numbers are stored one after the other.
+#[test]
+fn a_swap_makes_no_tuple_and_moves_items_that_hold_a_block() -> Result<(), String> {
+    let of = |item: &str, line: &str| {
+        printed(&format!("def go(ref xs: list[{item}], i: int, j: int):\n    {line}\n"), "go")
+    };
+    let swap = "xs[i], xs[j] = xs[j], xs[i]";
+    let moved = of("str", swap)?;
+    assert!(moved.contains("list.swap") && !moved.contains("tuple"), "{moved}");
+    let ends = of("list[int]", "xs[i + 1], xs[-1] = xs[-1], xs[i + 1]")?;
+    assert!(ends.contains("list.swap"), "{ends}");
+    let nested = printed(
+        "struct Held:\n    rows: list[list[str]]\n\ndef go(ref held: Held, i: int):\n    held.rows[0][i], held.rows[0][1] = held.rows[0][1], held.rows[0][i]\n",
+        "go",
+    )?;
+    assert!(nested.contains("list.swap"), "{nested}");
+    // Numbers have nothing to count, and these aren't two items changing places.
+    for (item, line) in [
+        ("int", swap),
+        ("float", swap),
+        ("str", "xs[i], xs[j] = xs[i], xs[j]"),
+        ("str", "xs[i], xs[j] = xs[j], xs[j]"),
+        ("str", "xs[i], xs[j] = xs[j], \"new\""),
+        ("str", "xs[i], xs[i - 1] = xs[i + 1], xs[i]"),
+    ] {
+        let stored = of(item, line)?;
+        assert!(!stored.contains("list.swap") && !stored.contains("tuple"), "{line}: {stored}");
+    }
+    Ok(())
+}

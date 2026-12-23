@@ -1,0 +1,44 @@
+# Two items of a list, a dict or a grid change places on one line, and so do two fields.
+
+struct Player:
+    name: str
+    hand: list[str]
+
+## Sorts by swapping each score down to where it goes.
+def settle(ref scores: list[int]):
+    for start in range(1, len(scores)):
+        mut at = start
+        while at > 0 and scores[at - 1] > scores[at]:
+            scores[at - 1], scores[at] = scores[at], scores[at - 1]
+            at -= 1
+
+## Turns a square grid on its diagonal, so its rows are its columns.
+def flip(ref grid: list[list[str]]):
+    for row in range(len(grid)):
+        for column in range(row):
+            grid[row][column], grid[column][row] = grid[column][row], grid[row][column]
+
+def trade(ref left: Player, ref right: Player):
+    left.hand, right.hand = right.hand, left.hand
+
+def main(stdout: Stdout):
+    mut scores = [31, 7, 12, 3]
+    settle(ref scores)
+    stdout.print(scores)
+
+    mut grid = [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]]
+    flip(ref grid)
+    for row in grid:
+        stdout.print(" ".join(row))
+    grid[0], grid[-1] = grid[-1], grid[0]
+    grid[0].append("!")
+    stdout.print(grid)
+
+    mut ash = Player(name="Ash", hand=["sword"])
+    mut vex = Player(name="Vex", hand=["bow", "rope"])
+    trade(ref ash, ref vex)
+    stdout.print(ash.hand, vex.hand)
+
+    mut doors = {"north": "open", "south": "shut"}
+    doors["north"], doors["south"] = doors["south"], doors["north"]
+    stdout.print(doors)

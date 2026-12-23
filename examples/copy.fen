@@ -9,6 +9,17 @@ struct Shape:
     name: str
     tags: list[str]
 
+enum Light:
+    On(level: u8)
+    Off
+
+struct Lamp:
+    level: u8
+    warmth: f32
+    steps: list[u8]
+    timer: u16?
+    light: Light
+
 def main(stdout: Stdout):
     original = Point(x=1)
     mut copied = original
@@ -25,3 +36,8 @@ def main(stdout: Stdout):
     list_b.append(3)
     list_a[0] = 5
     stdout.print(list_a, list_b)
+    # A field `copy` changes takes what making the value takes: a number of the field's own size, an
+    # optional's value or a case written with its dot alone.
+    lamp = Lamp(level=3, warmth=0.5, steps=[1], timer=None, light=.Off)
+    stdout.print(copy(lamp, level=250, warmth=1.5, steps=[1, 255]))
+    stdout.print(copy(lamp, timer=60, light=.On(level=9)).light, copy(lamp, timer=60).timer)

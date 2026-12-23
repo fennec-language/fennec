@@ -1356,6 +1356,13 @@ pub(crate) mod tls {
                 "the server's certificate isn't from an authority this system trusts".to_owned()
             }
             Wrong::Revoked => "the server's certificate has been revoked".to_owned(),
+            // One made with `openssl req -x509`, as most made by hand are, which rustls hands on
+            // from what checks it as only its name for it.
+            Wrong::Other(inner) if inner.0.to_string() == "CaUsedAsEndEntity" => {
+                "the server's certificate is an authority's own, as one that signs itself is, where a \
+                 server needs one an authority signed for it"
+                    .to_owned()
+            }
             other => format!("the server's certificate doesn't check out: {other}"),
         };
         Failure::Tls(words)

@@ -1467,9 +1467,10 @@ pub(in crate::embed) struct Io {
 }
 
 impl Io {
-    /// A worker's, on its own thread, with the poll its waker was made with.
-    pub(in crate::embed) fn new(poll: Poll, workers: &'static Pool, at: usize) -> Io {
-        REGISTRY.set(poll.registry().try_clone().ok().map(Arc::new));
+    /// A worker's, on its own thread, with the poll its waker was made with, and that poll's
+    /// registry for its connections to keep.
+    pub(in crate::embed) fn new((poll, registry): (Poll, Registry), workers: &'static Pool, at: usize) -> Io {
+        REGISTRY.set(Some(Arc::new(registry)));
         Io {
             poll,
             events: Events::with_capacity(1024),

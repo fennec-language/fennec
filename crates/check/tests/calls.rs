@@ -117,6 +117,25 @@ fn structs_get_every_field_without_a_default() {
     assert_eq!(helps("struct A:\n    n: int\n\ndef f():\n    A(m=1)\n"), ["`A` takes `n`"]);
 }
 
+/// A field `copy` changes is given what making the value gives it: a number written out is the
+/// field's own size, where `copy(lamp, level=8)` said it was an `int`, and a leading-dot case the
+/// field's enum's.
+#[test]
+fn a_field_copy_changes_takes_what_the_field_does() {
+    let declared = "enum Light:\n    On\n    Off\n\nenum Door:\n    On\n    Shut\n\nstruct Lamp:\n    level: u8\n    warmth: f32\n    steps: list[u8]\n    timer: u16?\n    light: Light\n";
+    let change = |changed: &str| {
+        crate::in_main_after(
+            declared,
+            &format!(
+                "    lamp = Lamp(level=3, warmth=0.5, steps=[1], timer=None, light=.Off)\n    stdout.print(copy(lamp, {changed}))\n"
+            ),
+        )
+    };
+    assert_eq!(change("level=8, warmth=1.5, steps=[1, 255], timer=60, light=.On"), [""; 0]);
+    assert_eq!(change("level=300"), ["300 doesn't fit in u8 @ 300"]);
+    assert_eq!(change("timer=\"soon\""), ["`timer` should be a u16?, but this is a str @ \"soon\""]);
+}
+
 #[test]
 fn enum_cases_are_built_by_name() {
     let program = "

@@ -104,6 +104,12 @@ def borrowed_number(links: Pool[Link], timeout: Duration) -> int fails PoolError
     lent.give_back(True)
     return lent.value.number
 
+## Renumbers a link, and gives its new number.
+def renumbered(links: Pool[Link], number: int) -> int fails PoolError:
+    with links.take()? as ref link:
+        link.number = number
+        return link.number
+
 test "a pool needs at least one value":
     assert sized(0) fails PoolError.Open(reason="a pool needs at least one value, not 0")
     assert sized(-3) fails PoolError.Open(reason="a pool needs at least one value, not -3")
@@ -170,6 +176,13 @@ test "a value whose reset crashes is replaced":
         assert failed_with(links)? == 1
         assert failed_with(links)? == 2
     assert opens(count) == 2
+
+test "a change a block makes to its value goes back with it":
+    shared count = Tally()
+    with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
+        assert renumbered(links, number=7)? == 7
+        with links.take()? as again:
+            assert again.number == 7
 
 def main(stdout: Stdout):
     sized(0) except why:

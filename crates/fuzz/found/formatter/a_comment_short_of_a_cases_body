@@ -1,0 +1,5 @@
+def risky(n: int) -> int fails Bad | Lost:
+    value = risky(1) except why:
+        case _:
+            stdout.print(why)
+          # short

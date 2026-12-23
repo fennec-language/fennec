@@ -566,8 +566,11 @@ where
 fn formatter(input: &[u8]) -> Result<(), String> {
     let source = text(input);
     let Ok(before) = fennec_syntax::parse(&source) else { return Ok(()) };
-    let Ok(formatted) = fennec_fmt::format(&source) else {
-        return Err("a program that parses didn't format".to_owned());
+    let formatted = match fennec_fmt::format(&source) {
+        Ok(formatted) => formatted,
+        // One as deep as a program may nest has no room for the brackets a long line breaks in.
+        Err(fennec_fmt::Error::TooDeep) => return Ok(()),
+        Err(problem) => return Err(format!("a program that parses didn't format: {problem:?}")),
     };
     let after =
         fennec_syntax::parse(&formatted).map_err(|err| format!("formatted, it doesn't parse: {err:?}"))?;
@@ -612,7 +615,19 @@ fn checker(input: &[u8]) -> Result<(), String> {
     let Ok(module) = fennec_syntax::parse(&text(input)) else { return Ok(()) };
     let Ok(signatures) = fennec_check::check(&module) else { return Ok(()) };
     comes_back("what the check found", &signatures)?;
-    let program = fennec_ir::lower(&module, &signatures);
+    // What's lowered is the module once what the check found is written in it, as a build lowers it:
+    // `1 - 10` is `1.0 - 10.0` by then, where a `float` goes.
+    let mut written = module.clone();
+    let signatures = match fennec_check::check_to_lower(&mut written) {
+        Ok(signatures) => signatures,
+        Err(problems) => {
+            return match problems.iter().find(|problem| problem.message.starts_with("internal error")) {
+                Some(problem) => Err(problem.message.clone()),
+                None => Ok(()),
+            };
+        }
+    };
+    let program = fennec_ir::lower(&written, &signatures);
     fennec_ir::validate(&program).map_err(|problems| format!("the IR isn't valid: {problems:?}"))?;
     let _ = fennec_ir::costs(&program);
     let _ = fennec_build::test_keys(&module);

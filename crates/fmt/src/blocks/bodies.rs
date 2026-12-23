@@ -105,19 +105,20 @@ impl Driver<'_, '_> {
             && one_statement
             && body.last().is_none_or(|tok| tok.text != ":")
             && self.comments.leading(body_start).is_empty()
-            && !(kind == BlockKind::MatchBody && self.comment_ends_body(start, body_end))
+            && !(kind == BlockKind::MatchBody && self.comment_ends_body(body_start, body_end))
             && !self.has_else(body_end + 2);
         joinable.then_some((body_start, body_end))
     }
 
     /// Whether a comment on its own line closes the body whose last statement ends at `body_end`:
-    /// one indented deeper than the header at `start`. Joining the body would leave it outside.
-    fn comment_ends_body(&self, start: usize, body_end: usize) -> bool {
+    /// one as deep as the body, which starts at `body_start`, as `comment_level` places it. Joining
+    /// the body would leave it outside.
+    fn comment_ends_body(&self, body_start: usize, body_end: usize) -> bool {
         let column = |offset: u32| self.comments.column(offset);
-        let header = self.tokens.get(start).map_or(0, |token| column(token.span.start));
+        let body = self.tokens.get(body_start).map_or(0, |token| column(token.span.start));
         (body_end..self.tokens.len())
             .find(|&at| self.tokens.get(at).is_some_and(|token| !is_layout(token.kind)))
             .and_then(|next| self.comments.starts.get(next))
-            .is_some_and(|starts| starts.iter().any(|&start| column(start) > header))
+            .is_some_and(|starts| starts.iter().any(|&start| column(start) >= body))
     }
 }

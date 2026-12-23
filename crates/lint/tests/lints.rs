@@ -273,21 +273,22 @@ fn what_a_lends_except_block_does_is_looked_at() {
     assert!(fixed(&inside).contains("\n        left = 2\n"), "{}", fixed(&inside));
 }
 
-/// A type whose `[]` is a `def [](ref self, ...)`, as a `Deque`'s is, is read by position only from
-/// a `mut` value, so that `mut` stays: taking it off left a program that didn't compile. A list
-/// beside one still loses its own.
+/// A type whose only `[]` is a `def [](ref self, ...)` is read by position only from a `mut` value,
+/// so that `mut` stays: taking it off left a program that didn't compile. A list beside one still
+/// loses its own, and so does a `Deque`, which has a plain `[]` too.
 #[test]
 fn a_mut_that_reading_by_position_needs_stays() {
-    let deque = |queue: &str| {
+    let read = |ring: &str, at: &str| {
         format!(
-            "from std.collections import Deque\n\ndef main(stdout: Stdout):\n    mut waiting = {queue}\n    mut rows = [[1], [2]]\n    stdout.print(waiting{}[1], rows[0])\n",
-            if queue.starts_with('[') { "[0]" } else { "" }
+            "struct Ring:\n    items: list[int]\n\n    def [](ref self, at: int) -> int:\n        return self.items[at % len(self.items)]\n\ndef main(stdout: Stdout):\n    mut waiting = {ring}\n    mut rows = [[1], [2]]\n    stdout.print(waiting{at}[1], rows[0])\n"
         )
     };
-    for queue in ["Deque.of([1, 2])", "[Deque.of([1, 2])]"] {
-        let source = deque(queue);
+    for (ring, at) in [("Ring(items=[1, 2])", ""), ("[Ring(items=[1, 2])]", "[0]")] {
+        let source = read(ring, at);
         assert_eq!(fixed(&source), source.replace("mut rows", "rows"));
     }
+    let deque = "from std.collections import Deque\n\ndef main(stdout: Stdout):\n    mut waiting = Deque.of([1, 2])\n    stdout.print(waiting[1])\n";
+    assert_eq!(fixed(deque), deque.replace("mut waiting", "waiting"));
     // One the program declares, held in a field, and read through a `mut` name for it.
     let own = "struct Ring:\n    items: list[int]\n\n    def [](ref self, at: int) -> int:\n        return self.items[at % len(self.items)]\n\nstruct Game:\n    turns: Ring\n\ndef main(stdout: Stdout):\n    mut game = Game(turns=Ring(items=[1, 2]))\n    mut turns = game.turns\n    stdout.print(turns[5])\n";
     assert_eq!(rules(own), NONE);

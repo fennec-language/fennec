@@ -233,8 +233,8 @@ jobs:
     # job that runs out of time saves no cache, so the limit leaves room for a cold one. The
     # limit is half again what a warm job takes on a slow runner, so one doesn't fail it: on
     # 2026-11-17 the longest of the three parts was about 35 minutes on a slow Mac, and 45 on
-    # Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 50 }}
+    # Windows. Both run once a night now, often with no cache, so theirs is longer still.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 110 || matrix.os == 'macos-latest' && 75 || 50 }}
     # Everything runs through LLVM, so its tests have to run on every platform: with LLVM's tools
     # from the toolchain's own `llvm-tools`, the LLVM rustc uses, a missing tool or runtime
     # library fails them instead of skipping them.
@@ -497,7 +497,10 @@ jobs:
   # 2026-11-18 and ran out of 40 minutes on a slow runner while still passing; "a" took 8 to 12.
   # By when each test finished in those runs, "b" to "p" take 9 to 14 minutes, and the rest, with
   # the long `tuples_` tests, 7 to 11, so a slow runner's 2 to set up, 3 to 13 to build the
-  # runtimes and 2 to 6 to build the tests leave each part a few minutes inside the limit.
+  # runtimes and 2 to 6 to build the tests left each part a few minutes inside a limit of 40.
+  # Run once a night, it often starts with no cache: on 2026-12-23 "a" built for 22 minutes, and was
+  # stopped 18 minutes into its tests, every one passing. Nothing waits on the night's run, so its
+  # limit leaves room for a slow machine and no cache together.
   x86-mac:
     name: Native code on x86-64 macOS (${{ matrix.part }})
     needs: changes
@@ -507,7 +510,7 @@ jobs:
       matrix:
         part: ['llvm::a', 'llvm::b to p', 'the rest']
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 75
     env:
       FENNEC_EXPECT_LLVM: 1
     steps:

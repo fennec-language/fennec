@@ -309,18 +309,32 @@ impl Interp {
         }
     }
 
+    /// What a type's own `def ==` says of two values, where it has one. Two types a union holds are
+    /// never equal, whatever `==` they have for their own.
+    fn own_equal(
+        &mut self,
+        (left, a): (&Value, &Instance),
+        (right, b): (&Value, &Instance),
+    ) -> Run<Option<bool>> {
+        let Some(def) = self.program.method(&a.ty, "==") else { return Ok(None) };
+        let takes = def.params.last().and_then(|param| param.ty.as_ref());
+        if a.ty != b.ty && takes.is_some_and(|ty| ty.name == a.ty) {
+            return Ok(None);
+        }
+        let given = vec![ArgVal::Value(None, right.clone())];
+        match self.call_def(def, None, Some(Receiver::Value(left.clone())), given, def.span)? {
+            Value::Bool(same) => Ok(Some(same)),
+            _ => unsupported("a `def ==` that doesn't give a bool"),
+        }
+    }
+
     /// `left == right`, with a type's own `def ==` where it has one, however deep it's held.
     pub(crate) fn equal(&mut self, left: &Value, right: &Value) -> Run<bool> {
         let _deeper = super::deeper()?;
         match (left, right) {
             (Value::Instance(a), Value::Instance(b)) => {
-                if let Some(def) = self.program.method(&a.ty, "==") {
-                    let receiver = Receiver::Value(left.clone());
-                    let given = vec![ArgVal::Value(None, right.clone())];
-                    return match self.call_def(def, None, Some(receiver), given, def.span)? {
-                        Value::Bool(same) => Ok(same),
-                        _ => unsupported("a `def ==` that doesn't give a bool"),
-                    };
+                if let Some(same) = self.own_equal((left, a), (right, b))? {
+                    return Ok(same);
                 }
                 if a.ty != b.ty || a.case != b.case || a.fields.len() != b.fields.len() {
                     return Ok(false);

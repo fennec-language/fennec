@@ -360,16 +360,9 @@ impl Loops<'_, '_> {
 
     /// Reports the first change in `after` to each name around `def` that it reads.
     fn changed_after(&mut self, def: &FnDef, after: &[Stmt], body: Option<&Body>) {
-        let mut reads = std::collections::BTreeSet::new();
-        fennec_syntax::read::in_function(def, &mut |seen| {
-            if let ExprKind::Name(name) = &seen.kind {
-                reads.insert(name.clone());
-            }
-        });
+        let params: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
+        let mut reads = fennec_syntax::sight::used_from_outside(&def.body, &params);
         reads.remove(&def.name);
-        for param in &def.params {
-            reads.remove(&param.name);
-        }
         let mut changes = self.changes_in(after, body);
         given_new_values(after, &mut changes);
         changes.sort_by_key(|(_, span)| span.start);

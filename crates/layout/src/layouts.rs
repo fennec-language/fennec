@@ -845,7 +845,7 @@ impl Layouts {
             Type::Unit => Ty::Unit,
             Type::Str => Ty::Str,
             Type::Dict(key, value) => dict_ty(self, key, value, &|value| self.ty(value)),
-            Type::Set(item) => set_ty(self, item),
+            Type::Set(item) => set_ty(self, item, &|item| self.ty(item)),
             Type::List(item) => self.list_item(self.ty(item)).map_or(Ty::Obj, Ty::List),
             Type::Optional(inner) if self.one_word_optionals => {
                 Block::of(self.ty(inner)).map_or(Ty::Obj, Ty::Maybe)
@@ -975,7 +975,7 @@ fn boxed_field_ty(layouts: &Layouts, reserved: &HashMap<String, u32>, ty: &Type)
         Type::Dict(key, value) => {
             dict_ty(layouts, key, value, &|value| boxed_field_ty(layouts, reserved, value))
         }
-        Type::Set(item) => set_ty(layouts, item),
+        Type::Set(item) => set_ty(layouts, item, &|item| boxed_field_ty(layouts, reserved, item)),
         Type::Optional(inner) if layouts.one_word_optionals => {
             Block::of(boxed_field_ty(layouts, reserved, inner)).map_or(Ty::Obj, Ty::Maybe)
         }
@@ -991,15 +991,6 @@ fn in_place_field_ty(
     ty: &Type,
 ) -> Ty {
     let held = |ty: &Type| in_place_field_ty(layouts, (place, blocks), ty);
-    // A key held in place, whose layout may not be made yet: by its number.
-    let key = |key: &Type| match key {
-        Type::Named(name) if Cap::named(name).is_none() => place
-            .get(name)
-            .copied()
-            .or_else(|| layouts.id(name).filter(|id| layouts.get(*id).is_some_and(|layout| !layout.boxed)))
-            .map(Word::Plain),
-        other => key_word(layouts, other),
-    };
     match ty {
         Type::Named(name) if Cap::named(name).is_some() => Cap::named(name).map_or(Ty::Obj, Ty::Cap),
         Type::Named(name) => match (blocks.get(name), place.get(name), layouts.id(name)) {
@@ -1010,21 +1001,9 @@ fn in_place_field_ty(
             (None, None, None) => Ty::Obj,
         },
         Type::List(item) => layouts.list_item(held(item)).map_or(Ty::Obj, Ty::List),
-        Type::Dict(key_ty, value) => {
-            let word = match value.as_ref() {
-                Type::Int => Some(Word::Int),
-                Type::Sized(num) => Some(sized_word(*num)),
-                Type::Float => Some(Word::Float),
-                Type::Bool => Some(Word::Bool),
-                Type::Str => layouts.str_value_word(),
-                other => layouts.value_word(held(other), other),
-            };
-            match (key(key_ty), word) {
-                (Some(key), Some(value)) => Ty::Dict(key, value),
-                _ => Ty::Obj,
-            }
-        }
-        Type::Set(item) => key(item).map_or(Ty::Obj, |key| Ty::Dict(key, Word::Nothing)),
+        // A key or item held in place may not be laid out yet: `held` gives its number.
+        Type::Dict(key, value) => dict_ty(layouts, key, value, &held),
+        Type::Set(item) => set_ty(layouts, item, &held),
         Type::Optional(inner) => Block::of(held(inner)).map_or(Ty::Obj, Ty::Maybe),
         other => boxed_field_ty(layouts, &HashMap::new(), other),
     }
@@ -1271,8 +1250,8 @@ impl Walk<'_> {
 }
 
 /// A set natively, as a dict whose values are nothing, when dict keys can be its items.
-fn set_ty(layouts: &Layouts, item: &Type) -> Ty {
-    key_word(layouts, item).map_or(Ty::Obj, |key| Ty::Dict(key, Word::Nothing))
+fn set_ty(layouts: &Layouts, item: &Type, held: &dyn Fn(&Type) -> Ty) -> Ty {
+    key_word(layouts, item, held).map_or(Ty::Obj, |key| Ty::Dict(key, Word::Nothing))
 }
 
 /// The word a dict holds a sized number as: an int's, but for a `u64`, shown unsigned, and an `f32`,
@@ -1285,8 +1264,9 @@ fn sized_word(num: fennec_check::Num) -> Word {
     }
 }
 
-/// How a dict holds keys of a type: ints, strings, and plain structs and enums.
-fn key_word(layouts: &Layouts, key: &Type) -> Option<Word> {
+/// How a dict holds keys of a type: numbers, strings, plain structs and enums, and, by its block,
+/// anything held by one, like a list. `held` is how a value of a type is held where the dict is.
+fn key_word(layouts: &Layouts, key: &Type, held: &dyn Fn(&Type) -> Ty) -> Option<Word> {
     match key {
         Type::Int => Some(Word::Int),
         // A bool is a key as its word, 0 or 1, and is shown as `True` or `False`.
@@ -1297,14 +1277,17 @@ fn key_word(layouts: &Layouts, key: &Type) -> Option<Word> {
         Type::Float if layouts.native_buffers => Some(Word::Float),
         // A string key is held in the entry as its header.
         Type::Str => Some(Word::Text),
-        Type::Named(name) => {
-            let id = layouts.id(name)?;
-            layouts.get(id).filter(|layout| !layout.boxed)?;
+        _ => match held(key) {
             // Keys are compared and hashed by their words, which only numbers can be, unless the
             // runtime does it by what they hold.
-            (layouts.native_buffers || !layouts.holds_counted(id)).then_some(Word::Plain(id))
-        }
-        _ => None,
+            Ty::Struct(id) => {
+                (layouts.native_buffers || !layouts.holds_counted(id)).then_some(Word::Plain(id))
+            }
+            block @ (Ty::Bytes | Ty::List(_) | Ty::Dict(..) | Ty::Boxed(_)) if layouts.native_buffers => {
+                layouts.block_number(block).map(Word::Block)
+            }
+            _ => None,
+        },
     }
 }
 
@@ -1318,7 +1301,7 @@ fn dict_ty(layouts: &Layouts, key: &Type, value: &Type, held: &dyn Fn(&Type) -> 
         Type::Str => layouts.str_value_word(),
         other => layouts.value_word(held(other), other),
     };
-    match (key_word(layouts, key), word) {
+    match (key_word(layouts, key, held), word) {
         (Some(key), Some(value)) => Ty::Dict(key, value),
         _ => Ty::Obj,
     }

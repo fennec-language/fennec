@@ -502,13 +502,31 @@ impl Program {
     /// std module's own enum, as `std.postgres`'s `PgMessage`, only in std's own code. A program's
     /// `.Failed` was said to be `Outcome.Failed` or `PgMessage.Failed`, of an enum it can't import.
     pub(crate) fn enums_with_case(&self, case: &str, span: Span) -> Vec<String> {
+        self.cases_enums(case, span).map(|info| info.def.name.clone()).collect()
+    }
+
+    /// The enums a case written with a leading dot may be one of where nothing says its type. One
+    /// the standard library has and this file doesn't import never stands in the way of one it
+    /// can name.
+    pub(crate) fn enums_meant_by_case(&self, case: &str, span: Span) -> Vec<String> {
+        let named = |info: &&TypeInfo| {
+            let name = &info.def.name;
+            !info.prelude
+                || self.imported_by(span, |imports| imports.types.contains(name).then_some(())).is_some()
+        };
+        let seen: Vec<String> =
+            self.cases_enums(case, span).filter(named).map(|info| info.def.name.clone()).collect();
+        if seen.is_empty() { self.enums_with_case(case, span) } else { seen }
+    }
+
+    fn cases_enums(&self, case: &str, span: Span) -> impl Iterator<Item = &TypeInfo> {
         let in_std = crate::place(&self.files, span.copied_from(&self.copied)) == crate::Place::Std;
         self.types
             .values()
-            .filter(|info| info.kind == TypeKind::Enum && info.def.cases.iter().any(|c| c.name == case))
-            .filter(|info| in_std || !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
-            .map(|info| info.def.name.clone())
-            .collect()
+            .filter(move |info| {
+                info.kind == TypeKind::Enum && info.def.cases.iter().any(|known| known.name == case)
+            })
+            .filter(move |info| in_std || !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
     }
 
     /// The type a written type means, outside any generic function.
@@ -926,6 +944,11 @@ pub(crate) fn literal_type(default: &fennec_syntax::Expr, program: &Program) -> 
         }
         ExprKind::Attr { object, name, optional: false } => {
             let ExprKind::Name(owner) = &object.kind else { return None };
+            // An enum the compiler wrote in for a leading dot covers no source: what's written
+            // is `.On`, which takes its type from the one beside it.
+            if object.span.start == object.span.end {
+                return None;
+            }
             let info = program.type_info(owner)?;
             let is_case = info.def.cases.iter().any(|case| case.name == *name);
             is_case.then(|| Type::Named(owner.clone()))

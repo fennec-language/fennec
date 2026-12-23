@@ -1805,11 +1805,6 @@ pub(super) fn struct_places(state: &State, block: &[u64], found: &mut impl Exten
     found.extend(walked);
 }
 
-/// What a block of a struct, enum or tuple is laid out as.
-pub(super) fn element_of_block(state: &State, block: &[u64]) -> Option<Rc<Element>> {
-    shape_of(state, block)
-}
-
 /// Whether a block is a string's.
 pub(super) fn is_text(state: &State, block: &[u64]) -> bool {
     shape_word(block) == Some(state.tables.str_shape)
@@ -2021,9 +2016,11 @@ pub(super) fn holds_floats(element: &Element) -> bool {
     }
 }
 
-/// Whether a kind is an error's, with a place for notes.
+/// Whether a kind is an error's, with a place for notes, or holds one's words among its own.
 fn holds_notes(element: &Element) -> bool {
-    let noted = |fields: &Fields| fields.iter().any(|(field, _)| field.as_ref() == crate::packed::NOTES);
+    let noted = |fields: &Fields| {
+        fields.iter().any(|(field, held)| field.as_ref() == crate::packed::NOTES || holds_notes(held))
+    };
     match element {
         Element::Struct { fields, .. } => noted(fields),
         Element::Enum { cases, .. } => cases.iter().any(|(_, fields)| noted(fields)),
@@ -2719,7 +2716,7 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
                 && mine
                     .chunks(stride)
                     .zip(theirs.chunks(stride))
-                    .all(|(x, y)| same_words_here(state, &element, x, y, later));
+                    .all(|(x, y)| same_words_here(&element, x, y, later));
         }
         return mine == theirs;
     }
@@ -2734,7 +2731,7 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
     {
         return same_tables(state, fields, (left, right), later);
     }
-    same_words_here(state, &shape, left, right, later)
+    same_words_here(&shape, left, right, later)
 }
 
 /// Whether two `Table`s are equal: the same slots in use, holding the same items (#2424). A free
@@ -2776,24 +2773,20 @@ fn same_tables(
 /// equal blocks where they hold blocks.
 pub(super) fn same_words(state: &State, element: &Element, left: &[u64], right: &[u64]) -> bool {
     let mut later = Vec::new();
-    same_words_here(state, element, left, right, &mut later) && rest_same(state, &mut later)
+    same_words_here(element, left, right, &mut later) && rest_same(state, &mut later)
 }
 
 /// [`same_words`] of the words themselves, with each pair of blocks they hold put on `later` to
 /// compare after.
 pub(super) fn same_words_here(
-    state: &State,
     element: &Element,
     left: &[u64],
     right: &[u64],
     later: &mut Vec<(u64, u64)>,
 ) -> bool {
-    // An error compares by its values, whose notes don't count.
-    if holds_notes(element) {
-        return read(state, element, &mut left.iter()) == read(state, element, &mut right.iter());
-    }
-    // A float's bits don't say what's equal, so one with floats in it goes field by field.
-    if holds_floats(element) {
+    // A float's bits don't say what's equal, and an error's notes don't count, so one with either
+    // in it goes field by field.
+    if holds_floats(element) || holds_notes(element) {
         return same_fields(element, (left, right), &mut 0, later);
     }
     let mut boxed = Vec::new();
@@ -2809,8 +2802,9 @@ pub(super) fn same_words_here(
 
 /// Whether two values of `element`, from `at` in `left` and `right`, are equal, a field at a time:
 /// a float as Fennec compares floats, `-0.0` the same as `0.0` and every NaN the same, as they hash;
-/// a block by what it holds; and an enum by its case, then only that case's fields. Nothing is
-/// read into a `Value`, so a value whose type holds a float anywhere costs what one without does.
+/// a block by what it holds; an enum by its case, then only that case's fields; and an error by
+/// its fields and never its notes. Nothing is read into a `Value`, so a value whose type holds a
+/// float anywhere costs what one without does.
 fn same_fields(
     element: &Element,
     (left, right): (&[u64], &[u64]),
@@ -2850,7 +2844,7 @@ fn same_fields(
             matches!((block(mine), block(theirs)), (Some(a), Some(b)) if compare_later(later, a, b))
         }
         Element::Struct { fields, .. } => {
-            fields.iter().all(|(_, field)| same_fields(field, (left, right), at, later))
+            fields.iter().all(|(name, field)| same_field((name, field), (left, right), at, later))
         }
         Element::Enum { cases, words: size, .. } => {
             let start = *at;
@@ -2862,9 +2856,23 @@ fn same_fields(
             let mut inside = start + 1;
             case.map_or(&[][..], |(_, fields)| fields)
                 .iter()
-                .all(|(_, field)| same_fields(field, (left, right), &mut inside, later))
+                .all(|(name, field)| same_field((name, field), (left, right), &mut inside, later))
         }
     }
+}
+
+/// [`same_fields`] of one field of a struct's or a case's, passing over an error's notes.
+fn same_field(
+    (name, field): (&str, &Element),
+    words: (&[u64], &[u64]),
+    at: &mut usize,
+    later: &mut Vec<(u64, u64)>,
+) -> bool {
+    if name == crate::packed::NOTES {
+        *at += field.words();
+        return true;
+    }
+    same_fields(field, words, at, later)
 }
 
 /// A string's block owned once, or a one-character ASCII string's block that lives for the

@@ -2954,3 +2954,126 @@ fn a_block_changes_what_its_source_lends_whatever_the_source_calls_it() -> std::
         include_str!("../fixtures/what_is_lent_changes.out"),
     )
 }
+
+/// A `with` source given a field or an item to change, `ref game.world.spots[at].name`, or a method
+/// of one that changes it, changes it where it is, its indexes worked out once. Only one given a
+/// whole name built.
+#[test]
+fn a_source_changes_the_field_or_item_its_given() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "sources_given_places",
+        include_str!("../fixtures/sources_given_places.fen"),
+        include_str!("../fixtures/sources_given_places.out"),
+    )
+}
+
+/// A source given what a `lock` holds changes it in its cleanup too, which a failure then puts back
+/// with the rest of the block: the cleanup, a function for a crash to run, was refused.
+#[test]
+fn a_sources_cleanup_changes_what_a_lock_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "cleanup_in_a_lock",
+        "\
+error Oops:
+    Empty
+
+def source(ref here: int, given: int) -> with int:
+    here += given
+    lend here except:
+        here = 17
+    here += 1
+
+def failing(cell: shared int, given: int) -> int fails Oops:
+    lock cell as ref inside:
+        with source(ref inside, given) as lent:
+            if lent > 5: fail .Empty
+        return inside
+
+def main(stdout: Stdout):
+    shared cell = 1
+    first = failing(cell, 2) except .Empty: -1
+    stdout.print(first)
+    second = failing(cell, 5) except .Empty: -1
+    stdout.print(second)
+    lock cell as now:
+        stdout.print(now)
+",
+        "4\n-1\n4\n",
+    )
+}
+
+/// `list[int?]()` in a source's cleanup names a type, and its `?` passes no failure up: it was
+/// taken for one, and the program didn't build.
+#[test]
+fn an_optional_type_in_a_cleanup_isnt_a_failure_passed_up() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "optional_type_in_a_cleanup",
+        r#"error Oops:
+    Empty
+
+def source(given: int, stdout: Stdout) -> with int:
+    mut rows: list[int?] = []
+    lend given except:
+        rows.extend(list[int?]())
+        stdout.print("undone", rows)
+
+def half(n: int) -> int fails Oops:
+    if n == 0: fail .Empty
+    return n // 2
+
+def use(n: int, stdout: Stdout) -> int fails Oops:
+    with source(n, stdout) as lent:
+        return half(lent)?
+
+def main(stdout: Stdout):
+    got = use(4, stdout) except .Empty: -1
+    also = use(0, stdout) except .Empty: -1
+    stdout.print(got, also)
+"#,
+        "undone []\n2 -1\n",
+    )
+}
+
+/// A program that saves something as JSON or sorts what has its own `<` is checked once more on its
+/// way to being built, to see which of std's code to call: held to the rules for what's written,
+/// what a cleanup in a lock is written in as was refused, and saving a `list[str]` with it.
+#[test]
+fn a_program_with_a_cleanup_in_a_lock_saves_and_sorts() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "cleanup_in_a_lock_saving",
+        r#"from std import json
+
+struct Score:
+    points: int
+
+    def <(self, other: Score) -> bool:
+        return self.points > other.points
+
+def source(ref here: list[str]) -> with int:
+    lend len(here) except:
+        here = []
+    here.append("closed")
+
+def main(stdout: Stdout):
+    shared cell = ["a"]
+    lock cell as ref inside:
+        with source(ref inside) as lent:
+            stdout.print(lent)
+        stdout.print(json.dumps(inside))
+    stdout.print(sorted([Score(1), Score(3), Score(2)]))
+"#,
+        "1\n[\"a\", \"closed\"]\n[Score(points=3), Score(points=2), Score(points=1)]\n",
+    )
+}

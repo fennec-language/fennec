@@ -39,6 +39,7 @@ impl Lowering<'_> {
             let made = if let Some(function) = lowering.own_message(&ty) {
                 InstKind::Call { dest: Some(dest), function, args: vec![error] }
             } else {
+                lowering.own_texts_within(&ty, &mut Vec::new(), span)?;
                 InstKind::Builtin {
                     dest: Some(dest),
                     name: "str".to_owned(),
@@ -55,6 +56,7 @@ impl Lowering<'_> {
     /// failure as it is on the next line, or just the failure, when it has no words of its own.
     fn shown_ending_main(&mut self, error: Operand, span: Span) -> Lowered<Operand> {
         self.by_member(error, span, &|lowering, error, ty, span| {
+            lowering.own_texts_within(&ty, &mut Vec::new(), span)?;
             let raw = lowering.temporary(Type::Str);
             let (name, args) = ("repr".to_owned(), vec![error.clone()]);
             lowering.emit(InstKind::Builtin { dest: Some(raw), name, args, changes: false }, span);
@@ -82,7 +84,7 @@ impl Lowering<'_> {
             name: MAIN_SHOWN.to_owned(),
             subst: self.subst.clone(),
         };
-        let mut made = Lowering::new(&instance, self.context, self.body, Type::Str);
+        let mut made = self.lifting(&instance, Type::Str);
         let value = made.declare("error", error.clone());
         made.scopes.push(HashMap::new());
         let shown = made.shown_ending_main(Operand::Local(value), span)?;

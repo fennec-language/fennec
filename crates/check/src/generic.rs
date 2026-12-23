@@ -151,6 +151,13 @@ impl FnCx<'_> {
                 ));
             }
         }
+        // Not being in a dict or set already means missing, so neither holds an optional.
+        if bound == "Hashable" && matches!(self.checker.settled(ty), Type::Optional(_) | Type::None) {
+            return Err((
+                format!("{} can't be a dict's key or a set's item", show(ty)),
+                "leave out what's `None` first".to_owned(),
+            ));
+        }
         let fits = match bound {
             "Eq" => self.checker.handle_of(ty).is_none(),
             "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
@@ -163,7 +170,8 @@ impl FnCx<'_> {
         }
         let fix = match bound {
             "Ordered" => format!("define `def <(self, other: ...)` for {}", show(ty)),
-            _ => "use a type made of numbers, text, bools, tuples and structs of those".to_owned(),
+            _ => "use a type made of numbers, text, bytes, bools, lists, tuples and structs of those"
+                .to_owned(),
         };
         let cant = match bound {
             "Ordered" => "ordered",
@@ -194,18 +202,13 @@ impl FnCx<'_> {
         }
     }
 
-    /// Whether values of a type can be dict keys and set items: anything but the
-    /// collections that change, and what holds them.
+    /// Whether values of a type can be dict keys and set items: any plain value, so a list, set or
+    /// dict of those too, and no function or `Table`, or what holds one.
     fn is_hashable(&self, ty: &Type) -> bool {
         match ty {
             // A handle isn't a plain value (`values.rs`).
             ty if self.checker.handle_of(ty).is_some() => false,
-            Type::List(_)
-            | Type::Set(_)
-            | Type::Dict(..)
-            | Type::Table(_)
-            | Type::Function(_)
-            | Type::Arrow(..) => false,
+            Type::Table(_) | Type::Function(_) | Type::Arrow(..) => false,
             Type::Param(name) => self.bounds_of(name).iter().any(|bound| bound == "Hashable"),
             other => other.children().iter().all(|child| self.is_hashable(child)),
         }

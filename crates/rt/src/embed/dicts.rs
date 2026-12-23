@@ -20,7 +20,7 @@ use super::heap::shown::Written;
 use super::heap::{
     HEADER_WORDS, TEXT_HEADER_WORDS, release, same, shape_word, text_address, text_from_bytes,
 };
-use super::{State, attempt, span, with};
+use super::{State, span, with};
 use crate::packed::Element;
 use crate::value::Value;
 
@@ -137,7 +137,8 @@ pub enum Word {
     /// What a set's keys have for values.
     Nothing,
     /// A plain struct or enum as a key, by its layout's number, which native code knows. The
-    /// runtime goes by the shape of the key's block.
+    /// runtime goes by the shape of the key's block. A key held by a block, like a list, is this
+    /// to the runtime too (see `shape`).
     Plain(u32),
     /// A string key held in the entry as its 24-byte header (see `super::text`): up to 23
     /// bytes in the header itself, or a block's address and length. Strings of 23 bytes or
@@ -201,7 +202,9 @@ pub const SHAPES: u64 = (KEYS.len() * VALUES.len()) as u64;
 /// for a pair native dicts don't hold.
 pub fn shape(str_shape: u64, key: Word, value: Word) -> Option<u64> {
     let plain = |word| if let Word::Plain(_) = word { Word::Plain(0) } else { word };
-    let key = KEYS.iter().position(|word| *word == plain(key))?;
+    // A key held by a block, like a list, is as a plain struct's is: its block says what it is.
+    let key = if let Word::Block(_) = key { Word::Plain(0) } else { plain(key) };
+    let key = KEYS.iter().position(|word| *word == key)?;
     let count = u64::try_from(KEYS.len()).ok()?;
     if let Word::Block(number) = value {
         return Some(TOP_BLOCK_DICT - u64::from(number) * count - u64::try_from(key).ok()?);
@@ -468,14 +471,13 @@ fn hash_key(state: &State, key_word: Word, key: &[u64], how: Hashing) -> u64 {
     }
     if let Word::Plain(_) = key_word {
         let block = state.heap.block(first).unwrap_or_default();
+        let shape = shape_word(block);
+        let is_bytes = shape == Some(super::heap::BYTES_SHAPE);
         // Blocks or floats in a key go by what they hold, not by their words: worked out for each
-        // of the program's shapes as it starts.
-        let known = shape_word(block)
-            .and_then(|shape| state.keys_by_value.get(usize::try_from(shape).ok()?))
-            .copied();
-        let by_value = known.unwrap_or_else(|| {
-            super::heap::element_of_block(state, block).is_some_and(|element| by_what_it_holds(&element))
-        });
+        // of the program's shapes as it starts. A list, set or dict has none of those shapes, and
+        // always goes by what it holds.
+        let known = shape.and_then(|shape| state.keys_by_value.get(usize::try_from(shape).ok()?)).copied();
+        let by_value = !is_bytes && known.unwrap_or(true);
         if by_value {
             // Read into a tree, hashed and let go of with a call for each level it holds, which
             // takes as much stack as the key is deep.
@@ -494,7 +496,7 @@ fn hash_key(state: &State, key_word: Word, key: &[u64], how: Hashing) -> u64 {
         // Bytes go by their length and the words it takes up, as they're compared, not by any
         // room after them.
         let bytes;
-        let words = if shape_word(block) == Some(super::heap::BYTES_SHAPE) {
+        let words = if is_bytes {
             bytes = super::bytes::words_of(block);
             &bytes[..]
         } else {
@@ -563,10 +565,7 @@ fn keys_equal(state: &State, key_word: Word, a: &[u64], b: &[u64]) -> bool {
 /// The live entries of a dict's block, in order, one after another, each `width` words: its
 /// hash, its key and its value.
 fn entries(block: &[u64], width: usize) -> Vec<u64> {
-    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
-    let used = block.get(3).and_then(|used| usize::try_from(*used).ok()).unwrap_or(0);
-    let start = DICT_HEADER_WORDS + slots;
-    let words = block.get(start..start + used * width).unwrap_or_default();
+    let words = entry_words(block, width);
     let mut live = Vec::with_capacity(words.len());
     match width {
         3 => live_entries::<3>(words, &mut live),
@@ -574,12 +573,24 @@ fn entries(block: &[u64], width: usize) -> Vec<u64> {
         5 => live_entries::<5>(words, &mut live),
         6 => live_entries::<6>(words, &mut live),
         _ => {
-            for entry in words.chunks_exact(width).filter(|entry| entry.first() != Some(&REMOVED)) {
+            for entry in entries_in_place(block, width) {
                 live.extend_from_slice(entry);
             }
         }
     }
     live
+}
+
+/// The words of every entry a dict's block has used, those removed since among them.
+fn entry_words(block: &[u64], width: usize) -> &[u64] {
+    let slots = block.get(4).map_or(0, |mask| usize::try_from(*mask).unwrap_or(0) + 1);
+    let start = DICT_HEADER_WORDS + slots;
+    block.get(start..start + entries_used(block) * width).unwrap_or_default()
+}
+
+/// The live entries of a dict's block, in order, each its words where they are in the block.
+fn entries_in_place(block: &[u64], width: usize) -> impl Iterator<Item = &[u64]> {
+    entry_words(block, width).chunks_exact(width).filter(|entry| entry.first() != Some(&REMOVED))
 }
 
 /// The live entries of `N` words each, added to `live`. A width known here copies an entry in
@@ -1957,37 +1968,47 @@ fn pop_words<const IN_PLACE: bool>(dict: i64, key: &[u64], whose: Key, (start, e
     // it's shared. Native code writes what this gives back as the dict only once it knows the call
     // worked, and after a failure still holds the dict it gave: a copy made here would have
     // moved the caller's owner to it.
-    let (popped, failure) = with(|state| {
+    let (popped, missing) = with(|state| {
         let at = u64::try_from(dict).map_or(0, |at| to_take_from(state, at, key));
         let held = i64::try_from(at).unwrap_or(0);
-        let popped = match take_key::<IN_PLACE>(state, at, key) {
+        let taken = match take_key::<IN_PLACE>(state, at, key) {
             Taken::Removed(value) => {
                 POPPED.set(value);
-                (held, None)
+                (held, false)
             }
             // Its dict is the one it has now, which may be a copy made to take the key from.
-            Taken::DoesntFit => (held, None),
-            Taken::Missing => {
-                let key_word = state
-                    .heap
-                    .block(at)
-                    .and_then(|block| kind(state, block))
-                    .map_or(Word::Int, |kind| kind.0);
-                // Read for the message, written and let go of with room for however deep it is.
-                let message = super::heap::with_room_to_read(|| {
-                    format!("the dict has no key {}", crate::format::repr(&key_value(state, key_word, key)))
-                });
-                (held, Some(Diagnostic::new(message, span(start, end))))
-            }
-            Taken::NotOne => (dict, None),
+            Taken::DoesntFit => (held, false),
+            // The key's let go of once its message is written.
+            Taken::Missing => return (held, true),
+            Taken::NotOne => (dict, false),
         };
         let_go_of_key(state, at, key, whose);
-        popped
+        taken
     });
-    if let Some(failure) = failure {
-        super::fail_with(failure);
+    if missing {
+        fail_without(popped, key, whose, |message| Diagnostic::new(message, span(start, end)));
     }
     popped
+}
+
+/// Fails saying `dict` has no `key`, shown as printing shows it inside a collection, and lets go
+/// of the key. A key that writes its own text does so here, so nothing of the runtime is in use,
+/// and where that fails, its failure is the one.
+fn fail_without(dict: i64, key: &[u64], whose: Key, failure: impl FnOnce(String) -> Diagnostic) {
+    let at = u64::try_from(dict).unwrap_or(0);
+    let key_word = with(|state| state.heap.block(at).and_then(|block| kind(state, block)).map(|kind| kind.0));
+    let key_text = match (key_word, key) {
+        (Some(Word::Plain(_) | Word::Block(_)), &[address, ..]) => super::heap::shown::shown(address),
+        (Some(Word::U64), &[bits, ..]) => bits.to_string(),
+        (Some(Word::F32), &[bits, ..]) => crate::format::float32(f64::from_bits(bits)),
+        _ => super::heap::with_room_to_read(|| {
+            with(|state| crate::format::repr(&key_value(state, key_word.unwrap_or(Word::Int), key)))
+        }),
+    };
+    with(|state| let_go_of_key(state, at, key, whose));
+    if !super::failed() {
+        super::fail_with(failure(format!("the dict has no key {key_text}")));
+    }
 }
 
 /// The value the last `pop` took out, as a word, with its owner.
@@ -2020,20 +2041,10 @@ pub extern "C" fn missing_header(dict: i64, a: u64, b: u64, c: u64, _augmented: 
 }
 
 fn missing_words(dict: i64, key: &[u64], whose: Key, (start, end): (i64, i64)) {
-    attempt(|state: &mut State| -> Result<(), Diagnostic> {
-        let at = u64::try_from(dict).unwrap_or(0);
-        let key_word =
-            state.heap.block(at).and_then(|block| kind(state, block)).map_or(Word::Int, |kind| kind.0);
-        // The key is read for the message, written and let go of with room for however deep it is,
-        // and then let go of itself: the failure holds only its text.
-        let message = super::heap::with_room_to_read(|| {
-            format!("the dict has no key {}", crate::format::repr(&key_value(state, key_word, key)))
-        });
-        let_go_of_key(state, at, key, whose);
-        let failure = Diagnostic::new(message, span(start, end));
-        Err(failure.with_help(
+    fail_without(dict, key, whose, |message| {
+        Diagnostic::new(message, span(start, end)).with_help(
             "use `d.get(key)`, which gives None instead, or, to count, a `Counter`, which starts from 0",
-        ))
+        )
     });
 }
 
@@ -2240,15 +2251,17 @@ pub(super) fn shown(state: &State, block: &[u64], out: &mut Written) {
         return;
     };
     let is_set = layout.value == Word::Nothing;
-    let held = entries(block, layout.width());
-    if is_set && held.is_empty() {
+    // Read where they are, not from a copy: a value of a type with its own `str` is noted by its
+    // place, and written once this is done.
+    let mut held = entries_in_place(block, layout.width()).peekable();
+    if is_set && held.peek().is_none() {
         out.push_str("set()");
         return;
     }
     // What a value in place is laid out as: nothing, for a value that's a word.
     let in_place = if layout.in_place() { value_element(state, layout.value) } else { None };
     out.push('{');
-    for (at, entry) in held.chunks_exact(layout.width()).enumerate() {
+    for (at, entry) in held.enumerate() {
         if at > 0 {
             out.push_str(", ");
         }
@@ -2259,7 +2272,7 @@ pub(super) fn shown(state: &State, block: &[u64], out: &mut Written) {
                 Some(element) => {
                     super::heap::shown::item(state, element, &mut value_words(layout, entry).iter(), out);
                 }
-                None => word_shown(state, layout.value, &[value_of(entry)], out),
+                None => word_shown(state, layout.value, entry.last().map_or(&[], std::slice::from_ref), out),
             }
         }
     }
@@ -2274,8 +2287,13 @@ fn word_shown(state: &State, word: Word, words: &[u64], out: &mut Written) {
         Word::F32 => Element::F32,
         Word::Bool => Element::Bool,
         Word::Text => Element::Text,
+        // By its kind, as a `shared` value's block says nothing without its lock.
+        Word::Block(number) => {
+            let kind = usize::try_from(number).ok().and_then(|number| state.tables.blocks.get(number));
+            kind.map_or(Element::Str, |kind| kind.as_ref().clone())
+        }
         // A value in place is shown by its own kind of item, in `shown`.
-        Word::Str | Word::Plain(_) | Word::Block(_) | Word::Nothing | Word::InPlace(_) => Element::Str,
+        Word::Str | Word::Plain(_) | Word::Nothing | Word::InPlace(_) => Element::Str,
     };
     super::heap::shown::item(state, &element, &mut words.iter(), out);
 }
@@ -2476,13 +2494,7 @@ fn equal_in_place(
                 Probe::Found(at) => value_place(right, layout, at)
                     .and_then(|place| right.get(place..place + layout.value_words()))
                     .is_some_and(|other| {
-                        super::heap::same_words_here(
-                            state,
-                            &element,
-                            value_words(layout, entry),
-                            other,
-                            later,
-                        )
+                        super::heap::same_words_here(&element, value_words(layout, entry), other, later)
                     }),
                 Probe::Empty(_) => false,
             }

@@ -127,7 +127,7 @@ impl Lowering<'_> {
         let name = format!("empty {ty}");
         if !self.context.empties.borrow().iter().any(|function| function.name == name) {
             let instance = super::generics::FunctionInstance::plain(&name);
-            let mut constant = Lowering::new(&instance, self.context, self.body, ty.clone());
+            let mut constant = self.lifting(&instance, ty.clone());
             let held = constant.temporary(ty.clone());
             let Some(kind) = made(held) else { return value };
             constant.emit(kind, span);

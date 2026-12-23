@@ -10,7 +10,7 @@ use crate::expr::Member;
 use crate::function::{FnCx, Origin};
 use crate::generic::Chosen;
 use crate::infer::Hole;
-use crate::messages::{mismatch, no_method};
+use crate::messages::no_method;
 use crate::program::TypeKind;
 use crate::types::{Type, a};
 
@@ -293,7 +293,13 @@ impl FnCx<'_> {
         }
         match (&arg.value.kind, expected) {
             (ExprKind::Lambda { params: names, body }, _) => {
-                let ty = self.lambda(names, body, params, arg.value.span);
+                let gives = expected.and_then(|expected| {
+                    match self.checker.settled(expected).without_none().arrow_member() {
+                        Some(Type::Arrow(_, returns)) => Some(*returns),
+                        _ => None,
+                    }
+                });
+                let ty = self.lambda(names, body, (params, gives.as_ref()), arg.value.span);
                 self.failing_arrow(body, &ty, expected);
                 match self.widened_arrow(&ty, expected) {
                     Some(widened) => {
@@ -347,7 +353,7 @@ impl FnCx<'_> {
         let message = format!("this arrow could be {shown}, so what its parameters are can't be told");
         let help = "write a nested `def` with its parameters' types, and pass it by its name";
         self.error(Diagnostic::new(message, value.span).with_help(help));
-        self.lambda(params, body, &vec![Type::Unknown; params.len()], value.span);
+        self.lambda(params, body, (&vec![Type::Unknown; params.len()], None), value.span);
         true
     }
 
@@ -625,7 +631,7 @@ impl FnCx<'_> {
             // check for `None` or an `is` said before: it holds what it was declared to again. A
             // parameter of the member it's known to hold can only give it back as that member.
             (true, true) => {
-                if let ExprKind::Name(name) = &arg.value.kind
+                if let Some(name) = &crate::stmt::followed(&arg.value)
                     && let Some(declared) = self.declared_type(name)
                 {
                     let takes = self.checker.settled(&param.ty);
@@ -705,7 +711,7 @@ impl FnCx<'_> {
     pub(crate) fn check_arg(&mut self, param: &ParamType, actual: &Type, span: Span) {
         if !self.checker.fits(&param.ty, actual) {
             let expected = self.checker.settled(&param.ty);
-            self.error(mismatch(&format!("`{}`", param.name), &expected, actual, span));
+            self.mismatched(&format!("`{}`", param.name), &expected, actual, span);
         }
     }
 
@@ -1632,7 +1638,7 @@ impl FnCx<'_> {
             if let (Type::Array(item, _), [zero]) = (&ty, args) {
                 let got = self.expr_as(&zero.value, item);
                 if !self.checker.fits(item, &got) {
-                    self.error(mismatch("this array's zero", item, &got, zero.value.span));
+                    self.mismatched("this array's zero", item, &got, zero.value.span);
                 }
             }
             return ty;
@@ -1776,7 +1782,7 @@ impl FnCx<'_> {
     ) -> Type {
         let owners = match enum_name {
             Some(name) => vec![name.to_owned()],
-            None => self.checker.program.enums_with_case(case, span),
+            None => self.checker.program.enums_meant_by_case(case, span),
         };
         let owner = match owners.as_slice() {
             [owner] => owner.clone(),
@@ -1916,7 +1922,7 @@ impl FnCx<'_> {
             let expected = expected.unwrap_or(Type::Unknown);
             if !self.checker.fits(&expected, &ty) {
                 let expected = self.checker.settled(&expected);
-                self.error(mismatch(&format!("`{}`", field.name), &expected, &ty, arg.value.span));
+                self.mismatched(&format!("`{}`", field.name), &expected, &ty, arg.value.span);
             }
         }
         for (field, given) in fields.iter().zip(given) {

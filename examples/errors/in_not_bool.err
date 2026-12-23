@@ -1,7 +1,7 @@
-error: `Shelf.in` gives back an int, but `in` needs a bool
- --> examples/errors/in_not_bool.fen:8:18
+error: `Shelf`'s `def in` takes an item and gives back a bool
+ --> examples/errors/in_not_bool.fen:4:5
   |
-8 |     stdout.print(3 in Shelf(size=2))
-  |                  ^^^^^^^^^^^^^^^^^^
+4 |     def in(self, n: int) -> int:
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: make `def in` return `bool`
+  = help: write it like `def in(self, item: int) -> bool`

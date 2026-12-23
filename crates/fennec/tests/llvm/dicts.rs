@@ -2568,3 +2568,338 @@ def main(stdout: Stdout):
 "#,
     )
 }
+
+/// A `Table` and a `PriorityQueue` of optionals give each back as it was, a `None` in one apart from
+/// nothing there: their items are held as enums, and inside the `T??` they come out in as one word,
+/// which the enum was written over, and a dict's entry was written from the word as if it were the
+/// enum. Each crashed.
+#[test]
+fn a_table_and_a_queue_hold_optionals() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_table_and_a_queue_hold_optionals",
+        r#"from std.collections import PriorityQueue, Table
+
+def long(n: int) -> str?:
+    return f"{n} is long enough for a block of its own" if n != 1 else None
+
+def words(n: int) -> list[str]?:
+    return [f"{n} is long enough for a block of its own", "b"] if n != 1 else None
+
+def number(n: int) -> int?:
+    return n if n != 1 else None
+
+def changed[T](ref held: T, to: T):
+    held = to
+
+def show[T](stdout: Stdout, make: (int) -> T?):
+    mut table = Table[T?]()
+    first = table.add(make(0))
+    second = table.add(make(1))
+    before = table
+    stdout.print(table.get(first), table.get(second), table.get(second) is None)
+    changed(ref table[second], make(2))
+    changed(ref table[second], make(3))
+    stdout.print(table.remove(first), table.get(first), table.get(first) is None, table[second])
+    for ref held in table:
+        changed(ref held, make(1))
+    stdout.print(table.remove(second) is None, table.remove(second) is None, len(table), before)
+    mut queue = PriorityQueue[T?, int]()
+    for n in range(4):
+        queue.push(make(n), priority=n * 5 % 7)
+    kept = queue
+    stdout.print(queue.pop(), queue.pop(), queue.pop() is None, len(queue), len(kept))
+
+def main(stdout: Stdout):
+    show(stdout, long)
+    show(stdout, words)
+    show(stdout, number)
+"#,
+        r#"0 is long enough for a block of its own None False
+0 is long enough for a block of its own None True 3 is long enough for a block of its own
+False True 0 Table(["0 is long enough for a block of its own", None])
+0 is long enough for a block of its own 3 is long enough for a block of its own False 1 4
+["0 is long enough for a block of its own", "b"] None False
+["0 is long enough for a block of its own", "b"] None True ["3 is long enough for a block of its own", "b"]
+False True 0 Table([["0 is long enough for a block of its own", "b"], None])
+["0 is long enough for a block of its own", "b"] ["3 is long enough for a block of its own", "b"] False 1 4
+0 None False
+0 None True 3
+False True 0 Table([0, None])
+0 3 False 1 4
+"#,
+    )
+}
+
+/// A generic type's dict of a `V` that's an optional: put, put again, got, popped, changed, copied,
+/// walked and printed.
+#[test]
+fn a_generic_types_dict_holds_optionals() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_generic_types_dict_holds_optionals",
+        r#"from std.collections import PriorityQueue, SortedMap, Table
+
+struct Kept[V]:
+    held: dict[int, V]
+
+    def put(ref self, at: int, item: V):
+        self.held[at] = item
+
+    def get(self, at: int) -> V?:
+        return self.held.get(at)
+
+    def take(ref self, at: int) -> V?:
+        return self.held.pop(at)
+
+    def change(ref self, at: int, make: (V) -> V):
+        self.held[at] = make(self.held[at])
+
+def long(n: int) -> str?:
+    return f"{n} is long enough for a block of its own" if n != 1 else None
+
+def words(n: int) -> list[str]?:
+    return [f"{n} is long enough for a block", "b"] if n != 1 else None
+
+def show[V](stdout: Stdout, pick: (int) -> V):
+    mut kept = Kept[V](held={})
+    for n in range(4):
+        kept.put(n, pick(n))
+    kept.put(0, pick(5))
+    copied = kept
+    kept.put(2, pick(1))
+    kept.change(3, (old) => old)
+    stdout.print(kept.get(0), kept.get(1), kept.get(9), kept.get(1) is None, kept.get(9) is None)
+    stdout.print(kept.take(0), kept.take(1), len(kept.held))
+    stdout.print(kept, copied)
+    for at, item in copied.held.items():
+        stdout.print(at, item)
+    stdout.print(copied.held.values())
+
+def main(stdout: Stdout):
+    show(stdout, long)
+    show(stdout, words)
+    show(stdout, (n) => n if n != 1 else None)
+"#,
+        r#"5 is long enough for a block of its own None None False True
+5 is long enough for a block of its own None 2
+Kept(held={2: None, 3: "3 is long enough for a block of its own"}) Kept(held={0: "5 is long enough for a block of its own", 1: None, 2: "2 is long enough for a block of its own", 3: "3 is long enough for a block of its own"})
+0 5 is long enough for a block of its own
+1 None
+2 2 is long enough for a block of its own
+3 3 is long enough for a block of its own
+["5 is long enough for a block of its own", None, "2 is long enough for a block of its own", "3 is long enough for a block of its own"]
+["5 is long enough for a block", "b"] None None False True
+["5 is long enough for a block", "b"] None 2
+Kept(held={2: None, 3: ["3 is long enough for a block", "b"]}) Kept(held={0: ["5 is long enough for a block", "b"], 1: None, 2: ["2 is long enough for a block", "b"], 3: ["3 is long enough for a block", "b"]})
+0 ["5 is long enough for a block", "b"]
+1 None
+2 ["2 is long enough for a block", "b"]
+3 ["3 is long enough for a block", "b"]
+[["5 is long enough for a block", "b"], None, ["2 is long enough for a block", "b"], ["3 is long enough for a block", "b"]]
+5 None None False True
+5 None 2
+Kept(held={2: None, 3: 3}) Kept(held={0: 5, 1: None, 2: 2, 3: 3})
+0 5
+1 None
+2 2
+3 3
+[5, None, 2, 3]
+"#,
+    )
+}
+
+/// A dict's keys and a set's items can be anything whose parts can be: bytes, lists, sets, dicts
+/// and a type that links to itself, found by what they hold, also in generic code, under a `lock`
+/// and in `parallel`. Each checked where it was written out, and stopped the build, and generic
+/// code refused it.
+#[test]
+fn whatever_is_made_of_keys_is_a_key() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "{[1, 2]: \"one again\", []: \"none\"} one again None True False\n\
+        True False 1 {bytes([]): 2}\n\
+        both one\n\
+        2\n\
+        {[\"b\", \"a name too long to be held in place\"]: 1, [\"a\"]: 2} 2\n\
+        {[\"k\"]: 2, [\"new\", \"key\"]: 5}\n\
+        3 [500, 1000]\n";
+    prints_holding_nothing("blocks_as_keys", BLOCKS_AS_KEYS, wanted)
+}
+
+const BLOCKS_AS_KEYS: &str = r#"struct Node:
+    name: str
+    next: Node?
+
+def counted[T: Hashable](items: list[T]) -> dict[T, int]:
+    mut counts: dict[T, int] = {}
+    for item in items:
+        counts[item] = (counts.get(item) else 0) + 1
+    return counts
+
+def turned(most: int) -> dict[bytes, list[int]]:
+    return {f"{n}".encode(): [n, 2 * n] for n in range(most)}
+
+def main(stdout: Stdout):
+    mut rows = {[1, 2]: "one", []: "none"}
+    mut key = [1]
+    key.append(2)
+    rows[key] = "one again"
+    # The dict keeps the key as it was.
+    key.append(3)
+    stdout.print(rows, rows[[1, 2]], rows.get([2, 1]), [] in rows, key in rows)
+    mut raw = {"a".encode(): 1, bytes([]): 2}
+    stdout.print("a".encode() in raw, "b".encode() in raw, raw.pop("a".encode()), raw)
+    stdout.print({{1, 2}: "both"}[{2, 1}], {{"a": 1, "b": 2}: "one"}[{"b": 2, "a": 1}])
+    stdout.print(len({Node("a", None), Node("a", None), Node("a", Node("b", None))}))
+    names = [["b", "a name too long to be held in place"], ["a"], ["a"]]
+    stdout.print(counted(names), len(set(names)))
+    shared totals = {["k"]: 1}
+    lock totals as ref held:
+        held[["k"]] += 1
+        held[["new", "key"]] = 5
+    stdout.print(totals)
+    found = [turned(most) for most in parallel([3, 1000])]
+    stdout.print(len(found[0]), found[1]["500".encode()])
+"#;
+
+const MISSING_KEYS: &str = r#"from std.concurrent import Crashed
+
+struct Badge:
+    n: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"badge {12 // self.n}")
+
+struct Holder:
+    badge: Badge
+    note: str
+
+NOTE = "a note that needs a block of its own"
+
+def reads(n: int) -> int:
+    ages = {Badge(1): 2}
+    return ages[Badge(n)]
+
+def changes(n: int) -> int:
+    mut ages = {Holder(Badge(1), NOTE): 2}
+    ages[Holder(Badge(n), NOTE)] += 1
+    return len(ages)
+
+def reads_listed(n: int) -> int:
+    ages = {[Badge(1)]: 2}
+    return ages[[Badge(n), Badge(1)]]
+
+def reads_paired(n: int) -> int:
+    ages = {(Badge(1), "x"): [1]}
+    return len(ages[(Badge(n), NOTE)])
+
+def reads_big(n: int) -> int:
+    top = ~u64(0)
+    ages = {top: 1}
+    return ages[top - u64(n)]
+
+def reads_small(n: int) -> int:
+    part: f32 = 0.1
+    ages = {part: 1}
+    return ages[part * f32(n)]
+
+def tried(work: (int) -> int, n: int, stdout: Stdout) fails Crashed:
+    with launch(() => stdout.print(work(n)))?:
+        pass
+
+def main(stdout: Stdout):
+    for work in [reads, changes, reads_listed, reads_paired, reads_big, reads_small]:
+        for n in [3, 0]:
+            tried(work, n, stdout) except Crashed(): stdout.print("crashed")
+"#;
+
+/// The failure for a key a dict doesn't have shows the key as printing does: by its type's own
+/// `def str` wherever that is in it, a `u64` unsigned, and an `f32` as short as it's written. A
+/// struct showed its fields, `~u64(0)` was `-1`, and `0.3` was `0.30000001192092896`. A `def str`
+/// that crashes is what the program fails with, and nothing's left held either way.
+#[test]
+fn a_missing_key_is_shown_as_printing_shows_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("missing_keys")?;
+    let program = dir.join("missing_keys.fen");
+    std::fs::write(&program, MISSING_KEYS)?;
+    let mut command = crate::executables::fennec_command();
+    command.arg("run").arg(&program).env("FENNEC_HOME", &dir).env("FENNEC_COUNTS", "1");
+    let ran = command.output_before(FENNEC_DEADLINE)?;
+    let said = String::from_utf8_lossy(&ran.stderr);
+    let printed = "crashed\n".repeat(9) + "1\ncrashed\ncrashed\n";
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), printed, "{said}");
+    let failures: Vec<&str> =
+        said.lines().filter_map(|line| line.strip_prefix("error: a task crashed: ")).collect();
+    let by_zero = "division by zero";
+    let wanted = [
+        "the dict has no key badge 4",
+        by_zero,
+        "the dict has no key Holder(badge=badge 4, note=\"a note that needs a block of its own\")",
+        by_zero,
+        "the dict has no key [badge 4, badge 12]",
+        by_zero,
+        "the dict has no key (badge 4, \"a note that needs a block of its own\")",
+        by_zero,
+        "the dict has no key 18446744073709551612",
+        "the dict has no key 0.3",
+        "the dict has no key 0.0",
+    ];
+    assert_eq!(failures, wanted, "{said}");
+    assert!(said.lines().any(|line| line.ends_with(" live 0")), "{said}");
+    std::fs::remove_dir_all(&dir)
+}
+
+const TABLES_COMPARED: &str = r#"
+from std.collections import Table
+
+struct Name:
+    text: str
+    seen: int
+
+    def ==(self, other: Name) -> bool:
+        return self.text == other.text
+
+struct Point:
+    at: int
+
+type Either = Point | str
+
+def main(stdout: Stdout):
+    mut units = Table[Name]()
+    first = units.add(Name("ada", 1))
+    mut other = units
+    other[first].seen = 5
+    stdout.print(units == other, units != other)
+    second = other.add(Name("bo", 1))
+    stdout.print(units == other)
+    _ = other.remove(second)
+    stdout.print(units == other)
+    other = units
+    other[first].text = "eve"
+    stdout.print(units == other, [units] == [units], {"a": units} == {"a": other})
+    mut mixed = Table[Either]()
+    _ = mixed.add(Point(at=1))
+    _ = mixed.add("a text long enough to be held in a block of its own")
+    stdout.print(mixed, str(mixed), [mixed], mixed == mixed)
+"#;
+
+/// A `Table` of a type with its own `==` is compared through it, slot by slot, as one of any other
+/// type is, and a `Table` of a union prints. Neither built.
+#[test]
+fn a_table_is_compared_by_its_items_own_equality() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let mixed = r#"Table([Point(at=1), "a text long enough to be held in a block of its own"])"#;
+    let wanted = format!("True False\nFalse\nFalse\nFalse True False\n{mixed} {mixed} [{mixed}] True\n");
+    prints_holding_nothing("tables_compared", TABLES_COMPARED, &wanted)
+}

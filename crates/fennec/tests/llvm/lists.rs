@@ -5,9 +5,9 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both_built, both_built_unpinned, count, counts_of, folder, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, ready, same_as_expected_in_both_builds,
-    same_as_pinned,
+    both_built, both_built_unpinned, count, counts_of, fennec, folder, printed_and_counts, printed_by,
+    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds, ready,
+    same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A slice read by one `split` or `find` is read where it is, as a range of its string, with no
@@ -2306,4 +2306,509 @@ def main(stdout: Stdout):
         stdout.print(item else "missing")
 "#,
     )
+}
+
+/// A list of fixed-size arrays takes one as an item, by `append` and `insert`, and a function that
+/// captures one of texts lets go of each. The first gave the list the array's items as a list, and
+/// the second read a place on the stack it never made, so neither built.
+#[test]
+fn arrays_go_in_lists_and_functions_keep_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "arrays_kept",
+        r#"def cells(n: int) -> array[int, 3]:
+    return [n, 1, 2]
+
+def words(n: int) -> array[str, 2]:
+    return [f"a text too long to be held inside its header, {n}", "b"]
+
+def told(kept: array[str, 2]) -> () -> str:
+    return () => kept[0] + kept[1]
+
+def main(stdout: Stdout):
+    mut grid = [cells(n) for n in range(3)]
+    grid.append(cells(9))
+    grid.append([4, 5, 6])
+    grid.insert(1, cells(7))
+    last = grid.pop()
+    if last is not None:
+        stdout.print(last[0])
+    stdout.print([row[0] for row in grid], cells(7) in grid)
+    mut named = [words(0)]
+    named.append(words(1))
+    more = named
+    named[0] = words(2)
+    stdout.print([row[0] for row in named], [row[0] for row in more])
+    mut jobs = [told(words(3)), told(more[1])]
+    _ = jobs.pop()
+    jobs.append(told(named[0]))
+    stdout.print([job() for job in jobs])
+    kept = words(5)
+    def shown(count: int) -> str:
+        return kept[1] * count
+    stdout.print(shown(3))
+"#,
+        "4\n[0, 7, 1, 2, 9] True\n[\"a text too long to be held inside its header, 2\", \"a text too long to be held inside its header, 1\"] [\"a text too long to be held inside its header, 0\", \"a text too long to be held inside its header, 1\"]\n[\"a text too long to be held inside its header, 3b\", \"a text too long to be held inside its header, 2b\"]\nbbb\n",
+    )
+}
+
+/// What's written out where an item goes takes its type from there, by `append`, `insert` and
+/// `add` as by `=`: a list of arrays, of sized numbers and of optionals, and a tuple of both.
+/// `nested.append([1, 2])` on a `list[list[u8]]` was refused as a `list[int]`.
+#[test]
+fn an_item_written_out_takes_its_type_from_the_list_it_goes_in() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "items_written_out",
+        r#"def main(stdout: Stdout):
+    mut grid = [array[int, 3]()]
+    grid.append([4, 5, 6])
+    grid.insert(0, [1, 1, 1])
+    grid[0] = [2, 2, 2]
+    mut small: list[u8] = [1]
+    small.append(255)
+    small.insert(0, 7)
+    mut nested: list[list[u8]] = []
+    nested.append([1, 2])
+    mut opts: list[list[int?]] = []
+    opts.append([1, None])
+    mut keyed: dict[str, array[int, 2]] = {}
+    keyed["a"] = [1, 2]
+    got = keyed.get("b") else [3, 4]
+    shown = keyed.get("a") else [3, 4]
+    mut speeds: list[f32] = []
+    speeds.append(0.5)
+    speeds.extend([0.25, 1.5])
+    mut parts: list[(u8, f32?)] = []
+    parts.append((1, None))
+    parts.append((2, 0.5))
+    mut tags: set[u8] = {1}
+    tags.add(9)
+    stdout.print(grid[0][0], len(grid), small, nested, opts, got[0], shown[1], speeds, parts, sorted(tags))
+"#,
+        "2 3 [7, 1, 255] [[1, 2]] [[1, None]] 3 2 [0.5, 0.25, 1.5] [(1, None), (2, 0.5)] [1, 9]\n",
+    )
+}
+
+/// `zip` and `enumerate` over lists of optionals: a list holds each as an enum and the tuple as one
+/// word, which `zip` wrote the enum over, and crashed. A set of a list of floats takes each as its
+/// word, which didn't build.
+#[test]
+fn pairs_and_sets_are_made_from_any_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "pairs_and_sets_are_made_from_any_list",
+        r#"def long(n: int) -> str?:
+    return f"{n} is long enough for a block of its own" if n != 1 else None
+
+def words(n: int) -> list[str]?:
+    return [f"{n} is long enough for a block of its own"] if n != 1 else None
+
+def main(stdout: Stdout):
+    names = [long(n) for n in range(3)]
+    lists = [words(n) for n in range(3)]
+    pairs = zip(names, list(reversed(lists)))
+    numbered = enumerate(lists)
+    stdout.print(list(pairs), list(numbered)[1:])
+    for left, right in zip(lists, names):
+        stdout.print(left, right)
+    halves = [n / 2 for n in [3, 1, 3, 2]]
+    small: list[f32] = [0.5, 0.25, 0.5]
+    stdout.print(set(halves), len(set(small)), 1.5 in set(halves), {x: n for n, x in enumerate(halves)})
+"#,
+        r#"[("0 is long enough for a block of its own", ["2 is long enough for a block of its own"]), (None, None), ("2 is long enough for a block of its own", ["0 is long enough for a block of its own"])] [(1, None), (2, ["2 is long enough for a block of its own"])]
+["0 is long enough for a block of its own"] 0 is long enough for a block of its own
+None None
+["2 is long enough for a block of its own"] 2 is long enough for a block of its own
+{1.5, 0.5, 1.0} 2 True {1.5: 2, 0.5: 1, 1.0: 3}
+"#,
+    )
+}
+
+/// What the next test runs: tests and changes of optionals in a list and a `Table`, some crashing.
+const TESTS_OF_OPTIONALS: &str = r#"from std.collections import Table
+from std.concurrent import Crashed
+
+struct Pin:
+    at: int
+    next: Pin?
+
+def long(n: int) -> str?:
+    return f"{n} is long enough for a block of its own" if n % 3 != 1 else None
+
+def words(n: int) -> list[str]?:
+    return [f"{n} is long enough for a block of its own"] if n % 3 != 1 else None
+
+def pin(n: int) -> Pin?:
+    return Pin(at=n, next=Pin(at=0, next=None)) if n % 3 != 1 else None
+
+def number(n: int) -> int?:
+    return n if n % 3 != 1 else None
+
+def replace[T](ref held: T, to: T):
+    held = to
+
+def kept[T: Eq](stdout: Stdout, make: (int) -> T?):
+    mut items = [make(n) for n in range(6)]
+    one = make(2)
+    items.remove_where((x) => x == one or x is None)
+    stdout.print(items)
+    mut table = Table[T?]()
+    ids = [table.add(make(n)) for n in range(6)]
+    table.remove_where((x) => x == one)
+    stdout.print(len(table), table.get(ids[2]) is None, table.values())
+    table.remove_where((x) => x is None)
+    stdout.print(table.modify(ids[0], (x) => replace(ref x, make(5))), table.modify(ids[1], (x) => replace(ref x, one)))
+    _ = table.modify(ids[3], (x) => replace(ref x, None))
+    stdout.print(table.values())
+
+def stops(x: str?) -> bool:
+    assert x != long(3)
+    return x == long(0)
+
+def spoil(ref x: str?):
+    x = long(6)
+    assert x is None
+
+def cut():
+    mut items = [long(n) for n in range(6)]
+    items.remove_where(stops)
+
+def cut_table():
+    mut table = Table[str?]()
+    for n in range(6):
+        _ = table.add(long(n))
+    table.remove_where(stops)
+
+def cut_change():
+    mut table = Table[str?]()
+    id = table.add(long(0))
+    _ = table.modify(id, spoil)
+
+def tried(job: () -> nothing) fails Crashed:
+    with launch(() => job())?:
+        pass
+
+def main(stdout: Stdout):
+    kept(stdout, long)
+    kept(stdout, words)
+    kept(stdout, pin)
+    kept(stdout, number)
+    for job in [cut, cut_table, cut_change]:
+        tried(job) except Crashed():
+            stdout.print("crashed")
+"#;
+
+/// `remove_where` on a list and on a `Table`, and `Table.modify`, hand their function an optional as
+/// it takes one, not as the list holds it: each test said no, and a change was lost.
+#[test]
+fn a_test_of_optionals_is_given_each_as_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_test_of_optionals_is_given_each_as_it_is",
+        TESTS_OF_OPTIONALS,
+        r#"["0 is long enough for a block of its own", "3 is long enough for a block of its own", "5 is long enough for a block of its own"]
+5 True ["0 is long enough for a block of its own", None, "3 is long enough for a block of its own", None, "5 is long enough for a block of its own"]
+True False
+["5 is long enough for a block of its own", None, "5 is long enough for a block of its own"]
+[["0 is long enough for a block of its own"], ["3 is long enough for a block of its own"], ["5 is long enough for a block of its own"]]
+5 True [["0 is long enough for a block of its own"], None, ["3 is long enough for a block of its own"], None, ["5 is long enough for a block of its own"]]
+True False
+[["5 is long enough for a block of its own"], None, ["5 is long enough for a block of its own"]]
+[Pin(at=0, next=Pin(at=0, next=None)), Pin(at=3, next=Pin(at=0, next=None)), Pin(at=5, next=Pin(at=0, next=None))]
+5 True [Pin(at=0, next=Pin(at=0, next=None)), None, Pin(at=3, next=Pin(at=0, next=None)), None, Pin(at=5, next=Pin(at=0, next=None))]
+True False
+[Pin(at=5, next=Pin(at=0, next=None)), None, Pin(at=5, next=Pin(at=0, next=None))]
+[0, 3, 5]
+5 True [0, None, 3, None, 5]
+True False
+[5, None, 5]
+crashed
+crashed
+crashed
+"#,
+    )
+}
+
+/// A type's own `<` orders all that a list can hold of it: the type, a tuple or a list holding it,
+/// and a generic type's; with `sorted`, `sort`, `max` and `min`, by the item or by a key, either
+/// way round, and in a list a struct holds. `sorted` of lists of such a type stopped the build:
+/// "it orders `list[Money]` values, which the compiler can't build yet".
+#[test]
+fn whatever_holds_a_types_own_order_sorts_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "[[], [5], [9], [9, 1]] [[9, 1], [9], [5], []]\n[9, 1] []\n\
+        [\"a\", \"c\", \"b\"] [\"b\", \"a\", \"c\"] b a\n[1, 2, 3] 3 1\n[[1], [3]]\n[] []\n";
+    prints_holding_nothing("sorts_by_own_order", SORTS_BY_OWN_ORDER, wanted)
+}
+
+const SORTS_BY_OWN_ORDER: &str = r#"struct Money:
+    cents: int
+
+    def <(self, other: Money) -> bool:
+        return self.cents < other.cents
+
+    def str(self, ref out: StrWriter):
+        out.write(f"{self.cents}")
+
+struct Held[T: Ordered]:
+    value: T
+    name: str
+
+    def <(self, other: Held[T]) -> bool:
+        return self.value < other.value
+
+struct Shelf:
+    rows: list[list[Money]]
+
+    def tidy(ref self):
+        self.rows.sort()
+
+def main(stdout: Stdout):
+    rows = [[Money(9)], [], [Money(9), Money(1)], [Money(5)]]
+    stdout.print(sorted(rows), sorted(rows, reverse=True))
+    stdout.print(max(rows), min(rows))
+    held = [Held([2], "a"), Held([3], "b"), Held([2], "c")]
+    stdout.print(
+        [each.name for each in sorted(held)],
+        [each.name for each in sorted(held, reverse=True)],
+        max(held).name,
+        min(held).name,
+    )
+    mut numbers = [3, 1, 2]
+    numbers.sort(key=(number) => (Money(number), "x"))
+    stdout.print(
+        numbers,
+        max(numbers, key=(number) => Money(number)),
+        min(numbers, key=(number) => [Money(number)]),
+    )
+    mut shelf = Shelf([[Money(3)], [Money(1)]])
+    shelf.tidy()
+    stdout.print(shelf.rows)
+    stdout.print(sorted(rows[:0]), sorted(held[:0]))
+"#;
+
+/// A sort by a type's own `<` keeps the order of items that tie, and takes one comparison an item
+/// for a list in order already, and no more than a merge sort does for any other.
+#[test]
+fn a_sort_by_a_types_own_order_is_stable_and_compares_little() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Row:
+    points: int
+    at: int
+
+    def <(self, other: Row) -> bool:
+        return self.points < other.points
+
+def main(stdout: Stdout):
+    for size in [0, 1, 2, 3, 7, 64, 100, 1000]:
+        rows = [Row((n * 7919) % 13, n) for n in range(size)]
+        wanted = sorted(rows, key=(row) => (row.points, row.at))
+        backward = sorted(rows, key=(row) => (-row.points, row.at))
+        assert sorted(rows) == wanted
+        assert sorted(sorted(rows)) == wanted
+        assert sorted(rows, reverse=True) == backward
+    stdout.print("in order")
+"#;
+    prints_holding_nothing("own_order_is_stable", source, "in order\n")
+}
+
+/// `max` and `min` by a type's own `<` in a `parallel` loop: the threads' code wasn't known to
+/// call that `<`, so it read the main thread's place for how deep calls go, and stopped the program
+/// with "calls are nested too deeply". A crash inside that `<` there ended the program with no word
+/// of why.
+#[test]
+fn a_types_own_order_is_read_in_parallel() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"struct Money:
+    cents: int
+
+    def <(self, other: Money) -> bool:
+        assert other.cents != 70
+        return self.cents < other.cents
+
+def spread(seed: int, most: int) -> int:
+    items = [Money((seed + at) % most) for at in range(10)]
+    return max(items).cents - min(items).cents + sorted(items)[1].cents + len(sorted([items, items]))
+
+def main(stdout: Stdout):
+    stdout.print(sum(spread(seed, most=10) for seed in range(64)))
+    stdout.print(sum([spread(seed, most=10) for seed in parallel(list(range(64)))]))
+    stdout.print(sum([spread(seed, most=100) for seed in parallel(list(range(64)))]))
+";
+    let dir = folder("own_order_in_parallel")?;
+    let program = dir.join("own_order_in_parallel.fen");
+    std::fs::write(&program, source)?;
+    let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+    let err = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "768\n768\n", "{err}");
+    assert!(err.contains("own_order_in_parallel.fen:5:9"), "{err}");
+    std::fs::remove_dir_all(&dir)
+}
+
+/// Bytes sort as `<` orders them, byte by byte and then by length, on their own, in tuples and
+/// lists, and as keys. Each checked, and stopped the build: "it sorts by a Bytes".
+#[test]
+fn bytes_sort_as_less_than_orders_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def main(stdout: Stdout):
+    words = ["zz", "a", "", "a word longer than twenty-three bytes", "ab"]
+    parts = [word.encode() for word in words]
+    stdout.print(sorted(parts) == [word.encode() for word in sorted(words)])
+    stdout.print([part.decode().expect("it was text") for part in sorted(parts, reverse=True)])
+    stdout.print(sorted(words, key=(word) => word.encode()) == sorted(words))
+    pairs = [(part, -at) for at, part in enumerate(parts + parts)]
+    stdout.print([-at for _, at in sorted(pairs)], max(pairs)[1], min(pairs)[1])
+    mut rows = [[part, parts[0]] for part in parts]
+    rows.sort()
+    stdout.print([len(row[0]) for row in rows], sorted([bytes([200]), bytes([10, 1]), bytes([10])]))
+"#;
+    let wanted = "True\n[\"zz\", \"ab\", \"a word longer than twenty-three bytes\", \"a\", \"\"]\nTrue\n\
+        [7, 2, 6, 1, 8, 3, 9, 4, 5, 0] 0 -7\n\
+        [0, 1, 37, 2, 2] [bytes([10]), bytes([10, 1]), bytes([200])]\n";
+    prints_holding_nothing("bytes_sort", source, wanted)
+}
+
+/// A method whose only work is to sort a list of tuples, lists or bytes where it lies, or by a key
+/// that can crash, stopped the build: "`Holder.tidy` fails where the backend worked out that it
+/// can't, which is a bug in it".
+#[test]
+fn a_method_can_do_nothing_but_sort() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Holder[T: Ordered]:
+    items: list[T]
+
+    def tidy(ref self):
+        self.items.sort()
+
+struct Shares:
+    parts: list[int]
+
+    def tidy(ref self):
+        self.parts.sort(key=(part) => 12 // part)
+
+def main(stdout: Stdout):
+    mut pairs = Holder([(3, "c"), (1, "z"), (1, "a")])
+    pairs.tidy()
+    mut lists = Holder([[3, 1], [2], []])
+    lists.tidy()
+    mut shares = Shares([1, 5, 3])
+    shares.tidy()
+    stdout.print(pairs.items, lists.items, shares.parts)
+"#;
+    let wanted = "[(1, \"a\"), (1, \"z\"), (3, \"c\")] [[], [2], [3, 1]] [5, 3, 1]\n";
+    prints_holding_nothing("only_sorts", source, wanted)
+}
+
+/// A list of optionals is sorted by what `key` gives for each. The list holds one as an enum and a
+/// function takes it as a word or a string's header, and the item was handed over as the list holds
+/// it, so `key` was asked about something else and the order came out wrong.
+#[test]
+fn optionals_are_sorted_by_their_key() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Node:
+    name: str
+    next: Node?
+
+struct Pt:
+    x: int
+    y: int
+
+def last[T](ref all: list[T?], stdout: Stdout):
+    stdout.print(sorted(all, key=(one) => 1 if one is None else 0))
+    all.sort(key=(one) => f"{one}", reverse=True)
+    stdout.print(all)
+
+def main(stdout: Stdout):
+    mut texts = [None, "a", None, "a text long enough for a block of its own"]
+    last(ref texts, stdout)
+    mut numbers = [None, 3, None, 4]
+    last(ref numbers, stdout)
+    mut nodes = [None, Node("a", None), Node("b", Node("c", None)), None]
+    last(ref nodes, stdout)
+    mut points = [None, Pt(1, 2), None, Pt(0, 3)]
+    last(ref points, stdout)
+    mut lists = [None, [1, 2], None, [3]]
+    last(ref lists, stdout)
+    mut flags = [None, True, None, False]
+    last(ref flags, stdout)
+"#;
+    let wanted = r#"["a", "a text long enough for a block of its own", None, None]
+["a text long enough for a block of its own", "a", None, None]
+[3, 4, None, None]
+[None, None, 4, 3]
+[Node(name="a", next=None), Node(name="b", next=Node(name="c", next=None)), None, None]
+[None, None, Node(name="b", next=Node(name="c", next=None)), Node(name="a", next=None)]
+[Pt(x=1, y=2), Pt(x=0, y=3), None, None]
+[Pt(x=1, y=2), Pt(x=0, y=3), None, None]
+[[1, 2], [3], None, None]
+[[3], [1, 2], None, None]
+[True, False, None, None]
+[True, None, None, False]
+"#;
+    prints_holding_nothing("optionals_sorted_by_key", source, wanted)
+}
+
+const WRITTEN_INSIDE_OTHERS: &str = r#"
+struct Dot:
+    at: int
+
+type Either = int | Dot
+
+struct Box[T]:
+    item: T
+
+def start() -> (array[int, 2], Either):
+    return ([5, 6], 1)
+
+def main(stdout: Stdout):
+    mut place: (array[int, 2], str) = ([1, 2], "a")
+    place = ([place[0][1], 4], "b")
+    stdout.print(place, start())
+    steps: ((int) -> int, int) = (n => n + 1, 2)
+    stdout.print(steps[0](steps[1]))
+    held: (Box[Either], list[Either]) = (Box(item=2), [2, Dot(at=2)])
+    stdout.print(held)
+    pairs: list[(Either, int)] = [(1, 2), (Dot(at=2), 2)]
+    nested: list[list[Either]] = [[1, Dot(at=1)], [2]]
+    named: dict[str, list[Either]] = {"a": [1, Dot(at=1)]}
+    stdout.print(pairs, nested, named)
+    grids: list[list[array[int, 2]]] = [[[1, 2]], [[3, 4]]]
+    boxes: list[list[Box[Either]]] = [[Box(item=1)], [Box(item=Dot(at=3))]]
+    calls: list[list[(int) -> int]] = [[n => n * 2]]
+    stdout.print(grids, boxes, calls[0][0](4))
+"#;
+
+/// What's written out inside a tuple, or a collection in another, takes its type from where it
+/// goes, as it does on its own: a list that's an array, a union's member, an arrow's parameters.
+/// Each was refused as the type it would have been with nowhere to go.
+#[test]
+fn whats_written_out_inside_others_takes_its_type_from_where_it_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let wanted = "([2, 4], \"b\") ([5, 6], 1)\n3\n(Box(item=2), [2, Dot(at=2)])\n\
+                  [(1, 2), (Dot(at=2), 2)] [[1, Dot(at=1)], [2]] {\"a\": [1, Dot(at=1)]}\n\
+                  [[[1, 2]], [[3, 4]]] [[Box(item=1)], [Box(item=Dot(at=3))]] 8\n";
+    prints_holding_nothing("written_inside_others", WRITTEN_INSIDE_OTHERS, wanted)
 }

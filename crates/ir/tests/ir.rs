@@ -2867,6 +2867,27 @@ def first_big() -> int:
     assert_eq!(given_bools(&text).len(), 1, "{text}");
 }
 
+/// Each of these goes over the one before three times, so the last would be fused into over half a
+/// million copies of the first. Past a point the loops stay loops over generators.
+#[test]
+fn generators_over_generators_are_copied_only_so_far() {
+    let steps: Vec<String> = (1..=12)
+        .map(|at| {
+            let over = format!("    for each in step{}(n):\n        total += each\n", at - 1);
+            let loops = over.repeat(3);
+            format!("def step{at}(n: int) -> Iterator[int]:\n    mut total = 0\n{loops}    yield total\n\n")
+        })
+        .collect();
+    let steps = steps.concat();
+    let source = format!(
+        "def step0(n: int) -> Iterator[int]:\n    yield n\n\n{steps}\
+         def main(stdout: Stdout):\n    stdout.print(sum(step12(1)))\n"
+    );
+    let program = lowered(&source).unwrap();
+    let most = program.functions.iter().map(|function| function.blocks.len()).max();
+    assert!(most.is_some_and(|most| (100..3000).contains(&most)), "{most:?}");
+}
+
 /// A consumer of a copied generator that always fails, inside a statement, leaves before the rest
 /// of the statement runs: nothing after it is lowered where it runs, so `run` prints nothing. On
 /// main the failure was held and the statement went on, printing a partial value (#2098).

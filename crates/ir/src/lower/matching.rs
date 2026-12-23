@@ -226,6 +226,11 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Whether a type is the one a pattern calls `name`: `Circle`, or `Box` for the copy `Box[int]`.
+    fn is_called(&self, ty: &str, name: &str) -> bool {
+        ty == name || self.context.type_instance(ty).is_some_and(|copy| copy.base == name)
+    }
+
     /// `.Circle(radius)`, testing the case and then its fields, or `Point(x, y)`, which
     /// always matches a `Point` and only tests its fields.
     fn variant(
@@ -252,10 +257,12 @@ impl Lowering<'_> {
             self.emit(InstKind::AsError { dest: held, value: value.clone() }, span);
             return self.variant((name, dotted, args), (&Operand::Local(held), &one), fail, span);
         }
-        // A member of a union, by its type's name: which member it holds is tested first, then
-        // what that member holds.
+        // A member of a union, by its type's name, a generic one's without its arguments: which
+        // member it holds is tested first, then what that member holds.
         if let Type::Union(members) = ty
-            && let Some(member) = members.iter().position(|member| member.to_string() == name)
+            && let Some(member) = members
+                .iter()
+                .position(|member| matches!(member, Type::Named(member) if self.is_called(member, name)))
         {
             let dest = self.temporary(Type::Bool);
             self.emit(InstKind::IsMember { dest, value: value.clone(), member }, span);
@@ -275,7 +282,7 @@ impl Lowering<'_> {
                 self.branch_or(Operand::Local(dest), fail);
                 fields.clone()
             }
-            None if !dotted && name == owner => self.struct_fields(owner)?,
+            None if !dotted && self.is_called(owner, name) => self.struct_fields(owner)?,
             None => return Err(format!("it matches `{name}` on {ty}")),
         };
         for (arg, (field, field_ty)) in args.iter().zip(&fields) {

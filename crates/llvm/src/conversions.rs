@@ -6,8 +6,7 @@ use fennec_layout::ListItem;
 use fennec_rt::embed::checks::{NOT_AN_INT, ZERO_STEP};
 use fennec_syntax::{BinOp, Span};
 
-use crate::builtins::Ordered;
-use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text, symbol};
+use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text};
 use crate::kinds::Kind;
 
 /// The most items `range` makes a list of.
@@ -162,24 +161,16 @@ impl Emit<'_, '_, '_> {
                 dest.and_then(|dest| self.sized_from(dest, sized, value, &from, span))
             }
             ("max" | "min", [list], [Some(Kind::List(_))]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span)).map_err(|why| {
-                    self.cant_order(why, Ordered::Items(list), &format!("{name}(items, key=(item) => ...)"))
-                })
+                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span))
             }
-            ("max.key", [list, key], [Some(Kind::List(_)), _]) => dest
-                .and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
-                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "max(items, key=(item) => ...)")),
-            ("min.key", [list, key], [Some(Kind::List(_)), _]) => dest
-                .and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
-                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "min(items, key=(item) => ...)")),
-            ("max" | "min", [first, _, ..], _) => {
-                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span)).map_err(|why| {
-                    self.cant_order(
-                        why,
-                        Ordered::Values(first),
-                        &format!("{name}([first, second], key=(item) => ...)"),
-                    )
-                })
+            ("max.key", [list, key], [Some(Kind::List(_)), _]) => {
+                dest.and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
+            }
+            ("min.key", [list, key], [Some(Kind::List(_)), _]) => {
+                dest.and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
+            }
+            ("max" | "min", [_, _, ..], _) => {
+                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span))
             }
             ("list.contains", [list, item], [Some(Kind::List(_)), _]) => {
                 dest.and_then(|dest| self.list_contains(dest, list, item))
@@ -241,14 +232,8 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             ("set.discard", [Operand::Local(set), key], _) => self.set_discard(*set, key),
-            ("list.sort", [list_given @ Operand::Local(list)], _) => {
-                self.sort_in_place(*list).map_err(|why| {
-                    self.cant_order(why, Ordered::Items(list_given), "items.sort(key=(item) => ...)")
-                })
-            }
-            ("list.sort.key", [Operand::Local(list), key], _) => self
-                .sort_by_in_place(*list, key, span)
-                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "items.sort(key=(item) => ...)")),
+            ("list.sort", [Operand::Local(list)], _) => self.sort_in_place(*list),
+            ("list.sort.key", [Operand::Local(list), key], _) => self.sort_by_in_place(*list, key, span),
             ("list.clear", [Operand::Local(list)], _) => {
                 let owned = self.unshared(*list);
                 // A list whose items hold no blocks is cleared by its length alone, as the runtime
@@ -956,35 +941,8 @@ impl Emit<'_, '_, '_> {
             }
             Kind::Str => self.header_binary(op, (score, best)),
             Kind::Struct(id) | Kind::Boxed(id) => {
-                let layout = self.layout_of(*id)?;
-                let own = format!("{}.<", layout.name);
-                if self.module.reads.function(own.as_str()).is_some() {
-                    let less = self.own_less(&own, (score, best), span)?;
-                    if !is_max {
-                        return Ok(less);
-                    }
-                    // Its `<` decides, so what's more is what's neither less nor equal.
-                    let more = self.own_less(&own, (best, score), span)?;
-                    let (not_less, both) = (self.temp(), self.temp());
-                    self.line(&format!("{not_less} = xor i1 {less}, true"));
-                    self.line(&format!("{both} = and i1 {not_less}, {more}"));
-                    return Ok(both);
-                }
+                // What orders by a type's own `<` is lowered to calls of it, so none comes here.
                 if !self.orders_plainly(kind) {
-                    // A tuple holding a type with its own `<` orders by it, item by item (#2922).
-                    if self.orders_by_own(*id) {
-                        let fields = |emit: &mut Self, at: &str| match kind {
-                            Kind::Boxed(_) => emit.offset(at, crate::lists::FIELDS_OFFSET),
-                            _ => at.to_owned(),
-                        };
-                        let (score, best) = (fields(self, score), fields(self, best));
-                        let pair = if is_max {
-                            (best.as_str(), score.as_str())
-                        } else {
-                            (score.as_str(), best.as_str())
-                        };
-                        return self.tuple_before(*id, pair, span);
-                    }
                     return Err(format!(
                         "it calls `{name}` on `{}` values, which the compiler can't build yet",
                         self.layout_of(*id)?.name
@@ -1021,12 +979,12 @@ impl Emit<'_, '_, '_> {
         key
     }
 
-    /// Whether values of this kind order by `<` as numbers, bools, strings, lists and tuples do,
+    /// Whether values of this kind order by `<` as numbers, bools, strings, bytes, lists and tuples do,
     /// all the way down, with no type's own `<` anywhere in them: the one test of that, for `<`,
     /// `max`, `min` and the sorts alike.
     pub(crate) fn orders_plainly(&self, kind: &Kind) -> bool {
         match kind {
-            Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32 | Kind::Str => true,
+            Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32 | Kind::Str | Kind::Bytes => true,
             Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.orders_plainly(&held)),
             Kind::Struct(id) | Kind::Boxed(id) => {
                 self.module.layouts.get(*id).is_some_and(|layout| layout.tuple)
@@ -1036,77 +994,6 @@ impl Emit<'_, '_, '_> {
             }
             _ => false,
         }
-    }
-
-    /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item orders
-    /// plainly, is of a type with its own `<`, or is a tuple that orders this way.
-    fn orders_by_own(&self, id: u32) -> bool {
-        let layouts = self.module.layouts;
-        layouts.get(id).is_some_and(|layout| layout.tuple)
-            && self.struct_fields(id).is_ok_and(|fields| {
-                fields.iter().all(|(_, field)| {
-                    self.orders_plainly(field)
-                        || matches!(field, Kind::Struct(inner) | Kind::Boxed(inner)
-                            if layouts.get(*inner).is_some_and(|inner_layout| {
-                                self.module.reads.function(format!("{}.<", inner_layout.name).as_str()).is_some()
-                            }) || self.orders_by_own(*inner))
-                })
-            })
-    }
-
-    /// Whether the tuple whose fields are at `a` comes before the one at `b`: the first item where
-    /// one is less than the other settles it, by that item's order, and no item after it is
-    /// compared, so a type's own `<` runs only as far as it has to.
-    fn tuple_before(&mut self, id: u32, (a, b): (&str, &str), span: Span) -> Result<String, String> {
-        let done = self.label("tuple_ordered");
-        let mut settled = Vec::new();
-        for (offset, kind) in self.struct_fields(id)? {
-            let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));
-            for ((first, second), answer) in [((&x_at, &y_at), "true"), ((&y_at, &x_at), "false")] {
-                // A struct in place goes by its address, and anything else by its value.
-                let (x, y) = match kind {
-                    Kind::Struct(_) => (first.clone(), second.clone()),
-                    _ => (self.load_field(&kind, first, ""), self.load_field(&kind, second, "")),
-                };
-                let less = self.better("min", &kind, (&x, &y), span)?;
-                let (settles, next) = (self.label("tuple_settled"), self.label("tuple_next"));
-                self.line(&format!("br i1 {less}, label %{settles}, label %{next}"));
-                self.start_block(&settles);
-                settled.push((answer, self.current.clone()));
-                self.line(&format!("br label %{done}"));
-                self.start_block(&next);
-            }
-        }
-        settled.push(("false", self.current.clone()));
-        self.line(&format!("br label %{done}"));
-        self.start_block(&done);
-        let arms: Vec<String> =
-            settled.iter().map(|(answer, block)| format!("[ {answer}, %{block} ]")).collect();
-        let before = self.temp();
-        self.line(&format!("{before} = phi i1 {}", arms.join(", ")));
-        Ok(before)
-    }
-
-    /// A call to a type's own `<`, whose values come as addresses, either way they're held.
-    fn own_less(&mut self, name: &str, (a, b): (&str, &str), span: Span) -> Result<String, String> {
-        let callee = self.module.reads.function(name).ok_or("a `<` that isn't lowered")?;
-        if !self.module.defined.contains(name) {
-            let (ret, params) = (self.module.ret_text(callee)?, self.module.params(callee, false)?);
-            self.declare(&format!("declare swiftcc {ret} {}({params}) #0", symbol(name)));
-        }
-        self.check_stack(span);
-        let flagged = self.module.flagged(name);
-        let failure = if flagged { ", ptr swifterror %err" } else { "" };
-        let result = self.temp();
-        let target = symbol(name);
-        self.line(&format!("{result} = call swiftcc i1 {target}(ptr {a}, ptr {b}{failure})"));
-        if flagged {
-            let (held, failed) = (self.temp(), self.temp());
-            self.line(&format!("{held} = load ptr, ptr %err"));
-            self.line(&format!("{failed} = icmp ne ptr {held}, null"));
-            self.leave_if(&failed);
-        }
-        Ok(result)
     }
 
     /// `a + b` on lists: a copy of the first, with the second's items after them.
@@ -1212,9 +1099,9 @@ impl Emit<'_, '_, '_> {
             word
         };
         Ok(match held {
-            Kind::Int => (value, Passed::Nothing),
+            Kind::Int | Kind::U64 => (value, Passed::Nothing),
             Kind::Bool => (as_word(self, "zext", "i1", &value), Passed::Nothing),
-            Kind::Float => (as_word(self, "bitcast", "double", &value), Passed::Nothing),
+            Kind::Float | Kind::F32 => (as_word(self, "bitcast", "double", &value), Passed::Nothing),
             Kind::Str => {
                 let (block, owned) = self.text_block(&value);
                 (as_word(self, "ptrtoint", "ptr", &block), Passed::Text(block, owned))

@@ -121,6 +121,20 @@ pub(super) fn owner_name(ty: &Type) -> Option<&str> {
 }
 
 impl Lowering<'_> {
+    /// What a builtin that fails shows, through the `def str` of what that holds: `expect` what a
+    /// call failed with, and a dict's `pop` the key it doesn't have.
+    fn shown_by_failing(&mut self, name: &str, object: Option<&Expr>) -> Lowered<()> {
+        let Some(object) = object.filter(|_| matches!(name, "result.expect" | "dict.pop")) else {
+            return Ok(());
+        };
+        match self.object_type(object) {
+            Some(Type::Result(_, held) | Type::Dict(held, _)) => {
+                self.own_texts_within(&held, &mut Vec::new(), object.span)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// What a builtin is given, in order, with the receiver first and named arguments last. The
     /// call's name gets the names of those, since it says which they are.
     fn builtin_args(
@@ -425,6 +439,7 @@ impl Lowering<'_> {
         let mut write_backs = Vec::new();
         let dest;
         if let Some((mut name, object, changes)) = self.builtin(callee) {
+            self.shown_by_failing(&name, object)?;
             let mut values = self.builtin_args((&mut name, object, changes), args, &mut write_backs, span)?;
             if let Some(size) = self.array_len(&name, &values) {
                 dest = keep.map(|ty| self.temporary(ty));
@@ -457,7 +472,7 @@ impl Lowering<'_> {
                 if SORTS_EITHER_WAY.contains(&name.as_str()) {
                     self.sorted_either_way((dest, &name, values, changes), span)?;
                 } else {
-                    self.emit(InstKind::Builtin { dest, name, args: values, changes }, span);
+                    self.builtin_or_own_order((dest, name, values, changes), span)?;
                 }
             }
         } else {
@@ -524,15 +539,13 @@ impl Lowering<'_> {
                 return self.sorted_high_to_low(target, (sorting, values, in_place), span);
             }
             let dest = (!in_place).then_some(target);
-            self.emit(InstKind::Builtin { dest, name: sorting, args: values, changes }, span);
-            return Ok(());
+            return self.builtin_or_own_order((dest, sorting, values, changes), span);
         }
         let (high, low, join) = (self.new_block(), self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: reverse, then: high, otherwise: low });
         self.current = low;
         let dest = (!in_place).then_some(target);
-        let (name, args) = (sorting.clone(), values.clone());
-        self.emit(InstKind::Builtin { dest, name, args, changes }, span);
+        self.builtin_or_own_order((dest, sorting.clone(), values.clone(), changes), span)?;
         self.finish(Terminator::Jump(join));
         self.current = high;
         self.sorted_high_to_low(target, (sorting, values, in_place), span)?;
@@ -561,10 +574,12 @@ impl Lowering<'_> {
             *first = Operand::Local(turned);
         }
         let sorted = if in_place {
-            self.emit(InstKind::Builtin { dest: None, name: sorting, args: values, changes: true }, span);
+            self.builtin_or_own_order((None, sorting, values, true), span)?;
             turned
         } else {
-            self.made_by(&sorting, values, &list_ty, span)
+            let sorted = self.temporary(list_ty.clone());
+            self.builtin_or_own_order((Some(sorted), sorting, values, false), span)?;
+            sorted
         };
         let back = self.made_by("reversed", vec![Operand::Local(sorted)], &list_ty, span);
         self.emit(InstKind::Copy { dest: target, value: Operand::Local(back) }, span);
@@ -572,7 +587,7 @@ impl Lowering<'_> {
     }
 
     /// A new temporary of type `ty`, which the builtin `name` given `args` makes.
-    fn made_by(&mut self, name: &str, args: Vec<Operand>, ty: &Type, span: Span) -> LocalId {
+    pub(super) fn made_by(&mut self, name: &str, args: Vec<Operand>, ty: &Type, span: Span) -> LocalId {
         let made = self.temporary(ty.clone());
         let name = name.to_owned();
         self.emit(InstKind::Builtin { dest: Some(made), name, args, changes: false }, span);

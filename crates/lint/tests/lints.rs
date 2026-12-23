@@ -620,6 +620,78 @@ fn an_item_nothing_uses_goes_with_its_doc() {
     assert!(all_rules(recursive).contains(&"unused-item"), "calling itself isn't a use");
 }
 
+/// What's inside an item can be at the left margin, where the next item would start.
+#[test]
+fn an_unused_item_goes_whole_whatever_is_at_the_margin() {
+    let main = "def main(stdout: Stdout):\n    stdout.print(1)\n";
+    let unused = [
+        "def add(\n    a: int,\n    b: int,\n) -> int:\n    return a + b\n",
+        "def text() -> str:\n    return \"\"\"\none\ndef two\n\"\"\"\n",
+        "def pick(n: int) -> int:\n    if n == 0:\n# none at all\n        return 1\n# or some\n    return n\n",
+        "@hot\ndef quick(n: int) -> int:\n    return n\n",
+        "## Fast.\n@hot\ndef quick(n: int) -> int:\n    return n\n",
+        "struct Pair:\n    a: int\n\n# Both.\n    b: int\n\n    def sum(\n        self,\n) -> int:\n        return self.a + self.b\n",
+        "def short() -> int: return 1\n",
+    ];
+    for item in unused {
+        let fixed = |source: &str| fixed_by(source, &|rule| rule == "unused-item");
+        assert_eq!(fixed(&format!("{item}\n{main}")), main, "{item}");
+        assert_eq!(
+            fixed(&format!("{item}\n# Runs.\n@hot\n{main}")),
+            format!("# Runs.\n@hot\n{main}"),
+            "{item}"
+        );
+    }
+    // The last line of the string above isn't the doc of the item below it.
+    let above = "def main(stdout: Stdout):\n    stdout.print(\"\"\"\n## a\n## b\"\"\")\n";
+    assert_eq!(
+        fixed_by(&format!("{above}def spare() -> int:\n    return 1\n"), &|rule| rule == "unused-item"),
+        above
+    );
+}
+
+/// A span leaves out a bracket its expression starts or ends with, so a fix that puts something in
+/// that expression's place, or moves it, has to count its brackets.
+#[test]
+fn a_fix_keeps_every_bracket_with_its_other_half() {
+    let fixes = [
+        ("if (x >= 0) == False:\n        return False\n    return True", "return not ((x >= 0) == False)"),
+        ("if not (x < 0 or x > 2):\n        return True\n    return False", "return not (x < 0 or x > 2)"),
+        (
+            "if (x + 1) * 2 > (x - 1):\n        return False\n    return True",
+            "return not ((x + 1) * 2 > (x - 1))",
+        ),
+        (
+            "if x > 0 and text != \"(\":\n        return True\n    return False",
+            "return x > 0 and text != \"(\"",
+        ),
+    ];
+    for (body, want) in fixes {
+        let source = |body: &str| format!("def small(x: int, text: str) -> bool:\n    {body}\n");
+        assert_eq!(fixed_by(&source(body), &|rule| rule == "return-bool"), source(want), "{body}");
+    }
+    let counted = "def total(n: int) -> int:\n    mut sum = 0\n    mut i = 0\n    while (i < n):\n        sum += (i * n)\n        i += (1)\n    return sum\n";
+    assert_eq!(
+        fixed_by(counted, &|rule| rule == "counted-while"),
+        "def total(n: int) -> int:\n    mut sum = 0\n    for i in range(n):\n        sum += (i * n)\n    return sum\n"
+    );
+    let added = "def total(xs: list[int]) -> int:\n    mut sum = 0\n    for i, x in enumerate(xs):\n        sum += (x + 1)\n    return sum\n";
+    let summed = fixed_by(added, &|_| true);
+    assert!(found(&summed).is_ok(), "{summed}");
+}
+
+/// An empty dict or list says nothing about what it holds, so the type written with it is kept.
+#[test]
+fn an_unused_name_keeps_the_type_written_with_it() {
+    let source = "def main(stdout: Stdout):\n    mut seen: dict[str, int] = {}\n    nums: list[int] = []\n    plain = 1 + 2\n    stdout.print(1)\n";
+    let fixed = fixed_by(source, &|rule| rule == "unused-name");
+    assert_eq!(
+        fixed,
+        "def main(stdout: Stdout):\n    _: dict[str, int] = {}\n    _: list[int] = []\n    _ = 1 + 2\n    stdout.print(1)\n"
+    );
+    assert!(found(&fixed).is_ok(), "{fixed}");
+}
+
 #[test]
 fn a_use_is_a_whole_word_whatever_letters_are_around_it() {
     let unused = |source: &str| -> Vec<String> {

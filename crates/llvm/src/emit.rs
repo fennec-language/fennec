@@ -10,7 +10,7 @@ use fennec_rt::embed::layout::COUNT;
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
 use crate::analysis::{Analysis, callees, visit};
-use crate::holding::{Holding, filled, holding, step};
+use crate::holding::{Holding, filled, holding, in_turn_block, step};
 use crate::index::{Record, Using};
 use crate::keys::Key;
 use crate::kinds::{Kind, struct_definitions};
@@ -1147,7 +1147,7 @@ impl<'p> Module<'_, 'p> {
             locks_held: None,
             dropped_saves: None,
             wrote_prop: false,
-            traced_calls: Vec::new(),
+            traced_calls: BTreeMap::new(),
             leave_after_crash: None,
             holding: Holding::default(),
             holding_now: BTreeSet::new(),
@@ -1155,7 +1155,6 @@ impl<'p> Module<'_, 'p> {
             dying: crate::dying::Dying::new(),
             back_edges: HashSet::new(),
             filling: Vec::new(),
-            split: false,
         };
         emit.in_place =
             (0..emit.kinds.len()).filter(|local| emit.changed_in_place(LocalId(*local))).collect();
@@ -1177,19 +1176,20 @@ impl<'p> Module<'_, 'p> {
                 && emit.failed != "unreachable")
                 .then(|| std::mem::replace(&mut emit.failed, "br label %prop".to_owned()));
         emit.leave_after_crash = leave_after_crash;
-        // A failure can let go of what's short-lived before `prop` when `prop` doesn't first put
-        // back or roll back what's in a local's blocks. Locals whose blocks it does put things in,
-        // and those it fills itself, are let go of at `prop` and at a return, as before.
-        emit.split = emit.leave_after_crash.is_some() && emit.on_crash.is_empty();
-        let mut untracked: BTreeSet<usize> = emit.known.length_kept.keys().copied().collect();
-        for place in &function.places {
-            untracked.extend([place.root.0, place.value.0]);
-        }
+        // A failure can let go of what it holds before `prop`, which first puts back what's in some
+        // locals' blocks: those, and those it fills itself, are let go of at `prop` and at a
+        // return, as before. So are the handles of the locks it holds and the cleanups a crash
+        // runs, which go after everything else.
+        let mut untracked: BTreeSet<usize> =
+            function.places.iter().flat_map(|place| [place.root.0, place.value.0]).collect();
         // What a value may be out of when a crash leaves is let go of only after it's back.
         untracked.extend(left_out);
+        let mut filling: BTreeSet<usize> = emit.known.length_kept.keys().copied().collect();
+        filling.retain(|local| !untracked.contains(local));
+        untracked.extend(emit.known.length_kept.keys());
         emit.dying = emit.last_reads(&untracked);
         emit.back_edges = back_edges(function);
-        emit.holding = holding(&emit, &untracked, emit.split);
+        emit.holding = holding(&emit, &untracked, &filling);
         emit.body()?;
         emit.write_traced_exit();
         let (allocas, out, cold, failed, needs_prop) =
@@ -1249,10 +1249,6 @@ enum Places {
 type CopiedText = ((usize, usize), (usize, usize));
 
 /// One function being written.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says something of its own about the function being written"
-)]
 pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) module: &'e mut Module<'w, 'p>,
     pub(crate) function: &'p Function,
@@ -1358,14 +1354,14 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     wrote_prop: bool,
     /// The calls a failure can leave by, as the block each is at the end of and where it is from
     /// the function's start: one way out says which, for the failure's call chain.
-    traced_calls: Vec<(String, u32)>,
+    traced_calls: BTreeMap<String, Vec<(String, u32)>>,
     /// How the function leaves on a failure once `prop` has put back what it changed and let go
     /// of what it owns, when every failure goes through `prop`.
     leave_after_crash: Option<String>,
     /// What the next way out on a failure is for, when what writes it says.
     check_kind: Option<(Span, Option<CheckKind>)>,
     /// Which locals may hold something where, worked out before writing.
-    holding: Holding,
+    pub(crate) holding: Holding,
     /// The locals that may hold something as the instruction being written starts.
     holding_now: BTreeSet<usize>,
     /// In a build that checks proofs, the locals a function with many of them checks empty at
@@ -1378,8 +1374,6 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     /// What the instruction being written, and the one after, which it may be written with,
     /// may fill.
     filling: Vec<usize>,
-    /// Whether a failure lets go of short-lived locals where it leaves, rather than at `prop`.
-    split: bool,
     /// Items of lists, by field path and index, known to be inside their lists here.
     pub(crate) inside_items: Vec<FieldPath>,
     /// Where the position each was found at is kept, negative indexes counted from the end.
@@ -1841,6 +1835,13 @@ impl Emit<'_, '_, '_> {
         // crash anywhere lets go of what the function owns, so a server whose rounds crash keeps
         // nothing of theirs.
         if let Some(leave) = self.leave_after_crash.clone() {
+            for (at, local) in self.holding.in_turn().to_vec().into_iter().enumerate().rev() {
+                self.start_block(&in_turn_block(at));
+                self.write_kept_length_after_crash(local);
+                self.release_local(local, None);
+                let next = at.checked_sub(1).map_or_else(|| "prop".to_owned(), in_turn_block);
+                self.line(&format!("br label %{next}"));
+            }
             self.start_block("prop");
             self.put_places_back_after_crash()?;
             self.write_kept_lengths_after_crash();
@@ -2378,7 +2379,7 @@ impl Emit<'_, '_, '_> {
             None => self.note_runtime_check(),
         }
         if self.failed == "br label %prop" {
-            let out = self.way_out("prop");
+            let out = self.way_out();
             return format!("br label %{out}");
         }
         if self.failed != "unreachable" {
@@ -2411,17 +2412,24 @@ impl Emit<'_, '_, '_> {
         Some(label)
     }
 
-    /// Where a failure here goes on the way to `then`: a block away from the hot path that lets go
+    /// Where a failure here goes on the way to `prop`: a block away from the hot path that lets go
     /// of the short-lived locals that may hold something here, which `prop` leaves, or straight
-    /// to `then` when there are none.
-    fn way_out(&mut self, then: &str) -> String {
+    /// on when there are none.
+    fn way_out(&mut self) -> String {
+        let then = self.way_to_prop();
         let through = self.through_sources(None, &format!("br label %{then}"));
-        self.ways_out(through.as_deref().unwrap_or(then)).0
+        self.ways_out(through.as_deref().unwrap_or(&then)).0
+    }
+
+    /// Where a failure here goes once it's let go of what's short-lived: `prop`, or the first of
+    /// the blocks before it that lets go of something that may be held here ([`Holding::in_turn`]).
+    fn way_to_prop(&self) -> String {
+        self.holding.way_to_prop(self.holding_now.iter().chain(&self.filling).copied())
     }
 
     /// [`Self::way_out`], with the block that goes on to `then`, if it's one of its own.
     fn ways_out(&mut self, then: &str) -> (String, Option<String>) {
-        if !self.split {
+        if !self.lets_go_after_crash() {
             return (then.to_owned(), None);
         }
         let mut short: Vec<usize> = self.holding_now.iter().chain(&self.filling).copied().collect();
@@ -2487,7 +2495,7 @@ impl Emit<'_, '_, '_> {
         }
         let ok = self.label("ok");
         self.needs_prop = true;
-        let out = self.way_out("prop");
+        let out = self.way_out();
         self.line(&format!("br i1 {failed}, label %{out}, label %{ok}, !prof !0"));
         self.start_block(&ok);
     }
@@ -2497,7 +2505,7 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn leave_if_after(&mut self, failed: &str, first: impl FnOnce(&mut Self)) {
         let (leaving, ok) = (self.label("leaving"), self.label("ok"));
         self.needs_prop = true;
-        let out = self.way_out("prop");
+        let out = self.way_out();
         self.line(&format!("br i1 {failed}, label %{leaving}, label %{ok}, !prof !0"));
         self.start_block(&leaving);
         first(self);
@@ -2514,19 +2522,20 @@ impl Emit<'_, '_, '_> {
         let ok = self.label("ok");
         self.needs_prop = true;
         // A call in a copy of a source says each `with` it's in after itself, on a way of its own.
-        if let Some(through) = self.through_sources(Some(span), "br label %prop") {
+        let then = self.way_to_prop();
+        if let Some(through) = self.through_sources(Some(span), &format!("br label %{then}")) {
             let out = self.ways_out(&through).0;
             self.line(&format!("br i1 {failed}, label %{out}, label %{ok}, !prof !0"));
             self.start_block(&ok);
             return;
         }
-        let (out, last) = self.ways_out("left_traced");
+        let (out, last) = self.ways_out(&traced_exit(&then));
         let from = last.unwrap_or_else(|| self.current.clone());
         let place = match self.named {
             Places::FromStart(start) => span.start.saturating_sub(start),
             Places::Numbered => u32::try_from(self.site(span.start).0).unwrap_or(0),
         };
-        self.traced_calls.push((from, place));
+        self.traced_calls.entry(then).or_default().push((from, place));
         self.line(&format!("br i1 {failed}, label %{out}, label %{ok}, !prof !0"));
         self.start_block(&ok);
     }
@@ -2538,23 +2547,27 @@ impl Emit<'_, '_, '_> {
             return;
         }
         self.declare("declare void @fennec_trace_frame(i64, i64) nounwind cold");
-        let arms: Vec<String> =
-            self.traced_calls.iter().map(|(block, from)| format!("[ {from}, %{block} ]")).collect();
-        if matches!(self.named, Places::FromStart(_)) {
-            let symbol = self.start_symbol.clone();
+        // One for each place such a call goes on to.
+        for (then, calls) in std::mem::take(&mut self.traced_calls) {
+            let arms: Vec<String> =
+                calls.iter().map(|(block, from)| format!("[ {from}, %{block} ]")).collect();
+            let (label, arms) = (traced_exit(&then), arms.join(", "));
+            let place = if matches!(self.named, Places::FromStart(_)) {
+                format!(
+                    "  %{label}.start = load i64, ptr @\"{}\"\n  %{label}.at = add i64 %{label}.start, %{label}.from\n",
+                    self.start_symbol
+                )
+            } else {
+                format!(
+                    "  %{label}.place = getelementptr inbounds i64, ptr @\"{}.sites\", i64 %{label}.from\n  %{label}.at = load i64, ptr %{label}.place\n",
+                    self.start_symbol
+                )
+            };
             let _ = writeln!(
                 self.cold,
-                "left_traced:\n  %left_from = phi i64 {}\n  %left_start = load i64, ptr @\"{symbol}\"\n  %left_at = add i64 %left_start, %left_from\n  call void @fennec_trace_frame(i64 %left_at, i64 %left_at)\n  br label %prop",
-                arms.join(", ")
+                "{label}:\n  %{label}.from = phi i64 {arms}\n{place}  call void @fennec_trace_frame(i64 %{label}.at, i64 %{label}.at)\n  br label %{then}"
             );
-            return;
         }
-        let symbol = format!("{}.sites", self.start_symbol);
-        let _ = writeln!(
-            self.cold,
-            "left_traced:\n  %left_from = phi i64 {}\n  %left_place = getelementptr inbounds i64, ptr @\"{symbol}\", i64 %left_from\n  %left_at = load i64, ptr %left_place\n  call void @fennec_trace_frame(i64 %left_at, i64 %left_at)\n  br label %prop",
-            arms.join(", ")
-        );
     }
 
     /// As [`Self::leave_if`], after a call from the program into the standard library: a failure
@@ -2566,7 +2579,7 @@ impl Emit<'_, '_, '_> {
         self.start_block(&ok);
         self.declare("declare void @fennec_at_call(i64, i64) nounwind");
         let (place, args) = self.span_values(&here, span);
-        let out = self.way_out("prop");
+        let out = self.way_out();
         let _ = writeln!(self.cold, "{here}:\n{place}  call void @fennec_at_call({args})\n  br label %{out}");
     }
 
@@ -4814,14 +4827,17 @@ impl Emit<'_, '_, '_> {
     }
 
     /// Every local `these` picks lets go of what it owns at `prop`, but for what each failure let
-    /// go of before getting there.
+    /// go of before getting there, or on the way there.
     fn release_locals_at_prop(&mut self, these: impl Fn(usize) -> bool) {
         for at in (0..self.kinds.len()).filter(|at| these(*at)) {
             // Each way out let go of the short-lived locals it held, so a build that checks proofs
             // checks here that none holds anything: once for each local, rather than at each of
             // the function's ways out, which grew with their product.
-            if self.split && self.holding.short(at) {
+            if self.holding.short(at) {
                 self.check_empty(at, "a local a failure leaves is empty");
+                continue;
+            }
+            if self.holding.in_turn().contains(&at) {
                 continue;
             }
             self.release_local(at, None);
@@ -5042,13 +5058,14 @@ impl Emit<'_, '_, '_> {
                 text.lines().chain(cold.lines()).filter_map(defined_name).collect();
             // A failure out of a traced call in the second copy leaves through the same block as
             // one in the first, whose phi is told of both (`write_traced_exit`, written after).
-            let traced: Vec<(String, u32)> = self
-                .traced_calls
-                .iter()
-                .filter(|(block, _)| defined.contains(block))
-                .map(|(block, place)| (format!("{block}v"), *place))
-                .collect();
-            self.traced_calls.extend(traced);
+            for calls in self.traced_calls.values_mut() {
+                let copied: Vec<(String, u32)> = calls
+                    .iter()
+                    .filter(|(block, _)| defined.contains(block))
+                    .map(|(block, place)| (format!("{block}v"), *place))
+                    .collect();
+                calls.extend(copied);
+            }
             let mut renamed = |part: &str| -> String {
                 let mut written = String::with_capacity(part.len() + part.len() / 8);
                 for line in part.lines() {
@@ -5122,6 +5139,11 @@ impl Emit<'_, '_, '_> {
 /// `br i1 false` to its check in the first copy of the loop, which the second turns to `true`
 /// (`Emit::write_second_copies`).
 pub(crate) const CHECKED_ONCE: &str = "; checked once";
+
+/// The block of the traced calls that go on to `then` when they fail ([`Emit::write_traced_exit`]).
+fn traced_exit(then: &str) -> String {
+    if then == "prop" { "left_traced".to_owned() } else { format!("left_traced.{then}") }
+}
 
 /// The name a line of LLVM text defines: a block's label, or a value.
 fn defined_name(line: &str) -> Option<String> {
@@ -5969,6 +5991,47 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// In a function that keeps many values to its end, each is let go of in a block of its own on
+    /// the way out of a failure, so the ways into `prop`, and what each block on the way joins
+    /// from, stay as few however long the function is. Every failure going straight to `prop`
+    /// made `llc`'s time grow with the cube of a `main`'s length, a minute for 450 lines.
+    #[test]
+    fn a_long_functions_failures_dont_all_meet_in_one_block() -> Result<(), String> {
+        let program = |lists: usize, lock: &str| {
+            let (mut fills, mut reads) = (String::new(), String::new());
+            for at in 0..lists {
+                let _ = writeln!(fills, "    a{at} = [100 // (item + n) for item in range(n)]");
+                let _ = writeln!(fills, "    b{at} = [f\"{{100 // n}} is a string of its own\"]");
+                let _ = writeln!(reads, "    total += a{at}[n] + len(b{at}[n])");
+            }
+            format!(
+                "def many(n: int) -> int:\n{fills}    mut total = 0\n{lock}{reads}    return total\n\ndef main(stdout: Stdout):\n    stdout.print(many(3))\n"
+            )
+        };
+        let most_ways_in = |text: &str| {
+            let mut ways: BTreeMap<String, usize> = BTreeMap::new();
+            for line in text.lines().map(str::trim).filter(|line| line.starts_with("br ")) {
+                for target in line.split("label %").skip(1) {
+                    let target = target.split([',', ' ']).next().unwrap_or(target);
+                    *ways.entry(target.to_owned()).or_default() += 1;
+                }
+            }
+            let first = in_turn_block(0);
+            (ways.get("prop").copied(), ways.get(&first).copied())
+        };
+        // One that takes a lock too, which `prop` gives back after.
+        for lock in
+            ["", "    shared held = [n]\n    lock held as ref items:\n        items.append(100 // n)\n"]
+        {
+            let short = most_ways_in(&text_of(&program(40, lock), "many")?);
+            let long = most_ways_in(&text_of(&program(80, lock), "many")?);
+            assert!(short.0.is_some_and(|ways| ways <= 12), "{lock}: {short:?}");
+            assert!(short.1.is_some_and(|ways| ways <= 12), "{lock}: {short:?}");
+            assert_eq!(short, long, "{lock}");
+        }
+        Ok(())
+    }
+
     /// A `list[str]` a loop fills and that's then joined is kept as the string it becomes, which
     /// has no list length to keep aside and write back: writing one would write over the string's
     /// own length, with a value nothing set. The build checking proofs found it.
@@ -6584,7 +6647,7 @@ def main(stdout: Stdout):
 }
 
 /// Every handle a function locks, which a crash gives back before letting go of it.
-fn lock_handles(function: &Function) -> HashSet<usize> {
+pub(crate) fn lock_handles(function: &Function) -> HashSet<usize> {
     let mut found = HashSet::new();
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
         match &inst.kind {

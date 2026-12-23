@@ -1189,6 +1189,59 @@ fn a_failure_partway_through_a_line_leaves_nothing_behind() -> std::io::Result<(
     Ok(())
 }
 
+/// A crash partway through filling one of many lists a function keeps to its end lets go of them
+/// all: in a function with many, each goes in a block of its own on the way out, the last filled
+/// first, and one whose length is kept aside while its loop runs has it written back there. Round
+/// `at` crashes in line `39 - at`, on its third item. A list left behind, or let go of holding
+/// items its length doesn't say, would show in the blocks still held, which would grow with the
+/// rounds, and one let go of twice in a build that checks proofs.
+#[test]
+fn a_crash_filling_one_of_many_lists_leaves_none_of_them_behind() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let live = |rounds: u32| -> std::io::Result<Option<u64>> {
+        let source = crashing_among_many().replace("rounds = 3", &format!("rounds = {rounds}"));
+        Ok(count(&counts_of(&format!("crashing_among_many_{rounds}"), &source)?, "live"))
+    };
+    let (few, many) = (live(3)?, live(40)?);
+    assert!(few.is_some(), "the run says how many blocks it still held");
+    assert_eq!(few, many, "blocks still held after 3 crashed rounds and after 40");
+    let dir = folder("crashing_among_many_checked")?;
+    let (program, executable) = (dir.join("checked.fen"), dir.join("checked"));
+    std::fs::write(&program, crashing_among_many())?;
+    let built = crate::executables::fennec_command()
+        .arg("build")
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_CHECK_PROOFS", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "3 160\n", "{said}");
+    Ok(())
+}
+
+/// A task that runs `many`, a function of 40 lists a comprehension each fills, read again once
+/// all are made. The last call, with `at` past every line, crashes nowhere.
+fn crashing_among_many() -> String {
+    let (mut fills, mut reads) = (String::new(), String::new());
+    for line in 0..40 {
+        let _ = writeln!(
+            fills,
+            "    kept{line} = [f\"item {{i}} of {{100 // ((at + {line} - 39) * 10 + i - 2)}}, long enough to need a block of its own\" for i in range(4)]"
+        );
+        let _ = writeln!(reads, "    total += len(kept{line})");
+    }
+    format!(
+        "from std.concurrent import Crashed\n\ndef many(at: int) -> int:\n{fills}    mut total = 0\n{reads}    return total\n\ndef crashing(at: int) -> int fails Crashed:\n    with launch(() => many(at))?:\n        pass\n    return 0\n\ndef main(stdout: Stdout):\n    rounds = 3\n    mut crashed = 0\n    for at in range(rounds):\n        got = crashing(at) except Crashed(): -1\n        if got < 0:\n            crashed += 1\n    stdout.print(crashed, many(40))\n"
+    )
+}
+
 const FAILING_PARTWAY: &str = r#"error Refused:
     at: int
 

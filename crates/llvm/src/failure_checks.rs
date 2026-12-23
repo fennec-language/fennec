@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const FLAG_READS: [&str; 2] = ["load ptr, ptr @fennec_failed,", "load ptr, ptr @fennec_failed_main,"];
 
 /// The blocks a failure leaves by.
-const WAYS_OUT: [&str; 3] = ["prop", "left_traced", "let_go"];
+const WAYS_OUT: [&str; 4] = ["prop", "left_traced", "let_go", "gone"];
 
 /// Calls that only let go of what's held, which may come between a call and its check.
 fn only_lets_go(callee: &str) -> bool {

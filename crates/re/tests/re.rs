@@ -109,6 +109,27 @@ fn empty_matches_move_on_one_character() {
     assert_eq!(find_all("x*", "é"), ["", ""]);
 }
 
+/// A pattern that likes an empty match best still finds what it can take there, as Python's does
+/// since 3.7.
+#[test]
+fn after_an_empty_match_one_that_takes_something_starts_there() {
+    assert_eq!(find_all("a??", "ab"), ["", "a", "", ""]);
+    assert_eq!(find_all("|ba?", "aba"), ["", "", "ba", ""]);
+    assert_eq!(find_all("|é+", "ééa"), ["", "éé", "", ""]);
+    assert_eq!(find_all("|a+|b$", "aab"), ["", "aa", "", "b", ""]);
+    assert_eq!(find_all("^a{,2}?", "aa"), ["", "a"]);
+}
+
+/// A time round a repeat that takes nothing ends it, though another way round could take more.
+#[test]
+fn a_repeat_ends_at_a_time_round_that_takes_nothing() {
+    assert_eq!(search("(|a)*", "aab"), Some(String::new()));
+    assert_eq!(search("(|a)+", "aab"), Some(String::new()));
+    assert_eq!(search("c(|a+a?.)*.b", "cabacb"), Some("cab".into()));
+    assert_eq!(search("(a|b??)*c", "abc"), Some("abc".into()));
+    assert_eq!(search("(?:a?)*?b", "aab"), Some("aab".into()));
+}
+
 #[test]
 fn anchored_matches() {
     let regex = Regex::new(r"\d+").unwrap();

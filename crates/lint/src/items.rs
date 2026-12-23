@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fennec_syntax::{Diagnostic, Item, Module, Sources, Span};
+use fennec_syntax::{Diagnostic, Item, Module, Sources, Span, TokenKind, lex_source};
 
 use crate::Lint;
 
@@ -28,21 +28,68 @@ fn named(item: &Item) -> Option<(&str, &str, Vec<&str>)> {
     })
 }
 
-/// The lines an item takes in its file, from the start of its doc comment to the start of the
-/// next thing at the left margin, and its first line, as bytes of `text`.
-fn lines_of(text: &str, start: usize) -> Option<(usize, usize, usize)> {
+/// Where each thing at the top of a file starts and ends, in order: an item with its body, as
+/// bytes of `text`. Its lines don't say where it ends, since what's inside it can be at the left
+/// margin too: the `)` of a header written over several lines, the text of a `"""` string, or a
+/// comment.
+fn tops(text: &str) -> Vec<(usize, usize)> {
+    let Ok(lexed) = lex_source(text) else { return Vec::new() };
+    let mut found = Vec::new();
+    let mut top: Option<(usize, usize)> = None;
+    let mut depth = 0_usize;
+    let mut tokens = lexed.tokens.iter().peekable();
+    while let Some(token) = tokens.next() {
+        let ended = match token.kind {
+            TokenKind::Indent => {
+                depth += 1;
+                false
+            }
+            TokenKind::Dedent => {
+                depth = depth.saturating_sub(1);
+                depth == 0
+            }
+            // The line above a body ends too, but the item goes on.
+            TokenKind::Newline => {
+                depth == 0 && tokens.peek().is_none_or(|next| next.kind != TokenKind::Indent)
+            }
+            TokenKind::Eof => true,
+            _ => {
+                let (from, to) = (token.span.start as usize, token.span.end as usize);
+                top = Some((top.map_or(from, |(start, _)| start), to));
+                false
+            }
+        };
+        if ended {
+            found.extend(top.take());
+        }
+    }
+    found
+}
+
+/// The lines an item takes in its file, from the start of its doc comment, or of an `@` line above
+/// it, to the start of the next thing at the left margin, and its first line, as bytes of `text`.
+/// `tops` is where each thing at the top of the file starts and ends.
+fn lines_of(text: &str, tops: &[(usize, usize)], start: usize) -> Option<(usize, usize, usize)> {
     let first = text.get(..start)?.rfind('\n').map_or(0, |at| at + 1);
-    // Its doc comment is the `##` lines just above it.
+    let at = tops.partition_point(|(_, end)| *end <= start);
+    // Its doc comment is the `##` lines just above it, and what's marked on it the `@` ones. A
+    // line of the thing before it can start with either, inside a `"""` string.
+    let before = tops.get(..at)?;
     let mut from = first;
     while from > 0 {
         let above = text.get(..from - 1)?.rfind('\n').map_or(0, |at| at + 1);
-        if !text.get(above..from)?.trim_start().starts_with("##") {
+        let line = text.get(above..from)?;
+        let marked = line.starts_with('@') && before.iter().any(|(start, _)| *start == above);
+        let doc = line.trim_start().starts_with("##")
+            && !before.iter().any(|(start, end)| (*start..*end).contains(&above));
+        if !marked && !doc {
             break;
         }
         from = above;
     }
-    // It ends where something else starts at the left margin.
-    let mut to = text.get(first..)?.find('\n').map_or(text.len(), |at| first + at + 1);
+    let last = tops.get(at)?.1;
+    // Past its last line, up to where something else starts at the left margin.
+    let mut to = text.get(last..)?.find('\n').map_or(text.len(), |at| last + at + 1);
     while to < text.len() {
         let line_end = text.get(to..)?.find('\n').map_or(text.len(), |at| to + at + 1);
         let line = text.get(to..line_end)?;
@@ -157,8 +204,12 @@ struct Candidate<'m> {
 }
 
 /// The item, if nothing but its own lines could keep it: not `main`, a name starting with `_`, or
-/// one marked `export`.
-fn candidate<'m>(item: &'m Item, sources: &'m Sources) -> Option<Candidate<'m>> {
+/// one marked `export`. `tops` keeps where each file's items are, found once for each file.
+fn candidate<'m>(
+    item: &'m Item,
+    sources: &'m Sources,
+    tops: &mut HashMap<&'m str, Vec<(usize, usize)>>,
+) -> Option<Candidate<'m>> {
     let (name, kind, names) = named(item)?;
     if name == "main" || name.starts_with('_') {
         return None;
@@ -174,13 +225,15 @@ fn candidate<'m>(item: &'m Item, sources: &'m Sources) -> Option<Candidate<'m>> 
     if public(text, first) {
         return None;
     }
-    let (from, _, to) = lines_of(text, start)?;
+    let tops = tops.entry(path).or_insert_with(|| self::tops(text));
+    let (from, _, to) = lines_of(text, tops, start)?;
     Some(Candidate { name, kind, names, path, base, lines: (from, to), span })
 }
 
 pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
+    let mut tops = HashMap::new();
     let candidates: Vec<Candidate<'_>> =
-        module.items.iter().filter_map(|item| candidate(item, sources)).collect();
+        module.items.iter().filter_map(|item| candidate(item, sources, &mut tops)).collect();
     if candidates.is_empty() {
         return Vec::new();
     }

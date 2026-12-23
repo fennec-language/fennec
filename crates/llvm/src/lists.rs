@@ -2928,35 +2928,41 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// On the way out after a crash, writes the length of each list still kept aside, in a loop
-    /// the crash left partway, to the list, so letting go of it lets go of the items it holds.
-    /// A list whose length is its own, or that was never made, is left as it is.
+    /// At `prop`, writes the length of each list still kept aside to it, but for those let go of
+    /// on the way there.
     pub(crate) fn write_kept_lengths_after_crash(&mut self) {
-        let mut kept_lists: Vec<usize> = self
-            .known
-            .length_kept
-            .keys()
-            .filter(|list| matches!(self.kind_of(LocalId(**list)), Ok(Kind::List(_))))
-            .copied()
-            .collect();
+        let mut kept_lists: Vec<usize> = self.known.length_kept.keys().copied().collect();
+        kept_lists.retain(|list| !self.holding.in_turn().contains(list));
         kept_lists.sort_unstable();
         for list in kept_lists {
-            let (kept, slot) = (self.kept_length(list), self.slot(LocalId(list)));
-            let (length, block, none, own, skip) =
-                (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-            let (write, next) = (self.label("kept_write"), self.label("kept_written"));
-            self.line(&format!("{length} = load i64, ptr {kept}"));
-            self.line(&format!("{block} = load ptr, ptr {slot}"));
-            self.line(&format!("{none} = icmp eq ptr {block}, null"));
-            self.line(&format!("{own} = icmp slt i64 {length}, 0"));
-            self.line(&format!("{skip} = or i1 {none}, {own}"));
-            self.line(&format!("br i1 {skip}, label %{next}, label %{write}"));
-            self.start_block(&write);
-            let length_at = self.offset(&block, u32::try_from(LIST_LENGTH).unwrap_or(0));
-            self.line(&format!("store i64 {length}, ptr {length_at}{HEADER_ACCESS}"));
-            self.line(&format!("br label %{next}"));
-            self.start_block(&next);
+            self.write_kept_length_after_crash(list);
         }
+    }
+
+    /// On the way out after a crash, writes a list's length to it if that's still kept aside, in a
+    /// loop the crash left partway, so letting go of it lets go of the items it holds. A list whose
+    /// length is its own, or that was never made, is left as it is.
+    pub(crate) fn write_kept_length_after_crash(&mut self, list: usize) {
+        if !self.known.length_kept.contains_key(&list)
+            || !matches!(self.kind_of(LocalId(list)), Ok(Kind::List(_)))
+        {
+            return;
+        }
+        let (kept, slot) = (self.kept_length(list), self.slot(LocalId(list)));
+        let (length, block, none, own, skip) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        let (write, next) = (self.label("kept_write"), self.label("kept_written"));
+        self.line(&format!("{length} = load i64, ptr {kept}"));
+        self.line(&format!("{block} = load ptr, ptr {slot}"));
+        self.line(&format!("{none} = icmp eq ptr {block}, null"));
+        self.line(&format!("{own} = icmp slt i64 {length}, 0"));
+        self.line(&format!("{skip} = or i1 {none}, {own}"));
+        self.line(&format!("br i1 {skip}, label %{next}, label %{write}"));
+        self.start_block(&write);
+        let length_at = self.offset(&block, u32::try_from(LIST_LENGTH).unwrap_or(0));
+        self.line(&format!("store i64 {length}, ptr {length_at}{HEADER_ACCESS}"));
+        self.line(&format!("br label %{next}"));
+        self.start_block(&next);
     }
 
     /// `list.append(value)`: in place when nothing else holds the list and there's room.

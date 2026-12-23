@@ -1428,60 +1428,64 @@ impl FnCx<'_> {
     /// `copy(value, field=new, ...)`: a copy of a struct with some fields changed, each new
     /// value the type its field is.
     fn replace(&mut self, args: &[Arg], span: Span) -> Type {
-        let types: Vec<Type> = args.iter().map(|arg| self.arg_value(arg, &[])).collect();
-        let Some(ty) = types.first() else {
+        let Some((copied, changes)) = args.split_first() else {
             self.error(
                 Diagnostic::new("`copy` with fields takes a struct value, then the fields to change", span)
                     .with_help("like `copy(enemy, health=50)`"),
             );
             return Type::Unknown;
         };
+        let ty = self.arg_value(copied, &[]);
         if args.iter().any(|arg| arg.is_mut) {
             self.error(needless_mut("copy", span));
         }
         let Some(type_name) = ty.type_name() else {
+            for arg in changes {
+                self.arg_value(arg, &[]);
+            }
             if ty.is_known() {
-                let message = format!("`copy` with fields copies a struct, but this is {}", a(ty));
+                let message = format!("`copy` with fields copies a struct, but this is {}", a(&ty));
                 let help = "write the new value itself, as `count = 5`: `copy` with fields is for structs, as `copy(point, x=1)`";
                 self.error(Diagnostic::new(message, span).with_help(help));
             }
-            return ty.clone();
+            return ty;
         };
-        for (arg, actual) in args.iter().zip(&types).skip(1) {
-            let Some(name) = &arg.name else {
-                self.error(Diagnostic::new("name the field to change, like `health=50`", arg.value.span));
-                continue;
-            };
-            self.private_member(type_name, name, arg.value.span);
-            let has_field = self
-                .checker
-                .program
-                .type_info(type_name)
-                .is_some_and(|info| info.def.fields.iter().any(|field| &field.name == name));
-            if !has_field {
-                let fields: Vec<String> = self
-                    .checker
-                    .program
-                    .type_info(type_name)
-                    .map(|info| info.def.fields.iter().map(|field| field.name.clone()).collect())
-                    .unwrap_or_default();
-                let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-                let help = named_help(name, &fields, "change one of its fields: ");
-                self.error(
-                    Diagnostic::new(format!("`{type_name}` has no field called `{name}`"), arg.value.span)
-                        .with_help(help),
-                );
-                continue;
-            }
-            let expected = self
-                .checker
-                .field_type(type_name, None, name)
-                .substitute(&self.checker.program.type_args(ty));
-            if !self.checker.fits(&expected, actual) {
-                self.error(mismatch(&format!("`{name}`"), &expected, actual, arg.value.span));
+        for arg in changes {
+            // The new value goes where the field's does, so `level=8` is a `u8` for a `u8` field.
+            let field = self.changed_field(&ty, type_name, arg);
+            let actual = self.arg_as(arg, &[], field.as_ref().map(|(_, expected)| expected));
+            if let Some((name, expected)) = field
+                && !self.checker.fits(&expected, &actual)
+            {
+                self.error(mismatch(&format!("`{name}`"), &expected, &actual, arg.value.span));
             }
         }
-        ty.clone()
+        ty
+    }
+
+    /// The field of a `ty`, a `type_name`, that `arg` changes in `copy(value, field=new)`, and its
+    /// type. `None`, having said why, where it names no field.
+    fn changed_field(&mut self, ty: &Type, type_name: &str, arg: &Arg) -> Option<(String, Type)> {
+        let Some(name) = &arg.name else {
+            self.error(Diagnostic::new("name the field to change, like `health=50`", arg.value.span));
+            return None;
+        };
+        self.private_member(type_name, name, arg.value.span);
+        let fields: Vec<String> = self
+            .checker
+            .program
+            .type_info(type_name)
+            .map(|info| info.def.fields.iter().map(|field| field.name.clone()).collect())
+            .unwrap_or_default();
+        if !fields.contains(name) {
+            let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+            let help = named_help(name, &fields, "change one of its fields: ");
+            let message = format!("`{type_name}` has no field called `{name}`");
+            self.error(Diagnostic::new(message, arg.value.span).with_help(help));
+            return None;
+        }
+        let given = self.checker.program.type_args(ty);
+        Some((name.clone(), self.checker.field_type(type_name, None, name).substitute(&given)))
     }
 }
 

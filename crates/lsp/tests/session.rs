@@ -1041,6 +1041,57 @@ fn a_method_an_interface_or_a_union_reaches_renames_everywhere_it_must() {
     assert_eq!(changed.matches("area").count(), 2, "Plot's own, and its call:\n{changed}");
 }
 
+/// A name a block, a comprehension or an arrow function declares can be one the block around it has
+/// too, and each is renamed on its own: the inner one's uses were taken as the outer one's, so a
+/// rename left a program that checked and did something else.
+#[test]
+fn a_name_declared_again_inside_renames_apart_from_the_one_outside() {
+    let mut editor = Editor::new("rename-inner").unwrap();
+    editor.open("src/main.fen", MAIN);
+    // `@` stands for the name outside, and `$` for the one inside.
+    let insides = [
+        "print([$ * 2 for $ in range(@) if $ != 1], @)",
+        "print([[$ for $ in range(3)] for _ in range(@)], @)",
+        "print({$: 2 for $ in range(3)}, @)",
+        "print(sum($ + 1 for $ in range(@)), @)",
+        "print(run($ => $ + 1, start=@), @)",
+        "print(@)\n    for $ in range(@): stdout.print($)\n    stdout.print(@)",
+        "print(@)\n    match @ + 1:\n        case $ if $ != 3: stdout.print($)\n        case _: pass\n    stdout.print(@)",
+        "print(@)\n    with lent(@) as $:\n        stdout.print($)\n    stdout.print(@)",
+        "print(@)\n    read = int.parse(\"4\") except $:\n        stdout.print($)\n        0\n    stdout.print(read, @)",
+        "print(@)\n    def inner($: int) -> int:\n        return $ * 3\n    stdout.print(inner(@))",
+    ];
+    for inside in insides {
+        let program = |outer: &str, inner: &str| {
+            let inside = inside.replace('@', outer).replace('$', inner);
+            format!(
+                "def run(change: (int) -> int, start: int) -> int:\n    return change(start)\n\ndef lent(count: int) -> with int:\n    lend count\n\ndef main(stdout: Stdout):\n    {outer} = 100\n    stdout.{inside}\n"
+            )
+        };
+        let text = program("n", "n");
+        editor.change("src/main.fen", &text);
+        // From where each is declared, and from the last place each is used.
+        let marked = program("@", "$");
+        let places = ["@", "$"].map(|name| (name, marked.find(name), marked.rfind(name)));
+        let places = places.into_iter().flat_map(|(name, first, last)| [(name, first), (name, last)]);
+        for (name, at) in places {
+            let at = at.unwrap();
+            let params = params_at(
+                &editor,
+                "src/main.fen",
+                &marked,
+                marked.get(at..).unwrap(),
+                vec![("newName", Json::string("size"))],
+            );
+            let edit = editor.request("textDocument/rename", params);
+            let edits = edit.at(&["changes", editor.uri("src/main.fen").as_str()]).and_then(Json::as_array);
+            let changed = applied(&text, edits.unwrap_or_default());
+            let want = if name == "@" { program("size", "n") } else { program("n", "size") };
+            assert_eq!(changed, want, "from byte {at} of:\n{text}");
+        }
+    }
+}
+
 /// A rename never leaves a program that doesn't check, nor merges what it renames with something
 /// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
 /// field's `where` rule, is said rather than left with the old name. A new name something in the

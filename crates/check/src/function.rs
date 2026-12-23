@@ -1682,7 +1682,7 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         {
             found.push((name.clone(), stmt.span));
         }
-        for block in blocks(stmt) {
+        for block in blocks(stmt).into_iter().chain(fennec_syntax::read::line_cases(stmt)) {
             assigned_in(block, found);
         }
     }

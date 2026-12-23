@@ -3,7 +3,7 @@
 //! an arrow function kept outside it. A second name for it in the block is fine, and so are reading
 //! it, handing it to a function and building values from what's read from it.
 
-use crate::{in_main, problems};
+use crate::problems;
 
 /// A source the program writes, lending a `Tx` to its caller's block, and a struct holding one.
 const STORE: &str = "
@@ -422,14 +422,17 @@ fn an_interfaces_source_runs_from_a_generic_function_not_a_method() {
     assert_eq!(source(in_function), empty);
 }
 
-/// What's wrong in a `with` source's `except:` block is what's wrong in any function's body: each
-/// pass that walks statements walks that block too.
+/// What's wrong in a block is what's wrong in a function's body, whichever block it is: a `with`
+/// source's `except:`, an `except why:` and a `match`'s case are walked by each pass that walks
+/// statements, as an `if`'s is.
 #[test]
-fn a_lends_except_block_is_held_to_what_a_body_is() {
+fn every_block_is_held_to_what_a_body_is() {
     let wrong = [
         "mut items = [1, 2]\nfor x in items:\n    items.append(x)\nstdout.print(items)\n",
+        "mut items = [1, 2]\nfor ref x in items:\n    for ref y in items:\n        y += x\nstdout.print(items)\n",
         "mut items = [1, 2]\nfor i in range(2):\n    mut own = items\n    own.append(i)\nstdout.print(items)\n",
         "mut total = 0\nfor i in parallel(range(3)):\n    total += i\nstdout.print(total)\n",
+        "mut count = 0\nstdout.print(sum(bump(ref count) for x in [1, 2]), count)\n",
         "if True:\n    y = 2\nstdout.print(y)\n",
         "x = 1\nx = 2\nstdout.print(x)\n",
         "x: Missing = 1\nstdout.print(x)\n",
@@ -437,12 +440,26 @@ fn a_lends_except_block_is_held_to_what_a_body_is() {
         "mut kept = list[int]()\nkept.append(\"a\")\nstdout.print(kept)\n",
         "break\n",
     ];
+    let above = "error Fell:\n    n: int\n\ndef fall(n: int) fails Fell:\n    if n > 0: fail Fell(n)\n\ndef bump(ref n: int) -> int:\n    n += 1\n    return n\n\n";
+    let main = "def main(stdout: Stdout):\n";
+    let source = "def opening(stdout: Stdout) -> with int:\n    lend 1 except:\n";
+    let opened = format!("\n{main}    with opening(stdout) as n: stdout.print(n)\n");
+    let blocks = [
+        (source.to_owned(), 8, opened),
+        (format!("{main}    fall(1) except why:\n        stdout.print(why)\n"), 8, String::new()),
+        (format!("{main}    match len(str(1)):\n        case 1:\n"), 12, "        case _: pass\n".to_owned()),
+        (format!("{main}    if len(str(1)) == 1:\n"), 8, String::new()),
+    ];
     for body in wrong {
-        let inside: String = body.lines().flat_map(|line| ["        ", line, "\n"]).collect();
-        let found = problems(&format!(
-            "def opening(stdout: Stdout) -> with int:\n    lend 1 except:\n{inside}\ndef main(stdout: Stdout):\n    with opening(stdout) as n: stdout.print(n)\n"
-        ));
-        assert!(!found.is_empty(), "{body}");
-        assert_eq!(found, in_main(body), "{body}");
+        let written = |by: usize| -> String {
+            let by = " ".repeat(by);
+            body.lines().flat_map(|line| [by.as_str(), line, "\n"]).collect()
+        };
+        let plain = problems(&format!("{above}{main}{}", written(4)));
+        assert!(!plain.is_empty(), "{body}");
+        for (before, by, after) in &blocks {
+            let found = problems(&format!("{above}{before}{}{after}", written(*by)));
+            assert_eq!(found, plain, "{before}{body}");
+        }
     }
 }

@@ -98,9 +98,12 @@ jobs:
         env:
           OS: ${{ matrix.os }}
         run: ./target/release/fennec-bench parallel --runs 10 --markdown "suite-parallel-$OS.md"
+      # Two of them keep a database in the temporary folder, which is `/tmp` when nothing says: a
+      # folder Windows doesn't have.
       - name: Measure real programs against Rust with crates
         env:
           OS: ${{ matrix.os }}
+          TMPDIR: ${{ runner.temp }}
         run: ./target/release/fennec-bench realworld --runs 10 --markdown "suite-realworld-$OS.md"
       # It reads a server's memory from `ps`, which Windows doesn't have.
       - name: Measure a server under load against Rust and Go

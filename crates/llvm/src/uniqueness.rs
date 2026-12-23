@@ -51,7 +51,7 @@ fn may_be_one(step: &str, along: &str) -> bool {
 }
 
 /// What an instruction may give another owner, or replace.
-#[derive(Clone, Debug, PartialEq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Unsettled {
     /// What's at the path, and everything under it.
     Under(LocalId, Vec<String>),
@@ -76,6 +76,42 @@ impl Unsettled {
                 path.contains(&step)
             }
             Unsettled::Everything => true,
+        }
+    }
+
+    /// Whether this says all that `other` does: any path `other` hits, this hits too, and so
+    /// for what a call gives, as [`Unsettled::given`] says it. Only what's under a path is asked,
+    /// as nearly every one a summary holds is.
+    fn covers(&self, other: &Unsettled) -> bool {
+        match (self, other) {
+            (Unsettled::Everything, _) => true,
+            (Unsettled::Under(local, path), Unsettled::Under(its, along) | Unsettled::Below(its, along)) => {
+                local == its
+                    && along.len() >= path.len()
+                    && path
+                        .iter()
+                        .zip(along)
+                        .all(|(step, along)| step == along || (step == ANY_ITEM && along.starts_with('#')))
+            }
+            _ => self == other,
+        }
+    }
+
+    /// This as a function's summary says it of its parameter `at`: no deeper than [`DEEPEST`],
+    /// and an item at an index a local of the function holds as any item, which is how its
+    /// callers take it.
+    fn of_param(self, at: LocalId) -> Unsettled {
+        let kept = |path: Vec<String>| {
+            let step = |step: String| {
+                let of_a_local = step.starts_with('#') && !step.starts_with("#=");
+                if of_a_local { ANY_ITEM.to_owned() } else { step }
+            };
+            path.into_iter().take(DEEPEST).map(step).collect()
+        };
+        match self {
+            Unsettled::Below(_, path) if path.len() <= DEEPEST => Unsettled::Below(at, kept(path)),
+            Unsettled::Under(_, path) | Unsettled::Below(_, path) => Unsettled::Under(at, kept(path)),
+            other => other,
         }
     }
 
@@ -382,6 +418,10 @@ pub(crate) fn unsettled_by_end(
 
 /// What each function may give another owner, or replace, under each parameter. Worked out
 /// over every function at once, from each doing nothing of the kind, as calls go both ways.
+///
+/// Each parameter keeps only what nothing else it keeps covers. A few functions that call each
+/// other and hold values that hold their own kind, as a parser does, otherwise had thousands of
+/// paths each, and the build of a 300-line program spent ten seconds here.
 pub(crate) fn summarized<'p>(
     functions: &HashMap<&'p str, &'p Function>,
     analyses: &HashMap<&'p str, std::sync::Arc<Analysis>>,
@@ -389,55 +429,71 @@ pub(crate) fn summarized<'p>(
 ) -> Summaries<'p> {
     let mut summaries: Summaries<'p> =
         functions.iter().map(|(name, function)| (*name, vec![Vec::new(); function.params])).collect();
-    loop {
+    // The functions a round goes over: after the first, only those that call one whose summary
+    // the last round changed.
+    let mut round: Vec<&'p str> = functions.keys().copied().collect();
+    while !round.is_empty() {
         let mut more = Vec::new();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "a function's own entries come in its blocks' order from the last round's summaries, and they're only searched"
-        )]
-        for (name, function) in functions {
-            let Some(known) = analyses.get(name) else { continue };
-            let mut hit = Vec::new();
-            for block in &function.blocks {
-                for inst in &block.insts {
-                    hit.extend(unsettled(function, known, &inst.kind, (&summaries, facts)));
-                }
-                hit.extend(unsettled_by_end(function, known, &block.end, facts));
-            }
-            for unsettled in hit {
-                let params: Vec<usize> = match &unsettled {
-                    Unsettled::Under(local, _) | Unsettled::Below(local, _) if local.0 < function.params => {
-                        vec![local.0]
-                    }
-                    Unsettled::Under(..) | Unsettled::Below(..) | Unsettled::Index(_) => Vec::new(),
-                    Unsettled::Everything => (0..function.params).collect(),
-                };
-                for at in params {
-                    let unsettled = match &unsettled {
-                        Unsettled::Under(_, path) | Unsettled::Below(_, path) if path.len() > DEEPEST => {
-                            Unsettled::Under(LocalId(at), path.iter().take(DEEPEST).cloned().collect())
-                        }
-                        other => other.clone(),
-                    };
-                    let known_already = summaries
-                        .get(name)
-                        .and_then(|params| params.get(at))
-                        .is_some_and(|hits| hits.contains(&unsettled));
-                    if !known_already && !more.contains(&(*name, at, unsettled.clone())) {
-                        more.push((*name, at, unsettled));
-                    }
+        for name in round {
+            let (Some(function), Some(known)) = (functions.get(name), analyses.get(name)) else { continue };
+            more.push((name, found_for_params(function, known, (&summaries, facts))));
+        }
+        let mut changed = HashSet::new();
+        for (name, found) in more {
+            for (at, unsettled) in found {
+                if let Some(hits) = summaries.get_mut(name).and_then(|params| params.get_mut(at))
+                    && !hits.iter().any(|hit| hit.covers(&unsettled))
+                {
+                    hits.retain(|hit| !unsettled.covers(hit));
+                    hits.push(unsettled);
+                    changed.insert(name);
                 }
             }
         }
-        if more.is_empty() {
-            return summaries;
-        }
-        for (name, at, unsettled) in more {
-            if let Some(hits) = summaries.get_mut(name).and_then(|params| params.get_mut(at)) {
-                hits.push(unsettled);
-            }
-        }
+        let calls_changed = |function: &Function| {
+            function.blocks.iter().flat_map(|block| &block.insts).any(
+                |inst| matches!(&inst.kind, InstKind::Call { function, .. } if changed.contains(function.as_str())),
+            )
+        };
+        round =
+            functions.iter().filter(|(_, function)| calls_changed(function)).map(|(name, _)| *name).collect();
     }
+    summaries
+}
+
+/// What a function may give another owner, or replace, under its parameters, given the summaries
+/// so far of what it calls: each with the parameter's place, in the function's order.
+fn found_for_params(
+    function: &Function,
+    known: &Analysis,
+    (summaries, facts): (&Summaries<'_>, Tracked),
+) -> Vec<(usize, Unsettled)> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |hits: Vec<Unsettled>| {
+        for unsettled in hits {
+            let params = match &unsettled {
+                Unsettled::Under(local, _) | Unsettled::Below(local, _) if local.0 < function.params => {
+                    local.0..local.0 + 1
+                }
+                Unsettled::Under(..) | Unsettled::Below(..) | Unsettled::Index(_) => 0..0,
+                Unsettled::Everything => 0..function.params,
+            };
+            for at in params {
+                let unsettled = unsettled.clone().of_param(LocalId(at));
+                if seen.insert((at, unsettled.clone())) {
+                    found.push((at, unsettled));
+                }
+            }
+        }
+    };
+    for block in &function.blocks {
+        for inst in &block.insts {
+            add(unsettled(function, known, &inst.kind, (summaries, facts)));
+        }
+        add(unsettled_by_end(function, known, &block.end, facts));
+    }
+    found
 }
 
 /// Every path from the root to a field path, the root's own included.

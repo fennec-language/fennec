@@ -125,8 +125,7 @@ impl Uses<'_> {
             StmtKind::Expr(value)
             | StmtKind::Fail(value)
             | StmtKind::Yield(value)
-            | StmtKind::Assert(value)
-            | StmtKind::Lend { value, .. } => {
+            | StmtKind::Assert(value) => {
                 self.expr(Some(value));
             }
             StmtKind::Return(value) => self.expr(value.as_ref()),
@@ -143,7 +142,8 @@ impl Uses<'_> {
             }
             StmtKind::While { cond: value, body }
             | StmtKind::For { iter: value, body, .. }
-            | StmtKind::With { value, body, .. } => {
+            | StmtKind::With { value, body, .. }
+            | StmtKind::Lend { value, otherwise: body, .. } => {
                 self.expr(Some(value));
                 self.stmts(body);
             }

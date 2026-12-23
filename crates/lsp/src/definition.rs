@@ -349,12 +349,12 @@ impl Finder<'_> {
             return;
         }
         match &stmt.kind {
-            StmtKind::Expr(expr)
-            | StmtKind::Fail(expr)
-            | StmtKind::Yield(expr)
-            | StmtKind::Assert(expr)
-            | StmtKind::Lend { value: expr, .. } => {
+            StmtKind::Expr(expr) | StmtKind::Fail(expr) | StmtKind::Yield(expr) | StmtKind::Assert(expr) => {
                 self.expr(expr);
+            }
+            StmtKind::Lend { value, otherwise, .. } => {
+                self.expr(value);
+                self.block(otherwise);
             }
             StmtKind::Return(value) => value.iter().for_each(|expr| self.expr(expr)),
             StmtKind::Assign { target, op, value, ty, .. } => {

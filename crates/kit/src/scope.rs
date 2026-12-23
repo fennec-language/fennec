@@ -324,12 +324,12 @@ impl Resolver<'_> {
 
     fn stmt(&mut self, stmt: &mut Stmt) {
         match &mut stmt.kind {
-            StmtKind::Expr(expr)
-            | StmtKind::Fail(expr)
-            | StmtKind::Yield(expr)
-            | StmtKind::Assert(expr)
-            | StmtKind::Lend { value: expr, .. } => {
+            StmtKind::Expr(expr) | StmtKind::Fail(expr) | StmtKind::Yield(expr) | StmtKind::Assert(expr) => {
                 self.expr(expr);
+            }
+            StmtKind::Lend { value, otherwise, .. } => {
+                self.expr(value);
+                self.stmts(otherwise);
             }
             StmtKind::Return(value) => {
                 if let Some(value) = value {

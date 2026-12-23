@@ -509,6 +509,21 @@ fn definitions_of_functions_locals_members_and_constants() {
     assert_eq!(nothing, Json::Null);
 }
 
+/// Names in a `with` source's `except:` block are found, and hinted, as anywhere.
+#[test]
+fn names_in_a_lends_except_block_are_found() {
+    let mut editor = Editor::new("lend-except").unwrap();
+    let main = format!(
+        "{MAIN}\ndef arena(stdout: Stdout) -> with int:\n    lend SIZE except:\n        fallen = \
+         Fighter(name=\"Kit\")\n        stdout.print(fallen.describe())\n"
+    );
+    editor.open("src/main.fen", &main);
+    let local = editor.at("textDocument/definition", "src/main.fen", &main, "fallen.describe", 2);
+    assert_eq!(local.as_array().unwrap()[0].at(&["range", "start"]), Some(&position(&main, "fallen =", 0)));
+    let hints = inlays(&mut editor, "src/main.fen");
+    assert!(hints.contains(&(": Fighter".to_owned(), 13, 14)), "{hints:?}");
+}
+
 /// A name in a `{}` of an f-string across lines in `"""`s, and code after the string, are found
 /// where they're written, and the string is no mistake (#294).
 #[test]

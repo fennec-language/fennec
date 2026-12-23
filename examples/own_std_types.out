@@ -2,3 +2,6 @@ False
 Duration(label="long") Path(parts=["a", "b"]) Match(found=True)
 Counter(count=1)
 Table(rows=["fox"])
+1
+Counter(count=5) [Duration(label="short")]
+Stopped(at=1)

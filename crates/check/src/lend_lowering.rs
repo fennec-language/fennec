@@ -2365,14 +2365,19 @@ fn failing_with(error: Expr, otherwise: &[Stmt], span: Span) -> Vec<Stmt> {
     let held = format!("failed__noted{}", here(span).start);
     let mut copy = cleanup_copy(otherwise);
     passing_noted(&mut copy, &name(&held, span), (false, &mut 0), span);
-    let mut cleanup = noted(&copy, &held, span);
+    let cut = fails_in_a_loop(&copy).then(|| format!("cleanup__cut{}", here(span).start));
+    let noting = Noting { held: held.clone(), cut, span };
+    let mut cleanup = noting.noted(&copy);
     cleanup.push(stmt(StmtKind::Break, span));
     let always = Expr { kind: ExprKind::Bool(true), span: here(span) };
-    vec![
-        assign(&held, error, true, None),
-        stmt(StmtKind::While { cond: always, body: cleanup }, span),
-        stmt(StmtKind::Fail(name(&held, span)), span),
-    ]
+    let mut written = vec![assign(&held, error, true, None)];
+    if let Some(cut) = &noting.cut {
+        let no = Expr { kind: ExprKind::Bool(false), span: here(span) };
+        written.push(assign(cut, no, true, None));
+    }
+    written.push(stmt(StmtKind::While { cond: always, body: cleanup }, span));
+    written.push(stmt(StmtKind::Fail(name(&held, span)), span));
+    written
 }
 
 /// A cleanup whose `fail`s inside a `match`, which take the place of the failure `passing` rather
@@ -2626,95 +2631,146 @@ fn funnel_fails(body: &mut Vec<Stmt>, failed: &str, span: Span) -> usize {
 }
 
 /// Whether a cleanup statement can fail: a `fail`, or a whole line that's a `?`, here or in an
-/// `if` inside it. A `match` isn't looked into: a `with launch`'s cleanup fails from one with the
-/// task's failure, which is why the block failed, so it fails the block rather than being a note.
+/// `if` or a loop inside it. A `match` isn't looked into: a `with launch`'s cleanup fails from one
+/// with the task's failure, which is why the block failed, so it fails the block rather than being
+/// a note.
 fn cleanup_fails(each: &Stmt) -> bool {
     match &each.kind {
         StmtKind::Fail(_)
         | StmtKind::Expr(Expr { kind: ExprKind::Try { context: None, .. }, .. })
-        | StmtKind::Assign {
-            value: Expr { kind: ExprKind::Try { context: None, .. }, .. }, op: None, ..
-        } => true,
+        | StmtKind::Assign { value: Expr { kind: ExprKind::Try { context: None, .. }, .. }, .. } => true,
         StmtKind::If { branches, otherwise } => {
             branches.iter().any(|(_, body)| body.iter().any(cleanup_fails))
                 || otherwise.iter().flatten().any(cleanup_fails)
         }
-        _ => false,
+        _ => looped(each).is_some_and(|body| body.iter().any(cleanup_fails)),
     }
 }
 
-/// A cleanup with each of its failures added to `held` as a note, and the rest of it skipped by
-/// leaving the loop it's run in.
-fn noted(cleanup: &[Stmt], held: &str, span: Span) -> Vec<Stmt> {
-    let note = |failure: Expr| note_on(held, failure, span);
-    let mut written = Vec::new();
-    for (at, each) in cleanup.iter().enumerate() {
-        match &each.kind {
-            StmtKind::Fail(failure) => {
-                written.push(note(failure.clone()));
-                written.push(stmt(StmtKind::Break, span));
-            }
-            StmtKind::Expr(Expr { kind: ExprKind::Try { value, context: None }, .. }) => {
-                let ok = MatchArm {
-                    pattern: Pattern::Variant {
-                        name: "Ok".to_owned(),
-                        dotted: false,
-                        args: vec![Pattern::Wildcard],
-                        fields: Vec::new(),
-                    },
-                    guard: None,
-                    body: vec![stmt(StmtKind::Pass, span)],
-                    span: here(span),
-                };
-                let cut = format!("cleanup__failed{}", here(span).start);
-                let failed =
-                    arm("Err", &cut, vec![note(name(&cut, span)), stmt(StmtKind::Break, span)], span);
-                let matched = Expr {
-                    kind: ExprKind::Match { subject: value.clone(), arms: vec![ok, failed] },
-                    span: here(span),
-                };
-                written.push(stmt_value(matched));
-            }
-            // `x = f()?`: `x` takes the value and the rest goes on with it, or the failure is a
-            // note and the rest is skipped.
-            StmtKind::Assign {
-                target,
-                op: None,
-                value: Expr { kind: ExprKind::Try { value, context: None }, .. },
-                declare_mut,
-                ty,
-            } => {
-                let got = format!("cleanup__got{}", here(span).start);
-                let kept = StmtKind::Assign {
-                    target: target.clone(),
-                    op: None,
-                    value: name(&got, span),
-                    declare_mut: *declare_mut,
-                    ty: ty.clone(),
-                };
-                let mut rest = vec![stmt(kept, each.span)];
-                rest.extend(noted(cleanup.get(at + 1..).unwrap_or_default(), held, span));
-                let ok = arm("Ok", &got, rest, span);
-                let cut = format!("cleanup__failed{}", here(span).start);
-                let failed =
-                    arm("Err", &cut, vec![note(name(&cut, span)), stmt(StmtKind::Break, span)], span);
-                let matched = Expr {
-                    kind: ExprKind::Match { subject: value.clone(), arms: vec![ok, failed] },
-                    span: here(span),
-                };
-                written.push(stmt_value(matched));
-                return written;
-            }
-            StmtKind::If { branches, otherwise } => {
-                let branches =
-                    branches.iter().map(|(cond, body)| (cond.clone(), noted(body, held, span))).collect();
-                let otherwise = otherwise.as_ref().map(|body| noted(body, held, span));
-                written.push(Stmt { kind: StmtKind::If { branches, otherwise }, span: each.span });
-            }
-            _ => written.push(each.clone()),
-        }
+/// The body of a loop that runs where it's written, which a `break` leaves: not a `parallel` one's,
+/// whose rounds are tasks.
+fn looped(each: &Stmt) -> Option<&Vec<Stmt>> {
+    match &each.kind {
+        StmtKind::For { iter, .. } if crate::parallel::parallel_items(iter).is_some() => None,
+        StmtKind::While { body, .. } | StmtKind::For { body, .. } => Some(body),
+        _ => None,
     }
-    written
+}
+
+/// Where a cleanup's failures go: each is a note on the block's, `held`, and the rest of the
+/// cleanup is skipped by leaving the loop it's run in. With a loop of its own that can fail, `cut`
+/// is the name that says it did, which each loop left on the way reads.
+struct Noting {
+    held: String,
+    cut: Option<String>,
+    span: Span,
+}
+
+impl Noting {
+    /// `failure` noted, and the loop it's in left.
+    fn note(&self, failure: Expr) -> Vec<Stmt> {
+        let mut written = vec![note_on(&self.held, failure, self.span)];
+        if let Some(cut) = &self.cut {
+            let yes = Expr { kind: ExprKind::Bool(true), span: here(self.span) };
+            written.push(assign(cut, yes, false, None));
+        }
+        written.push(stmt_break(self.span));
+        written
+    }
+
+    /// The case of a line's `?` that failed.
+    fn failed(&self) -> MatchArm {
+        let cut = format!("cleanup__failed{}", here(self.span).start);
+        arm("Err", &cut, self.note(name(&cut, self.span)), self.span)
+    }
+
+    /// `cleanup`, with each of its failures noted.
+    fn noted(&self, cleanup: &[Stmt]) -> Vec<Stmt> {
+        let span = self.span;
+        let mut written = Vec::new();
+        for (at, each) in cleanup.iter().enumerate() {
+            match &each.kind {
+                StmtKind::Fail(failure) => written.extend(self.note(failure.clone())),
+                StmtKind::Expr(Expr { kind: ExprKind::Try { value, context: None }, .. }) => {
+                    let ok = MatchArm {
+                        pattern: Pattern::Variant {
+                            name: "Ok".to_owned(),
+                            dotted: false,
+                            args: vec![Pattern::Wildcard],
+                            fields: Vec::new(),
+                        },
+                        guard: None,
+                        body: vec![stmt(StmtKind::Pass, span)],
+                        span: here(span),
+                    };
+                    let arms = vec![ok, self.failed()];
+                    let matched = ExprKind::Match { subject: value.clone(), arms };
+                    written.push(stmt_value(Expr { kind: matched, span: here(span) }));
+                }
+                // `x = f()?`: `x` takes the value and the rest goes on with it, or the failure is a
+                // note and the rest is skipped.
+                StmtKind::Assign {
+                    target,
+                    op,
+                    value: Expr { kind: ExprKind::Try { value, context: None }, .. },
+                    declare_mut,
+                    ty,
+                } => {
+                    let got = format!("cleanup__got{}", here(span).start);
+                    let kept = StmtKind::Assign {
+                        target: target.clone(),
+                        op: *op,
+                        value: name(&got, span),
+                        declare_mut: *declare_mut,
+                        ty: ty.clone(),
+                    };
+                    let mut rest = vec![stmt(kept, each.span)];
+                    rest.extend(self.noted(cleanup.get(at + 1..).unwrap_or_default()));
+                    let arms = vec![arm("Ok", &got, rest, span), self.failed()];
+                    let matched = ExprKind::Match { subject: value.clone(), arms };
+                    written.push(stmt_value(Expr { kind: matched, span: here(span) }));
+                    return written;
+                }
+                StmtKind::If { branches, otherwise } => {
+                    let branches =
+                        branches.iter().map(|(cond, body)| (cond.clone(), self.noted(body))).collect();
+                    let otherwise = otherwise.as_ref().map(|body| self.noted(body));
+                    written.push(Stmt { kind: StmtKind::If { branches, otherwise }, span: each.span });
+                }
+                _ => {
+                    let failing = looped(each).filter(|body| body.iter().any(cleanup_fails));
+                    let inside = failing.map(|body| self.noted(body));
+                    let mut each = each.clone();
+                    if let Some(inside) = inside
+                        && let StmtKind::While { body, .. } | StmtKind::For { body, .. } = &mut each.kind
+                    {
+                        *body = inside;
+                        written.push(each);
+                        // Left because its cleanup failed, not as it's written to be: what's
+                        // around it is left too.
+                        if let Some(cut) = &self.cut {
+                            let left = vec![(name(cut, span), vec![stmt_break(span)])];
+                            written.push(stmt(StmtKind::If { branches: left, otherwise: None }, span));
+                        }
+                    } else {
+                        written.push(each);
+                    }
+                }
+            }
+        }
+        written
+    }
+}
+
+/// Whether a loop somewhere in `cleanup` can fail, so leaving the cleanup is leaving that too.
+fn fails_in_a_loop(cleanup: &[Stmt]) -> bool {
+    cleanup.iter().any(|each| match &each.kind {
+        StmtKind::If { branches, otherwise } => {
+            branches.iter().any(|(_, body)| fails_in_a_loop(body))
+                || otherwise.as_deref().is_some_and(fails_in_a_loop)
+        }
+        _ => looped(each).is_some_and(|body| body.iter().any(cleanup_fails)),
+    })
 }
 
 /// `held.add_note(f"{failure}")`: a cleanup's failure, as a note on the block's.

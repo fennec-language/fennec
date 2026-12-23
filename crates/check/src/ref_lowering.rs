@@ -102,7 +102,6 @@ fn reads_in(body: &[Stmt], found: &mut Vec<Place>) {
         match &stmt.kind {
             StmtKind::Def(def) => reads_in(&def.body, found),
             StmtKind::OnFailure { cleanup, .. } => reads_in(cleanup, found),
-            StmtKind::Lend { otherwise, .. } => reads_in(otherwise, found),
             _ => {}
         }
     }

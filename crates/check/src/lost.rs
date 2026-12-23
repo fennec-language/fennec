@@ -125,7 +125,8 @@ fn declared<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, &'a Expr)>) {
             StmtKind::While { body, .. }
             | StmtKind::For { body, .. }
             | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
+            | StmtKind::OnFailure { body, .. }
+            | StmtKind::Lend { otherwise: body, .. } => {
                 declared(body, found);
             }
             _ => {}
@@ -198,8 +199,11 @@ fn reads_in(stmts: &[Stmt], live: &mut Live) {
             | StmtKind::Fail(value)
             | StmtKind::Yield(value)
             | StmtKind::Assert(value)
-            | StmtKind::Lend { value, .. }
             | StmtKind::Return(Some(value)) => reads(value, live),
+            StmtKind::Lend { value, otherwise, .. } => {
+                reads(value, live);
+                reads_in(otherwise, live);
+            }
             StmtKind::Assign { target, value, .. } => {
                 reads(target, live);
                 reads(value, live);
@@ -388,6 +392,13 @@ impl<'a> Lost<'a> {
         before
     }
 
+    /// What's live before a `lend`. The caller's block goes on to what's after it, or fails, when
+    /// the `except:` block is the last to run.
+    fn lent(&mut self, value: &'a Expr, otherwise: &'a [Stmt], mut live: Live) -> Live {
+        live.extend(self.block(otherwise, Live::new()));
+        read_then(value, live)
+    }
+
     fn stmt(&mut self, stmt: &'a Stmt, mut live: Live) -> Live {
         match &stmt.kind {
             StmtKind::Assign { target, op, value, declare_mut, .. } => {
@@ -466,7 +477,7 @@ impl<'a> Lost<'a> {
             StmtKind::Break => self.loops.last().map_or_else(Live::new, |(exit, _)| exit.clone()),
             StmtKind::Continue => self.loops.last().map_or_else(Live::new, |(_, head)| head.clone()),
             StmtKind::Pass => live,
-            StmtKind::Lend { value, .. } => read_then(value, live),
+            StmtKind::Lend { value, otherwise, .. } => self.lent(value, otherwise, live),
         }
     }
 }

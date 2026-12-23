@@ -10262,6 +10262,52 @@ fn a_hot_loop_over_a_table_makes_nothing() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+const HOT_FAR_FROM_A_CLEANUP: &str = "from std.collections import Table
+from std.math import Vec3
+
+struct Enemy:
+    position: Vec3
+
+struct World:
+    enemies = Table[Enemy]()
+    player = Vec3.zero()
+
+error Fell:
+    n: int
+
+@hot
+def step(ref world: World, dt: f32):
+    for ref enemy in world.enemies:
+        enemy.position += enemy.position * dt
+
+def held(stdout: Stdout) -> with int:
+    lend 1 except:
+        mut world = World()
+        step(ref world, 2.0)
+        stdout.print(len(world.enemies))
+
+def fall(stdout: Stdout) fails Fell:
+    with held(stdout) as n: fail Fell(n)
+
+def main(stdout: Stdout):
+    fall(stdout) except why: stdout.print(why)
+";
+
+/// What a `@hot` function costs doesn't turn on what another function can be lowered as: one using
+/// a library type's own defaults in a source's cleanup, after which `fennec check` said `step` kept
+/// a check, where `fennec build` built it.
+#[test]
+fn a_hot_function_is_checked_as_it_is_built() {
+    let dir = scratch("hot_apart").unwrap();
+    let program = dir.join("hot.fen");
+    std::fs::write(&program, HOT_FAR_FROM_A_CLEANUP).unwrap();
+    let checked = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(text(&output.stdout), "0\nFell(n=1)\n", "{}", text(&output.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// `@hot` refuses an item the native code copies to change: one read out of a list, changed and
 /// put back with the list read in between, so the code generator can't take it out. The same
 /// with nothing read in between, and a `for ref` loop over a `Table` of items holding a dict,

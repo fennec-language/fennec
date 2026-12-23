@@ -947,7 +947,8 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
         StmtKind::While { body, .. }
         | StmtKind::For { body, .. }
         | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => vec![body],
+        | StmtKind::OnFailure { body, .. }
+        | StmtKind::Lend { otherwise: body, .. } => vec![body],
         _ => Vec::new(),
     }
 }

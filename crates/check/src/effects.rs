@@ -3,7 +3,11 @@
 //! function's signature, so it's known before its body is checked, even when it calls itself.
 //! Nested functions and arrow functions are their own bodies, so they aren't searched.
 
-use fennec_syntax::{Expr, ExprKind, FStrPart, Span, Stmt, StmtKind};
+pub(crate) use fennec_syntax::read::children;
+use fennec_syntax::read::line_cases;
+use fennec_syntax::{Expr, ExprKind, Span, Stmt, StmtKind};
+
+use crate::loops::blocks;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effects {
@@ -23,6 +27,9 @@ pub(crate) fn of_body(body: &[Stmt]) -> Effects {
 pub(crate) fn yields_in_launch_blocks(body: &[Stmt], inside: bool) -> Vec<Span> {
     let mut found = Vec::new();
     for stmt in body {
+        for block in line_cases(stmt) {
+            found.extend(yields_in_launch_blocks(block, inside));
+        }
         match &stmt.kind {
             StmtKind::Yield(_) if inside => found.push(stmt.span),
             StmtKind::If { branches, otherwise } => {
@@ -36,13 +43,6 @@ pub(crate) fn yields_in_launch_blocks(body: &[Stmt], inside: bool) -> Vec<Span> 
             }
             StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::OnFailure { body, .. } => {
                 found.extend(yields_in_launch_blocks(body, inside));
-            }
-            StmtKind::Expr(value) | StmtKind::Assign { value, .. } => {
-                if let ExprKind::Match { arms, .. } = &value.kind {
-                    for arm in arms {
-                        found.extend(yields_in_launch_blocks(&arm.body, inside));
-                    }
-                }
             }
             _ => {}
         }
@@ -154,65 +154,15 @@ fn typed_through(callee: &Expr) -> Option<&Expr> {
     }
 }
 
-/// The expressions directly inside an expression, except an arrow function's body and a
-/// match's arms (which are statements).
-pub(crate) fn children(expr: &Expr) -> Vec<&Expr> {
-    match &expr.kind {
-        ExprKind::FStr(parts) => parts
-            .iter()
-            .filter_map(|part| match part {
-                FStrPart::Expr { expr, .. } => Some(expr),
-                FStrPart::Text(_) => None,
-            })
-            .collect(),
-        ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => items.iter().collect(),
-        ExprKind::Dict(pairs) => pairs.iter().flat_map(|(key, value)| [key, value]).collect(),
-        ExprKind::Comprehension { elem, value, iter, cond, .. } => {
-            [Some(elem.as_ref()), value.as_deref(), Some(iter.as_ref()), cond.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect()
-        }
-        ExprKind::Unary { expr: inner, .. } | ExprKind::Attr { object: inner, .. } => vec![inner],
-        ExprKind::Binary { lhs: a, rhs: b, .. }
-        | ExprKind::Else { value: a, default: b, .. }
-        | ExprKind::Index { object: a, index: b } => vec![a, b],
-        ExprKind::Cond { then, cond, otherwise } => vec![then, cond, otherwise],
-        ExprKind::Try { value, context } => {
-            [Some(value.as_ref()), context.as_deref()].into_iter().flatten().collect()
-        }
-        ExprKind::Call { callee, args } => {
-            std::iter::once(callee.as_ref()).chain(args.iter().map(|arg| &arg.value)).collect()
-        }
-        ExprKind::Slice { object, start, end } => {
-            [Some(object.as_ref()), start.as_deref(), end.as_deref()].into_iter().flatten().collect()
-        }
-        ExprKind::Match { subject, .. } => vec![subject],
-        ExprKind::Int(_)
-        | ExprKind::Bytes(_)
-        | ExprKind::Folder(_)
-        | ExprKind::Duration(_)
-        | ExprKind::Float(_)
-        | ExprKind::Str(_)
-        | ExprKind::Bool(_)
-        | ExprKind::None
-        | ExprKind::Name(_)
-        | ExprKind::Variant(_)
-        | ExprKind::Lambda { .. } => Vec::new(),
-    }
-}
-
-/// Whether a loop body contains a `break` for this loop (not one inside a nested loop).
+/// Whether a loop body contains a `break` for this loop: not one inside a nested loop's body, but
+/// one written in a line counts, as in `item = first(items) else break`.
 pub(crate) fn breaks(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Break => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| breaks(body)) || otherwise.as_deref().is_some_and(breaks)
-        }
-        StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => breaks(body),
-        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
-            arms.iter().any(|arm| breaks(&arm.body))
-        }
-        _ => false,
+    body.iter().any(|stmt| {
+        line_cases(stmt).into_iter().any(breaks)
+            || match &stmt.kind {
+                StmtKind::Break => true,
+                StmtKind::While { .. } | StmtKind::For { .. } => false,
+                _ => blocks(stmt).into_iter().any(breaks),
+            }
     })
 }

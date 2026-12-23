@@ -723,11 +723,15 @@ impl Emit<'_, '_, '_> {
         let (bad, fine) = (self.label("main_failed"), self.label("main_done"));
         self.line(&format!("br i1 {failed}, label %{bad}, label %{fine}"));
         self.start_block(&bad);
+        // A block made for the runtime to read is let go of once it has, whether or not that ends
+        // the program.
+        let mut made = None;
         let block = if let Kind::Enum(id) = kind {
             let block = self.new_block(id)?;
             let fields = self.offset(&block, crate::lists::FIELDS_OFFSET);
             self.store_field(&kind, &value, &fields, "");
             self.retain_inline(&kind, &fields);
+            made = Some(block.clone());
             block
         } else {
             value
@@ -754,6 +758,9 @@ impl Emit<'_, '_, '_> {
         } else {
             self.declare("declare void @fennec_main_result(i64, i64, i64) nounwind");
             self.line(&format!("call void @fennec_main_result(i64 {handle}, i64 {from}, i64 {to})"));
+        }
+        if let Some(made) = &made {
+            self.release_quietly(made);
         }
         self.leave_if_failed();
         self.line(&format!("br label %{fine}"));

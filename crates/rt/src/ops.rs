@@ -94,15 +94,26 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Result<Value, Diagno
         }
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b.is_negative() && r != 0 { r + b } else { r }),
         BinOp::Pow => {
-            let exponent = u32::try_from(b).map_err(|_| {
-                Diagnostic::new("an int can only be raised to a non-negative power", span)
-                    .with_help("for fractional results, use floats: float(a) ** float(b)")
-            })?;
-            a.checked_pow(exponent)
+            if b < 0 {
+                return Err(Diagnostic::new("an int can only be raised to a non-negative power", span)
+                    .with_help("for fractional results, use floats: float(a) ** float(b)"));
+            }
+            int_power(a, b)
         }
         _ => None,
     };
     result.map(Value::Int).ok_or_else(|| overflow(span))
+}
+
+/// `a ** b` for a `b` that isn't negative, or nothing where it overflows. Past a `u32`, only 0, 1 and
+/// -1 have a power an int can hold.
+fn int_power(a: i64, b: i64) -> Option<i64> {
+    match (u32::try_from(b), a) {
+        (Ok(exponent), _) => a.checked_pow(exponent),
+        (Err(_), 0 | 1) => Some(a),
+        (Err(_), -1) => Some(if b % 2 == 0 { 1 } else { -1 }),
+        (Err(_), _) => None,
+    }
 }
 
 fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Result<Value, Diagnostic> {

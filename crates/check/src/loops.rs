@@ -17,6 +17,8 @@ use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
 use crate::types::Type;
+use fennec_syntax::read::line_cases;
+pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
 
 /// A step along a place: a field, or an index, which could be any item.
 type Step = Option<String>;
@@ -131,6 +133,37 @@ fn loop_over_a_copy(found: Diagnostic, names: &[String], iter: &Expr) -> Diagnos
 /// What a function changes under each of its `mut` parameters: the places relative to the
 /// parameter, where an empty one is the whole parameter.
 type Summary = HashMap<String, Vec<Vec<Step>>>;
+
+/// What a function that calls itself changes under one parameter, in as few places as say it. One
+/// that goes down a tree, as `grow(ref node.kids[0])` does, changes `node.name`,
+/// `node.kids[...].name`, `node.kids[...].kids[...].name` and so on, and naming each would never
+/// be done. So a place stops where it comes to a field it has been through already, at
+/// `node.kids[...]`, which stands for all that's under it. A program has only so many fields, so
+/// there are only so many places to name.
+fn in_few_places(places: Vec<Vec<Step>>) -> Vec<Vec<Step>> {
+    let mut cut: Vec<Vec<Step>> = places.into_iter().map(before_a_field_again).collect();
+    cut.sort();
+    // A place sorts right before all that's under it.
+    cut.dedup_by(|later, kept| later.starts_with(kept));
+    cut
+}
+
+/// The steps up to the first field that's there twice.
+fn before_a_field_again(steps: Vec<Step>) -> Vec<Step> {
+    let mut kept: Vec<Step> = Vec::new();
+    for step in steps {
+        if step.is_some() && kept.contains(&step) {
+            break;
+        }
+        kept.push(step);
+    }
+    kept
+}
+
+/// A summary with each parameter's places in as few as say them.
+fn summed_up(summary: Summary) -> Summary {
+    summary.into_iter().map(|(param, places)| (param, in_few_places(places))).collect()
+}
 
 /// The summaries worked out for good, kept from one function's check to the next.
 #[derive(Default)]
@@ -287,7 +320,7 @@ impl Loops<'_, '_> {
             {
                 self.changed_after(def, stmts.get(at + 1..).unwrap_or_default(), body);
             }
-            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.nested_reads_in(block, body);
             }
@@ -318,7 +351,7 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.ref_cases_in(block, body);
             }
@@ -680,7 +713,7 @@ impl Loops<'_, '_> {
             grew = false;
             for key in &group {
                 let outer = std::mem::replace(&mut self.lowest, usize::MAX);
-                let found = self.worked_out(key);
+                let found = summed_up(self.worked_out(key));
                 self.lowest = outer;
                 if self.summaries.get(key) != Some(&found) {
                     self.summaries.insert(key.clone(), found);
@@ -926,49 +959,12 @@ pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
     }
 }
 
-/// The expressions written directly in a statement.
-pub(crate) fn exprs(stmt: &Stmt) -> Vec<&Expr> {
-    match &stmt.kind {
-        StmtKind::Expr(value)
-        | StmtKind::Fail(value)
-        | StmtKind::Yield(value)
-        | StmtKind::Assert(value)
-        | StmtKind::Lend { value, .. }
-        | StmtKind::Return(Some(value)) => vec![value],
-        StmtKind::Assign { target, value, .. } => vec![target, value],
-        StmtKind::If { branches, .. } => branches.iter().map(|(cond, _)| cond).collect(),
-        StmtKind::While { cond: value, .. }
-        | StmtKind::For { iter: value, .. }
-        | StmtKind::With { value, .. } => {
-            vec![value]
-        }
-        StmtKind::OnFailure { .. }
-        | StmtKind::Return(None)
-        | StmtKind::Def(_)
-        | StmtKind::Break
-        | StmtKind::Continue
-        | StmtKind::Pass => Vec::new(),
-    }
-}
-
 /// Whether a statement uses a name anywhere in it.
 fn mentions(stmt: &Stmt, name: &str) -> bool {
     let mut found = false;
     fennec_syntax::read::in_stmts(std::slice::from_ref(stmt), &mut |expr| {
         found |= matches!(&expr.kind, ExprKind::Name(named) if named == name);
     });
-    found
-}
-
-/// The statements of each `match` arm written in an expression.
-fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
-    let mut found = Vec::new();
-    if let ExprKind::Match { arms, .. } = &expr.kind {
-        found.extend(arms.iter().map(|arm| arm.body.as_slice()));
-    }
-    for inner in crate::effects::children(expr) {
-        found.extend(arm_bodies(inner));
-    }
     found
 }
 
@@ -989,7 +985,7 @@ fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
                 }
             }
         }
-        let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+        let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
         for block in inner.collect::<Vec<_>>() {
             given_new_values(block, found);
         }

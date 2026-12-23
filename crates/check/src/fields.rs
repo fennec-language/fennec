@@ -85,7 +85,7 @@ impl FnCx<'_> {
         let before = self.snapshot();
         self.push(false);
         self.declare_as(name, field, false, Origin::Loop, span);
-        self.stmts(body, false);
+        self.loop_body(body);
         self.pop();
         let after = self.snapshot();
         self.merge(&[before, after]);

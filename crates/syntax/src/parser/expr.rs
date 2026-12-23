@@ -229,9 +229,10 @@ impl Parser {
     /// 2026-11-11, is read too, for the checker to refuse with `except failure:` as the fix.
     fn leaving_block(&mut self, failure: Option<String>) -> Result<Expr, Diagnostic> {
         let start = self.advance().span;
-        let indented = self.at(&Tok::Newline);
         let body = self.block()?;
-        self.block_ended = indented;
+        // A statement on the line has ended the line, and an indented block has ended with its
+        // dedent, as in `except_handler`.
+        self.block_ended = true;
         let span = start.to(self.prev_span());
         let mut block = leaving_match(start, body, span);
         if let (ExprKind::Match { arms, .. }, Some(failure)) = (&mut block.kind, failure)

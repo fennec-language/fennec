@@ -7,4 +7,6 @@ no price for kiwi
 stopping at fig
 next: kiwi
 next: pear
+pear for 5
+no fig, LookupError.Missing(name="fig")
 couldn't price the fig

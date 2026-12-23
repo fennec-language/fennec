@@ -232,6 +232,85 @@ pub fn in_stmts(body: &mut [Stmt], change: &mut dyn FnMut(&mut Expr)) {
     stmts(body, change);
 }
 
+/// The expressions a statement is written with, but not those in the blocks inside it.
+pub fn stmt_exprs(each: &mut Stmt) -> Vec<&mut Expr> {
+    match &mut each.kind {
+        StmtKind::Expr(value)
+        | StmtKind::Return(Some(value))
+        | StmtKind::Yield(value)
+        | StmtKind::Assert(value)
+        | StmtKind::Fail(value)
+        | StmtKind::While { cond: value, .. }
+        | StmtKind::For { iter: value, .. }
+        | StmtKind::With { value, .. }
+        | StmtKind::Lend { value, .. } => vec![value],
+        StmtKind::Assign { target, value, .. } => vec![target, value],
+        StmtKind::If { branches, .. } => branches.iter_mut().map(|(cond, _)| cond).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Calls `each` on the blocks written in a statement's own line, as `read::line_cases` finds them.
+pub fn line_cases(stmt: &mut Stmt, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    for value in stmt_exprs(stmt) {
+        outer_cases(value, each);
+    }
+}
+
+/// Calls `each` on the cases of every `match` in `value`, an `else`'s block among them, but not of
+/// one inside another's case, which `each` reaches through that case, nor one in a lambda, which
+/// leaves only the lambda.
+///
+/// The `match`es are told apart by where they are, worked out before `each` changes anything, so
+/// one `each` adds isn't walked. Spans won't do: a pass that writes code in can give two `match`es
+/// one span, as the cases under `except why:` once had. Only cases are changed in between, and no
+/// outer `match` is inside one, so each stays where it was until it's reached, and nothing moved
+/// can be where it is.
+pub fn outer_cases(value: &mut Expr, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    let place = |expr: &Expr| std::ptr::from_ref(expr).addr();
+    let mut inner = Vec::new();
+    let mut outer = Vec::new();
+    // Only read here, though the walk takes it to change.
+    in_expr(value, &mut |expr| {
+        let at = place(expr);
+        match &mut expr.kind {
+            ExprKind::Match { arms, .. } => {
+                outer.push(at);
+                for arm in arms {
+                    in_stmts(&mut arm.body, &mut |deeper| {
+                        if matches!(deeper.kind, ExprKind::Match { .. }) {
+                            inner.push(place(deeper));
+                        }
+                    });
+                }
+            }
+            ExprKind::Lambda { body, .. } => {
+                in_expr(body, &mut |deeper| {
+                    if matches!(deeper.kind, ExprKind::Match { .. }) {
+                        inner.push(place(deeper));
+                    }
+                });
+            }
+            _ => {}
+        }
+    });
+    outer.retain(|at| !inner.contains(at));
+    if outer.is_empty() {
+        return;
+    }
+    in_expr(value, &mut |expr| {
+        let at = place(expr);
+        if let ExprKind::Match { arms, .. } = &mut expr.kind
+            && let Some(found) = outer.iter().position(|outside| *outside == at)
+        {
+            outer.swap_remove(found);
+            for arm in arms {
+                each(&mut arm.body);
+            }
+        }
+    });
+}
+
 /// Calls `change` on each type written in some statements: each local's declared type, and each
 /// nested function's, in nested blocks and `match` cases too.
 pub fn written_types_in(body: &mut [Stmt], change: &mut dyn FnMut(&mut TypeExpr)) {

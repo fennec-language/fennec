@@ -701,13 +701,19 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Ran<Value> {
         BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b.is_negative() && r != 0 { r + b } else { r }),
         BinOp::Pow => {
-            let Ok(exponent) = u32::try_from(b) else {
+            if b < 0 {
                 return Err(Stop::Failed(
                     Diagnostic::new("an int can only be raised to a non-negative power", span)
                         .with_help("for fractional results, use floats: float(a) ** float(b)"),
                 ));
-            };
-            a.checked_pow(exponent)
+            }
+            match (u32::try_from(b), a) {
+                (Ok(exponent), _) => a.checked_pow(exponent),
+                // Past a `u32`, only 0, 1 and -1 have a power an int can hold.
+                (Err(_), 0 | 1) => Some(a),
+                (Err(_), -1) => Some(if b % 2 == 0 { 1 } else { -1 }),
+                (Err(_), _) => None,
+            }
         }
         _ => return not_here("this operator"),
     };

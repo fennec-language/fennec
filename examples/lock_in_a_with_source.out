@@ -1,0 +1,22 @@
+baked
+  open kitchen
+  open oven 1
+  open lamp
+  baking batch 1
+  done lamp
+  done oven 1
+  done kitchen
+spoiled batch 2
+  open kitchen
+  open oven 2
+  open lamp
+  lost lamp
+  lost oven 2
+  lost kitchen
+none left
+  open kitchen
+  open oven 3
+  open lamp
+  done lamp
+  done oven 3
+  done kitchen

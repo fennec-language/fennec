@@ -1398,20 +1398,20 @@ fn shared_declared(kind: &StmtKind) -> Option<&str> {
 
 /// Whether statements yield, outside any function written inside them.
 fn yields_in(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Yield(_) => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| yields_in(body)) || otherwise.as_deref().is_some_and(yields_in)
-        }
-        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-            yields_in(body)
-        }
-        StmtKind::Expr(expr) => match &expr.kind {
-            ExprKind::Match { arms, .. } => arms.iter().any(|arm| yields_in(&arm.body)),
-            _ => false,
-        },
-        StmtKind::Lend { otherwise, .. } => yields_in(otherwise),
-        _ => false,
+    body.iter().any(|stmt| {
+        fennec_syntax::read::line_cases(stmt).into_iter().any(yields_in)
+            || match &stmt.kind {
+                StmtKind::Yield(_) => true,
+                StmtKind::If { branches, otherwise } => {
+                    branches.iter().any(|(_, body)| yields_in(body))
+                        || otherwise.as_deref().is_some_and(yields_in)
+                }
+                StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
+                    yields_in(body)
+                }
+                StmtKind::Lend { otherwise, .. } => yields_in(otherwise),
+                _ => false,
+            }
     })
 }
 

@@ -606,3 +606,62 @@ def main(stdout: Stdout):
     assert_eq!(said.len(), 4, "{said:?}");
     assert!(said.iter().all(|help| help.starts_with(rule)), "{said:?}");
 }
+
+/// A function that changes a tree and calls itself on what's under it changes places without end,
+/// `node.name`, `node.kids[...].name`, `node.kids[...].kids[...].name` and so on. The checker named
+/// each, for good: it never finished. It's checked for one function, for two that call each other
+/// and for a node with several fields to go down, and what they change is still known.
+#[test]
+fn a_function_that_goes_down_a_tree_is_checked() {
+    let tree = "struct Node:
+    name = ''
+    names = list[str]()
+    kids = list[Node]()
+    left = list[Node]()
+    right = list[Node]()
+
+def grow(ref node: Node):
+    node.name += '!'
+    if len(node.kids) > 0: grow(ref node.kids[0])
+
+def even(ref node: Node, depth: int):
+    node.names.append(f'{depth}')
+    for i in range(len(node.kids)): odd(ref node.kids[i], depth + 1)
+
+def odd(ref node: Node, depth: int):
+    if len(node.kids) > 0: even(ref node.kids[-1], depth + 1)
+
+def both(ref node: Node):
+    node.name = 'seen'
+    if len(node.left) > 0: both(ref node.left[0])
+    if len(node.right) > 0: both(ref node.right[0])
+";
+    let found = |body: &str| in_main_after(tree, &format!("mut top = Node()\n{body}stdout.print(top)\n"));
+    let empty: [&str; 0] = [];
+    assert_eq!(found("grow(ref top)\neven(ref top, 0)\nboth(ref top)\n"), empty);
+    assert_eq!(found("for name in top.names:\n    grow(ref top)\n    both(ref top)\n"), empty);
+    assert_eq!(found("for kid in top.left:\n    grow(ref top)\n"), empty);
+    assert_eq!(found("for name in top.names:\n    even(ref top, 0)\n").len(), 1);
+    assert_eq!(found("for kid in top.kids:\n    grow(ref top)\n").len(), 1);
+    assert_eq!(found("for kid in top.right:\n    both(ref top)\n").len(), 1);
+    assert_eq!(found("for kid in top.kids:\n    odd(ref top, 0)\n").len(), 1);
+}
+
+/// A `break` in what a loop goes over, or in its condition, is for the loop around it, so with none
+/// it's refused as any other outside a loop is. It was let through, and then said to be something
+/// that isn't built yet.
+#[test]
+fn a_way_out_in_a_loops_own_line_needs_a_loop_around_it() {
+    let before = "def first(items: list[int]) -> int?:\n    return items[0] if len(items) > 0 else None\n";
+    let found = |body: &str| in_main_after(before, &format!("mut items = [1, 2]\n{body}"));
+    let refused = ["`break` is only for leaving a loop, and this isn't in one @ break"];
+    let empty: [&str; 0] = [];
+    assert_eq!(found("for n in range(first(items) else break):\n    stdout.print(n)\n"), refused);
+    assert_eq!(found("while (first(items) else break) > 0:\n    items = items[1:]\n"), refused);
+    let rows = "mut rows = [[1], [2]]\nfor ref n in rows[(first(items) else break)]:\n    n += 1\nstdout.print(rows)\n";
+    assert_eq!(found(rows), refused);
+    let inside =
+        "for _ in range(2):\n    for n in range(first(items) else break):\n        stdout.print(n)\n";
+    assert_eq!(found(inside), empty);
+    assert_eq!(found("for n in items:\n    stdout.print(first(items) else break)\n    items = [n]\n"), empty);
+}

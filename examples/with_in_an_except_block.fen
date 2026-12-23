@@ -1,0 +1,107 @@
+# An `else:` or `except why:` block can hold anything a function can: a `with` whose block leaves by
+# any way out, one inside another, and a name set on the way. The sources' cleanups run as they do
+# anywhere, and what the block changes holds after it only when the block goes on.
+error Lost:
+    name: str
+
+error Tired:
+    after: int
+
+def find(name: str) -> int fails Lost:
+    if name == "": fail Lost("nobody")
+    return len(name)
+
+def small(n: int) -> int?:
+    return None if n > 2 else n
+
+def lantern(place: str, stdout: Stdout) -> with str:
+    lend place except:
+        stdout.print("  dropped", place)
+    stdout.print("  out", place)
+
+# its `lend` is inside another source's block
+def lit_room(place: str, stdout: Stdout) -> with str:
+    with lantern(f"{place} door", stdout) as _:
+        lend place
+
+def in_a_return(name: str, stdout: Stdout) -> int:
+    return find(name) except why:
+        with lantern("return", stdout) as place:
+            return len(place) + len(why.name)
+
+def every_way(names: list[str], stdout: Stdout) -> int fails Lost | Tired:
+    mut total = 0
+    for name in names:
+        size = find(name) except why:
+            with lantern("ways", stdout) as place:
+                match len(names):
+                    case 1:
+                        fail Tired(len(place))
+                    case 2:
+                        return -len(why.name)
+                    case 3:
+                        break
+                    case _:
+                        continue
+        total += size
+    return total
+
+def quiet(name: str, stdout: Stdout):
+    size = find(name) except why:
+        with lantern("quiet", stdout) as _:
+            stdout.print("  nothing for", why.name)
+            return
+    stdout.print("  found", size)
+
+def failing_inside(n: int, stdout: Stdout) -> int fails Tired:
+    kept = small(n) else:
+        with lit_room("attic", stdout) as _:
+            if n == 3: fail Tired(n)
+            stdout.print("  up in the attic")
+        10
+    return kept
+
+def forever(stdout: Stdout) -> int:
+    mut steps = 0
+    with lantern("path", stdout) as _:
+        while True:
+            steps += 1
+            if steps > 3: return steps
+
+def steps_down(names: list[str]) -> Iterator[int]:
+    for name in names:
+        size = find(name) except why:
+            yield -len(why.name)
+            0
+        yield size
+
+def noted(n: int, stdout: Stdout) -> str:
+    mut note: str? = None
+    mut last: int? = 7
+    kept = small(n) else:
+        note = "too big"
+        stdout.print("  noted", note)
+        return "left"
+    other = small(n + 1) else:
+        last = None
+        0
+    return f"{kept} {other} note={note} last={last}"
+
+def main(stdout: Stdout):
+    stdout.print(in_a_return("", stdout), in_a_return("fox", stdout))
+    for names in [[""], ["a", ""], ["a", "", "bb"], ["a", "", "bb", "ccc"]]:
+        total = every_way(names, stdout) except why:
+            stdout.print("failed", why)
+            continue
+        stdout.print("total", total)
+    quiet("", stdout)
+    quiet("owl", stdout)
+    for n in [2, 3, 4]:
+        kept = failing_inside(n, stdout) except why:
+            stdout.print("tired after", why.after)
+            continue
+        stdout.print("kept", kept)
+    stdout.print(forever(stdout))
+    stdout.print(list(steps_down(["fox", "", "hen"])))
+    for n in range(4):
+        stdout.print(noted(n, stdout))

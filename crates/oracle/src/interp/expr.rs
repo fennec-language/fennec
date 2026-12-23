@@ -1066,14 +1066,26 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Run<Value> {
         BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b < 0 && r != 0 { r + b } else { r }),
         BinOp::Pow => {
-            let Ok(exponent) = u32::try_from(b) else {
+            if b < 0 {
                 return crash("an int can only be raised to a non-negative power", span);
-            };
-            a.checked_pow(exponent)
+            }
+            power(i128::from(a), i128::from(b)).and_then(|n| i64::try_from(n).ok())
         }
         _ => return unsupported(format!("`{}` on ints", op.symbol())),
     };
     result.map_or_else(|| overflow(span), |n| Ok(Value::Int(n)))
+}
+
+/// `a ** b` for a `b` that isn't negative, or nothing where it's past what 128 bits hold, as every
+/// size's own limit is well inside that.
+fn power(a: i128, b: i128) -> Option<i128> {
+    // The powers of 0, 1 and -1 never grow, and any other number's is past 128 bits by its 128th.
+    match a {
+        0 => Some(i128::from(b == 0)),
+        1 => Some(1),
+        -1 => Some(if b % 2 == 0 { 1 } else { -1 }),
+        _ => u32::try_from(b).ok().and_then(|exponent| a.checked_pow(exponent)),
+    }
 }
 
 fn sized_arithmetic(op: BinOp, num: Num, a: i128, b: i128, span: Span) -> Run<Value> {
@@ -1103,10 +1115,10 @@ fn sized_arithmetic(op: BinOp, num: Num, a: i128, b: i128, span: Span) -> Run<Va
             sized(num, if b < 0 && r != 0 { r + b } else { r }, span)
         }
         BinOp::Pow => {
-            let Ok(exponent) = u32::try_from(b) else {
+            if b < 0 {
                 return crash("a number can only be raised to a non-negative power", span);
-            };
-            a.checked_pow(exponent).map_or_else(|| overflow(span), |n| sized(num, n, span))
+            }
+            power(a, b).map_or_else(|| overflow(span), |n| sized(num, n, span))
         }
         BinOp::BitAnd => Ok(Value::Sized(num, a & b)),
         BinOp::BitOr => Ok(Value::Sized(num, a | b)),

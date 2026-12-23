@@ -1440,6 +1440,7 @@ impl FnCx<'_> {
             self.except_on_failing_generator(value_expr);
         }
         let mut gives_nothing = false;
+        let before = self.snapshot();
         let default = match default.else_block() {
             Some((failure, block)) => {
                 // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
@@ -1458,6 +1459,14 @@ impl FnCx<'_> {
             }
             None => self.default_value(&value, value_expr, default),
         };
+        // The default runs only when there's no value, so what it changed holds after it only where
+        // it goes on: past one that leaves, each name holds what it did before.
+        if leaves {
+            self.restore(&before);
+        } else {
+            let after = self.snapshot();
+            self.merge(&[before, after]);
+        }
         if gives_nothing {
             return Type::Unit;
         }

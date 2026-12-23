@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A `case` or `except` that names a type the value never is gets refused,** as `mine() except Other(): 6` where `mine` never fails with an `Other`. It caught every failure, and so did a misspelled name.
+- **What a `with` source lends has the type the source says.** `lend 7` in a source of a `with u8` gave the block an `int`, whose sums went past 255.
 - **A function's last line can't drop what it gives,** as `line.pop()` under `def shorten(ref line: list[int]):`, which built and lost the item with nothing said. Write `_ = line.pop()`, as on any other line, or a return type if the function is meant to give it back.
 - **A whole number goes where a float does,** as `Vec3(x=3, y=4)`. An `int` in a name still doesn't: write `float(count)`.
 - **A long `with` can take brackets,** as `with (first() as x, second() as y):`, one to a line.

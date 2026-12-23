@@ -1,0 +1,48 @@
+# What an optional holds, known not to be None: gone through with `for ref`, and changed, where it is.
+
+from std.collections import Deque, Table
+
+struct Held:
+    names: list[str]?
+
+def louder(ref given: list[str]?):
+    if given is None: return
+    for ref name in given:
+        name += "!"
+    given.extend(given)
+
+def main(stdout: Stdout):
+    mut names: list[str]? = ["ash", "bo"]
+    if names is not None:
+        for ref name in names:
+            name = name.upper()
+        for at, ref name in enumerate(names):
+            name += str(at)
+    stdout.print(names)
+    louder(ref names)
+    stdout.print(names)
+
+    mut held = Held(names=["cy"])
+    louder(ref held.names)
+    stdout.print(held)
+
+    mut pair: array[str, 2]? = ["left", "right"]
+    if pair is not None:
+        for ref side in pair:
+            side = side[:1]
+    stdout.print(pair)
+
+    mut units: Table[str]? = Table[str]()
+    if units is not None:
+        first = units.add("ash")
+        for ref unit in units:
+            unit += "!"
+        for id, ref unit in units.items():
+            unit += "?" if id == first else ""
+    stdout.print(units)
+
+    mut queue: Deque[int]? = Deque.of([1, 2])
+    if queue is not None:
+        for ref number in queue:
+            number *= 10
+    stdout.print(queue)

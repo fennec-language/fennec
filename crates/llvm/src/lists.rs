@@ -952,7 +952,7 @@ impl Emit<'_, '_, '_> {
         path: &[String],
         value: &Operand,
     ) -> Result<(), String> {
-        let put_back = matches!(value, Operand::Local(local) if self.known.is_taken(*local));
+        let put_back = self.known.goes_back_to_a_field(value);
         if put_back {
             // It's in what it's set in from here on, which goes back in its turn.
             self.taken_is_back(value);
@@ -2490,6 +2490,14 @@ impl Emit<'_, '_, '_> {
         }
     }
 
+    /// A loop reading the list at this place goes on over the one that's there now.
+    pub(crate) fn goes_on_over(&mut self, object: LocalId, path: &[String], list: &str) {
+        for reading in self.known.read_from(object, path) {
+            let slot = self.slot(reading);
+            self.line(&format!("store ptr {list}, ptr {slot}"));
+        }
+    }
+
     pub(crate) fn set_index(
         &mut self,
         object: LocalId,
@@ -2659,6 +2667,7 @@ impl Emit<'_, '_, '_> {
             } else {
                 self.alone_list(object, path)?
             };
+            self.goes_on_over(object, path, &list);
             let position = if inside {
                 self.proof_inside(&list, &index, "index inside its list", span);
                 index

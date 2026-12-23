@@ -283,6 +283,8 @@ fn a_parameter_nothing_reads_goes_with_its_arguments() {
     let method =
         "struct Dog:\n    age: int\n\n    def speak(self, loud: bool) -> str:\n        return \"woof\"\n";
     assert!(!all_rules(method).contains(&"unused-param"), "an interface may need it");
+    let written = "def f(ref place: int, value: int):\n    place = value\n\ndef g() -> int:\n    mut n = 1\n    f(ref n, 2)\n    return n\n";
+    assert!(!all_rules(written).contains(&"unused-param"), "what a `ref` one is given is the caller's");
     let read_inside = "def f(n: int, scale: int) -> list[int]:\n    return [x * scale for x in range(n)]\n";
     assert!(!all_rules(read_inside).contains(&"unused-param"), "read in a comprehension");
     // An argument that does something when it's worked out, as a call that prints or bumps a

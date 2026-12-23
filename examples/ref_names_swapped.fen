@@ -1,0 +1,38 @@
+# Two names swapped, or one given the other, where one is a `ref` to a place or a `lock` gives it:
+# what is in the place changes.
+
+from std.collections import Deque
+
+struct Held:
+    items: list[str]
+
+def main(stdout: Stdout):
+    shared cell = Held(items=["a"])
+    mut other = ["c"]
+    lock ref cell:
+        ref first = cell.items
+        first, other = other, first
+    lock cell:
+        stdout.print(cell, other)
+    shared one = ["x"]
+    shared two = ["y"]
+    lock ref one, ref two:
+        one, two = two, one
+    lock one, two:
+        stdout.print(one, two)
+    mut many = {"a": ["m"], "b": ["n"]}
+    ref here = many["a"]
+    here, other = other, here
+    stdout.print(many, other)
+    mut nested: Held? = Held(items=["z"])
+    if nested is not None:
+        ref line = nested.items[0]
+        mut word = "w"
+        line, word = word, line
+        stdout.print(word)
+    stdout.print(nested)
+    mut queue = Deque.of(["a", "b"])
+    ref head = queue[0]
+    mut tail = "t"
+    head, tail = tail, head
+    stdout.print(queue, tail)

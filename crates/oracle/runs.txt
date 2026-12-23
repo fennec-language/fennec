@@ -23,6 +23,7 @@ columns.fen
 comprehensions_native.fen
 constants_kept.fen
 constants_native.fen
+copies_stay_apart.fen
 copy.fen
 counting.fen
 default_params.fen
@@ -99,6 +100,7 @@ json_u64.fen
 json_unions.fen
 keys_by_type.fen
 keys_that_hold_others.fen
+lent_places_set.fen
 lent_types.fen
 list_building.fen
 list_loops.fen
@@ -124,6 +126,7 @@ numbers.fen
 object_receivers.fen
 operator_overloads.fen
 operators.fen
+optional_lists_changed.fen
 own_equality.fen
 own_in.fen
 own_index_places.fen
@@ -141,6 +144,7 @@ path.fen
 path_inside.fen
 path_inside_windows.fen
 picked_functions.fen
+places_given_away.fen
 postgres_auth.fen
 postgres_messages.fen
 postgres_query.fen
@@ -154,6 +158,8 @@ projects/embedded_folder
 projects/notes_api
 projects/packages
 projects/shadowing
+ref_items_kept.fen
+ref_names_swapped.fen
 ref_places.fen
 robot.fen
 secrets.fen

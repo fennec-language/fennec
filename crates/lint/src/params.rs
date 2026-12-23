@@ -123,11 +123,22 @@ fn calls(module: &Module, name: &str) -> Option<Vec<Vec<Arg>>> {
     (!member && names.iter().all(|span| callees.contains(span))).then_some(found)
 }
 
-/// The first parameter `def` never reads, with where it is among the parameters.
+/// The first parameter `def` never reads, with where it is among the parameters. One given with
+/// `ref` that's only written is what the call is for, as `place` in `place = value` is.
 fn unread(def: &FnDef) -> Option<(usize, &Param)> {
     let read = reads(&def.body);
+    let written = |param: &Param| {
+        let mut named = false;
+        fennec_syntax::read::in_stmts(&def.body, &mut |expr| {
+            named |= matches!(&expr.kind, ExprKind::Name(name) if *name == param.name);
+        });
+        param.is_mut && named
+    };
     def.params.iter().enumerate().find(|(_, param)| {
-        !param.is_self && !param.name.starts_with('_') && read.get(&param.name).copied().unwrap_or(0) <= 0
+        !param.is_self
+            && !param.name.starts_with('_')
+            && read.get(&param.name).copied().unwrap_or(0) <= 0
+            && !written(param)
     })
 }
 

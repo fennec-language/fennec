@@ -17,5 +17,5 @@ c
 [8, 4] 12
 123 123 123
 [1, 7]
-True False True False
+True False
 Spot(x=5, y=0, z=3) Spot(x=5, y=6, z=3) Spot(x=3, y=0, z=0)

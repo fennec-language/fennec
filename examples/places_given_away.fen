@@ -1,0 +1,50 @@
+# A function can give its `ref` place a value something else holds. A change there afterwards is
+# that place's alone, however the place was changed before.
+
+struct Node:
+    size: int
+    last: int
+    next: Node?
+
+def give[T](ref place: T, value: T):
+    place = value
+
+def give_on[T](ref place: T, value: T):
+    give(ref place, value)
+
+def node_changed(ref node: Node, other: Node):
+    node.size = 1
+    give(ref node, other)
+    node.size = 2
+    node.last = 7
+
+def names_changed(ref names: list[str], others: list[str]):
+    names.append("first")
+    give_on(ref names, others)
+    names.append("last")
+    names[0] = "changed"
+
+def main(stdout: Stdout):
+    mut names = ["a"]
+    others = ["b"]
+    give(ref names, others)
+    names.append("c")
+    stdout.print(names, others)
+    names_changed(ref names, others)
+    stdout.print(names, others)
+
+    mut rows = [["a"], ["b"]]
+    more = [["c"], ["d"]]
+    rows[0].append("e")
+    give_on(ref rows, more)
+    rows[0].append("f")
+    stdout.print(rows, more)
+
+    mut one = Node(size=1, last=1, next=None)
+    two = Node(size=2, last=2, next=Node(size=3, last=3, next=None))
+    node_changed(ref one, two)
+    stdout.print(one, two)
+    give(ref one, two)
+    one.size = 10
+    one.last = 11
+    stdout.print(one, two)

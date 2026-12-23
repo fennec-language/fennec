@@ -1,0 +1,30 @@
+from std.collections import Deque
+
+# What a `with` source sets its place to once the block is done goes where the place is, in every
+# collection that lends one.
+
+def trimmed(ref place: list[str], most: int) -> with list[str]:
+    before = place
+    lend place
+    if len(place) > most:
+        place = before
+
+def main(stdout: Stdout):
+    mut lines = Deque.of([["a"], ["b"], ["c"]])
+    with trimmed(ref lines[0], 2) as ref first:
+        first.append("kept")
+    with trimmed(ref lines[0], 2) as ref first:
+        first.append("lost")
+    at = len(lines) - 1
+    with trimmed(ref lines[at], 1) as ref last:
+        last.append("lost")
+    with trimmed(ref lines[len(lines) - 2], 1) as ref middle:
+        middle = ["changed"]
+    with trimmed(ref lines[at], 3) as ref last:
+        last = last + last
+    stdout.print(lines)
+
+    mut held = {"a": Deque.of([["x"]])}
+    with trimmed(ref held["a"][0], 0) as ref inside:
+        inside.append("lost")
+    stdout.print(held)

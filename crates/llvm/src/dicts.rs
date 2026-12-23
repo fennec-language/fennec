@@ -1186,9 +1186,9 @@ impl Emit<'_, '_, '_> {
         let Some(block) = self.function.blocks.get(at.0) else { return true };
         for inst in block.insts.iter().skip(at.1 + 1) {
             match &inst.kind {
-                InstKind::SetIndex { value: Operand::Local(back), .. }
-                | InstKind::SetField { value: Operand::Local(back), .. }
-                    if *back == taken =>
+                InstKind::SetIndex { value: Operand::Local(back), .. } if *back == taken => return false,
+                InstKind::SetField { value: value @ Operand::Local(back), .. }
+                    if *back == taken && self.known.goes_back_to_a_field(value) =>
                 {
                     return false;
                 }

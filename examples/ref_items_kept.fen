@@ -1,0 +1,73 @@
+# An item a `for ref` loop lends, stored somewhere else too: each place has its own from then on.
+
+from std.collections import Table
+
+struct Note:
+    text: str
+    tags: list[str]
+
+struct Held:
+    value: list[str]
+    note: Note
+    count = 0
+
+struct Row:
+    names: list[str]
+
+def empty() -> Held:
+    return Held(value=[], note=Note(text="", tags=[]))
+
+def main(stdout: Stdout):
+    # Stored in a field, then changed: the field keeps what was stored.
+    mut many = [["b", "a"], ["c"]]
+    mut held = empty()
+    for ref item in many:
+        held.value = item
+        item.append("d")
+        stdout.print(held.value, item)
+    stdout.print(many, held.value)
+
+    # In a copy with that field changed, with nothing else done to the item.
+    for ref item in many:
+        stdout.print(copy(held, value=item, count=2).value)
+    stdout.print(many)
+
+    # A struct that holds a string and a list.
+    mut notes = [Note(text=f"one {len(many)}", tags=["x"]), Note(text="two", tags=[])]
+    for ref note in notes:
+        held.note = note
+        note.tags.append(note.text)
+        stdout.print(held.note)
+    stdout.print(notes)
+
+    # An array's items, a `Table`'s and a dict's.
+    mut pair: array[list[str], 2] = [["p"], ["q"]]
+    for ref item in pair:
+        held.value = item
+        item.append("r")
+    stdout.print(pair, held.value)
+    mut rows = Table[Row]()
+    _ = rows.add(Row(names=["first"]))
+    _ = rows.add(Row(names=["second"]))
+    mut last = Row(names=[])
+    for ref row in rows:
+        last.names = row.names
+        row.names.append("more")
+    stdout.print([row for row in rows], last)
+    mut words = {"en": ["hi"], "fr": ["salut"]}
+    for word, ref item in words.items():
+        held.value = item
+        item.append(word)
+        # A `shared` value made from what's lent has its own too.
+        shared kept = item
+        lock kept as ref now:
+            now.append("kept")
+            stdout.print(now)
+    stdout.print(words, held.value)
+
+    # Read by its place, changed, and put back.
+    mut first = many[0]
+    held.value = first
+    first.append("z")
+    many[0] = first
+    stdout.print(many, held.value)

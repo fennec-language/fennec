@@ -51,6 +51,43 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// An index checked against one list held in something says nothing of another held there: a
+/// row's of a grid, a struct's field in a list's item, a dict's value or a case's field, or the one
+/// put there since. Each was taken for the list checked before, so a shorter one was read, and
+/// written, past its end with nothing said.
+#[test]
+fn an_index_is_checked_against_each_list_it_goes_into() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for how in [&[][..], &["--release"][..]] {
+        let dir = folder("nested_list_checks")?;
+        let (program, executable) = (dir.join("nested.fen"), dir.join("nested"));
+        std::fs::write(&program, include_str!("../fixtures/nested_list_checks.fen"))?;
+        let built = crate::executables::fennec_command()
+            .arg("build")
+            .args(how)
+            .arg(&program)
+            .arg("-o")
+            .arg(&executable)
+            .env("FENNEC_HOME", &dir)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for which in
+            ["fields", "rows", "cases", "moved", "replaced", "shortened", "keyed", "call", "written", "outer"]
+        {
+            let ran = Command::new(&executable).arg(which).output_within()?;
+            let err = String::from_utf8_lossy(&ran.stderr);
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), "", "{how:?} {which}");
+            assert_eq!(ran.status.code(), Some(1), "{how:?} {which}: {err}");
+            let said = err.lines().next();
+            assert_eq!(said, Some("error: index 2 is out of range for length 2"), "{how:?} {which}: {err}");
+        }
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 /// Natively, a place's index can be known from the line before, so a call that changes the index
 /// has to forget it. A call that changes the index of a place it's also given doesn't compile.
 /// An index proven not negative is checked once, unsigned. One kept as -1 for none still counts

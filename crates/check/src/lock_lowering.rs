@@ -16,7 +16,7 @@ use crate::types::Type;
 
 /// What a lowering found to write in: the type each `shared` type it made holds, by its name.
 struct Lowering<'d> {
-    /// The type each `shared name = value` holds, by the value's span.
+    /// The type each `shared name = value` holds, by the name's span.
     declared: &'d BTreeMap<(u32, u32), Type>,
     made: BTreeMap<String, TypeExpr>,
     /// What each type alias the program declares stands for.
@@ -155,6 +155,32 @@ impl Lowering<'_> {
         }
     }
 
+    /// The `value` of `shared name = value`, given to the declaration that holds its type.
+    fn shared_made(&mut self, name: Span, value: &mut Expr, ty: &mut Option<TypeExpr>) {
+        // The held type, written in as a written type built from it, never as text, so a
+        // program's own type the checker holds under a name no source can write, as
+        // `Log'`, comes through as it is.
+        let held = self.declared.get(&(name.start, name.end));
+        if let Some(held) = held.and_then(|held| held.written(Span::default())) {
+            let made = self.made(held);
+            // Types are found by span, so what's made has spans of its own: the call
+            // runs from the name to the value's end, and its callee is empty.
+            let span = value.span;
+            let given = std::mem::replace(value, Expr { kind: ExprKind::None, span });
+            let at = Span { start: name.start, end: name.start };
+            let callee = Box::new(Expr { kind: ExprKind::Name(made), span: at });
+            let arg = Arg { name: Some("value".to_owned()), is_mut: false, value: given };
+            // A value written in, as a `ref` name's place is, is in no text to run to.
+            let whole = if crate::lend_lowering::written_in(span) {
+                crate::lend_lowering::here(span)
+            } else {
+                Span { start: name.start, end: span.end }
+            };
+            *value = Expr { kind: ExprKind::Call { callee, args: vec![arg] }, span: whole };
+            *ty = None;
+        }
+    }
+
     fn stmts(&mut self, body: &mut [Stmt]) {
         for stmt in body {
             self.stmt(stmt);
@@ -166,23 +192,7 @@ impl Lowering<'_> {
             StmtKind::Assign { target, value, ty, .. } => {
                 let shared = ty.as_ref().is_some_and(|ty| ty.name == SHARED && ty.args.is_empty());
                 if shared {
-                    // The held type, written in as a written type built from it, never as text, so a
-                    // program's own type the checker holds under a name no source can write, as
-                    // `Log'`, comes through as it is.
-                    let held = self.declared.get(&(value.span.start, value.span.end));
-                    if let Some(held) = held.and_then(|held| held.written(Span::default())) {
-                        let name = self.made(held);
-                        // Types are found by span, so what's made has spans of its own: the call
-                        // runs from the name to the value's end, and its callee is empty.
-                        let span = value.span;
-                        let given = std::mem::replace(value, Expr { kind: ExprKind::None, span });
-                        let at = Span { start: target.span.start, end: target.span.start };
-                        let callee = Box::new(Expr { kind: ExprKind::Name(name), span: at });
-                        let arg = Arg { name: Some("value".to_owned()), is_mut: false, value: given };
-                        let whole = Span { start: target.span.start, end: span.end };
-                        *value = Expr { kind: ExprKind::Call { callee, args: vec![arg] }, span: whole };
-                        *ty = None;
-                    }
+                    self.shared_made(target.span, value, ty);
                 } else {
                     self.written(ty.as_mut());
                 }

@@ -444,7 +444,7 @@ pub(crate) struct Checker {
     /// The fields, in order, of each pattern written with them by name, by the span of its case up to
     /// the `:` and the variant's name.
     pub(crate) named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
-    /// What each `shared name = value` holds, by the value's span.
+    /// What each `shared name = value` holds, by the name's span.
     pub(crate) shared_values: BTreeMap<(u32, u32), Type>,
     /// The source each call that lends is to, by the call's span.
     pub(crate) sources: BTreeMap<(u32, u32), crate::lend_lowering::Source>,

@@ -216,7 +216,11 @@ impl Loops<'_, '_> {
     fn loops_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
         for stmt in stmts {
             if let StmtKind::For { names, iter, is_mut, body: block } = &stmt.kind {
-                let changes = self.changes_in(block, body);
+                let mut changes = self.changes_in(block, body);
+                // Given a new value, a list isn't the one `for ref` puts each item back into.
+                if *is_mut {
+                    given_new_values(block, &mut changes);
+                }
                 for (looped, written) in looped_over(iter) {
                     let shown = fennec_syntax::dotted(written).unwrap_or_else(|| "it".to_owned());
                     for (changed, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&looped)) {
@@ -724,7 +728,11 @@ impl Loops<'_, '_> {
         let mutable: Vec<&str> =
             def.params.iter().filter(|param| param.is_mut).map(|param| param.name.as_str()).collect();
         let mut summary = Summary::new();
-        for (changed, _) in self.changes_in(&def.body, checker.typed.get(key)) {
+        // A parameter given a new value, as `place = value` or `place += 1`, changes the place it was
+        // given as much as `place.clear()` does.
+        let mut changes = self.changes_in(&def.body, checker.typed.get(key));
+        given_new_values(&def.body, &mut changes);
+        for (changed, _) in changes {
             if mutable.contains(&changed.root.as_str()) {
                 let found = summary.entry(changed.root).or_default();
                 if !found.contains(&changed.steps) {

@@ -4,6 +4,16 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **An index is checked against every list it goes into.** In `grid[0][at] + grid[1][at]` only the first row was checked, so a shorter second row was read, or written, past its end. The same went for a list in a dict's values, a struct's field or an enum's case.
+- **A place a function gives another value keeps its changes to itself.** After `give(ref names, others)`, where `give` does `place = value`, `names.append("c")` could change `others` too. So could a change to a struct that holds one of its own kind.
+- **A list copied out of another value never changes with it.** `kept = [many[0].items]` could change when a function was given `ref many[0].items[0]`, and a `for ref` loop over a list held in two places could read the other one's changes.
+- **An item a `for ref` loop lends can be stored in a field,** as `held.value = item`, or given to `copy(held, value=item)`. The list lost that item, or the program crashed, when the loop did little else with it.
+- **A function that gives its `ref` parameter a new value changes what it's given,** as `place = value` or `place += 1` does, so it can't be given part of what a loop is going over, or of what a `ref` name stands for. The loop could read the wrong items.
+- **`for ref` goes over an optional list known not to be None,** as under `if names is not None:`, and `names.extend(names)` works there. Both checked, then stopped the build.
+- **A `with` source can set its place to something else when the place is in a `Deque`,** as `place = before` after `lend place` does under `with trimmed(ref lines[0], 2) as ref first:`. That checked, then stopped the build.
+- **A `ref` name can be swapped for another wherever its place is,** as `first, other = other, first` where `first` is in a `Deque`, or in an optional known not to be None. That checked, then stopped the build.
+- **`unused-param` leaves a `ref` parameter that's written,** as `place` in `place = value`. `fennec fix` took it out.
+- **A `shared` value can start as what a `ref` name lends,** as `shared left = item` under `for key, ref item in words.items():`, which stopped the build.
 - **A test's random inputs can be of nearly any type,** as `test "it adds up" for shelf: Shelf[int], sizes: set[u8]:`, where many kinds didn't build. A type `fennec test` can't make values of, as one with a `where` rule, is named, and the file's other tests run.
 - **The lints look inside a `match`'s cases, and what an `except` or `else` block gives,** where 16 of them, `needless-mut`, `unused-name` and `short-name` among them, said nothing. Code there may have new errors: `fennec fix` makes the fixes it makes elsewhere.
 - **A program that prints a little between waits stops when its output can't be written,** as on a full disk or in `program | head`. The failure was lost, so it ran on to its end and exited with 0, its lines gone. A failure that isn't anywhere in the program, as this one, no longer points at the program's first line.

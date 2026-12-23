@@ -1,0 +1,2 @@
+Deque([["a", "kept"], ["changed"], ["c", "c"]])
+{"a": Deque([["x"]])}

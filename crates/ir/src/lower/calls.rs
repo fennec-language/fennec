@@ -1028,7 +1028,7 @@ impl Lowering<'_> {
         if let Some(object) = object {
             let changed = signature.params.first().is_some_and(|param| param.is_mut);
             if let (true, ExprKind::Name(name)) = (changed, &object.kind) {
-                changed_local = self.lookup(name).map(|local| (name.as_str(), local));
+                changed_local = self.lookup(name).map(|_| name.as_str());
             }
             let held = (&mut reads, &mut *write_backs);
             let (after, locks) = self.read_receiver(object, (changed, index_changes), held, span)?;
@@ -1085,13 +1085,7 @@ impl Lowering<'_> {
     /// after what the call is made on when `reads` holds that.
     pub(super) fn direct_args(
         &mut self,
-        (key, own, first, mut reads, changed_local): (
-            &str,
-            bool,
-            usize,
-            super::order::Reads,
-            ChangedLocal<'_>,
-        ),
+        (key, own, first, mut reads, changed_local): (&str, bool, usize, super::order::Reads, Option<&str>),
         params: &[fennec_check::ParamType],
         args: &[Arg],
         (values, write_backs): (&mut [Option<Operand>], &mut Vec<WriteBack>),
@@ -1125,12 +1119,14 @@ impl Lowering<'_> {
                 let takes_held = matches!(param.ty, Type::Optional(_) | Type::Union(_));
                 let place = self.place(&arg.value, (index_changes, takes_held), write_backs, span)?;
                 reads.add_place(place);
-            } else if let Some(local) = given_what_changes(&arg.value, changed_local) {
+            } else if is_what_changes(&arg.value, changed_local) {
                 // `numbers.extend(numbers)`: what's given is the local the method changes, so it's
                 // given a copy, an owner of its own. Lent as it is, the method's first change that
                 // grows the local would free what it's still reading from it.
-                let copy = self.temporary(self.local_type(local));
-                self.emit(InstKind::Copy { dest: copy, value: Operand::Local(local) }, arg.value.span);
+                let value = self.expr(&arg.value)?;
+                let ty = type_in(&self.locals, &value).ok_or("an argument has no type")?;
+                let copy = self.temporary(ty);
+                self.emit(InstKind::Copy { dest: copy, value }, arg.value.span);
                 let lowered = Operand::Local(copy);
                 let value = if own { self.coerce(lowered, &param.ty, arg.value.span)? } else { lowered };
                 reads.add(self, value);
@@ -1335,11 +1331,7 @@ const LOWERED: [&str; 9] = [
     "intrinsics.crash_cleanup_failing_done",
 ];
 
-/// The local a `ref self` method is called on by its name, and its name.
-pub(super) type ChangedLocal<'a> = Option<(&'a str, LocalId)>;
-
-/// The local `value` reads when it names the one the method it's given to changes.
-fn given_what_changes(value: &Expr, changed: ChangedLocal<'_>) -> Option<LocalId> {
-    let (name, local) = changed?;
-    matches!(&value.kind, ExprKind::Name(given) if given == name).then_some(local)
+/// Whether `value` names the local that the method it's given to is called on and changes.
+fn is_what_changes(value: &Expr, changed: Option<&str>) -> bool {
+    changed.is_some_and(|name| matches!(&value.kind, ExprKind::Name(given) if given == name))
 }

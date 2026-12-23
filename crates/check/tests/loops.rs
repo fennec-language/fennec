@@ -254,6 +254,32 @@ fn a_loop_cant_change_what_it_goes_over() {
     );
 }
 
+/// A function that gives its `ref` parameter a new value changes the place it's given, as one that
+/// appends to it does. It wasn't seen to, and the loop read items changed under it.
+#[test]
+fn a_function_giving_its_place_a_new_value_changes_what_a_loop_goes_over() {
+    let gives = "def keep(ref place: str, value: str):\n    place = value\n\n\
+                 def louder(ref place: str):\n    place += \"!\"\n\n\
+                 def reset(ref items: list[str]):\n    items = [\"z\"]\n\n\
+                 def both(ref items: list[str]):\n    louder(ref items[0])\n\n";
+    let empty: [&str; 0] = [];
+    let start = "mut names = [\"a\", \"b\"]\nmut other = \"c\"\n";
+    let said = |at: &str| [format!("you can't change `names` while looping over it @ {at}")];
+    let main = |body: &str| in_main_after(gives, &format!("{start}{body}stdout.print(names, other)\n"));
+    assert_eq!(main("for name in names:\n    keep(ref names[1], name)\n"), said("names[1]"));
+    assert_eq!(main("for name in names:\n    louder(ref names[0])\n"), said("names[0]"));
+    assert_eq!(main("for name in names:\n    reset(ref names)\n"), said("names"));
+    assert_eq!(main("for ref name in names:\n    both(ref names)\n    name += \"?\"\n"), said("names"));
+    assert_eq!(main("for name in names:\n    keep(ref other, name)\n"), empty);
+    // A `ref` name's place, and a `ref` loop's own list given a new value.
+    assert_eq!(
+        main("ref first = names[0]\nreset(ref names)\nfirst += \"!\"\n"),
+        ["this changes `names` while `first` is a `ref` to `names[0]` @ names"]
+    );
+    assert_eq!(main("for ref name in names:\n    names = [\"d\"]\n    name += \"!\"\n"), said("names"));
+    assert_eq!(main("for name in names:\n    names = [name]\n"), empty);
+}
+
 /// `ref first = names[0]` has its place to itself from the `ref` to the last line that uses it:
 /// nothing else may change what it's in, and it's one `ref` into it at a time. Reads are fine,
 /// and so is a change once its last use is past, or to another field.

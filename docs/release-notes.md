@@ -5,6 +5,7 @@ What changes for programs between releases, newest first. A line goes in with th
 ## Next release
 
 - **In an editor, a variable declared again inside a block, a comprehension or an arrow function is its own.** Renaming either one in `n = 9` and `[n for n in range(3)]` changed parts of both, leaving a program that ran and did something else, and go to definition went to the outer one.
+- **A long function builds much sooner.** Build time grew with the cube of a function's length when it kept many lists, strings or dicts: a `main` of 485 lines took 40 seconds and takes 8.
 - **`std.re`: after an empty match, `find_all`, `replace` and `split` look for a longer one in the same place,** as Python's do: `Regex("a??").find_all("a")` finds `""`, `"a"` and `""`, and it went past the `a` before. And a part that takes nothing, time after time, ends its repeat: `(|a)*` matches `""` at an `a`, as Python's does.
 - **`fennec fix` no longer breaks these valid programs.** It did by taking out part of an unused function whose header, text or comments reach the left margin, by leaving its `@` line on the next one, by dropping the type from an unused `seen: dict[str, int] = {}`, and by losing one bracket of a condition written in them.
 - **A type can define `**`, `&`, `|`, `^`, `<<` and `>>`,** as `def &(self, other: Tiles) -> Tiles`, as it could the other six binary operators, once for each type on the right, and an interface can ask for them. `a &= b` and the other assigning forms use them too.

@@ -4,4 +4,4 @@ error: the format `.2f` doesn't apply to a list[str]
 3 |     stdout.print(f"{names:.2f}")
   |                     ^^^^^
   |
-  = help: only an int or a float takes a format: turn it into one first, or drop the format
+  = help: only an int or a float takes more than a width: turn it into one first, or drop the rest

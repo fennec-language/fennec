@@ -25,8 +25,8 @@ struct Calls:
 
 ## Counts each request that reaches it, and answers with its path.
 def counted(calls: shared Calls, request: Request) -> Response:
-    lock calls as ref now:
-        now.seen += 1
+    lock ref calls:
+        calls.seen += 1
     return Response(status=200, body=request.path.encode())
 
 ## How many requests reach `respond` when `raw` is sent and the client hangs up before the server
@@ -38,8 +38,8 @@ def reached(net: Net, raw: str) -> int fails NetError:
             client.write(raw)?
             client.close()
             server.serve((request) => counted(calls, request), timeout=1s)
-    lock calls as now:
-        return now.seen
+    lock calls:
+        return calls.seen
     return 0
 
 test "a request cut off in its headers or its body never reaches respond"(net: Net):

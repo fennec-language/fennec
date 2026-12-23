@@ -408,6 +408,7 @@ export! {
     fennec_f32_text(a0: f64) -> i64 => strings::f32_text(a0);
     fennec_u64_spec_text(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::u64_spec_text(a0, a1, a2, a3);
     fennec_f32_spec_text(a0: f64, a1: i64, a2: i64, a3: i64) -> i64 => strings::f32_spec_text(a0, a1, a2, a3);
+    fennec_str_spec_text(a0: i64, a1: i64) -> i64 => strings::str_spec_text(a0, a1);
     fennec_str_repr(a0: i64) -> i64 => strings::str_repr(a0);
     fennec_str_codes(a0: i64, a1: i64) -> i64 => strings::codes(a0, a1);
     fennec_str_from_code(a0: i64) -> i64 => strings::from_code(a0);

@@ -18,8 +18,8 @@ def main(net: Net, args: Args, stdout: Stdout, clock: Clock, entropy: Entropy):
                 body="""{"title": "den", "body": "by the river"}""".encode(),
             ),
         )
-        lock notes as current:
-            stdout.print(made.status, current.count())
+        lock notes:
+            stdout.print(made.status, notes.count())
         listed = respond(
             notes,
             clock,

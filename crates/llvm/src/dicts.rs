@@ -2233,6 +2233,8 @@ found:
         }
         // The words go to a place of this function's own straight away: letting go of what the
         // local held, or of the value itself, can run the program's code, which may use the buffer.
+        // Nothing else in the function may be of its type, when it's let go of here.
+        self.module.define_types(value_kind);
         let (out, text, words) = (self.place_for(value_kind), self.text_of(value_kind), self.temp());
         self.line(&format!("{words} = load {text}, ptr {buffer}"));
         self.line(&format!("store {text} {words}, ptr {out}"));

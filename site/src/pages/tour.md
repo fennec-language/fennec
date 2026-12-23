@@ -121,7 +121,7 @@ def factorial(n: int) -> int:
 
 - `return` can leave early too. A function with no `->` returns nothing. If you leave a return type out, the error's fix writes in the one the compiler inferred.
 - The rest is Python's: `if`, `elif` and `else`, `while`, `for` over anything that iterates, `break` and `continue`.
-- Short functions are passed with an arrow: `enemies.sort(key=(enemy) => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
+- Short functions are passed with an arrow: `enemies.sort(key=(enemy) => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`. One kept in a field is called as a method is: `button.on_click(3)`.
 - A function used as a value can't change a name around it, so a nested function that needs to change something takes a `ref` parameter. What it can change is a `shared` value it holds, inside [`lock`](#shared-and-lock): that's how a server's handler keeps a store every request reaches.
 
 <!-- runs as:
@@ -207,12 +207,12 @@ def main(stdout: Stdout):
 
 | Type | Example |
 | --- | --- |
-| `int`, `float` | `42`, `3.14` (64-bit) |
+| `int`, `float` | `42`, `3.14` (64-bit), `0xFF8800`, and `5` is a `float` where one goes, as in `speed: float = 5` |
 | Sized numbers | `pixel: u8 = 255`, `low: i8 = -128`, `speed: f32 = 1.5`, from `i8` to `u64` and `f32`, checked against their size |
 | `bool` | `True`, `False` |
-| `str` | `"fennec"`, `f"{count} foxes"`, `r"\d+"` |
+| `str` | `"fennec"`, `f"{count} foxes"`, `f"{name:<12}{price:>8.2f}"`, `r"\d+"` |
 | `bytes` | `bytes([137, 80])`, `"hi".encode()` |
-| `list`, `dict`, `set` | `[1, 2]`, `{"hp": 10}`, `{1, 2}` |
+| `list`, `dict`, `set` | `[1, 2]`, `[0] * 100`, `{"hp": 10}`, `{1, 2}` |
 | `tuple` | `(3, "fox")`, whose type is `(int, str)`, as in `list[(str, int)]` |
 | `array[T, N]` | `array[float, 16]()`, held inline |
 | Durations | `30s`, `200ms`, `1h30min` |
@@ -835,13 +835,13 @@ struct Scores:
 
 def record(scores: shared Scores, name: str, points: int):
     # one task at a time can change it
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 
 def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
-    lock scores as current:
-        return current.best.get(name) else 0
+    lock scores:
+        return scores.best.get(name) else 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -849,9 +849,10 @@ def main(stdout: Stdout):
     stdout.print(best_of(scores, "Ana"))
 ```
 
+- In the block the name is what's held. A value reached by a path takes a name for the block: `lock rooms[name] as ref room:`.
 - A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches. A `shared Name:` declaration, and a `with` on a `shared` value, are refused, and `fennec fix` rewrites what's mechanical of them.
-- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail`, a `?` or a crash leaving `lock x as ref s:` rolls them back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change and a write lock either finishes or has no effect. There's nothing to write, and a lock is never left poisoned.
-- Two values locked at once go in one statement, `lock source, target as ref payer, ref payee:`, and a `lock` inside another is a compile error, however many calls down it's taken.
+- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail`, a `?` or a crash leaving a `lock ref scores:` rolls them back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change and a write lock either finishes or has no effect. There's nothing to write, and a lock is never left poisoned.
+- Two values locked at once go in one statement, `lock ref source, ref target:`, and a `lock` inside another is a compile error, however many calls down it's taken.
 - A `shared` value never holds one of its own type and never forms a cycle, so a tree uses a `Table` and `Id`s. Its memory is freed when the last holder lets go, with no cleanup code.
 - A deadlock between locks can't compile: no lock is taken inside another, and one `lock` naming several takes them in a fixed order. Waiting inside a lock, on a channel, the network or `clock.sleep`, is a compile error, however many calls down the wait is.
 

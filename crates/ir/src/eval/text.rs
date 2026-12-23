@@ -49,12 +49,16 @@ pub(super) fn repr(value: &Value) -> Option<String> {
     })
 }
 
-/// A value in an f-string, with its format spec: an optional `,` for thousands separators, an
-/// optional `.N` precision, and an optional `f` or `d`.
+/// A value in an f-string, with its format spec: an optional width, then an optional `,` for
+/// thousands separators, an optional `.N` precision, and an optional `f` or `d`.
 pub(super) fn formatted(value: &Value, spec: Option<&str>) -> Option<String> {
     let Some(spec) = spec.filter(|spec| !spec.is_empty()) else {
         return shown(value);
     };
+    if let Some((width, rest)) = fennec_syntax::format::width(spec) {
+        let number = matches!(value, Value::Int(_) | Value::Float(_));
+        return Some(width.filled(&formatted(value, Some(rest))?, number));
+    }
     let (comma, rest) = spec.strip_prefix(',').map_or((false, spec), |rest| (true, rest));
     let (precision, kind) = match rest.strip_prefix('.') {
         Some(rest) => {

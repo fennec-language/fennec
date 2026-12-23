@@ -1,0 +1,30 @@
+# Widths line up columns, a string can go inside an f-string's braces, `*` repeats a list, and a
+# number can be written in hex or binary.
+
+struct Item:
+    name: str
+    color: int
+    price: float
+
+def main(stdout: Stdout):
+    items = [
+        Item(name="lantern", color=0xFF8800, price=12.5),
+        Item(name="rope", color=0x00FF_7F, price=3),
+        Item(name="telescope", color=0b1111, price=1250),
+    ]
+    stdout.print(f"{"name":<12}{"color":^10}{"price":>10}")
+    for item in items:
+        stdout.print(f"{item.name:<12}{item.color:^10}{item.price:>10,.2f}")
+    stdout.print(f"{" total ":-^32}")
+
+    stock = {"rope": 3}
+    stdout.print(f"{stock["rope"]} ropes, {stock.get("lantern") else 0} lanterns")
+
+    # Each row is a copy of its own, so changing one changes no other.
+    mut grid = [["."] * 4] * 2
+    grid[0][1] = "#"
+    for row in grid:
+        stdout.print("".join(row))
+
+    clock = (7, 5)
+    stdout.print(f"{clock[0]:02}:{clock[1]:02}")

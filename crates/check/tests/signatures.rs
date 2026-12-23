@@ -280,14 +280,14 @@ fn field_types_come_from_their_types_or_defaults() {
 
         def main(stdout: Stdout):
             c = Config()
-            stdout.print(c.volume + 1, c.fullscreen + 1, c.levels[0] + 1, c.weapon + 1, c.later.volume + 1.0)
+            stdout.print(c.volume + int(1), c.fullscreen + 1, c.levels[0] + 1, c.weapon + 1, c.later.volume + 1.0)
     ";
     assert_eq!(
         problems(program),
         [
             "can't tell the type of `weapon` from its default @ None",
             "`count` should be an int, but this is a str @ 'wrong'".replace('\'', "\"").as_str(),
-            "can't mix int and float in `+` @ c.volume + 1",
+            "can't mix int and float in `+` @ c.volume + int(1)",
             "can't use `+` on a bool and an int @ c.fullscreen + 1",
             "can't use `+` on a str and an int @ c.levels[0] + 1",
         ]

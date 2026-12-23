@@ -12,8 +12,8 @@ def found(names: Table[str], name_id: Id[str]) -> str:
     return names.get(name_id) else "nothing"
 
 def add_then_fail(names: shared Table[str]) fails Refused:
-    lock names as ref held:
-        lost = held.add("lost")
+    lock ref names:
+        lost = names.add("lost")
         fail Refused(lost=lost)
 
 def main(stdout: Stdout) fails Crashed:
@@ -40,10 +40,10 @@ def main(stdout: Stdout) fails Crashed:
     mut lost = ash
     add_then_fail(kept) except why:
         lost = why.lost
-    lock kept as ref held:
-        fresh = held.add("fresh")
-        stdout.print(lost, fresh, found(held, lost), found(held, fresh))
+    lock ref kept:
+        fresh = kept.add("fresh")
+        stdout.print(lost, fresh, found(kept, lost), found(kept, fresh))
     mut read = Table[str]()
-    lock kept as held:
-        read = held
+    lock kept:
+        read = kept
     stdout.print(found(read, ash), found(read, kit), found(read, lost), len(read))

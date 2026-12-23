@@ -23,8 +23,8 @@ extend Parser:
         if self.at_keyword("with"): return self.with_stmt(False)?
         # `lend value`, or `lend value except:` with a block, in a `with` source.
         if self.at_soft("lend") and starts_value(self.peek_at(1)): return self.lend_stmt()?
-        # `lock scores as ref current:`, where a name follows `lock`.
-        if self.at_soft("lock") and is_name(self.peek_at(1)): return self.with_stmt(True)?
+        # `lock ref scores:`, or `lock rooms[at] as ref room:`.
+        if self.at_lock(): return self.with_stmt(True)?
         if self.at_keyword("except"):
             fail Diagnostic(
                 message="`except` goes after the call it handles",
@@ -67,7 +67,7 @@ extend Parser:
             case "return":
                 if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent): return .Return(None)
                 self.value_at_top = True
-                return .Return(self.expr()?)
+                return .Return(self.values()?)
             case "fail": return .Fail(self.expr()?)
             case "yield": return .Yield(self.expr()?)
             case "assert": return self.asserted()?
@@ -156,12 +156,12 @@ extend Parser:
             case _: return None
         if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
         match self.peek_at(3):
-            case .Name(name): return (held, name)
-            case .Int(value): return (held, str(value))
+            case .Name(name): return held, name
+            case .Int(value): return held, str(value)
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return None
-                return (held, f"\"{text}\"")
+                return held, f"\"{text}\""
             case _: return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
@@ -230,6 +230,7 @@ extend Parser:
             ty = self.type_expr()?
         _ = self.expect_punct("=")?
         value = self.assigned()?
+        self.one_value(value)?
         return .Assign(target, None, value, declare_mut=True, ty=ty)
 
     ## An expression on its own, or an assignment. `a, b = pair` unpacks a tuple.
@@ -240,6 +241,7 @@ extend Parser:
             ty = self.type_expr()?
             _ = self.expect_punct("=")?
             value = self.assigned()?
+            self.one_value(value)?
             return .Assign(target, None, value, declare_mut=False, ty=ty)
         if self.at_punct(","):
             mut items = [target]
@@ -253,7 +255,19 @@ extend Parser:
         op = assignment_op(self.advance().tok)
         if not is_assignable(target, op is None):
             fail Diagnostic(message="this can't be assigned to", span=target.span)
-        value = self.assigned()? if op is None else self.expr()?
+        several = match target.kind:
+            case .Tuple(_): op is None
+            case _: False
+        mut value = target
+        if several and not self.at_lock() and not self.at_keyword("if"):
+            self.value_at_top = True
+            value = self.values()?
+        elif op is None:
+            value = self.assigned()?
+        else:
+            value = self.expr()?
+        if not several:
+            self.one_value(value)?
         # Python's `a = b = 0`, which gives two names one value.
         if op is None and self.at_punct("="):
             first = expr_name(target)
@@ -266,11 +280,68 @@ extend Parser:
                 )
         return .Assign(target, op, value, declare_mut=False, ty=None)
 
+    ## The value of a `return`, or of what gives several names one each: `return low, high` and
+    ## `front, back = back, front` make a tuple, as brackets do.
+    def values(ref self) -> Expr fails Diagnostic:
+        first = self.expr()?
+        if not self.at_punct(","): return first
+        mut items = [first]
+        while self.at_punct(","):
+            unclear = self.unclear_comma(items[-1])
+            if unclear is not None: fail unclear
+            comma = self.advance().span
+            if self.at(.Newline) or self.at(.Eof) or self.at(.Dedent):
+                fail Diagnostic(message="a value goes after this `,`", span=comma)
+            items.append(self.expr()?)
+        mut span = self.prev_span()
+        for item in items:
+            span = span.to(item.span)
+        return Expr(kind=.Tuple(items), span=span)
+
+    ## Refuses a `,` after the value one name is given: `point = 3, 4` is easy to write by mistake,
+    ## so a tuple kept under one name has its brackets.
+    def one_value(self, value: Expr) fails Diagnostic:
+        if not self.at_punct(","): return
+        unclear = self.unclear_comma(value)
+        if unclear is not None: fail unclear
+        fail Diagnostic(
+            message="several values for one name go in brackets",
+            span=self.span(),
+            help="write them as `point = (3, 4)`",
+        )
+
+    ## Why the `,` after `value` can't go on: in `low, high = f() else return 0, 1`, what's after
+    ## it reads as what `return` gives or as `high`. Brackets around either say which.
+    def unclear_comma(self, value: Expr) -> Diagnostic?:
+        default = match value.kind:
+            case .Else(_, default, False): default
+            case _: return None
+        arms = match default.kind:
+            case .Match(_, arms): arms
+            case _: return None
+        mut gives = False
+        for arm in arms:
+            for stmt in arm.body:
+                match stmt.kind:
+                    case .Return(given):
+                        if given is not None and stmt.span == default.span:
+                            gives = True
+                    case .Fail(_):
+                        if stmt.span == default.span:
+                            gives = True
+                    case _: pass
+        if not gives or default.span.end != self.prev_span().end: return None
+        return Diagnostic(
+            message="this `,` reads two ways",
+            span=self.span(),
+            help="put brackets around the values that go together, as in `else return (low, high)`",
+        )
+
     ## What `name = ...` is given: a value, or a `lock` block whose last line is the value, written
     ## in as the one case of a `match` over nothing, as an `else:` block is. An `if` over several
     ## lines gives no value.
     def assigned(ref self) -> Expr fails Diagnostic:
-        if self.at_soft("lock") and is_name(self.peek_at(1)):
+        if self.at_lock():
             start = self.span()
             locked = self.with_stmt(True)?
             self.block_ended = True
@@ -333,7 +404,7 @@ extend Parser:
                 help="to act on a failure, handle it with `except why:`, and tell failures apart with `case` arms under it",
             )
         _ = self.expect_punct(":")?
-        return (cond, self.block()?)
+        return cond, self.block()?
 
     def while_stmt(ref self) -> Stmt fails Diagnostic:
         start = self.advance().span
@@ -372,24 +443,18 @@ extend Parser:
 
     ## `with game as ref current:`, or several at once: `with a as ref x, b as ref y:`, or
     ## `with a, b as x, y:`, or one source's tuple split: `with conn.split() as reader, writer:`.
-    ## `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values.
+    ## `with a as x:`, or, for `lock`, `lock a as ref x:`, which takes `shared` values, or
+    ## `lock ref a:`, where what it holds keeps the name it has. Brackets
+    ## around all of it change nothing, and let it take several lines.
     def with_stmt(ref self, lock: bool) -> Stmt fails Diagnostic:
         start = self.advance().span
-        mut items = [self.expr()?]
-        while self.eat_punct(","):
-            items.append(self.expr()?)
-        mut names = list[WithName]()
-        if self.eat_keyword("as"):
-            while True:
-                at = self.span()
-                is_mut = self.eat_ref("a `with` name")
-                name = self.name("a name after `as`")?
-                names.append(WithName(name=name, is_mut=is_mut, span=at.to(self.prev_span())))
-                if not self.eat_punct(","): break
-                # `with a as ref x, b as ref y:`: the next value comes with its own name.
-                if len(names) == len(items) and not self.at_with_name():
-                    items.append(self.expr()?)
-                    if not self.eat_keyword("as"): fail self.unexpected("`as` and a name for it")
+        bracketed = self.brackets_name_values(0, lock=lock)
+        if bracketed:
+            _ = self.advance()
+        alone = lock and self.at_names_alone()
+        items, names = self.names_alone()? if alone else self.with_items(bracketed)?
+        if bracketed:
+            _ = self.expect_punct(")")?
         held = len(items)
         mut value = items[0]
         if held > 1:
@@ -413,7 +478,7 @@ extend Parser:
             fail Diagnostic(
                 message="a `lock` names what it holds, for the block",
                 span=value.span,
-                help="write `lock scores as current:` to read it, or `lock scores as ref current:` to change it",
+                help="write `lock rooms[name] as room:` to read it, or `lock rooms[name] as ref room:` to change it",
             )
         _ = self.expect_punct(":")?
         body = self.block()?
@@ -422,14 +487,105 @@ extend Parser:
             span=start.to(self.prev_span()),
         )
 
+    ## Whether a `lock` holds only values with names already, as in `lock scores, ref rooms:`, each
+    ## keeping its own in the block.
+    def at_names_alone(self) -> bool:
+        mut at = 0
+        while True:
+            if self.peek_at(at) == .Keyword("ref") or self.peek_at(at) == .Keyword("mut"):
+                at += 1
+            if not is_name(self.peek_at(at)): return False
+            match self.peek_at(at + 1):
+                case .Punct(","):
+                    if self.peek_at(at + 2) == .Punct(")"): return True
+                    at += 2
+                case .Punct(":" | ")"): return True
+                case _: return False
+
+    ## `scores, ref rooms`, what `at_names_alone` saw.
+    def names_alone(ref self) -> (list[Expr], list[WithName]) fails Diagnostic:
+        mut items = list[Expr]()
+        mut names = list[WithName]()
+        while True:
+            at = self.span()
+            is_mut = self.eat_ref("a `lock` name")
+            named = self.span()
+            name = self.name("the name of a `shared` value")?
+            items.append(Expr(kind=.Name(name), span=named))
+            names.append(WithName(name=name, is_mut=is_mut, span=at.to(named)))
+            if not self.eat_punct(",") or self.peek() == .Punct(")"): return items, names
+
+    ## What a `with` or a `lock` holds and what it names them, in brackets of its own or not, where a
+    ## comma may end them.
+    def with_items(ref self, bracketed: bool) -> (list[Expr], list[WithName]) fails Diagnostic:
+        if self.at_keyword("ref"):
+            fail Diagnostic(
+                message="`ref` goes before the name after `as`",
+                span=self.span(),
+                help="write `rooms[name] as ref room`. A `lock` of plain names needs no `as`: `lock ref scores:`",
+            )
+        mut items = [self.expr()?]
+        while self.eat_punct(","):
+            items.append(self.expr()?)
+        mut names = list[WithName]()
+        if not self.eat_keyword("as"): return items, names
+        while True:
+            at = self.span()
+            is_mut = self.eat_ref("a `with` name")
+            name = self.name("a name after `as`")?
+            names.append(WithName(name=name, is_mut=is_mut, span=at.to(self.prev_span())))
+            if not self.eat_punct(",") or bracketed and self.peek() == .Punct(")"):
+                return items, names
+            # `with a as ref x, b as ref y:`: the next value comes with its own name.
+            if len(names) == len(items) and not self.at_with_name():
+                items.append(self.expr()?)
+                if not self.eat_keyword("as"): fail self.unexpected("`as` and a name for it")
+
+    ## Whether a `lock` block starts here, rather than something named `lock`: a name follows it, or
+    ## `ref`, or brackets that hold several values or name them.
+    def at_lock(self) -> bool:
+        return (
+            self.at_soft("lock")
+            and (
+                is_name(self.peek_at(1))
+                or self.peek_at(1) == .Keyword("ref")
+                or self.peek_at(1) == .Keyword("mut")
+                or self.brackets_name_values(1, lock=True)
+            )
+        )
+
+    ## Whether the token `ahead` opens brackets around a `with`'s values and their names, as in
+    ## `with (a as x, b as y):`: an `as` is right inside them, and the `:` right after them.
+    ## A `lock`'s need no `as`: `lock (scores, ref rooms):`.
+    def brackets_name_values(self, ahead: int, lock: bool) -> bool:
+        if self.peek_at(ahead) != .Punct("("): return False
+        mut depth = 0
+        mut names = False
+        mut at = ahead
+        while True:
+            match self.peek_at(at):
+                case .Punct("(" | "[" | "{"): depth += 1
+                case .Punct(")" | "]" | "}"):
+                    depth -= 1
+                    if depth == 0: return names and self.peek_at(at + 1) == .Punct(":")
+                case .Keyword("as"):
+                    if depth == 1:
+                        names = True
+                case .Punct(",") | .Keyword("ref" | "mut"):
+                    if lock and depth == 1:
+                        names = True
+                case .Newline | .Eof: return False
+                case _: pass
+            at += 1
+
     ## Whether a name after `as` comes next, as in `with a, b as x, y:`, rather than another
-    ## value: `ref` or `mut`, or a name and then `,` or `:`.
+    ## value: `ref` or `mut`, or a name and then `,`, `:` or `)`.
     def at_with_name(self) -> bool:
         if self.at_keyword("ref") or self.at_keyword("mut"): return True
-        return (
-            is_name(self.peek())
-            and (self.peek_at(1) == .Punct(",") or self.peek_at(1) == .Punct(":"))
-        )
+        if not is_name(self.peek()): return False
+        return match self.peek_at(1):
+            case .Punct("," | ":" | ")"): True
+            case _: False
 
 def is_name_expr(expr: Expr) -> bool:
     match expr.kind:
@@ -473,7 +629,7 @@ def assigned(stmt: Stmt) -> (str, str)?:
             if op is not None or ty is not None: return None
             name = short_text(target) else return None
             given = short_text(value) else return None
-            return (name, given)
+            return name, given
         case _: return None
 
 ## What `raise` is in Fennec, said with what was raised: an error declared with `error`, which

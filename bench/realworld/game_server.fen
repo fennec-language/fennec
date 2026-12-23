@@ -372,23 +372,23 @@ def ticker(inbox: Inbox[Note], lobby: shared Lobby, saves: Sender[Save], party: 
             case .Joined(name, to_player):
                 replies[name] = to_player
                 if len(replies) == party:
-                    lock lobby as ref current:
-                        current.open = False
+                    lock ref lobby:
+                        lobby.open = False
                     world = started(sorted(replies.keys()))
                     for avatar in world.avatars:
                         tell(replies[avatar.name], what=.Welcome(spot=avatar.spot))
             case .Ready: ready += 1
         if len(world.avatars) == 0 or ready < len(world.avatars): continue
         ready = 0
-        taken = lock lobby as ref current:
-            current.take_inputs()
+        taken = lock ref lobby:
+            lobby.take_inputs()
         views = tick(ref world, [input for _, input in taken])
-        lock lobby as ref current:
+        lock ref lobby:
             for avatar in world.avatars:
-                current.show(avatar.name, score=avatar.score)
+                lobby.show(avatar.name, score=avatar.score)
             for name, input in taken:
                 if input.leaving:
-                    current.leave(name)
+                    lobby.leave(name)
         mut staying = list[Avatar]()
         mut leaving = list[Avatar]()
         for at, avatar in enumerate(world.avatars):
@@ -423,8 +423,8 @@ def told(conn: Connection, what: Tell) fails NetError:
 
 # Hands the tick task a player's input for the next tick.
 def passed_on(lobby: shared Lobby, to_ticker: Sender[Note], name: str, input: Input) fails Closed:
-    lock lobby as ref current:
-        current.ask(name, input=input)
+    lock ref lobby:
+        lobby.ask(name, input=input)
     to_ticker.send(.Ready)?
 
 # Passes each tick's input on and its view back, and answers who's online. Gives the player's
@@ -442,8 +442,8 @@ def playing(
                 passed_on(lobby, to_ticker, name, input=Input(east=east, south=south, say=say))?
                 told(conn, replies.receive() else return None)?
             case .Who:
-                names = lock lobby as current:
-                    current.online()
+                names = lock lobby:
+                    lobby.online()
                 told(conn, .Online(names=names))?
             case .Leave:
                 passed_on(lobby, to_ticker, name, input=Input(leaving=True))?
@@ -463,16 +463,16 @@ def attend(
     name = match json.loads[Ask](first)?:
         case .Join(joining): joining
         case _: return False
-    joined = lock lobby as ref current:
-        current.join(name)
+    joined = lock ref lobby:
+        lobby.join(name)
     if not joined: return False
     with channel[Tell](size=4) as replies:
         to_ticker.send(.Joined(name=name, replies=replies.sender()))?
         welcome = replies.receive() else return False
         told(conn, welcome)?
         mut bye = playing(conn, lobby, to_ticker, replies, name) except why:
-            lock lobby as ref current:
-                current.dropped.append(f"{name}: {why}")
+            lock ref lobby:
+                lobby.dropped.append(f"{name}: {why}")
             None
         if bye is None:
             # A client that hung up or went wrong leaves at the next tick, and the rest play on.
@@ -488,8 +488,8 @@ def attend(
 def admit(server: Server, lobby: shared Lobby, to_ticker: Sender[Note]):
     for conn in parallel(server):
         last = attend(conn, lobby, to_ticker) except why:
-            lock lobby as ref current:
-                current.dropped.append(f"a connection: {why}")
+            lock ref lobby:
+                lobby.dropped.append(f"a connection: {why}")
             False
         if last: break
 
@@ -524,7 +524,7 @@ def text_mixed(hash: int, text: str) -> int:
 # Where a client heads: a direction that changes every 8 ticks.
 def steer(number: int, turn: int) -> (int, int):
     seed = next(number * 7_919 + turn // 8)
-    return (below(seed, top=3) - 1, below(next(seed), top=3) - 1)
+    return below(seed, top=3) - 1, below(next(seed), top=3) - 1
 
 # What a client says this tick, now and then.
 def chatter(number: int, turn: int) -> str:
@@ -670,8 +670,8 @@ def main(
         with sqlite.open(fs, path)? as db:
             made(db)?
             played = run_instance(net, server=server, lobby=lobby, db=db)?
-            dropped = lock lobby as current:
-                current.dropped
+            dropped = lock lobby:
+                lobby.dropped
             lines = report(played, db=db, dropped=dropped)?
         for leftover in [path, f"{path}-wal", f"{path}-shm"]:
             if fs.exists(leftover)?:

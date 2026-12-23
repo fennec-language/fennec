@@ -216,6 +216,8 @@ impl HoldsSpan for Graph {
 tables! {
     cases: BTreeMap<(u32, u32), String>,
     float_sums: BTreeSet<(u32, u32)>,
+    whole_floats: BTreeSet<(u32, u32)>,
+    field_calls: BTreeSet<(u32, u32)>,
     sized_sums: BTreeMap<(u32, u32), bool>,
     defaults: BTreeMap<(u32, u32), Vec<(String, Expr)>>,
     generator_types: BTreeMap<(u32, u32), String>,
@@ -402,6 +404,12 @@ pub(crate) struct Checker {
     pub(crate) cases: BTreeMap<(u32, u32), String>,
     /// The calls to `sum` of floats with no start, which start at `0.0`.
     pub(crate) float_sums: BTreeSet<(u32, u32)>,
+    /// The whole numbers written out where a `float` or an `f32` goes, by their spans: `5` in
+    /// `speed: float = 5`, which is `5.0` once it's written in.
+    pub(crate) whole_floats: BTreeSet<(u32, u32)>,
+    /// The calls of a function a field holds, by their spans: `button.on_click()`, which is
+    /// `on_click = button.on_click` and then `on_click()` once it's written in.
+    pub(crate) field_calls: BTreeSet<(u32, u32)>,
     /// The sums of sized numbers with no start written, and whether theirs is a float's zero.
     pub(crate) sized_sums: BTreeMap<(u32, u32), bool>,
     /// The defaults each call leaves out.
@@ -620,8 +628,8 @@ impl Checker {
         checker
     }
 
-    /// `new`, but not yet looking for library types used without their import.
-    fn with_imports_unchecked(module: &Module) -> Self {
+    /// The library with `module`'s own declarations added.
+    fn program_of(module: &Module) -> Program {
         let mut program = library().clone();
         program.add(module, false);
         // The library's functions as this program runs them, rewritten as its own code is.
@@ -630,6 +638,12 @@ impl Checker {
                 entry.def = crate::program::Held::Own(std::sync::Arc::new(def.clone()));
             }
         }
+        program
+    }
+
+    /// `new`, but not yet looking for library types used without their import.
+    fn with_imports_unchecked(module: &Module) -> Self {
+        let mut program = Self::program_of(module);
         let mut diagnostics = std::mem::take(&mut program.problems);
         diagnostics.extend(crate::privacy::top_level_underscores(module));
         Checker {
@@ -641,6 +655,8 @@ impl Checker {
             typed: BTreeMap::new(),
             cases: BTreeMap::new(),
             float_sums: BTreeSet::new(),
+            whole_floats: BTreeSet::new(),
+            field_calls: BTreeSet::new(),
             sized_sums: BTreeMap::new(),
             defaults: BTreeMap::new(),
             generator_types: BTreeMap::new(),
@@ -1184,6 +1200,8 @@ impl Checker {
             test_errors: self.test_errors,
             cases: self.cases,
             float_sums: self.float_sums,
+            whole_floats: self.whole_floats,
+            field_calls: self.field_calls,
             sized_sums: self.sized_sums,
             defaults: self.defaults,
             generator_types: self.generator_types,

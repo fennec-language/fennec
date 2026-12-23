@@ -5,7 +5,7 @@
 
 use super::Driver;
 use crate::comments::is_layout;
-use crate::spacing::{BlockKind, Tok};
+use crate::spacing::{BlockKind, Tok, depths};
 use fennec_syntax::TokenKind;
 
 const JUMPS: [&str; 4] = ["return", "fail", "break", "continue"];
@@ -18,9 +18,14 @@ pub(super) fn inline_body(toks: &[Tok<'_>], kind: BlockKind) -> Option<usize> {
     let is_bench = first.text == "bench" && toks.get(1).is_some_and(|tok| tok.text.starts_with('"'));
     // In a type's body, a word with `:` straight after it is a field, as in `for: Target`.
     let field = kind == BlockKind::TypeBody && words.clone().next().is_some_and(|tok| tok.text == ":");
+    // `lock` is a name anywhere else, and only its block has another name straight after it.
+    let is_lock = first.kind == TokenKind::Name
+        && first.text == "lock"
+        && toks.get(1).is_some_and(|tok| tok.kind == TokenKind::Name || tok.text == "ref");
     let opens_block =
         matches!(first.text, "def" | "if" | "elif" | "else" | "while" | "for" | "with" | "test") && !field
             || is_bench
+            || is_lock
             || first.text == "case" && kind == BlockKind::MatchBody;
     if !opens_block || toks.last().is_some_and(|tok| tok.text == ":") {
         return None;
@@ -43,21 +48,6 @@ pub(super) fn except_value(toks: &[Tok<'_>]) -> Option<usize> {
         .position(|(tok, depth)| *depth == 0 && tok.kind == TokenKind::Keyword && tok.text == "except")?;
     let colon = top_level_colons(toks).find(|&at| at > except)?;
     (colon + 1 < toks.len()).then_some(colon)
-}
-
-/// How many brackets are open at each token, its own included.
-fn depths(toks: &[Tok<'_>]) -> Vec<usize> {
-    let mut depth = 0_usize;
-    toks.iter()
-        .map(|tok| {
-            match tok.text {
-                "(" | "[" | "{" if tok.kind == TokenKind::Punct => depth += 1,
-                ")" | "]" | "}" if tok.kind == TokenKind::Punct => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth
-        })
-        .collect()
 }
 
 fn top_level_colons<'t>(toks: &'t [Tok<'_>]) -> impl DoubleEndedIterator<Item = usize> + 't {

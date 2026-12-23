@@ -38,6 +38,18 @@ const LEX_CASES: &[(&str, &str)] = &[
     ("fstring_lone_close", "x = f\"a}b\"\n"),
     ("fstring_parts", "x = f\"{{a}} {b=} {c:>8.2f} {d[1]:,} {f(x)[0]} \\t\\{ {g({1: 2})} {h:}\"\n"),
     ("fstring_quote_inside", "x = f\"{f(\\\"x\\\")}\"\n"),
+    (
+        "fstring_strings_inside",
+        "x = f\"{d[\"a }: b\"]:>5} {f\"{d[\"k\"]}{{\" + r\"\\\" + bar\"x\" + g(\"a\\\"}\")} é{t\"{a}\"=}\"\n",
+    ),
+    ("fstring_quote_escaped_late", "x = f\"{a} {f(1, \\\"x\\\", {2}) + b[\\\"y\\\"]}\"\n"),
+    ("fstring_quote_escaped_open", "x = f\"{f(\\\"x\\\"\n"),
+    ("triple_quote_escaped", "x = f\"\"\"\n    {d[\\\"k\\\"]}\n    \"\"\"\n"),
+    ("based_numbers", "x = 0xFF8800 + 0b1010 + 0xff_ff + 0x_1 + 0x7fff_ffff_ffff_ffff + 0b\n"),
+    ("hex_empty", "x = 0x\n"),
+    ("hex_bad_digit", "x = 0xFG\n"),
+    ("hex_too_big", "x = 0x8000_0000_0000_0000\n"),
+    ("binary_bad_digit", "x = 0b1_2\n"),
     ("fstring_empty", "x = f\"\"\ny = f\"{}\"\n"),
     ("unexpected", "x = 1 ! 2\n"),
     ("unexpected_dollar", "x = $\n"),
@@ -77,6 +89,10 @@ const PARSE_CASES: &[(&str, &str)] = &[
         "x += 1\nx -= 1\nx *= 2\nx /= 2\nx //= 2\nx %= 3\nx **= 2\nx &= 1\nx |= 1\nx ^= 1\nx <<= 1\nx >>= 1\n",
     ),
     ("pub_field", "struct A:\n    pub x: int\n"),
+    (
+        "optional_function",
+        "struct A:\n    f: ((int) -> str)? = None\n    g: (((int) -> str))\n    h: ((int) -> str,)\n",
+    ),
     ("export_field", "export struct A:\n    export x: int\n"),
     ("pub_def", "pub def f():\n    pass\n\nstruct A:\n    pub def g(self):\n        pass\n"),
     ("default_field_first", "struct P:\n    a = 1\n    b: int\n"),
@@ -103,7 +119,32 @@ const PARSE_CASES: &[(&str, &str)] = &[
     ("except_in_an_argument", "def f():\n    h(g() except Bad(): 0)\n"),
     ("except_after_else", "def f():\n    x = g() else 1 except why:\n        pass\n"),
     ("except_in_a_sum", "def f():\n    x = 1 + g() except why:\n        pass\n    return x\n"),
-    ("lock_needs_names", "def f(a: shared A):\n    lock a:\n        pass\n"),
+    ("lock_needs_names", "def f(a: shared A):\n    lock a.b:\n        pass\n"),
+    (
+        "lock_names_alone",
+        "def f(a: shared A, b: shared A):\n    lock a:\n        pass\n    lock ref a:\n        pass\n    lock (\n        a,\n        ref b,\n    ):\n        pass\n    z = lock ref a, b: 1\n    lock (ref a): pass\n",
+    ),
+    ("lock_ref_before_as", "def f(a: shared A):\n    lock ref a as b:\n        pass\n"),
+    ("lock_mut", "def f(a: shared A):\n    lock mut a:\n        pass\n"),
+    ("lock_called", "def f(a: A):\n    lock(a, b)\n    lock(a):\n        pass\n"),
+    (
+        "with_brackets",
+        "def f():\n    with (\n        a() as x,\n        b as ref y,\n    ):\n        pass\n    with (a as x): pass\n    lock (a as x, b as ref y): pass\n    with (a, b as x, y): pass\n    with (a, b) as x: pass\n    z = lock (a as x): x\n",
+    ),
+    (
+        "values_with_commas",
+        "def f(xs: list[int]) -> (int, int):\n    a, b = b, a\n    (a, b) = a if c else b, 2\n    a, b = g() else 1, 2\n    a, b = lock xs as held: held\n    a, b = g() else (return 1), 2\n    if a: return 1, 2\n    return xs[0], f(1, 2)\n",
+    ),
+    ("values_with_commas_after_none", "def f():\n    return 1,\n"),
+    ("values_with_commas_after_names", "def f():\n    a, b = 1, 2,\n"),
+    ("values_with_commas_one_name", "def f():\n    a = 1, 2\n"),
+    ("values_with_commas_typed_name", "def f():\n    a: (int, int) = 1, 2\n"),
+    ("values_with_commas_mut_name", "def f():\n    mut a = 1, 2\n"),
+    ("values_with_commas_after_return", "def f():\n    a, b = g() else return 1, 2\n"),
+    ("values_with_commas_after_fail", "def f():\n    a = g() else fail 1, 2\n"),
+    ("lists_repeated", "a = [0] * 3\nb = [[0] * 3] * n\n"),
+    ("with_brackets_missing_name", "def f():\n    with (a as x, b):\n        pass\n"),
+    ("with_brackets_call", "def f():\n    lock(a)\n    with (a as x) as y:\n        pass\n"),
     ("named_pattern", "def f(p: P):\n    match p:\n        case P(y=b, x=_): b\n        case .Q(): 1\n"),
     ("named_pattern_mixed", "def f(p: P):\n    match p:\n        case P(x=a, b): a\n"),
     ("named_pattern_twice", "def f(p: P):\n    match p:\n        case P(x=a, x=b): a\n"),
@@ -285,6 +326,10 @@ test \"any list\" for items: list[int], n: int:
 /// Small programs that reach the checker's errors about written types, and the places
 /// types are written.
 const CHECK_CASES: &[(&str, &str)] = &[
+    (
+        "method_named_as_a_field",
+        "struct Tank:\n    size: int\n\n    def size(self) -> int:\n        return 1\n\nstruct Pipe:\n    wide: int\n\nextend Pipe:\n    def wide(self) -> int:\n        return 2\n",
+    ),
     // `Result` is gone: what can fail says so with `fails`.
     ("result_type_gone", "error Bad:\n    why: str\n\ndef half(n: int) -> Result[int, Bad]:\n    return n\n"),
     // A program's own `Heap`, which isn't generic, where std's `PriorityQueue` holds its own
@@ -709,6 +754,7 @@ const CHECK_KINDS: &[&str] = &[
     "isn't a type",
     "can't be extended",
     "already has a method called",
+    "so no method can be",
     "so its extension names its type parameters",
     "so its extension takes no type parameters",
     "type in brackets",

@@ -1,0 +1,28 @@
+# Several values given back, or swapped, need no brackets.
+
+## The lowest and highest score, or zeros when there are none.
+def bounds(scores: list[int]) -> (int, int):
+    if len(scores) == 0: return 0, 0
+    return min(scores), max(scores)
+
+## The `n`th Fibonacci number, by moving a pair along.
+def fibonacci(n: int) -> int:
+    mut now = 0
+    mut next = 1
+    for _ in range(n):
+        now, next = next, now + next
+    return now
+
+def main(stdout: Stdout):
+    low, high = bounds([31, 7, 12])
+    stdout.print(low, high, bounds([]))
+    stdout.print([fibonacci(n) for n in range(10)])
+
+    mut front = ["wall", "door"]
+    mut back = ["sky"]
+    front, back = back, front
+    stdout.print(front, back)
+
+    # A tuple kept under one name has its brackets.
+    point = (3, 4)
+    stdout.print(point)

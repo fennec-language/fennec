@@ -35,7 +35,7 @@ def cell_of(at: DVec3) -> int:
 def kept(at: float, speed: float, radius: float) -> (float, float):
     if at < radius: return (radius, -speed * BOUNCE if speed < 0.0 else speed)
     if at > BOX - radius: return (BOX - radius, -speed * BOUNCE if speed > 0.0 else speed)
-    return (at, speed)
+    return at, speed
 
 # Moves every ball for one step, under gravity, and keeps it in the box.
 def integrate(ref positions: list[DVec3], ref velocities: list[DVec3], radii: list[float]):

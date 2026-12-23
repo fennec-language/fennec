@@ -90,7 +90,7 @@ fn lexer_errors_after_wide_characters_point_at_their_bytes() {
             27,
             "this line is indented less than the closing `\"\"\"`",
         ),
-        ("x = f\"\"\"\n    🦊 {\"q\"}\n    \"\"\"", 19, 20, "a `\"` can't go inside `{}` in a string"),
+        ("x = f\"\"\"\n    🦊 {\"q\"\n    \"\"\"", 18, 18, "this `{` isn't closed on its line"),
     ];
     for (source, start, end, message) in cases {
         let error = fennec_syntax::parse(&format!("{source}\n"))

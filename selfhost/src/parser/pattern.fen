@@ -148,7 +148,7 @@ extend Parser:
                 args.append(self.pattern()?)
                 if not self.eat_punct(","): break
             _ = self.expect_punct(")")?
-        return (args, fields)
+        return args, fields
 
 def literal(kind: ExprKind, span: Span) -> Pattern:
     return .Literal(Expr(kind=kind, span=span))

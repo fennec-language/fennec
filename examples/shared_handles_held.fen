@@ -18,34 +18,34 @@ struct Hub:
 
 ## Notes a room and who joined it, under the hub's lock: what's stored last stays in the hub.
 def joined(hub: shared Hub, room: shared Room, name: str, names: list[str]):
-    lock hub as ref current:
-        current.names.append(name)
-        current.rooms.append(room)
-        current.last = name
-        current.count += len(names)
-        current.rooms.append(room)
-        current.all = names
+    lock ref hub:
+        hub.names.append(name)
+        hub.rooms.append(room)
+        hub.last = name
+        hub.count += len(names)
+        hub.rooms.append(room)
+        hub.all = names
 
 ## How many rooms the hub holds, from a copy taken under its lock.
 def rooms_in(hub: shared Hub) -> int:
     mut rooms: list[shared Room] = []
-    lock hub as current:
-        rooms = current.rooms
+    lock hub:
+        rooms = hub.rooms
     return len(rooms)
 
 ## Adds a name to the hub's names, and changes its first, under its lock.
 def added(hub: shared Hub, who: str):
-    lock hub as ref current:
-        current.names.append(f"{who}, long enough to need a block of its own")
-        current.names[0] = f"changed by {who}"
+    lock ref hub:
+        hub.names.append(f"{who}, long enough to need a block of its own")
+        hub.names[0] = f"changed by {who}"
 
 ## Holds the room in a list of its own, under the hub's lock, again and again.
 def noted_room(hub: shared Hub, room: shared Room, turns: int):
     mut kept: list[shared Room] = []
     for turn in range(turns):
-        lock hub as ref current:
+        lock ref hub:
             kept.append(room)
-            current.count += 1
+            hub.count += 1
         if len(kept) > 4:
             kept.clear()
 
@@ -53,9 +53,9 @@ def noted_room(hub: shared Hub, room: shared Room, turns: int):
 def noted_hub(hub: shared Hub, room: shared Room, turns: int):
     mut kept: list[shared Hub] = []
     for turn in range(turns):
-        lock room as ref current:
+        lock ref room:
             kept.append(hub)
-            current.count += 1
+            room.count += 1
         if len(kept) > 4:
             kept.clear()
 
@@ -66,8 +66,8 @@ def main(stdout: Stdout) fails Crashed:
     shared shut = Room(name="a shut room", open=False, count=0)
     shared hub = Hub(rooms=[], names=[], last="nothing yet", all=[], count=0)
     joined(hub, room=room, name="Ada", names=["Ada", "Grace"])
-    lock hub as current:
-        stdout.print(current.last, current.names, current.all, current.count, len(current.rooms))
+    lock hub:
+        stdout.print(hub.last, hub.names, hub.all, hub.count, len(hub.rooms))
     # Each room under its own lock, and the open ones gathered.
     mut open: list[shared Room] = []
     for each in [room, shut]:
@@ -82,13 +82,13 @@ def main(stdout: Stdout) fails Crashed:
         pass
     with launch(() => added(hub, who="another task"))?:
         pass
-    lock hub as current:
-        stdout.print(current.names)
+    lock hub:
+        stdout.print(hub.names)
     # Two tasks, each holding one lock while it holds the other value.
     with launch(() => noted_room(hub, room=room, turns=2000))?:
         with launch(() => noted_hub(hub, room=room, turns=2000))?:
             pass
-    lock hub as current:
-        stdout.print(current.count)
-    lock room as current:
-        stdout.print(current.count)
+    lock hub:
+        stdout.print(hub.count)
+    lock room:
+        stdout.print(room.count)

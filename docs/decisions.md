@@ -317,6 +317,9 @@ Where a twin's standard library choice measures something Fennec doesn't do, lik
 **A literal takes the type it's going into, and is checked to fit at compile time.** `speed: f32 = 1.5` needs nothing more, and `pixel: u8 = 300` is a compile error. With nothing to go by, a literal is an `int` or a `float`, as today. That holds for names, parameters, returns, the other side of an operator, and the items of list, set, dict and tuple literals, and sets, dicts and tuples hold each as its type.
 *Why:* There's nothing new to write, and a value that can't fit is caught before the program runs.
 
+**A whole number written out is a `float` where one goes (2026-12-22):** `Vec3(x=3, y=4)`, `distance > 5`, `16.0 / 9`, `[0, 0.5, 1]`. It's worked out as if it were written `5.0`, so nothing converts while the program runs, and one a `float` can't hold exactly is a compile error. An `int` in a name, or one a call gives back, still never mixes with a `float`. Before, `16.0 / 9` was refused too.
+*Why:* Every whole number in game code needed a `.0`, which said nothing the type beside it didn't. What's worth stopping is a count turning into a float out of sight, and a number written on the line isn't out of sight.
+
 **Conversions are always written, in two forms.** `u8(x)` stops the program if `x` doesn't fit, since that's a bug. `u8.from(x)?` and `u8.parse(text)?` fail cleanly, for anything from outside, and the standard library's decoders use only those. Mixing types, like `i32 + i64`, is a compile error that says to convert one side, and widening, like `i64(small)`, is written too. `u8.from(x)?` and `u8.parse(text)?` are written in Fennec, for every integer size.
 *Why:* Automatic mixing is where C and C++ get subtle bugs, and the two forms keep a bug apart from bad input, so a packet with too big a number can't stop a server.
 
@@ -405,6 +408,8 @@ sorted(scores)       # error: the result is ignored
 _ = sorted(scores)   # fine
 ```
 *Why:* A function that returns something usually returns the point of calling it.
+
+Letting a call that may have done something else drop its value, `names.pop()` or `db.execute(...)?` with no `_ =`, was built and turned down on 2026-12-22. What comes back is always caught, so a line says when it throws something away.
 
 **`copy(x, field=...)` makes a changed copy,** and re-runs any `where` rules on the fields it changes. `list(iterable)` builds a list, as in Python.
 ```fennec
@@ -710,6 +715,9 @@ def report(shapes: list[Shape], stdout: Stdout):
 
 **There's no run-time open set.** There are no boxed, dynamically dispatched interface values, and that's a hard no. Every type is known at compile time, since the whole program is compiled, Den packages included, and plugins or scripts loaded at run time aren't a thing.
 *Why:* The goal is as many facts as possible about a program at compile time.
+
+**A function in a field is called as a method is (2026-12-22):** `button.on_click(at)`, where it had to be given a name first, `on_click = button.on_click`. So a field and a method of one type can't share a name, and an `extend` can't add one that does. A field that may hold no function is `((int) -> str)?`, and is called once it's been checked.
+*Why:* `button.on_click(at)` is what anyone writes, and a game's buttons, rules and timers all hold functions. Rust's `(button.on_click)(at)` tells the two apart with brackets; one name for one thing needs none.
 
 **Mixed types are a union or an `enum`; kinds other kits add go through function values.** A list that holds different existing types is a list of a union, `list[Circle | Square]`, and a list of new cases is a list of an enum. Either way each element is inline with a one-byte tag, and `match` compiles to a jump table. Other kits add kinds through a struct with function fields, all compiled into the one program.
 
@@ -1100,13 +1108,16 @@ A big program that wants walls between its own parts splits into local kits in o
 **There's no top-level shared state.** A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability.
 *Why:* A function's signature then says what shared state it can touch, so nobody has to read its body to find out.
 
-**A `shared` value is reached only inside `lock`.** `lock x as s:` reads, and many tasks can read at once. `lock x as ref s:` changes it, one task at a time. Any way out of the block releases it. `return`, `break` and `continue` keep the changes made so far, and a crash, a `fail` or a `?` undoes them, as below. There's no upgrading a read to a write, and a `lock` inside another is a compile error: take them together in one. This replaces `with x as ref y:` for locking, which is refused, with a fix to `lock`.
+**A `shared` value is reached only inside `lock`.** `lock scores:` reads, and many tasks can read at once. `lock ref scores:` changes it, one task at a time. Any way out of the block releases it. `return`, `break` and `continue` keep the changes made so far, and a crash, a `fail` or a `?` undoes them, as below. There's no upgrading a read to a write, and a `lock` inside another is a compile error: take them together in one. This replaces `with x as ref y:` for locking, which is refused, with a fix to `lock`.
 ```fennec
 def record(scores: shared Scores, name: str, points: int):
-    lock scores as ref current:
-        current.best[name] = points
+    lock ref scores:
+        scores.best[name] = points
 ```
 *Why:* The block shows exactly how long the lock is held, and code can't touch the value without it.
+
+**A `lock` needs no second name (2026-12-22).** `lock scores:` and `lock ref scores:` hold it under its own name, which in the block is the value and not the `shared` one around it. `lock rooms[name] as ref room:` names one reached by a path, and `as` may still give any other a name, as `lock source, target as ref payer, ref payee:`. `ref` goes with each name.
+*Why:* Nearly every `lock` made up a word for what already had one, `current`, `held` or `inner`, and the block then read as if it were about something else. The `shared` name can't be used inside its own lock anyway, so nothing is lost by it meaning what's held.
 
 **Nothing waits inside a lock.** No channel send or receive, pool take, network call, `clock.sleep`, `parallel`, `lend`, or end of a `with launch`, traced across the whole program. Printing and local files are fine. This replaces the rule that I/O inside a lock only makes it slow: network calls now count as waiting.
 *Why:* A lock held while waiting on another task, or on a stalled client, can freeze every task, so the rule is to wait first, then lock.
@@ -1139,11 +1150,11 @@ with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
 **A task's failure comes out where its `with launch` ends, and a crash comes out as `Crashed`.** A crash ends only its own task, and the HTTP server answers that request with a 500.
 *Why:* A parent, like a pool's keeper, has to see a child die to replace it, and one bad request shouldn't stop a server.
 
-**A crash inside `lock x as ref s:` rolls back the block's writes.** The compiler saves the old value before each write, and on a crash the runtime puts them back in reverse order, then releases the lock. A `fail` or `?` does too, below. The compiler skips the saves where it proves the block can't crash, and values taken out are freed when the block ends. There's no new syntax, no new failure type and no poisoned lock. This replaces the rule that a crash while holding a `ref` lock stops the program.
+**A crash inside `lock ref x:` rolls back the block's writes.** The compiler saves the old value before each write, and on a crash the runtime puts them back in reverse order, then releases the lock. A `fail` or `?` does too, below. The compiler skips the saves where it proves the block can't crash, and values taken out are freed when the block ends. There's no new syntax, no new failure type and no poisoned lock. This replaces the rule that a crash while holding a `ref` lock stops the program.
 *Why:* Nobody ever sees a half-change, and one crashing task no longer takes everything else down with it.
 This is one general piece that undoes the writes in a block. Other uses wait until a real program asks for them, like a failing function leaving its `ref` arguments unchanged, or undo in a game.
 
-**A `fail` or `?` leaving `lock ... as ref` rolls back the block's changes, as a crash does,** so a write lock either finishes or has no effect, as a database transaction does. `return`, `break` and `continue` keep the changes.
+**A `fail` or `?` leaving a `lock ref` rolls back the block's changes, as a crash does,** so a write lock either finishes or has no effect, as a database transaction does. `return`, `break` and `continue` keep the changes.
 - Rollback covers one `lock` statement, including all the values locked together in it.
 - Local variables and output aren't rolled back.
 - To keep a change and still fail, decide inside the lock and `fail` after it.
@@ -1265,6 +1276,14 @@ Tests comparing against pinned outputs sort output from parallel bodies, and hea
 *Why:* Biased counts make it safe, so the restriction no longer buys anything.
 
 ## Syntax
+
+**Several values need no brackets after `return` or beside several names (2026-12-22):** `return low, high` and `front, back = back, front`, as in Python, and `fennec fmt` writes them so. A tuple kept under one name keeps its brackets, `point = (3, 4)`, and so does one after `yield`, as an argument or in a collection.
+- `low, high = f() else return 0, 1` is refused, since what's after the comma could be `return`'s or `high`'s, and brackets say which.
+- A comma with nothing after it is refused, where Python makes a tuple of one value.
+*Why:* Reading two values, `low, high = bounds(scores)`, never needed brackets, so the other side matches. Python's `x = 1,` and `x = 1, 2` are typing mistakes far more often than tuples, so one name doesn't get the short form.
+
+**A `with` or a `lock` of several things can go in brackets (2026-12-22):** `with (a as x, b as y):`, over several lines with a comma after the last, as in Python. They change nothing: it's the same statement as one without them. `fennec fmt` writes them when the statement is too long for a line and takes them off when it isn't, so there's one way it looks.
+*Why:* A long `with` broke inside its calls, and read as `)? as left, launch(` down the page, with what each part was called hard to find.
 
 **Not added for now: `filter`, `where`, `->`, `char`, pipes or range types.** That's `units.filter(is_alive)` and `units.where(...)`, where a comprehension or generator already says it, `target_id->health` for following an `Id`, and a `char` type. `where` rules on fields stay, and so does `->` in signatures.
 
@@ -1392,7 +1411,17 @@ kind = match tok:
 
 *Why:* An or-pattern says once what several arms would repeat, and a guard keeps a condition in the arm it belongs to. Neither costs anything at run time.
 
-**`"  " * depth` repeats a string.** It's `str`'s own `def *`.
+**`"  " * depth` repeats a string, and `[0] * 100` a list.** Each is the type's own `def *`. A list's gives each item a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own, where Python's rows are one list. Lists joined 2026-12-22.
+
+**A number can be written in hex or binary (2026-12-22):** `0xFF8800` and `0b1010`, with `_` between digits, for colors, masks and flags. It's a whole number like any other. There's no `0o` form: octal is for file modes alone, and is misread elsewhere.
+
+**A string goes inside an f-string's `{}` (2026-12-22):** `f"{names["fox"]} is here"`, as in Python since 3.12, f-strings in it included. A `{}` still opens and closes on one line. A `\"` there is refused, with the change that takes the `\` out.
+
+**A format can start with a width (2026-12-22):** `{name:<12}`, `{score:>6}`, `{title:-^20}`, `{day:02}` and `{price:>8.2f}`, as in Python, before the `,`, `.N`, `f` and `d` there were. It replaces the rule that a format has no width.
+- Anything that can be shown takes one, not only text and numbers.
+- A width is written out, from 1 to 9,999: for one that's worked out there's `rjust`, `ljust` and `center`.
+- Zeros go after a number's sign, so `0` with a side, or with `,`, is refused, and so are zeros on text.
+*Why:* Python programmers and AI write all four from habit, each says what it does, and each was an error whose fix was longer to read.
 
 **Fields may be named any word, keywords included; locals and functions can't be keywords.** `type: str`, `user.type` and `User(type="admin")` all work, since a field name is unambiguous where it's declared, after a dot and before `=`. This replaces the rule that field names can't be keywords.
 *Why:* Structs mirror the wire format, and real formats use keys like `type`, `class` and `from`. Locals and functions stay as Python has them, where a name that's sometimes a keyword would be harder to read.

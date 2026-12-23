@@ -10,7 +10,7 @@ struct Cell:
 
 # A key whose text is long enough to be a block of its own, inside the key's block.
 def pair(at: int) -> (int, str):
-    return (at, f"key number {at}, long enough for a block")
+    return at, f"key number {at}, long enough for a block"
 
 def cell(at: int) -> Cell:
     return Cell(x=at, name=f"cell number {at}, long enough for a block")

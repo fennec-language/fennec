@@ -478,7 +478,7 @@ impl FnCx<'_> {
         ) {
             self.error(
                 Diagnostic::new(format!("this `with` takes another lock {held}"), first.span).with_help(
-                    "a lock body takes only the locks of `shared` values its locked ones hold: lock these together in one `with`, like `with a as ref x, b as ref y:`",
+                    "a lock body takes only the locks of `shared` values its locked ones hold: lock these together in one `lock`, like `lock ref a, ref b:`",
                 ),
             );
         }
@@ -718,7 +718,7 @@ impl FnCx<'_> {
         }
         let handle = fennec_syntax::dotted(object).unwrap_or_else(|| "a handle".to_owned());
         self.error(Diagnostic::new(format!("{what} locks `{handle}` {held}"), object.span).with_help(
-            "a lock body takes only the locks of `shared` values its locked ones hold: lock these together in one `with`, like `with a as ref x, b as ref y:`, and use the names it gives",
+            "a lock body takes only the locks of `shared` values its locked ones hold: lock these together in one `lock`, like `lock ref a, ref b:`",
         ));
     }
 

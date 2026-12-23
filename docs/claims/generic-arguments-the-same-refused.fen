@@ -5,12 +5,12 @@ struct Pool[T]:
     items: list[T]
 
 def fill(items: shared list[int?]):
-    lock items as ref inner:
-        inner.append(None)
+    lock ref items:
+        items.append(None)
 
 def size(pool: shared Pool[int?]) -> int:
-    lock pool as current:
-        return len(current.items)
+    lock pool:
+        return len(pool.items)
 
 def main(stdout: Stdout):
     shared numbers = [1, 2]

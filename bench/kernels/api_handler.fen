@@ -250,7 +250,7 @@ def handle(ref service: Service, text: str) -> (int, str):
     out = out + "Content-Type: application/json\r\n"
     out = out + f"Content-Length: {len(response.body)}\r\n\r\n"
     out = out + response.body
-    return (response.status, out)
+    return response.status, out
 
 # The end of a day: what the users spent, who orders most, and how often each route was asked
 # for, which then starts again from nothing.

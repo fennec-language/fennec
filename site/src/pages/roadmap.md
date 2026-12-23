@@ -36,7 +36,7 @@ description: What Fennec does today, what's being built next, and the design que
 - A compile error for ignoring a returned value, with `_ = call()` to mean it, and for `_ = f()` on a call that can fail. `xs.get(i)` for an index that might not be there. `main` returning an exit code.
 - t-strings, `t"..."`, which keep the text apart from the values, and `LiteralStr`, text written in the source.
 - `parallel` over collections, streams and a server's connections, on every core, with reductions that combine in a fixed order. Each server round closes its connection when it ends, a failure passing up stops the server, and a crash ends only its own round.
-- `shared T` and `lock`, with lock order checked across the whole program and no waiting inside a lock. A crash, `fail` or `?` inside `lock x as ref` rolls back, so nobody sees a half-change.
+- `shared T` and `lock`, with lock order checked across the whole program and no waiting inside a lock. A crash, `fail` or `?` inside `lock ref` rolls back, so nobody sees a half-change.
 - `with launch(...)`, a task beside you until its block ends, and bounded channels, `Channel`, `Inbox` and `Sender`, natively. Pools, `pool[T]` in `std.concurrent`, which lend each item to one block at a time, as `postgres.connect` does with its connections.
 - Sized numbers from `i8` to `u64` and `f32`, natively, each operation checked against its size, with `wrapping_` and `saturating_` add, sub and mul on every integer size, with literals taking the size they go into and `u8.from(x)?` and `u8.parse(text)?` for numbers from outside.
 - Notes on errors, so a cleanup that fails after a failure hides neither one.

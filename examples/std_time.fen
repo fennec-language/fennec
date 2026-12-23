@@ -19,7 +19,7 @@ def steps_due(carried: Duration, frame: Duration, step: Duration) -> (int, Durat
     while not left < step:
         left = left - step
         steps += 1
-    return (steps, left)
+    return steps, left
 
 test "frame times add up exactly" for millis: list[int]:
     total = Duration.millis(sum(millis))

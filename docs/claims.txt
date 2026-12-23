@@ -108,6 +108,10 @@ there-ten-i8-i16-i32 | runs | docs/claims/sized-types-and-their-ends.fen
 int-i64-float-f64 | runs | docs/claims/sized-types-and-their-ends.fen crates/fennec/tests/llvm/numbers.rs::i64_and_f64_build_as_int_and_float_do
 there-no-128-bit-type | refused | docs/claims/no-128-bit-or-platform-sized-refused.fen
 literal-with-nothing-go-int | refused | docs/claims/mixing-sizes-refused.fen crates/check/tests/types.rs::literals_take_the_size_they_go_into
+whole-number-written-out-float | runs | docs/claims/whole-numbers-as-floats.fen
+only-one-written-out-int | refused | docs/claims/int-name-and-float-refused.fen docs/claims/whole-numbers-as-floats.fen
+whole-number-can-be-written | runs | docs/claims/everyday-spellings.fen
+whole-number-too-big-float | refused | docs/claims/whole-number-too-big-refused.fen docs/claims/whole-numbers-as-floats.fen
 mixing-types-like-i32-i64 | refused | docs/claims/mixing-sizes-refused.fen crates/check/tests/types.rs::sized_numbers_mix_only_with_their_own_size
 widening-written-too-as-i64 | runs | examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::i64_and_f64_build_as_int_and_float_do
 gives-float-between-integers-any | runs | docs/claims/sized-arithmetic.fen examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::sized_integers_work_out_as_their_sizes_say
@@ -141,7 +145,6 @@ they-re-concrete-types-not | explains | read
 number-written-out-goes-into | runs | crates/fennec/tests/llvm/numbers.rs::a_float_written_out_takes_f32_by_an_operator_min_max_and_a_case
 each-matches-glam-own-type | runs | crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
 numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.rs::sums_of_literals_are_worked_out_in_the_size_they_go_into crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
-float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 array-t-n-holds-exactly | cost | crates/fennec/tests/llvm/memory.rs::an_array_of_numbers_allocates_nothing examples/arrays.fen
 big-one-past-about-64-kib | cost | crates/fennec/tests/llvm/memory.rs::an_array_past_64_kib_is_one_block crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
 write-one-as-list-exactly | runs | docs/claims/array-written-or-filled-with-zeros.fen
@@ -174,6 +177,8 @@ there-no-top-level-shared | refused | docs/claims/no-top-level-shared-refused.fe
 making-one-from-plain-value | refused | docs/claims/plain-value-never-becomes-shared-refused.fen
 plain-value-never-becomes-shared | refused | docs/claims/plain-value-never-becomes-shared-refused.fen crates/check/tests/safety.rs::a_plain_value_isnt_given_where_a_shared_one_goes
 reached-only-inside-lock-x | refused | docs/claims/shared-outside-its-lock-refused.fen docs/claims/lock-takes-a-whole-new-value.fen
+in-block-name-is-what-lock-holds | runs | docs/claims/lock-keeps-the-name.fen
+one-reached-by-path-takes-name | refused | docs/claims/lock-of-a-path-refused.fen docs/claims/lock-keeps-the-name.fen
 s-takes-whole-new-value | runs | docs/claims/lock-takes-a-whole-new-value.fen
 any-way-out-block-releases | runs | docs/claims/every-way-out-of-a-lock.fen
 leaving-with-return-break-continue | runs | docs/claims/every-way-out-of-a-lock.fen crates/fennec/tests/llvm/locks.rs::a_crash_in_a_lock_puts_back_what_it_changed
@@ -220,6 +225,8 @@ channel-end-channel-sender-inbox | runs | docs/claims/channel-end-leaves-its-blo
 struct-holding-something-borrowed-borrowed | refused | docs/claims/what-a-with-lends-cant-escape-refused.fen docs/claims/what-a-with-lends-inside-its-block.fen
 several-handles-in-one-with | runs | docs/claims/several-handles-in-one-with.fen examples/with_several.fen
 if-one-fails-open-ones | runs | docs/claims/several-handles-in-one-with.fen
+brackets-around-everything-with-names | runs | docs/claims/with-in-brackets.fen
+fmt-writes-with-brackets-when-long | runs | crates/fmt/tests/style.rs::a_with_too_long_for_a_line_goes_in_brackets
 with-conn-split-as-reader | outside | crates/fennec/tests/claims.rs::a_connections_reader_and_writer_are_its_two_sides_each_for_a_task
 several-names-split-what-source | runs | examples/with_several.fen
 not-built-yet-conn-split | not built
@@ -495,6 +502,11 @@ failure-of-load-text-gives | refused | crates/check/tests/errors.rs::failure_of_
 only-for-tests-anywhere-else | refused | crates/check/tests/errors.rs::failure_of_is_only_for_tests
 one-line-x-if-condition | refused | docs/claims/one-line-if-beside-else-refused.fen docs/claims/one-line-if-beside-else.fen
 fennec-fix-writes-parentheses-way | refused | crates/check/tests/errors.rs::a_one_line_if_and_a_fallback_else_need_parentheses_to_mix
+several-values-with-commas-between | runs | docs/claims/values-with-commas.fen
+brackets-around-them-say-same | runs | crates/fmt/tests/style.rs::values_a_return_or_several_names_are_given_need_no_brackets
+tuple-kept-under-one-name | refused | docs/claims/values-for-one-name-refused.fen docs/claims/values-with-commas.fen
+items-n-gives-new-list | runs | docs/claims/everyday-spellings.fen
+each-copy-own-0-3 | runs | docs/claims/everyday-spellings.fen
 taking-from-empty-collection-gives | runs | docs/claims/taking-from-a-collection.fen
 pop-at-gives-none-position | runs | docs/claims/taking-from-a-collection.fen
 dict-pop-key-gives-v | runs | docs/claims/taking-from-a-collection.fen
@@ -529,6 +541,9 @@ fennec-fix-never-adds-return | runs | crates/check/tests/returns.rs::fix_adds_no
 len-builtin-like-sum-sorted | runs | docs/claims/builtins-call-a-types-own.fen
 len-x-calls-type-def | runs | docs/claims/builtins-call-a-types-own.fen
 x-len-x-abs-value | refused | docs/claims/builtins-called-as-methods-refused.fen crates/check/tests/returns.rs::a_len_or_abs_method_on_a_value_is_refused
+function-field-holds-called-as | runs | docs/claims/functions-in-fields.fen
+one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims/functions-in-fields-refused.fen
+type-method-cant-take-name | refused | docs/claims/functions-in-fields-refused.fen
 function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
 value-shown-name-type-written | runs | docs/claims/shown-with-no-type-arguments.fen
 abs-builtin-same-way-abs | runs | docs/claims/builtins-call-a-types-own.fen
@@ -687,8 +702,13 @@ line-nothing-but-spaces-may | runs | docs/claims/blank-line-in-triple-quotes.fen
 text-right-after-opening-isnt | runs | docs/claims/strings-in-triple-quotes.fen
 when-closing-comes-after-text | runs | docs/claims/strings-in-triple-quotes.fen
 escapes-work-as-in-string | refused | crates/syntax/src/lexer.rs::a_string_in_triple_quotes_says_what_is_wrong_and_where docs/claims/strings-in-triple-quotes.fen
+inside-string-written-as-anywhere | runs | docs/claims/everyday-spellings.fen
 writes-quote-three-in-row | runs | docs/claims/strings-in-triple-quotes.fen
 cant-end-line | refused | docs/claims/triple-quotes-ending-backslash-refused.fen
+format-after-starts-with-width | runs | docs/claims/everyday-spellings.fen
+with-no-side-written-number | runs | docs/claims/everyday-spellings.fen
+character-before-side-fills-rest | runs | docs/claims/everyday-spellings.fen
+text-already-as-wide-left | runs | docs/claims/everyday-spellings.fen
 never-closed-compile-error-naming | refused | docs/claims/triple-quotes-never-closed-refused.fen
 fennec-fmt-keeps-what-between | outside | crates/fmt/tests/edges.rs::a_string_in_triple_quotes_is_kept_and_as_wide_as_its_first_line crates/lsp/tests/session.rs::names_in_and_after_a_string_in_triple_quotes_are_found
 std-sqlite-takes-them-db | runs | crates/fennec/tests/llvm/stdlib.rs::sqlite_in_tests_reads_rows_into_structs_and_names_a_column_that_does_not_fit examples/std_sqlite.fen

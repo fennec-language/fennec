@@ -52,7 +52,7 @@ impl FnCx<'_> {
         {
             let message = format!("`{handle}` is `shared`, so change it in one of its methods");
             self.error(Diagnostic::new(message, expr.span).with_help(format!(
-                "a `shared` value's methods take its lock: add a `ref self` method that makes the change, or lock it for a block with `with {handle} as ref locked:`"
+                "a `shared` value's methods take its lock: add a `ref self` method that makes the change, or lock it for a block with `lock {handle} as ref locked:`"
             )));
             return;
         }
@@ -189,7 +189,7 @@ impl FnCx<'_> {
         let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
         let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
         // `small += 1`: a number literal takes the size of what it changes.
-        let sized = matches!(current, Type::Sized(_)) && crate::expect::number_literal(value);
+        let sized = crate::expect::sizes_literals(&current) && crate::expect::number_literal(value);
         // `velocity *= 2.0`: one taken by a type's own operator takes the size it takes.
         let takes = match op {
             Some(op) if crate::expect::number_literal(value) => self.operator_takes_sized(op, &current),
@@ -242,11 +242,11 @@ impl FnCx<'_> {
             Some(written) => self.written_type(written),
             None if op.is_none() => self.declared_type(name),
             // `query += " where id = 1"` keeps a `LiteralStr` one when what's added is.
-            None if op == Some(BinOp::Add) => {
-                self.declared_type(name).filter(|ty| matches!(ty, Type::LiteralStr | Type::Sized(_)))
-            }
+            None if op == Some(BinOp::Add) => self
+                .declared_type(name)
+                .filter(|ty| matches!(ty, Type::LiteralStr) || crate::expect::sizes_literals(ty)),
             // `small -= 1`: a number literal takes the size of what it changes.
-            None => self.declared_type(name).filter(|ty| matches!(ty, Type::Sized(_))),
+            None => self.declared_type(name).filter(crate::expect::sizes_literals),
         };
         // `velocity *= 2.0`: one taken by a type's own operator takes the size it takes.
         match (op, expected) {

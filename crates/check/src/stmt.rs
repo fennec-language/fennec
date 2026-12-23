@@ -348,6 +348,7 @@ impl FnCx<'_> {
         let mut not_members = Vec::new();
         let mut paths = Vec::new();
         let mut values = Vec::new();
+        let mut written = Vec::new();
         let mut arms: Vec<Arm<'_>> = Vec::new();
         for (cond, body) in branches {
             self.narrow(&ruled_out);
@@ -373,11 +374,15 @@ impl FnCx<'_> {
             if !flow.exits {
                 paths.push(self.snapshot());
                 values.push(flow.ty);
+                let mut last = Vec::new();
+                crate::expect::given_last(body.unwrap_or_default(), &mut last);
+                written.push(last);
             }
             self.restore(&before);
         }
         self.merge(&paths);
         let ty = if otherwise.is_some() && used && !values.is_empty() {
+            self.whole_beside_floats(&written, &mut values);
             self.join_or_report(&values, span, "the branches of this `if` give")
         } else {
             Type::Unit

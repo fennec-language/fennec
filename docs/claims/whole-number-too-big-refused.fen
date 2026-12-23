@@ -1,0 +1,9 @@
+# A `float` holds every whole number up to 2 to the 53, and not the one after it.
+def main(stdout: Stdout):
+    # error: 9007199254740993 is too big to be exact as a float
+    # help: write `9007199254740993.0` for the nearest number a float holds
+    big: float = 9_007_199_254_740_993
+    # error: 16777217 is too big to be exact as an f32
+    # help: write `16777217.0` for the nearest number an f32 holds
+    small: f32 = 16_777_217
+    stdout.print(big, small)

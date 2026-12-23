@@ -18,5 +18,6 @@ def main(stdout: Stdout):
         stdout.print(holder.cell.health, holder.count)
     shared count = 0
     if holder.cell is not None:
-        lock count as ref held: held += 1
+        lock count as ref held:
+            held += 1
         stdout.print(holder.cell.health)

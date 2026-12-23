@@ -1,0 +1,13 @@
+# An `int` held in a name doesn't mix with a `float`: the error says to write `float(...)` around it.
+def main(stdout: Stdout):
+    count = 9
+    # error: can't mix int and float in `/`
+    # help: make the int a float with `float(...)`
+    ratio = 16.0 / count
+    # error: can't mix int and float in `+`
+    # help: make the int a float with `float(...)`
+    later = 1.5 + 2 + count
+    # error: `speed` should be a float, but this is an int
+    # help: convert it with `float(...)`
+    speed: float = count
+    stdout.print(ratio, later, speed)

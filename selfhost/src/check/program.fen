@@ -107,9 +107,9 @@ struct Program:
             for key in functions.keys():
                 if self.functions[key].prelude and key.startswith(methods):
                     _ = self.functions.pop(key)
+        self.types[type_def.name] = TypeInfo(kind=kind, type_def=type_def, prelude=prelude)
         for method in type_def.methods:
             self.add_method(type_def.name, method, prelude, [])
-        self.types[type_def.name] = TypeInfo(kind=kind, type_def=type_def, prelude=prelude)
 
     ## Adds an extension's methods to its type, once every type is known. Mirrors
     ## `crates/check/src/extend.rs`.
@@ -226,6 +226,18 @@ struct Program:
                 ),
             )
             return
+        declared = self.types.get(type_name)
+        if (
+            declared is not None
+            and any(field.name == method.name for field in declared.type_def.fields)
+        ):
+            self.problems.append(
+                Diagnostic(
+                    message=f"`{type_name}` has a field called `{method.name}`, so no method can be",
+                    span=method.span,
+                    help=f"rename one of them, so `.{method.name}()` means one thing",
+                ),
+            )
         self.functions[key] = FnEntry(
             function=method,
             owner=type_name,

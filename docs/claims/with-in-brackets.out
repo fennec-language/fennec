@@ -1,0 +1,11 @@
+open a
+open b
+a b
+close b
+close a
+open a
+open b
+a b
+close b
+close a
+3

@@ -20,6 +20,21 @@ impl Interp {
         expr: &'static Expr,
     ) -> Run<Value> {
         let span = expr.span;
+        // `button.on_click(3)`: the function in that field, called.
+        let field = |held: &Value| match held {
+            Value::Instance(instance) => {
+                instance.field(name).filter(|held| matches!(held, Value::Func(_))).cloned()
+            }
+            _ => None,
+        };
+        let held = match &receiver {
+            Receiver::Place(place) => self.peek_place(place, span, field)?,
+            Receiver::Value(value) => field(value),
+        };
+        if let Some(held) = held {
+            let target = self.func_target(held)?;
+            return self.invoke(target, given, expr);
+        }
         let mut args = Vec::with_capacity(given.len());
         let mut named = Vec::new();
         for arg in given {

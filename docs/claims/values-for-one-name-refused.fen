@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    # error: several values for one name go in brackets
+    # help: write them as `point = (3, 4)`
+    point = 3, 4
+    stdout.print(point)

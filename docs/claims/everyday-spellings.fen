@@ -1,0 +1,16 @@
+def main(stdout: Stdout):
+    names = {"fox": "Ash"}
+    stdout.print(f"{names["fox"]} is here")
+    stdout.print(f"""{", ".join(["a", "b"])}: {f"{names["fox"]}!"}""")
+    stdout.print(0xFF8800, 0b1010, 0xff_ff)
+
+    # Each is as Python prints it.
+    stdout.print(f"[{"ab":<5}][{7:>5}][{"ab":^5}]")
+    stdout.print(f"[{"ab":5}][{7:5}][{1.5:5}]")
+    stdout.print(f"[{"ab":-^7}][{7:02}][{-7:04}]")
+    stdout.print(f"[{"wider":3}][{3.14159:>8.2f}][{1234567:>12,}]")
+
+    slots = [0] * 5
+    mut grid = [[0] * 3] * 2
+    grid[0][1] = 7
+    stdout.print(slots, grid, [1, 2] * 2, [1] * 0)

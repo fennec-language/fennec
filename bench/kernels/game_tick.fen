@@ -87,9 +87,9 @@ def apply(ref entities: Table[Entity], ids: list[Id[Entity]], command: Command):
 # Moves one axis, bouncing off the world's edges.
 def moved(at: int, speed: int) -> (int, int):
     there = at + speed
-    if there < 0: return (-there, -speed)
-    if there >= SIZE: return (2 * (SIZE - 1) - there, -speed)
-    return (there, speed)
+    if there < 0: return -there, -speed
+    if there >= SIZE: return 2 * (SIZE - 1) - there, -speed
+    return there, speed
 
 def integrate(ref entities: Table[Entity]):
     for ref entity in entities:

@@ -714,8 +714,8 @@ export def settings(
 
 ## A URL's text, and whether it came as a `Secret`, which only then may hold a password.
 def url_text(url: str | Secret[str]) -> (str, bool):
-    if url is str: return (url, False)
-    return (url.expose_secret(), True)
+    if url is str: return url, False
+    return url.expose_secret(), True
 
 ## The password in a URL that came as a `Secret`, or `None` when it has none.
 def password_in(url: str | Secret[str]) -> Secret[str]? fails SqlError:

@@ -18,6 +18,7 @@ channel_waits.fen
 collections.fen
 collections_equality.fen
 collections_more.fen
+columns.fen
 comprehensions_native.fen
 constants_kept.fen
 constants_native.fen
@@ -58,6 +59,7 @@ formatting.fen
 fs.fen
 functions.fen
 functions_as_values.fen
+functions_in_fields.fen
 functions_more.fen
 functions_passed.fen
 game.fen
@@ -206,6 +208,7 @@ strings.fen
 struct_keys_native.fen
 structs.fen
 sum.fen
+swap_and_return.fen
 templates.fen
 test_capabilities.fen
 testing.fen
@@ -222,6 +225,7 @@ unions.fen
 values.fen
 vectors.fen
 where_rules.fen
+whole_numbers.fen
 with_in_an_except_block.fen
 with_left_from_a_loop.fen
 with_several.fen

@@ -3115,7 +3115,8 @@ impl Emit<'_, '_, '_> {
         value
     }
 
-    /// Whether the instruction being written multiplies two ints proven not negative (see `signs`).
+    /// Whether the instruction being written multiplies or divides two ints proven not negative (see
+    /// `signs`).
     fn operands_not_negative(&self) -> bool {
         self.module
             .reads
@@ -3385,6 +3386,23 @@ impl Emit<'_, '_, '_> {
         })
     }
 
+    /// A quotient or remainder of two ints proven not negative, which the machine's division gives as
+    /// it is: nothing is below zero to round down, and nothing is by -1. LLVM is told what's divided
+    /// isn't negative, as dividing by a number written out is then a multiply and a shift. A build
+    /// that checks proofs checks that neither is negative.
+    fn not_negative_division(&mut self, op: BinOp, (a, b): (&str, &str), span: Span) -> String {
+        let proof = "what a division takes isn't negative";
+        for operand in [a].into_iter().chain(self.checks_proofs().then_some(b)) {
+            let holds = self.temp();
+            self.line(&format!("{holds} = icmp sge i64 {operand}, 0"));
+            self.assumed(&holds, proof, span);
+        }
+        let result = self.temp();
+        let word = if op == BinOp::FloorDiv { "udiv" } else { "urem" };
+        self.line(&format!("{result} = {word} i64 {a}, {b}"));
+        result
+    }
+
     /// Rounds toward negative infinity, unlike the machine's division.
     fn division(&mut self, op: BinOp, (a, b): (&str, &str), rhs: &Operand, span: Span) -> String {
         // By a power of two, rounding toward negative infinity is what shifting does, and the
@@ -3407,6 +3425,9 @@ impl Emit<'_, '_, '_> {
             let zero = self.temp();
             self.line(&format!("{zero} = icmp eq i64 {b}, 0"));
             self.fail_if(&zero, DIVISION_BY_ZERO, span);
+        }
+        if self.operands_not_negative() {
+            return self.not_negative_division(op, (a, b), span);
         }
         // Anything `% -1` is 0, the lowest int too, as it is for the smaller sizes: only its `// -1`
         // is past the top. The machine's remainder can't take the lowest int by -1, so the
@@ -5573,6 +5594,19 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// `text[at]` counts for little when LLVM weighs up writing a function into its callers: the call
+    /// for a character not read in place takes off what the rest of the read adds, so a small
+    /// function that reads one isn't left out as too big.
+    #[test]
+    fn reading_a_character_counts_for_little_when_a_function_is_written_into_its_callers()
+    -> Result<(), String> {
+        let source = "def is_space(text: str, at: int) -> bool:\n    return text[at] == \" \"\n\ndef main(stdout: Stdout):\n    stdout.print(is_space(\"a b\", 1))\n";
+        let text = text_of(source, "is_space")?;
+        let read = text.lines().find(|line| line.contains("@fen_char_elsewhere(")).unwrap_or_default();
+        assert!(read.contains("\"call-inline-cost\"=\"-"), "{text}");
+        Ok(())
+    }
+
     /// `+=` grows the text where it is, in a local and in a field. A plain `+` makes a new one.
     #[test]
     fn a_text_grows_where_it_is_when_its_added_to() -> Result<(), String> {
@@ -5596,12 +5630,14 @@ def main(stdout: Stdout):
     in_field(ref note, \"a\")
     stdout.print(in_local(\"b\"), anew(note, \"c\"))
 ";
+        // One name, so the text that mustn't have it is asked for what the others have.
+        let grows = "@fen_text_grown(";
         for function in ["in_field", "in_local"] {
             let text = text_of(source, function)?;
-            assert!(text.contains("@fennec_str_append("), "{function}: {text}");
+            assert!(text.contains(grows), "{function}: {text}");
         }
         let text = text_of(source, "anew")?;
-        crate::absent::assert_absent(&text, "@fennec_str_append(", &text);
+        assert!(!text.contains(grows), "{text}");
         Ok(())
     }
 
@@ -5635,9 +5671,9 @@ def main(stdout: Stdout):
     }
 
     /// A program whose code is handed every kind of fact: a `ref` parameter (`noalias`), lengths
-    /// (`!range`), a remainder by a number and a list made alone (`llvm.assume`), and the failure
-    /// flag a function that can fail is given clear (`llvm.assume`).
-    const FACTFUL: &str = "struct Unit:\n    hp: int\n\ndef bump(ref unit: Unit, by: int, seen: list[int]) -> int:\n    unit.hp += by % 7 + len(seen)\n    return unit.hp\n\ndef fill(xs: list[int]) -> list[int]:\n    mut ys = xs\n    ys.append(len(xs))\n    return ys\n\ndef pick(xs: list[int], at: int) -> int:\n    return xs[at]\n\ndef main(stdout: Stdout):\n    mut unit = Unit(hp=1)\n    stdout.print(bump(ref unit, by=10, seen=[1]), fill([1, 2]), pick([4, 5], at=1))\n    return\n";
+    /// (`!range`), a remainder by a number, one of an int that can't be negative and a list made alone
+    /// (`llvm.assume`), and the failure flag a function that can fail is given clear (`llvm.assume`).
+    const FACTFUL: &str = "struct Unit:\n    hp: int\n\ndef bump(ref unit: Unit, by: int, seen: list[int]) -> int:\n    unit.hp += by % 7 + len(seen)\n    return unit.hp\n\ndef fill(xs: list[int]) -> list[int]:\n    mut ys = xs\n    ys.append(len(xs))\n    return ys\n\ndef pick(xs: list[int], at: int) -> int:\n    return xs[at % 3]\n\ndef main(stdout: Stdout):\n    mut unit = Unit(hp=1)\n    stdout.print(bump(ref unit, by=-10, seen=[1]), fill([1, 2]), pick([4, 5], at=1))\n    return\n";
 
     /// Every module's text, as a build with these settings hands it to LLVM.
     fn handed(shared: Shared) -> Result<(String, Shared), String> {
@@ -5677,6 +5713,7 @@ def main(stdout: Stdout):
             "a `ref` parameter's address",
             "every caller passes the failure flag clear",
             "a remainder by a positive number",
+            "what a division takes isn't negative",
         ] {
             assert!(said.iter().any(|text| text.contains(proof)), "no check that {proof}: {said:?}");
         }
@@ -5910,6 +5947,29 @@ def main(stdout: Stdout):
             scaled.contains("@llvm.smul.with.overflow.i64(") && !scaled.contains("@llvm.umul"),
             "{scaled}"
         );
+        Ok(())
+    }
+
+    /// Two ints proven not negative are divided as the machine does, with nothing to round down, and
+    /// a zero divisor still stops the program. By a power of two it's a shift or a mask either way,
+    /// and one of two ints that may be negative is rounded.
+    #[test]
+    fn only_ints_that_arent_negative_divide_with_no_rounding() -> Result<(), String> {
+        let source = "def shared(all: int, by: int) -> int:\n    return all // by\n\ndef left(all: int) -> int:\n    return all % 7\n\ndef halved(all: int) -> int:\n    return all // 2\n\ndef lower(all: int) -> int:\n    return all % 7\n\ndef by_lower(all: int, by: int) -> int:\n    return all // by\n\ndef main(stdout: Stdout):\n    xs = [1, 2, 3]\n    stdout.print(shared(len(xs), by=len(xs)), left(len(xs)), halved(len(xs)))\n    stdout.print(lower(xs[0] - 5), by_lower(len(xs), by=xs[0] - 5))\n    return\n";
+        let shared = text_of(source, "shared")?;
+        assert!(
+            shared.contains("udiv i64") && !shared.contains("sdiv") && !shared.contains("ashr"),
+            "{shared}"
+        );
+        assert!(shared.contains(" = icmp eq i64 "), "the divisor is compared with 0: {shared}");
+        let left = text_of(source, "left")?;
+        assert!(left.contains("urem i64") && !left.contains("srem") && !left.contains("ashr"), "{left}");
+        let halved = text_of(source, "halved")?;
+        assert!(halved.contains("ashr i64") && !halved.contains("div i64"), "{halved}");
+        for name in ["lower", "by_lower"] {
+            let text = text_of(source, name)?;
+            assert!(text.contains("srem i64") && !text.contains("urem") && !text.contains("udiv"), "{text}");
+        }
         Ok(())
     }
 

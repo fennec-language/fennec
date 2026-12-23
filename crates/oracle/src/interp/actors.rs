@@ -32,6 +32,12 @@
 //!   receive fails as a crash does, as the runtime's does, or with `when_behind=.DropOldest` goes
 //!   on from the oldest kept;
 //! - a send waiting for room when its channel closes, which got in or not;
+//! - a stop, by a task that fails stopping its block's code or a block that fails stopping its
+//!   task, where some wait of what's stopped could have come before the stop or after it. A stop
+//!   cuts a wait short only once nothing else can go on, so nothing could have ended it first;
+//!   each wait that ended keeps what ended it (`Actor::waits`), and unless all of that happened
+//!   before the stop, one of them could have been cut short instead, and the run is refused. A
+//!   sleep, or a block's end, ends by itself, so it's cut short wherever in it the stop comes;
 //! - waiting on a channel inside a `lock`;
 //! - every task waiting on another, which hangs.
 //!
@@ -179,10 +185,18 @@ struct Actor {
     clock: Clock,
     /// Which one launched it, for a task.
     launcher: Option<usize>,
-    /// The tasks it launched that failed or crashed while it's still in their blocks, which cuts
-    /// short every wait it's in there once nothing else under them can go on, as
-    /// `docs/language.md` says, until their blocks end.
+    /// The tasks it launched that failed or crashed while it's still in their blocks, which stops
+    /// it, as `docs/language.md` says: each wait it comes to is cut short, failing as stopped, and
+    /// the stop ends at the task's block, where the task's failure comes out.
     cut_short: Vec<usize>,
+    /// For a task whose block has failed, its launcher's clock as it stopped it: each wait it's in
+    /// or comes to is cut short, and it ends quietly.
+    told: Option<Clock>,
+    /// Whether a stop has cut a wait of its short, so what it does since is its cleanups.
+    was_cut: bool,
+    /// What ended its waits, together: a stop that didn't come after all of that could have cut one
+    /// of them short instead.
+    waits: Clock,
     /// For a thread running a `parallel` call's rounds handed on to it, the one that handed them
     /// on: they're in every block it's in.
     beside: Option<usize>,
@@ -198,6 +212,9 @@ impl Actor {
             clock,
             launcher: None,
             cut_short: Vec::new(),
+            told: None,
+            was_cut: false,
+            waits: Clock::default(),
             beside: None,
         }
     }
@@ -288,8 +305,9 @@ struct Chan {
     /// Whether it's to every listener, rather than to one receiver.
     every: bool,
     closed: bool,
-    /// What's sent and not yet taken, for a channel to one receiver.
+    /// What's sent and not yet taken, for a channel to one receiver, and how many have been sent.
     queue: VecDeque<Sent>,
+    sends: usize,
     /// Every message sent, for a channel to every listener.
     sent: Vec<Sent>,
     /// For a channel to every listener, the place in `sent` of the oldest message it still keeps:
@@ -537,13 +555,6 @@ impl State {
 
     /// Whether the one numbered `actor` can go on.
     fn can_go(&self, actor: usize) -> bool {
-        self.can_go_within(actor, 0)
-    }
-
-    /// `can_go`, `depth` steps into whether what's under a block can go on, which asks it of each
-    /// one under it, and of the threads beside them: past as many steps as there are threads, a
-    /// wait is cut short no deeper.
-    fn can_go_within(&self, actor: usize, depth: usize) -> bool {
         let Some(found) = self.actors.get(actor) else { return false };
         match found.state {
             Doing::Ready => true,
@@ -554,13 +565,6 @@ impl State {
             Doing::Waiting(Wait::Settled(task), _) => {
                 self.actors.get(task).is_none_or(|task| !matches!(task.state, Doing::Ready))
             }
-            // A wait in the block of a task that failed or crashed is cut short, once nothing else
-            // under that block can go on.
-            Doing::Waiting(Wait::Room(_) | Wait::Message(_), _)
-                if !found.cut_short.is_empty() && self.quiet_under(actor, depth) =>
-            {
-                true
-            }
             Doing::Waiting(Wait::Room(number), _) => {
                 self.channels.get(&number).is_none_or(|chan| chan.closed || chan.queue.len() < chan.size)
             }
@@ -568,38 +572,98 @@ impl State {
         }
     }
 
-    /// Whether nothing under the block `actor` is in can go on: no task launched from it, nor from
-    /// those, nor a thread running rounds handed on from it, as `docs/language.md` says a crash
-    /// waits for. A wait with a timeout that hasn't come is waiting, as is a task in a block's end
-    /// whose task is.
-    fn quiet_under(&self, actor: usize, depth: usize) -> bool {
-        if depth > self.actors.len() {
-            return false;
-        }
-        let mut top = actor;
-        while let Some(beside) = self.actors.get(top).and_then(|found| found.beside) {
-            top = beside;
-        }
-        (0..self.actors.len()).filter(|&other| other != actor && other != top).all(|other| {
-            let under = self.is_under(other, top);
-            !under
-                || matches!(self.actors.get(other).map(|found| &found.state), Some(Doing::Ended))
-                || !self.can_go_within(other, depth + 1)
-        })
+    /// Whether the one numbered `actor` is in a wait that a stop cuts short: for a message or for
+    /// room, or at a block's end, for a task it hasn't stopped yet.
+    fn can_be_cut(&self, actor: usize) -> bool {
+        let Some(found) = self.actors.get(actor) else { return false };
+        let cut = match found.state {
+            Doing::Waiting(Wait::Message(_) | Wait::Room(_), _) => true,
+            Doing::Waiting(Wait::Task(task), _) => {
+                self.actors.get(task).is_some_and(|task| task.launcher.is_some() && task.told.is_none())
+            }
+            _ => false,
+        };
+        cut && self.is_stopped(actor)
     }
 
-    /// Whether `actor` runs under `top`: launched from it, or beside it, or from or beside one that is.
-    fn is_under(&self, actor: usize, top: usize) -> bool {
-        let mut at = actor;
-        for _ in 0..self.actors.len() {
-            let Some(found) = self.actors.get(at) else { return false };
-            let Some(above) = found.launcher.or(found.beside) else { return false };
-            if above == top {
-                return true;
-            }
-            at = above;
+    /// Whether the one numbered `actor` is stopped: by a task it launched failing or crashing while
+    /// it's in that task's block, or, a task itself, by its own block failing.
+    fn is_stopped(&self, actor: usize) -> bool {
+        self.actors.get(actor).is_some_and(|actor| !actor.cut_short.is_empty() || actor.told.is_some())
+    }
+
+    /// The clock of each stop that `actor` is under, as `is_stopped` has them.
+    fn stops(&self, actor: usize) -> Vec<Clock> {
+        let Some(actor) = self.actors.get(actor) else { return Vec::new() };
+        let failed = actor.cut_short.iter().filter_map(|&task| self.actors.get(task));
+        failed.map(|task| task.clock.clone()).chain(actor.told.clone()).collect()
+    }
+
+    /// `who`, the one numbered so or a round it runs, waited: from `from`, until what's stamped `by`
+    /// came. A stop that could have come first would have cut the wait short instead, so where the
+    /// one waiting is under one, that's refused, and it's noted for a stop yet to come.
+    fn waited(&mut self, who: usize, from: &Clock, by: &Clock) -> Run<()> {
+        if happened_before(by, from) {
+            return Ok(());
         }
-        false
+        let me = self.thread_of.get(&who).copied().unwrap_or(who);
+        if !self.stops(me).iter().all(|stop| happened_before(by, stop)) {
+            return unsupported(CUT_BY_TIME);
+        }
+        if let Some(actor) = self.actors.get_mut(me) {
+            merge(&mut actor.waits, by);
+        }
+        Ok(())
+    }
+
+    /// The one numbered `top` with the threads running rounds it handed on, which are in every
+    /// block it's in.
+    fn with_rounds(&self, top: usize) -> Vec<usize> {
+        let mut found = vec![top];
+        while let Some(more) = self.actors.iter().enumerate().position(|(at, actor)| {
+            !found.contains(&at) && actor.beside.is_some_and(|beside| found.contains(&beside))
+        }) {
+            found.push(more);
+        }
+        found
+    }
+
+    /// Whether a stop stamped `stop` came after what ended each wait of `stopped`, so none of them
+    /// could have been cut short instead.
+    fn stops_after_waits(&self, stopped: &[usize], stop: &Clock) -> bool {
+        stopped.iter().all(|&at| self.actors.get(at).is_none_or(|actor| happened_before(&actor.waits, stop)))
+    }
+
+    /// The clock of the one numbered `who`, one step on, for something it does now.
+    fn stamp(&mut self, who: usize) -> Run<Clock> {
+        let Some(actor) = self.actors.get_mut(who) else { return lost("a task was lost") };
+        tick(&mut actor.clock, who);
+        Ok(actor.clock.clone())
+    }
+
+    /// The block of the task numbered `task` failed, or the code it's in is stopped at its end, as
+    /// `by` launched it: the task's stopped at once, so each wait it's in or comes to is cut short.
+    /// Refused where the task failed too, or could have been cut short earlier than it was.
+    fn tell(&mut self, by: usize, task: usize) -> Run<()> {
+        for stop in self.stops(by) {
+            if let Some(actor) = self.actors.get_mut(by) {
+                merge(&mut actor.clock, &stop);
+            }
+        }
+        let stop = self.stamp(by)?;
+        if self.actors.get(task).is_some_and(|task| matches!(task.ended, Some(Err(_)))) {
+            return unsupported(TWO_FAILED);
+        }
+        let told = self.with_rounds(task);
+        if !self.stops_after_waits(&told, &stop) {
+            return unsupported(CUT_BY_TIME);
+        }
+        for at in told {
+            if let Some(actor) = self.actors.get_mut(at) {
+                actor.told = Some(stop.clone());
+            }
+        }
+        Ok(())
     }
 
     /// Whether a receive from `number`, a channel or a listener, would find a message, or the
@@ -620,10 +684,14 @@ impl State {
         (1..=count).map(|step| (from + step) % count).find(|&actor| self.can_go(actor))
     }
 
-    /// Hands the baton on from `from`: to the next that can go on, or, when none can, to the
-    /// first waiting with a timeout, whose wait then times out. `false` when nothing can.
+    /// Hands the baton on from `from`: to the next that can go on, or, when none can, to the next
+    /// whose wait a stop cuts short, as nothing is left that could end it first, or then to the
+    /// first waiting with a timeout, whose wait times out. `false` when nothing can.
     fn hand_on(&mut self, from: usize) -> bool {
-        let next = self.next_after(from).or_else(|| {
+        let count = self.actors.len();
+        let mut cut = (1..=count).map(|step| (from + step) % count);
+        let next = self.next_after(from).or_else(|| cut.find(|&actor| self.can_be_cut(actor)));
+        let next = next.or_else(|| {
             let timed =
                 self.actors.iter().position(|actor| matches!(actor.state, Doing::Waiting(_, true)))?;
             if let Some(actor) = self.actors.get_mut(timed) {
@@ -653,6 +721,18 @@ fn sent_to_every(state: &mut State, orders: &Mutex<Orders>, number: i64, sent: &
     state.heard_or_not(number, &mut orders);
     drop(orders);
     state.kept_for_every(number, sent)
+}
+
+/// After a send, stamped `sent`, by `sender` on the channel to one receiver numbered `number`: past as
+/// many as it holds, a take made its room, which the send could have had to wait for.
+fn sent_to_one(state: &mut State, sender: usize, number: i64, sent: &Clock) -> Run<Value> {
+    if let Some(chan) = state.channels.get_mut(&number) {
+        chan.sends += 1;
+        if chan.sends > chan.size {
+            state.waited(sender, &Clock::default(), sent)?;
+        }
+    }
+    Ok(Value::Int(0))
 }
 
 /// Who runs, and the channels they share, held.
@@ -715,6 +795,18 @@ impl Interp {
         Ok(())
     }
 
+    /// `clock.sleep` of `nanos`, which takes no time here. A stop cuts a sleep short, wherever in it
+    /// it comes, so it's a wait that ends by itself.
+    pub(crate) fn sleep(&self, nanos: u64) -> Run<()> {
+        let me = self.actor;
+        let mut state = self.sched_state()?;
+        let Some(actor) = state.actors.get_mut(me) else { return Ok(()) };
+        actor.clock.slept = actor.clock.slept.saturating_add(nanos);
+        tick(&mut actor.clock, me);
+        let over = actor.clock.clone();
+        state.waited(me, &Clock::default(), &over)
+    }
+
     /// Hands the rounds after the one running now, of each `parallel` call this thread runs
     /// whose rounds can be handed on and that `channel` is from outside of, to a thread of their
     /// own, as they run beside it in the compiled program: so whatever they'd send on a channel
@@ -765,12 +857,16 @@ impl Interp {
                 let mut clock = state.actors.get(caller).map(|actor| actor.clock.clone()).unwrap_or_default();
                 // They start when the call did, not when the round handing them on got to.
                 clock.slept = slept;
-                let cut_short =
-                    state.actors.get(self.actor).map(|actor| actor.cut_short.clone()).unwrap_or_default();
+                let (cut_short, told) = state
+                    .actors
+                    .get(self.actor)
+                    .map(|actor| (actor.cut_short.clone(), actor.told.clone()))
+                    .unwrap_or_default();
                 let slot = state.actors.len();
                 state.actors.push(Actor {
                     beside: Some(self.actor),
                     cut_short,
+                    told,
                     ..Actor::ready(scopes, clock)
                 });
                 slot
@@ -1009,58 +1105,14 @@ impl Interp {
         let ran = self.lend_names(names, lent).and_then(|()| self.stmts(body));
         self.restore(mark);
         self.pop_scope();
-        let pending = match ran {
-            Ok(()) => None,
-            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Some(flow),
-            // A send to the inbox of a task that's failed or crashed fails with `Closed`, and the
-            // block ends with the task's failure in its place (#1724).
-            Err(flow @ Flow::Fail(..)) if is_closed(&flow) && self.task_stopped(number)? => Some(flow),
-            Err(Flow::Fail(..) | Flow::Crash(..)) => {
-                self.give_up();
-                return unsupported("a `with launch` block that fails, which cuts its task short at once");
-            }
-            Err(other) => {
-                self.give_up();
-                return Err(other);
-            }
-        };
+        let (pending, fails) = self.left_as(ran, number)?;
+        // The inbox closes first, so a task reading it finds that, however its block ended.
         if let Some(channel) = channel {
-            let mut state = self.sched_state()?;
-            if let Some(chan) = state.channels.get_mut(&channel) {
-                chan.closed = true;
-            }
+            self.close_inbox(channel)?;
         }
-        let ended = self.task_ended(number)?;
-        {
-            let mut state = self.sched_state()?;
-            if let Some(actor) = state.actors.get_mut(self.actor) {
-                actor.cut_short.retain(|&task| task != number);
-            }
-        }
+        let ended = self.block_ended(number, pending.as_ref().filter(|_| fails))?;
         if let Some(channel) = channel {
-            // A task that ends with messages left closes its inbox, and whether the block's sends
-            // of them came after that and failed with `Closed` hangs on time. One the task knew of
-            // as it ended was sent before in every order. For each other, a later run tries the
-            // task going on first, and the runs have to end the same.
-            let mut state = self.sched_state()?;
-            let unread = state.channels.remove(&channel).map(|chan| chan.queue).unwrap_or_default();
-            let ended_at = state.actors.get(number).map(|task| task.clock.clone()).unwrap_or_default();
-            drop(state);
-            let mut races = Vec::new();
-            for sent in unread.iter().filter(|sent| !happened_before(&sent.clock, &ended_at)) {
-                match sent.race {
-                    Some(at) => races.push(at),
-                    None => return unsupported("a launched task that ends with messages left in its inbox"),
-                }
-            }
-            if !races.is_empty() {
-                let Ok(mut orders) = self.shared.sched.orders.lock() else {
-                    return lost("the orders of messages were lost");
-                };
-                for at in races {
-                    orders.may_race(at);
-                }
-            }
+            self.messages_left(channel, number)?;
         }
         match ended {
             Ok(()) => pending.map_or(Ok(()), Err),
@@ -1081,6 +1133,115 @@ impl Interp {
             }
             Err(other) => Err(other),
         }
+    }
+
+    /// What a `with launch` block that ran as `ran` leaves with once its task, numbered `number`, has
+    /// ended, and whether it fails, which stops its task at once.
+    fn left_as(&self, ran: Run<()>, number: usize) -> Run<(Option<Flow>, bool)> {
+        match ran {
+            Ok(()) => Ok((None, false)),
+            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Ok((Some(flow), false)),
+            // A send to the inbox of a task that's failed or crashed fails with `Closed`, and the
+            // block ends with the task's failure in its place (#1724).
+            Err(flow @ Flow::Fail(..)) if is_closed(&flow) && self.task_stopped(number)? => {
+                Ok((Some(flow), false))
+            }
+            // Stopped by this block's task failing, the code ends here, and the task's failure comes
+            // out of the line, as the runtime's catch has it.
+            Err(Flow::Crash(why, _)) if why == STOPPED && self.task_stopped(number)? => Ok((None, false)),
+            Err(Flow::Fail(..) | Flow::Crash(..)) if self.task_stopped(number)? => unsupported(TWO_FAILED),
+            Err(flow @ (Flow::Fail(..) | Flow::Crash(..))) => Ok((Some(flow), true)),
+            Err(other) => {
+                self.give_up();
+                Err(other)
+            }
+        }
+    }
+
+    /// Closes the inbox `channel` as its block ends.
+    fn close_inbox(&self, channel: i64) -> Run<()> {
+        let mut state = self.sched_state()?;
+        let closed_at = state.actors.get_mut(self.actor).map(|actor| {
+            tick(&mut actor.clock, self.actor);
+            actor.clock.clone()
+        });
+        if let Some(chan) = state.channels.get_mut(&channel) {
+            chan.closed = true;
+            chan.closed_at = closed_at;
+        }
+        Ok(())
+    }
+
+    /// Lets go of the inbox `channel` once its task, numbered `number`, has ended. A task that ends
+    /// with messages left closes its inbox, and whether the block's sends of them came after that and
+    /// failed with `Closed` hangs on time. One the task knew of as it ended was sent before in every
+    /// order, as was each to a task a stop cut short, before that stop. For each other, a later run
+    /// tries the task going on first, and the runs have to end the same.
+    fn messages_left(&self, channel: i64, number: usize) -> Run<()> {
+        let mut state = self.sched_state()?;
+        let unread = state.channels.remove(&channel).map(|chan| chan.queue).unwrap_or_default();
+        let ended_at = match state.actors.get(number) {
+            Some(Actor { was_cut: true, told: Some(stop), .. }) => stop.clone(),
+            Some(task) => task.clock.clone(),
+            None => Clock::default(),
+        };
+        drop(state);
+        let mut races = Vec::new();
+        for sent in unread.iter().filter(|sent| !happened_before(&sent.clock, &ended_at)) {
+            match sent.race {
+                Some(at) => races.push(at),
+                None => return unsupported("a launched task that ends with messages left in its inbox"),
+            }
+        }
+        if !races.is_empty() {
+            let Ok(mut orders) = self.shared.sched.orders.lock() else {
+                return lost("the orders of messages were lost");
+            };
+            for at in races {
+                orders.may_race(at);
+            }
+        }
+        Ok(())
+    }
+
+    /// The end of the block that launched the task numbered `number`, once the block's inbox is
+    /// closed: the task stopped at once if the block `fails`, and waited for. Gives back how it
+    /// ended. Stopped itself while it waits, the code here stops its task and is cut short there.
+    /// Refused where the block's code is stopped and fails otherwise, or its task fails too: which
+    /// failure comes out, and which is a note on it, isn't modeled.
+    fn block_ended(&self, number: usize, fails: Option<&Flow>) -> Run<Run<()>> {
+        let me = self.actor;
+        if let Some(flow) = fails {
+            let mut state = self.sched_state()?;
+            let stopped = matches!(flow, Flow::Crash(why, _) if why == STOPPED);
+            if !stopped && state.is_stopped(me) {
+                return unsupported(TWO_FAILED);
+            }
+            state.tell(me, number)?;
+        }
+        let ended = self.task_ended(number)?;
+        let mut state = self.sched_state()?;
+        if let Some(actor) = state.actors.get_mut(me) {
+            actor.cut_short.retain(|&task| task != number);
+        }
+        let cut = fails.is_none()
+            && state.actors.get(number).is_some_and(|task| task.told.is_some() && task.was_cut);
+        if ended.is_err() && (fails.is_some() || state.is_stopped(me)) {
+            return unsupported(TWO_FAILED);
+        }
+        if cut {
+            if let Some(actor) = state.actors.get_mut(me) {
+                actor.was_cut = true;
+            }
+            return Err(stopped());
+        }
+        // A stop that came while it waited here would have cut it short, however soon the task
+        // ended.
+        let over = state.actors.get(me).map(|actor| actor.clock.clone()).unwrap_or_default();
+        if fails.is_none() || !state.is_stopped(me) {
+            state.waited(me, &Clock::default(), &over)?;
+        }
+        Ok(ended)
     }
 
     /// Whether the task numbered `number` has ended by failing or crashing.
@@ -1122,6 +1283,10 @@ impl Interp {
                 parent.clock.clone_from(&clock);
             }
             tick(&mut clock, number);
+            if state.is_stopped(self.actor) && state.actors.get(self.actor).is_some_and(|actor| actor.was_cut)
+            {
+                return unsupported("a cleanup after a stop that launches a task");
+            }
             state.actors.push(Actor { launcher: Some(self.actor), ..Actor::ready(task_scopes, clock) });
             number
         };
@@ -1144,13 +1309,7 @@ impl Interp {
         }
         let mut state = lock_state(&self.shared)?;
         let maker = who(&mut self.rounds_as, self.actor, &mut state)?;
-        let made = match state.actors.get_mut(maker) {
-            Some(actor) => {
-                tick(&mut actor.clock, maker);
-                actor.clock.clone()
-            }
-            None => return lost("a task was lost"),
-        };
+        let made = state.stamp(maker)?;
         let number = state.next_number;
         state.next_number += 1;
         let chan = Chan {
@@ -1158,6 +1317,7 @@ impl Interp {
             every,
             closed: false,
             queue: VecDeque::new(),
+            sends: 0,
             sent: Vec::new(),
             first: 0,
             dropped: Vec::new(),
@@ -1175,6 +1335,7 @@ impl Interp {
     /// Waits for task `number` to end, and gives back how it did. What it did happened before
     /// what its launcher does next.
     fn task_ended(&self, number: usize) -> Run<Run<()>> {
+        let me = self.actor;
         loop {
             {
                 let mut state = self.sched_state()?;
@@ -1188,6 +1349,12 @@ impl Interp {
                         tick(&mut parent.clock, self.actor);
                     }
                     return Ok(ended);
+                }
+                // Stopped, it stops its task in turn, once nothing else could end that first.
+                let beside = (0..state.actors.len()).any(|other| other != me && state.can_go(other));
+                let told = state.actors.get(number).is_some_and(|task| task.told.is_some());
+                if !beside && !told && state.is_stopped(me) {
+                    state.tell(me, number)?;
                 }
             }
             self.wait_for(Wait::Task(number), false)?;
@@ -1263,13 +1430,7 @@ impl Interp {
     fn listen(&mut self, number: i64, drop_oldest: bool) -> Run<Value> {
         let mut state = lock_state(&self.shared)?;
         let maker = who(&mut self.rounds_as, self.actor, &mut state)?;
-        let started = match state.actors.get_mut(maker) {
-            Some(actor) => {
-                tick(&mut actor.clock, maker);
-                actor.clock.clone()
-            }
-            None => return lost("a task was lost"),
-        };
+        let started = state.stamp(maker)?;
         let Some(chan) = state.channels.get(&number) else {
             return unsupported("a channel let go of");
         };
@@ -1370,15 +1531,14 @@ impl Interp {
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 if chan.queue.len() < chan.size {
                     chan.queue.push_back(sent);
-                    return Ok(Value::Int(0));
+                    return sent_to_one(&mut state, sender, number, &clock);
                 }
                 if timeout == 0 {
                     return Ok(Value::Int(2));
                 }
-                // With no room, a send in the block of a task that failed or crashed fails as a
-                // closed channel's does, once nothing else under the block can go on.
-                if cut_short(&mut state, me, sender) {
-                    return Ok(Value::Int(1));
+                // With no room, a stop cuts it short.
+                if cut_short(&mut state, (me, sender), number)? {
+                    return Err(stopped());
                 }
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 chan.waiting_sends.push(sent);
@@ -1457,8 +1617,8 @@ impl Interp {
                     thread_took_in(&mut state, receiver, me);
                     return Ok(taken);
                 }
-                if cut_short(&mut state, me, receiver) {
-                    return Ok((Value::None, 1));
+                if cut_short(&mut state, (me, receiver), channel)? {
+                    return Err(stopped());
                 }
                 if timeout == 0 {
                     return Ok((Value::None, 2));
@@ -1471,24 +1631,47 @@ impl Interp {
     }
 }
 
-/// Whether `me`'s waits are cut short, by a task it launched failing or crashing while it's in
-/// that task's block, once nothing else under the block can go on, as `docs/language.md` says: a
-/// cut wait ends as a closed channel's does, after the task's end, so `who`, `me` or the round it
-/// runs, takes in what the task had done.
-fn cut_short(state: &mut State, me: usize, who: usize) -> bool {
-    let stopped: Vec<usize> = state.actors.get(me).map(|actor| actor.cut_short.clone()).unwrap_or_default();
-    if stopped.is_empty() || !state.quiet_under(me, 0) {
-        return false;
+/// What a wait cut short by a stop fails with: the crash path, as the runtime's does, which ends
+/// at the block of the task whose failure stopped it.
+pub(crate) const STOPPED: &str = "this task was stopped";
+
+/// What a run is refused with when where a stop cuts code short hangs on time.
+const CUT_BY_TIME: &str = "a stop that could come before a wait ends or after it, which hangs on time";
+
+/// What a run is refused with when more than one failure stops the same code.
+const TWO_FAILED: &str = "two failures stopping the same tasks";
+
+/// Whether a wait on `channel` of `me`, or of `who`, the round it runs, is cut short, as
+/// `docs/language.md` says: a task it launched failed or crashed while it's in that task's block, or
+/// it's a task whose own block failed. What it's in comes after the stop, so it takes in what the
+/// one that stopped it had done. Not while anything else can still go on, which could end the wait
+/// first. Refused where something waiting with a time limit could.
+fn cut_short(state: &mut State, (me, who): (usize, usize), channel: i64) -> Run<bool> {
+    let stops = state.stops(me);
+    if stops.is_empty() || (0..state.actors.len()).any(|other| other != me && state.can_go(other)) {
+        return Ok(false);
     }
-    let clocks: Vec<Clock> =
-        stopped.iter().filter_map(|&task| state.actors.get(task).map(|task| task.clock.clone())).collect();
+    if stops.len() > 1 {
+        return unsupported(TWO_FAILED);
+    }
+    if state.others_could_go(&[me, who], Some(channel)) {
+        return unsupported(CUT_BY_TIME);
+    }
     if let Some(actor) = state.actors.get_mut(who) {
-        for clock in &clocks {
-            merge(&mut actor.clock, clock);
+        for stop in &stops {
+            merge(&mut actor.clock, stop);
         }
         tick(&mut actor.clock, who);
     }
-    true
+    if let Some(actor) = state.actors.get_mut(me) {
+        actor.was_cut = true;
+    }
+    Ok(true)
+}
+
+/// The failure a wait cut short by a stop fails with.
+fn stopped() -> Flow {
+    Flow::Crash(STOPPED.to_owned(), Span { start: Span::PRELUDE, end: Span::PRELUDE })
 }
 
 /// Two tasks taking from the listener numbered `number` at once, as for a channel to one
@@ -1557,6 +1740,7 @@ fn take_message(
     number: i64,
     orders: &mut Orders,
 ) -> Run<Option<(Value, i64)>> {
+    let from = state.actors.get(receiver).map(|actor| actor.clock.clone()).unwrap_or_default();
     let mut read_at = None;
     let taken = if let Some(listener) = state.listeners.get(&number) {
         let channel = listener.channel;
@@ -1564,7 +1748,7 @@ fn take_message(
         let at = fallen_behind(state, receiver, number)?;
         let Some(chan) = state.channels.get(&channel) else { return Ok(Some((Value::None, 1))) };
         if at >= chan.sent.len() {
-            return Ok(chan.closed.then_some((Value::None, 1)));
+            return found_closed(state, receiver, channel, &from);
         }
         let unread: Vec<&Sent> = chan.sent.get(at..).unwrap_or_default().iter().collect();
         if could_come_next(&unread).len() > 1 {
@@ -1595,7 +1779,7 @@ fn take_message(
         let took = chan.receivers.get(&receiver).is_some_and(|(_, took)| *took);
         chan.receivers.insert(receiver, (now, took));
         if chan.queue.is_empty() {
-            return Ok(chan.closed.then_some((Value::None, 1)));
+            return found_closed(state, receiver, number, &from);
         }
         let queued: Vec<&Sent> = chan.queue.iter().collect();
         let mut next = could_come_next(&queued);
@@ -1615,6 +1799,7 @@ fn take_message(
         (sent.value, sent.clock)
     };
     let (message, clock) = taken;
+    state.waited(receiver, &from, &clock)?;
     if let Some(actor) = state.actors.get_mut(receiver) {
         merge(&mut actor.clock, &clock);
         tick(&mut actor.clock, receiver);
@@ -1631,6 +1816,17 @@ fn take_message(
         }
     }
     Ok(Some((message, 0)))
+}
+
+/// What a receive from the empty channel numbered `number` finds: that it's closed, or nothing yet.
+fn found_closed(state: &mut State, receiver: usize, number: i64, from: &Clock) -> Run<Option<(Value, i64)>> {
+    let Some(chan) = state.channels.get(&number) else { return Ok(Some((Value::None, 1))) };
+    if !chan.closed {
+        return Ok(None);
+    }
+    let closed_at = chan.closed_at.clone().unwrap_or_default();
+    state.waited(receiver, from, &closed_at)?;
+    Ok(Some((Value::None, 1)))
 }
 
 /// Of messages in the order they were sent, the places of those that could have been sent first
@@ -1794,37 +1990,38 @@ fn task_thread(
         return;
     }
     let Ok(mut state) = sched.state.lock() else { return };
-    // The runtime cuts the block's waits short when its task fails as when it crashes, so its
-    // launcher waiting on a reply that will never come reaches the block's end, and the failure
-    // comes out there.
-    let stopped = matches!(ended, Err(Flow::Crash(..) | Flow::Fail(..)));
-    let mut launcher = None;
+    // A task its block stopped ends quietly.
+    let told = state.actors.get(number).is_some_and(|actor| actor.told.is_some());
+    let ended = match ended {
+        Err(Flow::Crash(why, _)) if told && why == STOPPED => Ok(()),
+        ended => ended,
+    };
+    // One that fails or crashes stops the code that launched it, so its launcher waiting on a reply
+    // that will never come reaches the block's end, and the failure comes out there.
+    let failed = matches!(ended, Err(Flow::Crash(..) | Flow::Fail(..)));
+    let (mut launcher, mut closed_at) = (None, None);
     if let Some(actor) = state.actors.get_mut(number) {
+        closed_at = Some(actor.clock.clone());
         actor.state = Doing::Ended;
         actor.ended = Some(ended);
         launcher = actor.launcher;
     }
-    // A task that fails or crashes cuts short every wait its block is in, once nothing else under
-    // the block can go on: its launcher's, and those of the threads running rounds it handed on,
-    // which are in the block too.
-    if stopped && let Some(launcher) = launcher {
-        let mut block = vec![launcher];
-        while let Some(more) = state.actors.iter().enumerate().position(|(at, actor)| {
-            !block.contains(&at)
-                && !matches!(actor.state, Doing::Ended)
-                && actor.beside.is_some_and(|beside| block.contains(&beside))
-        }) {
-            block.push(more);
+    if failed
+        && let Some(launcher) = launcher
+        && let Err(why) = stop_block(&mut state, number, launcher)
+    {
+        if let (Flow::Unsupported(why), Ok(mut refused)) = (why, shared.refused.lock()) {
+            refused.get_or_insert(why);
         }
-        for at in block {
-            if let Some(actor) = state.actors.get_mut(at) {
-                actor.cut_short.push(number);
-            }
-        }
+        state.given_up = true;
+        drop(state);
+        sched.turn.notify_all();
+        return;
     }
     // Its inbox closes as it ends: a send after that fails.
     if let Some(chan) = inbox.and_then(|inbox| state.channels.get_mut(&inbox)) {
         chan.closed = true;
+        chan.closed_at = closed_at;
         chan.left = true;
     }
     if let Ok(mut held) = shared.scopes.lock() {
@@ -1839,6 +2036,24 @@ fn task_thread(
     }
     drop(state);
     sched.turn.notify_all();
+}
+
+/// The task numbered `number` failed or crashed, which stops its block's code: its launcher, and the
+/// threads running rounds it handed on, which are in the block too. Another task of the block is
+/// stopped as the failure passes its own block's end (`State::tell`). Refused where a wait of that
+/// code that's over could have been cut short instead.
+fn stop_block(state: &mut State, number: usize, launcher: usize) -> Run<()> {
+    let block = state.with_rounds(launcher);
+    let failed_at = state.actors.get(number).map(|task| task.clock.clone()).unwrap_or_default();
+    if !state.stops_after_waits(&block, &failed_at) {
+        return unsupported(CUT_BY_TIME);
+    }
+    for at in block {
+        if let Some(actor) = state.actors.get_mut(at) {
+            actor.cut_short.push(number);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a failure is a `Closed`, as a send to a closed channel fails with.

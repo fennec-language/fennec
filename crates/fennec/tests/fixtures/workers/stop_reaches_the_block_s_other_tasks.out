@@ -1,0 +1,11 @@
+cleaned up after 50ms
+computed
+beside: Refused(code=1)
+computed
+beside: Refused(code=1)
+cleaned up after 60ms
+computed
+above: Refused(code=1)
+inside: the channel is closed
+around: Refused(code=1)
+past: Refused(code=1)

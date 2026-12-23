@@ -976,27 +976,44 @@ fn a_default_that_isnt_a_literal_needs_its_type() {
     );
 }
 
-/// A value by position after one by name goes in the first field not yet reached by position, as an
-/// argument does. In `Three(c=3, 5)` the 5 went in `b`, since it's written second.
+/// An argument without a name goes before those with one, in every kind of call. `Three(c=3, 5)`
+/// put the 5 in `b`, since it's written second, where a function's went in the first parameter.
 #[test]
-fn a_value_after_a_named_one_goes_where_an_argument_would() {
+fn an_argument_without_a_name_goes_before_those_with_one() {
     let program = "
-        struct Whole:
+        struct Three:
             a: int
-            b: str
-            c: float
+            b = 0
+            c = 0
+
+            def moved(self, by: int, twice = 0) -> int: return self.a + by + twice
 
         enum Shape:
             Box(wide: int, name: str)
             Dot
 
+        def total(first: int, last: int) -> int: return first + last
+
         def main(stdout: Stdout):
-            stdout.print(Whole(c=0.5, 1, \"x\"), Whole(b=\"x\", 1, c=0.5))
-            stdout.print(Shape.Box(name=\"x\", 1))
-            stdout.print(Whole(a=1, 2, c=0.5))
+            three = Three(c=3, 5)
+            shape: Shape = .Box(name=\"x\", 1)
+            stdout.print(shape, total(last=1, 2), three.moved(twice=1, 4))
+            stdout.print(sorted(key=total, [1]), total(1, last=2), Three(1, 2, c=3))
+            stdout.print(copy(b=9, three), total(last=total(last=3, 4), 5, 6))
     ";
+    let goes =
+        |name: &str, value: &str| format!("this argument has no name, so it goes before `{name}=` @ {value}");
     assert_eq!(
         problems(program),
-        ["`Whole` needs a value for `b` @ Whole(a=1, 2, c=0.5)", "this field is given twice @ 2"]
+        [
+            goes("c", "5"),
+            goes("name", "1"),
+            goes("last", "2"),
+            goes("twice", "4"),
+            goes("key", "[1]"),
+            goes("b", "three"),
+            goes("last", "5"),
+            goes("last", "4"),
+        ]
     );
 }

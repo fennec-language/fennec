@@ -83,6 +83,53 @@ def main(stdout: Stdout):
     stdout.print(total)
 "#;
 
+/// Two ints that can't be negative are divided with no step for rounding down: the quotients and
+/// remainders are the same, up to the highest int, by numbers written out and by ones that aren't.
+#[test]
+fn ints_that_cant_be_negative_divide_as_any_do() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("dividing_not_negative", DIVIDING_NOT_NEGATIVE, DIVIDED_NOT_NEGATIVE)
+}
+
+const DIVIDING_NOT_NEGATIVE: &str = r#"def quotient(at: int, size: int) -> int:
+    return at // size
+
+def remainder(at: int, size: int) -> int:
+    return at % size
+
+def by_numbers(at: int) -> str:
+    return f"{at // 7} {at % 7} {at // 1000} {at % 1000} {at // 4611686018427387905} {at % 4611686018427387905} {at // 8} {at % 8}"
+
+def main(stdout: Stdout):
+    highest = 9223372036854775807
+    by = [1, 3, 7, 1000, 4611686018427387904, 4611686018427387905, highest - 1, highest]
+    for at in [0, 1, 6, 7, 8, 999, 123456789, 9223372036854775806, highest]:
+        stdout.print(f"{at}: {[quotient(at, size) for size in by]} {[remainder(at, size) for size in by]}")
+        stdout.print(by_numbers(at))
+"#;
+
+const DIVIDED_NOT_NEGATIVE: &str = "\
+0: [0, 0, 0, 0, 0, 0, 0, 0] [0, 0, 0, 0, 0, 0, 0, 0]\n\
+0 0 0 0 0 0 0 0\n\
+1: [1, 0, 0, 0, 0, 0, 0, 0] [0, 1, 1, 1, 1, 1, 1, 1]\n\
+0 1 0 1 0 1 0 1\n\
+6: [6, 2, 0, 0, 0, 0, 0, 0] [0, 0, 6, 6, 6, 6, 6, 6]\n\
+0 6 0 6 0 6 0 6\n\
+7: [7, 2, 1, 0, 0, 0, 0, 0] [0, 1, 0, 7, 7, 7, 7, 7]\n\
+1 0 0 7 0 7 0 7\n\
+8: [8, 2, 1, 0, 0, 0, 0, 0] [0, 2, 1, 8, 8, 8, 8, 8]\n\
+1 1 0 8 0 8 1 0\n\
+999: [999, 333, 142, 0, 0, 0, 0, 0] [0, 0, 5, 999, 999, 999, 999, 999]\n\
+142 5 0 999 0 999 124 7\n\
+123456789: [123456789, 41152263, 17636684, 123456, 0, 0, 0, 0] [0, 0, 1, 789, 123456789, 123456789, 123456789, 123456789]\n\
+17636684 1 123456 789 0 123456789 15432098 5\n\
+9223372036854775806: [9223372036854775806, 3074457345618258602, 1317624576693539400, 9223372036854775, 1, 1, 1, 0] [0, 0, 6, 806, 4611686018427387902, 4611686018427387901, 0, 9223372036854775806]\n\
+1317624576693539400 6 9223372036854775 806 1 4611686018427387901 1152921504606846975 6\n\
+9223372036854775807: [9223372036854775807, 3074457345618258602, 1317624576693539401, 9223372036854775, 1, 1, 1, 1] [0, 1, 0, 807, 4611686018427387903, 4611686018427387902, 1, 0]\n\
+1317624576693539401 0 9223372036854775 807 1 4611686018427387902 1152921504606846975 7\n";
+
 /// `//` and `%` by a power of two are a shift and a mask, which round toward negative infinity
 /// as Fennec's do: for every sign, from the lowest int to the highest, and the divisors from 1 up.
 #[test]

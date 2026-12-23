@@ -5,14 +5,13 @@
 //!
 //! What each side reaches is held to what's exact. Printing and the file system from both are
 //! held in order by vector clocks (`actors.rs`). A `shared` value one side changes and the other
-//! reaches is refused, as is a generator made before the task and read in it. A block that fails
-//! or crashes cuts its task short at once, wherever it is, and a task that ends with messages left
-//! unread closes its inbox, so a send after that fails with `Closed` and one before it doesn't:
-//! both are refused. A `stop_after=` hangs on time, and is refused too. A task that crashes cuts
-//! short every wait its block is in, as a closed channel's, once nothing else under the block can
-//! go on, until the block ends (`actors.rs`). What the task ends with is
-//! what the `with` ends with, once the block has ended: the task's failure, or
-//! `Crashed(reason="the task crashed")` for a crash.
+//! reaches is refused, as is a generator made before the task and read in it. A task that ends with
+//! messages left unread closes its inbox, so a send after that fails with `Closed` and one before
+//! it doesn't: each is tried. A `stop_after=` hangs on time, and is refused. A task that fails or
+//! crashes stops its block's code, and a block that fails or crashes stops its task: each wait
+//! that's in, or comes to, is cut short, which is run only where which waits those are doesn't hang
+//! on time (`actors.rs`). What the task ends with is what the `with` ends with, once the block has
+//! ended: the task's failure, or `Crashed(reason="the task crashed")` for a crash.
 
 use std::sync::{Arc, Mutex};
 

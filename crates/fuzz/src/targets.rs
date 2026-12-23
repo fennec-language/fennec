@@ -580,6 +580,7 @@ fn formatter(input: &[u8]) -> Result<(), String> {
     if fennec_fmt::format(&formatted).as_ref() != Ok(&formatted) {
         return Err("formatting twice changed something".to_owned());
     }
+    tallied();
     Ok(())
 }
 
@@ -631,6 +632,7 @@ fn checker(input: &[u8]) -> Result<(), String> {
     fennec_ir::validate(&program).map_err(|problems| format!("the IR isn't valid: {problems:?}"))?;
     let _ = fennec_ir::costs(&program);
     let _ = fennec_build::test_keys(&module);
+    tallied();
     Ok(())
 }
 
@@ -645,7 +647,8 @@ fn toml(input: &[u8]) -> Result<(), String> {
 }
 
 /// How many of its inputs this process's target has tallied: `regex` the texts it cut to
-/// `find_all`'s bound, and `llvm` the programs it built.
+/// `find_all`'s bound, `llvm` the programs it built, `formatter` those it formatted, and `checker`
+/// those it lowered.
 static TALLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How many inputs this process has tallied.
@@ -659,13 +662,15 @@ pub(crate) fn tallied() {
 }
 
 /// What a target's tally counts, for the line saying how a run went: only a target that keeps
-/// one has it, so a tally is never left unsaid. `floor.sh` holds the `llvm` target's to a floor,
-/// since a run that built nothing would otherwise pass, every input taken for one the backend
-/// doesn't build yet.
+/// one has it, so a tally is never left unsaid. `floor.sh` holds each but `regex`'s to a floor,
+/// since a run that built, formatted or lowered nothing would otherwise pass: every input taken
+/// for one the backend doesn't build yet, or one that doesn't parse or check.
 pub(crate) fn tally_of(name: &str) -> Option<&'static str> {
     match name {
         "regex" => Some("cut to the find_all bound"),
         "llvm" => Some("built natively"),
+        "formatter" => Some("formatted"),
+        "checker" => Some("lowered"),
         _ => None,
     }
 }
@@ -797,6 +802,8 @@ mod tests {
         assert!(super::within_find_all_bound(&regex, &foxes).chars().all(|fox| fox == '🦊'));
         assert_eq!(super::tally_of("regex"), Some("cut to the find_all bound"));
         assert_eq!(super::tally_of("llvm"), Some("built natively"));
+        assert_eq!(super::tally_of("formatter"), Some("formatted"));
+        assert_eq!(super::tally_of("checker"), Some("lowered"));
         assert_eq!(super::tally_of("json"), None);
     }
 

@@ -454,6 +454,9 @@ roll = rng.randint(1, 6)
 Neighbors of one type passed by position are a hint, `same-typed-arguments`, which never fails a build. The exemptions by name are gone: for the first argument, for parameters named `a`, `b`, `c` and `d`, and the unwritten one for a method two types have with different parameters, which let an unrelated type change whether a call compiled. A bare `True` or `False` is refused there too, and its fix writes the name when every such method takes the same one.
 *Why:* A bare `True` or `False` never says what it's for, and a reader can tell from the call alone that the rule applies. The neighbors half was decided three times (2026-11-29, #2796; 2026-12-01; 2026-12-03, #2963), each time with a carve-out after newcomers tripped on it, until whether a call compiled turned on the names in the `def` and at the call, and std named parameters `a` and `b` to get the exemption. A swap of two arguments of one type is still worth knowing about, so it's a hint.
 
+**Arguments without a name go before those with one (2026-12-23).** `Three(c=3, 5)` is a compile error, for a function, a type's fields and an enum's case alike, as in Python.
+*Why:* It was allowed, and the 5 went in the first field, or in the second for a struct, though it reads as if it went in the one after `c`. Asked about it, Chris called it "bizarre and unreadable".
+
 **A function on a type is called with its brackets, even one that takes nothing (2026-12-07).** From the 2026-12-07 health check.
 ```fennec
 velocity = Vec3.zero()
@@ -1150,8 +1153,11 @@ with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
 **Stopping a task drains it, then cuts it short.** When a `with launch` block ends normally, the task's inbox closes and the task finishes what's in it. If it's still running after `stop_after`, every wait it's in is cut short, socket and stdin reads included. A block that failed cuts them short at once. A wait cut short by a stop ends the task quietly, with no failure reported.
 *Why:* A normal end never loses queued work, which would make tests flaky, and a stuck task can't hang its parent forever.
 
-**A task's failure comes out where its `with launch` ends, and a crash comes out as `Crashed`.** A crash ends only its own task, and the HTTP server answers that request with a 500.
+**A task's failure comes out where its `with launch` ends, and a crash comes out as `Crashed`.** A crash ends its own task, not the program, and the HTTP server answers that request with a 500.
 *Why:* A parent, like a pool's keeper, has to see a child die to replace it, and one bad request shouldn't stop a server.
+
+**A task that fails or crashes stops its block at once, and its failure comes out of the `with launch` line.** From the 2026-12-07 concurrency review; replaces 12-03, under which the block went on hearing from its other tasks until none was at work. Each wait the block's code is in, or comes to, is cut short, sleeps and reads included, and the code ends at the line once its cleanups have run, a cleanup with a second's grace. Code that's computing runs on to its next wait. The block's other tasks are stopped too: one launched inside the block at once, one launched before as the failure passes its block's end. With more than one failed, the first launched comes out, and the others are notes on it. Built: the runtime stops the code and wakes every wait, `main`'s and a server round's included, and native code ends the stop at the block (`fennec_crash_caught`). A recording notes each wait a failure cut, and where the stop ended, so a replay ends the same.
+*Why:* Under 12-03 whether a block heard the rest, and for how long, turned on what its other tasks were doing at the moment, a `stop_after` counted from the crash, and a backstop in the deadlock check. One rule, the one every other language with structured tasks has, is easier to hold in mind. What it gives up is results from healthy tasks that hadn't arrived: a task whose results matter in full gets a `with launch` of its own.
 
 **A crash inside `lock ref x:` rolls back the block's writes.** The compiler saves the old value before each write, and on a crash the runtime puts them back in reverse order, then releases the lock. A `fail` or `?` does too, below. The compiler skips the saves where it proves the block can't crash, and values taken out are freed when the block ends. There's no new syntax, no new failure type and no poisoned lock. This replaces the rule that a crash while holding a `ref` lock stops the program.
 *Why:* Nobody ever sees a half-change, and one crashing task no longer takes everything else down with it.
@@ -1979,7 +1985,7 @@ def brighten(i: int, ref pixels: GpuBuffer[f32], amount: f32):
 
 def main(stdout: Stdout, gpu: Gpu):
     mut image = gpu.upload(load_pixels())
-    gpu.run(brighten, count=len(image), ref image, 0.2)
+    gpu.run(brighten, ref image, 0.2, count=len(image))
     pixels = gpu.download(image)            # waits for the GPU here
 ```
 - A kernel can't allocate, recurse, use capabilities, or use strings, lists or dicts. It works on numbers, `Simd` values, structs of numbers and `GpuBuffer`s.

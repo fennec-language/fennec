@@ -328,14 +328,18 @@ if-still-running-after-stop | outside | crates/rt/src/embed/serve/launch/tests.r
 wait-cut-short-stop-ends | runs | crates/fennec/tests/llvm/tasks.rs::the_second_launch_in_a_function_keeps_its_stop_after
 block-failed-cuts-them-short | outside | crates/rt/src/embed/serve/launch/tests.rs::a_block_that_failed_stops_its_task_at_once
 task-failure-comes-out-where | runs | docs/claims/task-failure-comes-out-of-its-block.fen
-crash-ends-only-own-task | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+crash-ends-only-own-task | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
 report-goes-standard-error-as | outside | crates/fennec/tests/llvm/tasks.rs::a_wait_something_can_still_end_is_never_a_deadlock crates/fennec/tests/llvm/servers.rs::a_server_whose_rounds_crash_answers_the_rest_natively
 http-server-answers-request-with | outside | crates/fennec/tests/llvm/servers.rs::a_server_answers_a_crashed_handler_with_a_500
-task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 task-inbox-own-closes-when | runs | crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
-ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
-task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long
-receive-then-gives-none-send | runs | crates/fennec/tests/llvm/tasks.rs::a_task_s_crash_ends_its_launcher_s_wait_on_a_channel crates/fennec/tests/parallel.rs::a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in
+task-fails-crashes-stops-block | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line crates/fennec/tests/parallel.rs::a_failure_of_a_launched_task_stops_the_code_that_launched_it crates/fennec/tests/parallel.rs::a_crash_of_a_launched_task_stops_the_pieces_its_launcher_waits_for
+code-computing-runs-on-until | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
+block-other-tasks-stopped-too | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line crates/oracle/tests/programs.rs::a_failure_stops_the_blocks_other_tasks
+what-they-hadnt-sent-by | runs | docs/claims/stopped-task-loses-what-it-hadnt-sent.fen
+more-than-one-block-tasks | runs | crates/fennec/tests/llvm/tasks.rs::two_failed_tasks_give_the_first_launched_s_failure_with_the_other_s_as_a_note
+cleanup-after-stop-may-still | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
+block-end-still-waits-task | runs | crates/fennec/tests/parallel.rs::a_task_s_failure_stops_its_block_and_comes_out_of_its_line
 crash-inside-lock-x-as | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/llvm/locks.rs::random_changes_under_a_lock_are_undone_by_a_crash
 runtime-puts-back-every-value | runs | docs/claims/crash-under-a-lock.fen crates/fennec/tests/llvm/locks.rs::changes_in_place_under_a_lock_are_undone_exactly
 fail-leaving-lock-as-ref | runs | docs/claims/every-way-out-of-a-lock.fen docs/claims/lock-rolls-back-only-itself.fen
@@ -368,6 +372,7 @@ parameter-with-default-passed-name | refused | docs/claims/defaults-by-name-refu
 empty-collection-default-constructor-items | runs | docs/claims/defaults-by-name.fen
 some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-positional-refused.fen docs/claims/bare-bool-among-positional.fen
 call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
+arguments-without-name-first | refused | docs/claims/unnamed-after-named-refused.fen docs/claims/unnamed-after-named.fen
 binary-operators | runs | docs/claims/binary-operators.fen
 each-assigning-form-which-applies | runs | docs/claims/binary-operators.fen
 type-may-define-each-operator | runs | docs/claims/operators-by-right-hand-type.fen docs/claims/every-operator-on-a-type.fen

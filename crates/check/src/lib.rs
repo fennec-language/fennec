@@ -60,6 +60,7 @@ mod lost;
 mod messages;
 mod moved;
 mod named;
+mod named_last;
 mod named_twice;
 mod nested_optional;
 mod once;
@@ -207,6 +208,7 @@ fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
     refused.extend(nested_optional::refused(module));
     refused.extend(named_twice::refused(module));
     refused.extend(set_order::refused(module));
+    refused.extend(named_last::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 

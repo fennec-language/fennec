@@ -955,15 +955,12 @@ pub extern "C" fn clock_sleep(nanos: i64) {
     });
 }
 
-/// Waits a sleep out: by parking, for a task, so its thread runs others meanwhile.
+/// Waits a sleep out: by parking, for a task, so its thread runs others meanwhile. A stop cuts it
+/// short, and so does a failure of a task the sleeping code launched, `main`'s included.
 fn wait(nanos: i64) {
     let length = std::time::Duration::from_nanos(u64::try_from(nanos).unwrap_or(0));
-    // Asleep, a task counts as waiting for the code that launched it, should another have crashed.
-    #[cfg(any(test, feature = "threads"))]
-    let _resting = super::threads::Launcher::rests_here(None);
     #[cfg(any(test, feature = "threads"))]
     if super::serve::can_park() {
-        // A task parks for it, so its thread runs others meanwhile, and a stop cuts it short.
         let deadline = std::time::Instant::now() + length;
         let token = super::serve::next_token();
         while std::time::Instant::now() < deadline {
@@ -973,6 +970,9 @@ fn wait(nanos: i64) {
         }
         return;
     }
+    #[cfg(any(test, feature = "threads"))]
+    super::threads::sleep_on_this_thread(length);
+    #[cfg(not(any(test, feature = "threads")))]
     std::thread::sleep(length);
 }
 

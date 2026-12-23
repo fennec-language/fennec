@@ -2253,3 +2253,57 @@ fn a_print_whose_def_str_crashes_prints_nothing() -> std::io::Result<()> {
     assert!(err.contains("error: division by zero") && err.contains("print_crashes.fen:5:23"), "{err}");
     std::fs::remove_dir_all(&dir)
 }
+
+/// Texts built up a piece at a time: from short pieces and from long ones, by a text added to
+/// itself, and by f-strings, with letters that aren't ASCII among them.
+const BUILT_UP: &str = r#"def pieces(piece: str, times: int) -> str:
+    mut text = ""
+    for _ in range(times):
+        text += piece
+    return text
+
+def written(times: int) -> str:
+    mut text = "no "
+    for at in range(times):
+        text += f"{at} of {times}, é, "
+    return text
+
+def main(stdout: Stdout):
+    stdout.print(pieces("0123456789", 7))
+    long = pieces("a piece of thirty-five bytes, with é", 3)
+    mut twice = long
+    twice += twice
+    stdout.print(len(long), long, twice == long + long, len(twice))
+    stdout.print(written(3), len(written(12)))
+"#;
+
+/// A text built up a piece at a time is right however long its pieces are, and moves only as it
+/// doubles: once it's past the 23 bytes held in place its block has room for as much again, so ten
+/// pieces of ten bytes take two blocks, made at 30 bytes and at 70.
+#[test]
+fn a_text_built_up_moves_only_as_it_doubles() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let digits = "0123456789".repeat(7);
+    let long = "a piece of thirty-five bytes, with é".repeat(3);
+    assert_eq!(
+        printed_by("built_up", BUILT_UP)?,
+        format!("{digits}\n108 {long} True 216\nno 0 of 3, é, 1 of 3, é, 2 of 3, é,  149\n")
+    );
+    assert!(counts_of("built_up_counts", BUILT_UP)?.ends_with(" live 0"));
+    let blocks = |adding: &str, times: usize| -> std::io::Result<u64> {
+        let source = format!(
+            "def built(times: int) -> int:\n    mut text = \"\"\n    for at in range(times):\n        text += {adding}\n    return len(text)\n\ndef main(stdout: Stdout):\n    stdout.print(built({times}))\n"
+        );
+        let counts = counts_of(&format!("built_up_{times}"), &source)?;
+        Ok(count(&counts, "allocations").unwrap_or_else(|| panic!("{counts}")))
+    };
+    for adding in ["\"0123456789\"", "f\"{at} 3456789\""] {
+        let held = blocks(adding, 2)?;
+        assert_eq!(blocks(adding, 3)?, held + 1, "{adding}: past what's held in place");
+        assert_eq!(blocks(adding, 6)?, held + 1, "{adding}: with room for as much again");
+        assert_eq!(blocks(adding, 10)?, held + 2, "{adding}: twice over");
+    }
+    Ok(())
+}

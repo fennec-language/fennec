@@ -39,6 +39,12 @@ impl Listeners {
     pub(super) fn forget_all(&mut self) {
         self.by_number = HashMap::new();
     }
+
+    /// How many are listening.
+    #[cfg(test)]
+    pub(super) fn count(&self) -> usize {
+        self.by_number.len()
+    }
 }
 
 struct Listener {

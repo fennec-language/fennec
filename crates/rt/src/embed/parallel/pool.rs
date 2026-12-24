@@ -82,13 +82,37 @@ pub(in crate::embed) struct Pool {
 /// Work sent to one worker, and how to wake it from its poll.
 struct Mail {
     jobs: Mutex<Vec<IoJob>>,
-    /// Whether `jobs` has anything, read without the lock on every turn of the worker's loop.
+    /// Whether `jobs` has anything to run now, read without the lock on every turn of the worker's
+    /// loop.
     any: AtomicBool,
+    /// Whether `jobs` has anything that can wait for the worker's look for work to end (see
+    /// `run_on_soon`).
+    soon: AtomicBool,
     asleep: AtomicBool,
     waker: mio::Waker,
 }
 
+impl Mail {
+    /// Whether there's anything in it, now or soon.
+    fn waits(&self) -> bool {
+        self.any.load(Ordering::SeqCst) || self.soon.load(Ordering::SeqCst)
+    }
+}
+
+/// Has every worker this thread sent mail by `run_on_soon` take it now: called before this thread
+/// waits, as what it waits for may be what they'd do.
+#[inline]
+pub(in crate::embed) fn hurry_owed() {
+    OWED.with_borrow_mut(|owed| {
+        for (pool, at) in owed.drain(..) {
+            pool.hurry(at);
+        }
+    });
+}
+
 thread_local! {
+    /// The workers this thread sent mail that can wait, which it may not wait on (see `hurry_owed`).
+    static OWED: RefCell<Vec<(&'static Pool, usize)>> = const { RefCell::new(Vec::new()) };
     /// Whether this thread is one of a pool's workers.
     static WORKER: Cell<bool> = const { Cell::new(false) };
     /// This worker's own deque.
@@ -227,7 +251,13 @@ impl Pool {
             let registry = poll.registry().try_clone().map_err(refused).ok()?;
             polls.push((poll, registry));
             let (any, asleep) = (AtomicBool::new(false), AtomicBool::new(false));
-            mail.push(Mail { jobs: Mutex::new(Vec::new()), any, asleep, waker });
+            mail.push(Mail {
+                jobs: Mutex::new(Vec::new()),
+                any,
+                soon: AtomicBool::new(false),
+                asleep,
+                waker,
+            });
         }
         let pool: &'static Pool = Box::leak(Box::new(Pool {
             injector: Injector::new(),
@@ -280,14 +310,20 @@ impl Pool {
         }
         let mut io = Io::new(poll, self, at);
         let mut idle = 0;
+        // Whether mail that can wait for a look to end has waited long enough.
+        let mut due = false;
         // When the worker started looking again, to stop after `LOOKING`.
         let mut began = Instant::now();
         loop {
-            self.read_mail(at, &mut io);
+            let busy = io.has_ready();
+            self.read_mail(at, &mut io, due || busy);
+            due = false;
             if io.run_ready() {
                 // It looks for as long again after a task a message woke as after a job.
                 idle = 0;
             }
+            // The tasks that just ran wait now, or have ended.
+            hurry_owed();
             io.publish_live(false);
             for range in STARTING.take() {
                 io.start_range(range);
@@ -300,6 +336,7 @@ impl Pool {
                     io.start_range(range);
                 }
                 idle = 0;
+                due = true;
                 io.poll_now();
             } else if io.has_ready() {
                 idle = 0;
@@ -319,17 +356,20 @@ impl Pool {
                 io.publish_live(true);
                 self.sleep(at, &mut io);
                 idle = 0;
+                due = true;
             }
         }
     }
 
-    /// Runs what's been sent to worker `at` in particular.
-    fn read_mail(&self, at: usize, io: &mut Io) {
+    /// Runs what's been sent to worker `at` in particular, what can wait too when that's `due`.
+    fn read_mail(&self, at: usize, io: &mut Io, due: bool) {
         let Some(mail) = self.mail.get(at) else { return };
-        if !mail.any.load(Ordering::Acquire) {
+        let has_any = mail.any.load(Ordering::Acquire) || (due && mail.soon.load(Ordering::Acquire));
+        if !has_any {
             return;
         }
         mail.any.store(false, Ordering::Release);
+        mail.soon.store(false, Ordering::Release);
         let jobs = std::mem::take(&mut *mail.jobs.lock().unwrap_or_else(PoisonError::into_inner));
         for job in jobs {
             job(io);
@@ -344,6 +384,36 @@ impl Pool {
         fence(Ordering::SeqCst);
         if mail.asleep.load(Ordering::SeqCst) {
             let _ = mail.waker.wake();
+        }
+    }
+
+    /// Sends worker `at` a message's wake. A worker that's asleep is woken, as by `run_on`. One
+    /// that's awake with nothing to do takes it when its look for work ends, `LOOKING` at most, so
+    /// that by then more messages have come: taken at once, each message was a turn of its own, with
+    /// the sender and the receiver at the channel's lock together every time. Whoever sends it goes
+    /// on, and calls `hurry_owed` before it waits itself, or `hurry` once enough messages wait.
+    pub(in crate::embed) fn run_on_soon(&'static self, at: usize, job: IoJob) {
+        let Some(mail) = self.mail.get(at) else { return };
+        mail.jobs.lock().unwrap_or_else(PoisonError::into_inner).push(job);
+        mail.soon.store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+        if mail.asleep.load(Ordering::SeqCst) {
+            let _ = mail.waker.wake();
+        } else {
+            OWED.with_borrow_mut(|owed| {
+                // Each worker once: a sender that never waits would list them for ever.
+                if !owed.iter().any(|(pool, other)| std::ptr::eq(*pool, self) && *other == at) {
+                    owed.push((self, at));
+                }
+            });
+        }
+    }
+
+    /// Has worker `at` take now what it was sent by `run_on_soon`, if it hasn't yet.
+    pub(in crate::embed) fn hurry(&self, at: usize) {
+        let Some(mail) = self.mail.get(at) else { return };
+        if mail.soon.load(Ordering::SeqCst) {
+            mail.any.store(true, Ordering::SeqCst);
         }
     }
 
@@ -385,7 +455,7 @@ impl Pool {
         mail.asleep.store(true, Ordering::SeqCst);
         self.sleeping.fetch_add(1, Ordering::SeqCst);
         fence(Ordering::SeqCst);
-        if self.is_empty() && !mail.any.load(Ordering::SeqCst) {
+        if self.is_empty() && !mail.waits() {
             if io.idle_stuck().is_none() {
                 io.poll(io.timeout());
             } else {
@@ -393,7 +463,7 @@ impl Pool {
                 // its thread does (see `deadlock::PATIENCE`), and only then leaves what the deadlock
                 // check needs: most sleeps are shorter, and cost the check nothing.
                 io.poll(Some(crate::embed::deadlock::PATIENCE));
-                if !io.has_ready() && self.is_empty() && !mail.any.load(Ordering::SeqCst) {
+                if !io.has_ready() && self.is_empty() && !mail.waits() {
                     self.sleep_idle(at, io);
                 }
             }
@@ -405,7 +475,7 @@ impl Pool {
     /// Whether any worker has mail it hasn't taken, for the deadlock check: a wake or a stop on its
     /// way. A worker that's taken its mail is awake until the mail has run.
     pub(in crate::embed) fn has_mail(&self) -> bool {
-        self.mail.iter().any(|mail| mail.any.load(Ordering::SeqCst))
+        self.mail.iter().any(Mail::waits)
     }
 
     /// What each worker published for the deadlock check as it last went to sleep.
@@ -454,7 +524,7 @@ impl Pool {
     /// Whether worker `at` has mail, or the pool has jobs waiting, for a task that's run its slice
     /// to make way for.
     pub(in crate::embed) fn has_work_for(&self, at: usize) -> bool {
-        self.mail.get(at).is_some_and(|mail| mail.any.load(Ordering::Acquire)) || !self.is_empty()
+        self.mail.get(at).is_some_and(Mail::waits) || !self.is_empty()
     }
 
     fn is_empty(&self) -> bool {

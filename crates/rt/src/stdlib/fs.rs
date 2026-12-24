@@ -1928,6 +1928,29 @@ mod tests {
         assert_eq!(looked, [Some((true, false, Some(4))), Some((false, true, None))]);
     }
 
+    /// A file written over by the whole `Fs` keeps its permissions, written whole or through
+    /// `fs.create`: what's written beside it has them before it takes its place.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_written_over_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let file = std::env::temp_dir().join(format!("fennec-keeps-mode-{}", std::process::id()));
+        let at = Value::str(&file.to_string_lossy());
+        for mode in [0o600, 0o664, 0o755] {
+            std::fs::write(&file, "old").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let kept = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            let wrote = real_fs("write_text", &[at.clone(), Value::str("new")], Span::default()).unwrap();
+            assert!(matches!(wrote, Value::Ok(_)), "{wrote:?}");
+            assert_eq!(kept(), mode, "written whole");
+            let made = real_fs("_create", &[at.clone(), Value::Bool(false)], Span::default()).unwrap();
+            let Value::Ok(made) = made else { panic!("not made: {made:?}") };
+            real_fs("_finish", &[(*made).clone()], Span::default()).unwrap();
+            assert_eq!(kept(), mode, "made, and put in its place");
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+
     /// The system's failures that a caller may handle differently each have a case of their own,
     /// on the real file system, and the rest are `Other`. Each is said in Fennec's words, the same
     /// on every system, and one made with words of its own keeps them.

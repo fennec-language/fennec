@@ -3,3 +3,6 @@
 # failure. Every test in the workspace takes CI three jobs of 17 to 28 minutes, past any limit a
 # mutant can have: when each ran them all, every one timed out and none was caught or missed.
 test_tool = "nextest"
+# `fennec-winfile` is compiled on Windows alone, and mutants run on Linux, where a change to it
+# changes nothing and every one counts as missed. Its tests run in CI's Windows jobs.
+exclude_globs = ["crates/winfile/**"]

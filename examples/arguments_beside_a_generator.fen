@@ -1,0 +1,49 @@
+# A call's arguments are worked out left to right before it starts, what a generator among them is
+# made from too. The generator reads the names around it as they were when it was made.
+
+def number(value: int, stdout: Stdout) -> int:
+    stdout.print("worked out", value)
+    return value
+
+def counted(low: int, high: int) -> Iterator[int]:
+    for n in range(low, high):
+        yield n
+
+def times(numbers: Iterator[int], by: int) -> Iterator[int]:
+    for n in numbers:
+        yield n * by
+
+def joined(first: Iterator[int], second: Iterator[int]) -> Iterator[int]:
+    for n in first:
+        yield n
+    for n in second:
+        yield n
+
+def bump(ref k: int) -> int:
+    k += 1
+    return k
+
+def main(stdout: Stdout):
+    for n in times(counted(number(1, stdout), number(3, stdout)), number(10, stdout)):
+        stdout.print(n)
+
+    # What a generator expression goes over is worked out when it's made too.
+    made = (n * 2 for n in counted(number(4, stdout), number(6, stdout)))
+    stdout.print("made")
+    stdout.print(sum(made))
+
+    mut k = 1
+    items = [1, 2]
+    for n in times((n * k for n in items), bump(ref k)):
+        stdout.print(n)
+    for n in times(counted(k, 5), bump(ref k)):
+        stdout.print(n)
+    for n in times(joined((n * k for n in items), counted(0, bump(ref k))), 1):
+        stdout.print(n)
+    stdout.print([
+        n for n in times(joined((n * k for n in items), counted(0, bump(ref k))), bump(ref k))
+    ])
+
+    mut more = [1, 2, 3]
+    for n in times((n for n in more), more.pop() else 9):
+        stdout.print(n)

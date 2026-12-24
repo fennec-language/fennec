@@ -3,6 +3,7 @@
 # gaps.txt, so a new one the oracle runs goes here: `fennec-oracle coverage` lists them.
 any_collection.fen
 args_and_stdin.fen
+arguments_beside_a_generator.fen
 arithmetic.fen
 arrays.fen
 assignment_order.fen

@@ -35,6 +35,22 @@ fn the_middle_of_a_chain_of_comparisons_is_worked_out_once() -> std::io::Result<
     )
 }
 
+/// A call given a generator works out its arguments left to right, the generator's own too, and the
+/// generator reads the names around it as they were when it was made: what's after it in the call can
+/// change one, as `bump(ref k)` does. The generator's were worked out last when a loop ran its body in
+/// place, so it read `k` as changed.
+#[test]
+fn a_call_given_a_generator_works_out_its_arguments_left_to_right() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "arguments_beside_a_generator",
+        include_str!("../../../../examples/arguments_beside_a_generator.fen"),
+        include_str!("../../../../examples/arguments_beside_a_generator.out"),
+    )
+}
+
 /// An assignment goes left to right: the place written is the one named before the value runs,
 /// and `+=` adds to what was there before it, whatever the value changes by `ref`.
 #[test]

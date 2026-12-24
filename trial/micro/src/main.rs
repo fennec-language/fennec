@@ -87,6 +87,28 @@ fn main() {
                 x.write_all(data).unwrap();
                 rename_by_handle(&x, h, f).unwrap();
             }
+            50..=59 => {
+                let r = open_root();
+                let one = matches!(what, 54 | 57);
+                let here = if one { Dir::from_std_file(nt(raw(&r), d, GENERIC_READ, ro, FILE_OPEN, FILE_DIRECTORY_FILE).unwrap()) } else { r.open_dir(d).unwrap() };
+                if what == 50 { continue; }
+                let _ = here.symlink_metadata(f).unwrap();
+                if what == 51 { continue; }
+                let part = format!("{f}.partial");
+                let mut x = if what == 55 { nt(raw(&here), &part, GENERIC_WRITE | DELETE, 4, FILE_CREATE, FILE_NON_DIRECTORY_FILE).unwrap() } else {
+                    let mut o = cap_std::fs::OpenOptions::new(); o.write(true).create_new(true); { use cap_std::fs::OpenOptionsExt as _; o.share_mode(4); }
+                    here.open_with(&part, &o).unwrap().into_std() };
+                x.write_all(data).unwrap();
+                match what {
+                    52 => { drop(x); fs::remove_file(&b).unwrap(); }
+                    53 => { drop(here); drop(r); fs::rename(&b, &p).unwrap(); }
+                    54 => here.rename(&part, &here, f).unwrap(),
+                    55 => rename_by_handle(&x, raw(&here), f).unwrap(),
+                    56 | 57 => { let file = here.into_std_file(); let at = winx::file::get_file_path(&file).unwrap(); fs::rename(at.join(&part), at.join(f)).unwrap(); }
+                    58 => fs::rename(&b, &p).unwrap(),
+                    _ => { drop(r); let at = fs::canonicalize(rel.join(d)).unwrap(); drop(here); fs::rename(at.join(&part), at.join(f)).unwrap(); }
+                }
+            }
             30 => read(fs::File::open(&p).unwrap()),
             31 => read(open_root().open(format!("{d}/{f}")).unwrap().into_std()),
             32 => { let r = open_root(); read(nt(raw(&r), &format!("{d}/{f}"), GENERIC_READ, 7, FILE_OPEN, FILE_NON_DIRECTORY_FILE).unwrap()) }

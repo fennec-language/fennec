@@ -1,7 +1,5 @@
 import subprocess,sys
-ops={10:"Rust's: write, close, rename",11:"+ shared for deleting only",12:"+ renamed while open",13:"+ look, set permissions",14:"+ 3 looks, set permissions (Fennec whole now)",15:"1 look, renamed while open",16:"1 look, closed, renamed",17:"folder handle, renamed by its handle",
-20:"Fennec narrowed now",21:"narrowed, no permissions set",22:"narrowed, no permissions, closed first",23:"narrowed, one call each, renamed by handle",
-30:"read: Rust's",31:"read: narrowed",32:"read: narrowed, one call",33:"read: narrowed now (looks whether it's a folder)",40:"walk: Rust's",41:"walk: Fennec whole now",42:"walk: narrowed, kinds from the listing",43:"walk: Fennec narrowed now"}
+ops={10:"Rust's",20:"Fennec narrowed now",50:"open root and folder",51:"+ look",52:"+ create, write, remove",53:"+ create, write, let go of folders, rename by path",54:"folder in one call, cap rename",55:"cap opens, rename by handle",56:"cap opens, folder's path once, std rename",57:"folder in one call, path once, std rename",58:"cap opens, rename by the short path",59:"let go of folders, whole path, std rename",23:"one call each, renamed by handle"}
 t={o:[] for o in ops}
 subprocess.run([sys.argv[1],"10"],capture_output=True)
 for _ in range(20):

@@ -20,6 +20,7 @@ mod order;
 mod parallel;
 mod places;
 mod positions;
+mod reads;
 mod sorting;
 mod structs;
 pub use structs::SHARED_IN_STD;

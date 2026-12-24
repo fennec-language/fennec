@@ -175,7 +175,7 @@ fn tries(body: &[Stmt]) -> bool {
 }
 
 /// The names an assignment writes through: `a` for `a`, `a.x` and `a[i]`, each of a tuple's.
-fn assigned_roots<'e>(target: &'e Expr, roots: &mut Vec<&'e str>) {
+pub(super) fn assigned_roots<'e>(target: &'e Expr, roots: &mut Vec<&'e str>) {
     match &target.kind {
         ExprKind::Name(name) => roots.push(name),
         ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => assigned_roots(object, roots),

@@ -1,5 +1,6 @@
 # A call's arguments are worked out left to right before it starts, what a generator among them is
-# made from too. The generator reads the names around it as they were when it was made.
+# made from too. The generator reads the names around it as they were when it was made, whatever changes
+# them after: a later argument, or the loop over it.
 
 def number(value: int, stdout: Stdout) -> int:
     stdout.print("worked out", value)
@@ -47,3 +48,20 @@ def main(stdout: Stdout):
     mut more = [1, 2, 3]
     for n in times((n for n in more), more.pop() else 9):
         stdout.print(n)
+
+    # Each loop changes a name its generator reads, and the generator goes on with what it was.
+    mut step = 1
+    for n in (n * step for n in items):
+        step += 1
+        stdout.print(n)
+    for n in times((n * step for n in items), 2):
+        step += 1
+        stdout.print(n)
+    mut seen = [2]
+    for n in (n for n in [1, 1, 2, 3] if n not in seen):
+        seen.append(n)
+        stdout.print(n)
+    for at, n in enumerate(n + len(seen) for n in items):
+        seen.clear()
+        stdout.print(at, n, len(seen))
+    stdout.print([n + bump(ref step) for n in (n * step for n in items)])

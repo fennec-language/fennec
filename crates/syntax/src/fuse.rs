@@ -165,7 +165,9 @@ pub struct Surroundings<'a> {
     pub method: &'a dyn Fn(&Expr, &str) -> Option<String>,
 }
 
-/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused.
+/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused. A stage reads the
+/// names around it as it runs, so the caller has to know that neither the body nor the rest of a call the
+/// stage is passed to changes one.
 pub fn expand(names: &[String], iter: &Expr, body: &[Stmt], around: &Surroundings<'_>) -> Option<Expansion> {
     match &iter.kind {
         ExprKind::Comprehension {
@@ -423,50 +425,6 @@ struct Bound {
     stages: Vec<(String, Expr)>,
 }
 
-/// Whether each stage in a call's arguments can be read once the call is made: it reads the names
-/// around the call only then, so nothing worked out after it in the call may change one of them.
-fn read_later(args: &[Arg], around: &Surroundings<'_>) -> bool {
-    let generators = |name: &str| (around.generator)(name).is_some();
-    args.iter().enumerate().all(|(at, arg)| {
-        !is_stage(&arg.value, &generators)
-            || (!args.iter().skip(at + 1).any(|later| may_change_names(&later.value, around))
-                && stage_args(&arg.value).is_none_or(|args| read_later(args, around)))
-    })
-}
-
-/// The arguments of the call a stage's items come from, if they come from one.
-fn stage_args(stage: &Expr) -> Option<&[Arg]> {
-    match &stage.kind {
-        ExprKind::Comprehension { iter, .. } => stage_args(iter),
-        ExprKind::Call { args, .. } => Some(args),
-        _ => None,
-    }
-}
-
-/// Whether what a call works out for this argument could change a name of the loop's function: by
-/// `ref`, by a method that changes what it's called on, or by calling a function kept in a name.
-fn may_change_names(value: &Expr, around: &Surroundings<'_>) -> bool {
-    let generators = |name: &str| (around.generator)(name).is_some();
-    if is_stage(value, &generators) {
-        // Only what a stage goes over is worked out when it's made.
-        return match &value.kind {
-            ExprKind::Comprehension { iter, .. } => may_change_names(iter, around),
-            ExprKind::Call { args, .. } => {
-                args.iter().any(|arg| arg.is_mut || may_change_names(&arg.value, around))
-            }
-            _ => true,
-        };
-    }
-    let mut found = false;
-    visit::in_expr(&mut value.clone(), &mut |inner| {
-        if let ExprKind::Call { callee, args } = &inner.kind {
-            found |= args.iter().any(|arg| arg.is_mut);
-            found |= !matches!(&callee.kind, ExprKind::Name(name) if !(around.is_local)(name));
-        }
-    });
-    found
-}
-
 /// What copying a function's body in for this call needs, or `None` where it can't be.
 fn bind_params(
     def: &FnDef,
@@ -478,9 +436,6 @@ fn bind_params(
     let generators = |name: &str| (around.generator)(name).is_some();
     let renamed = locals.iter().map(|name| (name.clone(), hidden(name, span))).collect::<Vec<_>>();
     let (mut stmts, mut stages) = (Vec::new(), Vec::new());
-    if !read_later(args, around) {
-        return None;
-    }
     for (param, arg) in def.params.iter().zip(args) {
         if param.is_mut || arg.is_mut || arg.name.is_some() {
             return None;

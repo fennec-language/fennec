@@ -329,6 +329,11 @@ impl Lowering<'_> {
             }
             None => vec![marker],
         };
+        let mut read = Vec::new();
+        super::reads::of_items(iter, &mut read);
+        if std::iter::once(parts.elem).chain(parts.value).any(|value| self.value_changes(value, &read)) {
+            return Ok(false);
+        }
         let Some(expansion) = self.expanded(names, iter, &body) else { return Ok(false) };
         self.fills.push(Fill { dest, kind, elem: parts.elem.clone(), value: parts.value.cloned() });
         let lowered = self.fused(names, expansion);
@@ -370,6 +375,9 @@ impl Lowering<'_> {
                 return None;
             }
             stage = inner;
+        }
+        if !self.reads_the_same(names, iter, body) {
+            return None;
         }
         let generator = |key: &str| {
             let copying = self.copied.iter().any(|(copied, ..)| copied == key);

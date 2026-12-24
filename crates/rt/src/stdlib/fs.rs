@@ -43,10 +43,11 @@ enum Written {
 }
 
 impl Written {
-    /// Renames the file written into its target's place.
-    fn put_in_place(&self) -> std::io::Result<()> {
+    /// Renames `file`, the file written, into its target's place.
+    fn put_in_place(&self, file: &std::fs::File) -> std::io::Result<()> {
         let done = match self {
             Written::Path { temporary, target } => std::fs::rename(temporary, target),
+            Written::Beneath { folder, target, .. } if renamed_by_handle(file, folder, target) => Ok(()),
             Written::Beneath { folder, temporary, target } => folder.rename(temporary, folder, target),
         };
         if done.is_ok() {
@@ -87,6 +88,20 @@ impl Written {
             }
         }
     }
+}
+
+/// Renames `file` to `target`, a name in `folder`, by the handles held on both, where Windows can, and
+/// says whether it did. cap-std's rename there finds both files again from the drive down, by the
+/// folder's whole path, which it asks Windows for twice: half the time a small write took.
+#[cfg(windows)]
+fn renamed_by_handle(file: &std::fs::File, folder: &cap_std::fs::Dir, target: &Path) -> bool {
+    fennec_winfile::rename_into(file, folder, target.as_os_str())
+}
+
+/// Elsewhere, cap-std's rename is by the folder's handle already.
+#[cfg(not(windows))]
+fn renamed_by_handle(_: &std::fs::File, _: &cap_std::fs::Dir, _: &Path) -> bool {
+    false
 }
 
 /// Each open file has a lock of its own, so a long write to one never holds up another, and a
@@ -172,20 +187,27 @@ fn folder_of(target: &Path) -> &Path {
 #[cfg(windows)]
 const SHARE_DELETE_ONLY: u32 = 0x0000_0004;
 
-/// Where writing to `path` really puts a file: what a link points at, so the link stays a link.
-fn through_links(path: &Path) -> std::io::Result<PathBuf> {
-    match std::fs::symlink_metadata(path) {
-        Ok(found) if found.file_type().is_symlink() => std::fs::canonicalize(path),
-        _ => Ok(path.to_path_buf()),
+/// Where writing to `path` really puts a file, and what's there now, if anything can be found: what
+/// a link points at, so the link stays a link. It's looked at once, for every step of the write.
+fn through_links(path: &Path) -> std::io::Result<(PathBuf, Option<std::fs::Metadata>)> {
+    let found = std::fs::symlink_metadata(path).ok();
+    if found.as_ref().is_some_and(|found| found.file_type().is_symlink()) {
+        let target = std::fs::canonicalize(path)?;
+        let found = std::fs::metadata(&target).ok();
+        return Ok((target, found));
     }
+    Ok((path.to_path_buf(), found))
 }
 
 /// A new file beside `target` to write, which nothing else can already be: a name someone else
-/// made first, or a link waiting there, is passed over. It has `target`'s permissions before
-/// anything's in it, so what's being written is never readable by more than the file was.
-fn new_beside(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+/// made first, or a link waiting there, is passed over. It has the permissions of the file it
+/// replaces before anything's in it, so what's being written is never readable by more than that
+/// file was.
+fn new_beside(
+    target: &Path,
+    replaced: Option<&std::fs::Metadata>,
+) -> std::io::Result<(std::fs::File, PathBuf)> {
     faults::check(Work::Create)?;
-    let replaced = std::fs::metadata(target).ok();
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -203,8 +225,9 @@ fn new_beside(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
         let temporary = temporary_beside(target);
         match options.open(&temporary) {
             Ok(file) => {
-                let permitted =
-                    replaced.as_ref().map_or(Ok(()), |replaced| file.set_permissions(replaced.permissions()));
+                let permitted = replaced
+                    .filter(|replaced| cfg!(unix) || replaced.permissions().readonly())
+                    .map_or(Ok(()), |replaced| file.set_permissions(replaced.permissions()));
                 if let Err(err) = permitted {
                     let _ = std::fs::remove_file(&temporary);
                     not_made(&temporary);
@@ -225,10 +248,10 @@ fn new_beside(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
     Err(last)
 }
 
-/// Whether a file can be replaced by renaming another over it: not a device or a pipe, which
-/// have to be written to where they are.
-fn replaceable(target: &Path) -> bool {
-    std::fs::metadata(target).map_or(true, |found| found.is_file())
+/// Whether what was `found` can be replaced by renaming another file over it, as nothing can: not a
+/// device or a pipe, which have to be written to where they are.
+fn replaceable(found: Option<&std::fs::Metadata>) -> bool {
+    found.is_none_or(std::fs::Metadata::is_file)
 }
 
 /// `fs.write_text` and `fs.write_bytes`: the whole file is written beside the old one, put on the
@@ -238,15 +261,15 @@ fn replaceable(target: &Path) -> bool {
 /// `PermissionDenied`, even where the file itself could be written: written where it is, a full
 /// disk would leave half of it.
 fn write_whole(path: &str, data: &[u8], durable: bool) -> std::io::Result<()> {
-    let target = through_links(Path::new(path))?;
-    if !replaceable(&target) {
-        if target.is_dir() {
+    let (target, found) = through_links(Path::new(path))?;
+    if !replaceable(found.as_ref()) {
+        if found.is_some_and(|found| found.is_dir()) {
             return Err(folder_written());
         }
         return faults::write_all(&mut std::fs::File::create(&target)?, data);
     }
     left::clear(folder_of(&target));
-    let (file, temporary) = new_beside(&target)?;
+    let (file, temporary) = new_beside(&target, found.as_ref())?;
     put_whole(file, &Written::Path { temporary, target }, data, durable)
 }
 
@@ -287,7 +310,7 @@ fn put_whole(mut file: std::fs::File, at: &Written, data: &[u8], durable: bool) 
     let done = faults::write_all(&mut file, data)
         .and_then(|()| synced(&file))
         .and_then(|()| faults::check(Work::Rename))
-        .and_then(|()| at.put_in_place());
+        .and_then(|()| at.put_in_place(&file));
     if done.is_err() {
         at.throw_away();
     }
@@ -308,12 +331,12 @@ fn put_whole(mut file: std::fs::File, at: &Written, data: &[u8], durable: bool) 
 fn create(path: &str, durable: bool) -> Value {
     let given = PathBuf::from(path);
     let made = blocking(move || {
-        let target = through_links(&given).map_err(Fail::from)?;
-        if !replaceable(&target) {
+        let (target, found) = through_links(&given).map_err(Fail::from)?;
+        if !replaceable(found.as_ref()) {
             return Err(not_replaceable(&given, &target));
         }
         left::clear(folder_of(&target));
-        let (file, temporary) = new_beside(&target).map_err(Fail::from)?;
+        let (file, temporary) = new_beside(&target, found.as_ref()).map_err(Fail::from)?;
         Ok((file, temporary, target))
     });
     match made {
@@ -352,7 +375,7 @@ fn finish_writing(out: &mut BufWriter<std::fs::File>, at: &Written, durable: boo
             out.get_ref().sync_all()?;
         }
         faults::check(Work::Rename)?;
-        at.put_in_place()?;
+        at.put_in_place(out.get_ref())?;
         if durable {
             // Counted on every system, so a rule fails the same work on each.
             faults::check(Work::Sync)?;
@@ -1239,7 +1262,7 @@ impl WrittenAt {
         #[cfg(windows)]
         {
             use cap_std::fs::OpenOptionsExt as _;
-            options.share_mode(SHARE_DELETE_ONLY);
+            options.share_mode(SHARE_DELETE_ONLY).access_mode(fennec_winfile::ACCESS);
         }
         let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
         for _ in 0..32 {
@@ -1280,8 +1303,12 @@ fn permissions_like(file: &std::fs::File, replaced: &cap_std::fs::Metadata) -> s
     }
     #[cfg(not(unix))]
     {
+        // A new file can be written already.
+        if !replaced.permissions().readonly() {
+            return Ok(());
+        }
         let mut permissions = file.metadata()?.permissions();
-        permissions.set_readonly(replaced.permissions().readonly());
+        permissions.set_readonly(true);
         file.set_permissions(permissions)
     }
 }
@@ -1346,6 +1373,22 @@ fn names_beneath(folder: &cap_std::fs::Dir, at: &Path, shown: &str) -> std::io::
     Ok(names)
 }
 
+/// [`things_in`], beneath `folder`, with `shown` the folder's path as the program gave it.
+fn things_beneath(folder: &cap_std::fs::Dir, at: &Path, shown: &str) -> std::io::Result<Vec<(String, bool)>> {
+    let mut things = Vec::new();
+    for entry in folder.read_dir(at)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let name = name_of(entry.file_name(), shown)?;
+        // Some disks list names alone, and cap-std then says it's neither, so it's looked at.
+        let is_folder =
+            kind.is_dir() || (!kind.is_file() && folder.symlink_metadata(at.join(&name))?.is_dir());
+        things.push((name, is_folder));
+    }
+    things.sort();
+    Ok(things)
+}
+
 /// [`walk_into`], beneath `folder`: every path under `at`, as the program would write it, each
 /// folder's before what's in it, and a link to a folder listed but not gone into.
 fn walk_beneath(
@@ -1354,13 +1397,11 @@ fn walk_beneath(
     shown: &str,
     found: &mut Vec<String>,
 ) -> std::io::Result<()> {
-    for name in names_beneath(folder, at, shown)? {
+    for (name, is_folder) in things_beneath(folder, at, shown)? {
         let path = joined(shown, &name);
-        let inside = at.join(&name);
-        let is_folder = folder.symlink_metadata(&inside)?.is_dir();
         found.push(path.clone());
         if is_folder {
-            walk_beneath(folder, &inside, &path, found)?;
+            walk_beneath(folder, &at.join(&name), &path, found)?;
         }
     }
     Ok(())
@@ -1507,6 +1548,20 @@ fn names_in(folder: &str) -> std::io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// The names of what's in a folder, sorted as [`names_in`] sorts them, and whether each is a folder
+/// itself, which a link to one isn't. A folder's listing says what each thing in it is, on every
+/// system, so none has to be looked at by its path.
+fn things_in(folder: &str) -> std::io::Result<Vec<(String, bool)>> {
+    let mut things = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let is_folder = entry.file_type()?.is_dir();
+        things.push((name_of(entry.file_name(), folder)?, is_folder));
+    }
+    things.sort();
+    Ok(things)
+}
+
 /// The paths of the things called `names` in a folder.
 pub(crate) fn paths_in(folder: &str, names: &[String]) -> Value {
     paths_of(&names.iter().map(|name| joined(folder, name)).collect::<Vec<_>>())
@@ -1531,14 +1586,8 @@ pub(crate) fn joined(folder: &str, name: &str) -> String {
 /// things sorted by name, as `list_dir` gives them. A link to a folder is listed but not gone
 /// into, so a loop of links can't go on forever.
 fn walk_into(folder: &str, found: &mut Vec<String>) -> std::io::Result<()> {
-    let mut names = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        names.push(name_of(entry?.file_name(), folder)?);
-    }
-    names.sort();
-    for name in names {
+    for (name, is_folder) in things_in(folder)? {
         let path = joined(folder, &name);
-        let is_folder = std::fs::symlink_metadata(&path)?.is_dir();
         found.push(path.clone());
         if is_folder {
             walk_into(&path, found)?;

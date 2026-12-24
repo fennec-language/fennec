@@ -34,6 +34,7 @@ nix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ctrlc.workspace = true
+fennec-winfile.workspace = true
 same-file.workspace = true
 
 [lints]

@@ -1,0 +1,7 @@
+error: a method has no `static` of its own
+ --> examples/errors/method_with_static.fen:4:5
+  |
+4 |     static def of(side: int) -> Square:
+  |     ^^^^^^
+  |
+  = help: take out `static`: a method without `self` is called on the type, as `Shape.square(3)`

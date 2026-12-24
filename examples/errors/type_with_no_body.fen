@@ -1,0 +1,4 @@
+error Refused
+
+def main(stdout: Stdout):
+    stdout.print("here")

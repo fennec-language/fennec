@@ -1,0 +1,25 @@
+# A value whose type is worked out as `None`, or as an `int`, beside one that may be either: `==`
+# compares what they hold, and `+` joins two lists of them.
+def main(stdout: Stdout):
+    pair: (int?, int) = (None, 2)
+    same = (None, 2)
+    stdout.print(pair == same, same == pair, pair != same, {"at": pair} == {"at": same})
+
+    sizes: list[int?] = [None, 3]
+    missing = [None]
+    whole = [4, 5]
+    stdout.print(sizes[:1] == missing, missing == sizes[:1], sizes == missing)
+    stdout.print(sizes + missing, missing + sizes, sizes + whole, whole + sizes)
+
+    mut every = sizes
+    every += missing
+    every += whole
+    stdout.print(every)
+
+    named: list[(int, str?)] = [(1, "ann")]
+    unnamed = [(2, None)]
+    stdout.print(named + unnamed, unnamed + named)
+
+    # Given a wider type by name, and still known to hold `None`.
+    kept: (int?, int) = same
+    stdout.print(kept, [kept, pair], kept == same)

@@ -1,0 +1,8 @@
+struct Square:
+    side: int
+
+    area(self) -> int:
+        return self.side * self.side
+
+def main(stdout: Stdout):
+    stdout.print(Square(3).area())

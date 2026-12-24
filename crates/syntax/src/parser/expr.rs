@@ -605,8 +605,8 @@ impl Parser {
         })
     }
 
-    /// Whether a `(` here opens a function type's parameters: its `)` is followed by `->`, which
-    /// follows no expression.
+    /// Whether a `(` here opens a function type's parameters, or a tuple with a function type in it:
+    /// its `)` is followed by `->`, or one is inside it, and no expression has one.
     fn at_function_type(&self) -> bool {
         if self.peek() != &Tok::P(Punct::LParen) {
             return false;
@@ -622,6 +622,7 @@ impl Parser {
                         return self.peek_at(at + 1) == &Tok::P(Punct::Arrow);
                     }
                 }
+                Tok::P(Punct::Arrow) => return true,
                 Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => return false,
                 _ => {}
             }

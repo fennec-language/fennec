@@ -1,0 +1,7 @@
+error: a `case` can't name the value it matches
+ --> examples/errors/case_given_a_name.fen:9:21
+  |
+9 |         case Circle as round: return round.radius
+  |                     ^^
+  |
+  = help: name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a `Circle`

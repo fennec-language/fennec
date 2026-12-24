@@ -1,0 +1,7 @@
+error: a method starts with `def`
+ --> examples/errors/method_without_def.fen:4:5
+  |
+4 |     area(self) -> int:
+  |     ^^^^
+  |
+  = help: write `def area(`

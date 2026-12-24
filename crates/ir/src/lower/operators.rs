@@ -45,7 +45,12 @@ impl Lowering<'_> {
             return self.parts_equal(op, (lhs, rhs), &both, span);
         }
         let (lhs, rhs) =
-            if matches!(op, BinOp::Eq | BinOp::NotEq) { self.one_type(lhs, rhs, span)? } else { (lhs, rhs) };
+            if matches!(op, BinOp::Eq | BinOp::NotEq) || op == BinOp::Add && matches!(ty, Type::List(_)) {
+                // Lists too, as `sizes + [None]` with the `[None]` in a name of its own.
+                self.one_type(lhs, rhs, span)?
+            } else {
+                (lhs, rhs)
+            };
         if let (Some(Type::None), Some(Type::None)) =
             (type_in(&self.locals, &lhs), type_in(&self.locals, &rhs))
         {
@@ -860,6 +865,8 @@ fn either(left: &Type, right: &Type) -> Option<Type> {
         _ => false,
     };
     match (left, right) {
+        // `None` beside an `int?` is one, not an `int??`, whose `None`s are of two kinds.
+        (Type::None, held @ Type::Optional(_)) | (held @ Type::Optional(_), Type::None) => Some(held.clone()),
         (Type::None, some) | (some, Type::None) => Some(Type::Optional(Box::new(some.clone()))),
         (Type::Optional(left), Type::Optional(right)) => Some(Type::Optional(Box::new(either(left, right)?))),
         (Type::Optional(held), some) | (some, Type::Optional(held)) => {

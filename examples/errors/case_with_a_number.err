@@ -1,0 +1,7 @@
+error: expected the end of the line, found `=`
+ --> examples/errors/case_with_a_number.fen:2:9
+  |
+2 |     Red = 1
+  |         ^
+  |
+  = help: a case has no number of its own: take it off, and write a method that gives one where it's needed

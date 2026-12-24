@@ -42,7 +42,10 @@ extend Parser:
                 span=self.span(),
                 help="write `+` between them",
             )
-        found = mark(near, expected)
+        found = self.number_or_quoted_type(expected) else in_type(near, expected) else mark(
+            near,
+            expected,
+        )
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
@@ -52,6 +55,21 @@ extend Parser:
             near,
         ) else return None
         return Diagnostic(message=message, span=self.prev_span(), help=help)
+
+    ## A number with nothing on one side of its `.`, and a type written as text.
+    def number_or_quoted_type(self, expected: str) -> (str, str)?:
+        here = self.peek()
+        if is_number(here) and expected == "an enum case after `.`":
+            return "a number has a digit before its `.`", "write `0.5`"
+        if is_text(here) and expected == "a type":
+            return (
+                "a type has no quotes around it",
+                "take them out: a type can be used above where it's declared",
+            )
+        ends = expected == "a name after `.`" and here != .Punct(".")
+        if ends and self.pos > 1 and is_number(self.tokens[self.pos - 2].tok):
+            return "a number has a digit after its `.`", "write `5.0`"
+        return None
 
     ## The token `back` before this one, as text.
     def written_before(self, back: int) -> str:
@@ -90,6 +108,12 @@ def is_text(tok: Tok) -> bool:
         case .FStr(_): return True
         case _: return False
 
+def is_number(tok: Tok) -> bool:
+    match tok:
+        case .Int(_): return True
+        case .Float(_): return True
+        case _: return False
+
 def is_type(word: str) -> bool:
     return word in ["int", "float", "bool", "str"]
 
@@ -125,12 +149,71 @@ def braces() -> (str, str):
         "end the line that starts the block with `:`, and indent the lines in it 4 spaces more",
     )
 
+## A type as other languages write it, as `[int]`, `Vec<int>` and `?int`.
+def in_type(near: Near, expected: str) -> (str, str)?:
+    before, here = near.before, near.here
+    after_one = (near.earlier == ":" or near.earlier == "->") and is_word(before)
+    named = after_one and before in ["fn", "Fn", "func", "function", "def"] and here == "("
+    if named or (near.earlier == "Callable" and here == "["):
+        return (
+            "a function's type has no name",
+            "write what it takes and what it gives back, as `(int) -> str`",
+        )
+    if expected == "a type":
+        if here == "[" or (before == "[" and here == "]"):
+            return (
+                "a list's type is written with its name",
+                "write `list[int]`, with what it holds in the brackets",
+            )
+        if here == "{":
+            return (
+                "a dict's type is written with its name",
+                "write `dict[str, int]`, with its keys' type and then its values', or `set[int]` for a set",
+            )
+        if here == "?": return "a type's `?` goes after it", "write `int?`"
+        if (here == "ref" or here == "mut") and before == ":":
+            return (
+                "what a function changes has `ref` before its name, not in its type",
+                "write `ref scores: list[int]`",
+            )
+        if (here == "ref" or here == "mut") and (before == "(" or before == ","):
+            return (
+                "a function that changes what it's given has no type to write",
+                "take one that gives the changed value back, as `(list[int]) -> list[int]`",
+            )
+        if here == "*":
+            return (
+                "Fennec has no pointers",
+                "take out the `*`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])`",
+            )
+    if here == ":" and is_word(before) and expected == "`)`" and near.earlier in ["(", ","]:
+        if near.line == "def":
+            return (
+                "a function's type doesn't name what it takes",
+                "write only the types, as `(int, str) -> bool`",
+            )
+        return "an argument is given by name with `=`", "write `area(width=3)`"
+    if not after_one: return None
+    if here == "<" or (here == "(" and before in ["list", "set", "dict", "tuple"]):
+        return (
+            "what a type holds goes in `[` and `]`",
+            "write it as `list[int]`, or `dict[str, int]`",
+        )
+    if here == "->" and expected != "the end of the line":
+        return "what a function takes has brackets around it in a type", "write `(int) -> str`"
+    return None
+
 ## A mark other languages have, where the parser stopped inside it.
 def mark(near: Near, expected: str) -> (str, str)?:
     line_ends = expected == "the end of the line"
     earlier, before, here = near.earlier, near.before, near.here
     if here == "&":
         if before == "&": return "Fennec writes `and`, not `&&`", "write `ready and open`"
+        if earlier == ":" and is_word(before):
+            return (
+                "a parameter's type can't join two with `&`",
+                "a type parameter can: write `def shown[T: Named & Priced](item: T) -> str:`",
+            )
         return (
             "Fennec has no `&` before a value or in a type",
             "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
@@ -145,6 +228,8 @@ def mark(near: Near, expected: str) -> (str, str)?:
             "a loop's rounds run at once when what it goes over is in `parallel(...)`",
             "write `for item in parallel(items):`",
         )
+    if here == "def" and near.starts:
+        return f"a function has no `{before}` before its `def`", "take it out"
     if here == "|" and before == "|": return "Fennec writes `or`, not `||`", "write `ready or open`"
     if here == "|" and expected == "a value":
         return (
@@ -158,6 +243,8 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if before == "==" and here == "=": return "Fennec writes `==`, not `===`", "take out one `=`"
     if before == "!=" and here == "=": return "Fennec writes `!=`, not `!==`", "take out one `=`"
     if before == "<" and here == ">": return "Fennec writes `!=`, not `<>`", "write `left != right`"
+    if before == "." and here == "." and near.next == ".":
+        return no("..."), "write `pass` where there's nothing to do yet"
     if before == "." and here == ".":
         return (
             no(".."),

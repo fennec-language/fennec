@@ -1,0 +1,7 @@
+error: expected the end of the line, found `,`
+ --> examples/errors/fields_with_commas.fen:2:11
+  |
+2 |     x: int,
+  |           ^
+  |
+  = help: each field goes on a line of its own, with nothing after it

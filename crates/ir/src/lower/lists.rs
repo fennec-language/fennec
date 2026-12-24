@@ -2002,12 +2002,14 @@ impl Lowering<'_> {
         Ok(Some((made, owned)))
     }
 
-    /// Whether an argument to `enumerate` or `zip` is a name holding a generator that can fail,
-    /// got with `?` in this function, whose failure the loop passes up.
+    /// Whether an argument to `enumerate` or `zip` is a generator that can fail, got with `?` in
+    /// this function and held in a name, or in something a name holds, as `readers[0]`. The loop
+    /// passes up its failure.
     fn named_failing(&self, arg: &fennec_syntax::Arg) -> bool {
         // One this has named apart already is the loop's to read, as `made_inside` left it.
         arg.name.is_none()
-            && matches!(&arg.value.kind, ExprKind::Name(name) if !name.starts_with('\0'))
+            && !matches!(&arg.value.kind, ExprKind::Name(name) if name.starts_with('\0'))
+            && !self.made_here(arg)
             && self.type_at(arg.value.span).is_some_and(|ty| ty.generator_failure().is_some())
     }
 

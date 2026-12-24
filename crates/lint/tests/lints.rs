@@ -803,6 +803,25 @@ fn pass_is_only_for_an_empty_block() {
     let source = "def f():\n    pass\n    g()\n";
     assert_eq!(rules(source), ["needless-pass"]);
     assert_eq!(fixed(source), "def f():\n    \n    g()\n");
+    // A block of nothing else keeps one.
+    let source = "def f():\n    pass\n    pass\n";
+    assert_eq!(rules(source), ["needless-pass"]);
+    assert_eq!(fixed(source), "def f():\n    pass\n    \n");
+}
+
+/// A parameter that's all that says what a type parameter stands for isn't taken out: no call
+/// could be built without it. One beside another that says it is.
+#[test]
+fn a_parameter_that_says_a_type_isnt_taken_out() {
+    let only = "def size[T](item: list[T], count: int) -> int:\n    return count\n\n\
+        def main():\n    g(size([1], 2))\n";
+    assert_eq!(all_rules(only), ["unused-param"]);
+    assert_eq!(fixed_params(only), "");
+    let beside = "def last[T](item: T, other: T) -> T:\n    return other\n\n\
+        def main():\n    g(last(1, 2))\n";
+    let after = "def last[T](other: T) -> T:\n    return other\n\n\
+        def main():\n    g(last(2))\n";
+    assert_eq!(fixed_params(beside), after);
 }
 
 /// A `def` gives its value with `return`, its last line's too, so no lint flags one there or

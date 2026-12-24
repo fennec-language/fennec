@@ -1,0 +1,7 @@
+error: `case int` doesn't test for a type
+ --> examples/errors/case_of_a_built_in_type.fen:3:14
+  |
+3 |         case int: return f"number {value}"
+  |              ^^^
+  |
+  = help: a built-in type is tested with `is`, as `if value is int:`

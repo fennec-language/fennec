@@ -101,7 +101,7 @@ fn written(ty: &TypeExpr, aliases: &BTreeSet<String>, found: &mut BTreeSet<((u32
     let optional_alias = ty.optional && ty.args.is_empty() && aliases.contains(&ty.name);
     let mut held = ty;
     if ty.name == OPTIONAL || optional_alias {
-        found.insert(((ty.span.start, ty.span.end), shown(ty)));
+        found.insert(((ty.span.start, ty.span.end), fennec_syntax::written_type(ty)));
         while held.name == OPTIONAL {
             let Some(inner) = held.args.first() else { return };
             held = inner;
@@ -110,16 +110,6 @@ fn written(ty: &TypeExpr, aliases: &BTreeSet<String>, found: &mut BTreeSet<((u32
     for arg in &held.args {
         written(arg, aliases, found);
     }
-}
-
-/// A written type as it's written, near enough to name it: `int??`, `list[int??]`, `Seen?`.
-fn shown(ty: &TypeExpr) -> String {
-    if ty.name == OPTIONAL {
-        return ty.args.first().map_or_else(|| "?".to_owned(), |inner| format!("{}?", shown(inner)));
-    }
-    let args: Vec<String> = ty.args.iter().map(shown).collect();
-    let base = if args.is_empty() { ty.name.clone() } else { format!("{}[{}]", ty.name, args.join(", ")) };
-    if ty.optional { format!("{base}?") } else { base }
 }
 
 fn refusal(at: Span, shown: &str) -> Diagnostic {

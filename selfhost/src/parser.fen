@@ -427,12 +427,25 @@ struct Parser:
             )
         generics = self.generic_params()?
         span = start.to(self.prev_span())
+        if self.at_punct("(") and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct(":"):
+            fail Diagnostic(
+                message="a type's fields go under its name",
+                span=self.span(),
+                help="end the line with `:`, and write each field on one of its own, as `width: int`",
+            )
         # Python's `class Circle(Shape):`.
         if self.at_punct("("):
             fail Diagnostic(
                 message="a type isn't made from another",
                 span=self.span(),
                 help="take the brackets off: a type fits an interface by having its methods, and holds another type in a field",
+            )
+        if self.at(.Newline) or self.at(.Eof):
+            kind = "enum" if is_enum else "error" if is_error else "struct"
+            fail Diagnostic(
+                message=f"expected `:`, found {describe(self.peek())}",
+                span=self.span(),
+                help=f"write `{kind} {name}:`, with what it holds on the lines under it, or `pass` where that's nothing",
             )
         _ = self.expect_punct(":")?
         self.expect_block_start()?
@@ -456,7 +469,7 @@ struct Parser:
                 field = self.field(True)?
                 default_comes_last(type_def.fields, field)?
                 type_def.fields.append(copy(field, annotations=annotations))
-                self.end_line()?
+                self.end_part("field")?
         return type_def
 
     ## The annotations above a field or a `def`, each on its own line.
@@ -491,9 +504,34 @@ struct Parser:
             case _: pass
         return self.name(what)?
 
+    ## The end of a field's or a case's line, which other languages end with a `,`.
+    def end_part(ref self, what: str) fails Diagnostic:
+        mut help: str? = None
+        if self.at_punct(",") or self.at_punct("|"):
+            help = f"each {what} goes on a line of its own, with nothing after it"
+        elif self.at_punct(":") and what == "case":
+            help = "what a case holds goes in brackets, as `Circle(radius: float)`"
+        elif self.at_punct("=") and what == "case":
+            help = "a case has no number of its own: take it off, and write a method that gives one where it's needed"
+        if help is not None:
+            fail Diagnostic(
+                message=f"expected the end of the line, found {describe(self.peek())}",
+                span=self.span(),
+                help=help,
+            )
+        self.end_line()?
+
     ## `name: type`, `name = default`, or both, with a `where` rule when `rules` allows.
     def field(ref self, rules: bool) -> Field fails Diagnostic:
         start = self.span()
+        match self.peek():
+            case .Str(_):
+                fail Diagnostic(
+                    message="a string on its own line does nothing",
+                    span=start,
+                    help="a doc comment is `##` above what it's about, as `## Where it is.` above a field",
+                )
+            case _: pass
         name = self.field_name("a field name")?
         mut ty = None
         if self.eat_punct(":"):
@@ -506,18 +544,7 @@ struct Parser:
             _ = self.advance()
             rule = self.expr()?
         if ty is None and default is None:
-            # `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
-            help = match self.peek():
-                case .Name(meant) if name == "shared":
-                    f"`shared` goes with the type: write `{meant}: shared` and then the type"
-                case .Name(meant): two_word_field(name, meant)
-                case _ if names_a_type(name): f"each field has a name: write `value: {name}`"
-                case _: f"write `{name}: int`, or a default like `{name} = 0`"
-            fail Diagnostic(
-                message=f"field `{name}` needs a type or a default",
-                span=start,
-                help=help,
-            )
+            fail field_alone(name, self.peek(), self.peek_at(1), start)
         return Field(name=name, ty=ty, default=default, rule=rule, span=start.to(self.prev_span()))
 
     def enum_case(ref self) -> Case fails Diagnostic:
@@ -532,7 +559,7 @@ struct Parser:
                 if not self.eat_punct(","): break
             _ = self.expect_punct(")")?
         span = start.to(self.prev_span())
-        self.end_line()?
+        self.end_part("case")?
         return Case(name=name, fields=fields, span=span)
 
     def interface(ref self, start: Span) -> Item fails Diagnostic:
@@ -548,6 +575,13 @@ struct Parser:
         mut methods = []
         while not self.eat(.Dedent) and not self.at(.Eof):
             if not self.eat_keyword("pass"):
+                if not self.at_keyword("def"):
+                    fail not_an_interface_method(
+                        self.peek(),
+                        self.peek_at(1),
+                        self.peek_at(2),
+                        self.span(),
+                    )
                 methods.append(self.signature()?)
                 if self.at_punct(":"):
                     fail Diagnostic(
@@ -654,6 +688,12 @@ struct Parser:
                 bounds.append(self.type_expr()?)
                 while self.eat_punct("&"):
                     bounds.append(self.type_expr()?)
+                if self.at_punct("+") or self.at_keyword("and"):
+                    fail Diagnostic(
+                        message="`&` joins what a type parameter has to be",
+                        span=self.span(),
+                        help=f"write `&` here, as `{name}: Ordered & Hashable`",
+                    )
             generics.append(Generic(name=name, bounds=bounds, span=start.to(self.prev_span())))
             if not self.eat_punct(","): break
         _ = self.expect_punct("]")?
@@ -925,6 +965,67 @@ def two_word_field(first: str, second: str) -> str:
         return f"write its name first, as `{second}: {first}`"
     if names_a_type(second) and not names_a_type(first): return f"write `{first}: {second}`"
     return f"take out `{first}`: a field is its name and its type, as `{second}: int`"
+
+## Says what's wrong with a line in a type's body that names a field and gives it no type and no
+## default: `next` and `after` are what follows the name.
+def field_alone(name: str, next: Tok, after: Tok, at: Span) -> Diagnostic:
+    other = not_a_field(name, next, after)
+    if other is not None:
+        message, help = other
+        return Diagnostic(message=message, span=at, help=help)
+    help = match next:
+        case .Name(meant) if name == "shared":
+            f"`shared` goes with the type: write `{meant}: shared` and then the type"
+        case .Name(meant): two_word_field(name, meant)
+        case .Punct("?"): f"a field that may have no value says so in its type, as `{name}: int?`"
+        # `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
+        case _ if names_a_type(name): f"each field has a name: write `value: {name}`"
+        case _: f"write `{name}: int`, or a default like `{name} = 0`"
+    return Diagnostic(message=f"field `{name}` needs a type or a default", span=at, help=help)
+
+## What to say of a line in a type's body that was never meant as a field, its message and its
+## help: a method written as another language does, or a line that belongs somewhere else.
+def not_a_field(name: str, next: Tok, after: Tok) -> (str, str)?:
+    if next == .Keyword("def"):
+        help = "a method without `self` is called on the type, as `Shape.square(3)`"
+        extra = f": {help}" if name in ["static", "class"] else ""
+        return f"a method has no `{name}` of its own", f"take out `{name}`{extra}"
+    match next:
+        case .Name(meant):
+            if name in ["func", "fn", "function", "fun"]:
+                return (
+                    "a method starts with `def`",
+                    f"write `def {meant}` in place of `{name} {meant}`",
+                )
+            if name in ["struct", "enum", "interface", "error", "import", "from"]:
+                return f"`{name}` doesn't go inside a type", "move it out, to the top of the file"
+        case _: pass
+    if name in ["for", "if", "while", "with", "match", "return", "fail"] and next != .Newline:
+        help = "a type holds only its fields and its methods: put what's to be done in a method"
+        return f"`{name}` doesn't go in a type's body", help
+    match after:
+        case .Name(meant) if name == "self" and next == .Punct("."):
+            help = f"write `{meant}: int`, or a default like `{meant} = 0`"
+            return "a type's field is written without `self`", help
+        case .Name("self") | .Name("ref") if next == .Punct("(") and not names_a_type(name):
+            return "a method starts with `def`", f"write `def {name}(`"
+        case _: return None
+
+## Says what's wrong with a line in an interface's body that isn't a method, from its first tokens.
+def not_an_interface_method(first: Tok, next: Tok, after: Tok, at: Span) -> Diagnostic:
+    word = match first:
+        case .Name(name): name
+        case .Keyword(name): name
+        case _: ""
+    other = not_a_field(word, next, after) if word != "" else None
+    if other is not None:
+        message, help = other
+        return Diagnostic(message=message, span=at, help=help)
+    if word != "" and (next == .Punct(":") or next == .Punct("=")):
+        help = f"ask for a method that gives it, as `def {word}(self) -> int`"
+        return Diagnostic(message="an interface has no fields", span=at, help=help)
+    help = "each is a line with no body, as `def area(self) -> float`"
+    return Diagnostic(message="an interface holds only methods", span=at, help=help)
 
 def array_size(tok: Tok) -> int?:
     match tok:

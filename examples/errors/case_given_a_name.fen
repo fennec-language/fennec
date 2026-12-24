@@ -1,0 +1,13 @@
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+def size(shape: Circle | Square) -> float:
+    match shape:
+        case Circle as round: return round.radius
+        case Square as box: return box.side
+
+def main(stdout: Stdout):
+    stdout.print(size(Circle(2)))

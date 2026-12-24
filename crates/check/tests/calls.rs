@@ -374,7 +374,7 @@ fn builtin_values_have_their_methods() {
             "a plain `=` makes a copy already: `kept = value`",
             "use `len(x)`",
             "write `items[0]`",
-            "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`",
+            "`list[int]`'s methods are `append`, `capacity`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reserve`, `reverse`, `sort` and `swap`",
         ]
     );
 }
@@ -1126,4 +1126,80 @@ fn an_arrow_given_to_what_isnt_there_is_let_be() {
             "`missing` doesn't exist @ missing"
         ]
     );
+}
+
+/// What Python's own functions and methods take besides, or do, that Fennec's don't.
+#[test]
+fn what_python_writes_is_told_what_fennec_does() {
+    let help = |value: &str| {
+        helps(&format!(
+            "def f(line: str, ref ages: dict[str, int], names: list[str], maybe: str?):\n    _ = {value}\n"
+        ))
+    };
+    let first = "for the first one only, write `at = line.find(\":\") else len(line)`, then `line[:at]` and `line[at + 1:]`";
+    for (value, wanted) in [
+        ("line.split(':', 1)", first),
+        ("line.partition(':')", first),
+        ("line.replace('a', 'b', 1)", "take the number off: `replace` changes every one"),
+        ("line.find('a', 2)", "look in what's left, as `line[at:].find(\":\")`, which counts from `at`"),
+        ("line.index('a')", "use `find`, which gives `None` when it isn't there"),
+        ("line.encode('utf-8')", "take it off: text is always written as UTF-8"),
+        (
+            "ages.pop('ann', 0)",
+            "write what to use when it isn't there after `else`, as `ages.pop(name) else 0`",
+        ),
+        (
+            "max(names, default='')",
+            "see that there's something to look at first, as `max(items) if len(items) > 0 else 0`",
+        ),
+        ("iter(names)", "take it off: a `for` loops over a value as it is"),
+        ("names.length", "write `len(x)`"),
+        ("line or 'none'", "for what to use when it's empty, write `line if len(line) > 0 else \"none\"`"),
+        ("maybe or 'none'", "for what to use when it's None, write `maybe else \"none\"`"),
+    ] {
+        assert_eq!(help(value), [wanted], "{value}");
+    }
+}
+
+/// `a + risky()` was told of twice, each time at the whole sum.
+#[test]
+fn a_failure_in_a_sum_is_told_once_where_it_is() {
+    let program = "error Bad:\n    pass\n\ndef risky() -> str fails Bad: fail Bad()\n\ndef f() -> str:\n    return 'a' + risky()\n";
+    assert_eq!(problems(program), ["this is the result of something that can fail @ risky()"]);
+}
+
+/// `bytes` of a list of `u8` was refused with nothing said, and text joined from a call that can
+/// fail was told of twice.
+#[test]
+fn bytes_and_join_say_what_to_write() {
+    let help = |line: &str| helps(&format!("def f(small: list[u8]):\n    _ = {line}\n"));
+    assert_eq!(help("bytes(small)"), ["make each an int, as `[int(each) for each in items]`"]);
+    let joined = problems("def f():\n    _ = ''.join(str.from_code(n) for n in [65, 66])\n");
+    assert_eq!(joined.len(), 1, "{joined:?}");
+}
+
+/// One collection where another goes, as `cli.parse(args)`, was refused with nothing said of how
+/// to make it.
+#[test]
+fn one_collection_where_another_goes_says_how_to_make_it() {
+    let help = |ty: &str, value: &str| {
+        helps(&format!(
+            "from std.collections import Deque\n\ndef f(args: Args, names: list[str], ages: dict[str, int], pairs: list[(str, int)], line: str, waiting: Deque[str]):\n    made: {ty} = {value}\n    _ = made\n"
+        ))
+    };
+    let list = "make a list of what it holds, as `list(names)`";
+    for (ty, value, wanted) in [
+        ("list[str]", "args", list),
+        ("list[str]", "set(names)", list),
+        ("list[str]", "waiting", list),
+        ("list[str]", "('a', 'b')", list),
+        ("list[str]", "ages", "take its keys, as `list(ages)`, or its values, as `list(ages.values())`"),
+        ("list[str]", "line", "split it, as `line.split(\",\")`, or take its characters, as `list(line)`"),
+        ("str", "names", "join them, as `\", \".join(names)`"),
+        ("set[str]", "names", "make a set of what it holds, as `set(names)`"),
+        ("dict[str, int]", "pairs", "make a dict of the pairs, as `{name: age for name, age in pairs}`"),
+    ] {
+        assert_eq!(help(ty, value), [wanted], "{ty} = {value}");
+    }
+    assert_eq!(help("list[int]", "names"), [""]);
 }

@@ -173,18 +173,17 @@ impl Lowering<'_> {
         }
     }
 
-    /// A value as a result that didn't fail. A result of `None`, which a generic gives back for a
-    /// function that gives nothing or fails, is a result of nothing as it is: its failure, or not.
+    /// A value as a result that didn't fail, or a result as one that holds something wider.
     fn as_result(
         &mut self,
         value: Operand,
         (from, ok, to): (&Type, &Type, &Type),
         span: Span,
     ) -> Lowered<Operand> {
-        if let Type::Result(held, error) = from
-            && (&**held, ok) == (&Type::None, &Type::Unit)
+        if let (Type::Result(held, error), Type::Result(_, wanted)) = (from, to)
+            && !matches!(ok, Type::Result(..))
         {
-            return Ok(self.result_of_nothing(value, (error, to), span));
+            return self.result_as_result(value, ((held, error), (ok, wanted)), span);
         }
         let value = self.coerced_inside(value, ok, span)?;
         let dest = self.temporary(to.clone());
@@ -192,23 +191,40 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
-    /// A result of `None` as a result of nothing: its failure, or success.
-    fn result_of_nothing(&mut self, value: Operand, (error, to): (&Type, &Type), span: Span) -> Operand {
-        let dest = self.temporary(to.clone());
+    /// A result remade as one of something wider, as an `int` or a failure where an `int?` or that
+    /// failure goes: its failure, or what it holds made to fit. A generic is given `None` for what
+    /// gives nothing, and gives back `None` for it, so each of the two goes where the other does.
+    fn result_as_result(
+        &mut self,
+        value: Operand,
+        ((held, error), (ok, wanted)): ((&Type, &Type), (&Type, &Type)),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let dest = self.temporary(Type::Result(Box::new(ok.clone()), Box::new(wanted.clone())));
         let failed = self.temporary(Type::Bool);
         self.emit(InstKind::IsErr { dest: failed, value: value.clone() }, span);
         let (wrong, fine, join) = (self.new_block(), self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: Operand::Local(failed), then: wrong, otherwise: fine });
         self.current = wrong;
-        let held = self.temporary(error.clone());
-        self.emit(InstKind::GetErr { dest: held, value }, span);
-        self.emit(InstKind::MakeErr { dest, error: Operand::Local(held) }, span);
+        let why = self.temporary(error.clone());
+        self.emit(InstKind::GetErr { dest: why, value: value.clone() }, span);
+        let why = self.coerced_inside(Operand::Local(why), wanted, span)?;
+        self.emit(InstKind::MakeErr { dest, error: why }, span);
         self.finish(Terminator::Jump(join));
         self.current = fine;
-        self.emit(InstKind::MakeOk { dest, value: None }, span);
+        let inside = match (held, ok) {
+            (_, Type::Unit) => None,
+            (Type::Unit, _) => Some(self.coerced_inside(Operand::None, ok, span)?),
+            _ => {
+                let inside = self.temporary(held.clone());
+                self.emit(InstKind::GetOk { dest: inside, value }, span);
+                Some(self.coerced_inside(Operand::Local(inside), ok, span)?)
+            }
+        };
+        self.emit(InstKind::MakeOk { dest, value: inside }, span);
         self.finish(Terminator::Jump(join));
         self.current = join;
-        Operand::Local(dest)
+        Ok(Operand::Local(dest))
     }
 
     /// A value made to fit what an optional or a result holds, of exactly that type, which one is
@@ -560,10 +576,11 @@ impl Lowering<'_> {
             let item = self.temporary(held.clone());
             self.emit(InstKind::GetTupleItem { dest: item, value: value.clone(), at }, span);
             let item = Operand::Local(item);
-            items.push(if held == wanted {
-                item
-            } else {
-                self.narrowed_as(item, (held, wanted.clone()), span)?
+            items.push(match wanted {
+                wanted if held == wanted => item,
+                // One known to hold nothing is the `None` a `(None, int)` is made of.
+                Type::None => self.coerce(item, wanted, span)?,
+                wanted => self.narrowed_as(item, (held, wanted.clone()), span)?,
             });
         }
         let dest = self.temporary(Type::Tuple(wanted.to_vec()));

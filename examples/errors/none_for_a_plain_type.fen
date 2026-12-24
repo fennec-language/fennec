@@ -1,0 +1,6 @@
+struct Player:
+    name: str
+    title: str = None
+
+def main(stdout: Stdout):
+    stdout.print(Player("Ada").name)

@@ -23,8 +23,8 @@ fn methods_from_other_languages_point_to_fennec_ones() {
         assert_eq!(first_error(body), Some((message.to_owned(), Some(help.to_owned()))), "{body}");
     }
     // One with no likeness to any is shown them all.
-    let help = "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, \
-        `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`";
+    let help = "`list[int]`'s methods are `append`, `capacity`, `clear`, `count`, `discard`, `extend`, `get`, \
+        `index`, `insert`, `pop`, `remove`, `remove_where`, `reserve`, `reverse`, `sort` and `swap`";
     let shuffle = ("a list has no method `shuffle`".to_owned(), Some(help.to_owned()));
     assert_eq!(first_error("[1].shuffle()"), Some(shuffle));
 }

@@ -456,9 +456,10 @@ impl Interp {
         let mut reads: Vec<&'static Expr> = vec![elem];
         reads.extend(cond.as_deref());
         reads.extend(call.is_some().then_some(&**iter));
+        // The source first: what it changes by `ref`, the rest reads as changed.
+        let over = if call.is_some() { None } else { Some(self.eval(iter)?) };
         let captured = self.captured(&reads, &[])?;
         let shown = self.program.type_at(expr.span).map(super::calls::shown_type);
-        let over = if call.is_some() { None } else { Some(self.eval(iter)?) };
         let link = self.spawn(move |interp| {
             let vars = captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
             let previous = interp.push_frame(vars, None)?;

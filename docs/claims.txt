@@ -268,7 +268,7 @@ generic-function-using-def-saved | runs | docs/claims/source-in-an-interface.fen
 method-cant-call-one-as | refused | docs/claims/method-calling-an-interfaces-source-refused.fen crates/check/tests/lent.rs::an_interfaces_source_runs_from_a_generic_function_not_a_method
 source-cant-lend-while-holds | refused | docs/claims/source-that-lends-badly-refused.fen crates/check/tests/shared.rs::a_source_cant_lend_inside_a_lock
 opening-file-inside-lock-fine | runs | docs/claims/printing-and-files-inside-a-lock.fen
-source-written-outside-any-other | refused | crates/check/tests/calls.rs::a_source_doesnt_go_inside_another_function crates/check/tests/calls.rs::a_function_that_cant_be_held_goes_nowhere_as_a_value
+source-written-outside-any-other | refused | crates/check/tests/lent.rs::a_function_inside_another_is_no_source crates/check/tests/calls.rs::a_function_that_cant_be_held_goes_nowhere_as_a_value
 for-conn-in-parallel-server | runs | crates/fennec/tests/parallel.rs::a_native_server_runs_each_connection_as_its_own_task
 plain-loop-not-for-ref | refused | docs/claims/for-ref-over-a-server-refused.fen
 generator-cant-lend-items-there | refused | docs/claims/generator-cant-lend-refused.fen

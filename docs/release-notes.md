@@ -42,6 +42,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **`break` and `continue` in a `for field in fields(T):` loop are that loop's own.** Inside another loop they left or went on with the outer one, and anywhere else they stopped the build.
 - **An `else` after a value that's never `None` is refused,** as `n = 3 else 4`. `if ready: n = 1 else: n = 2` on one line was read as `n = (1 else: n = 2)`: the `else` never ran, and nothing said so. Now it says to put `else:` on a line of its own.
 - **A generator inside a function that calls itself is refused where it's written,** where it passed `fennec check` and stopped the build.
+- **Quoted text shows the same whichever Rust the runtime is built with.** A list of names in Hindi, Thai or Arabic, or with accents written apart from their letters, would have shown each joining mark as its code from a coming version of Rust on.
 - **A `with` source written inside a function is refused where it's written.** It passed `fennec check` and then stopped the build. One goes at the top of the file.
 - **A function called above the one written inside a function by that name says so,** as do two such functions that call each other, where Fennec said the name doesn't exist.
 - **An `error` with type parameters is refused where it's declared,** as `error Refused[T]:`. Nothing could fail with one, and `fail` said it wasn't an error.

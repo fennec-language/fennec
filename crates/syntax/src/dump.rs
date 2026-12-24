@@ -137,9 +137,7 @@ impl std::fmt::Display for Quoted<'_> {
 /// Whether a character shows as itself in a text. A mark that joins onto the letter before it does
 /// except where the text starts, where it would join onto the quote.
 fn can_be_seen(c: char, first: bool) -> bool {
-    // `escape_debug` of a character writes such a mark as its code, and of a text only at its start.
-    let itself = |mut written: std::str::EscapeDebug<'_>, at: usize| written.nth(at) == Some(c);
-    c.escape_debug().len() == 1 || (!first && itself(format!("a{c}").escape_debug(), 1))
+    if crate::joining::joins(c) { !first } else { c.escape_debug().len() == 1 }
 }
 
 /// A float the way Fennec prints one, as `fennec_rt::format::float` does: with a decimal

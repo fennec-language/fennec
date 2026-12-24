@@ -207,4 +207,26 @@ mod tests {
         }
         assert_eq!(casefolded("Straße ΣΑΣ İ"), "strasse σασ i\u{307}");
     }
+
+    /// `fennec_syntax::joining` has a table of the marks that join onto the character before them,
+    /// which says how a text shows in a list. Each is one of Unicode's marks, or a character this
+    /// version's tables don't have yet, and it leaves out no mark that can be seen.
+    #[test]
+    fn the_marks_that_join_are_unicodes() {
+        use fennec_syntax::joining::joins;
+        let unseen = |c: char| {
+            matches!(c, '\u{34f}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}')
+                || matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+        };
+        for c in '\0'..=char::MAX {
+            let kind = category(c);
+            if joins(c) {
+                assert!(matches!(kind, "Mn" | "Me" | "Mc" | "Cn"), "{c:?} is {kind}");
+                assert!(!unseen(c), "{c:?} can't be seen");
+            } else if matches!(kind, "Mn" | "Me") {
+                // Ahom's medial ra takes room of its own since Unicode 17.
+                assert!(unseen(c) || c == '\u{1171e}', "{c:?} is {kind}, and isn't in the table");
+            }
+        }
+    }
 }

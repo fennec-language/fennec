@@ -9,6 +9,7 @@ pub mod dump;
 pub mod fixed_sum;
 pub mod format;
 pub mod fuse;
+pub mod joining;
 mod lexer;
 mod modules;
 mod parser;

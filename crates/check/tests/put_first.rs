@@ -77,7 +77,7 @@ fn anywhere_else_a_change_is_refused() {
     assert_eq!(problems(&with_shown(copied)), NONE);
 }
 
-/// A method of that name on a type of the program's own gives a copy.
+/// A method of that name on a type of the program's own gives a copy, as a dict's other methods do.
 #[test]
 fn another_types_method_of_that_name_gives_a_copy() {
     let program = "
@@ -89,12 +89,13 @@ fn another_types_method_of_that_name_gives_a_copy() {
                 return self.held[key]
 
         def f(ref store: Store): store.setdefault('a', []).append(1)
+
+        def g(ref out: dict[str, list[int]]): out.values()[0].append(1)
     ";
+    let copy = "`append` changes it, so call it on something held in a mut name, like `items.append(...)`";
     assert_eq!(
         problems(&with_shown(program)),
-        [
-            "`append` changes it, so call it on something held in a mut name, like `items.append(...)` @ store.setdefault(\"a\", [])"
-        ]
+        [format!("{copy} @ store.setdefault(\"a\", [])"), format!("{copy} @ out.values()[0]")]
     );
 }
 
@@ -133,6 +134,14 @@ fn a_change_through_it_is_followed_as_one_to_the_dict_is() {
             for key in out: out.setdefault(key, []).append(1)
             for item in out['a']: out.setdefault('a', []).append(item)
             piles.setdefault('a', Pile([])).join(piles['a'])
+
+        struct Room:
+            pile: Pile
+            piles: list[Pile]
+
+        def g(ref rooms: dict[str, Room]):
+            rooms.setdefault('a', Room(Pile([]), [])).pile.join(rooms['a'].pile)
+            rooms.setdefault('a', Room(Pile([]), [])).piles[0].join(rooms['b'].piles[0])
     ";
     assert_eq!(
         problems(&with_shown(program)),
@@ -140,6 +149,8 @@ fn a_change_through_it_is_followed_as_one_to_the_dict_is() {
             "you can't change `out` while looping over it @ out.setdefault(key, [])",
             "you can't change `it` while looping over it @ out.setdefault(\"a\", [])",
             "`piles[...]` overlaps `piles[...]`, which this method changes @ piles[\"a\"]",
+            "`rooms[...].pile` overlaps `rooms[...].pile`, which this method changes @ rooms[\"a\"].pile",
+            "`rooms[...].piles[0]` overlaps `rooms[...].piles[0]`, which this method changes @ rooms[\"b\"].piles[0]",
         ]
     );
     // A change to a copy nothing reads after.
@@ -149,11 +160,44 @@ fn a_change_through_it_is_followed_as_one_to_the_dict_is() {
             mut copied = out
             copied.setdefault('a', []).append(1)
             shown(out)
+
+        struct Pile:
+            items: list[int]
+
+        def lost_in_a_field():
+            mut copied = {'a': Pile([])}
+            copied.setdefault('a', Pile([])).items.append(1)
+
+        def lost_before_it():
+            mut copied = {'a': [1]}
+            copied['b'] = [2]
+            copied.setdefault('a', [])[0] = 1
     ";
     assert_eq!(
         problems(&with_shown(lost)),
         [
-            "this change to `copied` is lost: nothing reads `copied` after this @ copied.setdefault(\"a\", []).append(1)"
+            "this change to `copied` is lost: nothing reads `copied` after this @ copied.setdefault(\"a\", []).append(1)",
+            "this change to `copied` is lost: nothing reads `copied` after this @ copied.setdefault(\"a\", Pile([])).items.append(1)",
+            "this change to `copied` is lost: nothing reads `copied` after this @ copied[\"b\"] = [2]",
         ]
     );
+}
+
+/// The key and the default go by their names too, the key first, as it's worked out first.
+#[test]
+fn its_key_is_written_first() {
+    let named = "
+        def f(ref out: dict[str, list[int]]): out.setdefault(key='a', default=[]).append(1)
+    ";
+    assert_eq!(problems(named), NONE);
+    let turned = "
+        def f(ref out: dict[str, list[int]]): out.setdefault(default=[], key='a').append(1)
+    ";
+    assert_eq!(
+        problems(turned),
+        [
+            "`setdefault`'s key is written first where the value it puts in is changed @ out.setdefault(default=[], key=\"a\")"
+        ]
+    );
+    assert_eq!(helps(turned), ["write it as `groups.setdefault(key, []).append(item)`"]);
 }

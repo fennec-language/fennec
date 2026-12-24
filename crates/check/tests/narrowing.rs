@@ -1424,3 +1424,18 @@ fn a_union_in_a_field_is_told_to_have_a_name_first() {
         ]
     );
 }
+
+/// A name given a tuple holds what a name for each of its items would: the `int` it was given, and
+/// the `list[str?]` it says, which a `None` can go in.
+#[test]
+fn a_list_in_a_tuple_holds_the_items_its_type_says() {
+    let program = "
+        def f() -> int:
+            words = (1, [\"a\"])
+            kept: (int?, list[str?]) = words
+            mut more = kept[1]
+            more.append(None)
+            return kept[0] + len(more)
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+}

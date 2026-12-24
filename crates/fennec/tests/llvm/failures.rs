@@ -4089,6 +4089,55 @@ fn a_key_nested_too_deep_to_hash_stops_the_program_saying_so() -> std::io::Resul
     Ok(())
 }
 
+/// Compiled code may use half the program's stack, which leaves half for the runtime it calls. At
+/// the deepest calls allowed, a key 2,000 levels deep is hashed, and one a million deep stops the
+/// program saying so. A stack too small for both would end it with a signal and no message.
+#[test]
+fn the_deepest_calls_leave_the_runtime_its_half_of_the_stack() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("deepest_calls")?;
+    let (program, executable) = (dir.join("deepest_calls.fen"), dir.join("deepest_calls"));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/deepest_calls.fen");
+    std::fs::copy(fixture, &program)?;
+    let built = fennec(
+        &["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
+        &dir,
+    )?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = |calls: u64, depth: u64| -> std::io::Result<(Option<i32>, String, String)> {
+        let ran = Command::new(&executable)
+            .env("CALLS", calls.to_string())
+            .env("DEPTH", depth.to_string())
+            .output_within()?;
+        let said = without_asan_stack_warning(&String::from_utf8_lossy(&ran.stderr));
+        Ok((ran.status.code(), String::from_utf8_lossy(&ran.stdout).into_owned(), said))
+    };
+    // The deepest calls allowed, to one in a thousand: how much stack each takes is LLVM's choice.
+    let (mut allowed, mut refused) = (1_000, 1_000_000_000);
+    while refused - allowed > allowed / 1_000 {
+        let calls = if refused > allowed * 4 { allowed * 2 } else { u64::midpoint(allowed, refused) };
+        let (code, printed, said) = run(calls, 0)?;
+        if code == Some(0) {
+            assert_eq!(printed, "right\n", "{calls} calls");
+            allowed = calls;
+        } else {
+            assert_eq!(code, Some(1), "{calls} calls: {said}");
+            assert!(said.starts_with("error: calls nested too deeply"), "{calls} calls: {said}");
+            refused = calls;
+        }
+    }
+    assert_eq!(run(allowed, 2_000)?, (Some(0), "right\n".to_owned(), String::new()), "{allowed} calls");
+    let (code, printed, said) = run(allowed, 1_000_000)?;
+    assert_eq!((code, printed.as_str()), (Some(1), ""), "{allowed} calls: {said}");
+    assert!(
+        said.starts_with("error: a value is nested too deep to be a dict's key or a set's item"),
+        "{allowed} calls: {said}"
+    );
+    std::fs::remove_dir_all(&dir)
+}
+
 /// Reading a string key a dict doesn't have fails with the key in the message.
 #[test]
 fn a_missing_string_key_fails_as_pinned() -> std::io::Result<()> {

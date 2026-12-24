@@ -512,6 +512,31 @@ fn pieces(
     found
 }
 
+/// Each function that isn't where its section put it: the linker moves those marked cold after the
+/// rest of the code, and what followed one in its object moves up. Each is where the executable has
+/// its name, or for a name many objects have, where it has this object's.
+fn moved(
+    plan: &fennec_loader::Plan,
+    exe: &Executable,
+    placed: &BTreeMap<(usize, usize), u64>,
+) -> BTreeMap<Owner, u64> {
+    let ranked = ranked(plan, exe);
+    let mut found = BTreeMap::new();
+    for section in plan.sections().iter().filter(|section| section.name == "__text") {
+        let Some(start) = placed.get(&(section.object, section.section)) else { continue };
+        for (name, offset, weak) in &section.symbols {
+            if *weak || exe.every.contains(&(name.clone(), start + offset)) {
+                continue;
+            }
+            let at = exe.symbols.get(name).or_else(|| ranked.get(&(section.object, name.clone())));
+            if let Some(at) = at {
+                found.insert((section.object, section.section, *offset), *at);
+            }
+        }
+    }
+    found
+}
+
 /// A piece by where the executable may have it, the alignment it has, and its bytes.
 type Wanted = (String, u64, Vec<u8>);
 
@@ -595,7 +620,8 @@ fn compare(program: &str, scratch: &Path, tally: &mut Tally) {
         })
     };
     let (slots, slot_of) = slots(&exe);
-    let pieces = pieces(&plan, &exe, &objects);
+    let mut pieces = pieces(&plan, &exe, &objects);
+    pieces.extend(moved(&plan, &exe, &placed));
     let placement = fennec_loader::Placement {
         section: &|object, section| placed.get(&(object, section)).copied(),
         symbol: &|object, section, offset| pieces.get(&(object, section, offset)).copied(),

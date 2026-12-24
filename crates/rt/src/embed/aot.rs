@@ -12,16 +12,14 @@ use super::codec::Image;
 use super::{State, heap, with};
 use crate::fakes::{TestCapabilities, TestWorld};
 
-/// The stack an executable's program runs on, off macOS. It's only reserved, not used, until
-/// calls nest deeply.
-const STACK_BYTES: usize = 1 << 30;
+/// The stack an executable's program runs on: on macOS the main thread's, as `fennec build` links
+/// it, and elsewhere a thread's of its own. It's only reserved, not used, until calls nest deeply.
+/// It's the most macOS's linker gives on arm64, and no more elsewhere: GitHub's Linux machines run
+/// a monitor that slows a program down for its first 30 ms when it reserves 1 GB.
+pub const STACK_BYTES: usize = 1 << 29;
 
-/// The main thread's stack on macOS, as `fennec build` links it: the most the linker gives on
-/// arm64. Native calls may use `NATIVE_STACK_BYTES` of it, which leaves as much for the runtime.
-pub const MAIN_STACK_BYTES: usize = 1 << 29;
-
-/// How much of the stack native calls may use, leaving the rest for the runtime.
-const NATIVE_STACK_BYTES: usize = 1 << 28;
+/// How much of the stack native calls may use, which leaves as much for the runtime they call.
+const NATIVE_STACK_BYTES: usize = STACK_BYTES / 2;
 
 /// What ends the process at once, which the runtime library provides.
 static STOP: std::sync::OnceLock<fn(i32)> = std::sync::OnceLock::new();
@@ -69,8 +67,8 @@ pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
     drop(std::io::stdout().lock());
     drop(std::io::stderr().lock());
     let bytes = program_handed_over(length, stop);
-    // On macOS `fennec build` links every executable with a main thread of `MAIN_STACK_BYTES`, so
-    // the program runs there, with no thread to start. Elsewhere the main thread's stack is the
+    // On macOS `fennec build` links every executable with a main thread of `STACK_BYTES`, so the
+    // program runs there, with no thread to start. Elsewhere the main thread's stack is the
     // system's, so it gets a thread of its own.
     if cfg!(target_os = "macos") {
         return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(entry, &bytes))) {

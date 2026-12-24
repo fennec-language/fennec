@@ -1,0 +1,10 @@
+error Bad:
+    why: str
+
+def checked(size: int) -> int fails Bad:
+    if size > 9: fail .Bad(why="too big")
+    return size
+
+def main(stdout: Stdout):
+    size = checked(3) except Bad(why): 0
+    stdout.print(size)

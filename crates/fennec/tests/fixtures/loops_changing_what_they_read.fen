@@ -86,11 +86,42 @@ def by_ref_through_a_failing_one(stdout: Stdout) -> int fails Bad:
         stdout.print(n, k)
     return k
 
+struct Held:
+    n: int
+
+def lent(n: int) -> with Held:
+    lend Held(n=n)
+
+# The next three keep the generator in a name, and change what it reads before it's used
+def kept_past_a_loop(items: list[int]) -> int:
+    mut rows = [1, 2]
+    each = (n * len(rows) for n in items)
+    for ref row in rows:
+        row += 1
+    rows.append(3)
+    return sum(each) + len(rows) * 1000
+
+def kept_in_a_loop(groups: list[list[int]]) -> int:
+    mut found = 0
+    mut held = groups
+    for ref items in held:
+        each = (n * len(items) for n in items)
+        items.append(100)
+        found += sum(each) + len(items) * 1000
+    return found
+
+def kept_in_a_with(items: list[int]) -> int:
+    with lent(3) as ref held:
+        each = (n * held.n for n in items)
+        held.n = 9
+        return sum(each) + held.n * 1000
+
 def main(stdout: Stdout):
     by_loop(stdout)
     by_case(stdout)
     by_method(stdout)
     by_field(stdout)
+    stdout.print(kept_past_a_loop([1, 2]), kept_in_a_loop([[1], [2, 3]]), kept_in_a_with([1, 2]))
     last = by_ref_through_a_failing_one(stdout) except why:
         stdout.print("failed", why)
         return

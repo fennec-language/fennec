@@ -1,0 +1,30 @@
+# `+=` finds the place it adds to once, so a call that says where runs once. A text or a list grows
+# where it is, in a list, a dict or a `for ref` loop, and a copy kept from before stays as it was.
+
+def next(ref place: int, stdout: Stdout) -> int:
+    place += 1
+    stdout.print("next is", place)
+    return place - 1
+
+def main(stdout: Stdout):
+    mut place = 0
+    mut lines = ["one", "two", "three"]
+    before = lines
+    lines[next(ref place, stdout)] += "," + "uno" + ";"
+    stdout.print(lines)
+
+    mut rows = [[1, 2], [3, 4], [5, 6]]
+    for ref cell in rows[next(ref place, stdout)]:
+        cell *= 10
+    rows[next(ref place, stdout)] += [7] + rows[0]
+    stdout.print(rows)
+
+    for ref line in lines:
+        line += f" {len(line)}"
+    mut counts: dict[str, str] = {}
+    for word in ["to", "be", "or", "not", "to", "be"]:
+        if word not in counts:
+            counts[word] = ""
+        counts[word] += "*"
+    stdout.print(lines, counts)
+    stdout.print(before)

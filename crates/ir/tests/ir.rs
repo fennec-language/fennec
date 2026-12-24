@@ -1857,15 +1857,14 @@ def f() -> int:
   local _5: Enemy
   local _6: (Enemy) -> nothing
   local _7: bool
-  local _8 _'0: bool
+  local _8: int
   local _9: int
-  local _10: int
+  local _10: bool
   local _11: bool
-  local _12: bool
-  local _13: Id[Enemy]
-  local _14 enemy: Enemy
-  local _15: Enemy
-  local _16: int
+  local _12: Id[Enemy]
+  local _13 enemy: Enemy
+  local _14: Enemy
+  local _15: int
   bb0:
     _0 = builtin Table()
     _1 = _0
@@ -1876,31 +1875,31 @@ def f() -> int:
     _1[_4] = _5
     _6 = closure f.arrow#0[]
     _7 = builtin Table.modify(ref _1, _4, _6)
-    _8 = _7
-    _9 = builtin Table.slots(_1)
-    _10 = 0
+    builtin value.let_go(_7)
+    _8 = builtin Table.slots(_1)
+    _9 = 0
     jump bb1
   bb1:
-    _11 = _10 < _9
-    branch _11 bb2 bb4
+    _10 = _9 < _8
+    branch _10 bb2 bb4
   bb2:
-    _12 = builtin Table.slot_live(_1, _10)
-    branch _12 bb3 bb5
+    _11 = builtin Table.slot_live(_1, _9)
+    branch _11 bb3 bb5
   bb3:
-    _13 = builtin Table.slot_id(_1, _10)
-    _14 = builtin Table.at_slot(_1, _10)
-    call Enemy.hit(_14)
+    _12 = builtin Table.slot_id(_1, _9)
+    _13 = builtin Table.at_slot(_1, _9)
+    call Enemy.hit(_13)
     jump bb6
   bb4:
-    _15 = _1[_4]
-    _16 = _15.health
-    return _16
+    _14 = _1[_4]
+    _15 = _14.health
+    return _15
   bb5:
-    _10 = _10 + 1
+    _9 = _9 + 1
     jump bb1
   bb6:
-    _1[_13] = _14
-    _10 = _10 + 1
+    _1[_12] = _13
+    _9 = _9 + 1
     jump bb1
 "
     );

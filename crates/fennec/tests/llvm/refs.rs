@@ -2849,6 +2849,63 @@ fn a_ref_str_parameter_grows_where_it_is() -> std::io::Result<()> {
     )
 }
 
+/// A text or a list in an item, in a dict's value or in either of a field's grows where it is, as one
+/// in a name does: counted, not timed. Each `+=` once took a second owner of what was there, so it
+/// copied all of it, and 60,000 of them took most of a second. `_ =` before an append did the same,
+/// holding what it was given until its block's end.
+#[test]
+fn a_text_or_list_in_an_item_grows_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (name, made, grown) in [
+        ("item", "[\"\", \"\"]", "held[at % 2] += str(at % 10)"),
+        ("pieces", "[\"\", \"\"]", "held[at % 2] += str(at % 10) + \";\""),
+        ("list", "[[0], [0]]", "held[at % 2] += [at, 2]"),
+        ("value", "{\"a\": \"\"}", "held[\"a\"] += str(at % 10)"),
+        ("list_value", "{\"a\": [0]}", "held[\"a\"] += [at]"),
+        ("field_item", "Out(parts=[\"\"], table={\"a\": \"\"})", "held.parts[0] += str(at % 10)"),
+        (
+            "field_value",
+            "Out(parts=[\"\"], table={\"a\": \"\"})",
+            "held.table[\"a\"] += str(at % 10) + \";\"",
+        ),
+        ("for_ref", "[\"\", \"\"]", "for ref one in held: one += str(at % 10)"),
+        ("let_go", "{\"a\": [0]}", "_ = held.setdefault(\"a\", [])\n        held[\"a\"].append(at)"),
+    ] {
+        let counted = |rounds: usize| -> std::io::Result<u64> {
+            let source = format!(
+                "struct Out:\n    parts: list[str]\n    table: dict[str, str]\n\ndef main(stdout: Stdout):\n    mut held = {made}\n    for at in range({rounds}):\n        {grown}\n    stdout.print(len(f\"{{held}}\"), len(str(Out(parts=[], table={{}}))))\n"
+            );
+            let said = counts_of(&format!("grown_{name}_{rounds}"), &source)?;
+            Ok(count(&said, "allocated_bytes").unwrap_or(u64::MAX))
+        };
+        let (small, big) = (counted(4_000)?, counted(16_000)?);
+        // Four times the rounds, about four times the bytes, where copying made it sixteen times.
+        assert!(big < small * 7, "{name}: {small} bytes, then {big}");
+    }
+    Ok(())
+}
+
+/// Growing a text or a list where it is never reaches a copy of it, and what's added can be the
+/// place itself, a copy of it, or something read from beside it.
+#[test]
+fn growing_where_it_is_leaves_every_copy_alone() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "growing_where_it_is",
+        include_str!("../fixtures/growing_where_it_is.fen"),
+        include_str!("../fixtures/growing_where_it_is.out"),
+    )?;
+    prints_holding_nothing(
+        "for_ref_growing",
+        include_str!("../fixtures/for_ref_growing.fen"),
+        include_str!("../fixtures/for_ref_growing.out"),
+    )
+}
+
 /// String keys held in a dict's entries as headers: every length from empty to past a header's
 /// 23 bytes, made from literals, slices, `+` and the runtime, so inline and block keys of the
 /// same text always meet as the same key.

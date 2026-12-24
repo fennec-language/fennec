@@ -101,22 +101,11 @@ fn in_block(body: &mut [Stmt], names: &mut RefNames) {
             let kind = ExprKind::Index { object: Box::new(known_indexes(held)), index };
             stands_for((name, &said), &Expr { kind, span: held.span }, body, names);
         }
-        match &mut each.kind {
-            StmtKind::If { branches, otherwise } => {
-                for body in branches.iter_mut().map(|(_, body)| body).chain(otherwise) {
-                    in_block(body, names);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::Lend { otherwise: body, .. } => in_block(body, names),
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                in_block(cleanup, names);
-                in_block(body, names);
-            }
-            StmtKind::Def(def) => in_block(&mut def.body, names),
-            _ => {}
+        for body in fennec_syntax::visit::blocks_under(each) {
+            in_block(body, names);
+        }
+        if let StmtKind::Def(def) = &mut each.kind {
+            in_block(&mut def.body, names);
         }
         for value in fennec_syntax::visit::stmt_exprs(each) {
             fennec_syntax::visit::all_outer_cases(value, &mut |body| in_block(body, names));

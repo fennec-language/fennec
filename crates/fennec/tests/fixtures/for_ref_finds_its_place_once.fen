@@ -1,0 +1,79 @@
+# `for ref` finds what it goes over once: the place it reads is the one each item goes back to
+
+from std.collections import Table
+
+struct Unit:
+    hp: int
+    tags: list[int]
+
+struct World:
+    units: Table[Unit]
+    grid: list[list[int]]
+
+def next(ref k: int, stdout: Stdout) -> int:
+    k += 1
+    stdout.print("next", k)
+    return k - 1
+
+def world(n: int) -> World:
+    mut units = Table[Unit]()
+    for at in range(3):
+        _ = units.add(Unit(hp=at + n, tags=[at]))
+    return World(units=units, grid=[[n, n], [n + 1]])
+
+struct Box:
+    n: int
+    items: list[int]
+    table: dict[str, list[int]]
+
+def lists(stdout: Stdout):
+    mut k = 0
+    mut rows = [[1, 2], [3, 4], [5, 6]]
+    for ref v in rows[next(ref k, stdout)]:
+        v += 1
+    stdout.print(rows, k)
+    k = 0
+    mut boxes = [Box(n=1, items=[1], table={"a": [1]}), Box(n=2, items=[2], table={"a": [2]})]
+    for ref v in boxes[next(ref k, stdout)].items:
+        v += 10
+    stdout.print(boxes, k)
+    k = 0
+    for ref v in boxes[next(ref k, stdout)].table["a"]:
+        v += 10
+    stdout.print(boxes, k)
+    k = 0
+    mut groups = {"0": [1], "1": [2]}
+    for ref v in groups[f"{next(ref k, stdout)}"]:
+        v += 10
+    stdout.print(groups, k)
+    k = 0
+    for at, ref v in enumerate(rows[next(ref k, stdout)]):
+        v += at
+    stdout.print(rows, k)
+
+def tables(stdout: Stdout):
+    mut k = 0
+    mut worlds = [world(1), world(10)]
+    before = worlds
+    for ref unit in worlds[next(ref k, stdout)].units:
+        unit.hp += 1
+        unit.tags.append(unit.hp)
+        if unit.hp == 3: continue
+        unit.tags += [9]
+    for ref row in worlds[next(ref k, stdout)].grid:
+        for ref cell in row:
+            cell *= 2
+        k = 0
+    for ref cell in worlds[next(ref k, stdout)].grid[next(ref k, stdout)]:
+        cell -= 100
+    for made in worlds + before:
+        stdout.print([unit for unit in made.units], made.grid)
+    mut maybe: list[int]? = [1, 2]
+    if maybe is not None:
+        for ref n in maybe:
+            n += 1
+    stdout.print(maybe)
+
+def main(stdout: Stdout):
+    lists(stdout)
+    tables(stdout)

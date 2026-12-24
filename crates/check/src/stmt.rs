@@ -385,6 +385,9 @@ impl FnCx<'_> {
     }
 
     fn fail(&mut self, error: &Expr) {
+        if self.error_after_a_dot(error) {
+            return;
+        }
         // A leading-dot case here is a case of the error the function says it fails with.
         let ty = match self.fails.clone() {
             Some(fails) => self.expr_as(error, &fails),
@@ -404,6 +407,26 @@ impl FnCx<'_> {
                 .with_help("declare error types with `error`, like `error NotFound:`"),
             );
         }
+    }
+
+    /// Refuses `fail .Bad(why)` where `Bad` is an error and not a case of what the function fails
+    /// with. Looked for as a case, it could be found in an enum of the standard library's.
+    fn error_after_a_dot(&mut self, error: &Expr) -> bool {
+        let (named, args) = match &error.kind {
+            ExprKind::Call { callee, args } => (&**callee, args.as_slice()),
+            _ => (error, [].as_slice()),
+        };
+        let Some(name) = fennec_syntax::visit::dotted_case(named) else { return false };
+        let Some(fails) = self.fails.clone() else { return false };
+        if !self.checker.is_error_type(&Type::Named(name.to_owned()))
+            || self.case_owner(name, &fails, named.span).is_some()
+        {
+            return false;
+        }
+        let diagnostic = Diagnostic::new(format!("`{name}` is an error, not a case of one"), named.span)
+            .with_help(format!("take out the dot: `fail {name}`"));
+        self.unusable(diagnostic, args);
+        true
     }
 
     /// `if`, `elif` and `else`. Each branch sees what the conditions before it ruled out,

@@ -77,6 +77,17 @@ fn fail_needs_an_error() {
     assert_eq!(helps("def f():\n    fail 1\n"), ["declare error types with `error`, like `error NotFound:`"]);
 }
 
+/// `Bad` is a case of an error in the standard library too, which `fail .Bad(why)` was taken to mean.
+#[test]
+fn an_error_is_failed_with_without_a_dot() {
+    let program = "error Bad:\n    why: str\n\nerror Load:\n    Bad(at: int)\n\ndef f(n: int) fails Bad:\n    if n == 1: fail .Bad(why=\"x\")\n    fail .Bad\n\ndef g() fails Load:\n    fail .Bad(at=1)\n";
+    assert_eq!(
+        problems(program),
+        ["`Bad` is an error, not a case of one @ .Bad", "`Bad` is an error, not a case of one @ .Bad"]
+    );
+    assert_eq!(helps(program), ["take out the dot: `fail Bad`", "take out the dot: `fail Bad`"]);
+}
+
 #[test]
 fn results_are_dealt_with_before_use() {
     let program = "

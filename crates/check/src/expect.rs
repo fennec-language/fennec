@@ -694,7 +694,7 @@ impl FnCx<'_> {
     /// The enum or error a leading-dot case belongs to, when the expected type is the error, or
     /// is one of the enums when more than one has a case by that name. Without one, the case is
     /// looked up by its name alone, among the enums.
-    fn case_owner(&mut self, case: &str, expected: &Type, span: Span) -> Option<String> {
+    pub(crate) fn case_owner(&mut self, case: &str, expected: &Type, span: Span) -> Option<String> {
         let owner = match self.checker.settled(expected) {
             Type::Named(name) | Type::Generic(name, _) => name,
             // `fail .Bad(text)` in a function that `fails ParseError | RangeError`: the one of

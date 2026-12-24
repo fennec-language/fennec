@@ -8,8 +8,8 @@ use crate::keys::Key;
 use fennec_check::Type;
 use fennec_ir::facts::{Facts, Range};
 use fennec_ir::{
-    Block, ChangedPlace, Function, GeneratorDef, Inst, InstKind, LocalId, Operand, PlaceStep, Program,
-    Terminator,
+    Block, ChangedPlace, FormatPart, Function, GeneratorDef, Inst, InstKind, LocalId, Operand, PlaceStep,
+    Program, Terminator,
 };
 use fennec_syntax::{BinOp, UnaryOp};
 
@@ -460,7 +460,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
         }
         InstKind::Format { dest, parts } => {
             for part in parts {
-                if let fennec_ir::FormatPart::Value { value, .. } = part {
+                if let FormatPart::Value { value, .. } = part {
                     read(value);
                 }
             }
@@ -742,6 +742,8 @@ fn analyze(
     find_live_borrows(function, changes, &mut known);
     find_path_takes(function, changes, &mut known);
     find_aliases(function, changes, &mut known);
+    find_joined_text_growing_in_a_field(function, &mut known);
+    find_values_growing_by_key(function, &mut known);
     settle_place_takes(function, &mut known);
     find_loop_takes(function, changes, &mut known);
     find_last_copies(function, &mut known);
@@ -2681,7 +2683,7 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                                 && *put == dest
                                 && homes.iter().any(|(at, along)| at == object && along == path) =>
                         {
-                            known.take_item(dest, (*object, path.clone()));
+                            known.take_item(dest, (*object, path.clone()), 0);
                             break;
                         }
                         InstKind::SetField { object, value, .. }
@@ -2783,24 +2785,110 @@ fn stores_any(inst: &InstKind, homes: &[LocalId], known: &Analysis) -> bool {
 /// `object.field += text`, which the IR writes as a local read from the field, added to and put
 /// straight back: the text is taken out, not given another owner, so it grows where it is.
 fn find_text_growing_in_a_field(function: &Function, known: &mut Analysis) {
+    for insts in function.blocks.iter().flat_map(|block| block.insts.windows(3)) {
+        let [read, grow, put] = insts else { continue };
+        if let Some((text, _)) = text_grown(function, (&read.kind, &grow.kind, &put.kind)) {
+            known.taken.insert(text.0);
+        }
+    }
+}
+
+/// `object.field += a + b`, which the IR writes as [`find_text_growing_in_a_field`] says, with the
+/// parts joined into what's added right before the add: each is put on where the text grows. Every
+/// part has to hold a value of its own: one leaning on the text would be read once it had moved.
+fn find_joined_text_growing_in_a_field(function: &Function, known: &mut Analysis) {
+    for insts in function.blocks.iter().flat_map(|block| block.insts.windows(4)) {
+        let [read, join, grow, put] = insts else { continue };
+        let InstKind::Format { dest: joined, parts } = &join.kind else { continue };
+        let Some((text, added)) = text_grown(function, (&read.kind, &grow.kind, &put.kind)) else { continue };
+        let its_own = |part: &FormatPart| match part {
+            FormatPart::Value { value: Operand::Local(part), .. } => {
+                *part != text && owns_where_it_is(known, *part) && known.alias(*part).is_none()
+            }
+            _ => true,
+        };
+        if *added == Operand::Local(*joined) && parts.iter().all(its_own) {
+            known.taken.insert(text.0);
+        }
+    }
+}
+
+/// `held[key] += text`, and the same of a list, for a dict's or a `Table`'s value, which the IR writes
+/// as a local read by the key, added to and put straight back by it: the value is taken out, as
+/// `held[key].append(x)` takes one, so it grows where it is. The key and what's added each have to hold
+/// a value of their own, for the reason [`find_joined_text_growing_in_a_field`] gives.
+fn find_values_growing_by_key(function: &Function, known: &mut Analysis) {
     for block in &function.blocks {
-        for insts in block.insts.windows(3) {
+        for (at, insts) in block.insts.windows(3).enumerate() {
             let [read, grow, put] = insts else { continue };
-            let InstKind::GetField { dest, object: Operand::Local(from), field } = &read.kind else {
+            let InstKind::GetIndex { dest, object: Operand::Local(from), index } = &read.kind else {
                 continue;
             };
-            let InstKind::Binary { dest: grown, op: BinOp::Add, lhs, .. } = &grow.kind else { continue };
-            let InstKind::SetField { object, path, value: Operand::Local(put_back) } = &put.kind else {
+            let InstKind::Binary { dest: grown, op: BinOp::Add, lhs, rhs } = &grow.kind else { continue };
+            let InstKind::SetIndex { object, path, index: put_at, value: Operand::Local(put_back) } =
+                &put.kind
+            else {
                 continue;
             };
-            let is_text = matches!(function.locals.get(dest.0).map(|local| &local.ty), Some(Type::Str));
-            let same_local = (grown, lhs, put_back) == (dest, &Operand::Local(*dest), dest);
-            let same_place = (object, path.as_slice()) == (from, std::slice::from_ref(field));
-            if is_text && same_local && same_place {
-                known.taken.insert(dest.0);
+            let ty = |local: LocalId| function.locals.get(local.0).map(|local| &local.ty);
+            let grows = matches!(ty(*dest), Some(Type::Str | Type::List(_)))
+                && matches!(ty(*from), Some(Type::Dict(..) | Type::Table(_)))
+                && (grown, lhs, put_back, put_at) == (dest, &Operand::Local(*dest), dest, index);
+            // The dict is what's put back into, or was read out of a field of it just before.
+            let same_place = match path.as_slice() {
+                [] => from == object,
+                [field] => {
+                    known.borrowed.contains(&from.0)
+                        && at.checked_sub(1).and_then(|before| block.insts.get(before)).is_some_and(|before| {
+                            matches!(&before.kind, InstKind::GetField { dest, object: Operand::Local(held), field: name }
+                                if dest == from && held == object && name == field)
+                        })
+                }
+                _ => false,
+            };
+            let apart = [rhs, index].iter().all(|operand| stands_apart(function, known, operand, *dest));
+            if grows && same_place && apart && !known.taken.contains(&dest.0) {
+                known.take_item(*dest, (*object, path.clone()), 1);
             }
         }
     }
+}
+
+/// Whether an operand holds a value of its own, so it can be read once `grown` has moved: it isn't
+/// `grown`, and doesn't lean on another local's value. An int has nothing to lean on.
+fn stands_apart(function: &Function, known: &Analysis, operand: &Operand, grown: LocalId) -> bool {
+    let Operand::Local(local) = operand else { return true };
+    let is_int = function.locals.get(local.0).is_some_and(|local| local.ty == Type::Int);
+    *local != grown && (is_int || (owns_where_it_is(known, *local) && known.alias(*local).is_none()))
+}
+
+/// How many times `item += value` grows a text or a list held in a local, each value one that stands
+/// apart from it. Growing it is the one way of writing to it that keeps what it was read out of.
+fn times_grown(function: &Function, known: &Analysis, item: LocalId) -> u32 {
+    let grows = matches!(function.locals.get(item.0).map(|local| &local.ty), Some(Type::Str | Type::List(_)));
+    let grown = |inst: &&Inst| {
+        matches!(&inst.kind, InstKind::Binary { dest, op: BinOp::Add, lhs, rhs }
+            if *dest == item && *lhs == Operand::Local(item) && stands_apart(function, known, rhs, item))
+    };
+    if !grows {
+        return 0;
+    }
+    function.blocks.iter().flat_map(|block| &block.insts).filter(grown).fold(0, |times, _| times + 1)
+}
+
+/// The local a text is read into out of a field, added to in and put back into the field from, and
+/// what's added, if that's what these three do.
+fn text_grown<'i>(
+    function: &Function,
+    (read, grow, put): (&InstKind, &'i InstKind, &InstKind),
+) -> Option<(LocalId, &'i Operand)> {
+    let InstKind::GetField { dest, object: Operand::Local(from), field } = read else { return None };
+    let InstKind::Binary { dest: grown, op: BinOp::Add, lhs, rhs } = grow else { return None };
+    let InstKind::SetField { object, path, value: Operand::Local(put_back) } = put else { return None };
+    let is_text = matches!(function.locals.get(dest.0).map(|local| &local.ty), Some(Type::Str));
+    let same_local = (grown, lhs, put_back) == (dest, &Operand::Local(*dest), dest);
+    let same_place = (object, path.as_slice()) == (from, std::slice::from_ref(field));
+    (is_text && same_local && same_place).then_some((*dest, rhs))
 }
 
 /// The places calls change that can be taken out, from what the lowering says of them: nothing
@@ -2811,7 +2899,8 @@ fn find_place_takes(function: &Function, changes: Changes<'_>, known: &mut Analy
         if !place_stays_apart(function, place, changes, known) {
             continue;
         }
-        if !known.take_place(place.value, number) {
+        let grows = known.writes.get(place.value.0) == Some(&2);
+        if !known.take_place(place.value, number, grows) {
             continue;
         }
         for part in place.read.iter().chain(&place.back).filter(|part| **part != place.value) {
@@ -2861,7 +2950,10 @@ fn place_stays_apart(
     let Some(between) = place_between(function, place) else { return false };
     let held = Operand::Local(place.value);
     let parts: Vec<LocalId> = place.read.iter().chain(&place.back).copied().collect();
-    if parts.iter().any(|part| known.writes.get(part.0) != Some(&1))
+    // A text grows by being written again, where a call or a built-in is given what it changes.
+    let grows = |inst: &Inst| matches!(&inst.kind, InstKind::Binary { dest, op: BinOp::Add, lhs, rhs } if *dest == place.value && *lhs == held && *rhs != held);
+    let writes_due = |part: LocalId| if part == place.value && between.iter().any(grows) { 2 } else { 1 };
+    if parts.iter().any(|part| known.writes.get(part.0) != Some(&writes_due(*part)))
         || known.reads.get(place.value.0) != Some(&2)
     {
         return false;
@@ -2880,10 +2972,11 @@ fn place_stays_apart(
         visit(&inst.kind, |operand| read.push(operand.clone()), |local| written.push(local));
         let reads_local = |local: LocalId| read.contains(&Operand::Local(local));
         let reads_part = parts.iter().any(|part| *part != place.value && reads_local(*part));
+        let grown = grows(inst);
         if reads_part
-            || written
-                .iter()
-                .any(|local| *local == place.root || parts.contains(local) || indexes.contains(local))
+            || written.iter().any(|local| {
+                *local == place.root || indexes.contains(local) || (parts.contains(local) && !grown)
+            })
             || may_change(&inst.kind, &indexes, changes, &Roots::new())
             || may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new())
             || (changed && (reads_local(place.root) || read.contains(&held)))
@@ -2901,7 +2994,7 @@ fn place_stays_apart(
                     args.first() == Some(&held)
                         && !args.iter().skip(1).any(|arg| *arg == held || *arg == Operand::Local(place.root))
                 }
-                _ => false,
+                _ => grown,
             };
             if !as_changed {
                 return false;
@@ -3256,9 +3349,10 @@ fn find_loop_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
                 function.locals.get(from.0).map(|local| &local.ty),
                 Some(Type::List(_) | Type::Array(..))
             );
+            let grown = times_grown(function, known, *dest);
             if !is_list
                 || dest == from
-                || known.writes.get(dest.0) != Some(&1)
+                || known.writes.get(dest.0) != Some(&(1 + grown))
                 || known.taken.contains(&dest.0)
                 || known.borrowed.contains(&dest.0)
             {
@@ -3273,7 +3367,7 @@ fn find_loop_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
                     (*dest, *from, index),
                     (root, &path),
                 )
-                && known.take_item(*dest, (root, path))
+                && known.take_item(*dest, (root, path), grown)
             {
                 known.loop_taken.insert(dest.0);
             }
@@ -3421,8 +3515,8 @@ fn find_put_back_takes(function: &Function, changes: Changes<'_>, known: &mut An
                 )
                 && read_before_put_back_again(function, (start, at), *item)
             {
-                let read_taken = known.take_item(*read, (root, path.clone()));
-                if known.take_item(*item, (root, path)) && read_taken {
+                let read_taken = known.take_item(*read, (root, path.clone()), 0);
+                if known.take_item(*item, (root, path), 0) && read_taken {
                     known.put_back_reads.insert(item.0, *read);
                 }
             }
@@ -3666,6 +3760,8 @@ fn stays_apart(
         let Some(block) = function.blocks.get(at) else { return false };
         let mut written_back = false;
         for inst in block.insts.get(first..).unwrap_or_default() {
+            let grows = matches!(&inst.kind, InstKind::Binary { dest, op: BinOp::Add, lhs, .. }
+                if *dest == item && *lhs == Operand::Local(item));
             let (mut read_here, mut written_here, mut changed_here) = (Vec::new(), Vec::new(), Vec::new());
             visit(&inst.kind, |operand| read_here.push(operand.clone()), |local| written_here.push(local));
             // The key the item goes back under has to be the one it came from: a call given it by
@@ -3687,7 +3783,7 @@ fn stays_apart(
                 || writes(root)
                 || writes(list)
                 || writes(whole)
-                || writes(item)
+                || (writes(item) && !grows)
                 || matches!(index, Operand::Local(local) if changed_here.contains(local))
             {
                 return false;
@@ -4860,9 +4956,10 @@ impl Analysis {
     /// of the item by where it came from (`taken_items`), noting it as it writes that one write, so
     /// every read of the local sees the note: its one write comes before each of them, in the
     /// blocks as they run and as they're written. A local written twice would have reads that only
-    /// the other write reaches, so it isn't noted, whatever a caller has checked.
-    fn take_item(&mut self, local: LocalId, home: (LocalId, Vec<String>)) -> bool {
-        if self.writes.get(local.0) != Some(&1) {
+    /// the other write reaches, so it isn't noted, whatever a caller has checked, but for one `grown`
+    /// so many times (`times_grown`): each of those writes is what the one write gave, made longer.
+    fn take_item(&mut self, local: LocalId, home: (LocalId, Vec<String>), grown: u32) -> bool {
+        if self.writes.get(local.0) != Some(&(1 + grown)) {
             return false;
         }
         self.taken.insert(local.0);
@@ -4870,11 +4967,12 @@ impl Analysis {
         true
     }
 
-    /// Notes the place numbered `number` taken out for a call, held in `value`, if `value` has one
-    /// write: for the same reason as [`Self::take_item`], since the emitter notes a place reached
-    /// through a list's item as it writes it (`walk_place`).
-    fn take_place(&mut self, value: LocalId, number: usize) -> bool {
-        if self.writes.get(value.0) != Some(&1) {
+    /// Notes the place numbered `number` taken out for what changes it, held in `value`, if `value`
+    /// has one write: for the same reason as [`Self::take_item`], since the emitter notes a place
+    /// reached through a list's item as it writes it (`walk_place`). A text that `grows` is written
+    /// again right after it's read, in the same block, so the note still comes first.
+    fn take_place(&mut self, value: LocalId, number: usize, grows: bool) -> bool {
+        if self.writes.get(value.0) != Some(&if grows { 2 } else { 1 }) {
             return false;
         }
         self.places_taken.insert(value.0, number);
@@ -6245,8 +6343,8 @@ mod tests {
         known.writes = vec![0, 1, 2];
         for at in 0..3 {
             let local = LocalId(at);
-            let item = known.take_item(local, (LocalId(0), vec!["units".to_owned()]));
-            let place = known.take_place(local, 0);
+            let item = known.take_item(local, (LocalId(0), vec!["units".to_owned()]), 0);
+            let place = known.take_place(local, 0, false);
             let once = at == 1;
             assert_eq!((item, place), (once, once), "a local written {at} times");
             assert_eq!(known.item_home(local).is_some(), once, "a local written {at} times");
@@ -6795,6 +6893,53 @@ def tree_of() -> Tree:
         assert_eq!(taken_locals(makes)?, 0);
         let number = "def go(ref note: Note):\n    note.hp += 1\n";
         assert_eq!(taken_locals(number)?, 0);
+        Ok(())
+    }
+
+    /// A text or a list growing in an item, or by a dict's key, is taken out as one in a field is, but
+    /// not where what's added could still be read from the place itself once it's been moved.
+    #[test]
+    fn whats_growing_in_an_item_is_taken_out_of_it() -> Result<(), String> {
+        for grows in [
+            "def go(ref rows: list[str], at: int, more: str):\n    rows[at] += more\n",
+            "def go(ref rows: list[str], at: int, more: str):\n    rows[at] += more + \";\"\n",
+            "def go(ref rows: list[list[int]], at: int):\n    rows[at] += [at, 2]\n",
+            "def go(ref table: dict[str, str], key: str, more: str):\n    table[key] += more\n",
+            "def go(ref table: dict[str, list[int]], key: str):\n    table[key] += [1]\n",
+            "def go(ref note: Note, more: str):\n    note.text += more + \";\"\n",
+        ] {
+            assert_eq!(taken_locals(grows)?, 1, "not taken: {grows}");
+        }
+        for stays in [
+            "def go(ref rows: list[str], at: int, more: str):\n    rows[at] = rows[at] + more\n",
+            "def go(ref rows: list[int], at: int):\n    rows[at] += 1\n",
+            "def go(ref table: dict[str, str], key: str, more: str):\n    table[key] = table[key] + more\n",
+            "def go(ref table: dict[str, int], key: str):\n    table[key] += 1\n",
+        ] {
+            assert_eq!(taken_locals(stays)?, 0, "taken: {stays}");
+        }
+        Ok(())
+    }
+
+    /// A `for ref` item that only grows is taken out for the loop's body as one that's changed inside
+    /// is, but not one given another value: what was taken out would never be let go of.
+    #[test]
+    fn a_for_ref_item_that_grows_is_taken() -> Result<(), String> {
+        for grows in [
+            "def go(ref units: list[str], more: str):\n    for ref unit in units:\n        unit += more\n",
+            "def go(ref units: list[str], more: str):\n    for ref unit in units:\n        unit += more + \";\"\n        if len(unit) > 9: continue\n        unit += \"x\"\n",
+            "def go(ref units: list[list[int]]):\n    for ref unit in units:\n        unit += [1]\n        unit.append(2)\n",
+        ] {
+            assert!(taken(grows)?, "not taken: {grows}");
+        }
+        for stays in [
+            "def go(ref units: list[str], more: str):\n    for ref unit in units:\n        unit += more\n        unit = more\n",
+            "def go(ref units: list[str]):\n    for ref unit in units:\n        unit += units[0]\n",
+            "def go(ref units: list[str]):\n    for ref unit in units:\n        unit += unit\n",
+            "def go(ref units: list[int]):\n    for ref unit in units:\n        unit += 1\n",
+        ] {
+            assert!(!taken(stays)?, "taken: {stays}");
+        }
         Ok(())
     }
 

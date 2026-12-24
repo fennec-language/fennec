@@ -1,0 +1,7 @@
+next is 1
+["one,uno;", "two", "three"]
+next is 2
+next is 3
+[[1, 2], [30, 40], [5, 6, 7, 1, 2]]
+["one,uno; 8", "two 3", "three 5"] {"to": "**", "be": "**", "or": "*", "not": "*"}
+["one", "two", "three"]

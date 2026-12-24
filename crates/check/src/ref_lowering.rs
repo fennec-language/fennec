@@ -237,25 +237,11 @@ fn stmts(body: &mut Vec<Stmt>, live: &BTreeMap<(u32, u32), Through>, written: &m
 
 /// The blocks inside a statement, written in first.
 fn inner(each: &mut Stmt, live: &BTreeMap<(u32, u32), Through>, written: &mut bool) {
-    match &mut each.kind {
-        StmtKind::If { branches, otherwise } => {
-            for (_, body) in branches {
-                stmts(body, live, written);
-            }
-            if let Some(body) = otherwise {
-                stmts(body, live, written);
-            }
-        }
-        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-            stmts(body, live, written);
-        }
-        StmtKind::OnFailure { cleanup, body, .. } => {
-            stmts(cleanup, live, written);
-            stmts(body, live, written);
-        }
-        StmtKind::Lend { otherwise, .. } => stmts(otherwise, live, written),
-        StmtKind::Def(def) => stmts(&mut def.body, live, written),
-        _ => {}
+    for body in fennec_syntax::visit::blocks_under(each) {
+        stmts(body, live, written);
+    }
+    if let StmtKind::Def(def) = &mut each.kind {
+        stmts(&mut def.body, live, written);
     }
     for value in fennec_syntax::visit::stmt_exprs(each) {
         fennec_syntax::visit::all_outer_cases(value, &mut |body| stmts(body, live, written));

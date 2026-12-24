@@ -4,6 +4,11 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`rows[next()] += a + b` finds its place once.** It called `next()` for each piece added, so the pieces could go into different rows. A type's own `[]=` ran for each piece too, and a field with a `where` rule was refused halfway: `even.word += "c" + "d"`.
+- **`for ref v in rows[next()]:` calls `next()` once.** It read one row and wrote its items into another, and over a `Table` it called `next()` again each round.
+- **A text or a list grows in place inside a list or a dict:** `lines[i] += word`, `table[key] += word`, `groups[key] += [item]` and `for ref line in lines: line += word` copied all of it each time, so a loop of them took time with the square of its rounds. 60,000 rounds take about 10 ms, not most of a second.
+- **`_ = value` lets go of the value right away,** not at the end of its block. `_ = groups.setdefault(key, [])` before `groups[key].append(item)` made each append copy the list.
+- **`fail .Bad(why)` where `Bad` is an error says to take out the dot.** It was taken for a case of the standard library's `RequestRead`, and the message was about that.
 - **A `lock` block that reads a `ref` parameter lets go of what it read,** as `lock ref room:` with `room.last = player` in a function that takes `ref player`. In a program with tasks, each such block left a copy behind for as long as the `shared` value lasted: about 280 bytes each time for a small struct, so a server's memory grew all day. A task that crashed in such a block left the same, and one that crashed after setting its `ref` parameter to what a `lock` that only reads holds let go of it once another task could have the lock, which could free what that task was reading.
 - **A failure in a `lock` that reads one value and changes another leaves nothing behind,** as `fail Refused(why=f"no room for {name}")` in `lock rooms as room, guests as ref staying:`. Each one left the error and its message in memory for as long as the `shared` value lasted.
 - **An error tells a `shared` value that may be missing from one that holds what may be:** `shared str?` and `shared (str?)`. It said "should be a shared str?, but this is a shared str?". A `lock` on one that may be missing says to check it first.

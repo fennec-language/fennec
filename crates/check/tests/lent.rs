@@ -417,7 +417,7 @@ fn a_function_that_reads_what_a_with_lends_stays_in_its_block() {
 #[test]
 fn another_name_for_what_a_with_lends_stays_in_its_block() {
     let given = |body: &str| {
-        let body: String = body.lines().map(|line| format!("        {line}\n")).collect();
+        let body = body.lines().map(|line| format!("        {line}\n")).collect::<Vec<_>>().concat();
         with_store(&format!(
             "enum Seat:\n    Free\n    Taken(tx: Tx)\n\nerror Refused:\n    tx: Tx\n\n\
              def refuse(tx: Tx) -> int fails Refused:\n    if tx.log == '': fail Refused(tx)\n    return 1\n\n\

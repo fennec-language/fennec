@@ -65,13 +65,7 @@ impl FnCx<'_> {
             });
             self.bind_pattern(&arm.pattern, if names_taken { &ty } else { &left }, arm.header());
             self.lent_bound(subject, &ty);
-            if arm.pattern.holds_ref()
-                && let Some(root) = crate::place::root(subject)
-            {
-                for name in self.innermost_names() {
-                    self.reaches_into(&name, root);
-                }
-            }
+            self.ref_case_reaches(subject, arm);
             if let Some(case) = one_line_case(subject, arm) {
                 self.said_of_case(said, arm.header(), case);
             }
@@ -126,6 +120,18 @@ impl FnCx<'_> {
             );
         }
         value
+    }
+
+    /// The names a `ref` case binds are the subject's own parts, so what's changed through one is
+    /// changed in the subject.
+    fn ref_case_reaches(&mut self, subject: &Expr, arm: &MatchArm) {
+        if arm.pattern.holds_ref()
+            && let Some(root) = crate::place::root(subject)
+        {
+            for name in self.innermost_names() {
+                self.reaches_into(&name, root);
+            }
+        }
     }
 
     /// Reports the first `case Ok` or `case Err` a program wrote: one is enough to say they're gone.

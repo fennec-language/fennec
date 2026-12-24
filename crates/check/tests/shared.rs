@@ -1646,7 +1646,7 @@ def main():
 
 /// The first thing wrong with `lines` at the end of `main` in `TALLY`'s program.
 fn tallied(lines: &str) -> Option<String> {
-    let lines: String = lines.lines().map(|line| format!("    {line}\n")).collect();
+    let lines = lines.lines().map(|line| format!("    {line}\n")).collect::<Vec<_>>().concat();
     problems(&format!("{TALLY}{lines}")).into_iter().next()
 }
 

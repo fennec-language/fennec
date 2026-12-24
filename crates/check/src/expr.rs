@@ -1598,12 +1598,10 @@ impl FnCx<'_> {
         if except {
             self.what_except_follows(&value, value_expr);
             self.else_after_one_case(&value, default);
-        }
-        if except
-            && let Type::Result(made, _) = self.checker.settled(&value)
-            && !made.held_generator_failures().is_empty()
-        {
-            self.except_on_failing_generator(value_expr);
+            let made = self.checker.settled(&value);
+            if matches!(made, Type::Result(made, _) if !made.held_generator_failures().is_empty()) {
+                self.except_on_failing_generator(value_expr);
+            }
         }
         let mut gives_nothing = false;
         let before = self.snapshot();

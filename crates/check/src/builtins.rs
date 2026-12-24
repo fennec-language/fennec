@@ -586,6 +586,17 @@ pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
     }
 }
 
+/// Each method std declares and the compiler has, as `("Fs", "exists")`, with the type it's of. The
+/// library a program is checked with leaves them out, so they're read from its source the first
+/// time a mistake asks.
+fn built_in_methods() -> &'static [(String, String)] {
+    static FOUND: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        let declared = fennec_syntax::engine_declarations().unwrap_or_default();
+        declared.into_iter().filter_map(|one| Some((one.owner?.0, one.def.name))).collect()
+    })
+}
+
 /// A method a built-in type doesn't have, with the name it has now if it was renamed: a table's
 /// `insert` is `add`. The name comes straight after the value and its dot, as `fennec fmt` writes it.
 fn renamed_method(object: &Expr, ty: &Type, name: &str, span: Span) -> Diagnostic {
@@ -646,9 +657,12 @@ impl FnCx<'_> {
     pub(crate) fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
         let program = &self.checker.program;
         let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
+        let owner = ty.method_owner();
+        let built_in = built_in_methods().iter().filter(|(of, _)| Some(of.as_str()) == owner);
         let mut has: Vec<&str> = engine_methods(ty)
             .iter()
             .copied()
+            .chain(built_in.map(|(_, name)| name.as_str()))
             .chain(written)
             .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
             .filter(|candidate| test_only(ty, candidate).is_none())
@@ -767,7 +781,13 @@ impl FnCx<'_> {
             // Checked by `process_run_given`, above.
         } else if plain.len() < method.arity.0 || plain.len() > method.arity.1 {
             let signature = signature_of(&format!("{ty}.{name}"), &method.params, method.arity);
-            self.error(wrong_count(name, &signature, method.arity, &plain, span));
+            let mut problem = wrong_count(name, &signature, method.arity, &plain, span);
+            if plain.len() > method.arity.1
+                && let Some(help) = crate::habits::extra_argument_help(ty, name)
+            {
+                problem.help = Some(help.to_owned());
+            }
+            self.error(problem);
         }
         // `Fs` takes a file's path as a `Path` or as text.
         let path = *ty == Type::named("Fs");
@@ -775,8 +795,8 @@ impl FnCx<'_> {
             let as_path = path && *expected == Type::Str && *actual == Type::named("Path");
             // A generator of text, which can fail: `join` loops over it here, which passes its
             // failure up.
-            let generated =
-                name == "join" && matches!(actual, Type::Iterator(item, _) if **item == Type::Str);
+            let generated = name == "join"
+                && matches!(actual, Type::Iterator(item, _) if self.checker.fits(&Type::Str, item));
             if as_path || generated || self.checker.fits(expected, actual) {
                 continue;
             }
@@ -805,7 +825,12 @@ impl FnCx<'_> {
         } else if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
-            named_help(other, named, &format!("take `{other}=` off: `{name}` takes "))
+            match (name, other) {
+                ("min" | "max", "default") => format!(
+                    "see that there's something to look at first, as `{name}(items) if len(items) > 0 else 0`"
+                ),
+                _ => named_help(other, named, &format!("take `{other}=` off: `{name}` takes ")),
+            }
         };
         let message = format!("`{name}` has no parameter called `{other}`");
         self.error(Diagnostic::new(message, at).with_help(help));

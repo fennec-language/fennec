@@ -1,0 +1,8 @@
+struct Square:
+    side: int
+
+    static def of(side: int) -> Square:
+        return Square(side)
+
+def main(stdout: Stdout):
+    stdout.print(Square.of(3).side)

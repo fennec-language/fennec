@@ -38,7 +38,9 @@ impl FnCx<'_> {
             self.error(crate::messages::leaves_a_round(word, span));
         }
         if let ([item], true, Some(looped)) = (names, is_mut, crate::loops::place(items))
-            && crate::ref_lowering::body_reads(body, &looped, item)
+            && crate::ref_lowering::body_reads(body, &self.place_itself(&looped), item, &|read| {
+                self.place_itself(read)
+            })
         {
             let text = crate::loops::place_text(items);
             self.error(crate::messages::round_reads_its_items(&text, items.span));

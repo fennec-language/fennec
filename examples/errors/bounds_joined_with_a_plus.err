@@ -1,0 +1,7 @@
+error: `&` joins what a type parameter has to be
+ --> examples/errors/bounds_joined_with_a_plus.fen:4:22
+  |
+4 | def largest[T: Shape + Eq](shapes: list[T]) -> T?:
+  |                      ^
+  |
+  = help: write `&` here, as `T: Ordered & Hashable`

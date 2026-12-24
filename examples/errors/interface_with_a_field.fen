@@ -1,0 +1,11 @@
+interface Named:
+    name: str
+    def greet(self) -> str
+
+struct Dog:
+    name: str
+
+    def greet(self) -> str: return self.name
+
+def main(stdout: Stdout):
+    stdout.print(Dog("Rex").greet())

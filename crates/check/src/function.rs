@@ -96,6 +96,9 @@ struct Scope {
     /// The names in this scope that a `ref` gives to a place, each with the name that place is in
     /// and that name's scope: what goes into one goes there.
     reaching: Vec<(String, String, usize)>,
+    /// The names in this scope a `ref` gives to a place, as `ref first = units[0]` does, each with
+    /// that place.
+    stands_for: Vec<(String, crate::loops::Place)>,
 }
 
 /// What a function's body gives back.
@@ -269,6 +272,7 @@ impl<'c> FnCx<'c> {
                 apart: None,
                 lent: Vec::new(),
                 reaching: Vec::new(),
+                stands_for: Vec::new(),
             }],
             peeked: None,
             report,
@@ -915,6 +919,7 @@ impl<'c> FnCx<'c> {
             apart: None,
             lent: Vec::new(),
             reaching: Vec::new(),
+            stands_for: Vec::new(),
         });
     }
 
@@ -968,6 +973,22 @@ impl<'c> FnCx<'c> {
             Some((_, root, scope)) => (root.clone(), *scope),
             None => (name.to_owned(), at),
         })
+    }
+
+    /// Notes that `name`, in the innermost scope, is a `ref` to `place`.
+    pub(crate) fn names_place(&mut self, name: &str, place: &crate::loops::Place) {
+        let place = self.place_itself(place);
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.stands_for.push((name.to_owned(), place));
+        }
+    }
+
+    /// A place as it's reached from a name that holds it, where it starts from a `ref` name.
+    pub(crate) fn place_itself(&self, place: &crate::loops::Place) -> crate::loops::Place {
+        let declared = self.scope_of(place.root()).and_then(|at| self.scopes.get(at));
+        let held =
+            declared.and_then(|scope| scope.stands_for.iter().rev().find(|(name, _)| name == place.root()));
+        held.map_or_else(|| place.clone(), |(_, held)| held.with(place))
     }
 
     /// The names declared in the innermost scope.

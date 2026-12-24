@@ -422,10 +422,13 @@ def wrong_type_args(written: TypeExpr, wanted: int) -> Diagnostic:
         example = "dict[str, int]"
     elif name == "Result":
         example = "Result[int, IoError]"
-    elif name in ["list", "set", "SoaList"]:
-        example = f"{name}[int]"
     elif name in ["Id", "Table"]:
         example = f"{name}[Enemy]"
+    elif name == "array":
+        example = "array[int, 4]"
+    elif wanted > 0:
+        types = ["int" if at % 2 == 0 else "str" for at in range(wanted)]
+        example = f"{name}[{", ".join(types)}]"
     mut message = f"`{name}` doesn't take types in brackets"
     if wanted == 1:
         message = f"`{name}` needs 1 type in brackets"
@@ -433,24 +436,72 @@ def wrong_type_args(written: TypeExpr, wanted: int) -> Diagnostic:
         message = f"`{name}` needs {wanted} types in brackets"
     return Diagnostic(message=message, span=written.span, help=f"write it like `{example}`")
 
+## What other languages call a type, and what to write for it.
+OTHER_TYPES = [
+    (["double", "float64", "real", "Float", "f16"], "write `float`, or `f32` for 32 bits"),
+    (["float32"], "write `f32`"),
+    (["usize", "isize", "long", "int64", "Int", "integer", "Integer"], "write `int`"),
+    (["number", "Number"], "write `int` or `float`"),
+    (["i128", "u128"], "write `int`, which is 64 bits, the widest integer there is"),
+    (["byte", "uint8", "uchar"], "write `u8`"),
+    (["short", "int16"], "write `i16`"),
+    (["int32"], "write `i32`"),
+    (["int8"], "write `i8`"),
+    (["uint16"], "write `u16`"),
+    (["uint32", "uint"], "write `u32`"),
+    (["uint64"], "write `u64`"),
+    (["string", "String", "Str"], "write `str`"),
+    (["char", "Char", "rune"], "write `str`: a character is text of one"),
+    (["boolean", "Boolean", "Bool"], "write `bool`"),
+    (["bytearray", "Buffer"], "write `bytes`"),
+    (["List"], "write `list`"),
+    (
+        ["Vec", "Array", "ArrayList", "Sequence", "Iterable", "Collection"],
+        "write `list[int]`, with what it holds in the brackets",
+    ),
+    (["Dict"], "write `dict`"),
+    (
+        ["Map", "HashMap", "Mapping", "defaultdict", "OrderedDict"],
+        "write `dict[str, int]`, with its keys' type and then its values'",
+    ),
+    (["Set"], "write `set`"),
+    (["HashSet", "FrozenSet", "frozenset"], "write `set[int]`, with what it holds in the brackets"),
+    (["Tuple"], "write what it holds in brackets, as `(int, str)`"),
+    (["Optional", "Option", "Maybe"], "write `?` after the type, like `Enemy?`"),
+    (["Union"], "write each type it may be with `|` between them, as `int | str`"),
+    (
+        ["Any", "any", "object", "unknown"],
+        "say each type it may be, as `int | str`, or take any with a type parameter, as `def shown[T](item: T) -> str:`",
+    ),
+    (
+        ["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func"],
+        "write what it takes and what it gives back, as `(int) -> str`",
+    ),
+    (
+        ["void", "unit", "Unit", "NoReturn"],
+        "a `def` that gives nothing back has no `->`, and a function's type says `nothing`, as `(int) -> nothing`",
+    ),
+    (["Final", "ClassVar"], "take it off: a name keeps its value unless it's made with `mut`"),
+    (
+        ["Mutex", "RwLock", "Arc", "Rc", "RefCell"],
+        "write `shared` before the type, as `counts: shared Counts`, and change it in a `lock`",
+    ),
+    (
+        ["Exception", "Error"],
+        "declare your own with `error`, like `error Failed:` with a `why: str` field, or say which one, as `IoError`",
+    ),
+    (["datetime", "DateTime", "date", "Date"], "write `Time`, after `from std.time import Time`"),
+    (["timedelta"], "write `Duration`, after `from std.time import Duration`"),
+    (["Decimal"], "count in the smallest part with an `int`, as `pence: int`"),
+    (["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
+]
+
 def unknown_type(name: str, span: Span) -> Diagnostic:
     mut help = f"declare it, like `struct {name}:`, or check the spelling"
-    if name in ["double", "f16"]:
-        help = "write `float`, or `f32` for 32 bits"
-    elif name in ["usize", "isize", "long"]:
-        help = "write `int`"
-    # `int` is 64 bits, the widest integer there is, so a wider one is written as `int` too.
-    elif name in ["i128", "u128"]:
-        help = "write `int`, which is 64 bits, the widest integer there is"
-    elif name in ["string", "String"]:
-        help = "write `str`"
-    elif name in ["boolean", "Bool"]:
-        help = "write `bool`"
-    elif name in ["List", "Dict", "Set"]:
-        help = f"write `{name.lower()}`"
-    elif name == "Optional":
-        help = "write `?` after the type, like `Enemy?`"
-    elif name == "Self":
+    for names, here in OTHER_TYPES:
+        if name in names:
+            help = here
+    if name == "Self":
         help = "`Self` means the type a method belongs to, so it goes in a method of a type or an interface"
     # `csv.Problem`, where the module has no such type.
     dot = name.rfind(".")

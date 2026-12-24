@@ -18,6 +18,7 @@ pub mod rename;
 pub mod sight;
 mod sources;
 mod span;
+mod std_names;
 mod stdlib;
 mod token;
 mod trivia;

@@ -76,7 +76,11 @@ impl FnCx<'_> {
             ExprKind::Variant(name) => self.dotted_case(name, span, &[], span),
             ExprKind::Unary { op, expr: inner } => self.unary(*op, inner, span),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
-                self.condition(lhs, op.symbol());
+                let left = self.expr(lhs);
+                if *op == BinOp::Or && self.default_with_or((&left, lhs), rhs) {
+                    return Type::Unknown;
+                }
+                self.is_condition(&left, lhs, op.symbol());
                 self.track(lhs);
                 let before = self.snapshot();
                 self.narrow(&not_none(lhs, *op == BinOp::And));
@@ -516,8 +520,12 @@ impl FnCx<'_> {
         let help = match name {
             // A method written without `self`, which reads it all the same.
             "self" => {
-                let owner = self.checker.program.functions.get(&self.key)?.owner.clone()?;
                 let function = &self.name;
+                let Some(owner) = self.checker.program.functions.get(&self.key)?.owner.clone() else {
+                    return Some(unknown_name(name, span).with_help(format!(
+                        "only a method has a `self`: write `def {function}` under a type's fields, with `self` first"
+                    )));
+                };
                 return Some(Diagnostic::new(format!("`{function}` has no `self`"), span).with_help(format!(
                     "write `self` first among its parameters, as `def {function}(self, ...)`, to call it on a `{owner}`"
                 )));
@@ -540,17 +548,23 @@ impl FnCx<'_> {
                 "a tuple is written with how many it holds, as `(first, second)`: a `list` holds any number"
             }
             "frozenset" => "a set is a value, so nothing else changes one that's kept: write `set(items)`",
-            "map" => "write a comprehension, as `[changed(item) for item in items]`",
-            "filter" => "write a comprehension, as `[item for item in items if kept(item)]`",
-            "divmod" => "write `(a // b, a % b)`",
-            "pow" => "write `a ** b`",
             "fields" => {
                 "a type's fields are gone over in a loop of their own, as `for field in fields(T):`, with `field.name` and `field.get(value)`"
             }
             "del" => {
                 "take one out with a method: `items.pop(at)` for a list, `names.discard(key)` for a dict"
             }
-            _ => return None,
+            _ => match crate::habits::function_help(name) {
+                Some(help) => help,
+                // `json.dumps(player)` in a file that doesn't import it.
+                None if fennec_syntax::std_module(name).is_some() => {
+                    return Some(
+                        unknown_name(name, span)
+                            .with_help(format!("import it at the top of the file: `from std import {name}`")),
+                    );
+                }
+                None => return None,
+            },
         };
         Some(unknown_name(name, span).with_help(help))
     }
@@ -944,14 +958,14 @@ impl FnCx<'_> {
             }
             BinOp::Is | BinOp::IsNot | BinOp::And | BinOp::Or => return Type::Bool,
             BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
-                if self.usable_operands(&left, &right, span, spans) {
+                if self.usable_operands(&left, &right, spans) {
                     self.ordered(&left, &right, op, span, spans);
                 }
                 return Type::Bool;
             }
             _ => {}
         }
-        if !self.usable_operands(&left, &right, span, spans) {
+        if !self.usable_operands(&left, &right, spans) {
             return Type::Unknown;
         }
         // `[1.5] * 2.0` is meant for the items, so it's told how to do that, not that it repeats.
@@ -1005,11 +1019,54 @@ impl FnCx<'_> {
                     article(&left.kind()),
                     article(&right.kind())
                 );
-                let help = operator_help(op, &left, &right);
+                let help = self
+                    .own_operator_help(op, &left, &right)
+                    .unwrap_or_else(|| operator_help(op, &left, &right).to_owned());
                 self.error(Diagnostic::new(message, span).with_help(help));
                 Type::Unknown
             }
         }
+    }
+
+    /// What to write for an operator on a value of a declared type, which has the operators its
+    /// methods give it: `value * (1.0 / by)` for a `Vec2` over a number, or a `def -` of its own.
+    fn own_operator_help(&self, op: BinOp, left: &Type, right: &Type) -> Option<String> {
+        let program = &self.checker.program;
+        let has = |ty: &Type, op: BinOp| {
+            ty.method_owner()
+                .zip(op.method_name())
+                .is_some_and(|(owner, name)| program.method(owner, name).is_some())
+        };
+        let declared = |ty: &Type| ty.type_name().and_then(|name| program.type_info(name));
+        let number = |ty: &Type| matches!(ty, Type::Int | Type::Float | Type::Sized(_));
+        // `operator_help` says it of a duration, in its own words.
+        let duration = matches!(right, Type::Named(name) if name == "Duration");
+        if number(left) && declared(right).is_some() && has(right, op) && !duration {
+            return Some(format!(
+                "the one on the left says what `{0}` does: put {1} first, as `value {0} by`",
+                op.symbol(),
+                article(&right.kind())
+            ));
+        }
+        let info = declared(left)?;
+        if op == BinOp::Div && number(right) && has(left, BinOp::Mul) {
+            return Some("multiply it instead, as `value * (1.0 / by)`".to_owned());
+        }
+        if !info.def.span.in_prelude() {
+            return Some(format!(
+                "give `{}` one of its own, as `def {}(self, other: {right}) -> {left}:`",
+                left.type_name()?,
+                op.method_name()?
+            ));
+        }
+        let found: Vec<String> =
+            ARITHMETIC.iter().filter(|op| has(left, **op)).map(|op| format!("`{}`", op.symbol())).collect();
+        let (last, rest) = found.split_last()?;
+        let name = left.type_name()?;
+        if rest.is_empty() {
+            return Some(format!("`{name}` has only {last}"));
+        }
+        Some(format!("`{name}` has {} and {last}", rest.join(", ")))
     }
 
     /// An operator between two numbers of one size, which gives that size. `/` always gives a
@@ -1073,6 +1130,10 @@ impl FnCx<'_> {
                 diagnostic.with_help("convert one side with `float(...)` or `int(...)`")
             }
             _ if sizes_mixed(left, right) => diagnostic.with_help(convert_help(right)),
+            _ if a(right) == "None" => diagnostic.with_help(format!(
+                "take the test out: {} always holds a value, as its type has no `?`",
+                a(left)
+            )),
             _ => diagnostic.with_help("convert one side so both are one type, as `str(count) == text`"),
         });
     }
@@ -1190,12 +1251,38 @@ impl FnCx<'_> {
         }
     }
 
-    /// Checks neither side of an operator is an unhandled result or might be None.
-    fn usable_operands(&mut self, left: &Type, right: &Type, span: Span, spans: (Span, Span)) -> bool {
-        if matches!(left, Type::Result(..)) || matches!(right, Type::Result(..)) {
-            self.error(unhandled_result(span));
+    /// Refuses `name or "nobody"`, which gives a default where `name` is empty or None in
+    /// languages with truthiness, and says how to write that. Whether it was one.
+    fn default_with_or(&mut self, (ty, value): (&Type, &Expr), default: &Expr) -> bool {
+        // Only a default with nothing to check twice, as it's checked again if it isn't one.
+        let plain = matches!(
+            default.kind,
+            ExprKind::Name(_) | ExprKind::Str(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::List(_)
+        );
+        let ty = self.checker.settled(ty);
+        if !plain || !ty.is_known() || self.checker.fits(&Type::Bool, &ty) || matches!(ty, Type::Result(..)) {
             return false;
         }
+        let given = self.expr(default);
+        let missing = ty.maybe_none();
+        let holds = if let Type::Optional(inner) = &ty { inner } else { &ty };
+        if !given.is_known() || !self.checker.fits(holds, &given) || !missing && !self.counted(&ty) {
+            return false;
+        }
+        let (shown, other) = (fennec_syntax::short_text(value), fennec_syntax::short_text(default));
+        let (shown, other) = shown.zip(other).unwrap_or_else(|| ("x".to_owned(), "y".to_owned()));
+        let help = if missing {
+            format!("for what to use when it's None, write `{shown} else {other}`")
+        } else {
+            format!("for what to use when it's empty, write `{shown} if len({shown}) > 0 else {other}`")
+        };
+        let message = format!("`or` needs a bool, but this is {}", article(&ty.kind()));
+        self.error(Diagnostic::new(message, value.span).with_help(help));
+        true
+    }
+
+    /// Checks neither side of an operator is an unhandled result or might be None.
+    fn usable_operands(&mut self, left: &Type, right: &Type, spans: (Span, Span)) -> bool {
         self.usable(left, spans.0) && self.usable(right, spans.1)
     }
 
@@ -1527,7 +1614,11 @@ impl FnCx<'_> {
                 ),
             }
         } else {
-            format!("take `.{name}` off: {} has no fields", describe(ty))
+            let holds = matches!(ty, Type::Str | Type::LiteralStr) || ty.is_collection();
+            match name {
+                "length" | "size" | "len" | "count" if holds => "write `len(x)`".to_owned(),
+                _ => format!("take `.{name}` off: {} has no fields", describe(ty)),
+            }
         };
         self.error(Diagnostic::new(format!("{} has no field `{name}`", describe(ty)), span).with_help(help));
         Type::Unknown
@@ -2070,6 +2161,10 @@ impl FnCx<'_> {
         inner
     }
 }
+
+/// The operators messages name when they say which ones a type has.
+const ARITHMETIC: [BinOp; 7] =
+    [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Div, BinOp::FloorDiv, BinOp::Mod, BinOp::Pow];
 
 /// How to fix an operator used on values it doesn't work on.
 fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {

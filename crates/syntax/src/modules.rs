@@ -132,7 +132,9 @@ pub fn member(module: &str, name: &str, span: Span) -> Result<(), Diagnostic> {
         MODULES.iter().find(|other| other.name != "intrinsics" && exported(other.name).contains(&name));
     let is_type = name.starts_with(|c: char| c.is_ascii_uppercase());
     // `launch` and `parallel` are built in, however much they look like `std.concurrent`'s.
-    let help = if matches!(name, "launch" | "parallel") || crate::stdlib::is_core(name) {
+    let help = if let Some(here) = crate::std_names::written_here(module, name) {
+        here.to_owned()
+    } else if matches!(name, "launch" | "parallel") || crate::stdlib::is_core(name) {
         format!("`{name}` is there without an import: use it as it is, and leave it out here")
     } else {
         let provides = format!("`std.{module}` provides {}", shown(module, names));
@@ -166,12 +168,16 @@ pub fn written_type(ty: &crate::TypeExpr) -> String {
         "|" => return args.join(" | "),
         "fails" => return args.join(" fails "),
         // The union inside is in brackets already, as `(A | B)??`.
+        crate::OPTIONAL if ty.args.first().is_some_and(|held| held.name == "->" && !held.optional) => {
+            return format!("({})?", args.join(""));
+        }
         crate::OPTIONAL => return format!("{}?", args.join("")),
         _ => {}
     }
     if ty.name == "->" {
         let (ret, params) = args.split_last().map_or(("", &[][..]), |(ret, params)| (ret.as_str(), params));
-        return format!("({}) -> {ret}", params.join(", "));
+        let whole = format!("({}) -> {ret}", params.join(", "));
+        return if ty.optional { format!("({whole})?") } else { whole };
     }
     let base = if ty.name == "tuple" {
         format!("({})", args.join(", "))
@@ -271,7 +277,7 @@ pub fn std_module(name: &str) -> Option<&'static str> {
     module(name)
 }
 
-fn names(module: &str) -> &'static [&'static str] {
+pub(crate) fn names(module: &str) -> &'static [&'static str] {
     MODULES.iter().find(|known| known.name == module).map_or(&[], |known| known.names)
 }
 

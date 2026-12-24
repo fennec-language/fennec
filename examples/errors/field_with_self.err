@@ -1,0 +1,7 @@
+error: a type's field is written without `self`
+ --> examples/errors/field_with_self.fen:2:5
+  |
+2 |     self.count = 0
+  |     ^^^^
+  |
+  = help: write `count: int`, or a default like `count = 0`

@@ -1,0 +1,22 @@
+# A function is a value like any other: kept in a dict, a list or a tuple, and taken back out.
+def add_one(n: int) -> int:
+    return n + 1
+
+def times(by: int) -> (int) -> int:
+    return (n) => n * by
+
+def main(stdout: Stdout):
+    mut by_name = {"add": add_one, "double": times(2), "triple": times(3)}
+    doubled = by_name.pop("double") else add_one
+    again = by_name.pop("double") else add_one
+    stdout.print(doubled(10), again(10), len(by_name))
+    taken = by_name.pop("triple")
+    if taken is not None:
+        stdout.print(taken(10))
+    mut steps = list[((int) -> int, str)]()
+    steps.append((add_one, "one more"))
+    steps.append((doubled, "twice"))
+    mut n = 5
+    for step, name in steps:
+        n = step(n)
+        stdout.print(f"{name}: {n}")

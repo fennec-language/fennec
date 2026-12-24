@@ -338,7 +338,7 @@ fn file_system_methods_give_back_their_types() {
             "can't use `+` on an int and a str @ found.size + \"a\"",
             "can't use `+` on a bool and an int @ found.is_dir + 1",
             "can't use `+` on a str and an int @ paths[0].name() + 1",
-            "this is the result of something that can fail @ fs.remove(\"a\") + 1",
+            "this is the result of something that can fail @ fs.remove(\"a\")",
         ]
     );
     let program = "def main(stdout: Stdout, fs: Fs):\n    stdout.print(fs.list_dir())";
@@ -363,7 +363,7 @@ fn bytes_hold_ints_and_decode_to_text_that_might_fail() {
             "can't use `+` on an int and a str @ first(data) + \"a\"",
             "can't use `+` on bytes and an int @ data[1:] + 1",
             "can't use `+` on an int and a str @ byte + \"a\"",
-            "this is the result of something that can fail @ data.decode() + \"a\"",
+            "this is the result of something that can fail @ data.decode()",
             "`bytes`'s argument should be a list[int], but this is a list[str] @ [\"a\"]",
             "`write_bytes`'s argument should be bytes, but this is a str @ \"text\"",
         ]
@@ -379,13 +379,13 @@ fn reading_numbers_from_text_can_fail_and_characters_have_codes() {
     assert_eq!(
         in_main(program),
         [
-            "this is the result of something that can fail @ int.parse(\"4\") + 1",
-            "this is the result of something that can fail @ float.parse(\"2.5\") + 1.0",
+            "this is the result of something that can fail @ int.parse(\"4\")",
+            "this is the result of something that can fail @ float.parse(\"2.5\")",
             "can't use `+` on an int and a str @ int(2.5) + \"a\"",
             "can't use `+` on a float and a str @ float(2) + \"a\"",
             "can't use `+` on an int and a str @ \"A\".code() + \"a\"",
             "can't use `+` on an int and a str @ \"Fox\".codes()[0] + \"a\"",
-            "this is the result of something that can fail @ str.from_code(65) + \"a\"",
+            "this is the result of something that can fail @ str.from_code(65)",
             "the code should be an int, but this is a str @ \"A\"",
         ]
     );

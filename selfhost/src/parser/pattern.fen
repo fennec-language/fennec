@@ -5,6 +5,12 @@ from parser import Parser, describe, is_keyword_tok
 from span import Diagnostic, Span
 from token import Tok
 
+## The built-in types a `case` names in other languages to test for one.
+BUILT_IN_TYPES = [
+    "int", "float", "bool", "str", "bytes", "list", "dict", "set", "i8", "i16", "i32", "i64", "u8",
+    "u16", "u32", "u64", "f32", "f64",
+]
+
 extend Parser:
     ## Whether `match` here starts a match rather than naming something called `match`.
     def at_match(self) -> bool:
@@ -54,7 +60,9 @@ extend Parser:
         while not self.eat(.Dedent) and not self.at(.Eof):
             if not self.at_soft("case"): fail self.unexpected("`case`")
             arm_start = self.advance().span
+            pattern_start = self.span()
             pattern = self.pattern()?
+            self.type_or_name_in_case(pattern, pattern_start)?
             guard = self.guard()?
             _ = self.expect_punct(":")?
             body = self.block()?
@@ -68,6 +76,28 @@ extend Parser:
             )
         self.block_ended = True
         return arms
+
+    ## Refuses a built-in type written as a `case`, as `case int:`, which would be a name for any
+    ## value, and a name after a `case`'s pattern, as `case Circle as round:`.
+    def type_or_name_in_case(self, pattern: Pattern, start: Span) fails Diagnostic:
+        alternatives = match pattern:
+            case .Or(several): several
+            case _: [pattern]
+        for alternative in alternatives:
+            match alternative:
+                case .Bind(name) if name in BUILT_IN_TYPES:
+                    fail Diagnostic(
+                        message=f"`case {name}` doesn't test for a type",
+                        span=start.to(self.prev_span()),
+                        help=f"a built-in type is tested with `is`, as `if value is {name}:`",
+                    )
+                case _: pass
+        if self.at_keyword("as"):
+            fail Diagnostic(
+                message="a `case` can't name the value it matches",
+                span=self.span(),
+                help="name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a `Circle`",
+            )
 
     ## `if condition` after a `case`'s pattern, if there is one.
     def guard(ref self) -> Expr? fails Diagnostic:

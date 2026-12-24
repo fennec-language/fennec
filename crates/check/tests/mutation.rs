@@ -604,6 +604,67 @@ fn a_parallel_loop_cant_change_names_outside_it() {
     );
 }
 
+/// `rows[0].append(3)` and `bump(ref rows[0])` passed the check, as only a change to a whole name was
+/// found, and every round changed the one list at once.
+#[test]
+fn a_parallel_loop_cant_change_what_a_name_outside_it_holds() {
+    const START: &str = "struct Part:\n    size: int\n    tags = list[str]()\n    def grow(ref self) -> int:\n        \
+        self.size += 1\n        return self.size\n\ndef bump(ref part: Part): part.size += 1\n\n\
+        def main(stdout: Stdout):\n    mut rows = [[1], [2]]\n    mut parts = [Part(1)]\n    mut by_name = {'a': Part(1)}\n";
+    let refused = |name: &str, line: &str| {
+        let problems = problems(&format!("{START}    for at in parallel(range(2)):\n        {line}\n"));
+        let message = format!("a `parallel` loop can't change `{name}`, which is outside it");
+        assert!(matches!(problems.as_slice(), [one] if one.starts_with(&message)), "{line}: {problems:?}");
+    };
+    for line in ["rows[0].append(3)", "rows[at].sort()", "rows[0].extend([1])", "rows[at][0] += 1"] {
+        refused("rows", line);
+    }
+    for line in [
+        "_ = parts[0].grow()",
+        "stdout.print(parts[0].grow())",
+        "parts[0].tags.append('a')",
+        "bump(ref parts[0])",
+        "ref part = parts[0]\n        part.size = 3",
+        "for ref tag in parts[0].tags: tag += '!'",
+    ] {
+        refused("parts", line);
+    }
+    refused("by_name", "by_name['a'].tags.clear()");
+    let listed =
+        problems(&format!("{START}    stdout.print([rows[0].pop() for at in parallel(range(2))])\n"));
+    assert_eq!(listed, ["a `parallel` comprehension can't change `rows`, which is outside it @ rows[0]"]);
+    let own = "    for ref part in parallel(parts):\n        part.tags.append('a')\n        _ = part.grow()\n        \
+        mut mine = [Part(4)]\n        mine[0].tags.append('b')\n        part.tags.extend(mine[0].tags)\n";
+    let none: [&str; 0] = [];
+    assert_eq!(problems(&format!("{START}{own}")), none);
+}
+
+/// Reading what a `parallel` loop changes, through a `ref` name for it, stopped the build with an
+/// internal error.
+#[test]
+fn a_parallel_loop_cant_read_what_it_changes_through_a_ref() {
+    let program = |before: &str, looped: &str, read: &str| {
+        format!(
+            "struct World:\n    sizes = [1, 2]\n    by_name = {{'a': [1]}}\n\ndef main():\n    mut world = World()\n    \
+             ref {before}\n    for ref size in parallel({looped}): size += {read}\n"
+        )
+    };
+    let reads = |looped: &str| {
+        format!(
+            "a `for ref` over `parallel({looped})` can't read `{looped}` in its body: its rounds run at once, and the others change it as it reads @ {looped}"
+        )
+    };
+    assert_eq!(problems(&program("all = world.sizes", "all", "world.sizes[0]")), [reads("all")]);
+    assert_eq!(
+        problems(&program("all = world.by_name['a']", "all", "world.by_name['a'][0]")),
+        [reads("all")]
+    );
+    assert_eq!(problems(&program("all = world.sizes", "world.sizes", "all[0]")), [reads("world.sizes")]);
+    let used_after = program("all = world.sizes", "world.sizes", "1\n    all.append(3)");
+    let while_held = "this changes `world.sizes[...]` while `all` is a `ref` to `world.sizes` @ world.sizes";
+    assert_eq!(problems(&used_after), [while_held]);
+}
+
 /// Whatever way a round changes something from outside it: through a field, an item, a method of
 /// the program's own, a `ref` argument, or a comprehension inside it. A comprehension over
 /// `parallel` has the same rounds, in its item, its key and its `if`, and gave a wrong answer:

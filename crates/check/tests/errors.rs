@@ -88,9 +88,9 @@ fn results_are_dealt_with_before_use() {
     assert_eq!(
         with_risky(program),
         [
-            "this is the result of something that can fail @ risky(1) + 1",
-            "this is the result of something that can fail @ 1 + risky(1)",
-            "this is the result of something that can fail @ risky(1) < 2",
+            "this is the result of something that can fail @ risky(1)",
+            "this is the result of something that can fail @ risky(1)",
+            "this is the result of something that can fail @ risky(1)",
             "this is the result of something that can fail @ risky(1)",
             "this is the result of something that can fail @ player('a').name".replace('\'', "\"").as_str(),
             "this is the result of something that can fail @ player('a').name".replace('\'', "\"").as_str(),

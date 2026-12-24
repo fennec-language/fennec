@@ -1,0 +1,6 @@
+struct Point:
+    """Where something is."""
+    x: int
+
+def main(stdout: Stdout):
+    stdout.print("here")

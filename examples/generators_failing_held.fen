@@ -1,0 +1,29 @@
+# A generator that can fail, held in a list or a tuple, or gone through by another, and read by
+# `enumerate` or `zip` from there: its failure passes up from the loop, as it does from one held in a name.
+error Torn:
+    page: int
+
+def pages(count: int) -> Iterator[str] fails Torn:
+    for page in range(1, count + 1):
+        if page == 3: fail Torn(page)
+        yield f"page {page}"
+
+def from_a_list(stdout: Stdout) fails Torn:
+    read = pages(9)?
+    for at, page in enumerate([read][0]):
+        stdout.print(at, page)
+
+def from_a_tuple(stdout: Stdout) fails Torn:
+    read = pages(9)?
+    for letter, page in zip("abcd", (read, 1)[0]):
+        stdout.print(letter, page)
+
+def as_it_goes(stdout: Stdout) fails Torn:
+    read = pages(9)?
+    for letter, page in zip(["a", "b", "c", "d"], (page.upper() for page in read)):
+        stdout.print(letter, page)
+
+def main(stdout: Stdout):
+    from_a_list(stdout) except why: stdout.print("torn at", why.page)
+    from_a_tuple(stdout) except why: stdout.print("torn at", why.page)
+    as_it_goes(stdout) except why: stdout.print("torn at", why.page)

@@ -1,0 +1,6 @@
+enum Shape:
+    Circle: float
+    Square: float
+
+def main(stdout: Stdout):
+    stdout.print("shapes")

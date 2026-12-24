@@ -1,0 +1,47 @@
+# A function that can fail, kept in a list, goes where one that gives something wider goes, or
+# where a generic one takes it.
+
+error Refused:
+    turn: int
+
+struct Step:
+    name: str
+    run: () -> str? fails Refused
+
+def drawn(turn: int) -> int fails Refused:
+    if turn == 2: fail Refused(turn)
+    return turn * 10
+
+def ready(turn: int) fails Refused:
+    if turn == 2: fail Refused(turn)
+
+def told(turn: int) -> str fails Refused:
+    return f"turn {drawn(turn)?}"
+
+def maybe(work: () -> int? fails Refused) -> str:
+    found = work() except why: return f"{why}"
+    return f"found {found}"
+
+def either(work: () -> int | str fails Refused) -> str:
+    found = work() except why: return f"{why}"
+    return f"either {found}"
+
+def tried[T, E](work: () -> T fails E) -> str:
+    got = work() except why: return f"{why}"
+    return f"got {got}"
+
+def main(stdout: Stdout):
+    draws = [() => drawn(1)?, () => drawn(2)?]
+    for draw in draws:
+        stdout.print(maybe(draw), either(draw), tried(draw))
+
+    # One that gives nothing gives a generic function None.
+    checks = [() => ready(1)?, () => ready(2)?]
+    for check in checks:
+        stdout.print(tried(check))
+
+    tellers = {"first": () => told(1)?, "second": () => told(2)?}
+    for name, teller in tellers.items():
+        step = Step(name, teller)
+        said = step.run() except why: f"{why}"
+        stdout.print(step.name, said)

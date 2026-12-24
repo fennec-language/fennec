@@ -1,0 +1,7 @@
+def shown(value: int | str) -> str:
+    match value:
+        case int: return f"number {value}"
+        case str: return value
+
+def main(stdout: Stdout):
+    stdout.print(shown(3), shown("a"))

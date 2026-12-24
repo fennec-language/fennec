@@ -46,6 +46,16 @@ impl Place {
             && self.steps.get(other.steps.len()).is_some_and(Option::is_none)
     }
 
+    /// The name it starts from.
+    pub(crate) fn root(&self) -> &str {
+        &self.root
+    }
+
+    /// What `inner`, which starts from a name for this place, is.
+    pub(crate) fn with(&self, inner: &Place) -> Place {
+        self.under(&inner.steps)
+    }
+
     /// This place, with `inner` read as a place under it.
     fn under(&self, inner: &[Step]) -> Place {
         Place { root: self.root.clone(), steps: self.steps.iter().chain(inner).cloned().collect() }
@@ -583,6 +593,7 @@ impl Loops<'_, '_> {
             }
             // A `for mut` writes each item back, whatever its body does with it.
             if let StmtKind::For { iter, is_mut: true, .. } = &stmt.kind {
+                let iter = crate::parallel::parallel_items(iter).unwrap_or(iter);
                 for (looped, written) in looped_over(iter) {
                     found.push((looped.under(&[None]), written.span));
                 }

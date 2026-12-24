@@ -1,0 +1,7 @@
+error: `title` should be a str, but this is `None`
+ --> examples/errors/none_for_a_plain_type.fen:3:18
+  |
+3 |     title: str = None
+  |                  ^^^^
+  |
+  = help: a type that can have no value says so with a `?`, as `str?`

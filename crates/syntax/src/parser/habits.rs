@@ -54,7 +54,10 @@ impl Parser {
                     .with_help("write `+` between them"),
             );
         }
-        if let Some((message, help)) = mark(&near, expected) {
+        let odd = self.number_or_quoted_type(expected);
+        if let Some((message, help)) =
+            odd.or_else(|| in_type(&near, expected)).or_else(|| mark(&near, expected))
+        {
             return Some(Diagnostic::new(message, self.span()).with_help(help));
         }
         if !near.goes_on || expected != "the end of the line" {
@@ -70,6 +73,28 @@ impl Parser {
 }
 
 impl Parser {
+    /// A number with nothing on one side of its `.`, and a type written as text.
+    fn number_or_quoted_type(&self, expected: &str) -> Habit {
+        let whole = |by: usize| {
+            let at = self.pos.checked_sub(by).and_then(|at| self.tokens.get(at));
+            matches!(at.map(|token| &token.tok), Some(Tok::Int(_)))
+        };
+        let (message, help) = match self.peek() {
+            Tok::Int(_) | Tok::Float(_) if expected == "an enum case after `.`" => {
+                ("a number has a digit before its `.`", "write `0.5`")
+            }
+            Tok::Str(_) if expected == "a type" => (
+                "a type has no quotes around it",
+                "take them out: a type can be used above where it's declared",
+            ),
+            here if expected == "a name after `.`" && whole(2) && written(here) != "." => {
+                ("a number has a digit after its `.`", "write `5.0`")
+            }
+            _ => return None,
+        };
+        Some((message.to_owned(), help.to_owned()))
+    }
+
     /// The word the line being read starts with, or nothing.
     fn line_word(&self) -> &str {
         let before = self.tokens.get(..self.pos).unwrap_or_default();
@@ -135,12 +160,68 @@ fn braces() -> (String, &'static str) {
     )
 }
 
+/// A type as other languages write it, as `[int]`, `Vec<int>` and `?int`.
+fn in_type(near: &Near<'_>, expected: &str) -> Habit {
+    let after_one = matches!(near.earlier, ":" | "->") && is_word(near.before);
+    let (message, help) = match (near.before, near.here) {
+        (_, "[") if near.earlier == "Callable" => {
+            ("a function's type has no name", "write what it takes and what it gives back, as `(int) -> str`")
+        }
+        ("[", "]") | (_, "[") if expected == "a type" => (
+            "a list's type is written with its name",
+            "write `list[int]`, with what it holds in the brackets",
+        ),
+        (_, "{") if expected == "a type" => (
+            "a dict's type is written with its name",
+            "write `dict[str, int]`, with its keys' type and then its values', or `set[int]` for a set",
+        ),
+        (_, "?") if expected == "a type" => ("a type's `?` goes after it", "write `int?`"),
+        (":", "ref" | "mut") if expected == "a type" => (
+            "what a function changes has `ref` before its name, not in its type",
+            "write `ref scores: list[int]`",
+        ),
+        ("(" | ",", "ref" | "mut") if expected == "a type" => (
+            "a function that changes what it's given has no type to write",
+            "take one that gives the changed value back, as `(list[int]) -> list[int]`",
+        ),
+        (name, ":") if is_word(name) && expected == "`)`" && matches!(near.earlier, "(" | ",") => {
+            if near.line == "def" {
+                (
+                    "a function's type doesn't name what it takes",
+                    "write only the types, as `(int, str) -> bool`",
+                )
+            } else {
+                ("an argument is given by name with `=`", "write `area(width=3)`")
+            }
+        }
+        (_, "*") if expected == "a type" => (
+            "Fennec has no pointers",
+            "take out the `*`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])`",
+        ),
+        ("fn" | "Fn" | "func" | "function" | "def", "(") if after_one => {
+            ("a function's type has no name", "write what it takes and what it gives back, as `(int) -> str`")
+        }
+        (_, "<") | ("list" | "set" | "dict" | "tuple", "(") if after_one => {
+            ("what a type holds goes in `[` and `]`", "write it as `list[int]`, or `dict[str, int]`")
+        }
+        (_, "->") if after_one && expected != "the end of the line" => {
+            ("what a function takes has brackets around it in a type", "write `(int) -> str`")
+        }
+        _ => return None,
+    };
+    Some((message.to_owned(), help.to_owned()))
+}
+
 /// A mark other languages have, where the parser stopped inside it.
 fn mark(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
     let (message, help) = match (near.earlier, near.before, near.here, near.next) {
         (_, "&", "&", _) => ("Fennec writes `and`, not `&&`".to_owned(), "write `ready and open`"),
         (_, "|", "|", _) => ("Fennec writes `or`, not `||`".to_owned(), "write `ready or open`"),
+        (":", kind, "&", _) if is_word(kind) => (
+            "a parameter's type can't join two with `&`".to_owned(),
+            "a type parameter can: write `def shown[T: Named & Priced](item: T) -> str:`",
+        ),
         (_, _, "&", _) => (
             "Fennec has no `&` before a value or in a type".to_owned(),
             "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
@@ -157,6 +238,9 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
             "a loop's rounds run at once when what it goes over is in `parallel(...)`".to_owned(),
             "write `for item in parallel(items):`",
         ),
+        (_, word, "def", _) if near.starts => {
+            (format!("a function has no `{word}` before its `def`"), "take it out")
+        }
         (_, "+", "+", _) | (_, _, "+", "+") => (no("++"), "write `count += 1`"),
         (_, _, "+", _) if expected == "a value" => {
             ("a number has no `+` before it".to_owned(), "take out the `+`")
@@ -165,6 +249,7 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
         (_, "==", "=", _) => ("Fennec writes `==`, not `===`".to_owned(), "take out one `=`"),
         (_, "!=", "=", _) => ("Fennec writes `!=`, not `!==`".to_owned(), "take out one `=`"),
         (_, "<", ">", _) => ("Fennec writes `!=`, not `<>`".to_owned(), "write `left != right`"),
+        (_, ".", ".", ".") => (no("..."), "write `pass` where there's nothing to do yet"),
         (_, ".", ".", _) => (
             no(".."),
             "a run of numbers is `range(0, 3)`, which stops before 3, and part of a list is `items[0:3]`",

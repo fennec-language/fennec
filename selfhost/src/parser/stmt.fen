@@ -17,6 +17,7 @@ extend Parser:
         return stmts
 
     def stmt(ref self) -> Stmt fails Diagnostic:
+        self.no_keyword_named()?
         if self.at_keyword("if"): return self.if_stmt()?
         if self.at_keyword("while"): return self.while_stmt()?
         if self.at_keyword("for"): return self.for_stmt()?
@@ -35,6 +36,13 @@ extend Parser:
             function = self.function()?
             return Stmt(kind=.Def(function), span=function.span)
         return self.simple_stmt()?
+
+    ## Refuses a keyword where a name goes, as in `from = 3`.
+    def no_keyword_named(self) fails Diagnostic:
+        match self.peek():
+            case .Keyword(word):
+                if self.peek_at(1) == .Punct("="): fail self.keyword(word, "a name")
+            case _: pass
 
     def simple_stmt(ref self) -> Stmt fails Diagnostic:
         start = self.span()
@@ -219,11 +227,18 @@ extend Parser:
 
     def mut_declaration(ref self) -> StmtKind fails Diagnostic:
         _ = self.advance()
+        self.no_keyword_named()?
         target = self.expr()?
         if not is_name_expr(target):
             fail Diagnostic(
                 message="`mut` declares a new name, like `mut count = 0`",
                 span=target.span,
+            )
+        if self.at_punct(","):
+            fail Diagnostic(
+                message="`mut` declares one name at a time",
+                span=self.span(),
+                help="give each its own line, as `mut low = 0`, then `mut high = 10`",
             )
         mut ty: TypeExpr? = None
         if self.eat_punct(":"):
@@ -260,7 +275,11 @@ extend Parser:
             case _: [target]
         for each in targets:
             if not is_assignable(each):
-                fail Diagnostic(message="this can't be assigned to", span=each.span)
+                help = match each.kind:
+                    case .Slice:
+                        "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`"
+                    case _: None
+                fail Diagnostic(message="this can't be assigned to", span=each.span, help=help)
         several = match target.kind:
             case .Tuple(_): op is None
             case _: False

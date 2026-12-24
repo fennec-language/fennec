@@ -2,7 +2,7 @@
 error Wrong:
     Got(token: str)
 
-struct Reader:
+struct Words:
     tokens: list[str]
     at = 0
 
@@ -11,9 +11,9 @@ struct Reader:
         self.at += 1
         if got != token: fail .Got(got)
 
-    def again(self) -> Reader fails Wrong:
+    def again(self) -> Words fails Wrong:
         if self.at > 5: fail .Got("the end")
-        return Reader(self.tokens)
+        return Words(self.tokens)
 
 struct Hope:
     who: str
@@ -22,7 +22,7 @@ struct Hope:
         return f"{self.who} expects {more}"
 
 def main(stdout: Stdout) fails Wrong:
-    mut reader = Reader(["let", "x", "="])
+    mut reader = Words(["let", "x", "="])
     reader.expect("let")?
     reader.expect("y") except why: stdout.print(why)
     stdout.print(reader.again().expect("it's early"))

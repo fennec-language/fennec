@@ -1,7 +1,7 @@
 ## `match` expressions and their `case` patterns. Mirrors `crates/syntax/src/parser/pattern.rs`.
 
 from ast import Arg, BinOp, Case, CompKind, Expr, ExprKind, FStrPart, Field, FnDef, Generic, Import, Interface, Item, MatchArm, Module, Param, Pattern, Stmt, StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp
-from parser import Parser, is_keyword_tok
+from parser import Parser, describe, is_keyword_tok
 from span import Diagnostic, Span
 from token import Tok
 
@@ -29,6 +29,12 @@ extend Parser:
     def match_expr(ref self) -> Expr fails Diagnostic:
         start = self.advance().span
         subject = self.or_expr()?
+        if self.at_keyword("else"):
+            fail Diagnostic(
+                message=f"expected `:`, found {describe(self.peek())}",
+                span=self.span(),
+                help="put what's matched in brackets, as `match (names.get(key) else other):`",
+            )
         _ = self.expect_punct(":")?
         # Inside brackets a line's end and its indent aren't read, so `case` comes right after `:`.
         if self.at_soft("case"):
@@ -127,6 +133,12 @@ extend Parser:
                 if not self.eat_punct(","): break
             _ = self.expect_punct(")")?
             return .Tuple(items)
+        if text == "[":
+            fail Diagnostic(
+                message="a `case` can't look at a list's items",
+                span=span,
+                help="ask with `if`, as `if len(words) == 2 and words[0] == \"go\":`",
+            )
         self.pos -= 1
         fail self.unexpected("a pattern")
 
@@ -138,6 +150,12 @@ extend Parser:
         if self.eat_punct("("):
             while not self.at_punct(")"):
                 start = self.span()
+                if self.at_punct(".") and self.peek_at(1) == .Punct("."):
+                    fail Diagnostic(
+                        message="a pattern doesn't say it leaves fields out",
+                        span=start,
+                        help="name the fields you want, as `case .Moved(x=x):`, or take the brackets off to match the case whatever it holds, as `case .Moved:`",
+                    )
                 named = match self.peek():
                     case .Name(_): self.peek_at(1) == .Punct("=")
                     case _: False

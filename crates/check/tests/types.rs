@@ -1352,6 +1352,43 @@ def main(stdout: Stdout):
     assert_eq!(problems(text), ["300 doesn't fit in u8 @ 300"]);
 }
 
+/// `is` with an enum's case is a common slip: it says to write `==`, or a `match` for a case that
+/// holds something, whether or not another enum has a case by that name.
+#[test]
+fn is_with_a_case_says_what_asks_it() {
+    let program = "
+        enum Seat:
+            Free
+            Taken(by: str)
+
+        enum Room:
+            Free
+
+        def main(stdout: Stdout):
+            seat = Seat.Taken(by='Fox')
+            room: Room? = .Free
+            stdout.print(seat is .Free, seat is not Seat.Free, room is .Free)
+            if seat is .Taken: stdout.print(seat)
+            if seat is .Taken('Fox'): stdout.print(seat)
+    ";
+    let is = |case: &str| format!("`is` asks which type something is, and `{case}` is a case @");
+    assert_eq!(
+        problems(program),
+        [
+            format!("{} seat is .Free", is("Free")),
+            "`is not` asks which type something is, and `Free` is a case @ seat is not Seat.Free".to_owned(),
+            format!("{} room is .Free", is("Free")),
+            format!("{} seat is .Taken", is("Taken")),
+            format!("{} seat is .Taken(\"Fox\")", is("Taken")),
+        ]
+    );
+    let helps = helps(program);
+    assert_eq!(helps.len(), 5);
+    assert!(helps[0].ends_with("write `seat == .Free`"), "{helps:?}");
+    assert!(helps[1].ends_with("write `seat != Seat.Free`"), "{helps:?}");
+    assert!(helps[3].ends_with("ask with `match seat:` and `case .Taken:`"), "{helps:?}");
+}
+
 /// `is` between two values was taken, and answered False even for `count is count`: it asks only
 /// whether something is None, or which of a union's types it is.
 #[test]
@@ -1375,7 +1412,7 @@ fn is_between_two_values_points_at_equals() {
             format!("{is} count is count"),
             "`is not` asks whether something is None, or which type it is @ count is not 2".to_owned(),
             format!("{is} \"a\" is \"a\""),
-            format!("{is} light is Light.On"),
+            "`is` asks which type something is, and `On` is a case @ light is Light.On".to_owned(),
             format!("{is} seen is count"),
         ]
     );

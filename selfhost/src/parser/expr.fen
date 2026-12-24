@@ -203,7 +203,8 @@ extend Parser:
                         at = self.advance().span
                         return self.named_handler(start, name, at)?
                 case _: pass
-        if self.at_punct(":"):
+        # `except:`, or what to do with no failure named, as `except return` and `except 0`.
+        if not is_name(self.peek()) and not (self.peek() in [.Punct("."), .Punct("(")]):
             fail Diagnostic(
                 message="`except` names the failure it handles",
                 span=self.span(),
@@ -474,8 +475,14 @@ extend Parser:
                 start = Expr(kind=.Tuple(items), span=span)
         is_slice = self.eat_punct(":")
         mut end = None
-        if is_slice and not self.at_punct("]"):
+        if is_slice and not self.at_punct("]") and not self.at_punct(":"):
             end = self.expr()?
+        if is_slice and self.at_punct(":"):
+            fail Diagnostic(
+                message="a slice is `items[start:end]`, with no step",
+                span=self.span(),
+                help="`list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one",
+            )
         span = object.span.to(self.expect_punct("]")?)
         if is_slice: return Expr(kind=.Slice(object, start=start, end=end), span=span)
         if start is None: fail self.unexpected("an index")
@@ -586,7 +593,10 @@ extend Parser:
                 if text == "(": return self.parenthesized(span)?
                 if text == "[": return self.list(span)?
                 if text == "{": return self.braces(span)?
-                if (text == "*" or text == "**") and is_name(self.peek()):
+                unpacks = (
+                    is_name(self.peek()) or self.peek() in [.Punct("["), .Punct("{"), .Punct("(")]
+                )
+                if (text == "*" or text == "**") and unpacks:
                     fail python_unpacking(text, span.to(self.span()))
                 if text != ".":
                     self.pos -= 1
@@ -660,6 +670,16 @@ extend Parser:
             if len(items) == 0 and self.at_keyword("for"):
                 made = self.comprehension(.Generator, elem=item, value=None)?
                 return Expr(kind=made.kind, span=start.to(self.expect_punct(")")?))
+            # `(inbox: Inbox[Job]) => ...`, a parameter written as a `def`'s is.
+            named = match item.kind:
+                case .Name(_): True
+                case _: False
+            if named and self.at_punct(":"):
+                fail Diagnostic(
+                    message="an arrow function's parameters are written with no types",
+                    span=self.span(),
+                    help="they take them from where it goes, as in `sorted(names, key=(name) => len(name))`; a nested `def` says its own",
+                )
             items.append(item)
             trailing_comma = self.eat_punct(",")
             if not trailing_comma: break
@@ -834,12 +854,12 @@ def python_unpacking(star: str, span: Span) -> Diagnostic:
         return Diagnostic(
             message="Fennec doesn't unpack with `**`",
             span=span,
-            help="name each argument, as `configure(width=3)`",
+            help="name each argument, as `configure(width=3)`; to join dicts, write `mut both = left`, then `both.update(right)`",
         )
     return Diagnostic(
         message="Fennec doesn't unpack with `*`",
         span=span,
-        help="take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
+        help="take the parts by place, as `first = items[0]` and `rest = items[1:]`, join lists with `+`, or pass the list itself",
     )
 
 ## Whether `punct` gives a name a value, as `=` and `+=` do.

@@ -283,15 +283,18 @@ struct Parser:
             case .Name(name):
                 _ = self.advance()
                 return name
-            case .Keyword(word):
-                if is_reserved(word): fail self.reserved(word)
-                fail Diagnostic(
-                    message=f"expected {what}, found {describe(self.peek())}",
-                    span=self.span(),
-                    help=f"{describe(self.peek())} is a keyword, so it can't be a name",
-                )
+            case .Keyword(word): fail self.keyword(word, what)
             case _: pass
         fail self.unexpected(what)
+
+    ## The keyword `word` where a name goes.
+    def keyword(self, word: str, what: str) -> Diagnostic:
+        if is_reserved(word): return self.reserved(word)
+        return Diagnostic(
+            message=f"expected {what}, found {describe(self.peek())}",
+            span=self.span(),
+            help=f"{describe(self.peek())} is a keyword, so it can't be a name",
+        )
 
     def reserved(self, word: str) -> Diagnostic:
         return Diagnostic(
@@ -357,7 +360,8 @@ struct Parser:
     def is_declaration(self, word: str) -> bool:
         if word in ["struct", "shared", "enum", "error", "interface", "extend"]:
             return is_name(self.peek_at(1))
-        if word == "type": return is_name(self.peek_at(1)) and self.peek_at(2) == .Punct("=")
+        if word == "type":
+            return is_name(self.peek_at(1)) and self.peek_at(2) in [.Punct("="), .Punct("[")]
         if word == "test" or word == "bench": return is_str(self.peek_at(1))
         return False
 
@@ -372,6 +376,12 @@ struct Parser:
             case "extend": return self.extension(start)?
             case "type":
                 name = self.name("a type name")?
+                if self.at_punct("["):
+                    fail Diagnostic(
+                        message="a type's other name can't have type parameters",
+                        span=self.span(),
+                        help="write the type out where it's used, or make it a struct, as `struct Box[T]:`",
+                    )
                 _ = self.expect_punct("=")?
                 ty = self.type_expr()?
                 span = start.to(self.prev_span())
@@ -407,6 +417,13 @@ struct Parser:
         name = self.name("a type name")?
         generics = self.generic_params()?
         span = start.to(self.prev_span())
+        # Python's `class Circle(Shape):`.
+        if self.at_punct("("):
+            fail Diagnostic(
+                message="a type isn't made from another",
+                span=self.span(),
+                help="take the brackets off: a type fits an interface by having its methods, and holds another type in a field",
+            )
         _ = self.expect_punct(":")?
         self.expect_block_start()?
         mut type_def = TypeDef(name=name, generics=generics, span=span)
@@ -479,10 +496,13 @@ struct Parser:
             _ = self.advance()
             rule = self.expr()?
         if ty is None and default is None:
+            # `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
+            is_a_type = name in ["int", "float", "str", "bool", "bytes"] or "A" <= name[0] <= "Z"
+            help = f"each field has a name: write `value: {name}`" if is_a_type else f"write `{name}: int`, or a default like `{name} = 0`"
             fail Diagnostic(
                 message=f"field `{name}` needs a type or a default",
                 span=start,
-                help=f"write `{name}: int`, or a default like `{name} = 0`",
+                help=help,
             )
         return Field(name=name, ty=ty, default=default, rule=rule, span=start.to(self.prev_span()))
 
@@ -503,12 +523,24 @@ struct Parser:
 
     def interface(ref self, start: Span) -> Item fails Diagnostic:
         name = self.name("an interface name")?
+        if self.at_punct("["):
+            fail Diagnostic(
+                message="an interface has no type parameters of its own",
+                span=self.span(),
+                help="give them to the function or the type that takes it, as `def run[T, S: Store](store: S, item: T)`",
+            )
         _ = self.expect_punct(":")?
         self.expect_block_start()?
         mut methods = []
         while not self.eat(.Dedent) and not self.at(.Eof):
             if not self.eat_keyword("pass"):
                 methods.append(self.signature()?)
+                if self.at_punct(":"):
+                    fail Diagnostic(
+                        message="an interface's method has no body",
+                        span=self.span(),
+                        help="end the line here: each type that fits the interface writes its own",
+                    )
             self.end_line()?
         return .Interface(Interface(name=name, methods=methods, span=start.to(self.prev_span())))
 

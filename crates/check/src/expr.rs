@@ -132,6 +132,9 @@ impl FnCx<'_> {
         {
             return self.is_member(lhs, member, rhs.span);
         }
+        if let Some(case) = self.case_written(rhs) {
+            return self.is_case(op, (lhs, rhs, &case), span);
+        }
         // `work is None` reads only whether there's a function, so it calls none.
         let tested = match (&lhs.kind, &rhs.kind) {
             (ExprKind::Name(_), ExprKind::None) => Some(lhs.span),
@@ -148,6 +151,44 @@ impl FnCx<'_> {
         if self.reported == reported {
             self.is_with_none(op, lhs, rhs, span);
         }
+        Type::Bool
+    }
+
+    /// The enum's case `expr` names, as `.Free`, `Seat.Free` or `.Taken(by)` do.
+    fn case_written(&self, expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Variant(name) => Some(name.clone()),
+            ExprKind::Attr { object, name, .. } => {
+                let ExprKind::Name(owner) = &object.kind else { return None };
+                let info = self.checker.program.type_info(owner)?;
+                info.def.cases.iter().any(|case| case.name == *name).then(|| name.clone())
+            }
+            ExprKind::Call { callee, .. } => self.case_written(callee),
+            _ => None,
+        }
+    }
+
+    /// `seat is .Free`, refused: `==` asks that, and a `match` where the case holds something.
+    fn is_case(&mut self, op: BinOp, (lhs, rhs, case): (&Expr, &Expr, &str), span: Span) -> Type {
+        let asked = self.expr(lhs);
+        let holds = match self.checker.settled(&asked).without_none() {
+            Type::Named(owner) | Type::Generic(owner, _) => self.checker.program.type_info(&owner),
+            _ => None,
+        }
+        .and_then(|info| info.def.cases.iter().find(|known| known.name == case))
+        .is_some_and(|known| !known.fields.is_empty());
+        let written = |expr: &Expr| match &expr.kind {
+            ExprKind::Variant(name) => format!(".{name}"),
+            _ => fennec_syntax::short_text(expr).unwrap_or_else(|| "value".to_owned()),
+        };
+        let help = if holds {
+            format!("ask with `match {}:` and `case .{case}:`", written(lhs))
+        } else {
+            let equal = if op == BinOp::Is { "==" } else { "!=" };
+            format!("write `{} {equal} {}`", written(lhs), written(rhs))
+        };
+        let message = format!("`{}` asks which type something is, and `{case}` is a case", op.symbol());
+        self.error(Diagnostic::new(message, span).with_help(help));
         Type::Bool
     }
 

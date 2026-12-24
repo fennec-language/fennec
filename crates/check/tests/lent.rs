@@ -424,7 +424,7 @@ fn another_name_for_what_a_with_lends_stays_in_its_block() {
              def out(store: Store) fails Refused:\n    mut last = Tx(log='')\n    mut items = [last]\n    \
              mut by = {{'a': last}}\n    mut seat = Seat.Taken(last)\n    mut held = Kept(tx=last)\n    \
              with store.transaction() as tx:\n{body}    show(last) + len(items) + len(by)\n    \
-             if seat is Seat.Free: _ = show(held.tx)\n"
+             if seat == Seat.Free: _ = show(held.tx)\n"
         ))
     };
     let first = |body: &str| given(body).into_iter().next().unwrap_or_default();

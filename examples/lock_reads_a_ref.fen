@@ -1,0 +1,50 @@
+# A `lock` block can read what its function was given as `ref`, as often as it's called: the copy the
+# block works on goes when the block ends, so a room open all day takes no more memory than one just
+# opened.
+
+struct Player:
+    name: str
+    tags: list[str]
+
+struct Room:
+    names = list[str]()
+    last: Player? = None
+    visits = 0
+
+def enter(
+    room: shared Room,
+    ref player: Player,
+    ref words: list[str],
+    ref note: str,
+    ref nick: str?,
+):
+    lock ref room:
+        room.visits += 1
+        room.names = [player.name, note, nick else "nobody", words[room.visits % 2]]
+        room.last = player
+    player.tags.append(note)
+    words.append(f"{nick else "nobody"}, visit {len(words)}")
+    note += "!"
+    many = len(player.tags)
+    nick = f"{player.name} the visitor, number {many}" if many % 2 == 0 else None
+
+def main(stdout: Stdout):
+    # several tasks at once, each with a room of its own
+    for number in parallel(range(3)):
+        shared room = Room()
+        mut player = Player(name=f"a visitor with a long name, {number}", tags=[])
+        mut words = ["a word long enough not to fit in place", "another word as long as that"]
+        mut note = "a note long enough not to fit in place"
+        mut nick: str? = "a nickname long enough not to fit in place"
+        for _ in range(2):
+            enter(room, ref player, ref words, ref note, ref nick)
+    shared room = Room()
+    mut player = Player(name="Ana", tags=["first"])
+    mut words = ["hello", "again"]
+    mut note = "in"
+    mut nick: str? = None
+    for _ in range(3):
+        enter(room, ref player, ref words, ref note, ref nick)
+    lock room:
+        stdout.print(room)
+    stdout.print(player, words, note, nick)

@@ -628,7 +628,7 @@ fn count_uses(
             visit(&inst.kind, |operand| reads.push(operand.clone()), |local| writes.push(local));
             // Letting go of what a local holds at a lock's edge (`shared.drop`) isn't a use of it:
             // a local that only borrows owns nothing to let go of, so it can still borrow.
-            if matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "shared.drop") {
+            if matches!(&inst.kind, InstKind::Builtin { name, .. } if matches!(name.as_str(), "shared.drop" | "shared.keeps")) {
                 reads.clear();
             }
             for operand in &reads {
@@ -2233,7 +2233,7 @@ fn find_reads_again(function: &Function, known: &mut Analysis) {
     for (at, block) in function.blocks.iter().enumerate() {
         for inst in &block.insts {
             // Letting go of a local at a lock's edge isn't a read of it, as `count_uses` says.
-            if matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "shared.drop") {
+            if matches!(&inst.kind, InstKind::Builtin { name, .. } if matches!(name.as_str(), "shared.drop" | "shared.keeps")) {
                 continue;
             }
             visit(

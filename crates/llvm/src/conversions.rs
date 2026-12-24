@@ -287,6 +287,10 @@ impl Emit<'_, '_, '_> {
             ("shared.out", [value, Operand::Int(held)], _) => {
                 dest.and_then(|dest| self.across_lock(dest, value, crate::locks::Way::Out(*held)))
             }
+            ("shared.keeps", [Operand::Local(local)], _) => {
+                self.param_in_lock(*local, true);
+                Ok(())
+            }
             // `value.let_go` lets go of the result a generator for a loop was taken out of, when
             // the loop ends rather than when the function returns.
             ("shared.drop" | "value.let_go", [Operand::Local(local)], _) => self.drop_local(*local),

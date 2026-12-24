@@ -132,6 +132,7 @@ lists_of_strings.fen
 literals_where_they_go.fen
 lock_in_a_with_source.fen
 lock_swap.fen
+lock_reads_a_ref.fen
 lock_text_put_back.fen
 locks.fen
 loop_flags.fen

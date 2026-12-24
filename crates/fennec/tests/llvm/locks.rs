@@ -3236,3 +3236,69 @@ fn shared_types_that_differ_only_in_their_marks_are_two() -> std::io::Result<()>
     }
     prints_holding_nothing("shared_marks", LISTS_MISSING_AND_OF_MISSING, "[2] [4, None]\n")
 }
+
+const PARAMS_IN_A_LOCK_THAT_CRASHES: &str = r#"from std.concurrent import Crashed
+
+struct Guest:
+    name: str
+    notes: list[str]
+
+## Reads its `ref` parameters under a lock, then crashes.
+def crash_reading(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock ref room:
+        room.append(guest.name)
+        room = words + guest.notes + [words[at]]
+
+## Changes its `ref` parameters under a lock, then crashes.
+def crash_changing(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock ref room:
+        words.append(room[0])
+        guest.notes = room + guest.notes
+        room[0] = words[at]
+
+## Gives its `ref` parameters what a lock that only reads holds, then crashes.
+def crash_taking(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock room:
+        words = room
+        guest = Guest(name=room[0], notes=room)
+        words.append(room[at])
+
+def crash(room: shared list[str], way: int):
+    mut words = [f"a word long enough to need a block {n}" for n in range(2)]
+    mut guest = Guest(name="a guest with a name long enough", notes=["a note long enough to need a block"])
+    if way == 0:
+        crash_reading(room, ref words, ref guest, at=9)
+    elif way == 1:
+        crash_changing(room, ref words, ref guest, at=9)
+    else:
+        crash_taking(room, ref words, ref guest, at=9)
+
+def crashed(room: shared list[str], way: int) fails Crashed:
+    with launch(() => crash(room, way))?:
+        pass
+
+def main(stdout: Stdout):
+    shared room = ["what the room holds, long enough to need a block"]
+    mut crashes = [0, 0, 0]
+    for n in range(60):
+        crashed(room, n % 3) except Crashed():
+            crashes[n % 3] += 1
+    lock room:
+        stdout.print(crashes, room)
+"#;
+
+/// A crash in a lock lets go of what a `ref` parameter held in the locked value's table: what the
+/// lock copied in to read it or change it, or what it was given of the value itself. Its place is
+/// the caller's, and was left pointing there, so the blocks stayed in the table until the value
+/// went, and a caller that outlived the value let go of blocks that had gone with it.
+#[test]
+fn a_crash_in_a_lock_lets_go_of_what_its_ref_parameters_held() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_in_a_lock_with_ref_parameters")?;
+    let program = dir.join("crash_in_a_lock_with_ref_parameters.fen");
+    std::fs::write(&program, PARAMS_IN_A_LOCK_THAT_CRASHES)?;
+    let wanted = "[20, 20, 20] [\"what the room holds, long enough to need a block\"]\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}

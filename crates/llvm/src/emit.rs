@@ -1181,6 +1181,7 @@ impl<'p> Module<'_, 'p> {
             walks: HashMap::new(),
             saving: crate::rollback::saving_handles(function),
             on_crash: crate::rollback::given_back_on_crash(function),
+            params_in_lock: BTreeMap::new(),
             saving_slots: HashMap::new(),
             caught: None,
             lock_record: None,
@@ -1374,6 +1375,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     in_place: HashSet<usize>,
     /// The handles a crash leaving this function gives back the locks of: those that save, and read locks.
     pub(crate) on_crash: Vec<usize>,
+    /// Each `ref` parameter that goes into a lock, with the flag that's set while its place may hold
+    /// what's in the locked value's table (see `param_in_lock`).
+    pub(crate) params_in_lock: BTreeMap<usize, String>,
     /// For each of those handles, a flag that's set while its lock is held, for a crash to know
     /// which to put back.
     pub(crate) saving_slots: HashMap<usize, String>,
@@ -1886,6 +1890,7 @@ impl Emit<'_, '_, '_> {
             self.start_block("prop");
             self.put_places_back_after_crash()?;
             self.write_kept_lengths_after_crash();
+            self.empty_params_in_lock()?;
             if self.on_crash.is_empty() {
                 self.release_locals_at_prop(|_| true);
             } else {
@@ -2951,7 +2956,7 @@ impl Emit<'_, '_, '_> {
             return Ok(());
         }
         let slot = self.slot(dest);
-        if self.owns(dest) || (kind.counted() && self.is_mut_param(dest)) {
+        if self.keeps(dest) {
             let old = self.temp();
             self.line(&format!("{old} = load {text}, ptr {slot}"));
             self.line(&format!("store {text} {value}, ptr {slot}"));
@@ -3013,6 +3018,13 @@ impl Emit<'_, '_, '_> {
             self.release_inline(&kind, &slot);
         }
         Ok(())
+    }
+
+    /// Whether a counted value written to a local stays owned there, as `keeps_inline` says of one
+    /// in place, so whatever writes over it, or empties it, lets go of what was there.
+    pub(crate) fn keeps(&self, local: LocalId) -> bool {
+        self.owns(local)
+            || (self.is_mut_param(local) && self.kinds.get(local.0).is_some_and(Kind::counted))
     }
 
     /// Whether what's written to a local stays owned there: by the local, or for a `mut`

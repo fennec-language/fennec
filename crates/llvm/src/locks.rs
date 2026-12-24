@@ -448,10 +448,48 @@ impl Emit<'_, '_, '_> {
             let (at, text) = (self.label("%crossed"), self.text_of(&kind));
             let _ = writeln!(self.allocas, "  {at} = alloca {text}");
             self.cross_into(&held, &kind, way, &at)?;
-            return self.assign_memory_owned(dest, &at);
+            self.assign_memory_owned(dest, &at)?;
+        } else {
+            let made = self.crossed(&held, &kind, way)?;
+            self.assign(dest, &made)?;
         }
-        let made = self.crossed(&held, &kind, way)?;
-        self.assign(dest, &made)
+        self.param_in_lock(dest, matches!(way, Way::In));
+        Ok(())
+    }
+
+    /// Notes whether a `ref` parameter's place, which is the caller's, may hold what's in the table
+    /// of a value this function has locked, for a crash to empty it.
+    pub(crate) fn param_in_lock(&mut self, local: LocalId, inside: bool) {
+        if !self.is_mut_param(local) || !self.lets_go_after_crash() {
+            return;
+        }
+        let flag = match self.params_in_lock.get(&local.0) {
+            Some(flag) => flag.clone(),
+            None if inside => {
+                let flag = self.flag_slot();
+                self.params_in_lock.insert(local.0, flag.clone());
+                flag
+            }
+            None => return,
+        };
+        self.line(&format!("store i1 {inside}, ptr {flag}"));
+    }
+
+    /// Where a crash leaves the function, its locks still held: empties each `ref` parameter's place
+    /// that holds what's in a locked value's table. Left there, the caller let go of it with the lock
+    /// given back, or once the value was gone and its table with it. Nothing reads the place after a
+    /// crash: a cleanup the crash runs has a copy of its own.
+    pub(crate) fn empty_params_in_lock(&mut self) -> Result<(), String> {
+        for (local, flag) in self.params_in_lock.clone() {
+            let (inside, empty, next) = (self.temp(), self.label("crash_empty"), self.label("crash_emptied"));
+            self.line(&format!("{inside} = load i1, ptr {flag}"));
+            self.line(&format!("br i1 {inside}, label %{empty}, label %{next}"));
+            self.start_block(&empty);
+            self.drop_local(LocalId(local))?;
+            self.line(&format!("br label %{next}"));
+            self.start_block(&next);
+        }
+        Ok(())
     }
 
     /// A value copied across a lock's edge, as it's passed around, with owners of its own.
@@ -632,12 +670,13 @@ impl Emit<'_, '_, '_> {
         let (slot, text) = (self.slot(local), self.text_of(&kind));
         if kind.in_memory() {
             self.release_held(local)?;
-        } else if self.owns(local) {
+        } else if self.keeps(local) {
             let old = self.temp();
             self.line(&format!("{old} = load {text}, ptr {slot}"));
             self.release_kind(&old, &kind);
         }
         self.line(&format!("store {text} zeroinitializer, ptr {slot}"));
+        self.param_in_lock(local, false);
         Ok(())
     }
 }

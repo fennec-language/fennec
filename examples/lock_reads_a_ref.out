@@ -1,0 +1,2 @@
+Room(names=["Ana", "in!!", "nobody", "again"], last=Player(name="Ana", tags=["first", "in", "in!"]), visits=3)
+Player(name="Ana", tags=["first", "in", "in!", "in!!"]) ["hello", "again", "nobody, visit 2", "Ana the visitor, number 2, visit 3", "nobody, visit 4"] in!!! Ana the visitor, number 4

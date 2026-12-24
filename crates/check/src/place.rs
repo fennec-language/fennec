@@ -560,6 +560,10 @@ impl FnCx<'_> {
     fn give(&mut self, name: &str, ty: Type, span: Span) {
         let declared = self.declared_type(name).unwrap_or(Type::Unknown);
         if !self.checker.fits(&declared, &ty) {
+            if matches!(ty, Type::Result(..)) {
+                self.error(crate::messages::unhandled_result(span));
+                return;
+            }
             let declared = self.checker.settled(&declared);
             let ty = self.checker.with_function_types(&ty);
             self.error(

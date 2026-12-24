@@ -94,6 +94,10 @@ impl FnCx<'_> {
         if self.checker.fits(expected, actual) {
             return;
         }
+        if matches!(actual, Type::Result(..)) {
+            self.error(unhandled_result(span));
+            return;
+        }
         let message = match expected {
             Type::Int => format!("an index must be an int, not {}", article(&actual.kind())),
             other => format!("this is looked up by {}, not {}", a(other), a(actual)),
@@ -163,7 +167,9 @@ impl FnCx<'_> {
         let ty = self.expr(object);
         for bound in start.into_iter().chain(end) {
             let at = self.expr(bound);
-            if !self.checker.fits(&Type::Int, &at) {
+            if matches!(at, Type::Result(..)) {
+                self.error(crate::messages::unhandled(bound, Some(&at)));
+            } else if !self.checker.fits(&Type::Int, &at) {
                 let message = format!("a slice position must be an int, not {}", article(&at.kind()));
                 self.error(Diagnostic::new(message, bound.span).with_help(convert_help(&Type::Int, &at)));
             }

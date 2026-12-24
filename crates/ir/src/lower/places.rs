@@ -6,8 +6,9 @@
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
 
+use super::order::Reads;
 use super::{Lowered, Lowering};
-use crate::{InstKind, LocalId, Operand, Terminator};
+use crate::{FormatPart, InstKind, LocalId, Operand, Terminator};
 
 /// The help under a broken `where` rule at a write, `copy`'s included.
 pub(super) const WRITTEN: &str = "`where` rules are checked on every write: check the value first";
@@ -490,6 +491,13 @@ impl Lowering<'_> {
             let value = self.expr(value)?;
             return self.add_to_counter(&place, prefix, add, vec![item.clone(), value], at);
         }
+        if op == Some(BinOp::Add)
+            && read_first.is_none()
+            && matches!(held, Type::Str | Type::List(_))
+            && self.type_at(target.span).as_ref() == Some(&held)
+        {
+            return self.grow_place((place, held), target, value, span);
+        }
         let mut value = self.expr(value)?;
         if let Some(op) = op {
             let read = match read_first {
@@ -498,18 +506,69 @@ impl Lowering<'_> {
             };
             // An item a `ref` name stands for, checked to hold something, is added to as that.
             let read = self.narrowed(read, target)?;
-            // A text growing in a field is one local read, added to and put back, as a local's
-            // `+=` is, so a backend can grow it where it is.
-            if let (BinOp::Add, Type::Str, Operand::Local(dest)) = (op, &held, &read) {
-                let dest = *dest;
-                self.emit(InstKind::Binary { dest, op, lhs: read, rhs: value }, span);
-                return self.store(place.local, &place.steps, Operand::Local(dest), at);
-            }
             let ty = crate::type_in(&self.locals, &read).ok_or("a value has no type")?;
             value = self.operate(op, (read, value), &ty, span)?;
         }
         let value = self.coerce(value, &held, span)?;
         self.store(place.local, &place.steps, value, at)
+    }
+
+    /// `box.text += value` and `rows[at] += value`, for a text or a list, once the place is found: the
+    /// value is worked out, then the place is read, added to and put back with nothing in between, so
+    /// a backend can grow it where it is. It's found, read and written once, whatever's added.
+    fn grow_place(
+        &mut self,
+        (place, held): (Place, Type),
+        target: &Expr,
+        value: &Expr,
+        span: Span,
+    ) -> Lowered<()> {
+        let at = target.span;
+        if held != Type::Str {
+            let value = self.expr(value)?;
+            let value = self.coerce(value, &held, span)?;
+            return self.grow_held(place, value, at, span);
+        }
+        // `box.text += a + b + c` puts on what `f"{a}{b}{c}"` holds, which makes one text, not two.
+        let pieces = self.pieces_added(target, value);
+        let mut reads = Reads::default();
+        for piece in pieces.as_deref().unwrap_or(std::slice::from_ref(value)) {
+            let worked_out = self.expr(piece)?;
+            reads.add(self, worked_out);
+        }
+        let mut values = reads.finish(self, span);
+        // A field's text is read before what's put on it is joined, so a backend can put each part
+        // on right where the text grows, with no text made to join them.
+        if let ([Step::Field(_)], 2..) = (place.steps.as_slice(), values.len()) {
+            let read = self.read_steps(place.local, &place.steps, at)?;
+            let Operand::Local(dest) = read else { return Err("a field's text isn't in a local".to_owned()) };
+            let rhs = self.joined(values, span);
+            self.emit(InstKind::Binary { dest, op: BinOp::Add, lhs: read, rhs }, span);
+            return self.store(place.local, &place.steps, Operand::Local(dest), at);
+        }
+        let only = if values.len() == 1 { values.pop() } else { None };
+        let added = only.unwrap_or_else(|| self.joined(values, span));
+        self.grow_held(place, added, at, span)
+    }
+
+    /// One text made of several, in order.
+    fn joined(&mut self, texts: Vec<Operand>, span: Span) -> Operand {
+        let dest = self.temporary(Type::Str);
+        let parts = texts.into_iter().map(|text| match text {
+            Operand::Str(text) => FormatPart::Text(text),
+            value => FormatPart::Value { value, spec: None },
+        });
+        self.emit(InstKind::Format { dest, parts: parts.collect() }, span);
+        Operand::Local(dest)
+    }
+
+    /// Reads a place, adds to it and puts it back.
+    fn grow_held(&mut self, place: Place, added: Operand, at: Span, span: Span) -> Lowered<()> {
+        let mut write_backs = Vec::new();
+        let grown = self.changeable(place, &mut write_backs, at)?;
+        let Operand::Local(dest) = grown else { return Err("what grows isn't in a local".to_owned()) };
+        self.emit(InstKind::Binary { dest, op: BinOp::Add, lhs: grown, rhs: added }, span);
+        self.write_back(write_backs, at)
     }
 
     /// The `add` of std's `Counter`, when that's what `prefix` of a place holds.
@@ -778,8 +837,7 @@ impl Lowering<'_> {
     /// `said` and then a value, as an f-string writes it.
     fn said(&mut self, said: &str, value: Operand, span: Span) -> Operand {
         let dest = self.temporary(Type::Str);
-        let parts =
-            vec![crate::FormatPart::Text(said.to_owned()), crate::FormatPart::Value { value, spec: None }];
+        let parts = vec![FormatPart::Text(said.to_owned()), FormatPart::Value { value, spec: None }];
         self.emit(InstKind::Format { dest, parts }, span);
         Operand::Local(dest)
     }

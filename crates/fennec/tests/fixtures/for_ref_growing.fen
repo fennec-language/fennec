@@ -1,0 +1,66 @@
+# `for ref` over texts and lists that grow by `+=`, with what's read before and after they do
+
+error Bad:
+    why: str
+
+struct Box:
+    lines: list[str]
+    lists: list[list[int]]
+
+def long(n: int) -> str:
+    return f"a text long enough to have a block of its own, {n};"
+
+def tried(text: str, most: int) -> str fails Bad:
+    if len(text) > most: fail Bad(why=text[:9])
+    return "?"
+
+def texts(ref lines: list[str], stdout: Stdout):
+    mut at = 0
+    mut log = ["log"]
+    for ref line in lines:
+        at += 1
+        first = line[:3]
+        line += "ab"
+        log.append(line)
+        kept = line
+        line += kept[-2:] + first + f"{at}"
+        stdout.print(first, len(line), line.endswith("1"), kept)
+        if at == 2: continue
+        for letter in "xy":
+            line += letter
+        if len(line) > 90: break
+        line += log[0]
+    stdout.print(lines, log)
+
+def lists(ref box: Box, stdout: Stdout):
+    mut seen = [[0]]
+    for ref nums in box.lists:
+        first = nums[0]
+        nums += [first, len(nums)]
+        seen.append(nums)
+        nums[0] += 5
+        nums += seen[0]
+        nums.append(nums[0])
+        nums += [n * 2 for n in nums[:2]]
+        stdout.print(nums[len(nums) - 1], sum(nums), nums[0])
+    stdout.print(box, seen)
+
+def failing(ref box: Box, stdout: Stdout) fails Bad:
+    for ref line in box.lines:
+        line += "+"
+        line += tried(line, 40)?
+        stdout.print(line)
+
+def main(stdout: Stdout):
+    mut lines = ["", "x", long(1), long(2)]
+    before = lines
+    texts(ref lines, stdout)
+    texts(ref lines, stdout)
+    stdout.print(before)
+    mut box = Box(lines=["", "x", long(1), "never"], lists=[[1], [2, 3]])
+    was = box
+    lists(ref box, stdout)
+    lists(ref box, stdout)
+    failing(ref box, stdout) except Bad(why): stdout.print("failed", why)
+    stdout.print(box)
+    stdout.print(was)

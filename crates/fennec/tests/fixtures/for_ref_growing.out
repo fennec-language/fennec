@@ -1,0 +1,22 @@
+ 5 True ab
+x 7 False xab
+a t 57 False a text long enough to have a block of its own, 1;ab
+a t 57 False a text long enough to have a block of its own, 2;ab
+["abab1xylog", "xababx2", "a text long enough to have a block of its own, 1;ababa t3xylog", "a text long enough to have a block of its own, 2;ababa t4xylog"] ["log", "ab", "xab", "a text long enough to have a block of its own, 1;ab", "a text long enough to have a block of its own, 2;ab"]
+aba 18 True abab1xylogab
+xab 15 False xababx2ab
+a t 70 False a text long enough to have a block of its own, 1;ababa t3xylogab
+a t 70 False a text long enough to have a block of its own, 2;ababa t4xylogab
+["abab1xylogabababa1xylog", "xababx2ababxab2", "a text long enough to have a block of its own, 1;ababa t3xylogababa t3xylog", "a text long enough to have a block of its own, 2;ababa t4xylogababa t4xylog"] ["log", "abab1xylogab", "xababx2ab", "a text long enough to have a block of its own, 1;ababa t3xylogab", "a text long enough to have a block of its own, 2;ababa t4xylogab"]
+["", "x", "a text long enough to have a block of its own, 1;", "a text long enough to have a block of its own, 2;"]
+2 28 6
+6 41 7
+Box(lines=["", "x", "a text long enough to have a block of its own, 1;", "never"], lists=[[6, 1, 1, 0, 6, 12, 2], [7, 3, 2, 2, 0, 7, 14, 6]]) [[0], [1, 1, 1], [2, 3, 2, 2]]
+2 81 11
+6 103 12
+Box(lines=["", "x", "a text long enough to have a block of its own, 1;", "never"], lists=[[11, 1, 1, 0, 6, 12, 2, 6, 7, 0, 11, 22, 2], [12, 3, 2, 2, 0, 7, 14, 6, 7, 8, 0, 12, 24, 6]]) [[0], [6, 1, 1, 0, 6, 12, 2, 6, 7], [7, 3, 2, 2, 0, 7, 14, 6, 7, 8]]
++?
+x+?
+failed a text lo
+Box(lines=["+?", "x+?", "a text long enough to have a block of its own, 1;+", "never"], lists=[[11, 1, 1, 0, 6, 12, 2, 6, 7, 0, 11, 22, 2], [12, 3, 2, 2, 0, 7, 14, 6, 7, 8, 0, 12, 24, 6]])
+Box(lines=["", "x", "a text long enough to have a block of its own, 1;", "never"], lists=[[1], [2, 3]])

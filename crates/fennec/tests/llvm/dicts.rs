@@ -2524,6 +2524,20 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `_ = value` for a value of every kind, and from each thing that gives one: what's taken out of a
+/// dict, a list, a tuple or a failing call is let go of, and nothing of it is left.
+#[test]
+fn a_value_given_to_nothing_is_let_go_of() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "values_let_go_at_once",
+        include_str!("../fixtures/values_let_go_at_once.fen"),
+        include_str!("../fixtures/values_let_go_at_once.out"),
+    )
+}
+
 /// The last line of a function that gives nothing back can take something out and leave it, whether
 /// the function can fail or not, and where nothing else in it is of the type it takes out.
 #[test]

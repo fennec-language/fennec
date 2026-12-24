@@ -291,8 +291,8 @@ impl Emit<'_, '_, '_> {
                 self.param_in_lock(*local, true);
                 Ok(())
             }
-            // `value.let_go` lets go of the result a generator for a loop was taken out of, when
-            // the loop ends rather than when the function returns.
+            // `value.let_go` lets go of what `_ =` is given, and of the result a generator for a loop
+            // was taken out of when the loop ends, rather than when the function returns.
             ("shared.drop" | "value.let_go", [Operand::Local(local)], _) => self.drop_local(*local),
             ("task.failed", [error], _) => self.hand_over_failure(error),
             ("set", [], []) => dest.and_then(|dest| self.empty_set(dest)),

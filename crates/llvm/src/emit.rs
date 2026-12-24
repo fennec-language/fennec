@@ -1022,6 +1022,13 @@ impl<'p> Module<'_, 'p> {
                     self.define_types(&kind);
                 }
             }
+            // A value held in a dict's entry is read out whole by a `pop`, kept or not.
+            Kind::Dict(_, Word::InPlace(number)) => {
+                let value = self.layouts.dict_value(*number);
+                if let Some(kind) = value.and_then(|ty| Kind::from_ty(self.layouts, ty)) {
+                    self.define_types(&kind);
+                }
+            }
             _ => {}
         }
     }

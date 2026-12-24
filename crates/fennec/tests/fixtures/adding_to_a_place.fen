@@ -1,0 +1,68 @@
+# `+=` finds the place it adds to once, reads it once and writes it once, whatever is added
+
+struct Even:
+    word: str where len(word) % 2 == 0
+    items: list[int] where len(items) % 2 == 0
+
+struct Rows:
+    kept: list[str]
+    writes: int
+
+    def [](self, i: int) -> str:
+        return self.kept[i]
+
+    def []=(ref self, i: int, value: str):
+        self.writes += 1
+        self.kept[i] = value
+
+struct Box:
+    word: str
+    items: list[int]
+
+def at(ref k: int, stdout: Stdout) -> int:
+    stdout.print("at", k)
+    k += 1
+    return k - 1
+
+def said(word: str, stdout: Stdout) -> str:
+    stdout.print("said", word)
+    return word
+
+def found_once(stdout: Stdout):
+    mut k = 0
+    mut rows = ["a", "b", "c", "d"]
+    rows[at(ref k, stdout)] += said("x", stdout) + said("y", stdout) + said("z", stdout)
+    stdout.print(rows, k)
+    mut lists = [[1], [2], [3], [4]]
+    lists[at(ref k, stdout)] += [k] + [at(ref k, stdout)] + [k]
+    stdout.print(lists, k)
+    mut boxes = [Box(word="q", items=[1]), Box(word="r", items=[2])]
+    k = 0
+    boxes[at(ref k, stdout)].word += said("x", stdout) + f"{k}" + said("z", stdout)
+    boxes[at(ref k, stdout)].items += [k] + boxes[0].items
+    stdout.print(boxes, k)
+    mut table = {"a": "1", "b": "2"}
+    table[said("a", stdout)] += said("x", stdout) + said("y", stdout)
+    stdout.print(table)
+    mut j = 0
+    rows[j] += f"{at(ref j, stdout)}" + f"{at(ref j, stdout)}"
+    stdout.print(rows, j)
+    mut word = "w"
+    word = word + f"{at(ref j, stdout)}" + f"{at(ref j, stdout)}" + word
+    stdout.print(word)
+    rows[k % 2] = rows[k % 2] + f"{at(ref k, stdout)}" + "!"
+    stdout.print(rows)
+
+def written_once(stdout: Stdout):
+    mut rows = Rows(kept=["a", "b"], writes=0)
+    rows[0] += "x" + "y" + "z"
+    rows[1] = rows[1] + "x" + "y" + "z"
+    stdout.print(rows)
+    mut even = Even(word="ab", items=[1, 2])
+    even.word += "c" + "d"
+    even.items += [3] + [4]
+    stdout.print(even)
+
+def main(stdout: Stdout):
+    found_once(stdout)
+    written_once(stdout)

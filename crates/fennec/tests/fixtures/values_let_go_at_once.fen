@@ -1,0 +1,60 @@
+# `_ = value` for every kind of value, and what gives it: nothing of it is left
+
+enum Shape:
+    Dot
+    Big(name: str, sizes: list[int])
+
+struct Person:
+    name: str
+    shape: Shape
+    tags: list[str]
+
+error Bad:
+    why: str
+
+def long(n: int) -> str:
+    return f"some text too long to be held inline, {n}"
+
+def maybe(n: int) -> Person? fails Bad:
+    if n == 3: fail Bad(why=long(n))
+    if n % 2 == 0: return None
+    return Person(name=long(n), shape=.Big(name=long(n), sizes=[n]), tags=[long(n)])
+
+def pairs(n: int) -> (str, list[int]):
+    return long(n), [n]
+
+def drops(
+    ref people: dict[str, Person],
+    ref rows: list[(int, str)],
+    ref shapes: list[Shape?],
+    stdout: Stdout,
+):
+    _ = people.pop("a")
+    _ = rows.pop()
+    _ = shapes.pop()
+    _ = pairs(4)
+    _ = [long(n) for n in range(3)]
+    _ = {long(1): Person(name="x", shape=.Dot, tags=[])}
+    _ = made_here(stdout)
+    _ = people.get("a")
+    _ = people.setdefault("c", Person(name=long(9), shape=.Dot, tags=[]))
+    _ = f"{people}"
+    _ = maybe(1) except Bad(why): None
+    _ = maybe(3) except Bad(why):
+        stdout.print("bad", why)
+        return
+    stdout.print("not reached")
+
+def made_here(stdout: Stdout) -> list[Person]:
+    stdout.print("made")
+    return [Person(name=long(7), shape=.Big(name="n", sizes=[]), tags=[])]
+
+def main(stdout: Stdout):
+    mut people = {
+        "a": Person(name=long(1), shape=.Dot, tags=[long(2)]),
+        "b": Person(name="b", shape=.Dot, tags=[]),
+    }
+    mut rows = [(1, long(1)), (2, long(2))]
+    mut shapes: list[Shape?] = [None, .Big(name=long(5), sizes=[1])]
+    drops(ref people, ref rows, ref shapes, stdout)
+    stdout.print(people, rows, shapes)

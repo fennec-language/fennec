@@ -32,9 +32,11 @@ pub(super) struct Back {
 }
 
 /// A `Table` a loop goes through by its slots: read once, or from its place each time it's asked.
+/// A `for ref` loop's place is found before the loop, so its indexes aren't worked out again.
 struct Walk<'a> {
     iter: &'a Expr,
     once: Option<Operand>,
+    place: Option<&'a Place>,
     span: Span,
 }
 
@@ -47,9 +49,10 @@ impl Walk<'_> {
         name: &str,
         count: Option<LocalId>,
     ) -> Lowered<()> {
-        let table = match &self.once {
-            Some(value) => value.clone(),
-            None => lowering.expr(self.iter)?,
+        let table = match (&self.once, self.place) {
+            (Some(value), _) => value.clone(),
+            (None, Some(place)) => lowering.read_steps(place.local, &place.steps, self.span)?,
+            (None, None) => lowering.expr(self.iter)?,
         };
         let mut args = vec![table];
         args.extend(count.map(Operand::Local));
@@ -1030,7 +1033,12 @@ impl Lowering<'_> {
         if let Type::Table(item) = &ty {
             return self.through_slots(names, (iter, (**item).clone()), back.as_ref(), span, body);
         }
-        let value = self.expr(iter)?;
+        // The place its items go back to is found already, so it's read from there: working `iter` out
+        // would find `rows[next()]` again.
+        let value = match &back {
+            Some(Back { place, .. }) => self.read_steps(place.local, &place.steps, span)?,
+            None => self.expr(iter)?,
+        };
         if let Type::Iterator(item, _) = &ty {
             let known = known_generator(iter, &|key| self.context.names_a_generator(key));
             // `for x in made()? from Wrap(...)`: what the generator fails with is wrapped too.
@@ -1193,7 +1201,7 @@ impl Lowering<'_> {
         // A name or a field of one is read where it is each time, so the loop holds no owner of
         // its own that would outlast it; anything else is worked out once.
         let once = if back.is_some() || names_a_field(iter) { None } else { Some(self.expr(iter)?) };
-        let walk = Walk { iter, once, span };
+        let walk = Walk { iter, once, place: back.map(|back| &back.place), span };
         let stop = self.temporary(Type::Int);
         walk.ask(self, stop, "Table.slots", None)?;
         let count = self.temporary(Type::Int);

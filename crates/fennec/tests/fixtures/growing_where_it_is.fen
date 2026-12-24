@@ -1,0 +1,80 @@
+# A text or list grown by `+=` in a field, an item or a dict's value, beside every copy of it
+
+struct Out:
+    text: str
+    parts: list[str]
+    lists: list[list[int]]
+    table: dict[str, str]
+    many: dict[str, list[int]]
+
+def long(n: int) -> str:
+    return f"a text of some length past what's held inline, number {n}"
+
+def grown(ref out: Out, word: str, more: list[int]):
+    out.text += "+" + word + "+"
+    out.parts[0] += word + "."
+    out.table[word] += word
+    out.lists[1] += more + [5]
+    out.many["a"] += more
+
+def main(stdout: Stdout):
+    mut out = Out(
+        text=long(1),
+        parts=[long(2), long(3)],
+        lists=[[1, 2, 3], [4]],
+        table={long(4): long(5), "a": long(4)},
+        many={"a": [1, 2, 3]},
+    )
+    for i in range(4):
+        out.text += out.text
+        out.text += "a" + out.text + "b"
+        kept = out.text
+        out.text += "c" + kept + kept
+        stdout.print(len(out.text), len(kept))
+        if len(out.text) > 300:
+            out.text = long(i)
+        out.parts[1] += out.parts[1]
+        out.parts[1] += "x" + out.parts[1] + out.parts[0]
+        old = out.parts[0]
+        out.parts[0] += old
+        out.parts[0] += "-" + old + f"{i}"
+        stdout.print(old)
+        out.lists[0] += out.lists[0]
+        out.lists[i % 2] += out.lists[0] + out.lists[1]
+        if len(out.lists[0]) > 20:
+            out.lists[0] = [i]
+        out.table["a"] = long(4)
+        out.table[out.table["a"]] += out.table["a"]
+        out.table["a"] += out.table["a"]
+        was = out.table["a"]
+        out.table["a"] += was
+        out.table["a"] += "!" + was
+        stdout.print(was, out.table)
+        out.many["a"] += out.many["a"]
+        had = out.many["a"]
+        out.many["a"] += had
+        stdout.print(had, len(out.many["a"]))
+        out.many["a"] = [i, 2]
+        given = out.many["a"]
+        named = out.table["a"]
+        out.table[named] = "n"
+        grown(ref out, "a", given)
+        grown(ref out, named, given)
+        both = out
+        out.text += "z" + "y"
+        out.parts[0] += "z"
+        out.table["a"] += "z"
+        out.many["a"] += [7]
+        out.lists[0] += [8]
+        stdout.print(both == out, both)
+        stdout.print(out)
+        for ref part in out.parts:
+            part += "ab" + part
+        mut table = {"k": long(i)}
+        table["k"] += long(9)
+        seen = table
+        table["k"] += "q"
+        table[table["k"]] = "new"
+        stdout.print(seen, table)
+        if len(out.parts[0]) > 200:
+            out.parts = [long(7), long(8)]

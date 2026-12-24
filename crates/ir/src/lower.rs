@@ -1100,34 +1100,29 @@ impl<'a> Lowering<'a> {
             }
             return Ok(());
         }
-        // `text += a + b + c` adds each piece in turn, as `text += a`, `text += b`, `text += c`,
-        // with no texts made to join first, and a list or bytes the same. A piece that reads what
-        // the target is reached from isn't split off, since it would see the target grown already,
-        // and nor is one that can fail with `?`, since the pieces before it would be added already.
-        if op == Some(BinOp::Add)
-            && let Some(root) = root_name(target)
-            && let Some(grown) = self.type_at(target.span).filter(grows_by_adding)
-            && let ExprKind::Binary { op: BinOp::Add, .. } = &value.kind
-        {
-            let pieces = added_pieces(value);
-            if pieces.iter().all(|piece| self.type_at(piece.span).as_ref() == Some(&grown))
-                && !pieces.iter().any(|piece| mentions(piece, root))
-                && !pieces.iter().skip(1).any(leaves_early)
-            {
-                for piece in &pieces {
-                    self.assign(target, (Some(BinOp::Add), false), piece, span)?;
-                }
-                return Ok(());
-            }
-        }
         let ExprKind::Name(name) = &target.kind else {
             return self.assign_place(target, op, value, span);
         };
-        // `_ = save(path) except why:` keeps nothing, and what gives nothing is only run.
+        // `text += a + b + c` adds each piece in turn, as `text += a`, `text += b`, `text += c`,
+        // with no texts made to join first, and a list or bytes the same. A piece that reads the
+        // text isn't split off, since it would see it grown already, and nor is one that can fail
+        // with `?`, since the pieces before it would be added already.
+        if op == Some(BinOp::Add)
+            && let Some(pieces) = self.pieces_added(target, value)
+            && !pieces.iter().any(|piece| mentions(piece, name))
+            && !pieces.iter().skip(1).any(leaves_early)
+        {
+            for piece in &pieces {
+                self.assign(target, (Some(BinOp::Add), false), piece, span)?;
+            }
+            return Ok(());
+        }
+        // `_ = save(path) except why:` keeps nothing: what it gives is let go of right away, not at
+        // the block's end, so a list that `_ = groups.setdefault(key, [])` gives has one owner again.
         let discarded =
             name.strip_prefix('_').is_some_and(|rest| rest.starts_with(fennec_syntax::visit::HIDDEN));
-        if discarded && op.is_none() && self.type_at(value.span) == Some(Type::Unit) {
-            return self.tail_expr(value, Tail::Drop);
+        if discarded && op.is_none() {
+            return self.discard(value, span);
         }
         // A name made while fusing a stage is new, and holds what it's first given.
         let binds_item = declares && target.span == value.span && op.is_none();
@@ -1164,6 +1159,15 @@ impl<'a> Lowering<'a> {
         let value = self.coerce(value, &ty, span)?;
         self.emit(InstKind::Copy { dest, value }, span);
         Ok(())
+    }
+
+    /// The pieces of `a + b + c` when it's added to a text, a list or bytes, each of the same type
+    /// as `target`: adding them in turn gives what adding their sum would.
+    fn pieces_added(&self, target: &Expr, value: &Expr) -> Option<Vec<Expr>> {
+        let grown = self.type_at(target.span).filter(grows_by_adding)?;
+        let pieces = added_pieces(value);
+        (pieces.len() > 1 && pieces.iter().all(|piece| self.type_at(piece.span).as_ref() == Some(&grown)))
+            .then_some(pieces)
     }
 
     /// `name op= value`, `left` being what `name` held, read first when `value` can change it.
@@ -1263,6 +1267,22 @@ impl<'a> Lowering<'a> {
         lowered?;
         self.finish(Terminator::Jump(head));
         self.current = exit;
+        Ok(())
+    }
+
+    /// `_ = value`: works the value out and lets go of it, unless it's in a name of the program's.
+    fn discard(&mut self, value: &Expr, span: Span) -> Lowered<()> {
+        if self.type_at(value.span) == Some(Type::Unit) {
+            return self.tail_expr(value, Tail::Drop);
+        }
+        let made_from = self.locals.len();
+        if let Operand::Local(given) = self.expr(value)?
+            && given.0 >= made_from
+        {
+            let name = "value.let_go".to_owned();
+            let args = vec![Operand::Local(given)];
+            self.emit(InstKind::Builtin { dest: None, name, args, changes: true }, span);
+        }
         Ok(())
     }
 

@@ -65,6 +65,35 @@ fn a_loop_changes_what_its_generator_reads_without_it_seeing() -> std::io::Resul
     )
 }
 
+/// `rows[next()] += a + b` finds its place once, reads it once and writes it once. It was once built
+/// as `+= a` then `+= b`, so `next()` ran twice and two rows were written, a type's own `[]=` ran for
+/// each piece, and a field's `where` rule was checked on a half-added value.
+#[test]
+fn adding_to_a_place_finds_it_once() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "adding_to_a_place",
+        include_str!("../fixtures/adding_to_a_place.fen"),
+        include_str!("../fixtures/adding_to_a_place.out"),
+    )
+}
+
+/// `for ref v in rows[next()]: v += 1` works `next()` out once. It was once worked out again to read
+/// the list, so the loop read one row and wrote into another, and a `Table`'s was each round.
+#[test]
+fn a_for_ref_loop_finds_its_place_once() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "for_ref_finds_its_place_once",
+        include_str!("../fixtures/for_ref_finds_its_place_once.fen"),
+        include_str!("../fixtures/for_ref_finds_its_place_once.out"),
+    )
+}
+
 /// An assignment goes left to right: the place written is the one named before the value runs,
 /// and `+=` adds to what was there before it, whatever the value changes by `ref`.
 #[test]

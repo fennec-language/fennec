@@ -1,0 +1,3 @@
+made
+bad some text too long to be held inline, 3
+{"b": Person(name="b", shape=Shape.Dot, tags=[]), "c": Person(name="some text too long to be held inline, 9", shape=Shape.Dot, tags=[])} [(1, "some text too long to be held inline, 1")] [None]

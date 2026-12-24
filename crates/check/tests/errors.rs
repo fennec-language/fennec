@@ -433,6 +433,29 @@ fn ignored_results_are_mistakes() {
     );
 }
 
+/// What can fail beside values it doesn't mix with, or where a number or a bool goes, is said as
+/// a failure to handle: no conversion makes it the value it would be.
+#[test]
+fn what_can_fail_among_other_values_is_a_failure_to_handle() {
+    let program = "
+        mut items = [1]
+        stdout.print([1, risky(3)])
+        items[risky(3)] = 1
+        stdout.print(items[0:risky(3)])
+        if risky(3) and True: pass
+        stdout.print(max(risky(3), 1), [1].get(0) else risky(3), risky(3) if True else 'a')
+        for ref item in items: item = risky(3)
+        stdout.print(risky(3) in [1])
+        items += [risky(3)]
+    ";
+    let said = with_risky(program);
+    assert!(
+        said.iter().all(|problem| problem.starts_with("this ") && problem.contains("can fail")),
+        "{said:#?}"
+    );
+    assert_eq!(said.len(), 10, "{said:#?}");
+}
+
 #[test]
 fn a_function_passes_a_failure_up_only_with_a_question_mark() {
     let program = "

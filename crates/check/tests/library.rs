@@ -623,6 +623,21 @@ fn imports_name_modules_and_names_that_exist() {
     );
 }
 
+/// A name looked for in the wrong module is said with where it is.
+#[test]
+fn an_import_from_the_wrong_module_says_the_right_one() {
+    let help = |import: &str| helps(&format!("{import}\ndef main(stdout: Stdout):\n    stdout.print(1)\n"));
+    assert_eq!(
+        help("from std.fs import IoError"),
+        ["`IoError` is there without an import: use it as it is, and leave it out here"]
+    );
+    assert_eq!(
+        help("from std.collections import Channel"),
+        ["it's in `std.concurrent`: write `from std.concurrent import Channel`"]
+    );
+    assert_eq!(help("from std.json import parse").len(), 1);
+}
+
 /// One unknown module among several on an import line is the one problem: the others are
 /// imported, and the unknown name isn't reported again where it's used. A name a letter or two
 /// off a module's is taken to mean it.

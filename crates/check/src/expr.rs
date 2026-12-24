@@ -327,8 +327,24 @@ impl FnCx<'_> {
         if types.is_empty() {
             return self.checker.fresh(span, hole);
         }
-        self.whole_items(&items.iter().collect::<Vec<_>>(), &mut types);
-        self.join_or_report(&types, span, what)
+        let items: Vec<&Expr> = items.iter().collect();
+        self.whole_items(&items, &mut types);
+        self.join_written(&items, &types, span, what)
+    }
+
+    /// `join_or_report` for values written out in `items`: one that can fail doesn't fit the
+    /// others for that alone, so it's said there, and not as a value of another type.
+    pub(crate) fn join_written(&mut self, items: &[&Expr], types: &[Type], span: Span, what: &str) -> Type {
+        let failing =
+            items.iter().zip(types).find(|(_, ty)| matches!(self.checker.settled(ty), Type::Result(..)));
+        if let Some((item, ty)) = failing
+            && self.checker.join_all(types).is_none()
+        {
+            let ty = self.checker.settled(ty);
+            self.error(crate::messages::unhandled(item, Some(&ty)));
+            return Type::Unknown;
+        }
+        self.join_or_report(types, span, what)
     }
 
     /// What values from several places all fit, or `Unknown` after reporting that they
@@ -336,6 +352,10 @@ impl FnCx<'_> {
     pub(crate) fn join_or_report(&mut self, types: &[Type], span: Span, what: &str) -> Type {
         if let Some(joined) = self.checker.join_all(types) {
             return joined;
+        }
+        if types.iter().any(|ty| matches!(self.checker.settled(ty), Type::Result(..))) {
+            self.error(unhandled_result(span));
+            return Type::Unknown;
         }
         let mut kinds: Vec<String> = Vec::new();
         for ty in types {
@@ -766,31 +786,7 @@ impl FnCx<'_> {
         }
         let mut sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
         self.whole_items(&[then, otherwise], &mut sides);
-        if let Some(failing) = self.failing_side((then, otherwise), &sides) {
-            let ty = self.recorded(failing.span).map(|ty| self.checker.settled(&ty));
-            self.error(crate::messages::unhandled(failing, ty.as_ref()));
-            return Type::Unknown;
-        }
-        self.join_or_report(&sides, span, "the two sides of this `if` give")
-    }
-
-    /// The side of a one-line `if` that can fail where the other gives what it would on
-    /// success, as in `int.parse(text) if given else 8080`: the two don't join, and the failure is why.
-    fn failing_side<'e>(
-        &mut self,
-        (then, otherwise): (&'e Expr, &'e Expr),
-        sides: &[Type; 2],
-    ) -> Option<&'e Expr> {
-        if self.checker.join_all(sides).is_some() {
-            return None;
-        }
-        let [then_ty, otherwise_ty] = sides;
-        [(then, then_ty, otherwise_ty), (otherwise, otherwise_ty, then_ty)].into_iter().find_map(
-            |(value, ty, other)| {
-                let Type::Result(held, _) = self.checker.settled(ty) else { return None };
-                self.checker.join_all(&[*held, other.clone()]).map(|_| value)
-            },
-        )
+        self.join_written(&[then, otherwise], &sides, span, "the two sides of this `if` give")
     }
 
     /// `==` or `!=`: a type's own, or one the checker knows how to compare.
@@ -1034,6 +1030,10 @@ impl FnCx<'_> {
         }
         self.note_run_inside(&settled, "==", span);
         if !self.checker.fits(&held, item) {
+            if matches!(item, Type::Result(..)) {
+                self.error(unhandled_result(span));
+                return;
+            }
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let convert = match (&held, item) {
                 (Type::Int | Type::Float | Type::Sized(_), Type::Str) => {
@@ -1649,7 +1649,10 @@ impl FnCx<'_> {
                 };
                 let mut sides = [*inner, otherwise];
                 self.whole_items(&[value_expr, default], &mut sides);
-                self.join_or_report(&sides, span, what)
+                // A block's last line is a value of its own, inside what's written here.
+                let items =
+                    if default.else_block().is_none() { vec![value_expr, default] } else { Vec::new() };
+                self.join_written(&items, &sides, span, what)
             }
             Type::None => otherwise,
             other => other,

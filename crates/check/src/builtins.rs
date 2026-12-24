@@ -1388,7 +1388,13 @@ impl FnCx<'_> {
         let items = |cx: &mut Self| cx.item_type(&first, at);
         match name {
             "min" | "max" if types.len() > 1 => {
-                self.join_or_report(&types, span, &format!("`{name}` is given"))
+                match plain.iter().find(|(ty, _)| matches!(self.checker.settled(ty), Type::Result(..))) {
+                    Some((_, at)) => {
+                        self.error(crate::messages::unhandled_result(*at));
+                        Type::Unknown
+                    }
+                    None => self.join_or_report(&types, span, &format!("`{name}` is given")),
+                }
             }
             "min" | "max" => items(self),
             "any" | "all" => {

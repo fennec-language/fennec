@@ -126,8 +126,16 @@ pub fn member(module: &str, name: &str, span: Span) -> Result<(), Diagnostic> {
     if names.contains(&name) && (private_too || !kept_inside(module, name)) {
         return Ok(());
     }
-    Err(Diagnostic::new(format!("`std.{module}` has nothing called `{name}`"), span)
-        .with_help(format!("`std.{module}` provides {}", shown(module, names))))
+    // Looked for in the wrong place: `from std.fs import IoError`, `from std.io import Path`.
+    let elsewhere = MODULES.iter().find(|other| exported(other.name).contains(&name));
+    let help = if crate::stdlib::is_core(name) {
+        format!("`{name}` is there without an import: use it as it is, and leave it out here")
+    } else if let Some(other) = elsewhere {
+        format!("it's in `std.{0}`: write `from std.{0} import {name}`", other.name)
+    } else {
+        format!("`std.{module}` provides {}", shown(module, names))
+    };
+    Err(Diagnostic::new(format!("`std.{module}` has nothing called `{name}`"), span).with_help(help))
 }
 
 /// The mistake of using a module itself as a value, as in `stdout.print(json)`.

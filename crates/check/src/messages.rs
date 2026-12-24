@@ -227,6 +227,9 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::
             .with_help("pass the failure up with `?`, or handle it with `except why:` first")
             .with_fix(Span { start: span.end, end: span.end }, "?");
     }
+    if matches!(ty, Type::Result(..)) {
+        return unhandled(cond, Some(ty));
+    }
     let said =
         Diagnostic::new(format!("`{keyword}` needs a bool, but this is {}", article(&ty.kind())), span);
     // Said with what's tested, as `len(items) > 0`, with the change that writes it.

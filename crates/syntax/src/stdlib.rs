@@ -86,6 +86,18 @@ const CORE: [(&str, &str); 14] = [
     ("sized", include_str!("stdlib/sized.fen")),
 ];
 
+/// Whether `name` is what the core exports, like `IoError`: there in every program, and in no
+/// module.
+pub(crate) fn is_core(name: &str) -> bool {
+    CORE.iter().flat_map(|(_, source)| source.lines()).any(|line| {
+        let Some(declared) = line.strip_prefix("export ") else { return false };
+        let named = declared.split_once(' ').map_or("", |(_, rest)| rest);
+        named
+            .strip_prefix(name)
+            .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
 /// Each file of the standard library written in Fennec, by its name, like `math` for
 /// `std.math`, in the order `prelude` gives them.
 pub fn prelude_files() -> impl Iterator<Item = (&'static str, &'static str)> {

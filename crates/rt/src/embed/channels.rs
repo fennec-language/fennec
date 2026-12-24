@@ -81,6 +81,17 @@ struct Queue {
     /// Parked tasks waiting for room, and for a message, to wake when there may be one.
     senders: Vec<Waiter>,
     receivers: Vec<Waiter>,
+    /// The worker sent the wake of a parked receiver that can wait a moment (see `added`), until a
+    /// message is taken.
+    #[cfg(any(test, feature = "threads"))]
+    soon: Option<(&'static super::parallel::Pool, usize)>,
+    /// How many messages have been taken since a receiver last parked.
+    #[cfg(any(test, feature = "threads"))]
+    taken_since: usize,
+    /// Whether messages come in runs: the receiver that parked last had taken several since it, or
+    /// another, parked before. Then its wake can wait a moment for more of them.
+    #[cfg(any(test, feature = "threads"))]
+    in_runs: bool,
     /// How many threads are asleep on `changed`, waiting for room and for a message: a thread that
     /// isn't a task can't park. Counted under this lock, by the wait itself as it starts and ends,
     /// so whoever changes the queue knows whether there's anyone to tell, and tells nobody when
@@ -201,6 +212,15 @@ type Found = std::rc::Rc<Arc<Channel>>;
 /// with the same last bits share a place, and each finds only its own.
 type Kept = Option<(i64, Found)>;
 
+/// How many messages are enough to wake a receiver at once, or half of what the channel holds if
+/// that's fewer.
+#[cfg(any(test, feature = "threads"))]
+const ENOUGH: usize = 32;
+
+/// How many messages a receiver takes between two parks for them to count as coming in runs.
+#[cfg(any(test, feature = "threads"))]
+const RUN: usize = 3;
+
 thread_local! {
     /// The channels this thread found lately, kept to find again without taking `CHANNELS`' lock,
     /// which every thread's sends and receives took each time, and waited on each other for.
@@ -286,6 +306,45 @@ impl Channel {
         met(self, "send", DONE);
         let waiting = self.take_notes(&mut queue, Side::Receiving);
         let asleep = queue.asleep.for_a_message.tells();
+        #[cfg(any(test, feature = "threads"))]
+        {
+            let enough = queue.messages.len() >= ENOUGH.min(self.size.div_ceil(2));
+            match waiting {
+                Notes::One(Waiter { pool, at, token }) if queue.in_runs && !enough => {
+                    queue.soon = Some((pool, at));
+                    drop(queue);
+                    pool.run_on_soon(at, Box::new(move |io: &mut super::serve::Io| io.wake_token(token)));
+                    self.tell(asleep);
+                    return;
+                }
+                Notes::None if enough => {
+                    if let Some((pool, at)) = queue.soon.take() {
+                        drop(queue);
+                        pool.hurry(at);
+                        self.tell(asleep);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        drop(queue);
+        wake(waiting);
+        self.tell(asleep);
+    }
+
+    /// A message was just taken from `queue`, its own: whoever waits for room is woken, with the
+    /// queue let go of.
+    #[inline]
+    fn taken_from(&self, mut queue: MutexGuard<'_, Queue>) {
+        #[cfg(any(test, feature = "threads"))]
+        {
+            queue.taken_since += 1;
+            queue.soon = None;
+        }
+        met(self, "receive", DONE);
+        let waiting = self.take_notes(&mut queue, Side::Sending);
+        let asleep = queue.asleep.for_room.tells();
         drop(queue);
         wake(waiting);
         self.tell(asleep);
@@ -512,12 +571,7 @@ fn next_by<T>(channel: i64, timeout_ns: i64, take: impl Fn(&mut Ring) -> Option<
     loop {
         let mut queue = channel.queue();
         if let Some(message) = take(&mut queue.messages) {
-            met(&channel, "receive", DONE);
-            let waiting = channel.take_notes(&mut queue, Side::Sending);
-            let asleep = queue.asleep.for_room.tells();
-            drop(queue);
-            wake(waiting);
-            channel.tell(asleep);
+            channel.taken_from(queue);
             return Ok(message);
         }
         if queue.closed {
@@ -836,6 +890,10 @@ fn wait_once<'a>(
     if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
         return (Waited::TimedOut, false);
     }
+    // Whoever this thread sent messages is hurried before it waits: what it waits for may be their
+    // answer.
+    #[cfg(any(test, feature = "threads"))]
+    super::parallel::hurry_owed();
     let mut queue = queue;
     #[cfg(any(test, feature = "threads"))]
     let parks = super::serve::can_park()
@@ -1001,7 +1059,10 @@ fn wait_parked(
     let waiter = Waiter { pool, at, token };
     match side {
         Side::Sending => queue.senders.push(waiter),
-        Side::Receiving => queue.receivers.push(waiter),
+        Side::Receiving => {
+            queue.in_runs = std::mem::take(&mut queue.taken_since) >= RUN;
+            queue.receivers.push(waiter);
+        }
     }
     let left_at = channel.taken(side);
     drop(queue);

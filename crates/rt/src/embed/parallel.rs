@@ -1349,7 +1349,7 @@ pub(in crate::embed) use pool::with_setup;
 #[cfg(not(any(test, feature = "threads")))]
 use pool::{Latch, Pool};
 #[cfg(any(test, feature = "threads"))]
-pub(in crate::embed) use pool::{Latch, Pool, for_server, here};
+pub(in crate::embed) use pool::{Latch, Pool, for_server, here, hurry_owed};
 #[cfg(any(test, feature = "threads"))]
 pub use pool::{has_worker_setup, run_worker_setup};
 pub use pool::{on_task_resume, set_worker_setup, stack_limit};

@@ -1,0 +1,7 @@
+error: this might be None
+ --> examples/errors/maybe_none_added.fen:4:14
+  |
+4 |     total += waiting.pop()
+  |              ^^^^^^^^^^^^^
+  |
+  = help: check with `if x is None:` first, or give a default with `else`

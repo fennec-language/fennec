@@ -2,6 +2,7 @@
 //! `{coins:,}` and `{health:.1f}`.
 
 use crate::value::{Instance, Value};
+use fennec_syntax::dump::Quoted;
 use fennec_syntax::format::width;
 
 /// The text `stdout.print` and `str()` produce.
@@ -46,7 +47,7 @@ pub(crate) fn repr_with(value: &Value, own: &mut dyn FnMut(&Instance) -> Option<
         Value::Bool(false) => "False".to_owned(),
         Value::Int(n) => n.to_string(),
         Value::Float(x) => float(*x),
-        Value::Str(text) => format!("{text:?}"),
+        Value::Str(text) => Quoted(text).to_string(),
         Value::Bytes(data) => {
             let numbers: Vec<String> = data.iter().map(u8::to_string).collect();
             format!("bytes([{}])", numbers.join(", "))

@@ -8,6 +8,15 @@ use crate::messages::{might_be_none, unhandled_result};
 use crate::types::{Type, a, article};
 
 impl FnCx<'_> {
+    /// Whether what's in brackets is a type, as in `json.parse[Order](text)`: after a function that
+    /// isn't there, it's right as it is.
+    fn names_a_type(&mut self, index: &Expr) -> bool {
+        let named = if let ExprKind::Index { object, .. } = &index.kind { object } else { index };
+        let built_in =
+            matches!(&named.kind, ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set"));
+        built_in || self.as_type_name(named).is_some()
+    }
+
     pub(crate) fn index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
         if let Some(type_name) = self.as_type_name(object) {
             self.error(
@@ -17,6 +26,9 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         let ty = self.expr(object);
+        if ty == Type::Unknown && self.names_a_type(index) {
+            return Type::Unknown;
+        }
         let at = self.looked_up(index, &ty, &["[]", "[]mut"]);
         match &ty {
             Type::Unknown | Type::Var(_) => Type::Unknown,
@@ -94,6 +106,10 @@ impl FnCx<'_> {
         if self.checker.fits(expected, actual) {
             return;
         }
+        if matches!(actual, Type::Result(..)) {
+            self.error(unhandled_result(span));
+            return;
+        }
         let message = match expected {
             Type::Int => format!("an index must be an int, not {}", article(&actual.kind())),
             other => format!("this is looked up by {}, not {}", a(other), a(actual)),
@@ -163,7 +179,9 @@ impl FnCx<'_> {
         let ty = self.expr(object);
         for bound in start.into_iter().chain(end) {
             let at = self.expr(bound);
-            if !self.checker.fits(&Type::Int, &at) {
+            if matches!(at, Type::Result(..)) {
+                self.error(crate::messages::unhandled(bound, Some(&at)));
+            } else if !self.checker.fits(&Type::Int, &at) {
                 let message = format!("a slice position must be an int, not {}", article(&at.kind()));
                 self.error(Diagnostic::new(message, bound.span).with_help(convert_help(&Type::Int, &at)));
             }
@@ -215,6 +233,9 @@ impl FnCx<'_> {
 /// How to turn `actual` into the `expected` index or key.
 fn convert_help(expected: &Type, actual: &Type) -> String {
     match (expected, actual) {
+        (other, Type::Optional(held)) if **held == *other => {
+            "check with `if x is None:` first, or give a default with `else`".to_owned()
+        }
         (Type::Int, Type::Str | Type::LiteralStr) => {
             "read the text as a number, as `items[int.parse(text)?]`".to_string()
         }

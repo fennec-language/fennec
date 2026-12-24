@@ -1,0 +1,46 @@
+# A client can ask before it sends a big body, with `expect: 100-continue`, as curl does past
+# 1 MB. The server tells it to go on, or refuses, and a body that would be refused is never sent.
+from std.net import NetError, Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.body)
+
+## The lines a server answers a request with these header lines and this body with.
+def answer(net: Net, headers: list[str], body: str, version = "HTTP/1.1") -> list[
+    str
+] fails NetError:
+    with net.listen(0)? as server:
+        with net.connect("localhost", server.port)? as client:
+            head = "\r\n".join([f"POST /den {version}", "host: den", "connection: close"] + headers)
+            client.write(f"{head}\r\n\r\n{body}")?
+            server.serve(respond)
+            return list(client.lines()?)
+
+GO_ON = ["HTTP/1.1 100 Continue", ""]
+TAKEN = ["HTTP/1.1 200 OK", "content-length: 3", "connection: close", "", "fox"]
+
+test "a client that waits is told to go on"(net: Net):
+    assert answer(net, ["expect: 100-continue", "content-length: 3"], "fox")? == GO_ON + TAKEN
+    chunks = "3\r\nfox\r\n0\r\n\r\n"
+    assert (
+        answer(net, ["expect: 100-Continue", "transfer-encoding: chunked"], chunks)?
+        == GO_ON + TAKEN
+    )
+
+test "a client that doesn't wait isn't told"(net: Net):
+    assert answer(net, ["content-length: 3"], "fox")? == TAKEN
+    # HTTP/1.0 has no answer before the answer.
+    old = answer(net, ["expect: 100-continue", "content-length: 3"], "fox", version="HTTP/1.0")?
+    assert old == TAKEN
+    # There's no body to wait for.
+    assert answer(net, ["expect: 100-continue"], "")?[0] == "HTTP/1.1 200 OK"
+    assert answer(net, ["expect: 100-continue", "content-length: 0"], "")?[0] == "HTTP/1.1 200 OK"
+
+test "a body that would be refused is refused at once"(net: Net):
+    big = answer(net, ["expect: 100-continue", "content-length: 999999999999"], "")?
+    assert big[0] == "HTTP/1.1 413 Content Too Large"
+    both = ["expect: 100-continue", "content-length: 3", "transfer-encoding: chunked"]
+    assert answer(net, both, "")?[0] == "HTTP/1.1 400 Bad Request"
+
+def main(stdout: Stdout):
+    stdout.print(respond(Request(method="POST", path="/den", body="fox".encode())).status)

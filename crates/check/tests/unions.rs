@@ -242,3 +242,37 @@ def said(it: Box[int] | MEMBER) -> str:
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found.iter().all(|one| one.contains("doesn't handle `str`")), "{found:?}");
 }
+
+/// `thing is Walker` of one that may be `None` said it was "always a (Tower | Walker)?".
+#[test]
+fn is_on_an_optional_union_asks_for_none_first() {
+    let program = |test: &str| {
+        format!(
+            "struct Walker:\n    steps: int\n\nstruct Tower:\n    name: str\n\n\
+             def f(thing: (Tower | Walker)?) -> int:\n    if {test}: return thing.steps\n    return 0\n"
+        )
+    };
+    let asked = program("thing is Walker");
+    assert_eq!(problems(&asked).first().map(String::as_str), Some("this might be None @ thing"));
+    assert_eq!(
+        helps(&asked).first().map(String::as_str),
+        Some("ask that first, as `thing is not None and thing is Walker`")
+    );
+    assert_eq!(problems(&program("thing is not None and thing is Walker")), Vec::<String>::new());
+}
+
+/// A row of several types was told to be an enum, though a written union holds it as it is.
+#[test]
+fn a_collection_of_several_types_is_told_the_union_to_write() {
+    let help = |line: &str| helps(&format!("def f():\n    held = {line}\n    _ = held\n")).remove(0);
+    let said = |written: &str| {
+        format!(
+            "a value has one type: say each one it may hold, as `{written} = ...`, or convert one side, as `str(count)`"
+        )
+    };
+    assert_eq!(help("{'name': 'bo', 'age': 3, 'admin': True}"), said("row: dict[str, bool | int | str]"));
+    assert_eq!(help("[1, 'a', 2]"), said("items: list[int | str]"));
+    assert!(!help("[0.5, int(1)]").contains("list["));
+    let written = "def f():\n    row: dict[str, bool | int | str] = {'name': 'bo', 'age': 3, 'admin': True}\n    _ = row\n";
+    assert_eq!(problems(written), Vec::<String>::new());
+}

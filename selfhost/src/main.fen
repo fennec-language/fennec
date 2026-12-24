@@ -9,6 +9,7 @@ from ast import FnDef, Item, Module
 from dump import dump_check, dump_tokens, dump_tree
 from parser import parse
 import parser.expr
+import parser.habits
 import parser.pattern
 # Statements, expressions and patterns extend `Parser` from these files, which a kit loads
 # only when something imports them.

@@ -359,7 +359,18 @@ fn written_return_types_are_checked() {
             "`e` yields, so it gives back an `Iterator[str]`, not an int @ yield \"x\"",
         ]
     );
-    assert_eq!(helps("def a(n: int) -> str:\n    return n\n"), ["return a str, or change the return type"]);
+    assert_eq!(
+        helps("def a(n: int) -> str:\n    return n\n"),
+        ["turn it into text with an f-string, as `f\"{count}\"`, or `str(count)`"]
+    );
+    assert_eq!(
+        helps("def a(n: int) -> list[int]:\n    return n\n"),
+        ["return a list[int], or change the return type"]
+    );
+    assert_eq!(
+        helps("def a(n: shared int) -> int:\n    return n\n"),
+        ["read what it holds in a `lock`, as `lock scores:` with `scores.best` under it"]
+    );
 }
 
 #[test]

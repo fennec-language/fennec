@@ -1586,6 +1586,37 @@ impl Emit<'_, '_, '_> {
         if self.saving.contains(&root.0) { self.save_along(root, path) } else { Ok(()) }
     }
 
+    /// Whether what `taken` is read from has to be saved as it's taken: a call it's given to, or a
+    /// `+` that adds to it, changes it before it goes back. A builtin that changes it, or a write
+    /// into it, saves what was there itself. Text only added to, with nothing after it goes back
+    /// that can crash or fail, isn't saved, as in `save_plain`, so it grows without a copy.
+    pub(crate) fn saved_as_taken(&mut self, taken: LocalId) -> bool {
+        let (at, index) = self.at;
+        let held = Operand::Local(taken);
+        let Some(block) = self.function.blocks.get(at) else { return true };
+        let mut added_to = false;
+        for (put, inst) in block.insts.iter().enumerate().skip(index + 1) {
+            match &inst.kind {
+                InstKind::SetField { value, .. } if *value == held => {
+                    if !added_to {
+                        return false;
+                    }
+                    self.at = (at, put);
+                    let kept = self.nothing_after_can_fail();
+                    self.at = (at, index);
+                    if kept && let Some(slot) = self.dropped_saves.clone() {
+                        self.line(&format!("store i1 true, ptr {slot}"));
+                    }
+                    return !kept;
+                }
+                InstKind::Call { args, .. } if args.contains(&held) => return true,
+                InstKind::Binary { dest, .. } if *dest == taken => added_to = true,
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// Before a write reaches along `path` from a local into what a `lock ... as ref` block's value
     /// holds: the first block on the way is saved, so the write copies it and a crash or failure
     /// can put the old one back, and if there's none, the words the path comes to.
@@ -1607,19 +1638,26 @@ impl Emit<'_, '_, '_> {
             let (offset, inner) = self.field(&kind, name)?;
             place = self.offset(&place, offset);
             kind = inner;
-            if kind.counted() {
-                self.declare("declare void @fennec_lock_save_ref(i64, i64, i64) nounwind");
-                let (from, index) = self.word_in(&cell, &place);
-                let old = self.temp();
-                self.line(&format!("{old} = load i64, ptr {place}"));
-                self.line(&format!("call void @fennec_lock_save_ref(i64 {from}, i64 {index}, i64 {old})"));
-                return Ok(());
-            }
-            if !matches!(kind, Kind::Struct(_)) {
+            if kind.counted() || !matches!(kind, Kind::Struct(_)) {
                 break;
             }
         }
-        self.save_words(&cell, &place, &kind)
+        self.save_words_or_block(&cell, &place, &kind)
+    }
+
+    /// Saves what's at `place` in the lock's own `cell` before it's changed where it is: a block
+    /// for the log to mark, so the change isn't a copy, and anything else a word at a time. Text is
+    /// three words, not a block's address.
+    pub(crate) fn save_words_or_block(&mut self, cell: &str, place: &str, kind: &Kind) -> Result<(), String> {
+        if !kind.counted() || matches!(kind, Kind::Str | Kind::MaybeText) {
+            return self.save_words(cell, place, kind);
+        }
+        self.declare("declare void @fennec_lock_save_ref(i64, i64, i64) nounwind");
+        let (from, index) = self.word_in(cell, place);
+        let old = self.temp();
+        self.line(&format!("{old} = load i64, ptr {place}"));
+        self.line(&format!("call void @fennec_lock_save_ref(i64 {from}, i64 {index}, i64 {old})"));
+        Ok(())
     }
 
     /// For a put into the dict at `object.path` under a lock that saves what it changes, written in
@@ -1709,12 +1747,7 @@ impl Emit<'_, '_, '_> {
         if !kind.counted() {
             return Ok(());
         }
-        self.declare("declare void @fennec_lock_save_ref(i64, i64, i64) nounwind");
-        let (block, word) = self.word_in(&cell, &place);
-        let old = self.temp();
-        self.line(&format!("{old} = load i64, ptr {place}"));
-        self.line(&format!("call void @fennec_lock_save_ref(i64 {block}, i64 {word}, i64 {old})"));
-        Ok(())
+        self.save_words_or_block(&cell, &place, &kind)
     }
 
     /// Where a local's value was read from in a saving lock's value, in the block being written:

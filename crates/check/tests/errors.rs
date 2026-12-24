@@ -202,6 +202,15 @@ fn except_drops_no_failure_without_a_word() {
     let matched =
         body("x = load(n) except why:\n        match why:\n            case _:\n                return 0");
     assert!(matched.contains(&"`match why:` goes away under `except`".to_owned()), "{matched:?}");
+    let given = "x = load(n) except why:\n        said = match why:\n            case .Empty: 0\n            case .Long(size): size\n        return said";
+    assert_eq!(body(given), [dropped]);
+    let program = format!("{declared}def f(n: int) -> int fails Other:\n    {given}\n    return x\n");
+    assert_eq!(
+        helps(&program),
+        [
+            "a `match` on it doesn't count as using it: write its `case`s right under `except why:`, with what each does"
+        ]
+    );
     for used in [
         "x = load(n) except why:\n        return len(why.notes())",
         "x = load(n) except why:\n        fail Other(why=f\"{why}\")",
@@ -431,6 +440,29 @@ fn ignored_results_are_mistakes() {
             "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
+}
+
+/// What can fail beside values it doesn't mix with, or where a number or a bool goes, is said as
+/// a failure to handle: no conversion makes it the value it would be.
+#[test]
+fn what_can_fail_among_other_values_is_a_failure_to_handle() {
+    let program = "
+        mut items = [1]
+        stdout.print([1, risky(3)])
+        items[risky(3)] = 1
+        stdout.print(items[0:risky(3)])
+        if risky(3) and True: pass
+        stdout.print(max(risky(3), 1), [1].get(0) else risky(3), risky(3) if True else 'a')
+        for ref item in items: item = risky(3)
+        stdout.print(risky(3) in [1])
+        items += [risky(3)]
+    ";
+    let said = with_risky(program);
+    assert!(
+        said.iter().all(|problem| problem.starts_with("this ") && problem.contains("can fail")),
+        "{said:#?}"
+    );
+    assert_eq!(said.len(), 10, "{said:#?}");
 }
 
 #[test]
@@ -1455,4 +1487,33 @@ fn a_case_of_a_type_the_value_never_is_cant_match() {
                 case .Worse: stdout.print(0)
     ";
     assert_eq!(problems(taken), Vec::<String>::new());
+}
+
+/// `why is Bad` of a failure that's one of two said it was "always a Bad | Worse".
+#[test]
+fn a_failure_of_several_errors_is_told_apart_by_a_match() {
+    let program = "
+        error Bad:
+            row: int
+
+        error Worse:
+            code: int
+
+        def run(n: int) -> int fails Bad | Worse:
+            if n == 1: fail Bad(1)
+            if n == 2: fail Worse(2)
+            return n
+
+        def main(stdout: Stdout):
+            got = run(3) except why:
+                if why is Bad: stdout.print('bad')
+                stdout.print(why)
+                return
+            stdout.print(got)
+    ";
+    assert_eq!(problems(program), ["`is Bad` can't tell which failure this is @ why"]);
+    assert_eq!(
+        helps(program),
+        ["ask with a `match` and `case Bad():`, or put the `case` right under `except why:`"]
+    );
 }

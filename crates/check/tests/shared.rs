@@ -1597,3 +1597,244 @@ fn a_task_cant_take_a_function_that_captures_a_generator() {
     let items = "    items = list(g)\n    step: () -> int = () => sum(items)\n";
     assert_eq!(problems(&around(items)), Vec::<String>::new());
 }
+
+/// Two shared numbers, `count` and `held`, a function that takes `count`'s lock, and a type whose
+/// own methods all do.
+const TALLY: &str = "def act(count: shared int) -> int:
+    lock count as ref now:
+        now += 1
+        return now
+
+struct Tally:
+    count: shared int
+    size: int
+
+    def count_now(self) -> int: return act(self.count)
+    def ==(self, other: Tally) -> bool: return act(self.count) == 1
+    def <(self, other: Tally) -> bool: return act(self.count) == act(other.count)
+    def +(self, other: Tally) -> int: return act(self.count)
+    def [](self, at: int) -> int: return at + act(self.count)
+    def []=(ref self, at: int, given: int): _ = act(self.count) + at + given
+    def in(self, at: int) -> bool: return at == act(self.count)
+    def iter(self) -> Iterator[int]:
+        yield act(self.count)
+
+struct Pair:
+    left: Tally
+
+def readings(count: shared int) -> Iterator[int]:
+    yield act(count)
+
+def numbers(top: int) -> Iterator[int]:
+    for each in range(top): yield each
+
+def doubled(items: Iterator[int]) -> Iterator[int]:
+    for each in items: yield each * 2
+
+def mapped(items: list[int], call: (int) -> int) -> Iterator[int]:
+    for each in items: yield call(each)
+
+def into(items: Iterator[int], held: shared int):
+    lock held as ref now:
+        for each in items: now += each
+
+def main():
+    shared count = 0
+    shared held = 0
+    mut one = Tally(count=count, size=1)
+    two = Tally(count=count, size=1)
+";
+
+/// The first thing wrong with `lines` at the end of `main` in `TALLY`'s program.
+fn tallied(lines: &str) -> Option<String> {
+    let lines = lines.lines().map(|line| format!("    {line}\n")).collect::<Vec<_>>().concat();
+    problems(&format!("{TALLY}{lines}")).into_iter().next()
+}
+
+/// A type's own operators, and what runs them, as `sorted` does its `<`, are calls: one that takes
+/// a lock is refused inside another, and so is one of a value inside what's compared.
+#[test]
+fn an_operator_that_takes_a_lock_is_refused_inside_one() {
+    let ways = [
+        ("+", "n += one + two"),
+        ("[]", "n += one[1]"),
+        ("[]=", "one[1] = 2"),
+        ("in", "n = 1 if 1 in one else 2"),
+        ("iter", "for each in one: n += each"),
+        ("<", "n = 1 if one >= two else 2"),
+        ("<", "n = 1 if [one] < [two] else 2"),
+        ("<", "n = len(sorted([one, two]))"),
+        ("<", "n = max([one, two]).size"),
+        ("<", "n = min(one, two).size"),
+        ("<", "mut both = [one, two]\n    both.sort()\n    n = len(both)"),
+        ("<", "n = len(sorted([1, 2], key=_ => two))"),
+    ];
+    for (operator, way) in ways {
+        let said = tallied(&format!("lock held as ref n:\n    {way}"));
+        let expected = format!("`{operator}` takes `count`'s lock while `n` is locked");
+        assert!(said.as_ref().is_some_and(|said| said.starts_with(&expected)), "{way}: {said:?}");
+        assert_eq!(
+            tallied(&format!("mut n = 0\n{}\n_ = n + one.count_now()", way.replace("\n    ", "\n"))),
+            None,
+            "{way}"
+        );
+    }
+}
+
+/// Showing a `shared` value takes its lock, so nothing called inside a lock does: not a function,
+/// an arrow function, a generator, or a generic one given something that holds one.
+#[test]
+fn what_shows_a_shared_value_isnt_called_inside_a_lock() {
+    let program = |call: &str, inside: bool| {
+        let indent = if inside { "lock gate as ref held:\n        held += 1\n        " } else { "" };
+        [
+            "struct Kit:\n    count: shared int\n    size: int\n\n",
+            "struct Box[T]:\n    item: T\n\n    def text(self) -> str: return f\"{self.item}\"\n    def size(self) -> int: return 1\n\n",
+            "struct Named:\n    count: shared int\n\n    def str(self, ref out: StrWriter): out.write(\"named\")\n\n",
+            "struct Reads:\n    count: shared int\n\n    def str(self, ref out: StrWriter):\n        lock self.count as now: out.write(str(now))\n\n",
+            "def plain(count: shared int) -> str: return f\"{count}\"\n\n",
+            "def deep(count: shared int) -> str: return plain(count)\n\n",
+            "def shown[T](given: T) -> str: return f\"{given}\"\n\n",
+            "def shown_deep[T](given: T) -> str: return shown([given])\n\n",
+            "def same[T](given: T) -> T: return given\n\n",
+            "def run(go: () -> str) -> str: return go()\n\n",
+            "def under[T](given: T, gate: shared int) -> str:\n    lock gate as ref held:\n        held += 1\n        return shown(given)\n\n",
+            "def texts(kit: Kit) -> Iterator[str]:\n    yield f\"{kit}\"\n\n",
+            "def main(stdout: Stdout):\n    shared count = 1\n    shared gate = 1\n    kit = Kit(count=count, size=1)\n    named = Named(count=count)\n    reads = Reads(count=count)\n    later = () => f\"{count}\"\n    ",
+            indent,
+            "stdout.print(",
+            call,
+            ")\n    stdout.print(kit, named, reads, later(), under(1, gate))\n",
+        ]
+        .concat()
+    };
+    for call in [
+        "plain(count)",
+        "deep(count)",
+        "shown(kit)",
+        "shown_deep(kit)",
+        "shown(Box(item=kit))",
+        "shown(reads)",
+        "Box(item=kit).text()",
+        "run(() => plain(count))",
+        "run(() => shown(kit))",
+        "run(later)",
+        "later()",
+        "\", \".join(texts(kit))",
+    ] {
+        assert_eq!(problems(&program(call, false)), Vec::<String>::new(), "{call}");
+        let said = problems(&program(call, true));
+        assert!(said.iter().any(|said| said.contains("while `held` is locked")), "{call}: {said:?}");
+    }
+    for call in [
+        "shown(1)",
+        "shown([kit.size])",
+        "Box(item=1).text()",
+        "Box(item=kit).size()",
+        "same(kit).size",
+        "shown(named)",
+    ] {
+        assert_eq!(problems(&program(call, true)), Vec::<String>::new(), "{call}");
+    }
+    for call in ["under(kit, gate)", "under([count], gate)", "under(reads, gate)"] {
+        let said = problems(&program(call, false));
+        assert!(said.iter().any(|said| said.contains("while `held` is locked")), "{call}: {said:?}");
+    }
+}
+
+/// `==` too, where a type with its own is compared or looked for. One that holds a
+/// `shared` value isn't compared at all, so this one waits.
+#[test]
+fn an_equality_that_waits_is_refused_inside_a_lock() {
+    for way in ["one == two", "one != two", "one in [two]"] {
+        let program = |lock: &str, indent: &str| {
+            format!(
+                "struct Slow:\n    clock: Clock\n\n    def ==(self, other: Slow) -> bool:\n        self.clock.sleep(1ms)\n        return True\n\n\
+                 def main(stdout: Stdout, clock: Clock):\n    shared held = 0\n    one = Slow(clock=clock)\n    two = Slow(clock=clock)\n{lock}    {indent}stdout.print({way})\n    lock held: stdout.print(held)\n"
+            )
+        };
+        let said = problems(&program("    lock held:\n", "    "));
+        assert!(
+            said.len() == 1 && said[0].starts_with("`==` waits on `Clock.sleep` while `held` is locked"),
+            "{way}: {said:?}"
+        );
+        assert_eq!(problems(&program("", "")), [""; 0], "{way}");
+    }
+}
+
+/// A generator does nothing where it's made, and its body runs where it's looped over: inside a
+/// lock, whatever a name or a parameter holding one does is judged as a call there is, and what's
+/// worked out when it was made isn't.
+#[test]
+fn a_generator_that_takes_a_lock_isnt_looped_over_inside_one() {
+    let refused = [
+        "late = readings(count)\nlock held as ref n: n = sum(late)",
+        "late = (act(count) for _ in range(2))\nlock held as ref n: n = sum(late)",
+        "late = readings(count)\nlater = (each for each in late)\nlock held as ref n: n = sum(later)",
+        "late = doubled(doubled(readings(count)))\nlock held as ref n: n = sum(late)",
+        "late = mapped([1], each => each + act(count))\nlock held as ref n: n = sum(late)",
+        "late = readings(count)\nadd = () => sum(late)\nlock held as ref n: n = add()",
+        "late = readings(count)\ndef add() -> int: return sum(late)\nlock held as ref n: n = add()",
+        "late = readings(count)\ninto(late, held)",
+        "into(doubled(readings(count)), held)",
+    ];
+    for way in refused {
+        let said = tallied(way);
+        assert!(said.as_ref().is_some_and(|said| said.contains("takes `count`'s lock")), "{way}: {said:?}");
+    }
+    let fine = [
+        "late = numbers(act(count))\nlock held as ref n: n = sum(late)",
+        "late = (each for each in numbers(act(count)))\nlock held as ref n: n = sum(late)",
+        "late = numbers(1 + sum(readings(count)))\nlock held as ref n: n = sum(late)",
+        "late = mapped([act(count)], each => each + 1)\nlock held as ref n: n = sum(late)",
+        "all = list(readings(count))\nlock held as ref n: n = sum(all)",
+        "into(doubled(numbers(act(count))), held)",
+    ];
+    for way in fine {
+        assert_eq!(tallied(way), None, "{way}");
+    }
+}
+
+/// `shared names = []` holds what's put in it later, as a plain list does, and is held to what a
+/// `shared` value can hold once that's known.
+#[test]
+fn a_shared_value_made_empty_holds_whats_put_in_it() {
+    let program = |made: &str, put: &str| {
+        format!(
+            "def lines() -> Iterator[int]:\n    yield 1\n\ndef same[T](item: T) -> T:\n    return item\n\n\
+             def main(stdout: Stdout):\n    shared names = {made}\n    lock names as ref held:\n        {put}\n    \
+             stdout.print(1)\n"
+        )
+    };
+    let good = [
+        ("[]", "held.append(1)"),
+        ("set()", "held.add(\"a\")"),
+        ("{}", "held[1] = 2.5"),
+        ("None", "held = 5"),
+    ];
+    for (made, put) in good {
+        assert_eq!(problems(&program(made, put)), Vec::<String>::new(), "{put}");
+    }
+    assert_eq!(
+        problems(&program("[]", "held.append(lines())")),
+        ["a `shared` value can't hold a generator yet @ []"]
+    );
+    assert_eq!(
+        problems(&program("[]", "held.append(same)")),
+        ["a `shared` value can't hold `same`, which has a type parameter or a `ref` parameter @ []"]
+    );
+    assert_eq!(
+        helps(&program("[]", "stdout.print(len(held))")),
+        ["write its type in the value, like `shared names = list[int]()`"]
+    );
+}
+
+/// A plain value where a `shared` one goes is told how to make one.
+#[test]
+fn a_plain_value_where_a_shared_one_goes_says_how_to_make_one() {
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    names: shared list[str] = [\"a\"]\n    stdout.print(names)\n"),
+        ["a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
+          `shared scores = ...`, and give that name here"]
+    );
+}

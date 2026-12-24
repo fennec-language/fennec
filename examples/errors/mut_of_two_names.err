@@ -1,0 +1,7 @@
+error: `mut` declares one name at a time
+ --> examples/errors/mut_of_two_names.fen:2:12
+  |
+2 |     mut low, high = 0, 10
+  |            ^
+  |
+  = help: give each its own line, as `mut low = 0`, then `mut high = 10`

@@ -940,8 +940,14 @@ enum BodyRead:
     Refused(status: int, reason: str)
 
 ## A request's body, as long as its `content-length`, `written`, says, read a piece at a time
-## under the room every server's bodies have, as `read_pieces` reads it.
-def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRead fails NetError:
+## under the room every server's bodies have, as `read_pieces` reads it. A client that `waits` is
+## told to go on first.
+def read_body(
+    connection: Connection,
+    written: str,
+    waits: bool,
+    timeout: Duration,
+) -> BodyRead fails NetError:
     if not only_digits(written):
         return .Refused(status=400, reason="the content length isn't a number")
     length = int(written) except InvalidValue(): return .Refused(
@@ -949,12 +955,18 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
         reason="the content length isn't a number",
     )
     if length > MOST_BODY: return .Refused(status=413, reason="the body is too big")
+    if waits and length > 0:
+        connection.write(GO_ON, timeout=timeout)?
     mut body = bytes([])
     pieces = read_pieces(connection, ref body, length, timeout)?
     match pieces:
         case .All: return .Read(body=body)
         case .NoRoom: return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
         case .Ended: return .Refused(status=400, reason="the body ended early")
+
+## What a client that sent `expect: 100-continue` waits for before it sends the body, as curl does
+## with one over 1 MB: left without it, it sends the body a second later.
+GO_ON = "HTTP/1.1 100 Continue\r\n\r\n"
 
 ## The most of a body read at once, and so the most room it takes for bytes that haven't come.
 BODY_PIECE = 65_536
@@ -994,17 +1006,19 @@ def read_pieces(
 ## `coding`, as a request of HTTP `version` may frame it. Both, or a coding that isn't plainly
 ## `chunked`, is where two servers in a row disagree on where the body ends: one goes by the
 ## length and one by the chunks, and a request hides in what's left. HTTP/1.0 has no
-## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1).
+## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1). A client that `waits` is
+## told to go on once its framing is taken, so one whose body would be refused never sends it.
 def framed_body(
     connection: Connection,
     version: str,
     written: str?,
     coding: str?,
+    waits: bool,
     timeout: Duration,
 ) -> BodyRead fails NetError:
     if coding is None:
         if written is None: return .Read(body=bytes([]))
-        return read_body(connection, written, timeout)?
+        return read_body(connection, written, waits, timeout)?
     if written is not None:
         return .Refused(status=400, reason="there's both a transfer-encoding and a content-length")
     if version != "HTTP/1.1":
@@ -1015,6 +1029,8 @@ def framed_body(
             return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
         case .Unframed:
             return .Refused(status=400, reason="a request's transfer-encoding ends with `chunked`")
+    if waits:
+        connection.write(GO_ON, timeout=timeout)?
     read = read_chunked(connection, timeout) except error:
         match error:
             case .Other(reason=reason):
@@ -1237,12 +1253,19 @@ def read_request(
     # apart, and has a request without it refused (RFC 9112, 3.2).
     if start_line.version == "HTTP/1.1" and "host" not in headers:
         return .Bad(status=400, reason="an HTTP/1.1 request has a `host` header")
+    # Only a request with a body can wait to send it, so no other looks for the header.
+    waits = (
+        (sent_length is not None or coding is not None)
+        and start_line.version == "HTTP/1.1"
+        and (headers.get("expect") else "").lower() == "100-continue"
+    )
     mut body = bytes([])
     match framed_body(
         connection,
         start_line.version,
         written=sent_length,
         coding=coding,
+        waits=waits,
         timeout=timeout,
     )?:
         case .Read(read): body = read
@@ -1521,7 +1544,10 @@ def only_digits(text: str) -> bool:
 ## Writes a response, saying the connection closes after it when it does, and that it stays when
 ## `says_kept`. The answer to a `HEAD` says how long its body is and doesn't send it. Each of
 ## `set_cookies` is a `set-cookie` header of its own. A header that can't be written, as a value
-## from outside with a line break would start a header of its own, makes it a 500 instead.
+## from outside with a line break would start a header of its own, makes it a 500 instead. So does
+## a status that can't end a request: a client waits for more after one below 200, and reads three
+## digits. A 204 and a 304 never have a body, so what one was given is left out: a client would
+## take it for the start of the next response.
 def write_response(
     connection: Connection,
     response: Response,
@@ -1546,16 +1572,23 @@ def write_response(
         refused = Response(status=500, body="a response header can't be written".encode())
         write_response(connection, refused, keep, head_only, timeout, says_kept=says_kept)?
         return
-    if keep and says_kept:
-        head += f"content-length: {len(response.body)}\r\nconnection: keep-alive\r\n\r\n"
-    elif keep:
-        head += f"content-length: {len(response.body)}\r\n\r\n"
+    if not 200 <= response.status <= 999:
+        refused = Response(status=500, body="a response's status can't be written".encode())
+        write_response(connection, refused, keep, head_only, timeout, says_kept=says_kept)?
+        return
+    has_body = response.status != 204 and response.status != 304
+    if has_body:
+        head += f"content-length: {len(response.body)}\r\n"
+    if not keep:
+        head += "connection: close\r\n\r\n"
+    elif says_kept:
+        head += "connection: keep-alive\r\n\r\n"
     else:
-        head += f"content-length: {len(response.body)}\r\nconnection: close\r\n\r\n"
+        head += "\r\n"
     # The head and the body in one write, so a small response goes in one packet: written apart,
     # the body waits for the client to acknowledge the head, which it may hold back for 40 ms. The
     # runtime joins them as it writes, so no block is made for the head's bytes or the two joined.
-    if len(response.body) > 0 and not head_only:
+    if has_body and len(response.body) > 0 and not head_only:
         connection._write_parts(head, response.body, timeout=timeout)?
     else:
         connection.write(head, timeout=timeout)?

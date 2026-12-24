@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    mut letters = ["a", "b", "c"]
+    letters[0:2] = ["x"]
+    stdout.print(letters)

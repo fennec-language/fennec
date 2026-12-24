@@ -33,6 +33,11 @@ impl Parser {
     pub(super) fn match_expr(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.advance().span;
         let subject = self.or_expr()?;
+        if self.at_kw(Kw::Else) {
+            return Err(self
+                .unexpected("`:`")
+                .with_help("put what's matched in brackets, as `match (names.get(key) else other):`"));
+        }
         self.expect_p(Punct::Colon)?;
         // Inside brackets a line's end and its indent aren't read, so `case` comes right after `:`.
         if self.at_soft("case") {
@@ -131,6 +136,11 @@ impl Parser {
                 self.expect_p(Punct::RParen)?;
                 Ok(Pattern::Tuple(items))
             }
+            Tok::P(Punct::LBracket) => {
+                let message = "a `case` can't look at a list's items";
+                Err(Diagnostic::new(message, token.span)
+                    .with_help("ask with `if`, as `if len(words) == 2 and words[0] == \"go\":`"))
+            }
             _ => {
                 self.pos -= 1;
                 Err(self.unexpected("a pattern"))
@@ -146,6 +156,11 @@ impl Parser {
         if self.eat_p(Punct::LParen) {
             while !self.at_p(Punct::RParen) {
                 let start = self.span();
+                if self.at_p(Punct::Dot) && matches!(self.peek_at(1), Tok::P(Punct::Dot)) {
+                    let message = "a pattern doesn't say it leaves fields out";
+                    let help = "name the fields you want, as `case .Moved(x=x):`, or take the brackets off to match the case whatever it holds, as `case .Moved:`";
+                    return Err(Diagnostic::new(message, start).with_help(help));
+                }
                 let named =
                     matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::P(Punct::Assign));
                 if !args.is_empty() && named == fields.is_empty() {

@@ -27,7 +27,9 @@ impl FnCx<'_> {
         }
         self.not_a_secret(ty, how, at);
         self.no_handle_shown(ty, how, at);
-        let _ = self.shown_in_lock(ty, how, at);
+        if !self.shown_in_lock(ty, how, at) {
+            self.note_run_inside(ty, "str", at);
+        }
     }
 
     /// A handle has no text (`values.rs`), and nor has what holds one, so neither is shown, but a
@@ -101,7 +103,9 @@ impl FnCx<'_> {
             }
         } else if *ty == Type::named("Stderr") && matches!(method, "print" | "write") {
             for (given, at) in given {
-                let _ = self.shown_in_lock(given, "printing this", *at);
+                if !self.shown_in_lock(given, "printing this", *at) {
+                    self.note_run_inside(given, "str", *at);
+                }
             }
         }
     }

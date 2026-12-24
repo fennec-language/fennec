@@ -1459,3 +1459,32 @@ fn a_type_saves_by_hand_when_anything_it_holds_writes_its_own_serialize() {
         assert!(!signatures.saves_by_hand(&ty), "{ty}");
     }
 }
+
+/// One passed the check, then stopped the build.
+#[test]
+fn a_nested_generator_doesnt_call_itself() {
+    let program = "
+        def main(stdout: Stdout):
+            def down(n: int) -> Iterator[int]:
+                yield n
+                if n > 0:
+                    for each in down(n - 1): yield each
+            stdout.print(list(down(3)))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "a generator inside a function can't call itself, as `down` does @ def down(n: int) -> Iterator[int]"
+        ]
+    );
+}
+
+/// One was a closure with no one type to be built as: it passed the check, then stopped the build.
+#[test]
+fn a_nested_function_has_no_type_parameters() {
+    let program = "def main(stdout: Stdout):\n    def same[T](value: T) -> T: return value\n    stdout.print(same(1))\n";
+    assert_eq!(
+        problems(program),
+        ["a function inside another can't have type parameters, as `same` does @ def same[T](value: T) -> T"]
+    );
+}

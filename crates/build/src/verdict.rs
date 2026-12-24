@@ -48,7 +48,13 @@ pub fn rows<'i>(items: impl Iterator<Item = &'i Item>) -> Vec<Row> {
             Item::Extend(extension) => extension.methods.iter().collect(),
             _ => Vec::new(),
         };
-        let signatures: Vec<Hash> = methods.into_iter().map(signature).collect();
+        // What an extension's parameters are bound to says which values have its methods.
+        let bounds = if let Item::Extend(extension) = item { Some(&extension.generics) } else { None };
+        let signatures: Vec<Hash> = methods
+            .into_iter()
+            .map(signature)
+            .map(|own| bounds.map_or(own, |bounds| tree_hash(&(bounds, &own.to_string()))))
+            .collect();
         // A type's own entry comes first, then its methods in order, or there's only a function.
         let first_method = keyed.len() - signatures.len();
         for (at, (key, hash)) in keyed.into_iter().enumerate() {
@@ -253,6 +259,17 @@ mod tests {
         }
         let added = format!("{SOURCE}\ndef g() -> int:\n    1\n");
         assert_eq!(changed(&added), None, "a new function");
+    }
+
+    /// What a type's or an extension's parameters are bound to says what may use it.
+    #[test]
+    fn a_changed_bound_gives_up() {
+        let source = "struct Pair[T: Eq]:\n    left: T\n\nextend Row[T: Eq]:\n    def first(self) -> int:\n        return 1\n";
+        for (from, to) in [("Pair[T: Eq]", "Pair[T: Ordered]"), ("Row[T: Eq]", "Row[T: Ordered]")] {
+            assert_eq!(changed_bodies(&of(source), &of(&source.replace(from, to))), None, "{to}");
+        }
+        let edited = source.replace("return 1", "return 2");
+        assert_eq!(changed_bodies(&of(source), &of(&edited)), Some(vec!["def Row.first".to_owned()]));
     }
 
     #[test]

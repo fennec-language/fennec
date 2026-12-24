@@ -138,6 +138,10 @@ impl FnCx<'_> {
                 let ty = self.expr(expr);
                 if always_leaves(expr) { Flow::exit() } else { Flow { ty, exits: false } }
             }
+            StmtKind::Assign { value, .. } if crate::only_checked(stmt) => {
+                self.stands_for(value);
+                Flow::unit()
+            }
             StmtKind::Assign { target, value, ty: Some(written), .. }
                 if written.name == fennec_syntax::REF && written.args.is_empty() =>
             {
@@ -505,8 +509,10 @@ impl FnCx<'_> {
         for counting in ["len", "is_live"] {
             if let Some((counted, _)) = self.checker.program.method(name, counting) {
                 let _ = self.method_signature(&ty, &counted);
+                self.note_lock_call(&counted, counting, span);
             }
         }
+        self.note_lock_call(&key, "[]", span);
         self.method_signature(&ty, &key).map(|signature| signature.returns)
     }
 
@@ -574,7 +580,7 @@ impl FnCx<'_> {
             item
         };
         self.bind_looped(names, (iter, &item), is_mut, span);
-        self.lent_loop(names, iter);
+        self.lent_loop(is_mut, iter);
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.ref_loops.push((names.to_vec(), written));
         self.loop_body(body);
@@ -646,6 +652,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(key, key_ty, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
+        self.lent_loop(true, iter);
         self.loop_body(body);
         self.pop();
         let after = self.snapshot();
@@ -742,6 +749,7 @@ impl FnCx<'_> {
         self.push(false);
         self.declare_as(at, Type::Int, false, Origin::Loop, span);
         self.declare_as(item, item_ty, true, Origin::Loop, span);
+        self.lent_loop(true, iter);
         self.loop_body(body);
         self.pop();
         let after = self.snapshot();
@@ -762,14 +770,24 @@ impl FnCx<'_> {
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
-            let pairs = match over.type_name() {
-                Some("SortedMap") => true,
-                _ => matches!(over, Type::Dict(..)),
+            let place = crate::loops::place_text(iter);
+            let names_text = names.join(", ");
+            let told = match (&over, over.type_name()) {
+                (Type::Dict(..), _) | (_, Some("SortedMap")) => Some((
+                    format!("a loop over {} gives its keys, one name each", crate::types::a(&over)),
+                    format!("go over both with `for {names_text} in {place}.items()`"),
+                )),
+                (Type::Table(_), _) => Some((
+                    format!("a loop over {} gives its items, one name each", crate::types::a(&over)),
+                    format!("go over each `Id` and its item with `for {names_text} in {place}.items()`"),
+                )),
+                (Type::List(held) | Type::Set(held) | Type::Array(held, _), _) => Some((
+                    format!("can't unpack {} into 2 names", crate::types::a(held)),
+                    format!("to count them, write `for {names_text} in enumerate({place})`"),
+                )),
+                _ => None,
             };
-            if pairs {
-                let place = crate::loops::place_text(iter);
-                let message = format!("a loop over {} gives its keys, one name each", crate::types::a(&over));
-                let help = format!("go over both with `for {} in {place}.items()`", names.join(", "));
+            if let Some((message, help)) = told {
                 self.error(Diagnostic::new(message, iter.span).with_help(help));
                 self.bind_names(names, &Type::Unknown, is_mut, (iter.span, span));
                 return;
@@ -803,15 +821,24 @@ impl FnCx<'_> {
             Type::Unknown => {}
             Type::Var(_) => {
                 let parts: Vec<Type> =
-                    (0..count).map(|_| self.checker.fresh(span, crate::infer::Hole::Unpacked)).collect();
+                    (0..count).map(|at| self.checker.fresh(span, crate::infer::Hole::Unpacked(at))).collect();
                 let tuple = Type::Tuple(parts.clone());
                 self.checker.fits(ty, &tuple);
                 return parts;
             }
-            other => self.error(Diagnostic::new(
-                format!("can't unpack {} into {count} names", article(&other.kind())),
-                span,
-            )),
+            other => {
+                let message = format!("can't unpack {} into {count} names", article(&other.kind()));
+                let problem = Diagnostic::new(message, span);
+                self.error(match other {
+                    Type::List(_) | Type::Array(..) => {
+                        problem.with_help("take its items one at a time, as `first = items[0]`")
+                    }
+                    Type::Named(_) | Type::Generic(..) => {
+                        problem.with_help("read its fields by name, as `spot.x`")
+                    }
+                    _ => problem,
+                });
+            }
         }
         vec![Type::Unknown; count]
     }
@@ -854,7 +881,7 @@ impl FnCx<'_> {
             self.discarded.insert((value.span.start, value.span.end));
         }
         let reported = self.reported;
-        self.assign(target, op, value, declare_mut, ty);
+        self.making(value, |cx| cx.assign(target, op, value, declare_mut, ty));
         if discarded {
             self.discarded.remove(&(value.span.start, value.span.end));
         }
@@ -863,6 +890,7 @@ impl FnCx<'_> {
             self.kept_as_a_value(target, value);
         }
         self.keep_function_value(target, value);
+        self.keep_generator(target, value);
         self.note_function_value(target, value);
     }
 
@@ -925,6 +953,11 @@ impl FnCx<'_> {
         let mut around = false;
         for name in reads.iter().filter(|name| !own.contains(name)) {
             let Some((ty, _)) = self.lookup(name) else { continue };
+            // A generator from around it is run wherever the nested function is, if it loops over it.
+            if let Some(generator) = self.local_generator(name) {
+                self.checker.values.captured_arrows.push((key.to_owned(), generator));
+                continue;
+            }
             if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
                 continue;
             }
@@ -945,6 +978,36 @@ impl FnCx<'_> {
         }
     }
 
+    /// Refuses what a function inside another can't be: each passes the check, and the build has
+    /// no closure to make of it.
+    fn not_inside(&mut self, def: &FnDef, reads: &[String]) {
+        // A closure is of one type, so one with type parameters has nothing to be built as.
+        if !def.generics.is_empty() {
+            let message =
+                format!("a function inside another can't have type parameters, as `{}` does", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, or write the types it takes here"),
+            );
+        }
+        // A source is written in where its `with` is, whose names aren't the ones it reads.
+        if def.ret.as_ref().is_some_and(|ret| ret.name == crate::lend::WITH) {
+            let message = format!("a function inside another can't be a `with` source, as `{}` is", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, with what it reads as its parameters"),
+            );
+        }
+        // A generator holds what it reads, and can't hold itself.
+        if fennec_syntax::fuse::has_yield(&def.body) && reads.contains(&def.name) {
+            let message = format!("a generator inside a function can't call itself, as `{}` does", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, with what it reads as its parameters"),
+            );
+        }
+    }
+
     fn nested(&mut self, def: &FnDef) {
         let own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
         let reads: Vec<String> =
@@ -961,6 +1024,7 @@ impl FnCx<'_> {
             );
             self.error(Diagnostic::new(message, def.span).with_help("call it something else"));
         }
+        self.not_inside(def, &reads);
         self.captured_values(&reads, &own, &key);
         let mut captured = self.visible();
         let function = Type::Function(key.clone());
@@ -973,13 +1037,18 @@ impl FnCx<'_> {
             mut_at: None,
             to_every: false,
             param_of: None,
+            stands_at: Vec::new(),
             arrow: None,
             alias: None,
+            generator: None,
         });
         let report = self.report;
         let inherited = self.generics.clone();
         let handed = self.checker.generators_handed_up.len();
-        self.checker.check_nested(&key, def, captured, !report, inherited);
+        let around = self.checker.around.len();
+        self.checker.around.extend(self.assigned.iter().chain(&self.written).cloned());
+        self.checker.check_nested(&key, def, &captured, !report, inherited);
+        self.checker.around.truncate(around);
         // What it couldn't tell about a name of this function's, this function looks at again.
         let handed_up: Vec<_> = self.checker.generators_handed_up.drain(handed..).collect();
         self.pending_generators.extend(handed_up);
@@ -991,7 +1060,8 @@ impl FnCx<'_> {
     pub(crate) fn condition(&mut self, cond: &Expr, keyword: &str) {
         let ty = self.expr(cond);
         if !self.checker.fits(&Type::Bool, &ty) {
-            self.error(crate::messages::not_bool(keyword, &ty, (cond, cond.span)));
+            let counted = self.counted(&ty);
+            self.error(crate::messages::not_bool(keyword, (&ty, counted), (cond, cond.span)));
         }
     }
 }
@@ -1060,11 +1130,11 @@ pub(crate) fn changed_path(expr: &Expr) -> Option<String> {
 }
 
 /// Whether a path is a place a name stood for before it was written in, which is what a check of
-/// that name narrows: an item a `ref` name was, as `row.[item__place9_0]`, or what a `lock` holds,
-/// as `held__lock.value`.
+/// that name narrows: a field or an item a `ref` name was, as `held.@at` and `row.[item__place9_0]`,
+/// or what a `lock` holds, as `held__lock.value`.
 pub(crate) fn stands_for_name(path: &str) -> bool {
     match path.rsplit_once('.') {
-        Some((_, last)) if last.starts_with('[') => true,
+        Some((_, last)) if last.starts_with(['[', '@']) => true,
         Some((root, "value")) => {
             crate::lend_lowering::before_hidden(root).ends_with(crate::lock_lowering::HELD)
         }
@@ -1091,17 +1161,21 @@ pub(crate) fn checked_places(cond: &Expr) -> Vec<&Expr> {
 
 /// A name, or a path of fields from one: `player.weapon`. An item is a step of one only where a
 /// `ref` name stood for it before it was written in (`ref_lowering`), as `row.[item__place9_0]`:
-/// one a program reaches by an index of its own can be another by the next time it does.
+/// one a program reaches by an index of its own can be another by the next time it does. A field a
+/// `ref` name stood for is a step of its own too, as `held.@at`: what the name was known to hold is
+/// kept apart from what a check of `held.at` itself shows.
 pub(crate) fn path(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Name(name) => Some(name.clone()),
         ExprKind::Attr { object, name, optional: false } => {
-            path(object).map(|object| format!("{object}.{name}"))
+            let named = if crate::ref_lowering::stood_for(expr.span) { "@" } else { "" };
+            path(object).map(|object| format!("{object}.{named}{name}"))
         }
         ExprKind::Index { object, index } if crate::compiler_written(expr.span) => {
             let at = match &index.kind {
                 ExprKind::Name(name) if name.contains("__") => name.clone(),
                 ExprKind::Int(at) => at.to_string(),
+                ExprKind::Str(at) => format!("{at:?}"),
                 _ => return None,
             };
             path(object).map(|object| format!("{object}.[{at}]"))

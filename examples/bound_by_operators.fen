@@ -1,0 +1,44 @@
+## A type parameter bound to an interface of nothing but operators, so numbers of any kind go in.
+
+interface Number:
+    def +(self, other: Self) -> Self
+    def *(self, other: Self) -> Self
+
+## An amount of money, in cents.
+struct Money:
+    cents = 0
+
+    def +(self, other: Money) -> Money:
+        return Money(self.cents + other.cents)
+
+    def *(self, other: Money) -> Money:
+        return Money(self.cents * other.cents // 100)
+
+struct Pair[T: Number]:
+    left: T
+    right: T
+
+    def squares(self) -> T:
+        return self.left * self.left + self.right * self.right
+
+struct Row[T]:
+    items: list[T]
+
+extend Row[T: Number]:
+    def total(self) -> T?:
+        mut total: T? = None
+        for item in self.items:
+            total = item if total is None else total + item
+        return total
+
+def main(stdout: Stdout):
+    stdout.print(
+        Pair(3, 4).squares(),
+        Pair(0.5, 2.0).squares(),
+        Pair(Money(150), Money(200)).squares(),
+    )
+    stdout.print(
+        Row([1, 2, 3]).total(),
+        Row([Money(5), Money(6)]).total(),
+        Row(list[int]()).total(),
+    )

@@ -462,8 +462,17 @@ impl Lowering<'_> {
             self.current = then;
         }
         let elem = self.expr(parts.elem)?;
-        if let (CompKind::Dict, Some(value)) = (kind, parts.value) {
+        // Held as the collection's items are: what a check left of a union is tagged as the whole.
+        let (item, held) = match self.local_type(dest) {
+            Type::Dict(key, value) => (*key, Some(*value)),
+            Type::List(item) | Type::Set(item) => (*item, None),
+            other => return Err(format!("a comprehension makes {other}")),
+        };
+        let elem = self.coerce(elem, &item, parts.elem.span)?;
+        if let (CompKind::Dict, Some(value), Some(held)) = (kind, parts.value, held) {
+            let at = value.span;
             let value = self.expr(value)?;
+            let value = self.coerce(value, &held, at)?;
             self.emit(InstKind::SetIndex { object: dest, path: Vec::new(), index: elem, value }, span);
             return Ok(());
         }

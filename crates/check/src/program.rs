@@ -1029,8 +1029,10 @@ fn union_of(written: &TypeExpr, members: Vec<Type>) -> Result<Type, Diagnostic> 
         match member {
             Type::Union(inner) => flat.extend(inner.into_iter().map(|inner| (inner, at.span))),
             Type::None | Type::Optional(_) => {
+                let others = written.args.iter().filter(|arg| arg.name != "None");
+                // `int?` and the rest are told as `(int | str)?`, not `(int? | str)?`.
                 let others: Vec<String> =
-                    written.args.iter().filter(|arg| arg.name != "None").map(written_type).collect();
+                    others.map(|arg| written_type(&TypeExpr { optional: false, ..arg.clone() })).collect();
                 let without = match others.as_slice() {
                     [one] => format!("{one}?"),
                     _ => format!("({})?", others.join(" | ")),

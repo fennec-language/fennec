@@ -4,4 +4,4 @@ error: `label` returns a str, but this is an int
 2 |     return count * 2
   |            ^^^^^^^^^
   |
-  = help: return a str, or change the return type
+  = help: turn it into text with an f-string, as `f"{count}"`, or `str(count)`

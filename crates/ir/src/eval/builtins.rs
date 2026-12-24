@@ -214,6 +214,12 @@ fn changing(machine: &mut Machine<'_>, name: &str, args: &mut [Value]) -> Ran<Op
     Ok(Some((changed.0, Some(changed.1))))
 }
 
+/// Whether a character is whitespace: Unicode's, and the four separators from 28 to 31, which
+/// Python counts too.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
 /// The plain methods of strs.
 fn strs(machine: &mut Machine<'_>, name: &str, args: &[Value]) -> Ran<Called> {
     let Some((Value::Str(text), rest)) = args.split_first() else {
@@ -222,9 +228,9 @@ fn strs(machine: &mut Machine<'_>, name: &str, args: &[Value]) -> Ran<Called> {
     let value = match (name, rest) {
         ("str.upper", []) => Value::str(&text.to_uppercase()),
         ("str.lower", []) => Value::str(&text.to_lowercase()),
-        ("str.strip", []) => Value::str(text.trim()),
-        ("str.lstrip", []) => Value::str(text.trim_start()),
-        ("str.rstrip", []) => Value::str(text.trim_end()),
+        ("str.strip", []) => Value::str(text.trim_matches(is_space)),
+        ("str.lstrip", []) => Value::str(text.trim_start_matches(is_space)),
+        ("str.rstrip", []) => Value::str(text.trim_end_matches(is_space)),
         ("str.strip", [Value::Str(chars)]) => Value::str(text.trim_matches(|c| chars.contains(c))),
         ("str.lstrip", [Value::Str(chars)]) => Value::str(text.trim_start_matches(|c| chars.contains(c))),
         ("str.rstrip", [Value::Str(chars)]) => Value::str(text.trim_end_matches(|c| chars.contains(c))),
@@ -236,7 +242,9 @@ fn strs(machine: &mut Machine<'_>, name: &str, args: &[Value]) -> Ran<Called> {
         ("str.replace", [Value::Str(old), Value::Str(new)]) if !old.is_empty() => {
             Value::str(&text.replace(old.as_ref(), new))
         }
-        ("str.split", []) => Value::list(text.split_whitespace().map(Value::str).collect()),
+        ("str.split", []) => {
+            Value::list(text.split(is_space).filter(|part| !part.is_empty()).map(Value::str).collect())
+        }
         ("str.split", [Value::Str(by)]) if !by.is_empty() => {
             Value::list(text.split(by.as_ref()).map(Value::str).collect())
         }

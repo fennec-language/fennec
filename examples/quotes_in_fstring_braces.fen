@@ -1,0 +1,9 @@
+# A string inside an f-string's `{}` is written as it is anywhere else, with `\"` for a quote it
+# holds, however deep it is.
+def tag(text: str) -> str:
+    return f"<{text}>"
+
+def main(stdout: Stdout):
+    stdout.print(f"{tag("a \"b\" c")} and {tag("\"")}")
+    stdout.print(f"{tag(f"in {tag("\"deep\"")} {"}"}")}")
+    stdout.print(f"{"\"":>4}{["\"\"", "{\"}"][1]}")

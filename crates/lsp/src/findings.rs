@@ -103,6 +103,7 @@ pub(crate) fn of_clean(
     lints.extend(fennec_lint::stale_copies(module, sources));
     lints.extend(fennec_lint::double_lookups(module, sources));
     lints.extend(fennec_lint::self_compares(module, sources));
+    lints.extend(fennec_lint::unused_elses(module));
     lints.extend(fennec_lint::costs(costs));
     located(sources, &lints)
 }

@@ -73,8 +73,8 @@ impl FnCx<'_> {
         }
     }
 
-    /// `return value`, `yield value` or `fail value`, by `gives` ("gives back", "yields" or "fails
-    /// with"): what a `with` lent can't leave its block that way.
+    /// `return value`, `yield value`, `fail value` or `call()?`, by `gives` ("gives back", "yields", "fails
+    /// with" or "can fail with"): what a `with` lent can't leave its block that way.
     pub(crate) fn lent_not_given(&mut self, value: &Expr, ty: &Type, gives: &str) {
         if let Some(read) = self.lent_reads(value, ty).into_iter().next() {
             let message = format!("this {gives} `{}`, which its `with` lends only for its block", read.name);
@@ -82,21 +82,38 @@ impl FnCx<'_> {
         }
     }
 
-    /// `for names in iter`, its names just declared: an item of what holds what a `with` lent may
-    /// hold it too, and is held to its block as that is.
-    pub(crate) fn lent_loop(&mut self, names: &[String], iter: &Expr) {
+    /// The names just declared in the innermost scope for parts of `from`, of type `ty`: a loop's
+    /// for its items, a `case`'s for what it matched, or `except why:`'s for the failure. A part of
+    /// what holds what a `with` lent may hold it too, and is held to its block as that is.
+    pub(crate) fn lent_bound(&mut self, from: &Expr, ty: &Type) {
         if self.checker.again || !self.any_lent() {
             return;
         }
-        let iter_ty = self.recorded(iter.span).unwrap_or(Type::Unknown);
+        let names = self.innermost_names();
         let at = self.innermost_scope();
-        for read in self.lent_reads(iter, &iter_ty) {
+        for read in self.lent_reads(from, ty) {
             let reach = if read.later { Reach::Later } else { Reach::Itself };
-            for name in names {
+            for name in &names {
                 let item = self.lookup(name).map(|(item, _)| self.checker.settled(&item));
                 if item.is_some_and(|item| self.can_hold(&item, &read.lent, reach)) {
                     self.hold_lent(at, name, (read.lent.clone(), read.block));
                 }
+            }
+        }
+    }
+
+    /// `for names in iter`, or `for ref` where `is_mut`, its names just declared: an item of what
+    /// holds what a `with` lent may hold it too, and what's put in a `for ref`'s name goes into
+    /// what's looped over.
+    pub(crate) fn lent_loop(&mut self, is_mut: bool, iter: &Expr) {
+        let ty = self.recorded(iter.span).unwrap_or(Type::Unknown);
+        self.lent_bound(iter, &ty);
+        if is_mut
+            && let Some((_, looped)) = crate::loops::looped_over(iter).first()
+            && let Some(root) = crate::place::root(looped)
+        {
+            for name in self.innermost_names() {
+                self.reaches_into(&name, root);
             }
         }
     }
@@ -130,9 +147,9 @@ impl FnCx<'_> {
     /// place is made outside the block, and noted on it when it's made inside. Whether it was
     /// refused.
     fn lent_into(&mut self, place: &Expr, value: &Expr, ty: &Type, does: &str) -> bool {
-        let Some(root) = crate::place::root(place).map(str::to_owned) else { return false };
         let reads = self.lent_reads(value, ty);
-        let Some(at) = self.scope_of(&root) else { return false };
+        let reached = crate::place::root(place).and_then(|root| self.reached(root));
+        let Some((root, at)) = reached else { return false };
         let place_ty = self.recorded(place.span).map(|held| self.checker.settled(&held));
         for read in reads {
             // A place that can't hold it, as an `int` given with `ref` beside it, isn't given it.

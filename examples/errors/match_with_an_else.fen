@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    sizes = {"fox": 2}
+    match sizes.get("owl") else 0:
+        case 0: stdout.print("none")
+        case _: stdout.print("some")

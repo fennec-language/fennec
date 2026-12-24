@@ -178,6 +178,7 @@ impl Ty {
                 | Ty::List(_)
                 | Ty::Maybe(_)
                 | Ty::Block(_)
+                | Ty::Cap(_)
         )
     }
 

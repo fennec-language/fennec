@@ -103,7 +103,7 @@ struct Lexer:
             elif is_digit(c):
                 self.number(start)?
             elif is_letter(c) or c == "_":
-                self.word(start)
+                self.word(start)?
             else:
                 self.punct(start)?
         self.finish()
@@ -189,10 +189,18 @@ struct Lexer:
             self.push(.Dedent, self.pos)
         self.push(.Eof, self.pos)
 
-    def word(ref self, start: int):
+    def word(ref self, start: int) fails Diagnostic:
         while is_letter(self.peek(0)) or is_digit(self.peek(0)) or self.peek(0) == "_":
             self.pos += 1
         word = self.text(start, self.pos)
+        if self.peek(0) == "\"":
+            help = python_prefix(word)
+            if help is not None:
+                fail Diagnostic(
+                    message=f"a string can't start with `{word}`",
+                    span=self.span(start),
+                    help=help,
+                )
         if is_keyword(word):
             self.push(.Keyword(word), start)
         else:
@@ -335,7 +343,27 @@ struct Lexer:
             return Diagnostic(
                 message=f"an f-string has no `{rest}`",
                 span=Span(start=self.offset(start), end=self.offset(start) + 2),
-                help="`{name}` shows the value as `str(name)` does, and a format goes after `:`, as `{price:.2f}`",
+                help="`{name}` shows the value as `str(name)` does, `{repr(name)}` as it's written in code, and a format goes after `:`, as `{price:.2f}`",
+            )
+        if (
+            character == "!"
+            and start > 0
+            and (
+                is_letter(self.chars[start - 1])
+                or is_digit(self.chars[start - 1])
+                or self.chars[start - 1] == ")"
+            )
+        ):
+            return Diagnostic(
+                message="Fennec has no `!` after a name or a call",
+                span=one,
+                help="take out the `!`: there are no macros, and a value that may be None is used after `else`, as `name else \"nobody\"`",
+            )
+        if character == "`":
+            return Diagnostic(
+                message="a string is written in double quotes",
+                span=one,
+                help="write it in `\"`s, as `\"text\"`, with an `f` before it to put values in, as `f\"{name}\"`",
             )
         if character == "!":
             return Diagnostic(
@@ -586,8 +614,14 @@ struct Lexer:
     def escaped_quotes(self, inside: int, written: str) -> Diagnostic?:
         mut quoted = False
         mut first = None
+        mut skipped = False
         for at, c in enumerate(written):
-            if c == "\\" and first is None and not quoted and written[at + 1:at + 2] == "\"":
+            if skipped:
+                skipped = False
+            elif c == "\\" and quoted and first is None:
+                # Inside a string, `\"` is the string's own, as anywhere else.
+                skipped = True
+            elif c == "\\" and first is None and written[at + 1:at + 2] == "\"":
                 first = inside + at
             elif c == "\"":
                 quoted = not quoted
@@ -732,11 +766,20 @@ struct Lexer:
             fail self.unterminated(start)
         end, spec_start = ends
         code = self.text(code_start, spec_start else end)
-        escaped = self.escaped_quotes(code_start, code)
-        if escaped is not None: fail escaped
         self.pos = end + 1
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
         return .Code(code, self.offset(code_start), spec)
+
+## What to write for a string that starts with a letter Python has and Fennec doesn't. `None` for
+## any other word.
+def python_prefix(word: str) -> str?:
+    match word:
+        case "b" | "B": return "make bytes from text, as `\"abc\".encode()`"
+        case "rb" | "br": return "make bytes from text, as `r\"a\\b\".encode()`"
+        case "u" | "U": return "every string holds any character: leave it out"
+        case "rf" | "fr": return "write an `f` string, with each `\\` doubled"
+        case "F" | "R" | "T": return "write it as a small letter"
+        case _: return None
 
 def too_big(span: Span) -> Diagnostic:
     return Diagnostic(

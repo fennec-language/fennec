@@ -12,7 +12,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use fennec_blake3::{Hash, Hasher};
 use fennec_syntax::{
-    Expr, ExprKind, FStrPart, FnDef, Import, Item, Module, Pattern, Stmt, StmtKind, TypeDef, TypeExpr,
+    Expr, ExprKind, FStrPart, FnDef, Generic, Import, Item, Module, Pattern, Stmt, StmtKind, TypeDef,
+    TypeExpr,
 };
 
 use crate::tree::tree_hash;
@@ -169,7 +170,7 @@ impl Graph {
         uses.fields(def);
         let at = self.add(
             format!("type {}", def.name),
-            tree_hash(&(&def.name, &def.fields, &def.cases)),
+            tree_hash(&((&def.name, &def.generics), &def.fields, &def.cases)),
             uses,
             None,
         );
@@ -250,8 +251,9 @@ fn function_uses(def: &FnDef) -> Uses {
 }
 
 impl Uses {
-    /// What a type's fields and cases use.
+    /// What a type's parameters, fields and cases use.
     fn fields(&mut self, def: &TypeDef) {
+        self.bounds(&def.generics);
         for field in def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)) {
             if let Some(ty) = &field.ty {
                 self.type_expr(ty);
@@ -266,12 +268,13 @@ impl Uses {
         def.methods.iter().for_each(|method| self.function(method));
     }
 
+    /// What type parameters are bound to, as `Number` in `struct Matrix[T: Number]:`.
+    pub(crate) fn bounds(&mut self, generics: &[Generic]) {
+        generics.iter().flat_map(|generic| &generic.bounds).for_each(|bound| self.type_expr(bound));
+    }
+
     pub(crate) fn function(&mut self, def: &FnDef) {
-        for generic in &def.generics {
-            for bound in &generic.bounds {
-                self.type_expr(bound);
-            }
-        }
+        self.bounds(&def.generics);
         def.params.iter().filter_map(|param| param.ty.as_ref()).for_each(|ty| self.type_expr(ty));
         // A parameter's default, which can name a type's case, as `mode: Mode = Mode.fast` does.
         def.params.iter().filter_map(|param| param.default.as_ref()).for_each(|default| self.expr(default));

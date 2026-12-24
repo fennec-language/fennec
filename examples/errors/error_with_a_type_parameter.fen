@@ -1,0 +1,5 @@
+error Refused[T]:
+    item: T
+
+def main(stdout: Stdout):
+    stdout.print(1)

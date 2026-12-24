@@ -30,7 +30,7 @@ pub use ast::{
 pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, Kind, apply_fixes, without_kits};
 pub use doc_examples::doc_examples;
 pub use modules::{
-    Imported, SHARED_DECLARATION, dotted, exported as std_exports, importable_type,
+    Imported, SHARED_DECLARATION, SHARED_WITHIN, dotted, exported as std_exports, importable_type,
     let_programs_import_std_private_names, member as std_member, module_as_value, package_member,
     python_module, short_module, short_text, std_import, std_module, std_private_type, written_type,
 };

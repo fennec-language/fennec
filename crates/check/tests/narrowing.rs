@@ -1175,3 +1175,252 @@ fn a_case_that_cant_match_is_refused() {
         ]
     );
 }
+
+/// Types whose fields may be missing at each step, and constants of them.
+const NESTED: &str = "
+struct Theme:
+    title: str? = None
+    tags: list[str]? = None
+    count: int? = None
+
+struct Page:
+    theme: Theme? = None
+
+SHOWN = Page()
+TITLE: str? = None
+
+def cleared(ref page: Page): page.theme = None
+
+def dropped(ref tags: list[str]?): tags = None
+
+def tagged(ref tags: list[str]): tags.append('new')
+";
+
+fn with_nested(program: &str) -> Vec<String> {
+    problems(&format!("{NESTED}\n{}", crate::dedent(program)))
+}
+
+#[test]
+fn a_check_of_a_checked_field_s_own_field_is_believed() {
+    let program = "
+        def a(page: Page):
+            if page.theme is not None and page.theme.title is not None:
+                _ = page.theme.title.upper()
+            if page.theme is not None:
+                if page.theme.title is None: return
+                _ = page.theme.title.upper()
+
+        def b():
+            if SHOWN.theme is not None and SHOWN.theme.title is not None:
+                _ = SHOWN.theme.title.upper()
+            if TITLE is None: return
+            _ = TITLE.upper()
+            shout = () => TITLE.upper()
+            _ = shout()
+
+        def c(first: Page?) -> str:
+            mut page = first
+            page = None
+            if first is None: return '' if page is None else 'x'
+            page = first
+            return page.theme.title if page is not None and page.theme is not None and page.theme.title is not None else ''
+    ";
+    assert_eq!(with_nested(program), [""; 0]);
+}
+
+#[test]
+fn a_change_inside_a_checked_field_leaves_it_checked() {
+    let program = "
+        def changed(first: Theme) -> Theme:
+            mut theme = first
+            if theme.tags is not None:
+                theme.tags[0] = 'a'
+                theme.tags += ['b']
+                tagged(ref theme.tags)
+                for ref tag in theme.tags: tag += '!'
+                theme.tags.append('c')
+                theme.tags.append('d')
+                for at in range(2): theme.tags.append(theme.tags[at])
+            if theme.count is not None:
+                for _ in range(3): theme.count += 1
+            if theme.title is not None:
+                theme.title = theme.title.upper()
+            return theme
+    ";
+    assert_eq!(with_nested(program), [""; 0]);
+}
+
+#[test]
+fn what_was_learned_of_a_field_ends_where_it_might_have_changed() {
+    let program = "
+        def after(page: Page):
+            if page.theme is not None and page.theme.title is not None: pass
+            _ = page.theme.title.upper()
+
+        def replaced(first: Page):
+            mut page = first
+            if page.theme is not None and page.theme.title is not None:
+                page.theme = Theme()
+                _ = page.theme.title.upper()
+
+        def given(first: Page):
+            mut page = first
+            if page.theme is not None and page.theme.title is not None:
+                cleared(ref page)
+                _ = page.theme.title.upper()
+
+        def given_the_field(first: Theme):
+            mut theme = first
+            if theme.tags is not None:
+                dropped(ref theme.tags)
+                _ = theme.tags[0]
+
+        def round_again(first: Theme):
+            mut theme = first
+            if theme.tags is not None:
+                for _ in range(2):
+                    _ = theme.tags[0]
+                    theme.tags = None
+
+        def constant():
+            if TITLE is not None: pass
+            _ = TITLE.upper()
+
+        def not_the_constant(TITLE: str?):
+            _ = TITLE.upper()
+    ";
+    assert_eq!(
+        with_nested(program),
+        [
+            "this might be None @ page.theme.title",
+            "this might be None @ page.theme.title",
+            "this might be None @ page.theme.title",
+            "this might be None @ theme.tags[0]",
+            "this might be None @ theme.tags[0]",
+            "this might be None @ TITLE",
+            "this might be None @ TITLE",
+        ]
+    );
+}
+
+/// A `ref` name and what it stands for are one place: what changes through the name changes what
+/// a check of the place showed, however many names there are on the way.
+#[test]
+fn a_change_through_a_ref_name_changes_the_place() {
+    let program = "
+        def through_its_field(first: Page):
+            mut page = first
+            ref theme = page.theme
+            if page.theme is not None and page.theme.title is not None and theme is not None:
+                theme.title = None
+                _ = page.theme.title.upper()
+
+        def through_itself(first: Theme):
+            mut theme = first
+            ref title = theme.title
+            if theme.title is not None:
+                title = None
+                _ = theme.title.upper()
+
+        def as_what_it_was(first: Theme):
+            mut theme = first
+            ref title = theme.title
+            if theme.title is not None:
+                title = 'night'
+                _ = theme.title.upper()
+
+        def through_two(first: Page):
+            mut page = first
+            ref theme = page.theme
+            if theme is None: return
+            if theme.title is None: return
+            ref title = theme.title
+            title = 'day'
+            _ = theme.title.upper()
+
+        def through_a_call(first: Theme):
+            mut theme = first
+            ref tags = theme.tags
+            if theme.tags is not None:
+                dropped(ref tags)
+                _ = theme.tags[0]
+
+        def round_again(first: Theme):
+            mut theme = first
+            ref tags = theme.tags
+            if theme.tags is not None:
+                for _ in range(2):
+                    _ = theme.tags[0]
+                    tags = None
+    ";
+    assert_eq!(
+        with_nested(program),
+        [
+            "this might be None @ page.theme.title",
+            "this might be None @ theme.title",
+            "this might be None @ theme.tags[0]",
+            "this might be None @ theme.tags[0]",
+        ]
+    );
+}
+
+/// A field that's been checked is still all it was declared to hold when it's passed with `ref`,
+/// whatever it's reached through, and has to be checked again after.
+#[test]
+fn a_checked_field_goes_with_ref_where_what_it_was_declared_goes() {
+    let program = "
+        struct Box[T]:
+            held: T
+
+        def through_a_checked_one(first: Page):
+            mut page = first
+            if page.theme is not None and page.theme.tags is not None:
+                dropped(ref page.theme.tags)
+                if page.theme.tags is not None: pass
+
+        def through_a_name(first: Theme?):
+            mut theme = first
+            if theme is not None and theme.tags is not None:
+                ref tags = theme.tags
+                tagged(ref tags)
+
+        def in_a_generic(first: Box[list[str]?]):
+            mut boxed = first
+            if boxed.held is not None:
+                dropped(ref boxed.held)
+                _ = boxed.held[0]
+    ";
+    assert_eq!(with_nested(program), ["this might be None @ boxed.held[0]"]);
+}
+
+/// `is` follows names, not fields, so its advice for `room.thing.steps` to ask
+/// `if room.thing is Walker:` was refused in the same words once followed.
+#[test]
+fn a_union_in_a_field_is_told_to_have_a_name_first() {
+    let program = "
+        struct Walker:
+            steps: int
+
+            def go(self): pass
+
+        struct Tower:
+            name: str
+
+        struct Room:
+            thing: Tower | Walker
+
+        def f(room: Room, rooms: list[Room]) -> int:
+            if room.thing is Walker:
+                room.thing.go()
+                return room.thing.steps
+            return rooms[0].thing.steps
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "give a Tower a `def go(self)` too, or give it a name first, as `thing = room.thing`, then ask `if thing is Walker:`",
+            "only `Walker` has `.steps`: give it a name first, as `thing = room.thing`, then ask `if thing is Walker:` and read `.steps` there",
+            "only `Walker` has `.steps`: give it a name first, as `thing = rooms[0].thing`, then ask `if thing is Walker:` and read `.steps` there",
+        ]
+    );
+}

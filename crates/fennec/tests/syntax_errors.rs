@@ -7,7 +7,7 @@ fn syntax_errors_say_what_was_expected_and_found() {
         ("x = }", "expected a value, found `}`"),
         ("x = ,", "expected a value, found `,`"),
         ("x = :", "expected a value, found `:`"),
-        ("x = ..", "expected an enum case after `.`, found `.`"),
+        ("x = ..", "Fennec doesn't have `..`"),
         ("x = =", "expected a value, found `=`"),
         ("x = >", "expected a value, found `>`"),
         ("x = /", "expected a value, found `/`"),

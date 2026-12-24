@@ -367,12 +367,19 @@ impl Emit<'_, '_, '_> {
                         self.line(&format!("{header} = load {}, ptr {place}", crate::headers::HEADER));
                         self.header_block(&header)
                     }
-                    Kind::List(_) | Kind::Dict(..) | Kind::Boxed(_) | Kind::Bytes | Kind::Maybe(_) => {
+                    Kind::List(_)
+                    | Kind::Dict(..)
+                    | Kind::Boxed(_)
+                    | Kind::Bytes
+                    | Kind::Closure(..)
+                    // A closure in a field, where a generator is held the same way.
+                    | Kind::Gen
+                    | Kind::Maybe(_) => {
                         let block = self.temp();
                         self.line(&format!("{block} = load ptr, ptr {place}"));
                         block
                     }
-                    // A closure, a generator or a capability: never a constant's.
+                    // A capability: never a constant's.
                     _ => return,
                 };
                 let none = self.temp();
@@ -589,6 +596,16 @@ impl Emit<'_, '_, '_> {
         let (offset, held) = self.field(&kind, field)?;
         let fields = self.fields_at(&base, &kind);
         let at = self.offset(&fields, offset);
+        // Taken out of what a lock holds, and put back changed, which saves nothing itself: what
+        // was there is saved first. Text is then shared with the log, so what first adds to it
+        // copies it, and the rest add to it where it is.
+        if let Operand::Local(local) = object
+            && self.known.is_taken(dest)
+            && self.saving.contains(&local.0)
+            && self.saved_as_taken(dest)
+        {
+            self.save_words_or_block(&base, &at, &held)?;
+        }
         let access = if matches!(kind, Kind::Boxed(_)) { FIELD_ACCESS } else { "" };
         self.read_into(dest, &held, &at, access)
     }

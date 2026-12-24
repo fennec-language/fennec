@@ -1,0 +1,7 @@
+error: a string can't start with `rf`
+ --> examples/errors/raw_and_formatted_string.fen:2:12
+  |
+2 |     data = rf"a{1}"
+  |            ^^
+  |
+  = help: write an `f` string, with each `\` doubled

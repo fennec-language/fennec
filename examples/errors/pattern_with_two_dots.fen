@@ -1,0 +1,9 @@
+enum Step:
+    Moved(x: int, y: int)
+    Stopped
+
+def main(stdout: Stdout):
+    step = Step.Moved(1, 2)
+    match step:
+        case .Moved(..): stdout.print("moved")
+        case .Stopped: stdout.print("stopped")

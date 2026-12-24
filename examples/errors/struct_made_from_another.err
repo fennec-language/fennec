@@ -1,0 +1,7 @@
+error: a type isn't made from another
+ --> examples/errors/struct_made_from_another.fen:4:14
+  |
+4 | struct Square(Shape):
+  |              ^
+  |
+  = help: take the brackets off: a type fits an interface by having its methods, and holds another type in a field

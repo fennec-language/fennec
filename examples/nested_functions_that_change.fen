@@ -1,0 +1,71 @@
+# A nested function that changes what it's given can call itself, and be called from another
+# function written after it, an arrow function, a generator or a `parallel` round.
+
+struct Node:
+    name: str
+    needs: list[int]
+
+def order(nodes: list[Node]) -> list[str]:
+    mark = "+"
+
+    def visit(at: int, ref seen: set[int], ref out: list[str], depth: int):
+        if at in seen: return
+        seen.add(at)
+        for need in nodes[at].needs:
+            visit(need, ref seen, ref out, depth + 1)
+        out.append(mark * depth + nodes[at].name)
+
+    mut seen = set[int]()
+    mut out = list[str]()
+    for at in range(len(nodes)):
+        visit(at, ref seen, ref out, 0)
+    return out
+
+def layers(step: int, items: list[int]) -> list[int]:
+    limit = 40
+
+    def push(ref into: list[int], item: int):
+        if item > limit: return
+        into.append(item)
+        push(ref into, item * step)
+
+    def push_all(ref into: list[int], items: list[int]):
+        for item in items:
+            push(ref into, item)
+        into.append(-step)
+
+    def pushed(item: int) -> list[int]:
+        mut one = [0]
+        push_all(ref one, [item, item + 1])
+        return one
+
+    def each() -> Iterator[int]:
+        for item in items:
+            mut some = list[int]()
+            push(ref some, item)
+            for found in some:
+                yield found
+
+    longest = max(items, key=(item) => len(pushed(item)))
+    sizes = [len(pushed(item)) for item in parallel(items)]
+    return pushed(3) + list(each()) + [longest] + sizes
+
+def tried(words: list[str]) -> int fails InvalidValue:
+    def add(ref total: int, at: int) fails InvalidValue:
+        if at == len(words): return
+        total += int.parse(words[at])?
+        add(ref total, at + 1)?
+
+    mut total = 0
+    add(ref total, 0)?
+    return total
+
+def main(stdout: Stdout):
+    nodes = [Node("link", [1, 3]), Node("compile", [2]), Node("parse", []), Node("runtime", [2])]
+    stdout.print(order(nodes))
+    stdout.print(layers(2, [1, 5, 9]), layers(3, [2]))
+    for words in [["1", "20", "300"], ["1", "x"]]:
+        total = tried(words) except why:
+            stdout.print(why)
+            continue
+        stdout.print(total)

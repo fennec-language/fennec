@@ -1,0 +1,62 @@
+# A method that changes what it's called on, where a list or a dict holds one of two types.
+struct Ball:
+    place: int
+    bounces = list[str]()
+
+    def step(ref self, by: int):
+        self.place += by
+        self.bounces.append(f"to {self.place}")
+
+    def take(ref self) -> int:
+        taken = self.place
+        self.place = 0
+        return taken
+
+struct Door:
+    open = False
+
+    def step(ref self, by: int):
+        self.open = by > 0
+
+    def take(ref self) -> int:
+        return 1 if self.open else 0
+
+type Thing = Ball | Door
+
+struct Room:
+    things: list[Thing]
+    named: dict[str, Thing]
+
+def next(ref turns: int) -> int:
+    turns += 1
+    return turns - 1
+
+def main(stdout: Stdout):
+    mut things: list[Thing] = [Ball(3), Door()]
+    things[0].step(2)
+    things[-1].step(1)
+    stdout.print(things)
+
+    # What finds the item runs once.
+    mut turns = 0
+    things[next(ref turns)].step(1)
+    stdout.print(turns, things[0])
+
+    mut room = Room(things, {"red": Ball(1), "front": Door()})
+    room.things[0].step(-6)
+    room.named["red"].step(4)
+    room.named["front"].step(1)
+    stdout.print(room)
+    stdout.print(room.things[0].take() + room.named["red"].take(), room.things[1].take())
+    stdout.print(room.things[0], room.named["red"], things[0])
+
+    mut rows: list[list[Thing]] = [[Door()], [Ball(1), Ball(2)]]
+    rows[1][0].step(1)
+    rows[1][1].step(len(rows[1]))
+    stdout.print(rows)
+
+    mut maybe: list[Thing?] = [None, Ball(1)]
+    for ref each in maybe:
+        if each is not None:
+            each.step(1)
+    stdout.print(maybe)

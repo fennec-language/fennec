@@ -357,7 +357,7 @@ impl Interp {
     /// arguments.
     fn holds_items(&self, object: &Expr) -> bool {
         match &object.kind {
-            ExprKind::Name(name) => self.is_bound(name),
+            ExprKind::Name(name) => self.is_bound(name) || self.program.constant_at(name, object.span),
             ExprKind::Attr { .. } => {
                 let held = self.program.type_at(object.span);
                 matches!(held, Some(Type::List(_) | Type::Dict(..) | Type::Tuple(_) | Type::Array(..)))
@@ -503,6 +503,12 @@ impl Interp {
         if let Some(def) = self.program.function_at(name, span) {
             return Ok(Target::plain(def));
         }
+        // A function kept in a constant, as `DOUBLE: (int) -> int = item => item * 2`.
+        if self.program.constant_at(name, span)
+            && let Some(value) = self.constant(name)?
+        {
+            return self.func_target(value);
+        }
         if let Some(declared) = self.program.types.get(name) {
             if declared.kind == Kind::Enum || !declared.def.cases.is_empty() {
                 return unsupported(format!("calling the enum `{name}`"));
@@ -562,13 +568,15 @@ impl Interp {
                     None => unsupported(format!("calling `{name}`")),
                 },
                 Func::Builtin(name) => Ok(Target::Builtin(name)),
-                Func::Nested { def, frame, captured } => Ok(Target::Def {
-                    def,
-                    parent: Some(frame),
-                    receiver: None,
-                    types: Bound::new(),
-                    captured: captured.into_inner(),
-                }),
+                Func::Nested { def, frame, captured } => {
+                    // It calls itself by its name, which the call it was written in may not be
+                    // running to say, as in a generator gone over after.
+                    let itself = Func::Nested { def, frame, captured: captured.clone() };
+                    let mut captured = captured.into_inner();
+                    captured.push((def.name.clone(), Value::Func(Box::new(itself))));
+                    let (parent, types) = (Some(frame), Bound::new());
+                    Ok(Target::Def { def, parent, receiver: None, types, captured })
+                }
                 Func::Lambda { params, body, captured } => {
                     Ok(Target::Lambda { params, body, captured: captured.into_inner() })
                 }
@@ -678,7 +686,9 @@ impl Interp {
             }
             return unsupported(path);
         }
-        if name == "expect" {
+        // On what can fail, and not a type's own `expect`, called on one of its values.
+        let own = |ty: &Type| !matches!(ty, Type::Result(..) | Type::Unknown);
+        if name == "expect" && !self.program.type_at(object.span).is_some_and(own) {
             return self.expected(object, args, expr).map(Some);
         }
         if name == "serialize"
@@ -736,9 +746,6 @@ impl Interp {
             _ => self.eval(object),
         };
         match ran {
-            Ok(Value::Instance(instance)) if self.program.method(&instance.ty, "expect").is_some() => {
-                unsupported("a type's own `expect`")
-            }
             Ok(value) => {
                 // Worked out whether it's needed or not, as anything a call is given is.
                 self.expect_reason(args)?;

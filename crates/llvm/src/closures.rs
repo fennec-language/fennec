@@ -26,8 +26,8 @@ const LET_GO: u32 = 24;
 const CAPTURES: u32 = 32;
 
 /// Whether a program keeps a closure anywhere the runtime reads: inside a collection, an
-/// optional, a tuple or another value, in a field, in a generator's block, as a launched task, sent
-/// on a channel, or crossing a `shared` value's lock, which the runtime copies. A closure only ever
+/// optional, a tuple or another value, in a field, in a generator's block, in a constant, as a
+/// launched task, sent on a channel, or crossing a `shared` value's lock, which the runtime copies. A closure only ever
 /// held by a local, given as an argument or returned stays with generated code.
 ///
 /// A field counts only in a type the program holds a value of ([`held_types`]). Every type of the
@@ -37,6 +37,11 @@ pub(crate) fn runtime_holds_closures(program: &Program) -> bool {
     let locals = functions.clone().flat_map(|function| function.locals.iter().map(|local| &local.ty));
     let returns = functions.map(|function| &function.returns);
     if locals.chain(returns).any(holds_one) {
+        return true;
+    }
+    // A constant's lives for the whole run and is read by every task, with what it captured: the
+    // runtime marks its block so (`fennec_constant_kept`).
+    if program.constants.iter().any(|constant| has_one(&constant.returns)) {
         return true;
     }
     let held = held_types(program);
@@ -169,7 +174,9 @@ pub(crate) fn closure_layouts(program: &Program, blocks: Option<&Layouts>) -> Ve
     let functions: HashMap<&str, &fennec_ir::Function> =
         program.functions.iter().map(|function| (function.name.as_str(), function)).collect();
     let mut made = std::collections::BTreeMap::new();
-    let insts = program.functions.iter().flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
+    // A constant makes them too, as `STEPS = [walk, run]` does.
+    let makers = program.functions.iter().chain(&program.constants);
+    let insts = makers.flat_map(|function| &function.blocks).flat_map(|block| &block.insts);
     for inst in insts {
         let InstKind::MakeClosure { function, captures, .. } = &inst.kind else { continue };
         let Some(callee) = functions.get(function.as_str()) else { continue };
@@ -303,6 +310,7 @@ impl Emit<'_, '_, '_> {
         let mut body = String::new();
         let mut release = String::new();
         let mut offset = CAPTURES;
+        // The labels here have a `_`, as those of `label`, which `release_inline` writes, never do.
         for (at, kind) in held.iter().enumerate() {
             let _ = writeln!(body, "  %c{at}_at = getelementptr inbounds i8, ptr %closure, i64 {offset}");
             let _ = writeln!(release, "  %c{at}_at = getelementptr inbounds i8, ptr %closure, i64 {offset}");
@@ -335,11 +343,11 @@ impl Emit<'_, '_, '_> {
                 // A header holds a block only when byte 23's top bit is clear, and may hold none.
                 let block = if matches!(kind, Kind::Str | Kind::MaybeText) {
                     format!(
-                        "  %l{at}_at = getelementptr inbounds i64, ptr %c{at}_at, i64 2\n  %l{at} = load i64, ptr %l{at}_at\n  %b{at} = icmp sgt i64 %l{at}, -1\n  %a{at} = load i64, ptr %c{at}_at\n  %p{at} = select i1 %b{at}, i64 %a{at}, i64 0\n  %h{at} = inttoptr i64 %p{at} to ptr\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept{at}, label %held{at}\nheld{at}:\n"
+                        "  %l{at}_at = getelementptr inbounds i64, ptr %c{at}_at, i64 2\n  %l{at} = load i64, ptr %l{at}_at\n  %b{at} = icmp sgt i64 %l{at}, -1\n  %a{at} = load i64, ptr %c{at}_at\n  %p{at} = select i1 %b{at}, i64 %a{at}, i64 0\n  %h{at} = inttoptr i64 %p{at} to ptr\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept_{at}, label %held_{at}\nheld_{at}:\n"
                     )
                 } else if maybe {
                     format!(
-                        "  %h{at} = load ptr, ptr %c{at}_at\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept{at}, label %held{at}\nheld{at}:\n"
+                        "  %h{at} = load ptr, ptr %c{at}_at\n  %e{at} = icmp eq ptr %h{at}, null\n  br i1 %e{at}, label %kept_{at}, label %held_{at}\nheld_{at}:\n"
                     )
                 } else {
                     format!("  %h{at} = load ptr, ptr %c{at}_at\n")
@@ -351,7 +359,7 @@ impl Emit<'_, '_, '_> {
                 };
                 let _ = write!(
                     release,
-                    "{block}  %z{at} = call i1 {gone}(ptr %h{at})\n  br i1 %z{at}, label %free{at}, label %kept{at}\nfree{at}:\n{free}  br label %kept{at}\nkept{at}:\n"
+                    "{block}  %z{at} = call i1 {gone}(ptr %h{at})\n  br i1 %z{at}, label %free_{at}, label %kept_{at}\nfree_{at}:\n{free}  br label %kept_{at}\nkept_{at}:\n"
                 );
             } else if kind.in_memory() {
                 // A struct captured whole holds an owner of each counted field in it, which making

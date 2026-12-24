@@ -1,0 +1,41 @@
+# A constant can hold a function: an arrow, one named at the top of a file, one another function
+# made, or several in a list, a dict or a struct. It's called as any function is, and lives for the
+# whole run, so tasks can call it at once.
+struct Rule:
+    name: str
+    fits: (int) -> bool = (size) => size > 0
+
+enum Move:
+    Step(by: (int) -> int)
+    Stay
+
+def double(size: int) -> int:
+    return size * 2
+
+def adder(count: int) -> (int) -> int:
+    return (size) => size + count
+
+def counter(names: list[str]) -> (int) -> int:
+    return (size) => size * len(names)
+
+NEXT: (int) -> int = (size) => size + 1
+DOUBLE = double
+FIVE_MORE = adder(5)
+BY_NAMES = counter(["fox", "den"])
+TWICE_NEXT: (int) -> int = (size) => NEXT(NEXT(size))
+STEPS = [NEXT, double, adder(10)]
+BY_NAME: dict[str, (int) -> int] = {"next": NEXT, "double": double}
+POSITIVE = Rule("positive")
+RULES = [POSITIVE, Rule("even", fits=(size) => size % 2 == 0)]
+MOVE = Move.Step(double)
+
+def main(stdout: Stdout):
+    stdout.print(NEXT(1), DOUBLE(4), FIVE_MORE(1), BY_NAMES(4), TWICE_NEXT(1))
+    stdout.print([step(3) for step in STEPS], STEPS[0](8), BY_NAME["double"](6))
+    stdout.print([rule.name for rule in RULES if rule.fits(3)], POSITIVE.fits(-1))
+    stdout.print(sorted([3, 1, 2], key=(size) => -NEXT(size)), max([1, 5], key=DOUBLE))
+    match MOVE:
+        case .Step(by): stdout.print(by(21))
+        case .Stay: stdout.print("still")
+    # Tasks on several threads call the same ones.
+    stdout.print(sum([BY_NAMES(at) + POSITIVE.name.count("i") for at in parallel(range(1000))]))

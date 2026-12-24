@@ -1,0 +1,38 @@
+# A check that rules one type out leaves the others, and what's built from them holds just those.
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+struct Label:
+    text: str
+
+type Mark = Circle | Label | Square
+
+def area(shape: Circle | Square) -> float:
+    return 3.0 * shape.radius ** 2 if shape is Circle else shape.side ** 2
+
+def shapes(marks: list[Mark]) -> list[Circle | Square]:
+    return [mark for mark in marks if mark is not Label]
+
+def twice(marks: list[Mark]) -> list[Circle | Square]:
+    mut both = list[Circle | Square]()
+    for mark in marks:
+        if mark is Label: continue
+        both.extend([mark for _ in range(2)])
+        both.extend(list(mark for _ in range(1)))
+    return both
+
+def main(stdout: Stdout):
+    marks: list[Mark] = [Circle(radius=1.0), Label(text="here"), Square(side=2.0)]
+    stdout.print(shapes(marks))
+    stdout.print([area(shape) for shape in shapes(marks)], len(twice(marks)), twice(marks)[4])
+    stdout.print({at: mark for at, mark in enumerate(marks) if mark is not Label})
+    stdout.print([mark.side for mark in shapes(marks) if mark is Square])
+    stdout.print([mark.text for mark in marks if mark is Label and len(mark.text) > 3])
+    for mark in marks:
+        said = match len(marks):
+            case 3 if mark is Label: mark.text
+            case _: "a shape"
+        stdout.print(said)

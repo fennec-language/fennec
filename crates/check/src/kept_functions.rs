@@ -236,7 +236,7 @@ impl<'c> Walk<'c> {
 
     /// `target = value`, `shared name = value` and `ref name = place`.
     fn assign(&mut self, stmt: &Stmt, target: &Expr, value: &Expr) {
-        if let Some((name, place)) = stmt.kind.local_ref() {
+        if let Some((name, place)) = crate::ref_lowering::named_ref(stmt) {
             self.names_for(&[name.to_owned()], place, true);
             return;
         }

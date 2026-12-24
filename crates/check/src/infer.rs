@@ -6,19 +6,23 @@
 //! function's check ends means the program doesn't say enough, and is reported where it was
 //! made, with the annotation that would settle it.
 
+use std::collections::BTreeMap;
+
 use fennec_syntax::{Diagnostic, Span};
 
 use crate::checker::Checker;
 use crate::types::Type;
 
 /// Why a type variable was made, for explaining what to write when nothing settles it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Hole {
     /// The items of `[]`.
     EmptyList,
     /// The items of `set()`.
     EmptySet,
-    /// The keys and values of `{}`.
+    /// The keys of `{}`.
+    EmptyDictKeys,
+    /// The values of `{}`.
     EmptyDict,
     /// What a name first given `None` holds otherwise.
     None,
@@ -28,8 +32,8 @@ pub(crate) enum Hole {
     ErrValue,
     /// A type parameter of a generic function, in one call to it.
     TypeParam(String),
-    /// A part of something unpacked before its type is known.
-    Unpacked,
+    /// A part of something unpacked before its type is known, by its place in it.
+    Unpacked(usize),
 }
 
 pub(crate) struct Slot {
@@ -37,12 +41,113 @@ pub(crate) struct Slot {
     pub(crate) span: Span,
     pub(crate) hole: Hole,
     /// The name it was first given to, for suggesting where to write its type.
-    pub(crate) name: Option<String>,
+    pub(crate) name: Option<Named>,
+}
+
+/// The name something still being worked out was given to.
+#[derive(Clone)]
+pub(crate) struct Named {
+    name: String,
+    /// Whether it's a `shared` name, whose type goes in its value.
+    shared: bool,
+}
+
+/// What's read before anything says its type, as `items` is by the `print` in
+///
+/// ```text
+/// mut items = []
+/// for _ in range(2):
+///     stdout.print(items)
+///     items.append(job)
+/// ```
+///
+/// What a line needs of a type, as text to print or an order to sort by, is asked as the line is
+/// checked, when it can't be told of this one. So a function that reads one is checked twice, the
+/// second time with each type the first worked out there from the start, as if it were written.
+#[derive(Default)]
+pub(crate) struct Early {
+    /// Whether what's checked now has read one.
+    pub(crate) read: bool,
+    /// What the first check worked out, by where its variable was made and why, while the second
+    /// one runs. `None` for one the first check made twice, and settled two ways.
+    found: BTreeMap<((u32, u32), Hole), Option<Type>>,
 }
 
 impl Checker {
-    /// A new type variable.
+    /// Runs `check`, which checks one function or test, and runs it again when it read something
+    /// before its type was known, which `check` is told. One inside another is checked again with it.
+    /// `written` is where it's written.
+    pub(crate) fn known_from_the_start<T>(
+        &mut self,
+        nested: bool,
+        written: Span,
+        mut check: impl FnMut(&mut Self, bool) -> T,
+    ) -> T {
+        if nested || self.again || !self.early.found.is_empty() {
+            return check(self, false);
+        }
+        let around = std::mem::take(&mut self.early.read);
+        let (first, reported) = (self.vars.len(), self.diagnostics.len());
+        let mut checked = check(self, false);
+        // What's wrong already is said first, and a type worked out from it may be wrong too.
+        if std::mem::replace(&mut self.early.read, around) && self.diagnostics.len() == reported {
+            let mut found = BTreeMap::new();
+            for slot in self.vars.iter().skip(first) {
+                let Some(ty) = slot.value.as_ref().map(|value| self.settled(value)) else { continue };
+                if ty.is_known() {
+                    let at = ((slot.span.start, slot.span.end), slot.hole.clone());
+                    found
+                        .entry(at)
+                        .and_modify(|had: &mut Option<Type>| {
+                            if had.as_ref() != Some(&ty) {
+                                *had = None;
+                            }
+                        })
+                        .or_insert(Some(ty));
+                }
+            }
+            if !found.is_empty() {
+                self.early.found = found;
+                self.forget_tables_in(written);
+                checked = check(self, true);
+                self.early.found.clear();
+                self.early.read = around;
+            }
+        }
+        checked
+    }
+
+    /// Notes that something of type `ty`, already settled, was read: too early to tell what it is,
+    /// when it's still being worked out. What a `Result` could have held otherwise doesn't count,
+    /// as `Ok(5)`'s error, which what gives it back says.
+    pub(crate) fn note_read(&mut self, ty: &Type) {
+        if self.early.read || ty.is_known() {
+            return;
+        }
+        let mut early = false;
+        ty.map(&mut |part| {
+            if let Type::Var(id) = part {
+                early |=
+                    self.slot(*id).is_some_and(|slot| !matches!(slot.hole, Hole::OkError | Hole::ErrValue));
+            }
+            None
+        });
+        self.early.read = early;
+    }
+
+    /// Whether what's checked now is checked again if it read something too early: what can't be
+    /// told yet is then told there.
+    pub(crate) fn told_later(&self, ty: &Type) -> bool {
+        self.early.read && self.early.found.is_empty() && !self.settled(ty).is_known()
+    }
+
+    /// A new type variable, or the type it had in the first of two checks.
     pub(crate) fn fresh(&mut self, span: Span, hole: Hole) -> Type {
+        if !self.early.found.is_empty()
+            && let Some(Some(found)) = self.early.found.get(&((span.start, span.end), hole.clone()))
+        {
+            return found.clone();
+        }
         let id = u32::try_from(self.vars.len()).unwrap_or(u32::MAX);
         self.vars.push(Slot { value: None, span, hole, name: None });
         Type::Var(id)
@@ -370,20 +475,21 @@ impl Checker {
     /// Notes that the variables in a type were given to a name, for messages about them.
     pub(crate) fn name_vars(&mut self, ty: &Type, name: &str) {
         let settled = self.settled(ty);
+        let shared = matches!(&settled, Type::Generic(kind, _) if kind == crate::lock::SHARED);
         settled.map(&mut |part| {
             if let Type::Var(id) = part
                 && let Some(slot) = usize::try_from(*id).ok().and_then(|at| self.vars.get_mut(at))
                 && slot.name.is_none()
             {
-                slot.name = Some(name.to_owned());
+                slot.name = Some(Named { name: name.to_owned(), shared });
             }
             None
         });
     }
 
     /// The variables made since `first` that nothing settled, with where each was made.
-    pub(crate) fn open_since(&self, first: usize, types: &[Type]) -> Vec<(u32, Span, Hole, Option<String>)> {
-        let mut open: Vec<(u32, Span, Hole, Option<String>)> = Vec::new();
+    pub(crate) fn open_since(&self, first: usize, types: &[Type]) -> Vec<(u32, Span, Hole, Option<Named>)> {
+        let mut open: Vec<(u32, Span, Hole, Option<Named>)> = Vec::new();
         for ty in types {
             let settled = self.settled(ty);
             settled.map(&mut |part| {
@@ -403,15 +509,24 @@ impl Checker {
 }
 
 /// What to say about a variable nothing settled. `name` is the name it was given to.
-pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&str>) -> Diagnostic {
+pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&Named>) -> Diagnostic {
     let named = |example: &str, written: &str| match name {
-        Some(name) => format!("write the type with the name, like `{name}: {written}`"),
+        Some(Named { name, shared: true }) if *hole != Hole::None => {
+            let ty = written.split(" = ").next().unwrap_or(written);
+            format!("write its type in the value, like `shared {name} = {ty}()`")
+        }
+        Some(Named { shared: true, .. }) => {
+            "give it a value first, or change it in a `lock` to one that isn't None".to_owned()
+        }
+        Some(Named { name, .. }) => format!("write the type with the name, like `{name}: {written}`"),
         None => format!("write the type with the name, like `{example}: {written}`"),
     };
     let (message, help) = match hole {
         Hole::EmptyList => ("can't tell what this empty list holds", named("items", "list[int] = []")),
         Hole::EmptySet => ("can't tell what this empty set holds", named("seen", "set[str] = set()")),
-        Hole::EmptyDict => ("can't tell what this empty dict holds", named("scores", "dict[str, int] = {}")),
+        Hole::EmptyDictKeys | Hole::EmptyDict => {
+            ("can't tell what this empty dict holds", named("scores", "dict[str, int] = {}"))
+        }
         Hole::None => ("can't tell what this holds when it isn't None", named("target", "Enemy? = None")),
         Hole::OkError => (
             "can't tell what error this result could hold",
@@ -421,7 +536,7 @@ pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&str>) -> Diagnost
             "can't tell what value this result could hold",
             "use it where its value type is known, like the value of a function that returns one".to_owned(),
         ),
-        Hole::Unpacked => ("can't tell what these names hold", named("pairs", "list[(str, int)] = []")),
+        Hole::Unpacked(_) => ("can't tell what these names hold", named("pairs", "list[(str, int)] = []")),
         Hole::TypeParam(name) => {
             return Diagnostic::new(format!("can't tell what `{name}` is in this call"), span)
                 .with_help("pass values that show it, or write the type where the result is named");

@@ -30,6 +30,7 @@ impl Parser {
 
     pub(super) fn stmt(&mut self) -> Result<Stmt, Diagnostic> {
         match self.peek() {
+            _ if self.names_a_keyword() => Err(self.keyword("a name")),
             Tok::Kw(Kw::If) => self.if_stmt(),
             Tok::Kw(Kw::While) => self.while_stmt(),
             Tok::Kw(Kw::For) => self.for_stmt(),
@@ -50,6 +51,11 @@ impl Parser {
             }
             _ => self.simple_stmt(),
         }
+    }
+
+    /// Whether a keyword is here where a name goes, as in `from = 3`.
+    fn names_a_keyword(&self) -> bool {
+        matches!(self.peek(), Tok::Kw(_)) && matches!(self.peek_at(1), Tok::P(Punct::Assign))
     }
 
     fn simple_stmt(&mut self) -> Result<Stmt, Diagnostic> {
@@ -75,6 +81,16 @@ impl Parser {
                     && matches!(self.peek_at(2), Tok::P(Punct::Assign)) =>
             {
                 self.shared_declaration()?
+            }
+            // `shared names: list[str] = []`.
+            Tok::Name(word)
+                if word == "shared"
+                    && matches!(self.peek_at(1), Tok::Name(_))
+                    && matches!(self.peek_at(2), Tok::P(Punct::Colon)) =>
+            {
+                self.advance();
+                return Err(Diagnostic::new("a `shared` name takes its type from its value", self.span())
+                    .with_help("write the type in the value, as `shared names = list[str]()`"));
             }
             Tok::Kw(Kw::Ref) => self.ref_declaration()?,
             Tok::Name(word) if word == "try" && self.is_python_only(&word) => {
@@ -243,9 +259,16 @@ impl Parser {
 
     fn mut_declaration(&mut self) -> Result<StmtKind, Diagnostic> {
         self.advance();
+        if self.names_a_keyword() {
+            return Err(self.keyword("a name"));
+        }
         let target = self.expr()?;
         if !matches!(target.kind, ExprKind::Name(_)) {
             return Err(Diagnostic::new("`mut` declares a new name, like `mut count = 0`", target.span));
+        }
+        if self.at_p(Punct::Comma) {
+            return Err(Diagnostic::new("`mut` declares one name at a time", self.span())
+                .with_help("give each its own line, as `mut low = 0`, then `mut high = 10`"));
         }
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         self.expect_p(Punct::Assign)?;
@@ -299,7 +322,11 @@ impl Parser {
             _ => Some(&target).filter(|target| !assignable(target)),
         };
         if let Some(refused) = refused {
-            return Err(Diagnostic::new("this can't be assigned to", refused.span));
+            let problem = Diagnostic::new("this can't be assigned to", refused.span);
+            return Err(match cannot_hold(refused, op.is_some()) {
+                Some(help) => problem.with_help(help),
+                None => problem,
+            });
         }
         let value = match (&op, &target.kind) {
             (None, ExprKind::Tuple(_)) if !self.at_lock() && !self.at(&Tok::Kw(Kw::If)) => {
@@ -754,4 +781,24 @@ fn starts_value(tok: &Tok) -> bool {
             | Tok::Kw(Kw::True | Kw::False | Kw::None | Kw::Not)
             | Tok::P(Punct::LParen | Punct::LBracket | Punct::LBrace | Punct::Dot | Punct::Minus)
     )
+}
+
+/// What to write where `target`, which holds nothing, was given a value, `changed` as by `+=`.
+fn cannot_hold(target: &Expr, changed: bool) -> Option<&'static str> {
+    Some(match &target.kind {
+        ExprKind::Slice { .. } => {
+            "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`"
+        }
+        ExprKind::Tuple(_) if changed => "change each on a line of its own",
+        ExprKind::Tuple(_) => {
+            "give a pair inside a pair one name, then take it apart: `place, count = item`, then `x, y = place`"
+        }
+        ExprKind::List(_) => {
+            "write the names without the `[` and `]`, as `x, y = pair`; a list's items are read by place, as `items[0]`"
+        }
+        ExprKind::Call { .. } => {
+            "a call gives back a value, not a place that holds one: give a name, a field or an item its value"
+        }
+        _ => return None,
+    })
 }

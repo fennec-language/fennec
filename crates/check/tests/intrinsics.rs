@@ -17,7 +17,7 @@ fn only_the_standard_library_has_intrinsics() {
 
 /// A program can't say where a failure was raised: `intrinsics.raised` is only written in by
 /// lowering, for a `fail` in a block held for a `with` source's cleanup (#2720). Imported, it's
-/// refused as every intrinsic is, and it's private to `std.intrinsics` besides. Named in a program,
+/// refused as every intrinsic is, and it's no name of the program's besides. Named in a program,
 /// `intrinsics` is a value that doesn't exist, since only lowering writes a name with a dot in it.
 #[test]
 fn a_program_cant_say_where_a_failure_was_raised() {
@@ -27,7 +27,7 @@ fn a_program_cant_say_where_a_failure_was_raised() {
         problems(imported),
         [
             "`std.intrinsics` is for the standard library @ from std.intrinsics import raised",
-            "`raised` is private to `std.intrinsics` @ raised"
+            "`raised` doesn't exist @ raised"
         ]
     );
     let named = "error Oops:\n    code: int\n\n\

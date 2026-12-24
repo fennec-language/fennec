@@ -1,0 +1,7 @@
+error: an interface's method has no body
+ --> examples/errors/interface_method_with_a_body.fen:4:27
+  |
+4 |     def label(self) -> str:
+  |                           ^
+  |
+  = help: end the line here: each type that fits the interface writes its own

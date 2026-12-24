@@ -1,0 +1,28 @@
+# A `shared` value made empty holds what's put in it later, as a plain one does: nothing has to say
+# its type first. One made with `None` holds an optional.
+
+struct Job:
+    name: str
+    size: int
+
+def add_job(jobs: shared list[Job], name: str):
+    lock jobs as ref held:
+        held.append(Job(name, size=len(name)))
+
+def main(stdout: Stdout):
+    shared jobs = []
+    add_job(jobs, "sweep")
+    add_job(jobs, "paint")
+    shared counts = {}
+    shared longest = None
+    shared seen = set()
+    for word in ["fox", "heron", "owl"]:
+        lock counts as ref held:
+            held[len(word)] = (held.get(len(word)) else 0) + 1
+        lock longest as ref held:
+            if held is None or len(word) > held:
+                held = len(word)
+        lock seen as ref held:
+            held.add(word[0])
+    stdout.print(jobs)
+    stdout.print(counts, longest, seen)

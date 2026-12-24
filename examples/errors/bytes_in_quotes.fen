@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    data = b"abc"
+    stdout.print(data)

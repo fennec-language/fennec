@@ -130,6 +130,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_str_codes",
     "fennec_str_char_at",
     "fennec_str_repr",
+    "fennec_str_spec_text",
     "fennec_int_text",
     "fennec_u64_text",
     "fennec_f32_text",

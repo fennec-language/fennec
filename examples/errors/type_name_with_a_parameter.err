@@ -1,0 +1,7 @@
+error: a type's other name can't have type parameters
+ --> examples/errors/type_name_with_a_parameter.fen:1:11
+  |
+1 | type Pairs[T] = list[tuple[T, T]]
+  |           ^
+  |
+  = help: write the type out where it's used, or make it a struct, as `struct Box[T]:`

@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A value changes where it is in a dict in a dict, an optional or a union,** as `deep["a"]["b"].append(item)`, `_ = boxes[key].items.pop()`, `if room.maybe is not None: room.maybe.append(item)` and `if room.thing is Box: room.thing.items.append(item)` do. So does one whose argument reads the same place or takes one of two ways: `groups[key].append(len(groups[key]))` and `groups[key].insert(0, a if big else b)`. Each copied the whole list first, so a loop of them took time with the square of its rounds.
+- **A change through a type's own `[]` calls it once:** `grid[at][0] += 1` and `grid[at].pop()` called it twice.
 - **`rows[next()] += a + b` finds its place once.** It called `next()` for each piece added, so the pieces could go into different rows. A type's own `[]=` ran for each piece too, and a field with a `where` rule was refused halfway: `even.word += "c" + "d"`.
 - **`for ref v in rows[next()]:` calls `next()` once.** It read one row and wrote its items into another, and over a `Table` it called `next()` again each round.
 - **A text or a list grows in place inside a list or a dict:** `lines[i] += word`, `table[key] += word`, `groups[key] += [item]` and `for ref line in lines: line += word` copied all of it each time, so a loop of them took time with the square of its rounds. 60,000 rounds take about 10 ms, not most of a second.

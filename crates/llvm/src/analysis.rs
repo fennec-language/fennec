@@ -2588,11 +2588,51 @@ fn only_looks(inst: &InstKind, local: LocalId) -> bool {
     }
 }
 
+/// What's read only to see that it's there, by nothing but reads of the same kind: the way to a
+/// place that's read again for its change, as `held[key].append(len(held[key]))` does. It needs no
+/// owner, and one of its own would make the change a copy.
+fn find_only_looked_for(function: &Function, known: &mut Analysis) {
+    let insts = || function.blocks.iter().flat_map(|block| &block.insts);
+    let steps: Vec<(LocalId, LocalId)> = insts()
+        .filter_map(|inst| match &inst.kind {
+            InstKind::GetField { dest, object: Operand::Local(from), .. }
+            | InstKind::GetIndex { dest, object: Operand::Local(from), .. }
+            | InstKind::GetSome { dest, value: Operand::Local(from) }
+            | InstKind::GetMember { dest, value: Operand::Local(from), .. }
+                if known.writes.get(dest.0) == Some(&1) && dest != from =>
+            {
+                Some((*dest, *from))
+            }
+            _ => None,
+        })
+        .collect();
+    // A value no `match` case fits is said as the program stops.
+    let said: HashSet<usize> = function
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.end {
+            Terminator::NoMatch { value: Operand::Local(local), .. } => Some(local.0),
+            _ => None,
+        })
+        .collect();
+    // From the last step of each way back to its first, counting the steps on that need nothing.
+    let mut steps_on: HashMap<usize, u32> = HashMap::new();
+    for (dest, from) in steps.iter().rev() {
+        if known.reads.get(dest.0).copied() == Some(steps_on.get(&dest.0).copied().unwrap_or_default())
+            && !said.contains(&dest.0)
+        {
+            known.borrowed.insert(dest.0);
+            *steps_on.entry(from.0).or_default() += 1;
+        }
+    }
+}
+
 /// Finds reads of a field or item whose value needs no owner of its own: read once, by something
 /// that only looks inside it, before anything could change what it came from; and a field
 /// taken out, changed and put back, with nothing able to see it in between.
 fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known: &mut Analysis) {
     find_text_growing_in_a_field(function, known);
+    find_only_looked_for(function, known);
     let roots = roots(function, known);
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
         // A character's block lasts the whole run.
@@ -2641,6 +2681,9 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                 _ => continue,
             };
             if known.writes.get(dest.0) != Some(&1) || dest == source {
+                continue;
+            }
+            if known.borrowed.contains(&dest.0) {
                 continue;
             }
             let later = block.insts.get(at + 1..).unwrap_or_default();
@@ -2914,14 +2957,22 @@ fn find_place_takes(function: &Function, changes: Changes<'_>, known: &mut Analy
 /// The instructions between reading a changed place and starting to write it back, when it's
 /// all in one block as the lowering writes it.
 fn place_between<'f>(function: &'f Function, place: &ChangedPlace) -> Option<&'f [Inst]> {
+    let writes = |inst: &InstKind, wanted: &dyn Fn(LocalId) -> bool| match inst {
+        InstKind::GetField { dest, .. }
+        | InstKind::GetIndex { dest, .. }
+        | InstKind::GetSome { dest, .. }
+        | InstKind::GetMember { dest, .. }
+        | InstKind::MakeSome { dest, .. }
+        | InstKind::MakeMember { dest, .. } => wanted(*dest),
+        _ => false,
+    };
     let puts_back = |inst: &InstKind| match inst {
-        InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } => place.back.contains(dest),
         InstKind::SetField { object, value, .. } | InstKind::SetIndex { object, value, .. } => {
             *object == place.root && *value == Operand::Local(place.value)
         }
-        _ => false,
+        other => writes(other, &|local| place.back.contains(&local)),
     };
-    let reads_it = |inst: &Inst| matches!(&inst.kind, InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } if *dest == place.value);
+    let reads_it = |inst: &Inst| writes(&inst.kind, &|local| local == place.value);
     let block = function.blocks.iter().find(|block| block.insts.iter().any(reads_it))?;
     let read_at = block.insts.iter().position(reads_it)?;
     let rest = block.insts.get(read_at + 1..)?;
@@ -2929,7 +2980,9 @@ fn place_between<'f>(function: &'f Function, place: &ChangedPlace) -> Option<&'f
     // The way back ends with the root written.
     let ends = rest.get(back_at..)?.iter().any(|inst| match &inst.kind {
         InstKind::SetField { object, value: Operand::Local(put), .. }
-        | InstKind::SetIndex { object, value: Operand::Local(put), .. } => {
+        | InstKind::SetIndex { object, value: Operand::Local(put), .. }
+        // A root that's an optional itself is written whole.
+        | InstKind::Copy { dest: object, value: Operand::Local(put) } => {
             *object == place.root && (*put == place.value || place.back.contains(put))
         }
         _ => false,
@@ -2953,8 +3006,12 @@ fn place_stays_apart(
     // A text grows by being written again, where a call or a built-in is given what it changes.
     let grows = |inst: &Inst| matches!(&inst.kind, InstKind::Binary { dest, op: BinOp::Add, lhs, rhs } if *dest == place.value && *lhs == held && *rhs != held);
     let writes_due = |part: LocalId| if part == place.value && between.iter().any(grows) { 2 } else { 1 };
+    let narrowed = place.steps.iter().any(|step| matches!(step, PlaceStep::Inside | PlaceStep::Member(_)));
+    // What's narrowed can hold what's changed, as a dict does, which is read out of it and put back.
+    let reads_due =
+        if narrowed { 1 + between.iter().map(|inst| reads_in(inst, &held)).sum::<u32>() } else { 2 };
     if parts.iter().any(|part| known.writes.get(part.0) != Some(&writes_due(*part)))
-        || known.reads.get(place.value.0) != Some(&2)
+        || known.reads.get(place.value.0) != Some(&reads_due)
     {
         return false;
     }
@@ -2979,7 +3036,7 @@ fn place_stays_apart(
             })
             || may_change(&inst.kind, &indexes, changes, &Roots::new())
             || may_change(&inst.kind, std::slice::from_ref(&place.root), changes, &Roots::new())
-            || (changed && (reads_local(place.root) || read.contains(&held)))
+            || (changed && (reads_local(place.root) || (read.contains(&held) && !narrowed)))
         {
             return false;
         }
@@ -2990,9 +3047,24 @@ fn place_stays_apart(
                         && !args.contains(&Operand::Local(place.root))
                         && changes(callee).iter().any(|at| args.get(*at) == Some(&held))
                 }
-                InstKind::Builtin { args, changes: true, .. } => {
+                // An append that goes through structs and lists alone is `find_borrows`' to take.
+                InstKind::Builtin { name, args, changes, .. }
+                    if *changes || (narrowed && name == "list.append") =>
+                {
                     args.first() == Some(&held)
                         && !args.iter().skip(1).any(|arg| *arg == held || *arg == Operand::Local(place.root))
+                }
+                // An item of it read, to be changed and put back.
+                InstKind::GetIndex { object, index, .. } => narrowed && *object == held && *index != held,
+                // A field or an item of it, written.
+                InstKind::SetField { object, value, .. } => {
+                    *object == place.value && *value != held && *value != Operand::Local(place.root)
+                }
+                InstKind::SetIndex { object, index, value, .. } => {
+                    *object == place.value
+                        && [index, value]
+                            .iter()
+                            .all(|given| **given != held && **given != Operand::Local(place.root))
                 }
                 _ => grown,
             };
@@ -3003,6 +3075,13 @@ fn place_stays_apart(
         }
     }
     changed
+}
+
+/// How many times an instruction reads an operand.
+fn reads_in(inst: &Inst, wanted: &Operand) -> u32 {
+    let mut reads = 0;
+    visit(&inst.kind, |operand| reads += u32::from(operand == wanted), |_| {});
+    reads
 }
 
 /// The path from its root to each local read on the way to a place and back.
@@ -3476,47 +3555,48 @@ fn reads_in_end(end: &Terminator, local: LocalId) -> bool {
 /// `mut item = items[key]`, changed, then `items[key] = item`, for a list, a `Table` or a dict: the item
 /// is taken out rather than copied, as a `for ref` item is, when it goes back by the same key on
 /// every way on and nothing reads the collection meanwhile. The IR reads it into a temporary
-/// copied into the name, so both are taken: the copy only hands it over.
+/// copied into the name, so both are taken: the copy only hands it over. What changes an item where
+/// it is, as `items[key].pop()` does, is written the same with no name to copy it into.
 fn find_put_back_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     for (start, block) in function.blocks.iter().enumerate() {
         for (at, inst) in block.insts.iter().enumerate() {
             let InstKind::GetIndex { dest: read, object: Operand::Local(from), index } = &inst.kind else {
                 continue;
             };
-            let Some(InstKind::Copy { dest: item, value: Operand::Local(copied) }) =
-                block.insts.get(at + 1).map(|next| &next.kind)
-            else {
-                continue;
+            let named = match block.insts.get(at + 1).map(|next| &next.kind) {
+                Some(InstKind::Copy { dest, value: Operand::Local(copied) }) if copied == read => Some(*dest),
+                _ => None,
             };
+            let item = named.unwrap_or(*read);
             let kept = matches!(
                 function.locals.get(from.0).map(|local| &local.ty),
                 Some(Type::List(_) | Type::Array(..) | Type::Table(_) | Type::Dict(..))
             );
             if !kept
-                || copied != read
                 || read == from
-                || item == from
-                || [*read, *item]
+                || item == *from
+                || [*read, item]
                     .iter()
                     .any(|local| known.writes.get(local.0) != Some(&1) || known.taken.contains(&local.0))
                 || known.borrowed.contains(&item.0)
-                || known.reads.get(read.0) != Some(&1)
+                || (named.is_some() && known.reads.get(read.0) != Some(&1))
             {
                 continue;
             }
-            let Some((root, path)) = put_back_to(function, known, *item, index) else { continue };
+            let Some((root, path)) = put_back_to(function, known, item, index) else { continue };
+            let after = at + 1 + usize::from(named.is_some());
             if comes_from(function, known, *from, (root, &path))
                 && stays_apart(
                     (function, changes),
                     known,
-                    (start, at + 2),
-                    (*item, *from, index),
+                    (start, after),
+                    (item, *from, index),
                     (root, &path),
                 )
-                && read_before_put_back_again(function, (start, at), *item)
+                && read_before_put_back_again(function, (start, at), item)
             {
                 let read_taken = known.take_item(*read, (root, path.clone()), 0);
-                if known.take_item(*item, (root, path), 0) && read_taken {
+                if named.is_some() && known.take_item(item, (root, path), 0) && read_taken {
                     known.put_back_reads.insert(item.0, *read);
                 }
             }
@@ -4944,6 +5024,12 @@ impl Analysis {
     /// Where the `Table` is that a `for ref` item was taken out of.
     pub(crate) fn slot_home(&self, local: LocalId) -> Option<&(LocalId, Vec<String>)> {
         self.slot_homes.get(&local.0)
+    }
+
+    /// Whether anything reads a local, a value no `match` case fits, said as the program stops, included.
+    pub(crate) fn is_read(&self, function: &Function, local: LocalId) -> bool {
+        let said = |block: &Block| matches!(&block.end, Terminator::NoMatch { value, .. } if *value == Operand::Local(local));
+        self.reads.get(local.0).is_none_or(|reads| *reads > 0) || function.blocks.iter().any(said)
     }
 
     /// Whether anything writes a local.
@@ -6875,8 +6961,8 @@ def tree_of() -> Tree:
     /// How many locals of a function called `go` are taken out of where they came from.
     fn taken_locals(body: &str) -> Result<usize, String> {
         let source = format!("struct Note:\n    text: str\n    hp: int\n\n{body}");
-        let module = fennec_syntax::parse(&source).map_err(|err| format!("{err:?}"))?;
-        let checked = fennec_check::check(&module).map_err(|err| format!("{err:?}"))?;
+        let mut module = fennec_syntax::parse(&source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
         let program = fennec_ir::lower(&module, &checked);
         let function = program.functions.iter().find(|function| function.name == "go").ok_or("no `go`")?;
         let known = analyze(function, &|_| Vec::new(), &|_, _| false, &[], &|_| false);
@@ -6917,6 +7003,33 @@ def tree_of() -> Tree:
             "def go(ref table: dict[str, int], key: str):\n    table[key] += 1\n",
         ] {
             assert_eq!(taken_locals(stays)?, 0, "taken: {stays}");
+        }
+        Ok(())
+    }
+
+    /// What's in an optional or a union's member once narrowed, or two dicts deep, is taken out to be
+    /// changed, as one in a name's field is: an append, an item or a field written, and what changes
+    /// it by `ref`, whatever its argument read before that. Not where the whole of it is written.
+    #[test]
+    fn what_a_narrowed_place_or_a_dict_in_a_dict_holds_is_taken_out_of_it() -> Result<(), String> {
+        let types =
+            "struct Pen:\n    ink: list[int]\n\nstruct Bag:\n    maybe: list[int]?\n    one: Pen | int\n\n";
+        for taken in [
+            "def go(ref bag: Bag, at: int):\n    if bag.maybe is not None: bag.maybe.append(at)\n",
+            "def go(ref bag: Bag):\n    if bag.maybe is not None: bag.maybe.append(len(f\"{bag}\"))\n",
+            "def go(ref bag: Bag, at: int):\n    if bag.maybe is not None: bag.maybe[at] = 1\n",
+            "def go(ref bag: Bag, at: int):\n    if bag.one is Pen: bag.one.ink.append(at)\n",
+            "def go(ref held: list[int]?, at: int):\n    if held is not None: held.append(at)\n",
+            "def go(ref deep: dict[str, dict[str, list[int]]], at: int):\n    deep[\"a\"][\"b\"].insert(0, at)\n",
+            "def go(ref deep: dict[str, dict[str, list[int]]]):\n    _ = deep[\"a\"][\"b\"].pop()\n",
+        ] {
+            assert!(taken_locals(&format!("{types}{taken}"))? > 0, "not taken: {taken}");
+        }
+        for stays in [
+            "def go(ref bag: Bag, given: list[int]):\n    if bag.maybe is not None: bag.maybe = given\n",
+            "def go(bag: Bag) -> int:\n    return len(bag.maybe) if bag.maybe is not None else 0\n",
+        ] {
+            assert_eq!(taken_locals(&format!("{types}{stays}"))?, 0, "taken: {stays}");
         }
         Ok(())
     }

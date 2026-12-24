@@ -1,0 +1,105 @@
+step 0
+get 1
+set 1
+step 1
+get 1
+set 1
+step 2
+get 1
+set 1
+step 3
+get 1
+set 1
+step 4
+get 1
+set 1
+step 5
+get 1
+get 1
+get 1
+set 1
+get 1
+set 1
+step 6
+get 1
+set 1
+step 7
+get 1
+set 1
+step 8
+get 1
+set 1
+step 9
+get 1
+set 1
+step 10
+get 1
+set 1
+step 11
+get 1
+set 1
+step 12
+get 1
+get 1
+set 1
+step 13
+get 1
+get 1
+set 1
+[[1, 2], [4, 4, 4, 1, 2, 4]]
+get shelf a
+get part 0
+set part 0
+set shelf a
+1
+get shelf a
+get part 0
+set part 0
+set shelf a
+2
+get shelf a
+get part 1
+set part 1
+set shelf a
+3
+get shelf a
+get part 1
+set part 1
+set shelf a
+4
+get shelf a
+get part 1
+set part 1
+set shelf a
+5
+get shelf a
+get part 1
+set part 1
+set shelf a
+6
+get shelf a
+get part 0
+set part 0
+set shelf a
+7
+get shelf a
+get part 0
+set part 0
+set shelf a
+8
+get shelf a
+get part 0
+set part 0
+set shelf a
+9
+get shelf a
+get part 0
+set part 0
+set shelf a
+10
+get shelf a
+get part 0
+set part 0
+set shelf a
+11
+[Part(size=9, marks=[2, 3, 4, 1, 2]), Part(size=3, marks=[6, 10])] [Part(size=10, marks=[2, 3, 4, 1, 2, 1]), Part(size=3, marks=[6])]

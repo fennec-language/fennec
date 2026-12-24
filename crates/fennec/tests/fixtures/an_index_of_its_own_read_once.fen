@@ -1,0 +1,113 @@
+# A type's own `[]` is called once by each change through it, and its `[]=` once after
+
+struct Grid:
+    rows: list[list[int]]
+    out: Stdout
+
+    def [](self, at: int) -> list[int]:
+        self.out.print("get", at)
+        return self.rows[at]
+
+    def []=(ref self, at: int, row: list[int]):
+        self.out.print("set", at)
+        self.rows[at] = row
+
+def rows(stdout: Stdout):
+    mut grid = Grid([[1, 2], [3, 4]], stdout)
+    at = 1
+    for step in range(14):
+        stdout.print("step", step)
+        if step == 0:
+            grid[at].append(5)
+        if step == 1:
+            grid[at][0] += 1
+        if step == 2:
+            grid[at][0] = 7
+        if step == 3:
+            grid[at] += [4]
+        if step == 4:
+            grid[at].insert(0, 3)
+        if step == 5:
+            grid[at][0], grid[at][1] = grid[at][1], grid[at][0]
+        if step == 6:
+            grid[at][0] -= 1
+        if step == 7:
+            grid[at].sort(reverse=True)
+        if step == 8:
+            _ = grid[at].remove(5)
+        if step == 9:
+            _ = grid[at].pop()
+        if step == 10:
+            _ = grid[at].pop(0)
+        if step == 11:
+            grid[at].extend([1, 2])
+        if step == 12:
+            grid[at].append(len(grid[at]))
+        if step == 13:
+            grid[at].insert(0, 6 if step > 20 else grid[at][1])
+    stdout.print(grid.rows)
+
+struct Part:
+    size: int
+    marks: list[int]
+
+struct Shelf:
+    parts: list[Part]
+    out: Stdout
+
+    def [](self, at: int) -> Part:
+        self.out.print("get part", at)
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.out.print("set part", at)
+        self.parts[at] = part
+
+struct Room:
+    shelf: Shelf
+    out: Stdout
+
+    def [](self, name: str) -> Shelf:
+        self.out.print("get shelf", name)
+        return self.shelf
+
+    def []=(ref self, name: str, shelf: Shelf):
+        self.out.print("set shelf", name)
+        self.shelf = shelf
+
+def bump(ref count: int) -> int:
+    count += 1
+    return count
+
+def rooms(stdout: Stdout):
+    mut room = Room(Shelf([Part(1, [1, 2, 3]), Part(2, [4, 5, 6])], stdout), stdout)
+    mut count = 0
+    room["a"][0].size += 1
+    stdout.print(1)
+    room["a"][0].marks.append(4)
+    stdout.print(2)
+    _ = room["a"][1].marks.pop()
+    stdout.print(3)
+    room["a"][1].marks[0] += 2
+    stdout.print(4)
+    room["a"][1].size += bump(ref count)
+    stdout.print(5)
+    room["a"][count].marks[count] *= bump(ref count)
+    stdout.print(6)
+    room["a"][0].marks += [1, 2]
+    stdout.print(7)
+    _ = room["a"][0].marks.pop(0)
+    stdout.print(8)
+    room["a"][0].size = 9
+    mut rooms = {"x": room}
+    stdout.print(9)
+    rooms["x"]["a"][0].size += 1
+    stdout.print(10)
+    rooms["x"]["a"][0].marks.append(1)
+    stdout.print(11)
+    _ = rooms["x"].shelf.parts[1].marks.pop()
+    stdout.print(room.shelf.parts, rooms["x"].shelf.parts)
+
+def main(stdout: Stdout):
+    rows(stdout)
+    rooms(stdout)

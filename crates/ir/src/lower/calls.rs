@@ -20,9 +20,20 @@ const OPTIONAL_OBJECT: &str = "?.";
 /// `shapes[1].area()`, which no name in a program can be.
 const UNION_HELD: &str = "|.";
 
-/// A place a call changes, the local holding it, and what's known of how it was read: the
-/// locals on the way, if it can be taken out, and the block they're in.
-pub(super) type WriteBack = (Place, LocalId, Option<(Vec<LocalId>, BlockId)>);
+/// The builtin a list's `append` is.
+const APPEND: &str = "list.append";
+
+/// A place a call changes, the local holding it, and how it was read, if it was all at once.
+pub(super) type WriteBack = (Place, LocalId, Option<WayIn>);
+
+/// How a place was read: a local for each step, the last holding the place itself.
+pub(super) struct WayIn {
+    locals: Vec<LocalId>,
+    block: BlockId,
+    /// Where the next instruction went in the block, and how many blocks there were.
+    next: usize,
+    blocks: usize,
+}
 
 /// A `shared` handle whose lock a call takes, and whether it takes it to write.
 type Lock = (Operand, bool);
@@ -229,6 +240,7 @@ impl Lowering<'_> {
             *name = format!("{name}.{argument}");
             values.push(value);
         }
+        self.read_places_last(name, &mut values, write_backs, span)?;
         Ok(values)
     }
 
@@ -423,17 +435,30 @@ impl Lowering<'_> {
         if !self.popping
             && let Some(object) = popped_place(callee, args)
             && matches!(self.type_at(object.span), Some(Type::List(_)))
+            && !self.has_own_index(object)
         {
             return Some(self.pop_or_none(callee, object, keep, span));
         }
         if !self.popping
             && let Some((object, at)) = popped_at_place(callee, args)
             && matches!(self.type_at(object.span), Some(Type::List(_) | Type::Dict(..)))
+            && !self.has_own_index(object)
         {
             return Some(self.pop_at_or_none(callee, (object, at), keep, span));
         }
         let (object, members) = self.union_receiver(callee)?;
         Some(self.union_method(callee, (object, &members), args, keep, span))
+    }
+
+    /// Whether a place goes through a type's own `[]`, which may do anything, so it's called once.
+    fn has_own_index(&self, place: &Expr) -> bool {
+        match &place.kind {
+            ExprKind::Attr { object, .. } => self.has_own_index(object),
+            ExprKind::Index { object, .. } => {
+                matches!(self.type_at(object.span), Some(Type::Named(_))) || self.has_own_index(object)
+            }
+            _ => false,
+        }
     }
 
     /// Lowers a call. When it's given the type of what the call gives back, that's kept in a
@@ -748,21 +773,119 @@ impl Lowering<'_> {
     /// Writes back what a call changed, saying which of those places can be taken out for it.
     pub(super) fn write_back(&mut self, write_backs: Vec<WriteBack>, span: Span) -> Lowered<()> {
         for (place, held, read) in write_backs {
-            let ty = self.steps_type(&place)?;
-            let value = self.coerce(Operand::Local(held), &ty, span)?;
-            let plain = value == Operand::Local(held);
-            let first = self.next_inst();
-            self.write_place(place.local, &place.steps, value, span)?;
-            if let (true, Some((read, block))) = (plain, read)
-                && block == self.current
-                && let Some(steps) = self.plain_steps(&place)
-                && let Some(back) = self.read_since(first)
-            {
-                self.places.push(ChangedPlace { root: place.local, steps, value: held, read, back });
-            }
+            self.put_back(&place, held, read, span)?;
             self.check_rules(place.local, &place.steps, span)?;
         }
         Ok(())
+    }
+
+    /// Changes what a narrowed optional or union holds, as `slot.health += 1` does under `if slot is
+    /// not None:`: what's in it is read out as far as the change, changed, and put back, as for a
+    /// call, so a backend can change it where it is. Says whether the place was one like that.
+    pub(super) fn store_inside(
+        &mut self,
+        local: LocalId,
+        steps: &[Step],
+        value: &Operand,
+        span: Span,
+    ) -> Lowered<bool> {
+        let narrowed = steps.iter().any(|step| matches!(step, Step::Inside | Step::Member(_)));
+        let through = steps.split_last().and_then(|(_, before)| {
+            before.iter().rposition(|step| !matches!(step, Step::Field(_))).map(|at| at + 1)
+        });
+        let (true, Some(through)) = (narrowed, through) else { return Ok(false) };
+        let (reached, rest) = steps.split_at(through);
+        let mut write_backs = Vec::new();
+        let place = Place { local, steps: reached.to_vec() };
+        let Operand::Local(holder) = self.changeable(place, &mut write_backs, span)? else {
+            return Ok(false);
+        };
+        self.write_place(holder, rest, value.clone(), span)?;
+        for (place, held, read) in write_backs {
+            self.put_back(&place, held, read, span)?;
+        }
+        Ok(true)
+    }
+
+    /// Writes a place back from the local that held it while it changed, saying whether it can be
+    /// taken out for that: all of it, or the last stretch of the way, from a dict's value or
+    /// anything else that a place can't be taken out through.
+    fn put_back(&mut self, place: &Place, held: LocalId, read: Option<WayIn>, span: Span) -> Lowered<()> {
+        let ty = self.steps_type(place)?;
+        let value = self.coerce(Operand::Local(held), &ty, span)?;
+        let plain = value == Operand::Local(held);
+        let whole = self.plain_steps(place);
+        let reuses = whole.is_none()
+            && !(self.just_appended_to(held) && through_an_item(place))
+            && read.as_ref().is_some_and(|way| self.still_holds(place, way));
+        let way = read.as_ref().map(|way| way.locals.as_slice()).unwrap_or_default();
+        // Where the stretch starts, how many steps along, and what it's made of.
+        let stretch = match whole {
+            Some(steps) => Some((0, steps)),
+            None if reuses => (1..place.steps.len()).find_map(|at| {
+                let local = *way.get(at - 1)?;
+                let rest = Place { local, steps: place.steps.get(at..)?.to_vec() };
+                Some((at, self.plain_steps(&rest)?))
+            }),
+            None => None,
+        };
+        let before = stretch.as_ref().map_or(way.len(), |(at, _)| *at);
+        let first = self.next_inst();
+        let back = reuses.then(|| way.get(..before).unwrap_or_default());
+        self.write_place_by(place.local, &place.steps, back, value, span)?;
+        let Some(way) = read.filter(|way| way.block == self.current) else { return Ok(()) };
+        // The wraps of what's narrowed before the stretch come last on the way back.
+        let narrowed = |step: &Step| matches!(step, Step::Inside | Step::Member(_));
+        let wraps = place.steps.iter().take(before).filter(|step| narrowed(step)).count();
+        let held_after = |at: usize| at.checked_sub(1).and_then(|at| way.locals.get(at)).copied();
+        let root = held_after(before).unwrap_or(place.local);
+        let Some(mut back) = self.read_since(place.local, first) else { return Ok(()) };
+        let wrapped = back.split_off(back.len().saturating_sub(wraps));
+        if let (true, Some((at, steps))) = (plain, stretch) {
+            let read = way.locals.get(at..).unwrap_or_default().to_vec();
+            self.places.push(ChangedPlace { root, steps, value: held, read, back });
+        }
+        if reuses && wraps > 0 {
+            self.narrowed_on_the_way(place, &way, before, wrapped);
+        }
+        Ok(())
+    }
+
+    /// Whether what's just been written is an append to the list a local holds.
+    fn just_appended_to(&self, held: LocalId) -> bool {
+        let last = self.blocks.get(self.current.0).and_then(|block| block.insts.last());
+        matches!(last.map(|inst| &inst.kind), Some(InstKind::Builtin { name, args, .. })
+            if name == APPEND && args.first() == Some(&Operand::Local(held)))
+    }
+
+    /// Records what's narrowed on the way to a place inside it, as `case.maybe` is on the way to
+    /// `case.maybe["key"]`: it can be taken out too while what it holds is changed. `wrapped` has
+    /// the local each narrowed step of the first `before` is wrapped in on the way back, last first.
+    fn narrowed_on_the_way(&mut self, place: &Place, way: &WayIn, before: usize, mut wrapped: Vec<LocalId>) {
+        let mut start = 0;
+        while start < before {
+            let local =
+                start.checked_sub(1).and_then(|at| way.locals.get(at)).copied().unwrap_or(place.local);
+            let steps_to = |end: usize| {
+                let steps = place.steps.get(start..end)?.to_vec();
+                self.plain_steps(&Place { local, steps })
+            };
+            let last = (start + 1..=before).rev().find_map(|end| Some((end, steps_to(end)?)));
+            let Some((end, steps)) = last else {
+                start += 1;
+                continue;
+            };
+            let narrowed =
+                steps.iter().filter(|step| matches!(step, PlaceStep::Inside | PlaceStep::Member(_))).count();
+            let back = wrapped.split_off(wrapped.len().saturating_sub(narrowed));
+            if let (true, true, Some(value)) =
+                (narrowed > 0, end < place.steps.len(), way.locals.get(end - 1).copied())
+            {
+                let read = way.locals.get(start..end - 1).unwrap_or_default().to_vec();
+                self.places.push(ChangedPlace { root: local, steps, value, read, back });
+            }
+            start = end + 1;
+        }
     }
 
     /// Makes what goes in a list fit, like an int in a `list[int?]`, by how the list is held.
@@ -1081,7 +1204,9 @@ impl Lowering<'_> {
             }
         }
         let values: Option<Vec<Operand>> = values.into_iter().collect();
-        Ok((function, values.ok_or("a parameter has no argument")?, lock, signature.returns))
+        let mut values = values.ok_or("a parameter has no argument")?;
+        self.read_places_last(&function, &mut values, write_backs, span)?;
+        Ok((function, values, lock, signature.returns))
     }
 
     /// What a method is called on, read before its arguments into `reads`, which copies it back
@@ -1218,6 +1343,12 @@ impl Lowering<'_> {
         if !narrowed {
             return self.changeable(place, write_backs, expr.span);
         }
+        // Where what it holds is one step further in, that's the place, so it can be changed there.
+        let mut inside = place.clone();
+        self.step_inside_if_narrowed(&mut inside, expr)?;
+        if self.type_at(expr.span) == Some(self.steps_type(&inside)?) {
+            return self.changeable(inside, write_backs, expr.span);
+        }
         let read = self.read_steps(place.local, &place.steps, expr.span)?;
         let Operand::Local(held) = self.narrowed(read, expr)? else {
             return Err("it changes something other than a field or item".to_owned());
@@ -1237,12 +1368,12 @@ impl Lowering<'_> {
         if place.steps.is_empty() {
             return Ok(Operand::Local(place.local));
         }
-        let first = self.next_inst();
-        let Operand::Local(held) = self.read_steps(place.local, &place.steps, span)? else {
-            return Err("it changes something other than a field or item".to_owned());
-        };
-        let chain = self.read_since(first).map(|chain| (chain, self.current));
-        write_backs.push((place, held, chain));
+        let from = self.current;
+        let locals = self.read_way(place.local, &place.steps, span)?;
+        let held = locals.last().copied().ok_or("a place with no steps")?;
+        let (block, next, blocks) = (self.current, self.next_inst(), self.blocks.len());
+        let way = (from == block).then_some(WayIn { locals, block, next, blocks });
+        write_backs.push((place, held, way));
         Ok(Operand::Local(held))
     }
 
@@ -1251,15 +1382,135 @@ impl Lowering<'_> {
         self.blocks.get(self.current.0).map_or(0, |block| block.insts.len())
     }
 
-    /// The locals read since an instruction in the block being lowered, if it's only reads of
-    /// fields and items and writes of them.
-    fn read_since(&self, first: usize) -> Option<Vec<LocalId>> {
+    /// Reads what a call changes again where working out its other arguments read what holds it, or
+    /// ended the block, as `groups[key].append(len(groups[key]))` does. Read just before the call,
+    /// changed and put back with nothing between, it has one owner while it changes. The first
+    /// read still says what isn't there before an argument is worked out.
+    fn read_places_last(
+        &mut self,
+        name: &str,
+        values: &mut [Operand],
+        write_backs: &mut [WriteBack],
+        span: Span,
+    ) -> Lowered<()> {
+        let ways: HashSet<LocalId> = write_backs
+            .iter()
+            .filter_map(|(_, _, read)| read.as_ref())
+            .flat_map(|way| way.locals.iter().copied())
+            .collect();
+        for (place, held, read) in write_backs {
+            let Some(way) = read else { continue };
+            // A backend takes one it can walk to, and a list appended to in an item's field, out
+            // only when it's changed, whatever is read before that.
+            let waits = way.block == self.current && self.plain_steps(place).is_some()
+                || name == APPEND && through_an_item(place);
+            if waits
+                || self.calls_an_index(place)?
+                || !self.still_holds(place, way)
+                || !self.read_meanwhile(place, *held, (way, &ways))
+            {
+                continue;
+            }
+            let locals = self.read_way(place.local, &place.steps, span)?;
+            let again = locals.last().copied().ok_or("a place with no steps")?;
+            for value in values.iter_mut().filter(|value| **value == Operand::Local(*held)) {
+                *value = Operand::Local(again);
+            }
+            *held = again;
+            *way = WayIn { locals, block: self.current, next: self.next_inst(), blocks: self.blocks.len() };
+        }
+        Ok(())
+    }
+
+    /// Whether the way to a place calls a type's own `[]`, which may do anything.
+    fn calls_an_index(&self, place: &Place) -> Lowered<bool> {
+        let mut ty = self.local_type(place.local);
+        for step in &place.steps {
+            if matches!((step, &ty), (Step::Index(_), Type::Named(_))) {
+                return Ok(true);
+            }
+            ty = self.step_type(&ty, step)?;
+        }
+        Ok(false)
+    }
+
+    /// Whether anything since a place was read reads what holds it, or is in another block, with
+    /// nothing reading the place's own local. `ways` has the locals on the way to every place the
+    /// same call changes, whose reads don't count.
+    fn read_meanwhile(&self, place: &Place, held: LocalId, (way, ways): (&WayIn, &HashSet<LocalId>)) -> bool {
+        let read_in = self.blocks.get(way.block.0).and_then(|block| block.insts.get(way.next..));
+        let since = self.blocks.get(way.blocks..).unwrap_or_default().iter().flat_map(|block| &block.insts);
+        let mut meanwhile = way.block != self.current;
+        for inst in read_in.unwrap_or_default().iter().chain(since) {
+            let reads = crate::costs::inst_reads(&inst.kind);
+            if reads.contains(&held) {
+                return false;
+            }
+            meanwhile |=
+                reads.contains(&place.local) && !inst.kind.dest().is_some_and(|dest| ways.contains(&dest));
+        }
+        meanwhile
+    }
+
+    /// Whether each of these places is still as it was read.
+    pub(super) fn all_still_hold(&self, write_backs: &[WriteBack]) -> bool {
+        write_backs
+            .iter()
+            .all(|(place, _, read)| read.as_ref().is_some_and(|way| self.still_holds(place, way)))
+    }
+
+    /// Whether every step on the way to a place still holds what was read there, so the way back
+    /// can go through the same locals: nothing since could have changed what they were read from. A
+    /// call given that is taken to change it, and one can change what's in a `shared` value whatever
+    /// it's given.
+    fn still_holds(&self, place: &Place, way: &WayIn) -> bool {
+        let mut ty = self.local_type(place.local);
+        for step in &place.steps {
+            if self.context.is_handle(&ty) {
+                return false;
+            }
+            let Ok(held) = self.step_type(&ty, step) else { return false };
+            ty = held;
+        }
+        let on_the_way = way.locals.split_last().map_or(&[][..], |(_, before)| before);
+        let indexes = place.steps.iter().filter_map(|step| match step {
+            Step::Index(Operand::Local(index)) => Some(*index),
+            _ => None,
+        });
+        let steady: HashSet<LocalId> =
+            indexes.chain(on_the_way.iter().copied()).chain([place.local]).collect();
+        let read_in = self.blocks.get(way.block.0).and_then(|block| block.insts.get(way.next..));
+        let since = self.blocks.get(way.blocks..).unwrap_or_default().iter().flat_map(|block| &block.insts);
+        let changes = |inst: &Inst| {
+            let given: &[Operand] = match &inst.kind {
+                InstKind::Call { args, .. } => args,
+                InstKind::Builtin { args, changes: true, .. } => args.get(..1).unwrap_or_default(),
+                InstKind::SetField { object, .. } | InstKind::SetIndex { object, .. } => {
+                    return steady.contains(object);
+                }
+                _ => &[],
+            };
+            inst.kind.dest().is_some_and(|dest| steady.contains(&dest))
+                || given.iter().any(|arg| matches!(arg, Operand::Local(local) if steady.contains(local)))
+        };
+        read_in.is_some_and(|read_in| !read_in.iter().chain(since).any(changes))
+    }
+
+    /// The locals written since an instruction in the block being lowered, if it's only reads of
+    /// what's in the place's `root` and writes of it.
+    fn read_since(&self, root: LocalId, first: usize) -> Option<Vec<LocalId>> {
         let insts = self.blocks.get(self.current.0)?.insts.get(first..)?;
         let mut read = Vec::new();
         for inst in insts {
             match &inst.kind {
-                InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } => read.push(*dest),
+                InstKind::GetField { dest, .. }
+                | InstKind::GetIndex { dest, .. }
+                | InstKind::GetSome { dest, .. }
+                | InstKind::GetMember { dest, .. }
+                | InstKind::MakeSome { dest, .. }
+                | InstKind::MakeMember { dest, .. } => read.push(*dest),
                 InstKind::SetField { .. } | InstKind::SetIndex { .. } => {}
+                InstKind::Copy { dest, .. } if *dest == root => {}
                 _ => return None,
             }
         }
@@ -1282,12 +1533,25 @@ impl Lowering<'_> {
                     PlaceStep::Field(field.clone())
                 }
                 (Step::Index(index), Type::List(_)) => PlaceStep::Item(index.clone()),
+                (Step::Inside, Type::Optional(_)) => PlaceStep::Inside,
+                (Step::Member(member), Type::Union(members)) => {
+                    PlaceStep::Member(members.get(*member)?.to_string())
+                }
                 _ => return None,
             });
             ty = self.step_type(&ty, step).ok()?;
         }
         (!matches!(ty, Type::Optional(_))).then_some(steps)
     }
+}
+
+/// Whether a place is a field of one item, or a field of that, as `shelf.named[key].items` is. A
+/// backend takes a list out of one only when it's appended to, whatever's read before that, and
+/// knows it by the item being read again after.
+fn through_an_item(place: &Place) -> bool {
+    let mut others = place.steps.iter().filter(|step| !matches!(step, Step::Field(_)));
+    matches!((others.next(), others.next()), (Some(Step::Index(_)), None))
+        && matches!(place.steps.last(), Some(Step::Field(_)))
 }
 
 /// Where a list's method is given an item to hold, counting the list itself.
@@ -1329,7 +1593,8 @@ fn read_twice(expr: &Expr) -> bool {
         ExprKind::Name(_) => true,
         ExprKind::Attr { object, optional: false, .. } => read_twice(object),
         ExprKind::Index { object, index } => {
-            read_twice(object) && matches!(index.kind, ExprKind::Int(_) | ExprKind::Name(_))
+            read_twice(object)
+                && matches!(index.kind, ExprKind::Int(_) | ExprKind::Name(_) | ExprKind::Str(_))
         }
         _ => false,
     }

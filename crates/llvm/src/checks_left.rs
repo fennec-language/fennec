@@ -182,7 +182,7 @@ fn place_checks(function: &Function, known: &Analysis) -> Vec<(Span, CheckKind)>
         let mut checks = 0;
         for step in &place.steps {
             match step {
-                PlaceStep::Field(_) => fields += 1,
+                PlaceStep::Field(_) | PlaceStep::Inside | PlaceStep::Member(_) => fields += 1,
                 PlaceStep::Item(index) => {
                     checks += usize::from(fields > 0 || !known.inside(place.root, index));
                 }

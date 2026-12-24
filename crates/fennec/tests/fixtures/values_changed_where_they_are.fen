@@ -1,0 +1,151 @@
+# Values in dicts, optionals and unions changed where they are, beside every copy of them
+
+from std.concurrent import Crashed
+
+error Refused:
+    at: int
+
+struct Part:
+    marks: list[int]
+    name: str
+
+    def rename(ref self, to: str):
+        self.name = f"{to}, a name long enough for a block of its own"
+
+struct Circle:
+    parts: list[int]
+    held: dict[str, Part]
+
+struct Square:
+    parts: list[int]
+    side: int
+
+struct Room:
+    parts: dict[str, Part]
+    grids: dict[str, dict[str, list[int]]]
+    maybe: list[int]?
+    spare: Part?
+    shelf: dict[str, Part]?
+    thing: Circle | Square
+
+def part(n: int) -> Part:
+    return Part([n, n + 1, n + 2], f"part {n}, a name long enough for a block of its own")
+
+def room(n: int) -> Room:
+    return Room(
+        parts={"a": part(n), "b": part(n + 10)},
+        grids={"a": {"x": [n, 1, 2], "y": [n]}},
+        maybe=[n, 7, 8],
+        spare=part(n + 20),
+        shelf={"a": part(n + 30), "b": part(n + 40)},
+        thing=Circle([n, 5], {"a": part(n + 50)}),
+    )
+
+def checked(n: int, limit: int) -> int fails Refused:
+    if n > limit: fail Refused(n)
+    return n
+
+def sure(n: int, limit: int) -> int:
+    assert n <= limit
+    return n
+
+def measured(marks: list[int]) -> int:
+    return len(marks) + marks[0]
+
+def change(ref it: Room, n: int):
+    it.parts["a"].marks.append(n)
+    it.parts["a"].marks[0] += measured(it.parts["a"].marks)
+    it.parts["a"].marks.append(it.parts["a"].marks[0])
+    it.parts["b"].marks[1], it.parts["b"].marks[2] = it.parts["b"].marks[2], it.parts["b"].marks[1]
+    it.parts["b"].rename(f"part {n}")
+    _ = it.parts["b"].marks.pop(0)
+    it.parts["b"].marks.insert(0, n)
+    it.grids["a"]["x"].append(len(it.grids["a"]["x"]))
+    it.grids["a"]["x"][n % 3] += n
+    it.grids["a"]["y"] += [n, 4]
+    if it.maybe is not None:
+        it.maybe.append(it.maybe[0] + n)
+        it.maybe[1] += 1
+        if len(it.maybe) > 6:
+            it.maybe = None
+    if it.spare is not None:
+        it.spare.marks.append(n)
+        it.spare.rename(f"spare {n}")
+    if it.shelf is not None:
+        it.shelf["a"].marks.append(n)
+        it.shelf["b"].marks[0] += it.shelf["a"].marks[0]
+        it.shelf["b"].marks.append(measured(it.shelf["a"].marks))
+        it.shelf["a"].rename(f"shelf {n}")
+        _ = it.shelf["a"].marks.pop(0)
+        it.shelf[f"c{n}"] = part(n)
+    if it.thing is Circle:
+        it.thing.parts.append(n)
+        it.thing.held["a"].marks.append(n)
+        it.thing.held["a"].marks[1] += len(it.thing.held["a"].marks)
+        if n % 3 == 2:
+            it.thing = Square([n, n], n)
+    elif it.thing is Square:
+        it.thing.parts[0] += it.thing.side
+        it.thing.side += 1
+
+# The list is out of its dict as the value's worked out, which may refuse or crash.
+def tried(ref it: Room, n: int, limit: int) fails Refused:
+    it.parts["a"].marks.append(checked(n, limit)?)
+    it.parts["a"].marks[0] += checked(n + 1, limit)?
+    it.grids["a"]["x"][1] = checked(n + 2, limit)?
+    if it.maybe is not None:
+        it.maybe.append(checked(n + 3, limit)?)
+    if it.shelf is not None:
+        it.shelf["a"].marks.append(checked(n + 3, limit)?)
+        it.shelf["a"].marks[0] += checked(n + 4, limit)?
+    if it.thing is Circle:
+        it.thing.parts[1] += checked(n + 4, limit)?
+
+def crashing(given: Room, n: int, limit: int):
+    mut it = given
+    change(ref it, n)
+    it.parts["a"].marks.append(sure(n, limit))
+    it.parts["a"].marks[0] += sure(n + 1, limit)
+    it.grids["a"]["x"][1] = sure(n + 2, limit)
+    if it.maybe is not None:
+        it.maybe.append(sure(n + 3, limit))
+        it.maybe[90 if n == limit - 3 else 0] = 1
+    if it.shelf is not None:
+        it.shelf["a"].marks.append(sure(n + 4, limit))
+        it.shelf["a"].marks[90 if n == limit - 4 else 0] = 1
+        it.shelf["b"].marks.insert(0, sure(n + 5, limit))
+    if it.thing is Circle:
+        it.thing.parts[1] += sure(n + 4, limit)
+    assert len(it.parts["b"].marks) > 90
+
+def crashed(stdout: Stdout, it: Room, n: int, limit: int) fails Crashed:
+    with launch(() => crashing(it, n, limit))?:
+        stdout.print("running", limit)
+
+def main(stdout: Stdout):
+    mut it = room(1)
+    mut kept = [it]
+    for n in range(8):
+        before = it
+        change(ref it, n)
+        stdout.print(it)
+        assert before == kept[-1]
+        kept.append(it)
+        change(ref kept[n], 3)
+        change(ref kept[n], 5)
+        if n == 5:
+            it.maybe = [2, 3]
+        if n == 5:
+            kept[-1] = it
+    stdout.print(kept[0])
+    stdout.print(kept[3])
+    mut other = room(3)
+    was = other
+    for limit in range(5, 13):
+        tried(ref other, 6, limit) except Refused(at):
+            stdout.print("refused", at)
+        stdout.print(other)
+    for limit in range(5, 13):
+        crashed(stdout, other, 6, limit) except Crashed():
+            stdout.print("crashed")
+    stdout.print(other == was, was)

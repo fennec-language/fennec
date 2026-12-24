@@ -679,7 +679,10 @@ impl Emit<'_, '_, '_> {
     /// count is only given up where this thread holds it. Everything else on the way isn't read.
     pub(crate) fn place_inst(&mut self, inst: &InstKind, span: Span) -> Option<Result<(), String>> {
         match inst {
-            InstKind::GetField { dest, .. } | InstKind::GetIndex { dest, .. } => {
+            InstKind::GetField { dest, .. }
+            | InstKind::GetIndex { dest, .. }
+            | InstKind::GetSome { dest, .. }
+            | InstKind::GetMember { dest, .. } => {
                 if self.known.is_place_part(*dest) {
                     return Some(Ok(()));
                 }
@@ -690,8 +693,15 @@ impl Emit<'_, '_, '_> {
                 }
                 Some(self.take_place(*dest, span))
             }
+            // Wrapped on the way back in what already holds it.
+            InstKind::MakeSome { dest, .. } | InstKind::MakeMember { dest, .. }
+                if self.known.is_place_part(*dest) =>
+            {
+                Some(Ok(()))
+            }
             InstKind::SetField { object, value: Operand::Local(put), .. }
-            | InstKind::SetIndex { object, value: Operand::Local(put), .. } => {
+            | InstKind::SetIndex { object, value: Operand::Local(put), .. }
+            | InstKind::Copy { dest: object, value: Operand::Local(put) } => {
                 if self.known.is_place_part(*object) {
                     return Some(Ok(()));
                 }
@@ -715,7 +725,11 @@ impl Emit<'_, '_, '_> {
             {
                 return Ok(());
             }
-            InstKind::Call { args, .. } | InstKind::Builtin { args, .. } => args,
+            InstKind::Call { args, .. } | InstKind::Builtin { args, .. } => args.as_slice(),
+            InstKind::GetIndex { object, .. } => std::slice::from_ref(object),
+            InstKind::SetIndex { object, .. } | InstKind::SetField { object, .. } => {
+                &[Operand::Local(*object)]
+            }
             _ => return Ok(()),
         };
         for arg in args {
@@ -753,7 +767,7 @@ impl Emit<'_, '_, '_> {
                 .iter()
                 .map_while(|step| match step {
                     PlaceStep::Field(name) => Some(name.clone()),
-                    PlaceStep::Item(_) => None,
+                    PlaceStep::Item(_) | PlaceStep::Inside | PlaceStep::Member(_) => None,
                 })
                 .collect();
             self.save_along(root, &fields)?;
@@ -762,13 +776,29 @@ impl Emit<'_, '_, '_> {
         let mut at = self.slot(root);
         let mut along: Vec<String> = Vec::new();
         let mut access = "";
+        // What's known of a path says nothing past a narrowed optional or union, so each block there
+        // is asked about as it's reached.
+        let mut narrowed = false;
         for step in &place.steps {
+            let case = match step {
+                PlaceStep::Inside => Some("Some"),
+                PlaceStep::Member(member) => Some(member.as_str()),
+                _ => None,
+            };
+            if let Some(case) = case {
+                (kind, at, access) = self.step_inside(&kind, &at, access, (case, taking))?;
+                narrowed = true;
+                continue;
+            }
             match step {
+                PlaceStep::Inside | PlaceStep::Member(_) => {}
                 PlaceStep::Field(name) => {
                     let boxed = matches!(kind, Kind::Boxed(_));
                     let inside = if boxed {
                         // A `shared` value's block is the same one for every name.
-                        let block = if taking {
+                        let block = if taking && narrowed {
+                            self.block_there(&at, &kind)
+                        } else if taking {
                             self.block_to_change((root, &along), &at, &kind)
                         } else {
                             self.load_block(&at)
@@ -787,6 +817,9 @@ impl Emit<'_, '_, '_> {
                 }
                 PlaceStep::Item(index_operand) => {
                     let list = match (taking, along.is_empty()) {
+                        (true, _) if narrowed && !self.asks_the_log() => {
+                            self.alone_at(&at, "fennec_list_unshare")
+                        }
                         // A list handed in to change may be one a lock's log marked.
                         (true, true) if self.asks_the_log() && self.is_mut_param(root) => {
                             let (index, _) = self.operand(index_operand)?;
@@ -802,7 +835,9 @@ impl Emit<'_, '_, '_> {
                     };
                     let held = self.item_kind(list_item(&kind)?)?;
                     let (index, _) = self.operand(index_operand)?;
-                    let position = if along.is_empty() && self.known.inside(root, index_operand) {
+                    let position = if narrowed {
+                        self.position_once((None, None), (&list, index_operand, &index), span)
+                    } else if along.is_empty() && self.known.inside(root, index_operand) {
                         self.proof_inside(&list, &index, "index inside its list", span);
                         index
                     } else {
@@ -819,10 +854,48 @@ impl Emit<'_, '_, '_> {
             }
         }
         // What's known of it is known of the place, however long the local lasts.
-        if let Some((step, list)) = along.split_last() {
+        if !narrowed && let Some((step, list)) = along.split_last() {
             self.taken_items.insert(value.0, (root, list.to_vec(), step.clone()));
         }
         Ok((at, kind, access))
+    }
+
+    /// What an optional or a union at `at` holds as `case`, which it was checked to hold: its kind,
+    /// where it is, and how that's read. Taking it, a block it's in is made alone first.
+    fn step_inside(
+        &mut self,
+        kind: &Kind,
+        at: &str,
+        access: &'static str,
+        (case, taking): (&str, bool),
+    ) -> Result<(Kind, String, &'static str), String> {
+        // One word, or a string's header, is what it holds when that isn't `None`.
+        match kind {
+            Kind::Maybe(held) => return Ok(((**held).clone(), at.to_owned(), access)),
+            Kind::MaybeText => return Ok((Kind::Str, at.to_owned(), access)),
+            _ => {}
+        }
+        let (_, fields) = self.case_of(kind, case)?;
+        let (_, offset, held) = fields.into_iter().next().ok_or("a case with nothing in it")?;
+        let held = held.ok_or("a field the compiler can't build yet")?;
+        let (base, access) = if matches!(kind, Kind::Boxed(_)) {
+            let block = if taking { self.block_there(at, kind) } else { self.load_block(at) };
+            (self.offset(&block, FIELDS_OFFSET), FIELD_ACCESS)
+        } else {
+            (at.to_owned(), access)
+        };
+        Ok((held, self.offset(&base, offset), access))
+    }
+
+    /// A struct's or an enum's block at a place nothing's known of, ready to change.
+    fn block_there(&mut self, at: &str, kind: &Kind) -> String {
+        if self.is_cell(kind) {
+            self.load_block(at)
+        } else if self.asks_the_log() {
+            self.changeable_at(at)
+        } else {
+            self.alone_at(at, "fennec_unshare")
+        }
     }
 
     fn load_block(&mut self, place: &str) -> String {

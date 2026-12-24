@@ -116,7 +116,7 @@ impl Lowering<'_> {
     /// Steps into the optional or the union `place` holds when the checker narrowed `object`, the
     /// expression naming it, to what's inside or to one member: a field or an item is changed
     /// there. An optional union narrowed to a member is stepped into twice.
-    fn step_inside_if_narrowed(&self, place: &mut Place, object: &Expr) -> Lowered<()> {
+    pub(super) fn step_inside_if_narrowed(&self, place: &mut Place, object: &Expr) -> Lowered<()> {
         let Some(narrowed) = self.type_at(object.span) else { return Ok(()) };
         let mut held = self.steps_type(place)?;
         if let Type::Optional(inside) = held {
@@ -240,34 +240,41 @@ impl Lowering<'_> {
 
     /// Reads a place, one temporary for each step.
     pub(super) fn read_steps(&mut self, local: LocalId, steps: &[Step], span: Span) -> Lowered<Operand> {
+        let way = self.read_way(local, steps, span)?;
+        Ok(Operand::Local(way.last().copied().unwrap_or(local)))
+    }
+
+    /// Reads a place, giving the temporary each step was read into.
+    pub(super) fn read_way(&mut self, local: LocalId, steps: &[Step], span: Span) -> Lowered<Vec<LocalId>> {
         let mut ty = self.local_type(local);
-        let mut read = Operand::Local(local);
+        let mut way = Vec::with_capacity(steps.len());
         for step in steps {
+            let read = Operand::Local(way.last().copied().unwrap_or(local));
             let held = self.step_type(&ty, step)?;
             if !self.context.holds(&held) {
                 return Err(format!("it reads a value of type {held}"));
             }
-            read = match step {
+            way.push(match step {
                 Step::Field(field) => {
                     let dest = self.temporary(held.clone());
                     self.emit(InstKind::GetField { dest, object: read, field: field.clone() }, span);
-                    Operand::Local(dest)
+                    dest
                 }
-                Step::Index(index) => Operand::Local(self.read_item(&ty, read, index.clone(), &held, span)),
+                Step::Index(index) => self.read_item(&ty, read, index.clone(), &held, span),
                 Step::Inside => {
                     let dest = self.temporary(held.clone());
                     self.emit(InstKind::GetSome { dest, value: read }, span);
-                    Operand::Local(dest)
+                    dest
                 }
                 Step::Member(member) => {
                     let dest = self.temporary(held.clone());
                     self.emit(InstKind::GetMember { dest, value: read, member: *member }, span);
-                    Operand::Local(dest)
+                    dest
                 }
-            };
+            });
             ty = held;
         }
-        Ok(read)
+        Ok(way)
     }
 
     /// An item of a value of type `ty`: built in, or the type's own `[]`.
@@ -300,7 +307,9 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
-        self.write_place(local, steps, value, span)?;
+        if !self.store_inside(local, steps, &value, span)? {
+            self.write_place(local, steps, value, span)?;
+        }
         self.check_rules(local, steps, span)
     }
 
@@ -377,6 +386,19 @@ impl Lowering<'_> {
         value: Operand,
         span: Span,
     ) -> Lowered<()> {
+        self.write_place_by(local, steps, None, value, span)
+    }
+
+    /// Changes a place, going back through what each step on the `way` to it was read into, when
+    /// those still hold what's there. Without them, each step that has to be is read again.
+    pub(super) fn write_place_by(
+        &mut self,
+        local: LocalId,
+        steps: &[Step],
+        way: Option<&[LocalId]>,
+        value: Operand,
+        span: Span,
+    ) -> Lowered<()> {
         let value = if steps.is_empty() { value } else { self.as_it_was(local, value, span) };
         let first_index =
             steps.iter().position(|step| matches!(step, Step::Index(_) | Step::Inside | Step::Member(_)));
@@ -396,44 +418,17 @@ impl Lowering<'_> {
         }
         let index = match rest.split_first() {
             Some((Step::Index(index), _)) => index,
-            // What's inside an optional is read out, changed and put back in.
-            Some((Step::Inside, rest)) => {
-                let inside = self.step_type(&ty, &Step::Inside)?;
-                let value = if rest.is_empty() {
-                    value
-                } else {
-                    let optional = self.read_steps(local, prefix, span)?;
-                    let held = self.temporary(inside);
-                    self.emit(InstKind::GetSome { dest: held, value: optional }, span);
-                    self.write_place(held, rest, value, span)?;
-                    Operand::Local(held)
-                };
-                let wrapped = self.temporary(ty);
-                self.emit(InstKind::MakeSome { dest: wrapped, value }, span);
-                return self.write_place(local, prefix, Operand::Local(wrapped), span);
-            }
-            // So is the member a union was narrowed to, put back tagged as that member.
-            Some((Step::Member(member), rest)) => {
-                let member = *member;
-                let inside = self.step_type(&ty, &Step::Member(member))?;
-                let value = if rest.is_empty() {
-                    value
-                } else {
-                    let union = self.read_steps(local, prefix, span)?;
-                    let held = self.temporary(inside);
-                    self.emit(InstKind::GetMember { dest: held, value: union, member }, span);
-                    self.write_place(held, rest, value, span)?;
-                    Operand::Local(held)
-                };
-                let wrapped = self.temporary(ty);
-                self.emit(InstKind::MakeMember { dest: wrapped, value, member }, span);
-                return self.write_place(local, prefix, Operand::Local(wrapped), span);
+            Some((inside @ (Step::Inside | Step::Member(_)), rest)) => {
+                return self.write_inside(local, (prefix, inside, rest), held_at(way, at), value, span);
             }
             _ => return Err("a place lost its index".to_owned()),
         };
         let rest = rest.get(1..).unwrap_or_default();
         let value = if rest.is_empty() {
             value
+        } else if let Some((held, way)) = held_at(way, at) {
+            self.write_place_by(held, rest, Some(way), value, span)?;
+            Operand::Local(held)
         } else {
             let item = self.item_type(&ty).ok_or("it changes an item of something that has none")?;
             let container = self.read_steps(local, prefix, span)?;
@@ -459,6 +454,49 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Writes a place inside a narrowed optional or union at `prefix`: what it holds is read out,
+    /// or was on the way in, then changed and put back in, a union's tagged as the member it is.
+    fn write_inside(
+        &mut self,
+        local: LocalId,
+        (prefix, inside, rest): (&[Step], &Step, &[Step]),
+        read: Option<(LocalId, &[LocalId])>,
+        value: Operand,
+        span: Span,
+    ) -> Lowered<()> {
+        let mut ty = self.local_type(local);
+        for step in prefix {
+            ty = self.step_type(&ty, step)?;
+        }
+        let value = if rest.is_empty() {
+            value
+        } else if let Some((held, way)) = read {
+            self.write_place_by(held, rest, Some(way), value, span)?;
+            Operand::Local(held)
+        } else {
+            let whole = self.read_steps(local, prefix, span)?;
+            let held = self.temporary(self.step_type(&ty, inside)?);
+            self.emit(
+                match inside {
+                    Step::Member(member) => InstKind::GetMember { dest: held, value: whole, member: *member },
+                    _ => InstKind::GetSome { dest: held, value: whole },
+                },
+                span,
+            );
+            self.write_place(held, rest, value, span)?;
+            Operand::Local(held)
+        };
+        let wrapped = self.temporary(ty);
+        self.emit(
+            match inside {
+                Step::Member(member) => InstKind::MakeMember { dest: wrapped, value, member: *member },
+                _ => InstKind::MakeSome { dest: wrapped, value },
+            },
+            span,
+        );
+        self.write_place(local, prefix, Operand::Local(wrapped), span)
+    }
+
     /// `object.field = value`, `items[index] = value`, and `+=` and so on.
     pub(super) fn assign_place(
         &mut self,
@@ -478,12 +516,13 @@ impl Lowering<'_> {
         // What a call could change is read before it, so `+=` adds to what was there. One that
         // can't is read after, so the place is its only owner as it's added to: a text grows
         // where it is rather than being copied every time.
-        let read_first = match op {
-            Some(_) if calls && self.calls_could_change(target, &place, value, passes_ref)? => {
-                Some(self.read_steps(place.local, &place.steps, at)?)
-            }
-            _ => None,
-        };
+        let could_change =
+            op.is_some() && calls && self.calls_could_change(target, &place, value, passes_ref)?;
+        if let (Some(op), Some(through)) = (op, self.through_own_index(&place)?) {
+            return self.change_through(&place, through, (op, target, value, could_change), span);
+        }
+        let read_first =
+            if could_change { Some(self.read_steps(place.local, &place.steps, at)?) } else { None };
         if let (Some(BinOp::Add), Some((Step::Index(item), prefix))) = (op, place.steps.split_last())
             && read_first.is_none()
             && let Some(add) = self.counters_add(&place, prefix)?
@@ -511,6 +550,55 @@ impl Lowering<'_> {
         }
         let value = self.coerce(value, &held, span)?;
         self.store(place.local, &place.steps, value, at)
+    }
+
+    /// `shelf[at].size += value` through a type's own `[]`, which may do anything: what it gives, the
+    /// first `through` steps of the place, is read once, changed, and put back. Where the value is
+    /// read first and then changes what that came from, it's the place as it is by then that's
+    /// written, so it's read again.
+    fn change_through(
+        &mut self,
+        place: &Place,
+        through: usize,
+        (op, target, value, read_first): (BinOp, &Expr, &Expr, bool),
+        span: Span,
+    ) -> Lowered<()> {
+        let at = target.span;
+        let held = self.steps_type(place)?;
+        let before = if read_first { None } else { Some(self.expr(value)?) };
+        let (reached, rest) = place.steps.split_at(through);
+        let mut write_backs = Vec::new();
+        let reached = Place { local: place.local, steps: reached.to_vec() };
+        let Operand::Local(holder) = self.changeable(reached, &mut write_backs, at)? else {
+            return Err("an item isn't in a local".to_owned());
+        };
+        let read = self.read_steps(holder, rest, at)?;
+        let value = match before {
+            Some(value) => value,
+            None => self.expr(value)?,
+        };
+        let read = self.narrowed(read, target)?;
+        let ty = crate::type_in(&self.locals, &read).ok_or("a value has no type")?;
+        let value = self.operate(op, (read, value), &ty, span)?;
+        let value = self.coerce(value, &held, span)?;
+        if !self.all_still_hold(&write_backs) {
+            return self.store(place.local, &place.steps, value, at);
+        }
+        self.store(holder, rest, value, at)?;
+        self.write_back(write_backs, at)
+    }
+
+    /// How many steps along a place its last item from a type's own `[]` is, if it goes on from one.
+    fn through_own_index(&self, place: &Place) -> Lowered<Option<usize>> {
+        let mut ty = self.local_type(place.local);
+        let mut through = None;
+        for (at, step) in place.steps.iter().enumerate() {
+            if matches!((step, &ty), (Step::Index(_), Type::Named(_))) && at + 1 < place.steps.len() {
+                through = Some(at + 1);
+            }
+            ty = self.step_type(&ty, step)?;
+        }
+        Ok(through)
     }
 
     /// `box.text += value` and `rows[at] += value`, for a text or a list, once the place is found: the
@@ -905,6 +993,11 @@ pub(super) fn calls_in(value: &Expr) -> (bool, bool) {
         }
     });
     (calls, passes_ref)
+}
+
+/// What the step at `at` on the way to a place was read into, and the way on from there.
+fn held_at(way: Option<&[LocalId]>, at: usize) -> Option<(LocalId, &[LocalId])> {
+    way?.get(at..)?.split_first().map(|(held, way)| (*held, way))
 }
 
 fn field_path(steps: &[Step]) -> Vec<String> {

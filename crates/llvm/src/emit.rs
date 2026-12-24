@@ -4326,6 +4326,14 @@ impl Emit<'_, '_, '_> {
         if let Some(done) = self.place_inst(inst, span) {
             return done;
         }
+        // A check of what an optional or a union holds reads that out for what's under it, which may
+        // read it again itself. One nothing reads would be another owner of it until the function
+        // ends, so every change under the check would make a copy.
+        if let InstKind::GetSome { dest, .. } | InstKind::GetMember { dest, .. } = inst
+            && !self.known.is_read(self.function, *dest)
+        {
+            return Ok(());
+        }
         self.inst_of_kind(inst, span, block)?;
         if let Some(dest) = reads_held(inst) {
             self.alone_from_read(dest);

@@ -901,9 +901,9 @@ pub extern "C" fn strip(address: i64, which: i64) -> i64 {
         };
         let whole = std::str::from_utf8(whole).unwrap_or_default();
         let part = match which {
-            1 => whole.trim_start(),
-            2 => whole.trim_end(),
-            _ => whole.trim(),
+            1 => whole.trim_start_matches(is_space),
+            2 => whole.trim_end_matches(is_space),
+            _ => whole.trim_matches(is_space),
         };
         // Nothing but ASCII whitespace comes off most strings.
         let kept = if whole.is_ascii() { part.len() } else { part.chars().count() };
@@ -935,9 +935,20 @@ pub extern "C" fn strip_chars(address: i64, chars: i64, which: i64) -> i64 {
     })
 }
 
-/// Whether a byte is a whitespace character, as `char::is_whitespace` says of ASCII.
+/// Whether a character is whitespace, as `isspace` says and Python does: Rust leaves out the
+/// four separators from 28 to 31.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// The parts of `text` between runs of whitespace, with none that's empty.
+fn by_space(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_space).filter(|part| !part.is_empty())
+}
+
+/// Whether a byte is a whitespace character, as [`is_space`] says of ASCII.
 fn is_ascii_space(byte: u8) -> bool {
-    byte == b' ' || (0x09..=0x0d).contains(&byte)
+    byte == b' ' || (0x09..=0x0d).contains(&byte) || (0x1c..=0x1f).contains(&byte)
 }
 
 /// Where `strip` (0), `lstrip` (1) or `rstrip` (2) leaves a string's text, in bytes, when what
@@ -1355,8 +1366,7 @@ pub extern "C" fn split_header(
 /// that's not needed:
 /// - A separator of one byte is an ASCII character, which in UTF-8 is never part of another
 ///   character, so the parts between where its byte is found are whole characters.
-/// - Splitting ASCII text by whitespace looks for the bytes of ASCII's whitespace, which are all
-///   of `str`'s whitespace that ASCII has.
+/// - Splitting ASCII text by whitespace looks for the bytes of ASCII's whitespace.
 ///
 /// Any other separator, and any other text split by whitespace, is split as a `str`.
 ///
@@ -1383,10 +1393,7 @@ pub(super) fn split_bytes(
             put_part(state, &mut items, rest);
         }
         None if whole.is_ascii() => {
-            // `str`'s whitespace, for ASCII: tab to carriage return, and space.
-            for part in
-                whole.split(|byte| matches!(byte, b'\t'..=b'\r' | b' ')).filter(|part| !part.is_empty())
-            {
+            for part in whole.split(|byte| is_ascii_space(*byte)).filter(|part| !part.is_empty()) {
                 put_part(state, &mut items, part);
             }
         }
@@ -1578,7 +1585,7 @@ fn split_into(state: &mut State, whole: &str, between: Option<&str>, at: Span) -
     let mut put = |state: &mut State, part: &str| put_part(state, &mut items, part.as_bytes());
     let mut one = between.map(str::chars);
     match (one.as_mut().and_then(Iterator::next), one.as_mut().and_then(Iterator::next), between) {
-        (_, _, None) => whole.split_whitespace().for_each(|part| put(state, part)),
+        (_, _, None) => by_space(whole).for_each(|part| put(state, part)),
         // One character, like "é", is looked for as a character, which is quicker.
         (Some(character), None, _) => whole.split(character).for_each(|part| put(state, part)),
         (_, _, Some(between)) => whole.split(between).for_each(|part| put(state, part)),
@@ -1873,6 +1880,7 @@ mod split_tests {
             // ASCII, whose long parts' characters are their bytes, with none counted.
             format!("/{long}/x/{long}"),
             "  spaced \t out\nwords  ".to_owned(),
+            "\u{1f}by\u{1c}\u{1d}Python's \u{a0}too\u{1e}".to_owned(),
             // A `.` after each `/`, which looking for `/` a word at a time could take for one.
             format!("a/./b/./{long}/./c//."),
         ];
@@ -1883,7 +1891,10 @@ mod split_tests {
             let address = with(|state| heap::text_address(state, whole));
             let by_slash: Vec<&str> = whole.split('/').collect();
             assert_eq!(parts(split(address, slash, 0, 0)), by_slash, "{whole:?}");
-            let by_space: Vec<&str> = whole.split_whitespace().collect();
+            let by_space: Vec<&str> = whole
+                .split(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
+                .filter(|part| !part.is_empty())
+                .collect();
             assert_eq!(parts(split(address, 0, 0, 0)), by_space, "{whole:?}");
             // The same given as headers, inline or holding a block, with none made a block.
             let [t0, t1, t2] = with(|state| Some(text::header(state, whole))).unwrap();

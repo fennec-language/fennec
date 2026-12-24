@@ -126,8 +126,27 @@ pub fn member(module: &str, name: &str, span: Span) -> Result<(), Diagnostic> {
     if names.contains(&name) && (private_too || !kept_inside(module, name)) {
         return Ok(());
     }
-    Err(Diagnostic::new(format!("`std.{module}` has nothing called `{name}`"), span)
-        .with_help(format!("`std.{module}` provides {}", shown(module, names))))
+    // Looked for in the wrong place: `from std.fs import IoError`, `from std.io import Path`.
+    // `std.intrinsics` is only for the standard library's own code.
+    let elsewhere =
+        MODULES.iter().find(|other| other.name != "intrinsics" && exported(other.name).contains(&name));
+    let is_type = name.starts_with(|c: char| c.is_ascii_uppercase());
+    // `launch` and `parallel` are built in, however much they look like `std.concurrent`'s.
+    let help = if matches!(name, "launch" | "parallel") || crate::stdlib::is_core(name) {
+        format!("`{name}` is there without an import: use it as it is, and leave it out here")
+    } else {
+        let provides = format!("`std.{module}` provides {}", shown(module, names));
+        match elsewhere {
+            Some(other) if is_type => {
+                format!("it's in `std.{0}`: write `from std.{0} import {name}`", other.name)
+            }
+            // Another module's function by that name does something else, as `url.parse` does
+            // where `json.parse` was meant.
+            Some(other) => format!("{provides}, and `{name}` is in `std.{}`", other.name),
+            None => provides,
+        }
+    };
+    Err(Diagnostic::new(format!("`std.{module}` has nothing called `{name}`"), span).with_help(help))
 }
 
 /// The mistake of using a module itself as a value, as in `stdout.print(json)`.
@@ -167,6 +186,9 @@ pub fn written_type(ty: &crate::TypeExpr) -> String {
 /// The declaration lowering makes for `shared T`: a generic one given `T`, whatever `T` is, so that
 /// generic code's `shared list[T]` is the `shared list[int]` it's given. No program can write it.
 pub const SHARED_DECLARATION: &str = "Shared__";
+
+/// The method of a `shared` value's declaration that writes how it shows inside another value.
+pub const SHARED_WITHIN: &str = "within";
 
 /// `a.b.c` for a chain of names and attributes, like the module path in `std.json.loads`.
 pub fn dotted(expr: &Expr) -> Option<String> {

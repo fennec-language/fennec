@@ -1,0 +1,23 @@
+struct Unit:
+    name: str
+    hits = list[str]()
+
+    def attack(ref self, other: Unit):
+        self.hits.append(other.name)
+
+def heal(ref unit: Unit, others: list[Unit]):
+    unit.hits.append(others[0].name)
+
+def main():
+    mut units = [Unit(name="fox"), Unit(name="owl")]
+    for ref unit in units:
+        unit.attack(units[0])
+        heal(ref unit, units)
+    for at, ref unit in enumerate(units):
+        unit.attack(units[at])
+    mut named = {"fox": units[0]}
+    for name, ref unit in named.items():
+        unit.attack(named["fox"])
+    ref first = units[0]
+    first.attack(units[1])
+    first.attack(units[0])

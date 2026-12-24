@@ -1,0 +1,5 @@
+type Pairs[T] = list[tuple[T, T]]
+
+def main(stdout: Stdout):
+    pairs: Pairs[int] = [(1, 2)]
+    stdout.print(pairs)

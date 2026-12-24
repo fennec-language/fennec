@@ -1,0 +1,11 @@
+Mon rain, done
+refused: 51 characters
+Mon rain, done
+Mon rain, done fog, done
+Entry(title="Walk, done!", note="seen")
+refused: Walk, done!, done!
+Entry(title="Walk, done!", note="seen")
+Entry(title="Walk, done!, done!", note=None)
+refused: not sure
+best 12
+best None

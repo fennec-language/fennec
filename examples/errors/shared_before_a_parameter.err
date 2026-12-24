@@ -1,0 +1,7 @@
+error: parameter `shared` needs a type
+ --> examples/errors/shared_before_a_parameter.fen:1:9
+  |
+1 | def add(shared names: list[str], name: str):
+  |         ^^^^^^
+  |
+  = help: `shared` goes with the type: write `names: shared` and then the type

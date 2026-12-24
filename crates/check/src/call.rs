@@ -144,22 +144,14 @@ impl FnCx<'_> {
         self.direct_read = Some((callee.span.start, callee.span.end));
         let callee_ty = self.expr(callee);
         self.direct_read = outer;
-        match callee_ty {
+        let gives = match callee_ty {
             Type::Function(key) => {
                 let name = key.rsplit('.').next().unwrap_or_default().to_owned();
                 self.call_function(&key, &name, args, span)
             }
             Type::Arrow(params, returns) => self.call_value(callee, (params, *returns), args, span),
             Type::Unknown => {
-                // What couldn't be called was reported, so a type given to it, as in Python's
-                // `isinstance(shape, Circle)`, says nothing more.
-                for arg in args {
-                    let a_type = matches!(&arg.value.kind, ExprKind::Name(name)
-                        if self.lookup(name).is_none() && self.checker.program.is_type_name(name));
-                    if !a_type {
-                        self.arg_value(arg, &[]);
-                    }
-                }
+                self.ignore_args(args);
                 Type::Unknown
             }
             other => {
@@ -167,7 +159,12 @@ impl FnCx<'_> {
                 let help = "only a function can be called: take the `(...)` off to use the value as it is";
                 self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
             }
+        };
+        // A nested function can put what it reads into a place it's given with `ref`.
+        for arg in args.iter().filter(|arg| arg.is_mut) {
+            self.lent_put(&arg.value, &[callee]);
         }
+        gives
     }
 
     /// A call through a function value, as `work()` with `work: () -> nothing`.
@@ -179,6 +176,16 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         self.note_value_call(callee, span);
+        // A type like `(int, int) -> int` has no names in it.
+        if let Some((name, arg)) = args.iter().find_map(|arg| Some((arg.name.as_ref()?, arg))) {
+            let message = format!("a function held as a value has no names for its arguments, as `{name}=`");
+            self.unusable(
+                Diagnostic::new(message, arg.value.span)
+                    .with_help(format!("take `{name}=` off, and give the arguments in order")),
+                args,
+            );
+            return returns;
+        }
         let params: Vec<ParamType> =
             params.into_iter().enumerate().map(|(at, ty)| argument_param(at, ty)).collect();
         // Through a function value, what's called can't be followed by its parameters.
@@ -404,10 +411,21 @@ impl FnCx<'_> {
         );
     }
 
-    /// Checks arguments to something that takes anything, like an arrow function.
+    /// Checks arguments to something that takes anything, as what was refused does. A type there,
+    /// as in Python's `isinstance(shape, Circle)`, says nothing more, and what an arrow function is
+    /// given can't be told, which isn't its own mistake.
     pub(crate) fn ignore_args(&mut self, args: &[Arg]) {
         for arg in args {
-            self.arg_value(arg, &[]);
+            let takes = match &arg.value.kind {
+                ExprKind::Name(name)
+                    if self.lookup(name).is_none() && self.checker.program.is_type_name(name) =>
+                {
+                    continue;
+                }
+                ExprKind::Lambda { params, .. } => vec![Type::Unknown; params.len()],
+                _ => Vec::new(),
+            };
+            self.arg_value(arg, &takes);
         }
     }
 
@@ -494,19 +512,6 @@ impl FnCx<'_> {
         }
     }
 
-    /// Whether calling `method` on a value of type `ty` changes it: a built-in method that does, or
-    /// one that takes `ref self`, its type's own or one the standard library adds to a built-in
-    /// type, as `list.extend`.
-    fn changes_receiver(&self, ty: &Type, method: &str) -> bool {
-        self.changes_value(ty, method)
-            || self
-                .checker
-                .settled(ty)
-                .method_owner()
-                .and_then(|owner| self.checker.program.method(owner, method))
-                .is_some_and(|(_, entry)| entry.def.params.first().is_some_and(|param| param.is_mut))
-    }
-
     /// Matches arguments to parameters, positionally and by name. A place given with `ref` can be
     /// given what the other arguments are, so what a `with` lent among them is held to its block.
     fn bind_args(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
@@ -551,7 +556,8 @@ impl FnCx<'_> {
             if followed {
                 self.direct_read = Some((arg.value.span.start, arg.value.span.end));
             }
-            let ty = self.arg_as(arg, &receives, found.map(|(_, param)| &param.ty));
+            let ty =
+                self.making(&arg.value, |cx| cx.arg_as(arg, &receives, found.map(|(_, param)| &param.ty)));
             self.direct_read = outer;
             let gives_nothing = self.needs_a_value("this argument would be", &arg.value);
             let ty = if gives_nothing { Type::Unknown } else { ty };
@@ -562,10 +568,12 @@ impl FnCx<'_> {
             {
                 self.note_lent(&arg.value, &callee);
             }
-            if let Some((_, param)) = found
-                && self.takes_function(&param.ty)
-            {
-                self.note_passed_function(&param.name, &arg.value);
+            if let Some((_, param)) = found {
+                if self.takes_function(&param.ty) {
+                    self.note_passed_function(&param.name, &arg.value);
+                } else if self.is_generator(&param.ty) {
+                    self.note_passed_generator(&param.name, &arg.value, span);
+                }
             }
             let Some((at, param)) = found else {
                 let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
@@ -638,7 +646,7 @@ impl FnCx<'_> {
             // check for `None` or an `is` said before: it holds what it was declared to again. A
             // parameter of the member it's known to hold can only give it back as that member.
             (true, true) => {
-                if let Some(name) = &crate::stmt::followed(&arg.value)
+                if let Some(name) = &path(&arg.value)
                     && let Some(declared) = self.declared_type(name)
                 {
                     let takes = self.checker.settled(&param.ty);
@@ -646,7 +654,7 @@ impl FnCx<'_> {
                     let other_member = matches!(takes, Type::Union(_))
                         && held.is_some_and(|held| !self.checker.fits(&held, &takes));
                     if takes.maybe_none() || other_member {
-                        self.set_type(name, declared);
+                        self.holds_now(name, declared, arg.value.span);
                     }
                 }
             }
@@ -700,10 +708,10 @@ impl FnCx<'_> {
                     // whole place.
                     self.record(arg.value.span, &goes);
                     // It holds any of what it was declared to again, once it's passed.
-                    if let Some(name) = &crate::stmt::followed(&arg.value)
+                    if let Some(name) = &path(&arg.value)
                         && let Some(declared) = self.declared_type(name)
                     {
-                        self.set_type(name, declared);
+                        self.holds_now(name, declared, arg.value.span);
                     }
                 }
                 *was = goes;
@@ -723,20 +731,23 @@ impl FnCx<'_> {
     /// What a place passed with `ref` was declared to hold: a name's declared type, and a field's
     /// or an item's of that, however what's in it is narrowed where it's passed.
     fn declared_place(&mut self, place: &Expr) -> Option<Type> {
+        // A name's, or that of a place one stood for.
+        if let Some(declared) = crate::stmt::followed(place).and_then(|path| self.declared_type(&path)) {
+            return Some(declared);
+        }
         match &place.kind {
-            ExprKind::Name(name) => self.declared_type(name),
-            // A field of a struct with type parameters is what they're given as, which its
-            // declaration doesn't say, so it goes by what it holds here.
             ExprKind::Attr { object, name, .. } => {
+                // A field is reached only where what holds it is known not to be None, and one of a
+                // type with type parameters is what they're given as.
                 let owner = self.declared_place(object)?;
-                match self.checker.settled(&owner) {
-                    Type::Named(owner) => Some(self.checker.field_type(&owner, None, name)),
-                    _ => None,
-                }
+                let owner = self.checker.settled(&owner).without_none();
+                let given = self.checker.program.type_args(&owner);
+                let owner_name = owner.type_name()?;
+                Some(self.checker.field_type(owner_name, None, name).substitute(&given))
             }
             ExprKind::Index { object, .. } => {
                 let held = self.declared_place(object)?;
-                match self.checker.settled(&held) {
+                match self.checker.settled(&held).without_none() {
                     Type::List(item) | Type::Array(item, _) => Some(*item),
                     Type::Dict(_, value) => Some(*value),
                     _ => None,
@@ -784,12 +795,13 @@ impl FnCx<'_> {
     /// argument.
     pub(crate) fn call_operator(&mut self, receiver: &Type, key: &str, arg: &Type, span: Span) -> Type {
         self.note_operator(key, span, [receiver, arg]);
+        self.note_lock_call(key, operator_of(key), span);
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, arg, span);
         }
         let declared = self.checker.declared_params(key);
-        let operator = key.rsplit('.').next().unwrap_or(key).to_owned();
+        let operator = operator_of(key).to_owned();
         for (param, given) in declared.iter().zip([receiver, arg]) {
             self.maker_given(&operator, param, given, span);
         }
@@ -836,11 +848,23 @@ impl FnCx<'_> {
         let Type::Param(name) = left else { return None };
         let (_, def) = self.bound_method(name, method)?;
         self.note_interface_operator(method, span, [left, right]);
+        self.note_run_inside(left, method, span);
         let signature = self.interface_method(&def, left);
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, right, span);
         }
         Some(signature.returns)
+    }
+
+    /// What a method is called on. What's put in a list says what it holds, so that isn't reading it
+    /// too early (`Early`).
+    fn receiver(&mut self, object: &Expr, method: &str) -> Type {
+        let read = self.checker.early.read;
+        let ty = self.expr(object);
+        if matches!(method, "append" | "add" | "insert" | "extend") {
+            self.checker.early.read = read;
+        }
+        ty
     }
 
     /// `object.method(...)`. `step` is where `object.method` is written, which an `else` may
@@ -920,7 +944,7 @@ impl FnCx<'_> {
         {
             return self.static_on_param(param, method, (types, args), span);
         }
-        let ty = self.expr(object);
+        let ty = self.receiver(object, method);
         if self.outside_lock(object, &ty, span) {
             self.ignore_args(args);
             return Type::Unknown;
@@ -1020,7 +1044,7 @@ impl FnCx<'_> {
     fn method_putting(&mut self, call: &MethodCall<'_>, ty: &Type, optional: bool) -> Type {
         let gives = self.method_on(call, ty, optional);
         if self.any_lent()
-            && (self.changes_receiver(ty, call.method) || sends(&self.checker.settled(ty), call.method))
+            && (self.changes_value(ty, call.method) || sends(&self.checker.settled(ty), call.method))
         {
             let values: Vec<&Expr> = call.args.iter().map(|arg| &arg.value).collect();
             self.lent_put(call.object, &values);
@@ -1092,13 +1116,15 @@ impl FnCx<'_> {
         if let Some(missing) = members.iter().find(|member| !self.has_method(member, call.method)) {
             let message =
                 format!("{} has no method `{}`, so {} doesn't either", a(missing), call.method, a(&union));
-            let named = fennec_syntax::dotted(call.object).unwrap_or_else(|| "it".to_owned());
-            let help = match members.iter().find(|member| *member != missing) {
-                Some(other) => format!(
-                    "give {} a `def {}(self)` too, or narrow it first, as `if {named} is {other}:`",
-                    a(missing),
-                    call.method
-                ),
+            let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
+            let help = match members.iter().find(|member| self.has_method(member, call.method)) {
+                Some(other) => {
+                    let narrowed = match named {
+                        Some(named) => format!("narrow it first, as `if {named} is {other}:`"),
+                        None => crate::expr::named_first(call.object, &other.to_string()),
+                    };
+                    format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                }
                 None => format!("give {} a `def {}(self)`", a(missing), call.method),
             };
             return self.unusable(
@@ -1595,7 +1621,10 @@ impl FnCx<'_> {
             if !arg.is_known() {
                 continue;
             }
-            for bound in bounds {
+            // What a dict or a set is keyed by, `K` in a generic type's `dict[K, int]`, is a key
+            // already, so its methods written in Fennec ask no more of it than `places[key]` does.
+            let keyed = matches!((receiver, &arg), (Type::Dict(..) | Type::Set(_), Type::Param(_)));
+            for bound in bounds.into_iter().filter(|bound| !(keyed && bound == "Hashable")) {
                 if let Err((_, fix)) = self.fits_bound(&arg, &bound) {
                     let message = format!(
                         "`{method}` needs `{param}` to fit `{bound}`, but here `{param}` is {}",
@@ -2062,7 +2091,13 @@ impl FnCx<'_> {
                     .filter_map(|&at| fields.get(at))
                     .map(|field| field.name.as_str())
                     .collect();
-                self.error(unmatched(&display, ("field", "value"), &names, arg));
+                let mut problem = unmatched(&display, ("field", "value"), &names, arg);
+                // `Deque(jobs)`, Python's way to make one from a list.
+                if names.is_empty() && self.checker.program.method(type_name, "of").is_some() {
+                    let help = format!("write `{display}.of(items)` for one made from a list");
+                    problem = problem.with_help(help);
+                }
+                self.error(problem);
                 unmatched_args = true;
                 continue;
             };
@@ -2081,8 +2116,8 @@ impl FnCx<'_> {
                 let problem = if outside && field.name.starts_with('_') {
                     self.built_elsewhere(type_name, &field.name, span)
                 } else {
-                    Diagnostic::new(format!("`{display}` needs a value for `{}`", field.name), span)
-                        .with_help(format!("pass it, like `{display}({}=...)`", field.name))
+                    let asked = case.filter(|_| args.is_empty());
+                    left_out(&display, &field.name, (asked, fields.len()), span)
                 };
                 self.error(problem);
             }
@@ -2096,14 +2131,14 @@ fn given_twice(what: &str, name: &str, arg: &Arg) -> Diagnostic {
         .with_help(format!("keep one `{name}=...` and take the other out"))
 }
 
-/// An argument that matches no parameter or field. `nouns` names what's being matched and
-/// what's being passed, like `("parameter", "argument")`.
 /// How many type parameters can be written in brackets: the program's own, not the ones it has
 /// for parameters typed by an interface.
 fn written_generics(generics: &[Generic]) -> usize {
     generics.iter().filter(|generic| !generic.is_hidden()).count()
 }
 
+/// An argument that matches no parameter or field. `nouns` names what's being matched and
+/// what's being passed, like `("parameter", "argument")`.
 fn unmatched(owner: &str, nouns: (&str, &str), names: &[&str], arg: &Arg) -> Diagnostic {
     let (matched, passed) = nouns;
     let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
@@ -2114,7 +2149,9 @@ fn unmatched(owner: &str, nouns: (&str, &str), names: &[&str], arg: &Arg) -> Dia
     };
     let message = match &arg.name {
         Some(name) => format!("`{owner}` has no {matched} called `{name}`"),
-        None => format!("`{owner}` takes {} {passed}(s)", names.len()),
+        None => {
+            format!("`{owner}` takes {} {passed}{}", names.len(), if names.len() == 1 { "" } else { "s" })
+        }
     };
     Diagnostic::new(message, arg.value.span).with_help(help)
 }
@@ -2166,4 +2203,24 @@ fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
     Diagnostic::new(format!("`{name}` has a default, so it's passed by name"), given.span)
         .with_help(format!("write `{name}={shown}`"))
         .with_hint(format!("write `{name}=` before it"), start, format!("{name}="))
+}
+
+/// A field left out where `shown` is made. A case written with no brackets, as in
+/// `effect is Effect.Haste` or `effect == .Haste`, asks which case it is, so `asked` has that case.
+fn left_out(shown: &str, field: &str, (asked, fields): (Option<&str>, usize), span: Span) -> Diagnostic {
+    let pass = format!("pass it, like `{shown}({field}=...)`");
+    let help = match asked {
+        Some(case) => {
+            let fields = vec!["_"; fields].join(", ");
+            format!("{pass}; to ask whether a value is one, `match` it, with `case .{case}({fields}):`")
+        }
+        None => pass,
+    };
+    Diagnostic::new(format!("`{shown}` needs a value for `{field}`"), span).with_help(help)
+}
+
+/// The operator a type's method by `key` is, as `+` for `Vec.+`.
+fn operator_of(key: &str) -> &str {
+    let written = key.split(crate::extend::OTHER_RIGHT).next().unwrap_or(key);
+    written.rsplit('.').next().unwrap_or(written)
 }

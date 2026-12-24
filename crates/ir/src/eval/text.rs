@@ -24,7 +24,7 @@ pub(super) fn repr(value: &Value) -> Option<String> {
         Value::Bool(false) => "False".to_owned(),
         Value::Int(n) => n.to_string(),
         Value::Float(x) => fennec_syntax::dump::float(*x),
-        Value::Str(text) => format!("{text:?}"),
+        Value::Str(text) => fennec_syntax::dump::Quoted(text).to_string(),
         Value::Bytes(data) => {
             let numbers: Vec<String> = data.iter().map(u8::to_string).collect();
             format!("bytes([{}])", numbers.join(", "))

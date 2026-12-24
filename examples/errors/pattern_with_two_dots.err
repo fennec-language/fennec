@@ -1,0 +1,7 @@
+error: a pattern doesn't say it leaves fields out
+ --> examples/errors/pattern_with_two_dots.fen:8:21
+  |
+8 |         case .Moved(..): stdout.print("moved")
+  |                     ^
+  |
+  = help: name the fields you want, as `case .Moved(x=x):`, or take the brackets off to match the case whatever it holds, as `case .Moved:`

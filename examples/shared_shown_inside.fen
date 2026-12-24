@@ -1,0 +1,39 @@
+# A `shared` value inside a list, a struct or a dict shows there as what it holds would: text in
+# quotes. Printed by itself, text shows plainly, and `repr` always quotes it. It's the same where it
+# may be None or another type, and in a program with tasks, where only a thread holding a value's
+# lock can find what it holds.
+
+struct Ticket:
+    owner: shared str
+    helper: shared str?
+    seat: (shared str) | int
+
+struct Name:
+    word: str
+
+    def str(self, ref out: StrWriter):
+        out.write(f"~{self.word}~")
+
+def rename(owner: shared str, stdout: Stdout):
+    lock owner as ref held:
+        held += " \"Kit\""
+    stdout.print(f"{owner} or {[owner]}")
+
+def main(stdout: Stdout):
+    shared owner = "Ada"
+    shared row = "B"
+    helped = Ticket(owner=owner, helper=owner, seat=row)
+    alone = Ticket(owner=owner, helper=None, seat=7)
+    stdout.print(owner, repr(owner), str(owner))
+    stdout.print(helped.helper, repr(helped.helper), alone.helper)
+    stdout.print(helped.seat, repr(helped.seat), f"{helped.seat:>3}", alone.seat)
+    stdout.print(helped)
+    stdout.print(alone)
+    stdout.print([owner], (owner, 1), {1: owner})
+    rename(owner, stdout)
+    stdout.print(helped)
+    # What isn't text shows the same everywhere, its own `def str` included.
+    shared name = Name("Io")
+    shared count = 4
+    stdout.print(name, [name], repr(name), count, [count])
+    stdout.print(sum(item * item for item in parallel([1, 2, 3])))

@@ -77,15 +77,17 @@ impl<'a> Lowering<'a> {
         instance: &FunctionInstance,
         def: &FnDef,
         context: &'a Context<'a>,
-        captures: &[(String, Type)],
+        around: super::closures::Around<'_>,
         signature: &fennec_check::Signature,
     ) -> Lowered<Vec<Function>> {
+        let captures = around.held;
         let (item, error) = parts(&signature.returns)?;
         let body = context.signatures.types().body(&instance.base).ok_or("it has no types")?;
         let returns = error.map_or(Type::Unit, |error| Type::Result(Box::new(Type::Unit), Box::new(error)));
         let (stmts, apart) = super::own_apart(def, body, (captures, None), &signature.params)?;
         let mut lowering = Lowering::new(instance, context, body, returns);
         lowering.begin_generator(item);
+        lowering.nested_direct = around.by_name.to_vec();
         let mut params = Vec::new();
         for (name, ty) in captures {
             params.push(lowering.declare(&super::declared_as(name, &apart), ty.clone()));

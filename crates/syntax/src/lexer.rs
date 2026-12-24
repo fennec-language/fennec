@@ -136,7 +136,7 @@ impl Lexer<'_> {
                 't' if self.peek(1) == Some('"') => self.fstring(start, true)?,
                 'r' if self.peek(1) == Some('"') => self.raw_string(start)?,
                 '0'..='9' => self.number(start)?,
-                c if c.is_ascii_alphabetic() || c == '_' => self.word(start),
+                c if c.is_ascii_alphabetic() || c == '_' => self.word(start)?,
                 _ => self.punct(start)?,
             }
         }
@@ -255,13 +255,20 @@ impl Lexer<'_> {
         (self.tokens, self.comments)
     }
 
-    fn word(&mut self, start: usize) {
+    fn word(&mut self, start: usize) -> Result<(), Diagnostic> {
         while self.peek(0).is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
             self.bump();
         }
         let word = self.source.get(start..self.offset()).unwrap_or("");
+        if self.peek(0) == Some('"')
+            && let Some(help) = python_prefix(word)
+        {
+            let message = format!("a string can't start with `{word}`");
+            return Err(Diagnostic::new(message, self.span(start)).with_help(help));
+        }
         let tok = Kw::from_word(word).map_or_else(|| Tok::Name(word.to_owned()), Tok::Kw);
         self.push(tok, start);
+        Ok(())
     }
 
     fn number(&mut self, start: usize) -> Result<(), Diagnostic> {
@@ -417,8 +424,18 @@ impl Lexer<'_> {
                 format!("an f-string has no `{}`", rest.trim_end()),
                 Span::new(start, start + 2).shifted(self.base),
             )
-            .with_help("`{name}` shows the value as `str(name)` does, and a format goes after `:`, as `{price:.2f}`"),
+            .with_help("`{name}` shows the value as `str(name)` does, `{repr(name)}` as it's written in code, and a format goes after `:`, as `{price:.2f}`"),
+            '!' if self.source.get(..start).is_some_and(|before| {
+                before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ')')
+            }) =>
+            {
+                Diagnostic::new("Fennec has no `!` after a name or a call", one).with_help(
+                    "take out the `!`: there are no macros, and a value that may be None is used after `else`, as `name else \"nobody\"`",
+                )
+            }
             '!' => Diagnostic::new("Fennec writes `not`, not `!`", one).with_help("write `not done`"),
+            '`' => Diagnostic::new("a string is written in double quotes", one)
+                .with_help("write it in `\"`s, as `\"text\"`, with an `f` before it to put values in, as `f\"{name}\"`"),
             '\u{201c}' | '\u{201d}' => Diagnostic::new(format!("a string is written in `\"`s, not `{c}`"), one)
                 .with_help("curly quotes come from an app that writes them for you: type these as `\"`"),
             _ => match unseen(c) {
@@ -772,9 +789,14 @@ impl Lexer<'_> {
     fn escaped_quotes(&self, inside: usize, written: &str) -> Option<Diagnostic> {
         let mut quoted = false;
         let mut wrong = Vec::new();
-        for (at, c) in written.char_indices() {
+        let mut chars = written.char_indices();
+        while let Some((at, c)) = chars.next() {
             match c {
-                '\\' if !quoted || !wrong.is_empty() => {
+                // Inside a string, `\"` is the string's own, as anywhere else.
+                '\\' if quoted && wrong.is_empty() => {
+                    chars.next();
+                }
+                '\\' => {
                     if written.get(at + 1..).is_some_and(|rest| rest.starts_with('"')) {
                         wrong.push(inside + at);
                     }
@@ -830,9 +852,6 @@ impl Lexer<'_> {
             });
         };
         let source = self.source.get(expr_start..spec_start.unwrap_or(end)).unwrap_or("").to_owned();
-        if let Some(escaped) = self.escaped_quotes(expr_start, &source) {
-            return Err(escaped);
-        }
         self.pos = end + 1;
         let spec = spec_start.and_then(|at| self.source.get(at + 1..end)).map(str::to_owned);
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
@@ -881,6 +900,19 @@ impl Base {
             Base::Binary => "0b1010",
         }
     }
+}
+
+/// What to write for a string that starts with a letter Python has and Fennec doesn't. `None` for
+/// any other word.
+fn python_prefix(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "b" | "B" => "make bytes from text, as `\"abc\".encode()`",
+        "rb" | "br" => "make bytes from text, as `r\"a\\b\".encode()`",
+        "u" | "U" => "every string holds any character: leave it out",
+        "rf" | "fr" => "write an `f` string, with each `\\` doubled",
+        "F" | "R" | "T" => "write it as a small letter",
+        _ => return None,
+    })
 }
 
 /// What's open while the end of a `{}` in a string is looked for: a brace, with how many brackets
@@ -1144,6 +1176,8 @@ mod tests {
         let (said, help, fixes) = wrong("x = f\"{f(\\\"x\\\")} and {y}\"\n", "\\\"x");
         assert_eq!(said, "a string inside `{}` needs no `\\` before its `\"`s");
         assert_eq!((help.as_str(), fixes), ("write `{f(\"x\")}`", 2));
+        // In a string inside the `{}`, it's the string's own.
+        assert!(lex("x = f\"{f(\"a \\\"b\\\" c\")} and {y}\"\n", 0).is_ok());
     }
 
     #[test]

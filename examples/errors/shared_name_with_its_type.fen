@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    shared names: list[str] = []
+    lock names as ref held:
+        held.append("Ada")
+    stdout.print(names)

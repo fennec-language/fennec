@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    mut waiting = [3, 4]
+    mut total = 0
+    total += waiting.pop()
+    stdout.print(total)

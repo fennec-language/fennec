@@ -536,12 +536,17 @@ mod tests {
     }
 
     #[test]
-    fn stripping_takes_off_what_str_trim_does() {
+    fn stripping_takes_off_what_isspace_says_is_whitespace() {
         let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
         start(tables, crate::Inputs::default());
         let string = |text: &str| with(|state| heap::text_address(state, text));
+        let space = |c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c);
         for text in ["  a b  ", "\t\n\x0b\x0cx\r ", "   ", "", "ok", " é ", "\x1fy\x1f", "a\u{a0}"] {
-            for (which, expected) in [(0, text.trim()), (1, text.trim_start()), (2, text.trim_end())] {
+            for (which, expected) in [
+                (0, text.trim_matches(space)),
+                (1, text.trim_start_matches(space)),
+                (2, text.trim_end_matches(space)),
+            ] {
                 assert_eq!(text_of(strings::strip(string(text), which)), expected, "{text:?} {which}");
             }
         }

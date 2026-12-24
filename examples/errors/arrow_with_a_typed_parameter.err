@@ -1,0 +1,7 @@
+error: an arrow function's parameters are written with no types
+ --> examples/errors/arrow_with_a_typed_parameter.fen:3:41
+  |
+3 |     stdout.print(sorted(names, key=(name: str) => len(name)))
+  |                                         ^
+  |
+  = help: they take them from where it goes, as in `sorted(names, key=(name) => len(name))`; a nested `def` says its own

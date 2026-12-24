@@ -1,0 +1,7 @@
+error: this can't be assigned to
+ --> examples/errors/slice_assigned_to.fen:3:5
+  |
+3 |     letters[0:2] = ["x"]
+  |     ^^^^^^^^^^^^
+  |
+  = help: a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`

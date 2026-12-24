@@ -2270,13 +2270,7 @@ entry:
             (self.label("strip_inline"), self.label("strip_block"), self.label("strip_done"));
         self.line(&format!("br i1 {quick}, label %{fast}, label %{slow}, !prof !8"));
         self.start_block(&fast);
-        // A space, a tab, a line feed, a vertical tab, a form feed or a carriage return.
-        let space = |byte: &str, name: &str| {
-            format!(
-                "  %{name}_off = sub i8 {byte}, 9\n  %{name}_ctl = icmp ult i8 %{name}_off, 5\n  %{name}_sp = icmp eq i8 {byte}, 32\n  %{name} = or i1 %{name}_ctl, %{name}_sp\n"
-            )
-        };
-        let (front, back) = (space("%fb", "fw"), space("%bb", "bw"));
+        let (front, back) = (crate::text::space_test("%fb", "fw"), crate::text::space_test("%bb", "bw"));
         self.module.add_helper(
             "fen_strip_range",
             format!(

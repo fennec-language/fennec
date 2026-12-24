@@ -1,0 +1,13 @@
+# Text shown inside a list or another value is in quotes, as a program would write it: letters of
+# any language as they are, and what can't be seen as its code.
+
+struct Word:
+    text: str
+
+def main(stdout: Stdout):
+    words = ["हिन्दी", "ภาษาไทย", "العَرَبِيَّة", "e\u0301", "fox's", "a \"den\"", "🦊"]
+    stdout.print(words)
+    stdout.print(Word(text="न्द"), {"ष्ट": 1}, repr("क्षि"))
+    stdout.print([
+        "\x1b[2J", "a\u200bb", "\u0301x", "tab\tline\n\\", "\0", "\x7f\x85", "\U000e0001",
+    ])

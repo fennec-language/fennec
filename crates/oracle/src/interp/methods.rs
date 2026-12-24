@@ -532,6 +532,12 @@ fn capitalized(text: &str) -> String {
     }
 }
 
+/// Whether a character is whitespace: Unicode's, and the four separators from 28 to 31, which
+/// Python counts too.
+fn spaces(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
 /// `text.title()`: each word's first letter in title case and its others lower, a word being
 /// letters after anything else, a letter being a character whose upper and lower case differ. Its
 /// lower case is the whole text's there, as a `Σ`'s goes by what's around it.
@@ -608,9 +614,9 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("lower", 0) => Value::Str(Text::from(text.to_lowercase())),
         ("capitalize", 0) => Value::Str(Text::from(capitalized(text))),
         ("title", 0) => Value::Str(Text::from(titled(text))),
-        ("strip", 0) => Value::Str(Text::from(text.trim().to_owned())),
-        ("lstrip", 0) => Value::Str(Text::from(text.trim_start().to_owned())),
-        ("rstrip", 0) => Value::Str(Text::from(text.trim_end().to_owned())),
+        ("strip", 0) => Value::Str(Text::from(text.trim_matches(spaces).to_owned())),
+        ("lstrip", 0) => Value::Str(Text::from(text.trim_start_matches(spaces).to_owned())),
+        ("rstrip", 0) => Value::Str(Text::from(text.trim_end_matches(spaces).to_owned())),
         ("strip" | "lstrip" | "rstrip", 1) => {
             let chars = string(args.first())?;
             let taken = |c: char| chars.contains(c);
@@ -622,7 +628,8 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
             Value::Str(Text::from(kept.to_owned()))
         }
         ("split", 0) => {
-            Value::List(text.split_whitespace().map(|part| Value::Str(Text::from(part.to_owned()))).collect())
+            let parts = text.split(spaces).filter(|part| !part.is_empty());
+            Value::List(parts.map(|part| Value::Str(Text::from(part.to_owned()))).collect())
         }
         ("split", 1) => {
             let between = string(args.first())?;
@@ -684,9 +691,7 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
             every_in_category(text, "isalnum", char::is_ascii_alphanumeric, char::is_alphanumeric)?
         }
         // Python's white space is Unicode's, and the control characters 28 to 31 besides.
-        ("isspace", 0) => Value::Bool(
-            !text.is_empty() && text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)),
-        ),
+        ("isspace", 0) => Value::Bool(!text.is_empty() && text.chars().all(spaces)),
         ("isupper", 0) => Value::Bool(text == text.to_uppercase() && text != text.to_lowercase()),
         ("islower", 0) => Value::Bool(text == text.to_lowercase() && text != text.to_uppercase()),
         ("lines", 0) => {

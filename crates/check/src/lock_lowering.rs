@@ -81,22 +81,26 @@ fn declaration() -> TypeDef {
         generics: vec![Generic { name: held, bounds: Vec::new(), span }],
         fields: vec![value],
         cases: Vec::new(),
-        methods: shown().into_iter().collect(),
+        methods: shown(),
         shared: true,
         span,
     }
 }
 
 /// How a `shared` value is shown, printed, in an f-string, by `str` or in a failed `assert`: as
-/// what it holds, read under its lock, which a method of a `shared` declaration takes. Inside a
-/// lock body nothing can show one, as nothing can pass one to a call there, so showing it never
-/// waits on a lock its own thread holds.
-fn shown() -> Option<FnDef> {
-    let text = "struct Shown:\n    def str(self, ref out: StrWriter):\n        out.value(self.value)\n";
-    let parsed = crate::lend_lowering::parsed_as_std(text)?;
-    match parsed.items.into_iter().next()? {
-        Item::Struct(mut def) => def.methods.pop(),
-        _ => None,
+/// what it holds, read under its lock, which a method of a `shared` declaration takes. Inside
+/// another value, as a list or a struct, it's shown by `SHARED_WITHIN`, as what it holds shows
+/// there: text in quotes. Inside a lock body nothing can show one, as nothing can pass one to a call
+/// there, so showing it never waits on a lock its own thread holds.
+fn shown() -> Vec<FnDef> {
+    let within = fennec_syntax::SHARED_WITHIN;
+    let text = format!(
+        "struct Shown:\n    def str(self, ref out: StrWriter):\n        out.value(self.value)\n    def {within}(self, ref out: StrWriter):\n        out.write(repr(self.value))\n"
+    );
+    let parsed = crate::lend_lowering::parsed_as_std(&text);
+    match parsed.and_then(|parsed| parsed.items.into_iter().next()) {
+        Some(Item::Struct(def)) => def.methods,
+        _ => Vec::new(),
     }
 }
 

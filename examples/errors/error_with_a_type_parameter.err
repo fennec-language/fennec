@@ -1,0 +1,7 @@
+error: an error has no type parameters
+ --> examples/errors/error_with_a_type_parameter.fen:1:14
+  |
+1 | error Refused[T]:
+  |              ^
+  |
+  = help: write the types its fields hold, or hold what it says as text, as `why: str`

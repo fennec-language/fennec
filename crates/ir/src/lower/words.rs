@@ -150,8 +150,10 @@ impl Lowering<'_> {
         let held = self.type_at(value.span)?;
         let shown = if held == Type::None {
             Some(Ok(Operand::Str("None".to_owned())))
+        } else if self.may_be_shared(&held) {
+            Some(self.expr(value).and_then(|value| self.shared_shown(value, &held, true, span)))
         } else {
-            self.own_str(&held).map(|function| {
+            self.own_str_within(&held).map(|function| {
                 let writer = Type::Named("StrWriter".to_owned());
                 self.expr(value).and_then(|value| self.own_text_of(value, function, (writer, span)))
             })
@@ -163,6 +165,79 @@ impl Lowering<'_> {
             }
             dest
         }))
+    }
+
+    /// Whether a value of this type may be a `shared` one itself: one that may be None, or one of a
+    /// union's.
+    pub(super) fn may_be_shared(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Optional(inner) => self.context.is_shared_value(inner) || self.may_be_shared(inner),
+            Type::Union(members) => members.iter().any(|member| self.context.is_shared_value(member)),
+            _ => false,
+        }
+    }
+
+    /// The text of a value that may be a `shared` one (`may_be_shared`), as `repr` shows it or as
+    /// printing does. What it is is tested here, and a `shared` one writes what it holds: the
+    /// runtime can't, since only a thread that holds its lock finds its block by its address.
+    pub(super) fn shared_shown(
+        &mut self,
+        value: Operand,
+        ty: &Type,
+        repr: bool,
+        span: Span,
+    ) -> Lowered<Operand> {
+        if self.context.is_shared_value(ty) {
+            let function = if repr { self.own_str_within(ty) } else { self.own_str(ty) };
+            let function = function.ok_or("it shows a `shared` value, which has no `def str`")?;
+            return self.own_text_of(value, function, (Type::Named("StrWriter".to_owned()), span));
+        }
+        let dest = self.temporary(Type::Str);
+        let join = self.new_block();
+        match ty {
+            Type::Optional(inner) if self.may_be_shared(ty) => {
+                let missing = self.temporary(Type::Bool);
+                self.emit(InstKind::IsNone { dest: missing, value: value.clone() }, span);
+                let (absent, present) = (self.new_block(), self.new_block());
+                let cond = Operand::Local(missing);
+                self.finish(Terminator::Branch { cond, then: absent, otherwise: present });
+                self.current = absent;
+                self.emit(InstKind::Copy { dest, value: Operand::Str("None".to_owned()) }, span);
+                self.finish(Terminator::Jump(join));
+                self.current = present;
+                let held = self.temporary((**inner).clone());
+                self.emit(InstKind::GetSome { dest: held, value }, span);
+                let text = self.shared_shown(Operand::Local(held), inner, repr, span)?;
+                self.emit(InstKind::Copy { dest, value: text }, span);
+            }
+            Type::Union(members) => {
+                for (member, one) in members.iter().enumerate() {
+                    if !self.context.is_shared_value(one) {
+                        continue;
+                    }
+                    let is = self.temporary(Type::Bool);
+                    self.emit(InstKind::IsMember { dest: is, value: value.clone(), member }, span);
+                    let next = self.new_block();
+                    self.branch_or(Operand::Local(is), next);
+                    let held = self.temporary(one.clone());
+                    self.emit(InstKind::GetMember { dest: held, value: value.clone(), member }, span);
+                    let text = self.shared_shown(Operand::Local(held), one, repr, span)?;
+                    self.emit(InstKind::Copy { dest, value: text }, span);
+                    self.finish(Terminator::Jump(join));
+                    self.current = next;
+                }
+                self.own_texts_within(ty, &mut Vec::new(), span)?;
+                let name = if repr { "repr" } else { "str" }.to_owned();
+                self.emit(
+                    InstKind::Builtin { dest: Some(dest), name, args: vec![value], changes: false },
+                    span,
+                );
+            }
+            _ => return Err("it shows a value as one that may be `shared`".to_owned()),
+        }
+        self.finish(Terminator::Jump(join));
+        self.current = join;
+        Ok(Operand::Local(dest))
     }
 
     /// `failure.message()` and `failure.with_note(text)` on an error that doesn't write its own:

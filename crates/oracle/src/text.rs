@@ -2,6 +2,8 @@
 //! Python writes them, strings in quotes inside a collection, and f-string format specs.
 //! Rests on: unpromised text-written-as-python.
 
+use std::fmt::Write as _;
+
 /// A float as Fennec prints it: the fewest digits that read back as the same float, always with a
 /// point or an exponent, and with an exponent below 1e-4 and from 1e16 up, written as Python does,
 /// as in `1e-05` and `1.5e+17`.
@@ -44,10 +46,35 @@ fn with_python_exponent(text: &str) -> String {
     }
 }
 
-/// A string as it shows inside a collection: in double quotes, with Rust's escapes, as the
-/// runtime writes it.
+/// A string as it shows inside a collection: in double quotes, as a program would write it. A
+/// character that can't be seen is written as its code, and one that joins onto the letter before
+/// it, as an accent of its own does, only where the string starts.
 pub(crate) fn quoted(text: &str) -> String {
-    format!("{text:?}")
+    let mut out = String::from("\"");
+    for (at, c) in text.chars().enumerate() {
+        let named = [('"', '"'), ('\\', '\\'), ('\n', 'n'), ('\t', 't'), ('\r', 'r'), ('\0', '0')];
+        if let Some((_, letter)) = named.iter().find(|(named, _)| *named == c) {
+            out.extend(['\\', *letter]);
+            continue;
+        }
+        // Rust quotes a lone character with its joining marks left alone after another one.
+        let after = format!("-{c}");
+        let seen =
+            if at == 0 { format!("{c:?}").chars().count() == 3 } else { after.escape_debug().count() == 2 };
+        if seen || c == '\'' {
+            out.push(c);
+            continue;
+        }
+        let code = u32::from(c);
+        let (letter, digits) = match code {
+            0..0x100 => ('x', 2),
+            0x100..0x1_0000 => ('u', 4),
+            _ => ('U', 8),
+        };
+        let _ = write!(out, "\\{letter}{code:0digits$x}");
+    }
+    out.push('"');
+    out
 }
 
 /// What a number looks like under an f-string's format spec, or `None` for a spec the oracle

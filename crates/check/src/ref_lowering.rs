@@ -24,10 +24,15 @@
 //! names where it's declared, and each use of `unit` after it in its block is the place itself,
 //! `world.units[unit__place9_0]`. Nothing else changes what it's in while it's in use, as `loops`
 //! sees to, so it costs nothing a program writing the place out wouldn't.
+//!
+//! What a check of `spot`, or a value given to it, shows it holds is known of the place from there
+//! on, as it was of the name. `ref . = held.at` is left where `ref spot = held.at` was, from where
+//! the next check knows `held.at`, wherever it was `spot`, as it did the name (`stmt::path`,
+//! `FnCx::stands_for`). It's for the check alone: nothing runs for it (`stands_in`).
 
 use std::collections::BTreeMap;
 
-use fennec_syntax::{Arg, Expr, ExprKind, FnDef, Module, Pattern, Stmt, StmtKind};
+use fennec_syntax::{Arg, Expr, ExprKind, FnDef, Module, Pattern, REF, Span, Stmt, StmtKind, TypeExpr};
 
 use crate::checker::Checker;
 use crate::lend_lowering::{assign, here, name, stmt};
@@ -197,8 +202,21 @@ pub(crate) fn lower(module: &mut Module, live: &BTreeMap<(u32, u32), Through>) -
 fn stmts(body: &mut Vec<Stmt>, live: &BTreeMap<(u32, u32), Through>, written: &mut bool) {
     let mut at = 0;
     while at < body.len() {
+        // A loop is written in before what's in it: a `ref` there may reach through its item.
+        let through = body.get(at).and_then(|each| live.get(&(each.span.start, each.span.end))).copied();
+        let looped = body.get(at).zip(through).and_then(|(each, through)| by_place(each, through));
+        if let Some(lowered) = looped {
+            *written = true;
+            let count = lowered.len();
+            body.splice(at..=at, lowered);
+            at += count - 1;
+        }
         let Some(each) = body.get_mut(at) else { return };
         inner(each, live, written);
+        if stands_in(each) {
+            at += 1;
+            continue;
+        }
         if let Some((held, rest)) = named_place(body, at) {
             *written = true;
             let count = held.len();
@@ -208,17 +226,7 @@ fn stmts(body: &mut Vec<Stmt>, live: &BTreeMap<(u32, u32), Through>, written: &m
             body.extend(rest);
             continue;
         }
-        let Some(each) = body.get_mut(at) else { return };
-        let through = live.get(&(each.span.start, each.span.end)).copied();
-        match through.and_then(|through| by_place(each, through)) {
-            Some(lowered) => {
-                *written = true;
-                let count = lowered.len();
-                body.splice(at..=at, lowered);
-                at += count;
-            }
-            None => at += 1,
-        }
+        at += 1;
     }
 }
 
@@ -261,9 +269,30 @@ fn named_place(body: &[Stmt], at: usize) -> Option<(Vec<Stmt>, Vec<Stmt>)> {
     roots_kept(&mut rest, &roots_in(&named), &tag);
     // Each use of the name that means the `ref`, not one under something that names it again.
     fennec_syntax::sight::uses_in_sight(&mut rest, &[name.to_owned()], &mut |expr| {
-        *expr = respanned(&named);
+        *expr = standing_for(&named);
     });
+    held.push(known_from_here(&named, each.span));
     Some((held, rest))
+}
+
+/// The name in what a `ref` written in leaves behind, which no program can write.
+const STANDS: &str = ".";
+
+/// `ref . = held.at`, left where a name first stood for `place`, so the next check knows the place
+/// from there as it did the name.
+fn known_from_here(place: &Expr, span: Span) -> Stmt {
+    let written = TypeExpr { name: REF.to_owned(), args: Vec::new(), optional: false, span: here(span) };
+    assign(STANDS, standing_for(place), true, Some(written))
+}
+
+/// `ref name = place`, as a program writes one: the name, and the place it stands for.
+pub(crate) fn named_ref(each: &Stmt) -> Option<(&str, &Expr)> {
+    each.kind.local_ref().filter(|_| !stands_in(each))
+}
+
+/// Whether a statement is what a `ref` written in left behind, which runs nothing.
+pub(crate) fn stands_in(each: &Stmt) -> bool {
+    each.kind.local_ref().is_some_and(|(name, _)| name == STANDS)
 }
 
 /// `for ref item in items:` written in as a loop by position or `Id`, the indexes `items` is
@@ -290,12 +319,15 @@ fn by_place(each: &Stmt, through: Through) -> Option<Vec<Stmt>> {
             span: here(expr.span),
         };
     });
+    let index = Box::new(name(&count, span));
+    let item = Expr { kind: ExprKind::Index { object: Box::new(respanned(&items)), index }, span };
+    body.insert(0, known_from_here(&item, span));
     let kind = StmtKind::For { names: vec![count], is_mut: false, iter: looped, body };
     held.push(stmt(kind, span));
     Some(held)
 }
 
-/// `items` with each index along it that isn't a number held in a name ahead of the loop, named
+/// `items` with each index along it that isn't a number or text held in a name ahead of the loop, named
 /// by `holder` from how many are held before it.
 pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held: &mut Vec<Stmt>) -> Expr {
     let kind = match &items.kind {
@@ -306,7 +338,13 @@ pub(crate) fn indexes_held(items: &Expr, holder: &dyn Fn(usize) -> String, held:
         },
         ExprKind::Index { object, index } => {
             let object = Box::new(indexes_held(object, holder, held));
-            let index = if matches!(index.kind, ExprKind::Int(_)) {
+            // Text with a `.` in it would read as two steps of a path (`stmt::path`).
+            let written = match &index.kind {
+                ExprKind::Int(_) => true,
+                ExprKind::Str(text) => !text.contains('.'),
+                _ => false,
+            };
+            let index = if written {
                 index.clone()
             } else {
                 let named = holder(held.len());
@@ -345,11 +383,36 @@ fn roots_kept(body: &mut [Stmt], roots: &[String], tag: &str) {
     });
 }
 
-/// A copy of an expression with spans of its own, so the types it's checked again with are its.
+/// A copy of an expression with spans of its own, so the types it's checked again with are its. A
+/// field in it that stood for a name still does.
 fn respanned(value: &Expr) -> Expr {
     let mut copy = value.clone();
-    fennec_syntax::visit::in_expr(&mut copy, &mut |inner| inner.span = here(inner.span));
+    fennec_syntax::visit::in_expr(&mut copy, &mut |inner| {
+        inner.span = if stood_for(inner.span) { here_for_a_name(inner.span) } else { here(inner.span) };
+    });
     copy
+}
+
+/// A copy of a place written in where a name stood for it. An item is one by its hidden index
+/// (`stmt::path`), and a field by its span.
+fn standing_for(place: &Expr) -> Expr {
+    let mut copy = respanned(place);
+    if matches!(copy.kind, ExprKind::Attr { .. }) {
+        copy.span = here_for_a_name(place.span);
+    }
+    copy
+}
+
+/// Where a field is written in for a name that stood for it: a span of its own like any other,
+/// but one long. No field is written in one letter, so nothing else has one.
+fn here_for_a_name(near: Span) -> Span {
+    let at = here(near);
+    Span { start: at.start, end: at.start + 1 }
+}
+
+/// Whether the field at `span` was written in for a name that stood for it.
+pub(crate) fn stood_for(span: Span) -> bool {
+    span.end == span.start + 1 && crate::compiler_written(span)
 }
 
 /// `items.method_name()`.

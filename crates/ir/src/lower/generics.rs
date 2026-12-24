@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 
+use crate::Terminator;
 use fennec_check::copies::{Copies, Refusal};
 use fennec_check::{Signature, Type};
 
@@ -465,17 +466,26 @@ impl Lowering<'_> {
             _ => Vec::new(),
         };
         let each = fennec_check::each_field_type(iter.span.start);
+        let exit = self.new_block();
         for (field, field_ty) in fields.into_iter().filter(|(field, _)| !field.starts_with('_')) {
             let mut written = body.to_vec();
             fennec_syntax::visit::in_stmts(&mut written, &mut |expr| field_written(expr, name, &field));
             let outer = self.subst.insert(each.clone(), field_ty);
+            // `continue` goes on to the next field, and `break` past them all.
+            let next = self.new_block();
+            self.loops.push(super::Loop { next, exit, depth: self.leaving.len() });
             let lowered = self.block(&written, super::Tail::Drop);
+            self.loops.pop();
+            self.finish(Terminator::Jump(next));
+            self.current = next;
             match outer {
                 Some(outer) => self.subst.insert(each.clone(), outer),
                 None => self.subst.remove(&each),
             };
             lowered?;
         }
+        self.finish(Terminator::Jump(exit));
+        self.current = exit;
         Ok(())
     }
 }

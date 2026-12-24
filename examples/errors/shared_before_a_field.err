@@ -1,0 +1,7 @@
+error: field `shared` needs a type or a default
+ --> examples/errors/shared_before_a_field.fen:2:5
+  |
+2 |     shared names: list[str]
+  |     ^^^^^^
+  |
+  = help: `shared` goes with the type: write `names: shared` and then the type

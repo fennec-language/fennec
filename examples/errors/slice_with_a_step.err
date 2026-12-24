@@ -1,0 +1,7 @@
+error: a slice is `items[start:end]`, with no step
+ --> examples/errors/slice_with_a_step.fen:3:24
+  |
+3 |     stdout.print(path[::-1])
+  |                        ^
+  |
+  = help: `list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one

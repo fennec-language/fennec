@@ -3,3 +3,5 @@ error: this can't be assigned to
   |
 4 |     a, b += 1
   |     ^^^^
+  |
+  = help: change each on a line of its own

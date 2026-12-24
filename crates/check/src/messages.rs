@@ -22,7 +22,19 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
         ),
         "IdMap" => diagnostic.with_help(TABLE).with_fix(span, "Table"),
         "true" | "false" => diagnostic.with_help("write `True` or `False`"),
-        "null" | "nil" | "none" | "undefined" => diagnostic.with_help("write `None`"),
+        "this" => diagnostic.with_help("write `self`, which a method names as its first parameter"),
+        "Some" => diagnostic
+            .with_help("a value goes as it is where one that may be None does: write `x` for `Some(x)`"),
+        "Vec" | "ArrayList" | "Array" => {
+            diagnostic.with_help("write `[]`, or `list[int]()` for an empty list of ints")
+        }
+        "HashMap" | "Map" | "defaultdict" => {
+            diagnostic.with_help("write `{}`, or `dict[str, int]()` for an empty dict of ints by text")
+        }
+        "HashSet" | "Set" => diagnostic.with_help("write `set[int]()` for an empty set of ints"),
+        "printf" | "println" | "puts" | "echo" => diagnostic
+            .with_help("write `stdout.print(...)`, with `stdout: Stdout` among the parameters"),
+        "null" | "NULL" | "nil" | "none" | "undefined" => diagnostic.with_help("write `None`"),
         "lambda" => diagnostic.with_help("write an arrow function: `(x) => x * 2`"),
         "raise" => diagnostic.with_help("Fennec has no exceptions: write `fail SomeError(...)`"),
         "ord" => diagnostic.with_help("a character's code is a method: write `c.code()`"),
@@ -30,6 +42,11 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
         "chr" => diagnostic.with_help("make a character from its code with `str.from_code(n)`"),
         "embed_file" | "embed_folder" => diagnostic.with_help(format!(
             "`{name}` reads what's beside the source, and this source isn't in a file"
+        )),
+        "inf" | "infinity" => diagnostic.with_help("write `math.INFINITY`, after `from std import math`"),
+        "nan" | "pi" => diagnostic.with_help(format!(
+            "write `math.{}`, after `from std import math`",
+            name.to_uppercase()
         )),
         "embed" => diagnostic.with_help("`embed` is now `embed_file`: `fennec fix` makes this change").with_fix(span, "embed_file"),
         _ => match crate::builtins::modules_with(name).as_slice() {
@@ -214,7 +231,12 @@ pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagno
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
 /// like `fs.exists(path)`, gets `?` from `fennec fix`, which passes the failure up.
-pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::Expr, Span)) -> Diagnostic {
+/// `counted` is whether it has a length, and `span` is `cond`, with the `not` before it.
+pub(crate) fn not_bool(
+    keyword: &str,
+    (ty, counted): (&Type, bool),
+    (cond, span): (&fennec_syntax::Expr, Span),
+) -> Diagnostic {
     if let Type::Result(value, _) = ty
         && **value == Type::Bool
     {
@@ -222,28 +244,42 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::
             .with_help("pass the failure up with `?`, or handle it with `except why:` first")
             .with_fix(Span { start: span.end, end: span.end }, "?");
     }
+    if matches!(ty, Type::Result(..)) {
+        return unhandled(cond, Some(ty));
+    }
     let said =
         Diagnostic::new(format!("`{keyword}` needs a bool, but this is {}", article(&ty.kind())), span);
+    // `assert(count == 3, "no")`.
+    if keyword == "assert" && matches!(ty, Type::Tuple(_)) {
+        return said.with_help("an `assert` takes one thing and no message: write `assert count == 3`, which shows the values in it when it fails");
+    }
     // Said with what's tested, as `len(items) > 0`, with the change that writes it.
     // `if None:` has nothing to test, so it's told both ways to write one.
     let written =
         fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, fennec_syntax::ExprKind::None));
-    let test = match &written {
-        Some(shown) if ty.is_collection() => Some(format!("len({shown}) > 0")),
-        Some(shown) if ty.maybe_none() => Some(format!("{shown} is not None")),
-        _ => None,
+    let shown = written.as_deref().unwrap_or("x");
+    let literal = matches!(cond.kind, fennec_syntax::ExprKind::Int(_) | fennec_syntax::ExprKind::Float(_));
+    let number = matches!(ty, Type::Int | Type::Float | Type::Sized(_)) && !literal;
+    let (test, other) = if counted {
+        (format!("len({shown}) > 0"), format!("len({shown}) == 0"))
+    } else if ty.maybe_none() {
+        (format!("{shown} is not None"), format!("{shown} is None"))
+    } else if number && written.is_some() {
+        (format!("{shown} != 0"), format!("{shown} == 0"))
+    } else {
+        return said.with_help("Fennec has no truthiness: compare explicitly, like `count > 0`");
     };
-    match test {
-        Some(test) => said.with_help(format!("Fennec has no truthiness: write `{test}`")).with_hint(
+    let test = if keyword == "not" { other } else { test };
+    match written {
+        Some(_) => said.with_help(format!("Fennec has no truthiness: write `{test}`")).with_hint(
             format!("write `{test}`"),
-            cond.span,
+            span,
             test,
         ),
-        None if ty.is_collection() => said.with_help("Fennec has no truthiness: write `len(x) > 0`"),
-        None if ty.maybe_none() => {
+        None if !counted && keyword != "not" => {
             said.with_help("Fennec has no truthiness: write `x is None` or `x is not None`")
         }
-        None => said.with_help("Fennec has no truthiness: compare explicitly, like `count > 0`"),
+        None => said.with_help(format!("Fennec has no truthiness: write `{test}`")),
     }
 }
 
@@ -266,7 +302,7 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "add" if matches!(ty, Type::Dict(..)) => {
             diagnostic.with_help("a key goes in with its value, as `ages[key] = value`")
         }
-        "push" | "add" => diagnostic.with_help("use `append`"),
+        "push" | "add" if !is_text(ty) => diagnostic.with_help("use `append`"),
         "trim" => diagnostic.with_help("use `strip()`"),
         "remove" if matches!(ty, Type::Dict(..)) => {
             diagnostic.with_help("a dict takes a key out with `pop(key)`, which gives `None` when it isn't there")
@@ -289,7 +325,10 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "format" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help(F_STRINGS),
         // Python's name, spelled too far from Fennec's to be offered as one like it.
         "splitlines" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help("use `lines()`"),
-        _ => diagnostic,
+        _ => match crate::habits::method_help(ty, method) {
+            Some(help) => diagnostic.with_help(help),
+            None => diagnostic,
+        },
     }
 }
 
@@ -478,6 +517,9 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         (Type::Str, Type::Int | Type::Float | Type::Bool) => {
             diagnostic.with_help("turn it into text with an f-string, as `f\"{count}\"`, or `str(count)`")
         }
+        (Type::Array(..), Type::List(_)) => diagnostic.with_help(format!(
+            "an array is written out item by item, or made with `{expected}()`, each item its type's zero, and then set",
+        )),
         (Type::Iterator(_, None), Type::Iterator(_, Some(_))) => diagnostic.with_help(FAILING_GENERATOR_HELP),
         (Type::Arrow(..), Type::Function(key)) => {
             let name = key.rsplit('.').next().unwrap_or(key);
@@ -485,6 +527,14 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                 "`{name}` has to take and give back what {} says, with no `ref` parameter or type parameters of its own",
                 a(expected)
             ))
+        }
+        (Type::Generic(wanted, _), given) if wanted == crate::lock::SHARED && given.is_known() => diagnostic
+            .with_help(
+                "a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
+                 `shared scores = ...`, and give that name here",
+            ),
+        (_, Type::Generic(given, _)) if given == crate::lock::SHARED => {
+            diagnostic.with_help("read what it holds in a `lock`, as `lock scores:` with `scores.best` under it")
         }
         _ => diagnostic,
     }

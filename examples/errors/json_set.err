@@ -3,3 +3,5 @@ error: JSON can't hold a set
   |
 4 |     stdout.print(dumps({"tags": [{"fast", "small"}]}))
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: keep a list there, as `sorted(items)`, and make a set of it with `set(items)`

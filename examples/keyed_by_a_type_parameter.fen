@@ -1,0 +1,29 @@
+# A generic type's own `dict[K, V]` and `set[K]` have all their methods, those written in Fennec
+# too, with nothing asked of `K` that reading `places[key]` doesn't ask.
+
+struct Seen[K]:
+    places = dict[K, int]()
+    marks = set[K]()
+
+    def note(ref self, key: K):
+        self.places[key] = self.places.setdefault(key, 0) + 1
+        if self.places[key] > 2:
+            self.places.discard(key)
+        if self.marks.remove(key) is None:
+            self.marks.add(key)
+
+    def join(ref self, other: Seen[K]):
+        self.places.update(other.places)
+        self.marks = self.marks.union(other.marks)
+
+def main(stdout: Stdout):
+    mut words = Seen[str]()
+    for word in ["fox", "owl", "fox", "fox", "elk", "owl"]:
+        words.note(word)
+    stdout.print(words)
+    mut spots = Seen[(int, int)]()
+    spots.note((1, 2))
+    mut more = Seen[(int, int)]()
+    more.note((3, 4))
+    spots.join(more)
+    stdout.print(spots, spots.marks.is_superset(more.marks))

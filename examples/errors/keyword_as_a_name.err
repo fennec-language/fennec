@@ -1,0 +1,7 @@
+error: expected a name, found `from`
+ --> examples/errors/keyword_as_a_name.fen:2:9
+  |
+2 |     mut from = 0
+  |         ^^^^
+  |
+  = help: `from` is a keyword, so it can't be a name

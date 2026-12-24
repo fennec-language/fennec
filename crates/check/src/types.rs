@@ -371,6 +371,11 @@ impl Type {
         }
     }
 
+    /// How many types are written in it, itself included: 3 for `dict[str, int]`.
+    pub(crate) fn size(&self) -> usize {
+        1 + self.children().into_iter().map(Self::size).sum::<usize>()
+    }
+
     /// How deep the types in it nest: 1 for an `int`, 3 for a `list[list[int]]`.
     pub(crate) fn depth(&self) -> usize {
         1 + self.children().into_iter().map(Type::depth).max().unwrap_or(0)

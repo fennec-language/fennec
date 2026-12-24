@@ -3,3 +3,5 @@ error: JSON can't hold a set
   |
 2 |     sent = net.post("https://example.com/tags", json={"fox", "den"})
   |                                                      ^^^^^^^^^^^^^^
+  |
+  = help: keep a list there, as `sorted(items)`, and make a set of it with `set(items)`

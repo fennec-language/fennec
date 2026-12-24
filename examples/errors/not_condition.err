@@ -4,4 +4,5 @@ error: `while` needs a bool, but this is an int
 3 |     while count:
   |           ^^^^^
   |
-  = help: Fennec has no truthiness: compare explicitly, like `count > 0`
+  = help: Fennec has no truthiness: write `count != 0`
+  = change: write `count != 0`

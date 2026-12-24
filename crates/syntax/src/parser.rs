@@ -2,6 +2,7 @@
 //! expressions in `expr`, and `match` patterns in `pattern`.
 
 mod expr;
+mod habits;
 mod pattern;
 mod stmt;
 mod template;
@@ -14,6 +15,27 @@ use crate::diagnostic::Diagnostic;
 use crate::lexer::lex;
 use crate::span::Span;
 use crate::token::{FPart, Kw, Punct, RESERVED, Tok, Token};
+
+/// What to write for `shared` before a parameter's or a field's name, as `shared scores: Scores`.
+fn shared_in_type(name: &str) -> String {
+    format!("`shared` goes with the type: write `{name}: shared` and then the type")
+}
+
+/// Whether a word is a type's name, as `int` or `Circle`.
+fn names_a_type(word: &str) -> bool {
+    matches!(word, "int" | "float" | "str" | "bool" | "bytes")
+        || word.starts_with(|first: char| first.is_ascii_uppercase())
+}
+
+/// What to write for a field with two words and no `:`, as other languages' `int count`,
+/// `count int` and `mut count: int`.
+fn two_word_field(first: &str, second: &str) -> String {
+    match (names_a_type(first), names_a_type(second)) {
+        (true, false) => format!("write its name first, as `{second}: {first}`"),
+        (false, true) => format!("write `{first}: {second}`"),
+        _ => format!("take out `{first}`: a field is its name and its type, as `{second}: int`"),
+    }
+}
 
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
 pub fn parse(source: &str) -> Result<Module, Diagnostic> {
@@ -443,6 +465,9 @@ impl Parser {
     }
 
     fn unexpected(&self, expected: &str) -> Diagnostic {
+        if let Some(habit) = self.habit(expected) {
+            return habit;
+        }
         Diagnostic::new(format!("expected {expected}, found {}", describe(self.peek())), self.span())
     }
 
@@ -452,12 +477,21 @@ impl Parser {
                 self.advance();
                 Ok(name)
             }
-            Tok::Kw(Kw::Reserved(word)) => Err(self.reserved(word)),
-            Tok::Kw(_) => Err(self
-                .unexpected(what)
-                .with_help(format!("{} is a keyword, so it can't be a name", describe(self.peek())))),
+            Tok::Kw(_) => Err(self.keyword(what)),
             _ => Err(self.unexpected(what)),
         }
+    }
+
+    /// A keyword where a name goes.
+    fn keyword(&self, what: &str) -> Diagnostic {
+        if let Tok::Kw(Kw::Reserved(word)) = self.peek() {
+            return self.reserved(word);
+        }
+        if let Some(habit) = self.habit(what) {
+            return habit;
+        }
+        self.unexpected(what)
+            .with_help(format!("{} is a keyword, so it can't be a name", describe(self.peek())))
     }
 
     fn reserved(&self, word: &str) -> Diagnostic {
@@ -550,7 +584,10 @@ impl Parser {
             "struct" | "shared" | "enum" | "error" | "interface" | "extend" => {
                 matches!(self.peek_at(1), Tok::Name(_))
             }
-            "type" => matches!((self.peek_at(1), self.peek_at(2)), (Tok::Name(_), Tok::P(Punct::Assign))),
+            "type" => matches!(
+                (self.peek_at(1), self.peek_at(2)),
+                (Tok::Name(_), Tok::P(Punct::Assign | Punct::LBracket))
+            ),
             "test" | "bench" => matches!(self.peek_at(1), Tok::Str(_)),
             _ => false,
         }
@@ -567,6 +604,15 @@ impl Parser {
             "extend" => self.extension(start),
             "type" => {
                 let name = self.name("a type name")?;
+                if self.at_p(Punct::LBracket) {
+                    return Err(Diagnostic::new(
+                        "a type's other name can't have type parameters",
+                        self.span(),
+                    )
+                    .with_help(
+                        "write the type out where it's used, or make it a struct, as `struct Box[T]:`",
+                    ));
+                }
                 self.expect_p(Punct::Assign)?;
                 let ty = self.type_expr()?;
                 let span = start.to(self.prev_span());
@@ -598,8 +644,18 @@ impl Parser {
     /// A struct's, enum's or error's name and body. An error's body may have cases.
     fn type_body(&mut self, start: Span, is_enum: bool, is_error: bool) -> Result<TypeDef, Diagnostic> {
         let name = self.name("a type name")?;
+        if is_error && self.at_p(Punct::LBracket) {
+            return Err(Diagnostic::new("an error has no type parameters", self.span())
+                .with_help("write the types its fields hold, or hold what it says as text, as `why: str`"));
+        }
         let generics = self.generic_params()?;
         let span = start.to(self.prev_span());
+        // Python's `class Circle(Shape):`.
+        if self.at_p(Punct::LParen) {
+            return Err(Diagnostic::new("a type isn't made from another", self.span()).with_help(
+                "take the brackets off: a type fits an interface by having its methods, and holds another type in a field",
+            ));
+        }
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
         let mut def = TypeDef {
@@ -693,8 +749,21 @@ impl Parser {
             None
         };
         if ty.is_none() && default.is_none() {
-            return Err(Diagnostic::new(format!("field `{name}` needs a type or a default"), start)
-                .with_help(format!("write `{name}: int`, or a default like `{name} = 0`")));
+            // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
+            let help = if name == "shared"
+                && let Tok::Name(meant) = self.peek()
+            {
+                shared_in_type(meant)
+            } else if let Tok::Name(next) = self.peek() {
+                two_word_field(&name, next)
+            } else if names_a_type(&name) {
+                format!("each field has a name: write `value: {name}`")
+            } else {
+                format!("write `{name}: int`, or a default like `{name} = 0`")
+            };
+            return Err(
+                Diagnostic::new(format!("field `{name}` needs a type or a default"), start).with_help(help)
+            );
         }
         Ok(Field { name, ty, default, rule, annotations: Vec::new(), span: start.to(self.prev_span()) })
     }
@@ -721,12 +790,22 @@ impl Parser {
 
     fn interface(&mut self, start: Span) -> Result<Item, Diagnostic> {
         let name = self.name("an interface name")?;
+        if self.at_p(Punct::LBracket) {
+            let message = "an interface has no type parameters of its own";
+            return Err(Diagnostic::new(message, self.span()).with_help(
+                "give them to the function or the type that takes it, as `def run[T, S: Store](store: S, item: T)`",
+            ));
+        }
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
         let mut methods = Vec::new();
         while !self.eat(&Tok::Dedent) && !self.at(&Tok::Eof) {
             if !self.eat_kw(Kw::Pass) {
                 methods.push(self.signature()?);
+                if self.at_p(Punct::Colon) {
+                    return Err(Diagnostic::new("an interface's method has no body", self.span())
+                        .with_help("end the line here: each type that fits the interface writes its own"));
+                }
             }
             self.end_line()?;
         }
@@ -974,10 +1053,16 @@ impl Parser {
             });
         }
         if !self.eat_p(Punct::Colon) {
-            return Err(Diagnostic::new(format!("parameter `{name}` needs a type"), self.prev_span())
-                .with_help(format!(
-                    "write it with its type, like `{name}: int`, or give it a default, like `{name}=8`"
-                )));
+            let help = if name == "shared"
+                && let Tok::Name(meant) = self.peek()
+            {
+                shared_in_type(meant)
+            } else {
+                format!("write it with its type, like `{name}: int`, or give it a default, like `{name}=8`")
+            };
+            return Err(
+                Diagnostic::new(format!("parameter `{name}` needs a type"), self.prev_span()).with_help(help)
+            );
         }
         let ty = self.type_expr()?;
         let default = if self.eat_p(Punct::Assign) { Some(self.param_default(&name, is_mut)?) } else { None };

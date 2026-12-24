@@ -1,0 +1,7 @@
+error: an interface has no type parameters of its own
+ --> examples/errors/interface_with_a_type_parameter.fen:1:16
+  |
+1 | interface Store[K, V]:
+  |                ^
+  |
+  = help: give them to the function or the type that takes it, as `def run[T, S: Store](store: S, item: T)`

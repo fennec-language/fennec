@@ -162,17 +162,17 @@ impl FnCx<'_> {
 
     /// Whether a type parameter is bounded by the interface a value is written or read through.
     /// Each call's own type is checked where the call is, once every function is checked, so
-    /// it's noted.
-    fn saved_param(&mut self, name: &str, ty: &Type, (format, loading): (&str, bool)) -> bool {
+    /// it's noted. One that isn't is refused, with how to say it is.
+    fn saved_param(&mut self, name: &str, ty: &Type, (format, loading): (&str, bool)) -> Result<(), String> {
         let interface = if loading { READS } else { WRITES };
         if !self.bounds_of(name).iter().any(|bound| bound == interface) {
-            return false;
+            return Err(format!("say what `{name}` can be, as `{name}: {interface}`"));
         }
         if self.report {
             let noted = (self.key.clone(), ty.clone(), format.to_owned(), interface.to_owned());
             self.checker.format_params.insert(noted);
         }
-        true
+        Ok(())
     }
 
     /// A type with a `_` field, which isn't saved, and no default for it, which a load would give
@@ -196,12 +196,8 @@ impl FnCx<'_> {
         )))
     }
 
-    /// Whether a format can hold values of a type. `field` is the struct field the value is
-    /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
-    /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
-    /// struct that holds itself is looked at once.
     /// Why no format holds a value of this type, whatever it holds: what the runtime keeps open for
-    /// this run, a `File` or a `Connection`, or a `shared` value, reached only inside its lock.
+    /// this run, a `File` or a `Connection`, a `shared` value, reached only inside its lock, or a set.
     fn never_held(&self, format: &str, ty: &Type, (span, field): (Span, Option<&str>)) -> Option<Diagnostic> {
         if let Some(name) = ty.type_name()
             && crate::saving::holds_handle(&self.checker.program, name)
@@ -211,6 +207,10 @@ impl FnCx<'_> {
                     .with_help(crate::saving::HANDLE_INSTEAD),
             );
         }
+        if matches!(ty, Type::Set(_)) {
+            let help = "keep a list there, as `sorted(items)`, and make a set of it with `set(items)`";
+            return Some(Diagnostic::new(cant_hold(format, field, "a set"), span).with_help(help));
+        }
         self.checker.program.is_shared(ty).then(|| {
             let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
             Diagnostic::new(cant_hold(format, field, &what), span)
@@ -218,6 +218,10 @@ impl FnCx<'_> {
         })
     }
 
+    /// Whether a format can hold values of a type. `field` is the struct field the value is
+    /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
+    /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
+    /// struct that holds itself is looked at once.
     fn holds(
         &mut self,
         format: &str,
@@ -243,7 +247,10 @@ impl FnCx<'_> {
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),
-            Type::Param(name) if self.saved_param(name, ty, (format, loading)) => Ok(()),
+            Type::Var(_) if self.checker.told_later(ty) => Ok(()),
+            Type::Param(name) => self.saved_param(name, ty, (format, loading)).map_err(|help| {
+                cannot(ty).with_help(help)
+            }),
             // A union is saved tagged with its member, which a type's name alone has to say.
             Type::Union(members) if !members.iter().all(crate::saving::tested_by_name) => Err(cannot(ty)),
             Type::Dict(key, _) if crate::saving::holds_union(key) => Err(cannot(ty)),

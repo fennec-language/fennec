@@ -1,0 +1,17 @@
+# An arrow function that holds many of the names around it, structs with text and lists among
+# them, and lets go of them all. Written first in a function, it stopped the build.
+
+struct Held:
+    items: list[int]
+    name: str
+
+def counting(first: Held, second: Held, word: str, another: str, third: str, fourth: str) -> () -> int:
+    return () => (
+        len(first.name) + len(second.items) + len(word) + len(another) + len(third) + len(fourth)
+    )
+
+def main(stdout: Stdout):
+    held = Held([1, 2], name="a name longer than fits in place")
+    word = "a word longer than fits in place"
+    count = counting(held, second=held, word=word, another="c", third=word, fourth="")
+    stdout.print(count(), count())

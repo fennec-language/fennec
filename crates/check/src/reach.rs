@@ -6,7 +6,7 @@
 //! Whose code it is goes by the function it's in, never by where its text is: what the checker
 //! writes into a program's function is the program's, though it's parsed as std's text is.
 
-use fennec_syntax::{Diagnostic, KIT_MARK, Span};
+use fennec_syntax::{KIT_MARK, Span};
 
 use crate::checker::Checker;
 use crate::function::FnCx;
@@ -169,10 +169,10 @@ impl FnCx<'_> {
         exported.map(str::to_owned).collect()
     }
 
-    /// Why a name only the standard library's own code has can't be named here, as str.fen's
-    /// `padding` or std.net's `MOST_ROUTE_PARAMETERS`. `None` for a name std doesn't have, or one
-    /// a module exports, which is imported to be used.
-    pub(crate) fn std_own(&self, name: &str, span: Span) -> Option<Diagnostic> {
+    /// Whose name this is, when only the standard library's own code has it, as str.fen's
+    /// `padding` or std.net's `MOST_ROUTE_PARAMETERS`: "the standard library" or "`std.net`".
+    /// `None` for a name std doesn't have, or one a module exports, which is imported to be used.
+    pub(crate) fn std_own(&self, name: &str, span: Span) -> Option<String> {
         if self.code() == Code::Library {
             return None;
         }
@@ -181,16 +181,9 @@ impl FnCx<'_> {
             return None;
         }
         let owner = owners.first()?;
-        let (message, help) = match owner.strip_prefix("core.") {
-            Some(_) => (
-                format!("`{name}` is private to the standard library"),
-                format!("only std's own code uses it: write a `{name}` of your own"),
-            ),
-            None => (
-                format!("`{name}` is private to `std.{owner}`"),
-                format!("only `std.{owner}`'s own code uses it: write a `{name}` of your own"),
-            ),
-        };
-        Some(Diagnostic::new(message, span).with_help(help))
+        Some(match owner.strip_prefix("core.") {
+            Some(_) => "the standard library".to_owned(),
+            None => format!("`std.{owner}`"),
+        })
     }
 }

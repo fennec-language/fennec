@@ -165,6 +165,11 @@ impl<'a> Lowering<'a> {
 fn held_type<'a>(context: &Context<'a>, name: &str, value: &Expr) -> Lowered<(&'a fennec_check::Body, Type)> {
     let body = context.signatures.types().body(&format!("const {name}")).ok_or("it has no types")?;
     let ty = body.name(value.span, name).ok_or("it has no type")?;
+    // A function by its name, as in `STEP = walk`, is held as a closure of its arrow's type.
+    let ty = match ty {
+        Type::Function(key) => &context.arrow_of(key).ok_or("it names a function with no type")?,
+        ty => ty,
+    };
     let held = context.concrete(ty, &super::generics::Subst::new());
     if context.holds(&held) { Ok((body, held)) } else { Err(format!("`{name}` is {ty}")) }
 }

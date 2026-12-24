@@ -1,0 +1,30 @@
+# A type's own method called `expect` is its own, though what can fail has one too.
+error Wrong:
+    Got(token: str)
+
+struct Words:
+    tokens: list[str]
+    at = 0
+
+    def expect(ref self, token: str) fails Wrong:
+        got = self.tokens[self.at]
+        self.at += 1
+        if got != token: fail .Got(got)
+
+    def again(self) -> Words fails Wrong:
+        if self.at > 5: fail .Got("the end")
+        return Words(self.tokens)
+
+struct Hope:
+    who: str
+
+    def expect(self, more: str) -> str:
+        return f"{self.who} expects {more}"
+
+def main(stdout: Stdout) fails Wrong:
+    mut reader = Words(["let", "x", "="])
+    reader.expect("let")?
+    reader.expect("y") except why: stdout.print(why)
+    stdout.print(reader.again().expect("it's early"))
+    hopes = [Hope("Ana"), Hope("Ben")]
+    stdout.print([hope.expect("sun") for hope in hopes], hopes[1].expect("rain"))

@@ -47,7 +47,7 @@ fn arguments_match_parameters() {
     assert_eq!(
         problems(program),
         [
-            "`area` takes 2 argument(s) @ 3.0",
+            "`area` takes 2 arguments @ 3.0",
             "`area` is missing its `height` argument @ area(1.0)",
             "`area` is missing its `height` argument @ area(1.0, width=2.0)",
             "`width` is given twice @ 2.0",
@@ -108,7 +108,7 @@ fn structs_get_every_field_without_a_default() {
         [
             "`Enemy` needs a value for `name` @ Enemy(health=5)",
             "`Enemy` has no field called `hp` @ 5",
-            "`Enemy` takes 2 value(s) @ 3",
+            "`Enemy` takes 2 values @ 3",
             "this field is given twice @ 'Kit'".replace('\'', "\"").as_str(),
             "`name` should be a str, but this is an int @ 5",
         ]
@@ -222,7 +222,7 @@ fn named_constructors_and_methods_exist() {
             "`heal` needs a `Enemy` to call it on @ Enemy.heal(1)",
             "`Enemy` has nothing called `at` @ Enemy.at",
             "`heal` is missing its `amount` argument @ a.heal()",
-            "`heal` takes 1 argument(s) @ 2",
+            "`heal` takes 1 argument @ 2",
         ]
     );
 }
@@ -361,7 +361,7 @@ fn builtin_values_have_their_methods() {
         ]
     );
     let hints = helps(
-        "def main(stdout: Stdout):\n    mut q = [1]\n    q.push(1)\n    'a'.trim()\n    'a'.to_uppercase()\n    'a'.toLowerCase()\n    stdout.log(1)\n    q.copy()\n    q.size()\n    q.first()\n",
+        "def main(stdout: Stdout):\n    mut q = [1]\n    q.push(1)\n    'a'.trim()\n    'a'.to_uppercase()\n    'a'.toLowerCase()\n    stdout.log(1)\n    q.copy()\n    q.size()\n    q.first()\n    q.zap()\n",
     );
     assert_eq!(
         hints,
@@ -373,6 +373,7 @@ fn builtin_values_have_their_methods() {
             "use `stdout.print(...)`",
             "a plain `=` makes a copy already: `kept = value`",
             "use `len(x)`",
+            "write `items[0]`",
             "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`",
         ]
     );
@@ -574,10 +575,10 @@ fn values_held_in_names_can_be_called() {
     assert_eq!(
         problems(program),
         [
-            "`double` takes 1 argument(s) @ 2",
+            "`double` takes 1 argument @ 2",
             "can't tell the type of `a` @ (a, b) => a + b",
             "can't tell the type of `b` @ (a, b) => a + b",
-            "`this function` takes 2 argument(s) @ 3",
+            "`this function` takes 2 arguments @ 3",
         ]
     );
 }
@@ -1014,6 +1015,27 @@ fn an_argument_without_a_name_goes_before_those_with_one() {
             goes("b", "three"),
             goes("last", "5"),
             goes("last", "4"),
+        ]
+    );
+}
+
+/// `items.index_where(each => each.name == name)`, a method no list has, had a second error about
+/// `each`, whose type nothing could say.
+#[test]
+fn an_arrow_given_to_what_isnt_there_is_let_be() {
+    let program = "
+        struct Thing:
+            name: str
+
+        def f(things: list[Thing]):
+            _ = things.index_where(each => each.name == 'a')
+            _ = missing(each => each.name, 3)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "a list has no method `index_where` @ things.index_where(each => each.name == \"a\")",
+            "`missing` doesn't exist @ missing"
         ]
     );
 }

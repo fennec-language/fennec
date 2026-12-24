@@ -147,7 +147,8 @@ impl Parser {
             let at = self.advance().span;
             return self.named_handler(start, (name, at));
         }
-        if self.at_p(Punct::Colon) {
+        // `except:`, or what to do with no failure named, as `except return` and `except 0`.
+        if !matches!(self.peek(), Tok::Name(_) | Tok::P(Punct::Dot | Punct::LParen)) {
             return Err(Diagnostic::new("`except` names the failure it handles", self.span())
                 .with_help("write `except why:` and use `why` in the block, or name one case, as `except InvalidValue(): 8080`"));
         }
@@ -547,10 +548,17 @@ impl Parser {
             start = Some(Box::new(Expr { kind: ExprKind::Tuple(items), span }));
         }
         let slice_end = if self.eat_p(Punct::Colon) {
-            Some(if self.at_p(Punct::RBracket) { None } else { Some(Box::new(self.expr()?)) })
+            let ends = self.at_p(Punct::RBracket) || self.at_p(Punct::Colon);
+            Some(if ends { None } else { Some(Box::new(self.expr()?)) })
         } else {
             None
         };
+        if slice_end.is_some() && self.at_p(Punct::Colon) {
+            let message = "a slice is `items[start:end]`, with no step";
+            return Err(Diagnostic::new(message, self.span()).with_help(
+                "`list(reversed(items))` has them backwards, and `[items[at] for at in range(0, len(items), 2)]` every other one",
+            ));
+        }
         let span = object.span.to(self.expect_p(Punct::RBracket)?);
         let object = Box::new(object);
         let kind = match (slice_end, start) {
@@ -674,6 +682,7 @@ impl Parser {
     }
 
     fn atom(&mut self) -> Result<Expr, Diagnostic> {
+        let at = self.pos;
         let token = self.advance();
         let span = token.span;
         let kind = match token.tok {
@@ -691,7 +700,12 @@ impl Parser {
             {
                 return Err(self.python_lambda(span));
             }
-            Tok::P(Punct::Star | Punct::StarStar) if matches!(self.peek(), Tok::Name(_)) => {
+            Tok::P(Punct::Star | Punct::StarStar)
+                if matches!(
+                    self.peek(),
+                    Tok::Name(_) | Tok::P(Punct::LBracket | Punct::LBrace | Punct::LParen)
+                ) =>
+            {
                 return Err(python_unpacking(&token.tok, span.to(self.span())));
             }
             Tok::Name(name) => ExprKind::Name(name),
@@ -714,11 +728,9 @@ impl Parser {
                 )
                 .with_help("open a `(` before the chain's first value and close it after its last call, as `short = (text` with `.upper())` on the last line"));
             }
-            other => {
-                return Err(Diagnostic::new(
-                    format!("expected a value, found {}", super::describe(&other)),
-                    span,
-                ));
+            _ => {
+                self.pos = at;
+                return Err(self.unexpected("a value"));
             }
         };
         Ok(Expr { kind, span: span.to(self.prev_span()) })
@@ -758,6 +770,13 @@ impl Parser {
                 let made = self.comprehension(CompKind::Generator, item, None)?;
                 let span = start.to(self.expect_p(Punct::RParen)?);
                 return Ok(Expr { span, ..made });
+            }
+            // `(inbox: Inbox[Job]) => ...`, a parameter written as a `def`'s is.
+            if self.at_p(Punct::Colon) && matches!(item.kind, ExprKind::Name(_)) {
+                let message = "an arrow function's parameters are written with no types";
+                return Err(Diagnostic::new(message, self.span()).with_help(
+                    "they take them from where it goes, as in `sorted(names, key=(name) => len(name))`; a nested `def` says its own",
+                ));
             }
             items.push(item);
             trailing_comma = self.eat_p(Punct::Comma);
@@ -883,10 +902,10 @@ pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
 fn python_unpacking(star: &Tok, span: Span) -> Diagnostic {
     if matches!(star, Tok::P(Punct::StarStar)) {
         return Diagnostic::new("Fennec doesn't unpack with `**`", span)
-            .with_help("name each argument, as `configure(width=3)`");
+            .with_help("name each argument, as `configure(width=3)`; to join dicts, write `mut both = left`, then `both.update(right)`");
     }
     Diagnostic::new("Fennec doesn't unpack with `*`", span).with_help(
-        "take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
+        "take the parts by place, as `first = items[0]` and `rest = items[1:]`, join lists with `+`, or pass the list itself",
     )
 }
 

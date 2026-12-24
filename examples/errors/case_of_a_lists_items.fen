@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    match "go north".split():
+        case ["go", way]: stdout.print(way)
+        case _: stdout.print("what?")

@@ -6,6 +6,7 @@
 //! whatever it held on any path that gets there.
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Field, FnDef, Generic, Span, Stmt, StmtKind, TestDef};
+use std::borrow::Cow;
 
 use crate::ParamType;
 use crate::checker::Checker;
@@ -33,6 +34,10 @@ pub(crate) struct Binding {
     /// The function whose parameter it is, by key, when it's one: kept when a nested function
     /// captures it, so the nested function calling it is a call of that function's parameter.
     pub(crate) param_of: Option<String>,
+    /// The field paths a `ref` name stands for, as `held.leaf` for `leaf` in `ref leaf = held.leaf`,
+    /// with those by any `ref` name that's from: what changes through it changes what's known of
+    /// each too.
+    pub(crate) stands_at: Vec<String>,
     /// The arrow function, by span, a name that isn't `mut` was given where it's declared: all it
     /// can hold, so calling it does what the arrow's own body does. It ends with the name's scope,
     /// as a name declared again after it holds something else.
@@ -40,6 +45,9 @@ pub(crate) struct Binding {
     /// The function parameter, by its function's key and its name, a name that isn't `mut` was
     /// declared holding, as `job = work`: calling the name calls the parameter (see `param_key`).
     pub(crate) alias: Option<(String, String)>,
+    /// The generator, by span, a name that isn't `mut` was declared holding, as `found = matching()`
+    /// or `found = (... for ...)`: looping over the name runs it (see `local_generator`).
+    pub(crate) generator: Option<(u32, u32)>,
 }
 
 /// Where a name came from, for explaining how to make it changeable.
@@ -84,6 +92,9 @@ struct Scope {
     /// The names in this scope that may hold what a `with` lent, with the type it lent and the
     /// scope its block is: they're kept inside that block (see `lent.rs`).
     lent: Vec<(String, Type, usize)>,
+    /// The names in this scope that a `ref` gives to a place, each with the name that place is in
+    /// and that name's scope: what goes into one goes there.
+    reaching: Vec<(String, String, usize)>,
 }
 
 /// What a function's body gives back.
@@ -99,6 +110,8 @@ pub(crate) struct FnCx<'c> {
     /// Each name the body gives a value with `=`, and where: one read above that line is read too
     /// early, which says more than that it doesn't exist.
     pub(crate) assigned: Vec<(String, Span)>,
+    /// Each function written inside the body, and where, for one called above it.
+    pub(crate) written: Vec<(String, Span)>,
     /// The function's name in the signature table, for naming the functions inside it.
     pub(crate) key: String,
     /// The function's own name, for messages.
@@ -148,6 +161,8 @@ pub(crate) struct FnCx<'c> {
     /// What couldn't be told about a generator that can fail as it was checked, its type not
     /// worked out yet, looked at again once the function's types are.
     pub(crate) pending_generators: Vec<PendingGenerator>,
+    /// What each `shared` name holds that wasn't worked out when it was made, and where.
+    pub(crate) pending_shared: Vec<(Type, Span)>,
     /// Every expression's type and every declared name's, as they're found.
     pub(crate) exprs: Vec<(Span, Type)>,
     pub(crate) names: Vec<(Span, String, Type)>,
@@ -182,6 +197,9 @@ pub(crate) struct FnCx<'c> {
     /// The arrow functions being checked, innermost last, by span: what each waits on and calls
     /// is kept for wherever it's called.
     pub(crate) arrows_open: Vec<(u32, u32)>,
+    /// The values being checked that a name or a parameter will hold, innermost last, that may make
+    /// a generator: what each does is kept by its span, for wherever it's looped over.
+    pub(crate) making: Vec<crate::waits::Making>,
     /// The arrow `with launch(...)` is given, while it's checked: its call's failure is the task's
     /// own, as `except` takes one, so it's written with no `?`.
     pub(crate) task_arrow: Option<(u32, u32)>,
@@ -235,10 +253,17 @@ impl<'c> FnCx<'c> {
         let first_var = checker.vars.len();
         FnCx {
             assigned: Vec::new(),
+            written: Vec::new(),
             checker,
             key: key.to_owned(),
             name: name.to_owned(),
-            scopes: vec![Scope { bindings: Vec::new(), barrier: false, apart: false, lent: Vec::new() }],
+            scopes: vec![Scope {
+                bindings: Vec::new(),
+                barrier: false,
+                apart: false,
+                lent: Vec::new(),
+                reaching: Vec::new(),
+            }],
             peeked: None,
             report,
             declared: None,
@@ -259,6 +284,7 @@ impl<'c> FnCx<'c> {
             pending_bounds: Vec::new(),
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
+            pending_shared: Vec::new(),
             reported: 0,
             exprs: Vec::new(),
             names: Vec::new(),
@@ -274,6 +300,7 @@ impl<'c> FnCx<'c> {
             kept_generators: 0,
             looped_here: Vec::new(),
             arrows_open: Vec::new(),
+            making: Vec::new(),
             task_arrow: None,
             calling: Vec::new(),
             direct_read: None,
@@ -300,6 +327,7 @@ impl<'c> FnCx<'c> {
         self.check_pending_bounds();
         self.check_pending_sums();
         self.check_pending_generators();
+        self.check_pending_shared();
         // An expression looked at twice, like an argument peeked at first, keeps the type
         // it got last.
         let exprs: std::collections::BTreeMap<(u32, u32), Type> =
@@ -314,8 +342,8 @@ impl<'c> FnCx<'c> {
         let mut all: Vec<Type> = exprs.values().chain(names.values()).cloned().collect();
         all.extend(extra.iter().cloned());
         if self.reported == 0 {
-            for (_, span, hole, name) in self.checker.open_since(self.first_var, &all) {
-                self.error(unsettled(&hole, span, name.as_deref()));
+            for (_, span, hole, named) in self.checker.open_since(self.first_var, &all) {
+                self.error(unsettled(&hole, span, named.as_ref()));
             }
         }
         let checker = &mut *self.checker;
@@ -383,6 +411,7 @@ impl<'c> FnCx<'c> {
     ) -> BodyType {
         let mut cx = FnCx::new(checker, key, &def.name, report);
         assigned_in(&def.body, &mut cx.assigned);
+        written_in(&def.body, &mut cx.written);
         let entry = cx.checker.program.functions.get(key);
         cx.generics = entry.map(|entry| cx.checker.program.generics_of(entry)).unwrap_or_default();
         cx.declared = crate::program::written_ret(def).map(|ret| cx.resolve(ret));
@@ -627,9 +656,12 @@ impl<'c> FnCx<'c> {
         } else if empty_dict_for_a_set(declared, &actual) {
             empty_dict_where_a_set_goes(declared, span)
         } else {
+            // What turns one into the other, where something does, as `float(...)` around an int.
+            let turned = crate::messages::mismatch("this", declared, &actual, span);
             let (declared, actual) = (crate::types::a(declared), crate::types::a(&actual));
+            let help = turned.help.unwrap_or_else(|| format!("return {declared}, or change the return type"));
             Diagnostic::new(format!("`{}` returns {declared}, but this is {actual}", self.name), span)
-                .with_help(format!("return {declared}, or change the return type"))
+                .with_help(help)
         };
         self.error(diagnostic);
     }
@@ -769,7 +801,7 @@ impl<'c> FnCx<'c> {
         let Some(info) = checker.program.type_info(type_name) else { return };
         let def = info.def.clone();
         let report = checker.reports(info.prelude);
-        let mut cx = FnCx::new(checker, &format!("fields of {type_name}"), type_name, report);
+        let mut cx = FnCx::new(checker, &crate::holds::fields_key(type_name), type_name, report);
         cx.generics.clone_from(&def.generics);
         for field in &def.fields {
             cx.check_field_default(type_name, None, field);
@@ -863,7 +895,13 @@ impl<'c> FnCx<'c> {
     }
 
     pub(crate) fn push(&mut self, barrier: bool) {
-        self.scopes.push(Scope { bindings: Vec::new(), barrier, apart: false, lent: Vec::new() });
+        self.scopes.push(Scope {
+            bindings: Vec::new(),
+            barrier,
+            apart: false,
+            lent: Vec::new(),
+            reaching: Vec::new(),
+        });
     }
 
     /// Where the innermost scope is, counting out from the function's own.
@@ -896,6 +934,32 @@ impl<'c> FnCx<'c> {
         {
             scope.lent.push((name.to_owned(), lent, block));
         }
+    }
+
+    /// Notes that `name`, in the innermost scope, is a `ref` to a place in `root`, so what's put in
+    /// it goes there.
+    pub(crate) fn reaches_into(&mut self, name: &str, root: &str) {
+        let Some((root, at)) = self.reached(root) else { return };
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.reaching.push((name.to_owned(), root, at));
+        }
+    }
+
+    /// The name that what's put in `name` goes into, with its scope: its own, or for one a `ref`
+    /// gives to a place, the name that place is in.
+    pub(crate) fn reached(&self, name: &str) -> Option<(String, usize)> {
+        let at = self.scope_of(name)?;
+        let through = self.scopes.get(at)?.reaching.iter().rev().find(|(held, ..)| held == name);
+        Some(match through {
+            Some((_, root, scope)) => (root.clone(), *scope),
+            None => (name.to_owned(), at),
+        })
+    }
+
+    /// The names declared in the innermost scope.
+    pub(crate) fn innermost_names(&self) -> Vec<String> {
+        let innermost = self.scopes.last().into_iter().flat_map(|scope| &scope.bindings);
+        innermost.map(|binding| binding.name.clone()).collect()
     }
 
     /// Whether any name in sight may hold what a `with` lent.
@@ -1075,8 +1139,10 @@ impl<'c> FnCx<'c> {
                 mut_at: None,
                 to_every: false,
                 param_of,
+                stands_at: Vec::new(),
                 arrow: None,
                 alias: None,
+                generator: None,
             },
             at,
         );
@@ -1100,8 +1166,10 @@ impl<'c> FnCx<'c> {
             mut_at: Some(at.start),
             to_every: false,
             param_of: None,
+            stands_at: Vec::new(),
             arrow: None,
             alias: None,
+            generator: None,
         };
         self.declare_with(binding, at);
     }
@@ -1286,6 +1354,13 @@ impl<'c> FnCx<'c> {
             .flatten()
     }
 
+    /// The generator the local name in sight was declared with, by span, when it isn't `mut`, as
+    /// `local_arrow` finds an arrow function.
+    pub(crate) fn local_generator(&self, name: &str) -> Option<(u32, u32)> {
+        let bindings = self.scopes.iter().rev().flat_map(|scope| scope.bindings.iter().rev());
+        bindings.into_iter().find(|binding| binding.name == name)?.generator
+    }
+
     /// The function parameter the name in sight is, by its function's key and its name: a
     /// parameter of this function, one around it a nested function captured, or one a name that
     /// isn't `mut` was declared holding, as `job = work`, however many times over.
@@ -1342,11 +1417,22 @@ impl<'c> FnCx<'c> {
     }
 
     pub(crate) fn binding_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        let name = self.followed_as(name);
         self.scopes
             .iter_mut()
             .rev()
             .flat_map(|scope| scope.bindings.iter_mut().rev())
-            .find(|b| b.name == name)
+            .find(|b| b.name == *name)
+    }
+
+    /// What a name or path is followed as: itself, or what a constant is (`constant_followed`),
+    /// where a check has started following the constant and no local has its name.
+    pub(crate) fn followed_as<'n>(&self, name: &'n str) -> Cow<'n, str> {
+        if name.contains('.') || self.lookup(name).is_some() {
+            return Cow::Borrowed(name);
+        }
+        let constant = constant_followed(name);
+        if self.lookup(&constant).is_some() { Cow::Owned(constant) } else { Cow::Borrowed(name) }
     }
 
     /// Records what a name holds from now on.
@@ -1404,14 +1490,32 @@ impl<'c> FnCx<'c> {
     /// Starts following the field paths a condition checks for None, like `player.weapon`,
     /// so they can be narrowed like names.
     pub(crate) fn track(&mut self, cond: &Expr) {
+        let members = [true, false].map(|when| crate::stmt::members(cond, when)).into_iter().flatten();
+        for (path, ..) in members {
+            self.track_constant(&path, cond.span);
+        }
         for path in not_none(cond, true).into_iter().chain(not_none(cond, false)) {
+            self.track_constant(&path, cond.span);
             if path.contains('.') && !crate::stmt::stands_for_name(&path) && self.lookup(&path).is_none() {
-                let ty = self.path_type(&path);
+                let ty = self.path_type(&path, cond.span);
                 self.declare(&path, ty, false, cond.span);
             }
         }
         for place in crate::stmt::checked_places(cond) {
             self.track_place(place);
+        }
+    }
+
+    /// Starts following a constant read by its bare name, so a check narrows it as it does a
+    /// local. Nothing changes one, so what's learned of it holds wherever the check does.
+    pub(crate) fn track_constant(&mut self, name: &str, span: Span) {
+        if name.contains('.') || self.binding_mut(name).is_some() {
+            return;
+        }
+        if let Some(constant) = self.named_constant(name, span)
+            && let Some(ty) = self.checker.constant_type(&constant)
+        {
+            self.declare(&constant_followed(name), ty, false, span);
         }
     }
 
@@ -1428,45 +1532,152 @@ impl<'c> FnCx<'c> {
 
     /// What a place a name stood for holds, as far as it's known, when it's followed.
     pub(crate) fn known_in_place(&self, place: &Expr) -> Option<Type> {
+        // Asked of every field and item read, so a path isn't worked out for one no name stood for.
+        let held = matches!(&place.kind, ExprKind::Attr { name, .. } if name == "value");
+        if !held && !crate::compiler_written(place.span) {
+            return None;
+        }
         let path = path(place).filter(|path| crate::stmt::stands_for_name(path))?;
         self.lookup(&path).map(|(ty, _)| ty)
     }
 
-    fn path_type(&mut self, path: &str) -> Type {
+    /// The type a field path written at `at` holds, from a local, a constant, or a constant named
+    /// through its module, as `config.SHOWN.title`.
+    pub(crate) fn path_type(&mut self, path: &str, at: Span) -> Type {
         // An item's type is what its holder's says, whatever happened to it.
         if crate::stmt::stands_for_name(path)
             && let Some(declared) = self.declared_type(path)
         {
             return declared;
         }
+        // One reached through a place a name stood for, as `row.[at].name`, starts from what that
+        // was declared to hold, as it did from the name.
+        let through =
+            path.match_indices('.').rev().map(|(dot, _)| path.split_at(dot)).find_map(|(held, rest)| {
+                let declared = crate::stmt::stands_for_name(held).then(|| self.declared_type(held))??;
+                Some((declared, rest))
+            });
         let report = std::mem::replace(&mut self.report, false);
-        let mut fields = path.split('.');
-        let root = fields.next().unwrap_or_default();
-        let mut ty = self.lookup(root).map_or(Type::Unknown, |(ty, _)| ty);
-        for field in fields {
+        let (mut ty, fields) = through.unwrap_or_else(|| self.path_root(path, at));
+        for field in fields.split('.').filter(|field| !field.is_empty()) {
+            // `rule.theme.title`, asked about where `rule.theme` is known not to be None: whether
+            // it still is, is asked where the path is read (`FnCx::attr`).
+            ty = self.checker.settled(&ty);
+            ty = if ty.maybe_none() { ty.without_none() } else { ty };
             ty = self.field_of(&ty, field, false, Span::default());
         }
         self.report = report;
         ty
     }
 
-    /// Forgets what was learned about a place's fields, as `place` changes at `at`: the field paths
-    /// it is, or is the start of, each hold their field's type again. One that was checked for
+    /// What a field path starts from, and the fields after it.
+    fn path_root<'p>(&mut self, path: &'p str, at: Span) -> (Type, &'p str) {
+        let (root, fields) = path.split_once('.').unwrap_or((path, ""));
+        if let Some((ty, _)) = self.lookup(root) {
+            // After `buyer = None`, a path from it is by what it was declared to hold, as a check
+            // of it is (`narrow`).
+            let nothing = self.checker.settled(&ty) == Type::None;
+            return (self.declared_type(root).filter(|_| nothing).unwrap_or(ty), fields);
+        }
+        let through = self
+            .checker
+            .program
+            .modules_at(at)
+            .iter()
+            .filter_map(|(alias, module)| {
+                let member = path.strip_prefix(alias.as_str())?.strip_prefix('.')?;
+                let (name, fields) = member.split_once('.').unwrap_or((member, ""));
+                Some((alias.len(), format!("{module}.{name}"), name, fields))
+            })
+            .max_by_key(|(length, ..)| *length);
+        let (constant, fields) = match through {
+            Some((_, qualified, _, fields)) if self.checker.program.constants.contains_key(&qualified) => {
+                (Some(qualified), fields)
+            }
+            Some((_, _, name, fields)) => (self.named_constant(name, at), fields),
+            None => (self.named_constant(root, at), fields),
+        };
+        let ty = constant.and_then(|constant| self.checker.constant_type(&constant));
+        (ty.unwrap_or(Type::Unknown), fields)
+    }
+
+    /// Forgets what was learned about a place's fields, as what `place` holds changes at `at`: the
+    /// field paths it's the start of each hold their field's type again. One that was checked for
     /// `None` notes where it might have changed (`changed_at`). Paths it doesn't reach keep what
-    /// was learned: `holder.cell.health = 1` and `holder.name = ""` leave `holder.cell` as checked.
+    /// was learned: `holder.cell.health = 1` and `holder.name = ""` leave `holder.cell` as checked,
+    /// and so does `holder.items.append(1)`, which `holder.items` is still there after.
     pub(crate) fn forget_under(&mut self, place: &str, at: Span) {
+        self.forget(place, false, at);
+    }
+
+    /// The same for a place given another value, as `holder.cell = other` gives `holder.cell`: what
+    /// was learned of it goes too.
+    pub(crate) fn forget_from(&mut self, place: &str, at: Span) {
+        self.forget(place, true, at);
+    }
+
+    /// The other paths to what `path` is, when it's reached by a `ref` name: `held.leaf.spare` for
+    /// `leaf.spare` after `ref leaf = held.leaf`, and for `held.@leaf.spare`, which that's written
+    /// in as.
+    pub(crate) fn also_at(&self, path: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut written_in = path.to_owned();
+        while let Some((held, rest)) = written_in.rsplit_once(".@") {
+            written_in = format!("{held}.{rest}");
+            found.push(written_in.clone());
+        }
+        let (name, rest) = path.split_once('.').map_or((path, None), |(name, rest)| (name, Some(rest)));
+        let binding = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.bindings.iter().rev().find(|binding| binding.name == name));
+        for place in binding.into_iter().flat_map(|binding| &binding.stands_at) {
+            found.push(rest.map_or_else(|| place.clone(), |rest| format!("{place}.{rest}")));
+        }
+        found
+    }
+
+    /// Records what a name or a followed path holds now that it's been given something. When a
+    /// `ref` name reaches it, what a check of the place itself showed is forgotten too, unless
+    /// what's there now is that still: after `ref spot = held.at` and `if held.at is not None:`,
+    /// `spot = None` leaves nothing at `held.at`.
+    pub(crate) fn holds_now(&mut self, path: &str, ty: Type, at: Span) {
+        for place in self.also_at(path) {
+            let known = self.lookup(&place).map(|(known, _)| known);
+            if known.is_some_and(|known| !self.checker.fits(&known, &ty)) {
+                self.forget_one(&place, true, at);
+            } else {
+                self.forget_one(&place, false, at);
+            }
+        }
+        self.set_type(path, ty);
+    }
+
+    /// Forgets what was learned under `place`, and of it when `itself`, by every path to it.
+    fn forget(&mut self, place: &str, itself: bool, at: Span) {
+        // What a `ref` name itself is given, `holds_now` compares with what's known of its place.
+        let whole =
+            !place.contains('.') || place.rsplit_once('.').is_some_and(|(_, last)| last.starts_with('@'));
+        for path in self.also_at(place) {
+            self.forget_one(&path, itself && !whole, at);
+        }
+        self.forget_one(place, itself, at);
+    }
+
+    fn forget_one(&mut self, place: &str, itself: bool, at: Span) {
         let prefix = format!("{place}.");
         let paths: Vec<(String, Type)> = self
             .scopes
             .iter()
             .flat_map(|scope| &scope.bindings)
             .filter(|binding| {
-                binding.name.starts_with(&prefix) || (place.contains('.') && binding.name == place)
+                binding.name.starts_with(&prefix) || (itself && place.contains('.') && binding.name == place)
             })
             .map(|binding| (binding.name.clone(), binding.ty.clone()))
             .collect();
         for (path, was) in paths {
-            let ty = self.path_type(&path);
+            let ty = self.path_type(&path, at);
             if !self.checker.settled(&was).maybe_none() && self.checker.settled(&ty).maybe_none() {
                 self.changed_at.insert(path.clone(), at);
             }
@@ -1492,8 +1703,10 @@ impl<'c> FnCx<'c> {
     /// anything it was declared to, not just what it held before the loop.
     pub(crate) fn forget_changed_in(&mut self, body: &[Stmt]) {
         for stmt in body {
-            if let StmtKind::Assign { target, .. } = &stmt.kind {
+            if let StmtKind::Assign { target, op, .. } = &stmt.kind {
                 match &target.kind {
+                    // `count += 1` leaves something there.
+                    _ if op.is_some() && self.stays_there(target) => {}
                     ExprKind::Tuple(items) => items.iter().for_each(|item| self.forget_changing(item)),
                     _ => self.forget_changing(target),
                 }
@@ -1537,10 +1750,22 @@ impl<'c> FnCx<'c> {
 
     fn forget_changing(&mut self, target: &Expr) {
         let Some(name) = path(target) else { return };
-        if let Some(binding) = self.binding_mut(&name) {
-            binding.ty = binding.declared.clone();
+        if let Some(declared) = self.declared_type(&name) {
+            self.holds_now(&name, declared, target.span);
         }
-        self.forget_under(&name, target.span);
+        self.forget_from(&name, target.span);
+    }
+
+    /// Whether a place `+=` changes is known to hold something and still does after: an optional
+    /// of one type, since what's added to a union can make it another of its members.
+    fn stays_there(&mut self, target: &Expr) -> bool {
+        let Some(name) = path(target) else { return false };
+        let Some((held, _)) = self.lookup(&name) else { return false };
+        let (held, declared) = (self.checker.settled(&held), self.declared_type(&name));
+        !held.maybe_none()
+            && declared.is_some_and(|declared| {
+                matches!(self.checker.settled(&declared), Type::Optional(inner) if self.checker.settled(&inner) == held)
+            })
     }
 
     /// Records which member of its union each name holds, or doesn't: a name known to hold one
@@ -1550,7 +1775,7 @@ impl<'c> FnCx<'c> {
             let Some(member) = self.member_type(member, Span::default()) else { continue };
             // What's left of the union after an earlier `is`, as after `if s is Circle: return`,
             // is narrowed further; otherwise the union it was declared with.
-            let current = self.lookup(name).map(|(ty, _)| self.checker.settled(&ty));
+            let current = self.lookup(&self.followed_as(name)).map(|(ty, _)| self.checker.settled(&ty));
             let ty = match current {
                 Some(Type::Union(members)) if members.contains(&member) => Type::Union(members),
                 _ => match self.union_of(name) {
@@ -1577,12 +1802,13 @@ impl<'c> FnCx<'c> {
     /// The union a name or field path holds, by the type it was declared with, since what was
     /// last given to it may have narrowed it to one member already.
     pub(crate) fn union_of(&mut self, name: &str) -> Option<Type> {
+        let name = self.followed_as(name);
         let binding = self
             .scopes
             .iter()
             .rev()
             .flat_map(|scope| scope.bindings.iter().rev())
-            .find(|b| b.name == name)?;
+            .find(|b| b.name == *name)?;
         let (ty, declared) = (binding.ty.clone(), binding.declared.clone());
         [declared, ty].into_iter().map(|ty| self.checker.settled(&ty)).find(|ty| matches!(ty, Type::Union(_)))
     }
@@ -1615,6 +1841,20 @@ impl<'c> FnCx<'c> {
                 self.error(Diagnostic::new(message, at));
             }
             Type::Unknown => {}
+            Type::Optional(inner) if matches!(&**inner, Type::Union(members) if members.contains(&wanted)) => {
+                let named = fennec_syntax::short_text(value).unwrap_or_else(|| "value".to_owned());
+                self.error(
+                    crate::messages::might_be_none(value.span).with_help(format!(
+                        "ask that first, as `{named} is not None and {named} is {member}`"
+                    )),
+                );
+            }
+            Type::Errors(_) => {
+                let message = format!("`is {member}` can't tell which failure this is");
+                self.error(Diagnostic::new(message, value.span).with_help(format!(
+                    "ask with a `match` and `case {member}():`, or put the `case` right under `except why:`"
+                )));
+            }
             other => {
                 let message =
                     format!("this is always {}, so `is {member}` says nothing", crate::types::a(other));
@@ -1644,6 +1884,12 @@ impl<'c> FnCx<'c> {
             }
         }
     }
+}
+
+/// What a constant is followed as once a check has asked about it: a path no program can write, so
+/// it's never taken for a local of its name.
+fn constant_followed(name: &str) -> String {
+    format!(".{name}")
 }
 
 /// What couldn't be told about a generator that can fail as it was checked, its type not worked
@@ -1704,6 +1950,18 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         }
         for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
             assigned_in(block, found);
+        }
+    }
+}
+
+/// Every function `body` writes inside itself, and where, blocks inside included.
+fn written_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
+    for stmt in body {
+        if let StmtKind::Def(def) = &stmt.kind {
+            found.push((def.name.clone(), def.span));
+        }
+        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+            written_in(block, found);
         }
     }
 }

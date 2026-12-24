@@ -1,0 +1,6 @@
+def number(text: str) -> int?:
+    count = int(text) except return None
+    return count
+
+def main(stdout: Stdout):
+    stdout.print(number("4"))

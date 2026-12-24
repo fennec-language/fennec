@@ -1,0 +1,6 @@
+interface Store[K, V]:
+    def find(self, key: K) -> V?
+
+
+def main(stdout: Stdout):
+    stdout.print("a store")

@@ -16,6 +16,22 @@ def describe[T](value: T, stdout: Stdout):
     for field in fields(T):
         show(field.name, value=field.get(value), stdout=stdout)
 
+## The names of `T`'s fields up to `last`, with `skip` left out.
+def names[T](skip: str, last: str) -> str:
+    mut found = ""
+    for field in fields(T):
+        if field.name == skip: continue
+        found += f"[{field.name}]"
+        if field.name == last: break
+    return found
+
 def main(stdout: Stdout):
     describe(Player(name="Ana", at=Point(x=3, y=4)), stdout)
     describe(Point(x=1, y=2), stdout)
+
+    # `break` and `continue` are the fields' loop's own, inside another loop too.
+    for turn in range(2):
+        stdout.print(turn, names[Point](skip="x", last="z"), names[Player](skip="at", last="name"))
+        for field in fields(Point):
+            if field.name == "y": break
+            stdout.print(field.name)

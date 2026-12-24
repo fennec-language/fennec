@@ -1,0 +1,310 @@
+//! What's written another way in other languages, as `let count = 3` and `count++`: named where the
+//! parser meets it, with what Fennec writes. Each is an error already, so this only says more.
+
+use super::Parser;
+use crate::diagnostic::Diagnostic;
+use crate::token::Tok;
+
+/// The tokens around the one the parser stopped at, as text: a name, a keyword or a mark as it's
+/// written, and nothing for any other.
+struct Near<'a> {
+    /// The one two before, and the one before.
+    earlier: &'a str,
+    before: &'a str,
+    here: &'a str,
+    next: &'a str,
+    /// The word its line starts with.
+    line: &'a str,
+    /// Whether the one before starts its line, and whether this one does.
+    starts: bool,
+    at_start: bool,
+    /// Whether this one can start a value, a type or a name.
+    goes_on: bool,
+}
+
+/// What to say and what to write instead.
+type Habit = Option<(String, String)>;
+
+impl Parser {
+    /// The error for a spelling from another language, where the parser expected `expected`, or
+    /// `None` for any other mistake.
+    pub(super) fn habit(&self, expected: &str) -> Option<Diagnostic> {
+        let back =
+            |by: usize| self.pos.checked_sub(by).and_then(|at| self.tokens.get(at)).map(|token| &token.tok);
+        let near = Near {
+            earlier: back(2).map_or("", written),
+            before: back(1).map_or("", written),
+            here: written(self.peek()),
+            next: written(self.peek_at(1)),
+            line: self.line_word(),
+            starts: back(2).is_none_or(ends_line),
+            at_start: back(1).is_none_or(ends_line),
+            goes_on: matches!(
+                self.peek(),
+                Tok::Name(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::FStr(_)
+            ) || written(self.peek()) == "mut",
+        };
+        if near.at_start {
+            let (message, help) = at_line_start(&near)?;
+            return Some(Diagnostic::new(message, self.span()).with_help(help));
+        }
+        if is_text(self.peek()) && back(1).is_some_and(is_text) {
+            return Some(
+                Diagnostic::new("two strings side by side aren't joined", self.span())
+                    .with_help("write `+` between them"),
+            );
+        }
+        if let Some((message, help)) = mark(&near, expected) {
+            return Some(Diagnostic::new(message, self.span()).with_help(help));
+        }
+        if !near.goes_on || expected != "the end of the line" {
+            return None;
+        }
+        // `mut` and a type may come between: `let mut count`, `final int count`.
+        let between_them = near.here == "mut" || is_type(near.here) && is_word(near.next);
+        let named = if between_them { near.next } else { near.here };
+        let (message, help) =
+            declared(&near, named).or_else(|| word(&near, named)).or_else(|| between(&near))?;
+        Some(Diagnostic::new(message, self.prev_span()).with_help(help))
+    }
+}
+
+impl Parser {
+    /// The word the line being read starts with, or nothing.
+    fn line_word(&self) -> &str {
+        let before = self.tokens.get(..self.pos).unwrap_or_default();
+        let start = before.iter().rposition(|token| ends_line(&token.tok)).map_or(0, |at| at + 1);
+        self.tokens.get(start).map_or("", |token| written(&token.tok))
+    }
+}
+
+fn written(tok: &Tok) -> &str {
+    match tok {
+        Tok::Name(name) => name,
+        Tok::Kw(kw) => kw.text(),
+        Tok::P(punct) => punct.text(),
+        _ => "",
+    }
+}
+
+fn ends_line(tok: &Tok) -> bool {
+    matches!(tok, Tok::Newline | Tok::Indent | Tok::Dedent)
+}
+
+fn is_text(tok: &Tok) -> bool {
+    matches!(tok, Tok::Str(_) | Tok::FStr(_))
+}
+
+fn is_type(word: &str) -> bool {
+    matches!(word, "int" | "float" | "bool" | "str")
+}
+
+fn is_word(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+}
+
+fn no(word: &str) -> String {
+    format!("Fennec doesn't have `{word}`")
+}
+
+/// A line that starts with what no line can.
+fn at_line_start(near: &Near<'_>) -> Habit {
+    let (message, help) = match (near.here, near.next) {
+        ("/", "*") => (no("/*"), "start each line of a comment with `#`"),
+        ("//" | "/", _) => ("a comment starts with `#`".to_owned(), "write `# what it says`"),
+        ("+", "+") => (no("++"), "write `count += 1`"),
+        ("else", "if") => (no("else if"), "write `elif`"),
+        ("else" | "elif", _) => (
+            format!("this `{}` has no `if` above it", near.here),
+            "put it right after the `if`'s lines, as far in as the `if` is",
+        ),
+        ("import" | "from", _) => (
+            "an import goes at the top of the file".to_owned(),
+            "move it above everything that isn't an import",
+        ),
+        ("}", _) => braces(),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
+fn braces() -> (String, &'static str) {
+    (
+        "Fennec doesn't put a block in `{` and `}`".to_owned(),
+        "end the line that starts the block with `:`, and indent the lines in it 4 spaces more",
+    )
+}
+
+/// A mark other languages have, where the parser stopped inside it.
+fn mark(near: &Near<'_>, expected: &str) -> Habit {
+    let line_ends = expected == "the end of the line";
+    let (message, help) = match (near.earlier, near.before, near.here, near.next) {
+        (_, "&", "&", _) => ("Fennec writes `and`, not `&&`".to_owned(), "write `ready and open`"),
+        (_, "|", "|", _) => ("Fennec writes `or`, not `||`".to_owned(), "write `ready or open`"),
+        (_, _, "&", _) => (
+            "Fennec has no `&` before a value or in a type".to_owned(),
+            "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
+        ),
+        (_, _, "|", _) if expected == "a value" => (
+            "an arrow function has no `|`s around its parameters".to_owned(),
+            "write `x => x + 1`, or `(x, y) => x + y`",
+        ),
+        (_, "lend", "ref", _) => (
+            "`lend` takes no `ref`".to_owned(),
+            "take it off: a block that changes what it's lent says so, as `with changing(...) as ref draft:`",
+        ),
+        (_, "parallel", "for", _) => (
+            "a loop's rounds run at once when what it goes over is in `parallel(...)`".to_owned(),
+            "write `for item in parallel(items):`",
+        ),
+        (_, "+", "+", _) | (_, _, "+", "+") => (no("++"), "write `count += 1`"),
+        (_, _, "+", _) if expected == "a value" => {
+            ("a number has no `+` before it".to_owned(), "take out the `+`")
+        }
+        ("-", "-", "", _) => (no("--"), "write `count -= 1`"),
+        (_, "==", "=", _) => ("Fennec writes `==`, not `===`".to_owned(), "take out one `=`"),
+        (_, "!=", "=", _) => ("Fennec writes `!=`, not `!==`".to_owned(), "take out one `=`"),
+        (_, "<", ">", _) => ("Fennec writes `!=`, not `<>`".to_owned(), "write `left != right`"),
+        (_, ".", ".", _) => (
+            no(".."),
+            "a run of numbers is `range(0, 3)`, which stops before 3, and part of a list is `items[0:3]`",
+        ),
+        (_, _, ":", ":") => (no("::"), "write `.`, as `math.sqrt(x)`"),
+        (_, _, "->", _) if line_ends => (no("->"), "a field is read with `.`, as `unit.name`"),
+        ("?", "?", _, _) => (no("??"), "write `x else 0`, which gives 0 where `x` is None"),
+        (_, "?", _, _) if near.goes_on && line_ends => {
+            ("Fennec doesn't have `? :`".to_owned(), "write `left if ready else right`")
+        }
+        (_, _, "else" | "elif", _) if line_ends || near.before == "return" => (
+            "an `if`'s `else` goes on a line of its own".to_owned(),
+            "put `else:` under the `if`, as far in as the `if` is",
+        ),
+        (_, _, "{", _) if expected == "`:`" => braces(),
+        (_, _, "=", _) if expected == "`:`" && matches!(near.line, "if" | "elif" | "while" | "match") => {
+            ("`=` gives a name its value, and `==` compares".to_owned(), "write `==`, as `if count == 3:`")
+        }
+        (_, _, "as", _) if line_ends => (
+            "a value isn't made another type with `as`".to_owned(),
+            "write the type as a call, as `float(count)`",
+        ),
+        (_, _, "throws" | "raises", _) if expected == "`:`" => {
+            (no(near.here), "write `fails`, as `def load(path: str) -> str fails IoError:`")
+        }
+        (_, _, "of", _) if expected == "`in`" => (no("of"), "write `for x in items:`"),
+        (_, "shared", _, _) if near.goes_on => (
+            "a `shared` value is made on a line of its own".to_owned(),
+            "write `shared scores = Scores()`, then use `scores` here",
+        ),
+        ("with", "lock", _, _) if near.goes_on => (
+            "a `lock` has no `with` before it".to_owned(),
+            "write `lock scores:` to read, or `lock ref scores:` to change it",
+        ),
+        (_, "for", "(", _) => (
+            "a loop's names have no brackets around them".to_owned(),
+            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
+        ),
+        ("loop" | "do", ":", "", _) => (no(near.earlier), "write `while True:`, and `break` where it ends"),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
+/// A name declared as another language does, with a word or its type before it: `let count = 3`,
+/// `int count = 3`, `fn add(x: int)`.
+fn declared(near: &Near<'_>, named: &str) -> Habit {
+    if !near.starts && !matches!(near.earlier, "export" | "static" | "public" | "private" | "const" | "final")
+    {
+        return None;
+    }
+    let named = if named.is_empty() { "count" } else { named };
+    let word = near.before;
+    let help = match word {
+        "let" | "var" | "val" | "auto" | "local" => {
+            format!("a name is made by giving it a value: write `{named} = ...`, or `mut {named} = ...` if it changes")
+        }
+        "const" | "final" | "static" => {
+            format!("write `{named} = ...`: a name keeps its value unless it's made with `mut`")
+        }
+        _ if is_type(word) => {
+            return Some((
+                "a type goes after its name".to_owned(),
+                format!("write `{named}: {word} = ...`, or `{named} = ...`, which takes its type from its value"),
+            ));
+        }
+        "fn" | "func" | "function" | "fun" => format!("write `def {named}(...):`"),
+        "trait" | "protocol" => format!("write `interface {named}:`"),
+        "impl" => format!("a type's methods go under its fields in its `struct`: to add some elsewhere, write `extend {named}:`"),
+        "public" | "private" | "protected" => {
+            "take it out: `export` before a top-level name shows it to other kits, and a field or method whose name starts with `_` is private to its file".to_owned()
+        }
+        "namespace" | "package" | "module" => "take it out: a file's own name is what others import it by".to_owned(),
+        "use" | "using" | "include" | "require" => {
+            "write `from std import json`, or `from std.collections import Table`, at the top of the file".to_owned()
+        }
+        "type" => "a type is declared at the top of the file, as `type Pair = (int, int)`".to_owned(),
+        _ => return None,
+    };
+    if word == "type" {
+        return Some(("a type can't be declared inside a function".to_owned(), help));
+    }
+    Some((no(word), help))
+}
+
+/// A word other languages have before a value.
+fn word(near: &Near<'_>, named: &str) -> Habit {
+    let named = if named.is_empty() { "x" } else { named };
+    let help = match near.before {
+        "new" => format!("a type's name makes one: write `{named}(...)`"),
+        "await" => {
+            format!("a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`")
+        }
+        "typeof" => format!("a type is tested with `is`, as `{named} is int`"),
+        "throw" => format!("write `fail {named}(...)`, where `{named}` is declared with `error {named}:`"),
+        "switch" => format!("write `match {named}:`, with a `case` for each"),
+        "launch" | "go" | "spawn" => {
+            return Some((
+                "a task is launched for a block, with `with`".to_owned(),
+                format!("write `with launch(() => {named}(...))?:`: the task has ended when the block does"),
+            ));
+        }
+        "elseif" | "elsif" => "write `elif`".to_owned(),
+        "unless" => "write `if not ...:`".to_owned(),
+        "until" => "write `while not ...:`".to_owned(),
+        "foreach" => format!("write `for {named} in ...:`"),
+        "print" | "println" | "echo" | "puts" => {
+            "write `stdout.print(...)`, with `stdout: Stdout` among the parameters".to_owned()
+        }
+        "delete" => "take an item out of a list, or a key out of a dict, with `_ = items.pop(at)`".to_owned(),
+        _ => return None,
+    };
+    Some((no(near.before), help))
+}
+
+/// A word other languages have between two values.
+fn between(near: &Near<'_>) -> Habit {
+    let help = match near.here {
+        "instanceof" => "a type is tested with `is`, as `shape is Circle`",
+        "xor" => "write `^` between numbers, and `!=` between bools",
+        "mod" => "write `%`",
+        "div" => "write `//`",
+        _ => return None,
+    };
+    Some((no(near.here), help.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every spelling in `habits.txt`, each with what's said and the help, in the body of `main`.
+    #[test]
+    fn spellings_from_other_languages_say_what_fennec_writes() {
+        let mut lines = include_str!("habits.txt").lines();
+        let mut tried = 0;
+        while let (Some(code), Some(message), Some(help)) = (lines.next(), lines.next(), lines.next()) {
+            let said = crate::parse(&format!("def main():\n    {code}\n")).err();
+            let said = said.map(|said| (said.message, said.help.unwrap_or_default()));
+            assert_eq!(said, Some((message.trim().to_owned(), help.trim().to_owned())), "{code}");
+            tried += 1;
+        }
+        assert!(tried > 60, "only {tried}");
+    }
+}

@@ -1,0 +1,25 @@
+# `strip` and `split` take the same characters as whitespace that `isspace` and Python do, the
+# four separators from 28 to 31 among them, wherever they're worked out.
+
+SEPARATOR = "\u001c"
+FIXED = f"{SEPARATOR}one{SEPARATOR}two "
+
+def main(stdout: Stdout):
+    for space in [
+        "\t", "\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\u00a0", "\u2028", "\u200b",
+    ]:
+        text = f"{space}one{space}{space}two{space}"
+        stdout.print(
+            space.isspace(),
+            len(text.strip()),
+            len(text.lstrip()),
+            len(text.rstrip()),
+            len(text.split()),
+        )
+    # Past what's held in place, and with a character that isn't ASCII.
+    long = f"{SEPARATOR}{"word" * 10}{SEPARATOR}é{SEPARATOR}"
+    stdout.print(long.split())
+    for word in f"{long}and{SEPARATOR}{SEPARATOR}more".split():
+        stdout.print(len(word))
+    # Worked out while building.
+    stdout.print(FIXED.split(), FIXED.strip().upper().split())

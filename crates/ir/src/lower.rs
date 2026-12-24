@@ -306,7 +306,7 @@ fn lower_into(
     def: &FnDef,
     context: &Context<'_>,
 ) {
-    match Lowering::function(instance, def, context, (&[], None)) {
+    match Lowering::function(instance, def, context, closures::Around::default()) {
         Ok(functions) => program.functions.extend(functions),
         Err(why) => program.not_lowered.push(NotLowered { function: instance.name.clone(), why }),
     }
@@ -453,6 +453,13 @@ impl Context<'_> {
         let Type::Named(name) = ty else { return false };
         let base = self.type_instance(name).map_or_else(|| name.clone(), |copy| copy.base);
         self.shared_types.contains(&base)
+    }
+
+    /// Whether it's the type a `shared` value is made with.
+    fn is_shared_value(&self, ty: &Type) -> bool {
+        let Type::Named(name) = ty else { return false };
+        let base = self.type_instance(name).map_or_else(|| name.clone(), |copy| copy.base);
+        base == fennec_syntax::SHARED_DECLARATION
     }
 
     /// The type of a function as a value, when the IR holds it.
@@ -686,9 +693,14 @@ impl<'a> Lowering<'a> {
     }
 
     /// The lowering of a function lifted out of this one. It's written here, so it reads the types
-    /// this one does: those of the yield functions copied in among them.
+    /// this one does, those of the yield functions copied in among them, and calls the nested
+    /// functions this one can.
     fn lifting(&self, instance: &generics::FunctionInstance, returns: Type) -> Self {
-        Lowering { copied: self.copied.clone(), ..Lowering::new(instance, self.context, self.body, returns) }
+        Lowering {
+            copied: self.copied.clone(),
+            nested_direct: self.nested_direct.clone(),
+            ..Lowering::new(instance, self.context, self.body, returns)
+        }
     }
 
     fn new(
@@ -742,8 +754,9 @@ impl<'a> Lowering<'a> {
         instance: &generics::FunctionInstance,
         def: &FnDef,
         context: &'a Context<'a>,
-        (captures, itself): (&[(String, Type)], Option<&Type>),
+        around: closures::Around<'_>,
     ) -> Lowered<Vec<Function>> {
+        let closures::Around { held: captures, itself, by_name } = around;
         let key = instance.name.as_str();
         let raw = context.signatures.get(&instance.base).ok_or("it has no signature")?;
         let signature = context.instantiate(raw, &instance.subst);
@@ -757,13 +770,18 @@ impl<'a> Lowering<'a> {
             if itself.is_some() {
                 return Err("a nested generator names itself".to_owned());
             }
-            return Lowering::generator(instance, def, context, captures, &signature);
+            return Lowering::generator(instance, def, context, around, &signature);
         }
         let itself_named = itself.map(|_| def.name.as_str());
         let (stmts, apart) = own_apart(def, body, (captures, itself_named), &signature.params)?;
         let mut lowering = Lowering::new(instance, context, body, signature.returns.clone());
-        for (name, ty) in captures {
-            lowering.declare(&declared_as(name, &apart), ty.clone());
+        let held: Vec<LocalId> = captures
+            .iter()
+            .map(|(name, ty)| lowering.declare(&declared_as(name, &apart), ty.clone()))
+            .collect();
+        lowering.nested_direct = by_name.to_vec();
+        if let Some(own) = by_name.iter().find(|nested| nested.key == key) {
+            lowering.name_captures(own, &held);
         }
         for param in &signature.params {
             if !context.holds(&param.ty) {
@@ -790,10 +808,12 @@ impl<'a> Lowering<'a> {
             lowering.main_shown(error, def.span)?;
         }
         let plain = lowering.returns == Type::Unit;
-        // A `shared` value is shown by its declaration's `str`, called from the program's code and
-        // from the runtime's, for one inside another value: it takes the lock itself.
-        let shown =
-            signature.params.first().filter(|param| def.name == "str" && context.is_handle(&param.ty));
+        // A `shared` value is shown by its declaration's `str`, or `within` for one inside another
+        // value, which the runtime's code calls too: it takes the lock itself.
+        let shown = signature.params.first().filter(|param| {
+            (def.name == "str" && context.is_handle(&param.ty))
+                || (def.name == fennec_syntax::SHARED_WITHIN && context.is_shared_value(&param.ty))
+        });
         let shown = shown.map(|_| Operand::Local(LocalId(captures.len())));
         if let Some(handle) = &shown {
             lowering.emit(InstKind::Lock { handle: handle.clone(), write: false }, def.span);
@@ -954,6 +974,7 @@ impl<'a> Lowering<'a> {
     fn stmt(&mut self, stmt: &Stmt, tail: Tail) -> Lowered<()> {
         match &stmt.kind {
             StmtKind::Expr(expr) => self.tail_expr(expr, tail)?,
+            StmtKind::Assign { .. } if fennec_check::only_checked(stmt) => {}
             StmtKind::Assign { target, op, value, ty: _, declare_mut } => {
                 self.assign(target, (*op, *declare_mut), value, stmt.span)?;
             }

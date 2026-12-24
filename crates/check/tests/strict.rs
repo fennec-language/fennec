@@ -26,6 +26,39 @@ fn empty_collections_take_their_type_from_later_use() {
     assert_eq!(problems(program), Vec::<String>::new());
 }
 
+/// What a line needs of a type is asked of one that a later line works out too, as in a loop that
+/// prints a list before it adds to it: each is refused as it is with the type written.
+#[test]
+fn a_type_worked_out_later_is_held_to_the_same() {
+    let after = [
+        ("[]", "list[() -> int]", "items.append(job)"),
+        ("set()", "set[int]", "items.add(turn)"),
+        ("{}", "dict[int, () -> int]", "items[turn] = job"),
+        ("None", "(() -> int)?", "items = job"),
+        ("{}", "dict[int, shared str]", "items[turn] = word"),
+        ("[]", "list[int]", "items.append(turn)"),
+    ];
+    let before = [
+        "stdout.print(items)",
+        "text = f\"{items}\"",
+        "same = items == items",
+        "lock word: stdout.print(items)",
+        "stdout.print(json.dumps(items))",
+    ];
+    for (made, ty, changes) in after {
+        for reads in before {
+            let program = |written: &str| {
+                format!(
+                    "from std import json\n\ndef job() -> int:\n    return 1\n\ndef main(stdout: Stdout):\n    \
+                     shared word = \"a\"\n    mut items{written} = {made}\n    for turn in range(2):\n        \
+                     {reads}\n        {changes}\n    stdout.print(word)\n"
+                )
+            };
+            assert_eq!(problems(&program("")), problems(&program(&format!(": {ty}"))), "{reads} {changes}");
+        }
+    }
+}
+
 #[test]
 fn empty_collections_nothing_settles_need_their_type_written() {
     assert_eq!(

@@ -1,0 +1,7 @@
+error: field `float` needs a type or a default
+ --> examples/errors/case_field_without_a_name.fen:2:12
+  |
+2 |     Circle(float)
+  |            ^^^^^
+  |
+  = help: each field has a name: write `value: float`

@@ -12,6 +12,7 @@ mod costs;
 mod counts;
 mod dead;
 mod docs;
+mod elses;
 mod flow;
 mod items;
 mod lookups;
@@ -207,9 +208,9 @@ pub fn kit_lints(module: &Module) -> Vec<Lint> {
     asserts::in_kit(module, asserts::declares_expect(module))
 }
 
-/// What the four lints that need the program's types find, from one typed check of it shared among
+/// What the five lints that need the program's types find, from one typed check of it shared among
 /// them, rather than one each: `needless_conversions` and `double_lookups` when `trials` says to,
-/// then `stale_copies` and `self_compares`. Those two try their fixes by checking the program
+/// then `stale_copies`, `self_compares` and `unused_elses`. The first two try their fixes by checking the program
 /// again with them made, which a run leaves out so it never waits on that (#2315). A program
 /// none of them finds anything to ask about in isn't checked at all.
 #[must_use]
@@ -225,6 +226,7 @@ fn typed_lints_with(module: &Module, sources: &Sources, trials: bool, types: &ty
     }
     found.extend(stale::of(module, sources, types));
     found.extend(compares::of(module, sources, types));
+    found.extend(elses::of(module, types));
     rewrites::with_whole_brackets(found, sources)
 }
 
@@ -259,6 +261,13 @@ pub fn double_lookups(module: &Module, sources: &Sources) -> Vec<Lint> {
 #[must_use]
 pub fn self_compares(module: &Module, sources: &Sources) -> Vec<Lint> {
     compares::of(module, sources, &typed::Types::new(module))
+}
+
+/// Every `items[0] else default` and `max(items) else default`, whose left side is never `None`, in
+/// a module that checks. It needs the types, so it's asked for as `self_compares` is.
+#[must_use]
+pub fn unused_elses(module: &Module) -> Vec<Lint> {
+    elses::of(module, &typed::Types::new(module))
 }
 
 /// A hint for each place a lowered program may copy, and each it may allocate in code that runs

@@ -1,0 +1,8 @@
+interface Shape:
+    def area(self) -> float
+
+struct Square(Shape):
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side

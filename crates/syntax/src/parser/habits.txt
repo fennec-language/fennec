@@ -1,0 +1,237 @@
+let size = 3
+    Fennec doesn't have `let`
+    a name is made by giving it a value: write `size = ...`, or `mut size = ...` if it changes
+let mut size = 3
+    Fennec doesn't have `let`
+    a name is made by giving it a value: write `size = ...`, or `mut size = ...` if it changes
+const size: int = 3
+    Fennec doesn't have `const`
+    write `size = ...`: a name keeps its value unless it's made with `mut`
+final int size = 3
+    Fennec doesn't have `final`
+    write `size = ...`: a name keeps its value unless it's made with `mut`
+int size = 3
+    a type goes after its name
+    write `size: int = ...`, or `size = ...`, which takes its type from its value
+fn add(x: int) -> int:
+    Fennec doesn't have `fn`
+    write `def add(...):`
+trait Shape:
+    Fennec doesn't have `trait`
+    write `interface Shape:`
+impl Shape:
+    Fennec doesn't have `impl`
+    a type's methods go under its fields in its `struct`: to add some elsewhere, write `extend Shape:`
+private size = 3
+    Fennec doesn't have `private`
+    take it out: `export` before a top-level name shows it to other kits, and a field or method whose name starts with `_` is private to its file
+namespace shapes
+    Fennec doesn't have `namespace`
+    take it out: a file's own name is what others import it by
+use shapes
+    Fennec doesn't have `use`
+    write `from std import json`, or `from std.collections import Table`, at the top of the file
+type Pair = (int, int)
+    a type can't be declared inside a function
+    a type is declared at the top of the file, as `type Pair = (int, int)`
+print count
+    Fennec doesn't have `print`
+    write `stdout.print(...)`, with `stdout: Stdout` among the parameters
+print "hi"
+    Fennec doesn't have `print`
+    write `stdout.print(...)`, with `stdout: Stdout` among the parameters
+throw Oops("no")
+    Fennec doesn't have `throw`
+    write `fail Oops(...)`, where `Oops` is declared with `error Oops:`
+x = new Thing()
+    Fennec doesn't have `new`
+    a type's name makes one: write `Thing(...)`
+x = await run()
+    Fennec doesn't have `await`
+    a call waits where it's written, and `launch` runs work beside it: write `run(...)`
+x = typeof count
+    Fennec doesn't have `typeof`
+    a type is tested with `is`, as `count is int`
+switch count:
+    Fennec doesn't have `switch`
+    write `match count:`, with a `case` for each
+lend ref draft
+    `lend` takes no `ref`
+    take it off: a block that changes what it's lent says so, as `with changing(...) as ref draft:`
+parallel for item in items: pass
+    a loop's rounds run at once when what it goes over is in `parallel(...)`
+    write `for item in parallel(items):`
+elseif count > 3:
+    Fennec doesn't have `elseif`
+    write `elif`
+unless ready:
+    Fennec doesn't have `unless`
+    write `if not ...:`
+until ready:
+    Fennec doesn't have `until`
+    write `while not ...:`
+foreach x in items:
+    Fennec doesn't have `foreach`
+    write `for x in ...:`
+delete items
+    Fennec doesn't have `delete`
+    take an item out of a list, or a key out of a dict, with `_ = items.pop(at)`
+x = count instanceof int
+    Fennec doesn't have `instanceof`
+    a type is tested with `is`, as `shape is Circle`
+x = left xor right
+    Fennec doesn't have `xor`
+    write `^` between numbers, and `!=` between bools
+x = count mod 2
+    Fennec doesn't have `mod`
+    write `%`
+x = count div 2
+    Fennec doesn't have `div`
+    write `//`
+x = |y| y + 1
+    an arrow function has no `|`s around its parameters
+    write `x => x + 1`, or `(x, y) => x + y`
+x = ready && open
+    Fennec writes `and`, not `&&`
+    write `ready and open`
+x = ready || open
+    Fennec writes `or`, not `||`
+    write `ready or open`
+x = &count
+    Fennec has no `&` before a value or in a type
+    take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`
+def add(scores: &list) -> int:
+    Fennec has no `&` before a value or in a type
+    take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`
+count++
+    Fennec doesn't have `++`
+    write `count += 1`
+count--
+    Fennec doesn't have `--`
+    write `count -= 1`
+++count
+    Fennec doesn't have `++`
+    write `count += 1`
+x = count === 3
+    Fennec writes `==`, not `===`
+    take out one `=`
+x = count !== 3
+    Fennec writes `!=`, not `!==`
+    take out one `=`
+x = count <> 3
+    Fennec writes `!=`, not `<>`
+    write `left != right`
+x = count as float
+    a value isn't made another type with `as`
+    write the type as a call, as `float(count)`
+x = count->name
+    Fennec doesn't have `->`
+    a field is read with `.`, as `unit.name`
+x = ready ? 1 : 2
+    Fennec doesn't have `? :`
+    write `left if ready else right`
+x = maybe ?? 3
+    Fennec doesn't have `??`
+    write `x else 0`, which gives 0 where `x` is None
+x = std::max(1, 2)
+    Fennec doesn't have `::`
+    write `.`, as `math.sqrt(x)`
+for i in 0..3:
+    Fennec doesn't have `..`
+    a run of numbers is `range(0, 3)`, which stops before 3, and part of a list is `items[0:3]`
+for (x of items):
+    a loop's names have no brackets around them
+    write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop
+for x of items:
+    Fennec doesn't have `of`
+    write `for x in items:`
+loop:
+    Fennec doesn't have `loop`
+    write `while True:`, and `break` where it ends
+do:
+    Fennec doesn't have `do`
+    write `while True:`, and `break` where it ends
+if ready {
+    Fennec doesn't put a block in `{` and `}`
+    end the line that starts the block with `:`, and indent the lines in it 4 spaces more
+if (ready) {
+    Fennec doesn't put a block in `{` and `}`
+    end the line that starts the block with `:`, and indent the lines in it 4 spaces more
+def load() throws Oops:
+    Fennec doesn't have `throws`
+    write `fails`, as `def load(path: str) -> str fails IoError:`
+// what it does
+    a comment starts with `#`
+    write `# what it says`
+/* what it does */
+    Fennec doesn't have `/*`
+    start each line of a comment with `#`
+else if ready:
+    Fennec doesn't have `else if`
+    write `elif`
+elif ready:
+    this `elif` has no `if` above it
+    put it right after the `if`'s lines, as far in as the `if` is
+else:
+    this `else` has no `if` above it
+    put it right after the `if`'s lines, as far in as the `if` is
+import json
+    an import goes at the top of the file
+    move it above everything that isn't an import
+from std import json
+    an import goes at the top of the file
+    move it above everything that isn't an import
+}
+    Fennec doesn't put a block in `{` and `}`
+    end the line that starts the block with `:`, and indent the lines in it 4 spaces more
+x = `hi`
+    a string is written in double quotes
+    write it in `"`s, as `"text"`, with an `f` before it to put values in, as `f"{name}"`
+println!("hi")
+    Fennec has no `!` after a name or a call
+    take out the `!`: there are no macros, and a value that may be None is used after `else`, as `name else "nobody"`
+x = maybe!
+    Fennec has no `!` after a name or a call
+    take out the `!`: there are no macros, and a value that may be None is used after `else`, as `name else "nobody"`
+x = f"{name!r}"
+    an f-string has no `!r`
+    `{name}` shows the value as `str(name)` does, `{repr(name)}` as it's written in code, and a format goes after `:`, as `{price:.2f}`
+with lock scores:
+    a `lock` has no `with` before it
+    write `lock scores:` to read, or `lock ref scores:` to change it
+x = +3
+    a number has no `+` before it
+    take out the `+`
+x = f"{ready && open}"
+    Fennec writes `and`, not `&&`
+    write `ready and open`
+x = [shared Scores()]
+    a `shared` value is made on a line of its own
+    write `shared scores = Scores()`, then use `scores` here
+launch teller(3)
+    a task is launched for a block, with `with`
+    write `with launch(() => teller(...))?:`: the task has ended when the block does
+if count = 3:
+    `=` gives a name its value, and `==` compares
+    write `==`, as `if count == 3:`
+while left = 3:
+    `=` gives a name its value, and `==` compares
+    write `==`, as `if count == 3:`
+if ready: pass else: pass
+    an `if`'s `else` goes on a line of its own
+    put `else:` under the `if`, as far in as the `if` is
+if ready: return else: return
+    an `if`'s `else` goes on a line of its own
+    put `else:` under the `if`, as far in as the `if` is
+if ready: count = 3 elif count: count = 4
+    an `if`'s `else` goes on a line of its own
+    put `else:` under the `if`, as far in as the `if` is
+if ready: break else: continue
+    an `if`'s `else` goes on a line of its own
+    put `else:` under the `if`, as far in as the `if` is
+stdout.print("a" "b")
+    two strings side by side aren't joined
+    write `+` between them
+both = "a" f"{count}"
+    two strings side by side aren't joined
+    write `+` between them

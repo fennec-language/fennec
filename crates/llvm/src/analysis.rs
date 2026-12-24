@@ -6531,6 +6531,62 @@ mod tests {
         Ok(())
     }
 
+    /// What two functions that call each other may change, in values that hold their own kind, is
+    /// kept in as few paths as say it. Every path there is made this program's build ten times as
+    /// long, and a 300-line parser's most of a minute.
+    #[test]
+    fn what_functions_calling_each_other_change_is_said_in_few_paths() -> Result<(), String> {
+        let source = "\
+struct Tree:
+    left: list[Tree]
+    right: list[Tree]
+    names: list[str]
+    marks: list[str]
+
+
+def grow(ref tree: Tree, given: Tree, turn: int):
+    if turn == 0: return
+    for ref below in tree.left:
+        prune(ref below, given, turn - 1)
+    for ref below in tree.right:
+        given_on = tree.right[0]
+        grow(ref below, given_on, turn - 1)
+    tree.names.append(\"grown\")
+    tree.left.append(given)
+
+
+def prune(ref tree: Tree, given: Tree, turn: int):
+    if turn == 0: return
+    for ref below in tree.right:
+        grow(ref below, given, turn - 1)
+    for ref below in tree.left:
+        prune(ref below, given.left[0], turn - 1)
+    tree.marks = given.names
+    tree.right.append(Tree(left=[given], right=tree.left, names=tree.marks, marks=[]))
+
+
+def main():
+    mut tree = Tree(left=[], right=[], names=[], marks=[])
+    grow(ref tree, tree_of(), 2)
+    prune(ref tree, tree_of(), 2)
+
+def tree_of() -> Tree:
+    return Tree(left=[], right=[], names=[], marks=[])
+";
+        let mut module = fennec_syntax::parse(source).map_err(|err| format!("{err:?}"))?;
+        let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
+        let program = fennec_ir::lower(&module, &checked);
+        let whole = whole(&program);
+        for name in ["grow", "prune"] {
+            for summaries in [&whole.settles, &whole.lengths] {
+                let found = summaries.get(name).ok_or("no summary")?;
+                let most = found.iter().map(Vec::len).max().unwrap_or(0);
+                assert!((1..=12).contains(&most), "{name}: {most} paths, as {found:?}");
+            }
+        }
+        Ok(())
+    }
+
     /// A build keeps the build before's analyses of functions it doesn't have for one build more,
     /// as `fennec run` building the tests and then the program needs, and lets older ones go.
     #[test]

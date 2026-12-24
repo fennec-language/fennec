@@ -1,0 +1,7 @@
+error: expected `:`, found `else`
+ --> examples/errors/match_with_an_else.fen:3:28
+  |
+3 |     match sizes.get("owl") else 0:
+  |                            ^^^^
+  |
+  = help: put what's matched in brackets, as `match (names.get(key) else other):`

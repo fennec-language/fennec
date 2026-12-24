@@ -888,8 +888,7 @@ impl Interp {
                 rest_thread(&shared, slot, rest);
             });
             if thread.is_err() {
-                self.give_up();
-                return unsupported("a thread for a `parallel` call's rounds couldn't start");
+                return Err(self.give_up_for("a thread for a `parallel` call's rounds couldn't start"));
             }
             if let Some(handing) = self.handing.get_mut(at) {
                 handing.handed = Some(Handed { slot, done });
@@ -1068,6 +1067,17 @@ impl Interp {
         Ok(())
     }
 
+    /// Gives up the run for `why`, which is noted first: a task that's waiting says what it finds
+    /// noted as soon as it wakes, and could wake before this thread has said anything.
+    pub(crate) fn give_up_for(&self, why: impl Into<super::Refusal>) -> Flow {
+        let why = why.into();
+        if let Ok(mut refused) = self.shared.refused.lock() {
+            refused.get_or_insert_with(|| why.clone());
+        }
+        self.give_up();
+        Flow::Unsupported(why)
+    }
+
     /// Gives up the run: every task waiting ends, running nothing more of the program.
     pub(crate) fn give_up(&self) {
         if let Ok(mut state) = self.shared.sched.state.lock() {
@@ -1151,6 +1161,7 @@ impl Interp {
             Err(Flow::Crash(why, _)) if why == STOPPED && self.task_stopped(number)? => Ok((None, false)),
             Err(Flow::Fail(..) | Flow::Crash(..)) if self.task_stopped(number)? => unsupported(TWO_FAILED),
             Err(flow @ (Flow::Fail(..) | Flow::Crash(..))) => Ok((Some(flow), true)),
+            Err(Flow::Unsupported(why)) => Err(self.give_up_for(why)),
             Err(other) => {
                 self.give_up();
                 Err(other)
@@ -1298,8 +1309,7 @@ impl Interp {
             task_thread(&shared, (number, inbox), &task, (task_expr, given));
         });
         if thread.is_err() {
-            self.give_up();
-            return unsupported("a task's thread couldn't start");
+            return Err(self.give_up_for("a task's thread couldn't start"));
         }
         Ok((number, launched))
     }

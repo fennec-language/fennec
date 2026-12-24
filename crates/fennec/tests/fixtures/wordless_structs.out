@@ -4,3 +4,4 @@
 1 {Holder(mark=Marker()): "second"}
 2 [Marker(), Marker()]
 1 True
+Marker() Marker() 30

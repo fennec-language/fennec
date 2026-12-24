@@ -1,0 +1,7 @@
+error: a `case` can't look at a list's items
+ --> examples/errors/case_of_a_lists_items.fen:3:14
+  |
+3 |         case ["go", way]: stdout.print(way)
+  |              ^
+  |
+  = help: ask with `if`, as `if len(words) == 2 and words[0] == "go":`

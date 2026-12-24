@@ -80,6 +80,9 @@ impl FnCx<'_> {
         {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
             let help = match self.only_failure(value) {
+                _ if assigned_match(name, body) => format!(
+                    "a `match` on it doesn't count as using it: write its `case`s right under `except {name}:`, with what each does"
+                ),
                 // Leaving without the failure is written by naming it, on the line.
                 Some(error) => format!(
                     "{}; or, to leave without it, name it on the line: `except {error}(): {}`",
@@ -243,6 +246,14 @@ pub(crate) fn nested_match(name: &str, body: &[Stmt]) -> Option<Span> {
             Some(*span)
         }
         _ => None,
+    })
+}
+
+/// Whether a line of the block gives a name what a `match` over the failure works out.
+fn assigned_match(name: &str, body: &[Stmt]) -> bool {
+    body.iter().any(|stmt| {
+        matches!(&stmt.kind, StmtKind::Assign { value: Expr { kind: ExprKind::Match { subject, .. }, .. }, .. }
+            if matches!(&subject.kind, ExprKind::Name(found) if found == name))
     })
 }
 

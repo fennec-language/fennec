@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    mut from = 0
+    stdout.print(from)

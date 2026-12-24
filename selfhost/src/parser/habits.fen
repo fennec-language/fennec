@@ -1,0 +1,294 @@
+## What's written another way in other languages, as `let count = 3` and `count++`: named where the
+## parser meets it, with what Fennec writes. Mirrors `crates/syntax/src/parser/habits.rs`.
+
+from lexer import is_letter
+from parser import Parser
+from span import Diagnostic
+from token import Tok
+
+## The tokens around the one the parser stopped at, as text: a name, a keyword or a mark as it's
+## written, and nothing for any other.
+struct Near:
+    earlier: str
+    before: str
+    here: str
+    next: str
+    ## The word its line starts with.
+    line: str
+    ## Whether the one before starts its line.
+    starts: bool
+    ## Whether this one can start a value, a type or a name.
+    goes_on: bool
+
+extend Parser:
+    ## The error for a spelling from another language, where the parser expected `expected`, or
+    ## `None` for any other mistake.
+    def habit(self, expected: str) -> Diagnostic?:
+        near = Near(
+            earlier=self.written_before(2),
+            before=self.written_before(1),
+            here=written_token(self.peek()),
+            next=written_token(self.peek_at(1)),
+            line=self.line_word(),
+            starts=self.line_starts(2),
+            goes_on=can_go_on(self.peek()),
+        )
+        if self.line_starts(1):
+            message, help = at_line_start(near) else return None
+            return Diagnostic(message=message, span=self.span(), help=help)
+        if is_text(self.peek()) and self.pos > 0 and is_text(self.tokens[self.pos - 1].tok):
+            return Diagnostic(
+                message="two strings side by side aren't joined",
+                span=self.span(),
+                help="write `+` between them",
+            )
+        found = mark(near, expected)
+        if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
+        if not near.goes_on or expected != "the end of the line": return None
+        # `mut` and a type may come between: `let mut count`, `final int count`.
+        between_them = near.here == "mut" or (is_type(near.here) and is_word(near.next))
+        named = near.next if between_them else near.here
+        message, help = declared(near, named) else word(near, named) else between(
+            near,
+        ) else return None
+        return Diagnostic(message=message, span=self.prev_span(), help=help)
+
+    ## The token `back` before this one, as text.
+    def written_before(self, back: int) -> str:
+        return written_token(self.tokens[self.pos - back].tok) if self.pos >= back else ""
+
+    ## The word the line being read starts with, or nothing.
+    def line_word(self) -> str:
+        mut at = self.pos
+        while at > 0 and self.tokens[at - 1].tok not in [.Newline, .Indent, .Dedent]:
+            at -= 1
+        return written_token(self.tokens[at].tok)
+
+    ## Whether a line ends just before the token `back - 1` before this one.
+    def line_starts(self, back: int) -> bool:
+        return self.pos < back or self.tokens[self.pos - back].tok in [.Newline, .Indent, .Dedent]
+
+def written_token(tok: Tok) -> str:
+    match tok:
+        case .Name(name): return name
+        case .Keyword(word): return word
+        case .Punct(text): return text
+        case _: return ""
+
+def can_go_on(tok: Tok) -> bool:
+    match tok:
+        case .Name(_): return True
+        case .Int(_): return True
+        case .Float(_): return True
+        case .Str(_): return True
+        case .FStr(_): return True
+        case _: return tok == .Keyword("mut")
+
+def is_text(tok: Tok) -> bool:
+    match tok:
+        case .Str(_): return True
+        case .FStr(_): return True
+        case _: return False
+
+def is_type(word: str) -> bool:
+    return word in ["int", "float", "bool", "str"]
+
+def is_word(text: str) -> bool:
+    return len(text) > 0 and (is_letter(text[0]) or text[0] == "_")
+
+def no(word: str) -> str:
+    return f"Fennec doesn't have `{word}`"
+
+## A line that starts with what no line can.
+def at_line_start(near: Near) -> (str, str)?:
+    here = near.here
+    if here == "/" and near.next == "*": return no("/*"), "start each line of a comment with `#`"
+    if here == "//" or here == "/": return "a comment starts with `#`", "write `# what it says`"
+    if here == "+" and near.next == "+": return no("++"), "write `count += 1`"
+    if here == "else" and near.next == "if": return no("else if"), "write `elif`"
+    if here == "else" or here == "elif":
+        return (
+            f"this `{here}` has no `if` above it",
+            "put it right after the `if`'s lines, as far in as the `if` is",
+        )
+    if here == "import" or here == "from":
+        return (
+            "an import goes at the top of the file",
+            "move it above everything that isn't an import",
+        )
+    if here == "}": return braces()
+    return None
+
+def braces() -> (str, str):
+    return (
+        "Fennec doesn't put a block in `{` and `}`",
+        "end the line that starts the block with `:`, and indent the lines in it 4 spaces more",
+    )
+
+## A mark other languages have, where the parser stopped inside it.
+def mark(near: Near, expected: str) -> (str, str)?:
+    line_ends = expected == "the end of the line"
+    earlier, before, here = near.earlier, near.before, near.here
+    if here == "&":
+        if before == "&": return "Fennec writes `and`, not `&&`", "write `ready and open`"
+        return (
+            "Fennec has no `&` before a value or in a type",
+            "take out the `&`: a value is given as it is, and one that's changed goes as `ref`, as `def add(ref scores: list[int])` called as `add(ref scores)`",
+        )
+    if before == "lend" and here == "ref":
+        return (
+            "`lend` takes no `ref`",
+            "take it off: a block that changes what it's lent says so, as `with changing(...) as ref draft:`",
+        )
+    if before == "parallel" and here == "for":
+        return (
+            "a loop's rounds run at once when what it goes over is in `parallel(...)`",
+            "write `for item in parallel(items):`",
+        )
+    if here == "|" and before == "|": return "Fennec writes `or`, not `||`", "write `ready or open`"
+    if here == "|" and expected == "a value":
+        return (
+            "an arrow function has no `|`s around its parameters",
+            "write `x => x + 1`, or `(x, y) => x + y`",
+        )
+    if here == "+" and (before == "+" or near.next == "+"): return no("++"), "write `count += 1`"
+    if here == "+" and expected == "a value":
+        return "a number has no `+` before it", "take out the `+`"
+    if earlier == "-" and before == "-" and here == "": return no("--"), "write `count -= 1`"
+    if before == "==" and here == "=": return "Fennec writes `==`, not `===`", "take out one `=`"
+    if before == "!=" and here == "=": return "Fennec writes `!=`, not `!==`", "take out one `=`"
+    if before == "<" and here == ">": return "Fennec writes `!=`, not `<>`", "write `left != right`"
+    if before == "." and here == ".":
+        return (
+            no(".."),
+            "a run of numbers is `range(0, 3)`, which stops before 3, and part of a list is `items[0:3]`",
+        )
+    if here == ":" and near.next == ":": return no("::"), "write `.`, as `math.sqrt(x)`"
+    if here == "->" and line_ends: return no("->"), "a field is read with `.`, as `unit.name`"
+    if earlier == "?" and before == "?":
+        return no("??"), "write `x else 0`, which gives 0 where `x` is None"
+    if before == "?" and near.goes_on and line_ends:
+        return "Fennec doesn't have `? :`", "write `left if ready else right`"
+    if here == "{" and expected == "`:`": return braces()
+    if here == "as" and line_ends:
+        return (
+            "a value isn't made another type with `as`",
+            "write the type as a call, as `float(count)`",
+        )
+    if (here == "throws" or here == "raises") and expected == "`:`":
+        return no(here), "write `fails`, as `def load(path: str) -> str fails IoError:`"
+    if (here == "else" or here == "elif") and (line_ends or before == "return"):
+        return (
+            "an `if`'s `else` goes on a line of its own",
+            "put `else:` under the `if`, as far in as the `if` is",
+        )
+    if here == "=" and expected == "`:`" and near.line in ["if", "elif", "while", "match"]:
+        return "`=` gives a name its value, and `==` compares", "write `==`, as `if count == 3:`"
+    if here == "of" and expected == "`in`": return no("of"), "write `for x in items:`"
+    if before == "shared" and near.goes_on:
+        return (
+            "a `shared` value is made on a line of its own",
+            "write `shared scores = Scores()`, then use `scores` here",
+        )
+    if earlier == "with" and before == "lock" and near.goes_on:
+        return (
+            "a `lock` has no `with` before it",
+            "write `lock scores:` to read, or `lock ref scores:` to change it",
+        )
+    if before == "for" and here == "(":
+        return (
+            "a loop's names have no brackets around them",
+            "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
+        )
+    if (earlier == "loop" or earlier == "do") and before == ":" and here == "":
+        return no(earlier), "write `while True:`, and `break` where it ends"
+    return None
+
+## A name declared as another language does, with a word or its type before it: `let count = 3`,
+## `int count = 3`, `fn add(x: int)`.
+def declared(near: Near, after: str) -> (str, str)?:
+    if (
+        not near.starts
+        and near.earlier not in ["export", "static", "public", "private", "const", "final"]
+    ):
+        return None
+    named = after if after != "" else "count"
+    word = near.before
+    match word:
+        case "let" | "var" | "val" | "auto" | "local":
+            return (
+                no(word),
+                f"a name is made by giving it a value: write `{named} = ...`, or `mut {named} = ...` if it changes",
+            )
+        case "const" | "final" | "static":
+            return (
+                no(word),
+                f"write `{named} = ...`: a name keeps its value unless it's made with `mut`",
+            )
+        case "int" | "float" | "bool" | "str":
+            return (
+                "a type goes after its name",
+                f"write `{named}: {word} = ...`, or `{named} = ...`, which takes its type from its value",
+            )
+        case "fn" | "func" | "function" | "fun": return no(word), f"write `def {named}(...):`"
+        case "trait" | "protocol": return no(word), f"write `interface {named}:`"
+        case "impl":
+            return (
+                no(word),
+                f"a type's methods go under its fields in its `struct`: to add some elsewhere, write `extend {named}:`",
+            )
+        case "public" | "private" | "protected":
+            return (
+                no(word),
+                "take it out: `export` before a top-level name shows it to other kits, and a field or method whose name starts with `_` is private to its file",
+            )
+        case "namespace" | "package" | "module":
+            return no(word), "take it out: a file's own name is what others import it by"
+        case "use" | "using" | "include" | "require":
+            return (
+                no(word),
+                "write `from std import json`, or `from std.collections import Table`, at the top of the file",
+            )
+        case "type":
+            return (
+                "a type can't be declared inside a function",
+                "a type is declared at the top of the file, as `type Pair = (int, int)`",
+            )
+        case _: return None
+
+## A word other languages have before a value.
+def word(near: Near, after: str) -> (str, str)?:
+    named = after if after != "" else "x"
+    if near.before in ["launch", "go", "spawn"]:
+        return (
+            "a task is launched for a block, with `with`",
+            f"write `with launch(() => {named}(...))?:`: the task has ended when the block does",
+        )
+    help = match near.before:
+        case "new": f"a type's name makes one: write `{named}(...)`"
+        case "await":
+            f"a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`"
+        case "typeof": f"a type is tested with `is`, as `{named} is int`"
+        case "throw":
+            f"write `fail {named}(...)`, where `{named}` is declared with `error {named}:`"
+        case "switch": f"write `match {named}:`, with a `case` for each"
+        case "elseif" | "elsif": "write `elif`"
+        case "unless": "write `if not ...:`"
+        case "until": "write `while not ...:`"
+        case "foreach": f"write `for {named} in ...:`"
+        case "print" | "println" | "echo" | "puts":
+            "write `stdout.print(...)`, with `stdout: Stdout` among the parameters"
+        case "delete":
+            "take an item out of a list, or a key out of a dict, with `_ = items.pop(at)`"
+        case _: return None
+    return no(near.before), help
+
+## A word other languages have between two values.
+def between(near: Near) -> (str, str)?:
+    help = match near.here:
+        case "instanceof": "a type is tested with `is`, as `shape is Circle`"
+        case "xor": "write `^` between numbers, and `!=` between bools"
+        case "mod": "write `%`"
+        case "div": "write `//`"
+        case _: return None
+    return no(near.here), help

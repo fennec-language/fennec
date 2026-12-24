@@ -1,0 +1,18 @@
+from std.collections import Table
+
+struct Unit:
+    name: str
+
+def main(stdout: Stdout):
+    names = ["ash", "kit"]
+    for at, name in names:
+        stdout.print(at, name)
+    mut units = Table[Unit]()
+    unit_id = units.add(Unit("ash"))
+    for id, unit in units:
+        stdout.print(id, unit)
+    first: int? = 1 if unit_id in units else None
+    stdout.print(names[first])
+    low, high = names
+    left, right = Unit("kit")
+    stdout.print(low, high, left, right)

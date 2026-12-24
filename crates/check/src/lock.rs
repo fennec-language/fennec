@@ -7,6 +7,7 @@
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Span, Stmt, WithName};
 
 use crate::function::{FnCx, Origin};
+use crate::infer::Hole;
 use crate::stmt::Flow;
 use crate::types::{Type, a};
 
@@ -65,29 +66,50 @@ impl FnCx<'_> {
         }
         // A `def` it holds, as `shared jobs = [one]` does, is held as its function type, so any other
         // that takes and gives back the same can go there too.
-        let held = self.checker.with_function_types(&ty);
-        if let Some(name) = function_with_no_type(&held) {
-            let message = format!(
-                "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter"
-            );
-            self.error(
-                Diagnostic::new(message, value.span)
-                    .with_help("wrap it in an arrow that has neither, and calls it"),
-            );
-        }
-        // What a `shared` value holds is kept where every task can reach it, and a generator
-        // can't be kept there yet.
-        if self.holds_generator(&held, &mut Vec::new()) {
-            self.error(
-                Diagnostic::new("a `shared` value can't hold a generator yet", value.span)
-                    .with_help(crate::launch::GENERATOR_HELP),
-            );
+        // `shared best = None` holds an optional of what it's given later, as `mut best = None` does.
+        let held = match self.checker.with_function_types(&ty) {
+            Type::None => Type::Optional(Box::new(self.checker.fresh(at, Hole::None))),
+            held => held,
+        };
+        if held.is_known() {
+            self.shared_can_hold(&held, value.span);
+        } else {
+            self.pending_shared.push((held.clone(), value.span));
         }
         // Found again by where the name is, not the value: a loop's or a local's `ref` name is
         // written in as its place first, which has a span of its own.
         self.checker.shared_values.insert((at.start, at.end), held.clone());
         self.record(at, &shared(held.clone()));
         self.declare(name, shared(held), false, at);
+    }
+
+    /// What `shared names = []` holds, once what's put in it says.
+    pub(crate) fn check_pending_shared(&mut self) {
+        for (held, span) in std::mem::take(&mut self.pending_shared) {
+            let held = self.checker.settled(&held);
+            self.shared_can_hold(&held, span);
+        }
+    }
+
+    /// Refuses what a `shared` value can't hold, given at `span`.
+    fn shared_can_hold(&mut self, held: &Type, span: Span) {
+        if let Some(name) = function_with_no_type(held) {
+            let message = format!(
+                "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter"
+            );
+            self.error(
+                Diagnostic::new(message, span)
+                    .with_help("wrap it in an arrow that has neither, and calls it"),
+            );
+        }
+        // What a `shared` value holds is kept where every task can reach it, and a generator
+        // can't be kept there yet.
+        if self.holds_generator(held, &mut Vec::new()) {
+            self.error(
+                Diagnostic::new("a `shared` value can't hold a generator yet", span)
+                    .with_help(crate::launch::GENERATOR_HELP),
+            );
+        }
     }
 
     /// `lock a, b as ref x, ref y:`: each value is `shared`, and each name is what it holds for

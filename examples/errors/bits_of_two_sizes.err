@@ -1,0 +1,31 @@
+error: can't mix int and u8 in `^`
+ --> examples/errors/bits_of_two_sizes.fen:4:18
+  |
+4 |     stdout.print(whole ^ small, small & whole)
+  |                  ^^^^^^^^^^^^^
+  |
+  = help: convert one side, like `int(x)`: numbers of different sizes never mix on their own
+
+error: can't mix u8 and int in `&`
+ --> examples/errors/bits_of_two_sizes.fen:4:33
+  |
+4 |     stdout.print(whole ^ small, small & whole)
+  |                                 ^^^^^^^^^^^^^
+  |
+  = help: convert one side, like `u8(x)`: numbers of different sizes never mix on their own
+
+error: can't look for a u8 in a list[int]
+ --> examples/errors/bits_of_two_sizes.fen:5:18
+  |
+5 |     stdout.print(small in [whole], "7" in [whole])
+  |                  ^^^^^^^^^^^^^^^^
+  |
+  = help: look for an int instead, converting it first, as `int(x)`
+
+error: can't look for a str in a list[int]
+ --> examples/errors/bits_of_two_sizes.fen:5:36
+  |
+5 |     stdout.print(small in [whole], "7" in [whole])
+  |                                    ^^^^^^^^^^^^^^
+  |
+  = help: look for an int instead, converting it first, as `int.parse(text)?`

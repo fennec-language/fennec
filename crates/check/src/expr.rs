@@ -1642,21 +1642,28 @@ impl FnCx<'_> {
             }
             Type::Optional(inner) | Type::Result(inner, _) if leaves => *inner,
             Type::Optional(inner) | Type::Result(inner, _) => {
-                let what = if except {
-                    "the call and this `except` give"
-                } else {
-                    "the two sides of this `else` give"
-                };
-                let mut sides = [*inner, otherwise];
-                self.whole_items(&[value_expr, default], &mut sides);
-                // A block's last line is a value of its own, inside what's written here.
-                let items =
-                    if default.else_block().is_none() { vec![value_expr, default] } else { Vec::new() };
-                self.join_written(&items, &sides, span, what)
+                self.else_sides([*inner, otherwise], (value_expr, default), except, span)
             }
             Type::None => otherwise,
             other => other,
         }
+    }
+
+    /// What an `else` or `except` gives: what's inside the value on its left and what's given in its
+    /// place, which have to fit together.
+    fn else_sides(
+        &mut self,
+        mut sides: [Type; 2],
+        (value, default): (&Expr, &Expr),
+        except: bool,
+        span: Span,
+    ) -> Type {
+        let what =
+            if except { "the call and this `except` give" } else { "the two sides of this `else` give" };
+        self.whole_items(&[value, default], &mut sides);
+        // A block's last line is a value of its own, inside what's written here.
+        let items = if default.else_block().is_none() { vec![value, default] } else { Vec::new() };
+        self.join_written(&items, &sides, span, what)
     }
 
     /// An `else:` block, or `except failure:`, whose block sees what failed under that name. It

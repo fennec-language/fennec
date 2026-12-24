@@ -714,8 +714,8 @@ impl Checker {
                     if let Some(held) = held {
                         let message =
                             format!("`{name}` shows what it's given {held}, and this takes {SHOWN}");
-                        let help = instead_of_taking(SHOWN);
-                        self.diagnostics.push(Diagnostic::new(message, span).with_help(help));
+                        let problem = Diagnostic::new(message, span).with_help(instead_of_taking(SHOWN));
+                        self.diagnostics.push(problem);
                     }
                 }
                 for callee in &own {

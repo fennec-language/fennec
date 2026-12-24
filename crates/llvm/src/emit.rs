@@ -683,7 +683,6 @@ fn forwards(function: &Function) -> bool {
     let calls =
         |block: &Block| block.insts.iter().filter(|inst| matches!(inst.kind, InstKind::Call { .. })).count();
     let first = match function.blocks.as_slice() {
-        [block] => block,
         [block, others @ ..] if others.iter().all(passes_result_on) => block,
         _ => return false,
     };
@@ -5200,7 +5199,14 @@ impl Emit<'_, '_, '_> {
             }
             Terminator::Branch { cond, then, otherwise } => {
                 let (cond, _) = self.operand(cond)?;
-                let fails = |at: &BlockId| self.function.blocks.get(at.0).is_some_and(leaves_failing);
+                let block = |at: &BlockId| self.function.blocks.get(at.0);
+                // The `fail` after an `if` that returns is one empty block further on.
+                let fails = |at: &BlockId| match block(at) {
+                    Some(Block { insts, end: Terminator::Jump(next), .. }) if insts.is_empty() => {
+                        block(next).is_some_and(leaves_failing)
+                    }
+                    found => found.is_some_and(leaves_failing),
+                };
                 // A failure is rare, as every other way out of a function by one is taken to be:
                 // its code goes out of the way, and doesn't count against inlining the rest.
                 let likely = match (fails(then), fails(otherwise)) {
@@ -6758,16 +6764,45 @@ def main(stdout: Stdout):
                       def forward(n: int) -> int fails ParseError:\n    return work(n)?\n\n\
                       def more(n: int) -> int fails ParseError:\n    return work(n)? + 1\n\n\
                       def main(stdout: Stdout) fails ParseError:\n    stdout.print(forward(3)?, more(2)?)\n";
-        let forward = text_of(source, "forward")?;
-        assert!(
-            forward.contains("define swiftcc void @\"f_forward\"(") && forward.contains(") #2 {"),
-            "{forward}"
-        );
-        let more = text_of(source, "more")?;
-        assert!(
-            more.contains("@\"f_more\"(") && more.contains("%p0, ptr") && more.contains(") #0 {"),
-            "{more}"
-        );
+        assert_eq!(attributes_of(source, "forward")?, "#2");
+        assert_eq!(attributes_of(source, "more")?, "#0");
+        Ok(())
+    }
+
+    /// The attributes a function is defined with: `#2` for one that's always inlined, `#3` for one
+    /// kept out of line, `#0` for one LLVM decides about.
+    fn attributes_of(source: &str, name: &str) -> Result<String, String> {
+        let text = text_of(source, name)?;
+        let defined = text
+            .lines()
+            .find(|line| line.starts_with("define ") && line.contains(&format!("@\"f_{name}\"(")))
+            .ok_or_else(|| format!("no `{name}` in {text}"))?;
+        Ok(defined
+            .split(" #")
+            .nth(1)
+            .map(|rest| format!("#{}", rest.trim_end_matches(" {")))
+            .unwrap_or_default())
+    }
+
+    /// Only a function that does nothing but hand its work on forwards: not one that calls itself,
+    /// calls two others, does more than four things, or does anything with what it's given back.
+    #[test]
+    fn a_function_that_does_more_than_forward_is_left_to_llvm() -> Result<(), String> {
+        let work = "def work(n: int) -> int fails ParseError:\n    mut total = 0\n    for i in range(n):\n        total += i * n\n    if total > 100: fail ParseError(reason=\"too big\", line=0, column=0)\n    return total\n\n";
+        for (body, wanted) in [
+            ("    return work(n)?\n", "#2"),
+            ("    return work(n * 3)?\n", "#2"),
+            ("    return work(n * 3 + n * 5 - n * 7)?\n", "#0"),
+            ("    return work(work(n)?)?\n", "#0"),
+            ("    return tried(n)?\n", "#0"),
+            ("    return work(n)? * 2\n", "#0"),
+        ] {
+            let source = format!(
+                "{work}def tried(n: int) -> int fails ParseError:\n{body}\n\
+                 def main(stdout: Stdout) fails ParseError:\n    stdout.print(tried(3)?, work(2)?)\n"
+            );
+            assert_eq!(attributes_of(&source, "tried")?, wanted, "{body}");
+        }
         Ok(())
     }
 
@@ -6777,11 +6812,26 @@ def main(stdout: Stdout):
     fn a_failure_is_kept_out_of_the_way() -> Result<(), String> {
         let source = "def too_big(n: int) -> ParseError:\n    return ParseError(reason=f\"{n}\", line=0, column=0)\n\n\
                       def checked(n: int) -> int fails ParseError:\n    if n > 9: fail too_big(n)\n    return n\n\n\
-                      def main(stdout: Stdout) fails ParseError:\n    stdout.print(checked(3)?)\n";
+                      def turned(n: int) -> int fails ParseError:\n    if n < 9: return n\n    fail too_big(n)\n\n\
+                      def passed(n: int) -> int fails ParseError:\n    return checked(n)? * turned(n)?\n\n\
+                      def main(stdout: Stdout) fails ParseError:\n    stdout.print(passed(3)?)\n";
         let checked = text_of(source, "checked")?;
         let test = checked.lines().find(|line| line.contains("br i1") && line.contains("label %bb"));
         assert!(test.is_some_and(|line| line.ends_with(", !prof !0")), "{checked}");
-        assert!(checked.contains("call void @fen_boxed_frame(ptr %"), "{checked}");
+        // The error says whether it was raised here, by `fail`, or passed on, by `?`.
+        let noted = |text: &str, raised: u8| {
+            let call = text.lines().find(|line| line.contains("call void @fen_boxed_frame("));
+            assert!(
+                call.is_some_and(|line| line.contains(&format!(", i64 {raised}, i64 %aframe"))),
+                "{text}"
+            );
+        };
+        noted(&checked, 1);
+        let passed = text_of(source, "passed")?;
+        noted(&passed, 0);
+        let turned = text_of(source, "turned")?;
+        let test = turned.lines().find(|line| line.contains("br i1") && line.contains("label %bb"));
+        assert!(test.is_some_and(|line| line.ends_with(", !prof !8")), "{turned}");
         let too_big = text_of(source, "too_big")?;
         let defined = too_big.lines().find(|line| line.contains("@\"f_too_big\"(")).unwrap_or_default();
         assert!(defined.ends_with("#3 {"), "{defined}");

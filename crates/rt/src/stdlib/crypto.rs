@@ -29,12 +29,7 @@ fn digest(bytes: &[u8]) -> Value {
 }
 
 fn hex(bytes: &[u8]) -> Value {
-    use std::fmt::Write;
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    Value::str(&text)
+    Value::str(&crate::collections::hex(bytes, ""))
 }
 
 /// A hash being worked out a piece at a time, for `blake3` or `sha256` of chunks, by its handle.

@@ -117,13 +117,18 @@ impl Hasher {
 
     pub(crate) fn finish(mut self) -> [u8; 32] {
         let bits = self.length.wrapping_mul(8);
-        let mut tail = std::mem::take(&mut self.waiting);
-        tail.push(0x80);
-        while tail.len() % BLOCK != BLOCK - 8 {
-            tail.push(0);
+        // What waits, a 1 bit, zeros, and the length in the last block's last eight bytes.
+        let mut tail = [[0u8; BLOCK]; 2];
+        for (slot, byte) in tail.as_flattened_mut().iter_mut().zip(self.waiting.iter().chain([&0x80])) {
+            *slot = *byte;
         }
-        tail.extend_from_slice(&bits.to_be_bytes());
-        for block in tail.as_chunks::<BLOCK>().0 {
+        let blocks = if self.waiting.len() < BLOCK - 8 { 1 } else { 2 };
+        for (at, block) in tail.iter_mut().take(blocks).enumerate() {
+            if at + 1 == blocks
+                && let Some(last) = block.last_chunk_mut::<8>()
+            {
+                *last = bits.to_be_bytes();
+            }
             compress(&mut self.state, block);
         }
         let mut out = [0u8; 32];
@@ -134,14 +139,10 @@ impl Hasher {
     }
 }
 
-/// The 64 words a block is spread into: its own 16, then each worked out from earlier ones.
-fn schedule(block: &[u8; BLOCK]) -> [u32; 64] {
-    let mut words = [0u32; 64];
-    for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-        *word = u32::from_be_bytes(*bytes);
-    }
-    for at in 16..64 {
-        let earlier = |back: usize| words.get(at - back).copied().unwrap_or(0);
+/// The next 16 of the 64 words a block is spread into, each worked out from the 16 before it.
+fn spread(words: &mut [u32; 16]) {
+    for at in 0..16 {
+        let earlier = |back: usize| words.get((at + 16 - back) % 16).copied().unwrap_or(0);
         let (w15, w2) = (earlier(15), earlier(2));
         let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
         let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
@@ -150,20 +151,46 @@ fn schedule(block: &[u8; BLOCK]) -> [u32; 64] {
             *word = next;
         }
     }
-    words
+}
+
+/// One round: what `d` and `h` become. The rest keep their values and are each called by the next
+/// letter in the next round, so [`compress`] turns the names around rather than move the values.
+#[expect(clippy::many_single_char_names, reason = "the names FIPS 180-4 gives the working variables")]
+#[inline]
+fn round([a, b, c, d]: [u32; 4], [e, f, g, h]: [u32; 4], added: u32) -> (u32, u32) {
+    let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let choose = g ^ (e & (f ^ g));
+    let first = h.wrapping_add(s1).wrapping_add(choose).wrapping_add(added);
+    let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let majority = (a & b) | (c & (a | b));
+    (d.wrapping_add(first), first.wrapping_add(s0).wrapping_add(majority))
 }
 
 #[expect(clippy::many_single_char_names, reason = "the names FIPS 180-4 gives the working variables")]
 fn compress(state: &mut [u32; 8], block: &[u8; BLOCK]) {
+    let mut words = [0u32; 16];
+    for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+        *word = u32::from_be_bytes(*bytes);
+    }
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for (round, word) in ROUND.iter().zip(schedule(block)) {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let choose = (e & f) ^ (!e & g);
-        let first = h.wrapping_add(s1).wrapping_add(choose).wrapping_add(*round).wrapping_add(word);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let majority = (a & b) ^ (a & c) ^ (b & c);
-        let second = s0.wrapping_add(majority);
-        (h, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(first), c, b, a, first.wrapping_add(second));
+    for (turn, constants) in ROUND.as_chunks::<16>().0.iter().enumerate() {
+        if turn > 0 {
+            spread(&mut words);
+        }
+        let mut added = *constants;
+        for (add, word) in added.iter_mut().zip(words) {
+            *add = add.wrapping_add(word);
+        }
+        for [x0, x1, x2, x3, x4, x5, x6, x7] in added.as_chunks::<8>().0 {
+            (d, h) = round([a, b, c, d], [e, f, g, h], *x0);
+            (c, g) = round([h, a, b, c], [d, e, f, g], *x1);
+            (b, f) = round([g, h, a, b], [c, d, e, f], *x2);
+            (a, e) = round([f, g, h, a], [b, c, d, e], *x3);
+            (h, d) = round([e, f, g, h], [a, b, c, d], *x4);
+            (g, c) = round([d, e, f, g], [h, a, b, c], *x5);
+            (f, b) = round([c, d, e, f], [g, h, a, b], *x6);
+            (e, a) = round([b, c, d, e], [f, g, h, a], *x7);
+        }
     }
     for (held, new) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
         *held = held.wrapping_add(new);

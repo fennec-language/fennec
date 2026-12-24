@@ -321,7 +321,9 @@ impl Interp {
         for (at, arg) in args.iter().enumerate() {
             // A builtin reads a generator expression straight away, so nothing needs copying for it,
             // unless an argument after it could change what it reads.
-            given.push(self.arg_value(arg, builtin && at + 1 == args.len())?);
+            let mut after = args.iter().skip(at + 1);
+            let lazy = builtin && after.all(|later| !later.is_mut && later.value.is_steady());
+            given.push(self.arg_value(arg, lazy)?);
         }
         Ok((target, given))
     }

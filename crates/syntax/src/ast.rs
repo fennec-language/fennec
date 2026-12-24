@@ -590,7 +590,8 @@ impl Expr {
 
     /// Whether working this out twice gives the same and runs nothing: names, fields, literals and
     /// sums of them.
-    fn is_steady(&self) -> bool {
+    #[must_use]
+    pub fn is_steady(&self) -> bool {
         match &self.kind {
             ExprKind::Name(_)
             | ExprKind::Int(_)

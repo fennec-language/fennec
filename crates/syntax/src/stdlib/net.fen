@@ -239,9 +239,10 @@ export struct Net:
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
     ## and closed when it ends. It listens on this machine only, `127.0.0.1`, unless `host=` says
     ## otherwise: `host="0.0.0.0"` opens it to every address the machine has, which a server in a
-    ## container, or behind a load balancer on another machine, needs. `host` is an IPv4 address,
-    ## never a name: `"localhost"`, a name, fails with `NetError.Other` saying what to write, as
-    ## an IPv6 address does for now. With `tls=`, each connection is TLS, shown by that certificate.
+    ## container, or behind a load balancer on another machine, needs. `host="::"` is every address
+    ## too, IPv6 and IPv4 both, and `host="::1"` this machine only, over IPv6. `host` is an address,
+    ## never a name: `"localhost"`, a name, fails with `NetError.Other` saying what to write. With
+    ## `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
@@ -263,6 +264,8 @@ export struct Net:
     ## it's bound to `127.0.0.1`, and hears only programs on this machine, as `net.listen` does.
     ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network. A
     ## socket on `127.0.0.1` that sends elsewhere fails, saying to open it with `host="0.0.0.0"`.
+    ## One on an IPv4 address sends to IPv4 addresses and hears from them. `host="::"` takes IPv6
+    ## and IPv4 both.
     def udp(self, port = 0, host: str? = None) -> with UdpSocket fails NetError:
         bound = host else ("0.0.0.0" if port == 0 else "127.0.0.1")
         socket = self._udp(port, bound)?
@@ -428,7 +431,8 @@ export shared Server:
     ## Which of the program's servers it is, counted from 1: what it prints as.
     _label: int
     ## The address it listens on, like `127.0.0.1`, or `0.0.0.0` for every address: what a
-    ## startup line prints, as `f"serving on http://{server.host}:{server.port}"`.
+    ## startup line prints, as `f"serving on http://{server.host}:{server.port}"`. An IPv6 one, like
+    ## `::1`, goes in brackets in a URL, as `http://[::1]:8080`.
     host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int

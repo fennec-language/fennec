@@ -758,10 +758,12 @@ net-listen-port-binds-127 | outside | crates/rt/src/stdlib/net.rs::a_server_list
 server-in-container-behind-proxy | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_this_machine_only_unless_its_given_a_host crates/fennec/tests/llvm/servers.rs::a_server_listens_where_its_host_says_natively
 net-udp-port-9001-udp | outside | crates/fennec/tests/llvm/servers.rs::a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively
 udp-socket-127-0-0 | outside | crates/fennec/tests/llvm/servers.rs::a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively
-host-ipv4-address-never-name | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_this_machine_only_unless_its_given_a_host
+host-address-never-name | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_this_machine_only_unless_its_given_a_host
 name-fails-with-neterror-other | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_this_machine_only_unless_its_given_a_host
 server-host-udp-socket-host | outside | crates/fennec/tests/llvm/servers.rs::a_server_listens_where_its_host_says_natively crates/fennec/tests/llvm/servers.rs::a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively
-not-built-yet-ipv6-as | not built
+host-1-machine-only-over | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_ipv6_and_on_both_at_once crates/fennec/tests/llvm/servers.rs::a_server_listens_on_ipv6_natively
+ipv4-address-reaches-socket-shown | outside | crates/rt/src/stdlib/net.rs::a_server_listens_on_ipv6_and_on_both_at_once crates/fennec/tests/llvm/servers.rs::a_server_listens_on_ipv6_natively
+udp-socket-ipv4-address-sends | outside | crates/rt/src/stdlib/net.rs::a_udp_socket_sends_to_the_first_address_it_can_reach
 net-get-net-post-net | outside | crates/rt/src/stdlib/http.rs::a_response_body_past_most_body_fails_however_it_comes
 length-past-refused-before-any | outside | crates/rt/src/stdlib/http.rs::a_response_body_past_most_body_fails_however_it_comes
 compress-gunzip-unzlib-inflate-fail | outside | crates/rt/src/compress.rs::a_bomb_stops_at_the_most_it_was_given

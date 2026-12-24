@@ -3071,11 +3071,16 @@ fn udp_socket(handle: i64) -> Result<Arc<Udp>, Failure> {
     }
 }
 
+/// The next packet, and who sent it as a program is shown it.
+fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+    next_packet(handle, timeout).map(|(data, sender)| (data, shown(sender)))
+}
+
 /// The next packet and who sent it, waited for on a poll: a task that can park parks, and anything
 /// else waits in a poll of its thread's own. Closing the socket from here ends the wait. It used
 /// to wait in the kernel a tenth of a second at a time, to notice a close, holding its worker.
 #[cfg(any(test, feature = "threads"))]
-fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+fn next_packet(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, std::net::SocketAddr), Failure> {
     let udp = udp_socket(handle)?;
     let (socket, waits) = (&udp.socket, &udp.waits);
     waits.never_blocking(|| socket.set_nonblocking(true))?;
@@ -3085,7 +3090,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
         match socket.recv_from(&mut data) {
             Ok((size, sender)) => {
                 data.truncate(size);
-                return Ok((data, shown(sender)));
+                return Ok((data, sender));
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 if waits.closed.load(Ordering::SeqCst) {
@@ -3107,7 +3112,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
 /// The next packet and who sent it, without threads. It looks up its socket each time it looks
 /// for a packet, so closing the socket ends the wait.
 #[cfg(not(any(test, feature = "threads")))]
-fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+fn next_packet(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, std::net::SocketAddr), Failure> {
     let started = Instant::now();
     let mut data = vec![0; MOST_IN_A_PACKET];
     loop {
@@ -3123,7 +3128,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
         match udp.socket.recv_from(&mut data) {
             Ok((size, sender)) => {
                 data.truncate(size);
-                return Ok((data, shown(sender)));
+                return Ok((data, sender));
             }
             // Windows says this of a packet this socket sent earlier that nothing took. Nothing's
             // wrong with the socket, and UDP doesn't say what's lost.

@@ -642,7 +642,13 @@ fn an_import_from_the_wrong_module_says_the_right_one() {
             [format!("`{built_in}` is there without an import: use it as it is, and leave it out here")]
         );
     }
-    assert_eq!(help("from std.json import parse").len(), 1);
+    // A function by that name elsewhere does something else, so what's here is said first.
+    assert_eq!(
+        help("from std.json import parse"),
+        [
+            "`std.json` provides loads, dumps, ParseError, JsonNames, JsonExtra, dump, load, and `parse` is in `std.url`"
+        ]
+    );
 }
 
 /// One unknown module among several on an import line is the one problem: the others are

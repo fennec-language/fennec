@@ -110,13 +110,13 @@ error: `|` works on ints, but this is a dict
    |
    = help: for dicts, write `mut both = left`, then `both.update(right)`
 
-error: `Effect.Haste` needs a value for `turns`
-  --> examples/errors/python_spellings.fen:17:28
+error: `is` asks which type something is, and `Haste` is a case
+  --> examples/errors/python_spellings.fen:17:18
    |
 17 |     stdout.print(effect is Effect.Haste)
-   |                            ^^^^^^^^^^^^
+   |                  ^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: pass it, like `Effect.Haste(turns=...)`; to ask whether a value is one, `match` it, with `case .Haste(_):`
+   = help: ask with `match effect:` and `case .Haste:`
 
 error: `inf` doesn't exist
   --> examples/errors/python_spellings.fen:18:18

@@ -1,0 +1,13 @@
+[package]
+name = "micro"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+cap-std = "=4.0.3"
+cap-primitives = "=4.0.3"
+[target.'cfg(windows)'.dependencies]
+winx = "0.36"
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_IO","Wdk_Foundation","Wdk_Storage_FileSystem","Win32_Security","Win32_System_WindowsProgramming"] }
+[profile.release]
+opt-level = 3

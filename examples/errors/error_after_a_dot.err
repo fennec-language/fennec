@@ -1,0 +1,7 @@
+error: `Bad` is an error, not a case of one
+ --> examples/errors/error_after_a_dot.fen:5:23
+  |
+5 |     if size > 9: fail .Bad(why="too big")
+  |                       ^^^^
+  |
+  = help: take out the dot: `fail Bad`

@@ -1237,6 +1237,8 @@ fn binds_nothing(pattern: &Pattern) -> bool {
         Pattern::Wildcard | Pattern::Literal(_) => true,
         Pattern::Bind(_) | Pattern::RefBind(_) | Pattern::MutBind(_) => false,
         Pattern::Variant { args, fields, .. } => fields.is_empty() && args.iter().all(binds_nothing),
-        Pattern::Tuple(patterns) | Pattern::Or(patterns) => patterns.iter().all(binds_nothing),
+        Pattern::Tuple(patterns) | Pattern::List { items: patterns, .. } | Pattern::Or(patterns) => {
+            patterns.iter().all(binds_nothing)
+        }
     }
 }

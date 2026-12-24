@@ -475,6 +475,15 @@ impl Tree {
                     tree.pattern(item);
                 }
             }),
+            Pattern::List { items, rest } => self.node("pattern list", None, |tree| {
+                for (at, item) in items.iter().enumerate() {
+                    if *rest == Some(at) {
+                        tree.node("pattern rest", None, |tree| tree.pattern(item));
+                    } else {
+                        tree.pattern(item);
+                    }
+                }
+            }),
             Pattern::Or(alternatives) => self.node("pattern or", None, |tree| {
                 for alternative in alternatives {
                     tree.pattern(alternative);

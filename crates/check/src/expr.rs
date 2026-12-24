@@ -1628,6 +1628,17 @@ impl FnCx<'_> {
                 .collect(),
             _ => Vec::new(),
         };
+        let again = having
+            .first()
+            .and_then(|member| self.asked_again(object?, member.trim_matches('`')))
+            .filter(|_| !self.has_method(ty, name));
+        if let Some((help, at)) = again {
+            let message = format!("{} has no field `{name}`", describe(ty));
+            self.error(
+                Diagnostic::new(message, span).with_help(help).also_at_the(fennec_syntax::Also::Changed, at),
+            );
+            return Type::Unknown;
+        }
         let help = if self.has_method(ty, name) {
             format!("`{name}` is a method: call it, as `.{name}()`")
         } else if let [first, rest @ ..] = having.as_slice() {
@@ -2344,19 +2355,21 @@ fn swallows_failure(written: Span, inner: &Type) -> Diagnostic {
         .with_hint("pass the failure up", end, "?")
 }
 
-/// How to tell which type of a union what's `held` is, where that isn't a name, as `room.thing`:
-/// `is` follows names, so it's given one.
+/// How to tell which type of a union what's `held` is: `is` follows a name and the fields read from
+/// one, as `room.thing`, and anything else, as `rooms[0].thing`, is given a name to ask about.
 pub(crate) fn named_first(held: &Expr, member: &str) -> String {
     let last = match &held.kind {
         ExprKind::Attr { name, .. } => name.as_str(),
         _ => "held",
     };
     let whole = fennec_syntax::short_text(held).unwrap_or_else(|| "...".to_owned());
+    let (first, asked) = match path(held) {
+        Some(_) => (String::new(), whole.as_str()),
+        None => (format!("give it a name first, as `{last} = {whole}`, then "), last),
+    };
     // `is` can't ask for one that takes types in brackets.
     match member.split_once('[') {
-        Some((owner, _)) => format!(
-            "give it a name first, as `{last} = {whole}`, then ask with `match {last}:` and `case {owner}():`"
-        ),
-        None => format!("give it a name first, as `{last} = {whole}`, then ask `if {last} is {member}:`"),
+        Some((owner, _)) => format!("{first}ask with `match {asked}:` and `case {owner}():`"),
+        None => format!("{first}ask `if {asked} is {member}:`"),
     }
 }

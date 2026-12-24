@@ -47,6 +47,7 @@ impl FnCx<'_> {
             if last && used && matches!(stmt.kind, StmtKind::Expr(_)) {
                 self.expecting = self.tail.clone();
             }
+            self.puts_first.extend(crate::put_first::come_first(stmt));
             let this = self.stmt(stmt, last && used);
             if matches!(stmt.kind, StmtKind::Expr(_)) && !(last && used) && !this.exits {
                 match self.checker.settled(&this.ty) {

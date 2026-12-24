@@ -148,7 +148,7 @@ impl FnCx<'_> {
     /// refused.
     fn lent_into(&mut self, place: &Expr, value: &Expr, ty: &Type, does: &str) -> bool {
         let reads = self.lent_reads(value, ty);
-        let reached = crate::place::root(place).and_then(|root| self.reached(root));
+        let reached = crate::place::changed_root(place).and_then(|root| self.reached(root));
         let Some((root, at)) = reached else { return false };
         let place_ty = self.recorded(place.span).map(|held| self.checker.settled(&held));
         for read in reads {

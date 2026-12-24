@@ -1,0 +1,30 @@
+struct Walker:
+    steps = 0
+    seen = list[int]()
+
+    def step(ref self, by: int):
+        self.steps += by
+        self.seen.append(by)
+
+struct Tower:
+    height: int
+
+struct Pond:
+    depth: float
+
+struct Room:
+    name: str
+    thing: Walker | Tower | Pond
+
+def look(room: Room) -> str:
+    if room.thing is Walker: return f"walker {room.thing.steps} {len(room.thing.seen)}"
+    if room.thing is Tower: return f"tower {room.thing.height}"
+    return f"pond {room.thing.depth}"
+
+def main(stdout: Stdout):
+    mut room = Room("hall", Walker())
+    if room.thing is Walker:
+        room.thing.step(3)
+        room.thing.steps += 1
+        stdout.print(room.thing.steps)
+    stdout.print(look(room), look(Room("a", Tower(3))), look(Room("b", Pond(1.5))))

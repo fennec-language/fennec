@@ -448,6 +448,14 @@ struct Tree:
                 by = "" if len(fields) == 0 else " by " + ", ".join(fields)
                 self.write_patterns("pattern " + ("." if dotted else "") + name + by, args)
             case .Tuple(items): self.write_patterns("pattern tuple", items)
+            case .List(items, rest):
+                self.open("pattern list", None)
+                for at, item in enumerate(items):
+                    if rest == at:
+                        self.write_patterns("pattern rest", [item])
+                    else:
+                        self.write_pattern(item)
+                self.close()
             case .Or(alternatives): self.write_patterns("pattern or", alternatives)
 
     def write_patterns(ref self, label: str, patterns: list[Pattern]):

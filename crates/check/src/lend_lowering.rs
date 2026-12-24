@@ -1998,7 +1998,10 @@ fn bound_mut(pattern: &mut Pattern, lent: &str) {
     match pattern {
         Pattern::Bind(name) if name == lent => *pattern = Pattern::MutBind(std::mem::take(name)),
         // Each alternative binds the same names, so each is made to.
-        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+        Pattern::Variant { args: patterns, .. }
+        | Pattern::Tuple(patterns)
+        | Pattern::List { items: patterns, .. }
+        | Pattern::Or(patterns) => {
             for each in patterns {
                 bound_mut(each, lent);
             }

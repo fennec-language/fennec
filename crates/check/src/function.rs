@@ -253,6 +253,9 @@ pub(crate) struct FnCx<'c> {
     /// Where each field path checked for `None`, like `holder.cell`, might have changed since, for
     /// saying so when it's read as if it couldn't be `None`.
     pub(crate) changed_at: std::collections::HashMap<String, Span>,
+    /// The calls to `setdefault` that come first in their statement, by their spans, whose value can
+    /// be changed where it is (`put_first`).
+    pub(crate) puts_first: std::collections::HashSet<(u32, u32)>,
     /// The error it says it fails with, from `fails E`.
     pub(crate) fails: Option<Type>,
 }
@@ -329,6 +332,7 @@ impl<'c> FnCx<'c> {
             captured_generators: std::collections::HashMap::new(),
             locked_types: Vec::new(),
             changed_at: std::collections::HashMap::new(),
+            puts_first: std::collections::HashSet::new(),
         }
     }
 
@@ -1550,16 +1554,33 @@ impl<'c> FnCx<'c> {
         let members = [true, false].map(|when| crate::stmt::members(cond, when)).into_iter().flatten();
         for (path, ..) in members {
             self.track_constant(&path, cond.span);
+            self.track_union(&path, cond.span);
         }
         for path in not_none(cond, true).into_iter().chain(not_none(cond, false)) {
             self.track_constant(&path, cond.span);
             if path.contains('.') && !crate::stmt::stands_for_name(&path) && self.lookup(&path).is_none() {
                 let ty = self.path_type(&path, cond.span);
-                self.declare(&path, ty, false, cond.span);
+                // What can't be read, as a field of a `shared` value outside its `lock`, isn't
+                // followed, so reading it says why.
+                if self.checker.settled(&ty) != Type::Unknown {
+                    self.declare(&path, ty, false, cond.span);
+                }
             }
         }
         for place in crate::stmt::checked_places(cond) {
             self.track_place(place);
+        }
+    }
+
+    /// Starts following a field path that holds a union, like `room.thing`, so asking which type it
+    /// holds narrows it as it does a name.
+    pub(crate) fn track_union(&mut self, path: &str, at: Span) {
+        if !path.contains('.') || crate::stmt::stands_for_name(path) || self.lookup(path).is_some() {
+            return;
+        }
+        let ty = self.path_type(path, at);
+        if matches!(self.checker.settled(&ty).without_none(), Type::Union(_)) {
+            self.declare(path, ty, false, at);
         }
     }
 
@@ -1660,9 +1681,10 @@ impl<'c> FnCx<'c> {
 
     /// Forgets what was learned about a place's fields, as what `place` holds changes at `at`: the
     /// field paths it's the start of each hold their field's type again. One that was checked for
-    /// `None` notes where it might have changed (`changed_at`). Paths it doesn't reach keep what
-    /// was learned: `holder.cell.health = 1` and `holder.name = ""` leave `holder.cell` as checked,
-    /// and so does `holder.items.append(1)`, which `holder.items` is still there after.
+    /// `None`, or for a type of its union, notes where it might have changed (`changed_at`). Paths
+    /// it doesn't reach keep what was learned: `holder.cell.health = 1` and `holder.name = ""`
+    /// leave `holder.cell` as checked, and so does `holder.items.append(1)`, which `holder.items`
+    /// is still there after.
     pub(crate) fn forget_under(&mut self, place: &str, at: Span) {
         self.forget(place, false, at);
     }
@@ -1735,7 +1757,9 @@ impl<'c> FnCx<'c> {
             .collect();
         for (path, was) in paths {
             let ty = self.path_type(&path, at);
-            if !self.checker.settled(&was).maybe_none() && self.checker.settled(&ty).maybe_none() {
+            let (known, holds) = (self.checker.settled(&was), self.checker.settled(&ty));
+            let one_of = !matches!(known, Type::Union(_)) && matches!(holds, Type::Union(_));
+            if one_of || !known.maybe_none() && holds.maybe_none() {
                 self.changed_at.insert(path.clone(), at);
             }
             self.set_type(&path, ty);
@@ -1754,6 +1778,17 @@ impl<'c> FnCx<'c> {
                 ))
                 .also_at_the(fennec_syntax::Also::Changed, at),
         )
+    }
+
+    /// How to ask again whether `object`, a field path checked to be one type of its union, is
+    /// `member`, with where what it holds might have changed since. None when it isn't one.
+    pub(crate) fn asked_again(&self, object: &Expr, member: &str) -> Option<(String, Span)> {
+        let path = path(object)?;
+        let at = *self.changed_at.get(&path)?;
+        let help = format!(
+            "`{path}` was checked with `is`, but the line the note points at might have changed it: check it again after that line, with `if {path} is {member}:`"
+        );
+        Some((help, at))
     }
 
     /// At the top of a loop: the body may have run already, so what it changes could hold
@@ -1850,6 +1885,7 @@ impl<'c> FnCx<'c> {
                 let mut rest: Vec<Type> = members.into_iter().filter(|other| *other != member).collect();
                 if rest.len() == 1 { rest.remove(0) } else { Type::Union(rest) }
             };
+            self.changed_at.remove(name);
             if let Some(binding) = self.binding_mut(name) {
                 binding.ty = narrowed;
             }

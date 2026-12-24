@@ -1,0 +1,6 @@
+a ["ash", "alder", "aspen"] {3: 1, 5: 2}
+b ["birch", "beech"] {5: 2}
+c ["cedar"] {5: 1}
+hall walked 2
+yard says keep out
+[Room(name="hall", thing=Walker(steps=2)), Room(name="yard", thing=Sign(text="keep out"))]

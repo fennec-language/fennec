@@ -74,6 +74,7 @@ mod plain;
 mod privacy;
 mod program;
 mod protocols;
+mod put_first;
 mod reach;
 mod ref_lowering;
 mod ref_names;
@@ -1342,6 +1343,7 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
         generic_sources,
         union_sources,
         opened_apart,
+        put_first,
         launches,
         test_errors,
         routes,
@@ -1699,7 +1701,7 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     let called = fennec_syntax::visit::fields_called(module, &checked.field_calls);
     let rewritten =
         called || sources_copied(module, checked) || widened_values(module, &checked.widened_values);
-    if rewritten || routes::lower(module, &checked.routes) {
+    if rewritten || routes::lower(module, &checked.routes) || put_first::lower(module, &checked.put_first) {
         return Round::Again;
     }
     // `shared T` and `lock` written in as today's `shared` types and `with` blocks are checked
@@ -1879,7 +1881,7 @@ fn unqualified_cases(module: &mut Module, signatures: &Signatures) {
                     unqualified(arg, signatures);
                 }
             }
-            Pattern::Tuple(items) | Pattern::Or(items) => {
+            Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
                 for item in items.iter_mut() {
                     unqualified(item, signatures);
                 }
@@ -2007,6 +2009,8 @@ pub struct Checked {
     union_sources: BTreeMap<(u32, u32), union_sources::Dispatch>,
     /// The `with`s that open several handles, which lowering nests one inside another.
     opened_apart: BTreeSet<(u32, u32)>,
+    /// Each `setdefault` whose value is changed in its dict, which lowering puts in ahead of its line.
+    put_first: put_first::Found,
     /// Each `with launch(...)`, which lowering writes in as a source.
     launches: BTreeMap<(u32, u32), launch::Launch>,
     /// What each test or bench can fail with, worked out from its body, by its span.

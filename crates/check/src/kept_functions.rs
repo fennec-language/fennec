@@ -381,7 +381,10 @@ impl<'c> Walk<'c> {
             Pattern::RefBind(name) | Pattern::MutBind(name) => {
                 self.names_for(std::slice::from_ref(name), subject, true);
             }
-            Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) | Pattern::Or(parts) => {
+            Pattern::Variant { args: parts, .. }
+            | Pattern::Tuple(parts)
+            | Pattern::List { items: parts, .. }
+            | Pattern::Or(parts) => {
                 for part in parts {
                     self.pattern(part, subject);
                 }
@@ -609,7 +612,7 @@ impl<'c> Walk<'c> {
 
     /// Where what's written to a place goes: its name's, or what the name's a lock's for.
     fn place(&self, place: &Expr) -> Option<Place> {
-        let name = crate::place::root(place)?;
+        let name = crate::place::changed_root(place)?;
         Some(if self.locked.iter().any(|held| held == name) {
             Place::Shared
         } else {

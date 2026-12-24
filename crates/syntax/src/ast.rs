@@ -783,6 +783,13 @@ pub enum Pattern {
         fields: Vec<String>,
     },
     Tuple(Vec<Pattern>),
+    /// `["go", way]`: a list's items, each by its own pattern. `rest` is the place among them of the
+    /// one written with a `*`, a name or `_`, which takes the items the others leave: `more` in
+    /// `[first, *more]`, a list of its own. Without one, the list holds as many as there are patterns.
+    List {
+        items: Vec<Pattern>,
+        rest: Option<usize>,
+    },
     /// `.Int(_) | .Float(_)`: any of the alternatives, each binding the same names.
     Or(Vec<Pattern>),
 }
@@ -793,9 +800,10 @@ impl Pattern {
     pub fn holds_ref(&self) -> bool {
         match self {
             Pattern::RefBind(_) => true,
-            Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-                patterns.iter().any(Pattern::holds_ref)
-            }
+            Pattern::Variant { args: patterns, .. }
+            | Pattern::Tuple(patterns)
+            | Pattern::List { items: patterns, .. }
+            | Pattern::Or(patterns) => patterns.iter().any(Pattern::holds_ref),
             Pattern::Wildcard | Pattern::Bind(_) | Pattern::MutBind(_) | Pattern::Literal(_) => false,
         }
     }
@@ -806,7 +814,10 @@ impl Pattern {
             Pattern::RefBind(name) => {
                 found.insert(name.clone());
             }
-            Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+            Pattern::Variant { args: patterns, .. }
+            | Pattern::Tuple(patterns)
+            | Pattern::List { items: patterns, .. }
+            | Pattern::Or(patterns) => {
                 for pattern in patterns {
                     pattern.ref_names(found);
                 }

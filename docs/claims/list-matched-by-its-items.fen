@@ -1,0 +1,36 @@
+# A `case` takes a list of as many items as it has patterns, each fitting its own, and `*rest` the
+# items the others leave, as a list of its own.
+def told(words: list[str]) -> str:
+    return match words:
+        case []: "nothing"
+        case ["go", way]: f"going {way}"
+        case ["take", *things]: f"taking {things}"
+        case ["say", first, *_, last]: f"saying {first} to {last}"
+        case [word]: f"{word}?"
+        case [*rest, "please"]: f"kindly {len(rest)}"
+        case [first, *rest]: f"{first}, then {len(rest)} more"
+
+def total(numbers: list[int]) -> int:
+    match numbers:
+        case []: return 0
+        case [first, *rest]: return first + total(rest)
+
+def main(stdout: Stdout):
+    for line in [
+        "", "go north", "go", "go far north", "take", "take rope lamp", "say a", "say a b c",
+        "do it please", "a b",
+    ]:
+        stdout.print(told(line.split()))
+    stdout.print(total([1, 2, 3, 4]))
+    mut held = [1, 2, 3]
+    match held:
+        case [_, *rest]:
+            mut mine = rest
+            mine.append(9)
+            stdout.print(mine, held)
+        case _: pass
+    held.append(4)
+    pairs = [(1, [2, 3]), (4, [])]
+    match pairs:
+        case [(1, [low, high]), (_, [])]: stdout.print(low, high, held)
+        case _: stdout.print("no")

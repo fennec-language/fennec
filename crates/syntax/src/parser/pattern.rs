@@ -94,6 +94,13 @@ impl Parser {
                 return Err(Diagnostic::new(message, start.to(self.prev_span())).with_help(help));
             }
         }
+        if self.at_p(Punct::Comma) {
+            let message = "a `case`'s items go inside brackets";
+            return Err(Diagnostic::new(message, self.span()).with_help(
+                "write a list's in square ones, as `case [first, second]:`, and a tuple's in round ones, as \
+                 `case (first, second):`",
+            ));
+        }
         if self.at_kw(Kw::As) {
             return Err(Diagnostic::new("a `case` can't name the value it matches", self.span()).with_help(
                 "name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a \
@@ -168,16 +175,46 @@ impl Parser {
                 self.expect_p(Punct::RParen)?;
                 Ok(Pattern::Tuple(items))
             }
-            Tok::P(Punct::LBracket) => {
-                let message = "a `case` can't look at a list's items";
+            Tok::P(Punct::LBracket) => self.list_items(),
+            Tok::P(Punct::Star) => {
+                let message = "`*` in a `case` takes the rest of a list's items, so it goes inside `[...]`";
                 Err(Diagnostic::new(message, token.span)
-                    .with_help("ask with `if`, as `if len(words) == 2 and words[0] == \"go\":`"))
+                    .with_help("write the list's items in square brackets, as `case [first, *rest]:`"))
             }
             _ => {
                 self.pos -= 1;
                 Err(self.unexpected("a pattern"))
             }
         }
+    }
+
+    /// What's inside `[...]` in a `case`: a pattern for each of a list's items, and at most one
+    /// `*name` or `*_` for those the others leave.
+    fn list_items(&mut self) -> Result<Pattern, Diagnostic> {
+        let mut items = Vec::new();
+        let mut rest = None;
+        while !self.at_p(Punct::RBracket) {
+            let star = self.span();
+            if self.eat_p(Punct::Star) {
+                if rest.is_some() {
+                    let message = "a `case` takes the rest of a list's items once";
+                    return Err(Diagnostic::new(message, star)
+                        .with_help("keep one `*`, and write a name or `_` for each other item"));
+                }
+                rest = Some(items.len());
+                items.push(match self.name("a name or `_` after `*`")? {
+                    name if name == "_" => Pattern::Wildcard,
+                    name => Pattern::Bind(name),
+                });
+            } else {
+                items.push(self.pattern()?);
+            }
+            if !self.eat_p(Punct::Comma) {
+                break;
+            }
+        }
+        self.expect_p(Punct::RBracket)?;
+        Ok(Pattern::List { items, rest })
     }
 
     /// What a case's parentheses hold: patterns by position, as in `Point(a, b)`, or each

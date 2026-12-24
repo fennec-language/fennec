@@ -537,7 +537,7 @@ impl Resolver<'_> {
                     self.pattern(arg, span);
                 }
             }
-            Pattern::Tuple(items) | Pattern::Or(items) => {
+            Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
                 for item in items {
                     self.pattern(item, span);
                 }

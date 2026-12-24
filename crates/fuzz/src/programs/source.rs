@@ -936,6 +936,7 @@ fn narrowed_written(narrowing: &Narrowing) -> String {
     if matches!(
         way,
         NarrowWay::Is
+            | NarrowWay::FieldIs
             | NarrowWay::Left
             | NarrowWay::Whole
             | NarrowWay::Matched
@@ -949,7 +950,7 @@ fn narrowed_written(narrowing: &Narrowing) -> String {
         );
     }
     match way {
-        NarrowWay::Field => {
+        NarrowWay::Field | NarrowWay::FieldIs => {
             let _ = write!(out, "struct Holder{id}:\n    shape: {union}\n\n");
         }
         NarrowWay::Left => {
@@ -994,6 +995,14 @@ fn narrowed_written(narrowing: &Narrowing) -> String {
             format!("if shape is Heap{id}:"),
             "    stdout.print(shape.grow(), shape.held)".to_owned(),
             format!("stdout.print(shown{id}(shape))"),
+        ],
+        NarrowWay::FieldIs => vec![
+            format!("mut holder = Holder{id}(shape={made})"),
+            format!("if holder.shape is Crate{id}:"),
+            "    stdout.print(holder.shape.grow(), holder.shape.items)".to_owned(),
+            format!("if holder.shape is Heap{id}:"),
+            "    stdout.print(holder.shape.grow(), holder.shape.held)".to_owned(),
+            format!("stdout.print(shown{id}(holder.shape))"),
         ],
         NarrowWay::Left => vec![
             format!("mut shape = {made}"),

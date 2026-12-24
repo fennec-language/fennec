@@ -107,7 +107,10 @@ impl Declared {
 fn pattern_names(pattern: &Pattern, names: &mut Vec<String>) {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => names.push(name.clone()),
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 pattern_names(arg, names);
             }

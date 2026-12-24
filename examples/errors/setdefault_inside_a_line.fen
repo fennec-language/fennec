@@ -1,0 +1,8 @@
+def grow(ref row: list[int]):
+    row.append(1)
+
+def main(stdout: Stdout):
+    mut groups = {"a": [1]}
+    stdout.print(groups.setdefault("a", []).pop())
+    grow(ref groups.setdefault("a", []))
+    stdout.print(groups)

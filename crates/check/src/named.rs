@@ -66,7 +66,7 @@ fn in_order(pattern: &mut Pattern, span: Span, fields: &BTreeMap<(u32, u32, Stri
             *named = order.iter().take(placed.len()).cloned().collect();
             *args = placed;
         }
-        Pattern::Tuple(items) | Pattern::Or(items) => {
+        Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
             for item in items {
                 in_order(item, span, fields);
             }

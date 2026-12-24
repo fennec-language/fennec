@@ -153,9 +153,11 @@ fn a_with_source_on_a_union_runs_the_member_it_holds() {
     let field = format!(
         "{store}def used(holder: Holder) -> str fails Nope:\n    with holder.db.transaction()? as tx:\n        return tx.log\n    return \"\"\n"
     );
-    let said = "`transaction` is a `with` source each type in a Lite | Postgres has, called on what `is` can't narrow @ holder.db.transaction()";
-    assert_eq!(problems(&field), [said]);
-    assert!(helps(&field).iter().any(|help| help.contains("`db = holder.db`")), "{:?}", helps(&field));
+    assert_eq!(problems(&field), Vec::<String>::new());
+    let item = field.replace("holder: Holder", "holders: list[Holder]").replace("holder.db", "holders[0].db");
+    let said = "`transaction` is a `with` source each type in a Lite | Postgres has, called on what `is` can't narrow @ holders[0].db.transaction()";
+    assert_eq!(problems(&item), [said]);
+    assert!(helps(&item).iter().any(|help| help.contains("`db = holders[0].db`")), "{:?}", helps(&item));
 }
 
 #[test]

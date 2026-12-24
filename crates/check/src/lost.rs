@@ -15,6 +15,7 @@ use crate::Body;
 use crate::builtins;
 use crate::checker::Checker;
 use crate::effects::children;
+use crate::place::changed_root;
 use crate::types::Type;
 
 type Live = HashSet<String>;
@@ -160,15 +161,6 @@ fn started_as(value: &Expr) -> Started {
     }
 }
 
-/// The name a place starts from, like `unit` in `unit.tags[0]`.
-fn root(expr: &Expr) -> Option<&str> {
-    match &expr.kind {
-        ExprKind::Name(name) => Some(name),
-        ExprKind::Attr { object, optional: false, .. } | ExprKind::Index { object, .. } => root(object),
-        _ => None,
-    }
-}
-
 /// Adds every name an expression reads.
 fn reads(expr: &Expr, live: &mut Live) {
     match &expr.kind {
@@ -238,6 +230,13 @@ fn reads_in_place(target: &Expr, live: &mut Live) {
             reads(index, live);
         }
         ExprKind::Name(_) => {}
+        // Where a line changes what `groups.setdefault(key, [])` puts in, that's in the dict.
+        ExprKind::Call { callee, args } if crate::put_first::put_in(target).is_some() => {
+            reads_in_place(callee, live);
+            for arg in args {
+                reads(&arg.value, live);
+            }
+        }
         _ => reads(target, live),
     }
 }
@@ -380,7 +379,7 @@ impl<'a> Lost<'a> {
         };
         let before = live.clone();
         for target in targets {
-            match (&target.kind, root(target)) {
+            match (&target.kind, changed_root(target)) {
                 (ExprKind::Name(name), _) => {
                     if !declares {
                         self.changed(name, span, &before);
@@ -424,10 +423,10 @@ impl<'a> Lost<'a> {
             StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, span })
                 if self.gives_back_nothing(*span)
                     && matches!(&callee.kind, ExprKind::Attr { object, name, optional: false }
-                    if root(object).is_some() && self.only_changes(object, name, args)) =>
+                    if changed_root(object).is_some() && self.only_changes(object, name, args)) =>
             {
                 let ExprKind::Attr { object, .. } = &callee.kind else { return live };
-                if let Some(name) = root(object) {
+                if let Some(name) = changed_root(object) {
                     self.changed(name, *span, &live);
                 }
                 reads_in_place(object, &mut live);

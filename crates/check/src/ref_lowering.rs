@@ -188,9 +188,10 @@ fn names_in(target: &Expr) -> Vec<String> {
 fn pattern_binds(pattern: &Pattern, held: &str) -> bool {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => name == held,
-        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
-            patterns.iter().any(|pattern| pattern_binds(pattern, held))
-        }
+        Pattern::Variant { args: patterns, .. }
+        | Pattern::Tuple(patterns)
+        | Pattern::List { items: patterns, .. }
+        | Pattern::Or(patterns) => patterns.iter().any(|pattern| pattern_binds(pattern, held)),
         Pattern::Wildcard | Pattern::Literal(_) => false,
     }
 }
@@ -389,7 +390,7 @@ fn roots_kept(body: &mut [Stmt], roots: &[String], tag: &str) {
 
 /// A copy of an expression with spans of its own, so the types it's checked again with are its. A
 /// field in it that stood for a name still does.
-fn respanned(value: &Expr) -> Expr {
+pub(crate) fn respanned(value: &Expr) -> Expr {
     let mut copy = value.clone();
     fennec_syntax::visit::in_expr(&mut copy, &mut |inner| {
         inner.span = if stood_for(inner.span) { here_for_a_name(inner.span) } else { here(inner.span) };

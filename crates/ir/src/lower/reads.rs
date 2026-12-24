@@ -44,9 +44,10 @@ fn within(place: &Expr, names: &[&str]) -> bool {
 fn changes_in_place(pattern: &Pattern) -> bool {
     match pattern {
         Pattern::RefBind(_) | Pattern::MutBind(_) => true,
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
-            args.iter().any(changes_in_place)
-        }
+        Pattern::Variant { args: parts, .. }
+        | Pattern::Tuple(parts)
+        | Pattern::List { items: parts, .. }
+        | Pattern::Or(parts) => parts.iter().any(changes_in_place),
         Pattern::Bind(_) | Pattern::Wildcard | Pattern::Literal(_) => false,
     }
 }

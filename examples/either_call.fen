@@ -1,0 +1,50 @@
+# `this() if ready else that()` runs one of two calls, for what they do: neither gives a value back,
+# so it's a line of its own, an arrow function's body, or a `match` case's.
+
+error Full:
+    size: int
+
+struct Shelf:
+    most: int
+    books = list[str]()
+
+    def add(ref self, title: str) fails Full:
+        if len(self.books) == self.most: fail Full(self.most)
+        self.books.append(title)
+
+    def clear(ref self):
+        self.books.clear()
+
+def loud(text: str, out: Stdout):
+    out.print(text.upper())
+
+def sort_out(title: str, ref kept: Shelf, ref rest: list[str]) fails Full:
+    kept.add(title)? if title.startswith("E") else rest.append(title)
+
+def each(titles: list[str], show: (str) -> nothing):
+    for title in titles:
+        show(title)
+
+def main(stdout: Stdout) fails Full:
+    mut kept = Shelf(most=2)
+    mut rest = list[str]()
+    for title in ["Emma", "Dune", "Eragon", "Ulysses"]:
+        sort_out(title, ref kept, ref rest)?
+    stdout.print(kept.books, rest)
+
+    # One inside another, and one whose sides are what an arrow function runs.
+    for title in rest:
+        loud(title, stdout) if len(title) > 5 else stdout.print(
+            title,
+        ) if title == "Dune" else stdout.print("?")
+    each(kept.books, (title) => loud(title, stdout) if title == "Emma" else stdout.print(title))
+
+    match len(rest):
+        case 2: kept.clear() if rest[0] == "Dune" else rest.clear()
+        case _: pass
+    stdout.print(kept.books, rest)
+
+    # What one side fails with goes up, and the other side didn't run.
+    mut small = Shelf(most=0)
+    sort_out("Emma", ref small, ref rest) except Full(size):
+        stdout.print(f"full at {size}", rest)

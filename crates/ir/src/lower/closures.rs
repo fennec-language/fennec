@@ -135,7 +135,15 @@ impl Lowering<'_> {
             lifted.declare(param, ty.clone());
         }
         lifted.scopes.push(HashMap::new());
-        lifted.tail_expr(&written, if **returns == Type::Unit { Tail::Drop } else { Tail::Return })?;
+        let nothing = matches!(
+            lifted.type_at(body.span),
+            Some(Type::Unit) if gives_none(returns)
+        );
+        let drops = nothing || **returns == Type::Unit;
+        lifted.tail_expr(&written, if drops { Tail::Drop } else { Tail::Return })?;
+        if nothing {
+            lifted.return_none(expr.span)?;
+        }
         lifted.end_function(expr.span)?;
         let count = captures.len() + params.len();
         let mut_params = if changes { vec![captures.len()] } else { Vec::new() };
@@ -148,7 +156,11 @@ impl Lowering<'_> {
         // Its signature is by the name it was checked with, which `own_apart` may have changed.
         let checked = fennec_syntax::sight::checked_as(&def.name);
         let key = self.nested_name(checked);
-        let base = format!("{}.{checked}", self.base);
+        // Two by one name in one function, in blocks of their own, are checked by keys of their own.
+        let base = match self.body.name(def.span, checked) {
+            Some(Type::Function(key)) => key.clone(),
+            _ => format!("{}.{checked}", self.base),
+        };
         let context = self.context;
         let raw = context.signatures.get(&base).ok_or("a nested function has no signature")?;
         let signature = context.instantiate(raw, &self.subst);
@@ -378,10 +390,13 @@ impl Lowering<'_> {
         let dest = (**gives != Type::Unit).then(|| lifted.temporary(*gives.clone()));
         lifted.emit(InstKind::CallClosure { dest, closure: Operand::Local(closure), args }, span);
         match dest {
+            // A generic's `() -> T` given back where its caller has one that gives nothing.
+            Some(_) if **returns == Type::Unit => lifted.end_function(span)?,
             Some(back) => {
                 let fitted = lifted.coerce(Operand::Local(back), returns, span)?;
                 lifted.leave(Some(fitted), span)?;
             }
+            None if gives_none(returns) => lifted.return_none(span)?,
             None => lifted.end_function(span)?,
         }
         self.lifted.extend(lifted.finished(1 + wanted.len(), Vec::new()));
@@ -398,6 +413,16 @@ impl Lowering<'_> {
         Ok(Operand::Local(self.make_closure(key, &captures, to.clone(), span)))
     }
 
+    /// Leaves a function that gives back `None` with it, where what it ran gave nothing.
+    fn return_none(&mut self, span: Span) -> Lowered<()> {
+        if !self.is_open() {
+            return Ok(());
+        }
+        let returns = self.returns.clone();
+        let value = self.coerce(Operand::None, &returns, span)?;
+        self.leave(Some(value), span)
+    }
+
     /// An argument where a parameter of type `wanted` goes. An arrow function written right
     /// there, giving back something narrower than the parameter's does, is lowered as giving the
     /// wider thing, so it's the closure wanted with nothing between: what its body gives is made
@@ -408,7 +433,8 @@ impl Lowering<'_> {
             && matches!(
                 (&own, wanted),
                 (Some(Type::Arrow(held, gives)), Type::Arrow(params, returns))
-                    if held == params && gives != returns && **gives != Type::Unit
+                    if held == params && gives != returns
+                        && (**gives != Type::Unit || gives_none(returns))
             )
             && self.context.holds(wanted);
         if !retype {
@@ -530,4 +556,13 @@ pub(super) struct Around<'n> {
     pub(super) itself: Option<&'n Type>,
     /// The nested functions called by name that are in sight there.
     pub(super) by_name: &'n [NestedDirect],
+}
+
+/// Whether a function gives back `None`, or that or a failure: what one that gives nothing is
+/// made to give where a generic's `() -> T` goes.
+fn gives_none(returns: &Type) -> bool {
+    match returns {
+        Type::Result(ok, _) => **ok == Type::None,
+        returns => *returns == Type::None,
+    }
 }

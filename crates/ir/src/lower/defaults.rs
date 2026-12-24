@@ -71,13 +71,17 @@ impl Lowering<'_> {
         let shown = case.map_or_else(|| owner.to_owned(), |case| format!("{owner}.{case}"));
         let default = context.defaults.get(&(base, case, field)).copied();
         let default = default.ok_or_else(|| format!("`{shown}` has no default for `{field}`"))?;
-        let body = context.signatures.types().body(&format!("fields of {base}"));
+        // What's written inside it, as a nested function, is found by the key it was checked by.
+        let checked = format!("fields of {base}");
+        let body = context.signatures.types().body(&checked);
         let body = body.ok_or_else(|| format!("the fields of `{owner}` have no types"))?;
         let copy_of = instance.as_ref().map(|copy| copy.subst.clone()).unwrap_or_default();
         let outer_subst = std::mem::replace(&mut self.subst, copy_of);
         let outer_body = std::mem::replace(&mut self.body, body);
         let outer_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let outer_base = std::mem::replace(&mut self.base, checked);
         let value = self.expr(default);
+        self.base = outer_base;
         self.body = outer_body;
         self.scopes = outer_scopes;
         self.subst = outer_subst;

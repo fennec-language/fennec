@@ -106,6 +106,10 @@ impl FnCx<'_> {
                 if self.changes_constant(name, expr.span) {
                     return Some(changed);
                 }
+                let shared = self.lookup(name).is_some_and(|(ty, _)| self.checker.program.is_shared(&ty));
+                if !shared && self.changed_apart(name, expr.span) {
+                    return None;
+                }
                 if let Some((_, false)) = self.lookup(name) {
                     let mut problem = self.cannot_change(name, expr.span);
                     if let Some(fix) = self.write_it_there(name, expr) {
@@ -535,6 +539,9 @@ impl FnCx<'_> {
                 )
                 .with_help("give the other value a name of its own"),
             );
+            return;
+        }
+        if !declare_mut && self.changed_apart(name, span) {
             return;
         }
         let existing = self.lookup(name);

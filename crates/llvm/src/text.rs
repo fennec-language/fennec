@@ -226,6 +226,7 @@ impl Emit<'_, '_, '_> {
             }
             // A name narrowed to `None`, like `x` after `x = None`, holds nothing but prints so.
             Kind::Unit => self.print_text("None"),
+            Kind::Closure(..) => self.print_text("<function>"),
             other => {
                 return Err(format!("it prints a {other}, which the compiler can't build yet"));
             }
@@ -352,6 +353,7 @@ impl Emit<'_, '_, '_> {
                 Ok(text)
             }
             Kind::Cap => Ok(self.text_of_block(value, kind, |_| {})),
+            Kind::Closure(..) => Ok(self.function_text()),
             other => Err(format!("it formats a {other} inside a struct, which the compiler can't build yet")),
         }
     }
@@ -518,6 +520,8 @@ impl Emit<'_, '_, '_> {
             // Printed as itself, a string member is its text, unquoted; anything else is written
             // as it's shown.
             let text = match (how, &held) {
+                // A function is held as a generator is.
+                (_, Kind::Gen) if !case.name.starts_with("Iterator[") => self.function_text(),
                 // A generator member shows the type it's of, which names its case.
                 (_, Kind::Gen) => {
                     let text = self.literal(&format!("<{}>", case.name));
@@ -793,9 +797,18 @@ impl Emit<'_, '_, '_> {
                 };
                 return self.piece_or_none(&none, |emit| emit.plain_piece(value, &held));
             }
+            // Through a generic function's `T` alone: shown by its own type, it's refused.
+            Kind::Closure(..) => return Ok(self.function_text()),
             other => return Err(format!("it formats a {other}, which the compiler can't build yet")),
         }
         Ok(temp)
+    }
+
+    /// What a function shows, as the runtime writes one inside a value.
+    fn function_text(&mut self) -> String {
+        let text = self.literal("<function>");
+        self.retain(&text);
+        text
     }
 
     /// A new string holding `None` when `none` is true, and otherwise what `held` writes, in the

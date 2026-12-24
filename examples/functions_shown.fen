@@ -1,0 +1,61 @@
+# A function has no text of its own, and a generator only what it gives, so a value holding one shows
+# `<function>` or `<Iterator[int]>` in its place, where a type parameter or a failure lets one be shown.
+
+error Refused:
+    Denied(run: () -> int, at: Iterator[int]?)
+
+struct Color:
+    red: int
+
+struct Job:
+    run: (int) -> int
+    backup: (() -> str)?
+
+struct Sources:
+    numbers: Iterator[int]
+    words: Iterator[str]?
+    colors: list[Iterator[list[Color]]]
+
+enum Pick:
+    One(run: (int) -> int)
+    Two
+
+def shown[T](item: T) -> str:
+    return f"{item}"
+
+def printed[T](item: T, stdout: Stdout):
+    stdout.print("printed", item)
+
+def seven() -> int:
+    return 7
+
+def each[T](item: T) -> Iterator[T]:
+    yield item
+
+def denied(n: int) fails Refused:
+    fail .Denied(run=() => 7 + n, at=None)
+
+def main(stdout: Stdout) fails Refused:
+    n = 5
+    word = "x"
+    stdout.print(shown(seven), shown(() => 7 + n), shown([seven, seven]), shown((1, seven)))
+    stdout.print(shown({"a": seven}), shown(Pick.One((x) => x + n)), shown(Pick.Two))
+    stdout.print(
+        shown(Job(run=(x) => x + n, backup=() => word)),
+        shown(Job(run=(x) => x, backup=None)),
+    )
+
+    printed(seven, stdout)
+    maybe: (() -> int)? = seven
+    printed(maybe, stdout)
+    many: list[(() -> int) | int] = [seven, 3]
+    printed(many, stdout)
+    printed(many[0], stdout)
+
+    sources = Sources(numbers=each(1), words=each("a"), colors=[each([Color(1)])])
+    stdout.print(shown(sources))
+    stdout.print(shown(sources.numbers), shown((float(k) for k in range(2))))
+
+    # The function still runs, however it was shown.
+    denied(3) except .Denied(run):
+        stdout.print(run())

@@ -974,3 +974,50 @@ fn an_optional_in_a_union_is_told_to_go_around_it() {
     assert_eq!(help("def f(n: int? | str): pass\n"), said);
     assert_eq!(help("def f(n: int | str | None): pass\n"), said);
 }
+
+/// Two functions by one name in blocks of their own are each checked by its own parameters and
+/// what it does: the last one written stood for both.
+#[test]
+fn two_functions_by_one_name_in_blocks_of_their_own_are_two() {
+    let program = |lock: &str| {
+        format!(
+            "
+        def main(stdout: Stdout):
+            shared count = 1
+            shared other = 2
+            if len('a') == 1:
+                def bump(at: int) -> int:
+                    lock ref other:
+                        other += at
+                    return at
+                stdout.print(bump(1))
+                {lock}
+            else:
+                def bump(at: str) -> int:
+                    return len(at)
+                lock ref count:
+                    count += bump('ab')
+    "
+        )
+    };
+    assert_eq!(problems(&program("pass")), Vec::<String>::new());
+    let inside = "lock ref count: count += bump(1)";
+    assert_eq!(problems(&program(inside)), ["`bump` takes `other`'s lock while `count` is locked @ bump(1)"]);
+    let wrong = "stdout.print(bump('a'))";
+    assert_eq!(problems(&program(wrong)), ["`at` should be an int, but this is a str @ \"a\""]);
+    // What's written in one is found by the one it's in.
+    let deeper = "
+        def main(stdout: Stdout):
+            if len('a') == 1:
+                def outer(at: int) -> int:
+                    def inner(by: int) -> int: return at + by
+                    return inner(1)
+                stdout.print(outer(1))
+            if len('b') == 1:
+                def outer(at: str) -> str:
+                    def inner(by: str) -> str: return at + by
+                    return inner('a')
+                stdout.print(outer('b'))
+    ";
+    assert_eq!(problems(deeper), Vec::<String>::new());
+}

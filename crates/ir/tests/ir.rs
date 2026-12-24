@@ -3464,3 +3464,32 @@ fn a_swap_makes_no_tuple_and_moves_items_that_hold_a_block() -> Result<(), Strin
     }
     Ok(())
 }
+
+/// A `?` that ends a block gives the block's value, though the source has its cleanup to run first.
+#[test]
+fn a_block_ending_in_a_try_gives_its_value_past_a_cleanup() {
+    let program = |line: &str| {
+        format!(
+            "error Oops:\n    code: int\n\ndef guarded(code: int, stdout: Stdout) -> with int:\n    \
+             lend code except:\n        stdout.print(\"cleaned\", code)\n\n\
+             def risky(code: int) -> int fails Oops:\n    if code > 2: fail Oops(code)\n    return code\n\n\
+             def noted(code: int) fails Oops:\n    if code > 2: fail Oops(code)\n\n\
+             def main(stdout: Stdout) fails Oops:\n    shared count = 0\n    \
+             with guarded(1, stdout) as got:\n        {line}\n"
+        )
+    };
+    let shown = "\n        stdout.print(kept, count)";
+    for line in [
+        "kept = match got:\n            case 1: risky(got)?\n            case _: 2",
+        "kept = lock ref count:\n            count += 1\n            risky(got)?",
+        "kept = risky(got) except why:\n            stdout.print(why)\n            risky(1)?",
+        "kept = match got:\n            case 1:\n                with guarded(2, stdout) as at: risky(at)?\n            \
+         case _:\n                if got > 1: risky(got)?\n                else: risky(1)?",
+    ] {
+        assert_eq!(lowered(&program(&format!("{line}{shown}"))).err(), None, "{line}");
+    }
+    // What gives nothing stays a line of its own.
+    let nothing = "match got:\n            case 1: noted(got)?\n            case _:\n                \
+                   if got > 1: noted(got)?\n        stdout.print(count)";
+    assert_eq!(lowered(&program(nothing)).err(), None);
+}

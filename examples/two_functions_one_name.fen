@@ -1,0 +1,71 @@
+# Functions written inside another can share a name when they're in blocks of their own: each is
+# itself, with its own parameters, and what's in sight where a call is says which one runs.
+
+struct Steps:
+    by: int
+
+    def taken(self, stdout: Stdout) -> int:
+        mut total = 0
+        for i in range(3):
+            if i == 0:
+                def step(ref at: int, by: int):
+                    at += by
+                step(ref total, self.by)
+            elif i == 1:
+                def step(ref text: str):
+                    text += "!"
+                mut said = "a"
+                step(ref said)
+                stdout.print(said)
+            else:
+                def step(n: int) -> Iterator[str]:
+                    for k in range(n + self.by):
+                        yield f"{k}"
+                stdout.print(",".join(step(2)))
+        return total
+
+def picked(items: list[int]) -> int?:
+    if len(items) > 1:
+        def pick(at: int) -> int?:
+            return items[at] if items[at] > 1 else None
+        return pick(0)
+    def pick(at: int) -> int:
+        return at * 10
+    return pick(4)
+
+# One in another, and one that calls itself.
+def each(n: int, stdout: Stdout) -> Iterator[int]:
+    if n > 0:
+        def deep(k: int) -> int:
+            return 1 if k == 0 else k * deep(k - 1)
+        yield deep(n)
+    if n > 1:
+        def deep(items: list[int]) -> int:
+            def one(at: int) -> int:
+                return items[at]
+            return 0 if len(items) == 0 else one(0) + deep(items[1:])
+        yield deep([n, n])
+    stdout.print("all given")
+
+def main(stdout: Stdout):
+    stdout.print(Steps(2).taken(stdout))
+    stdout.print(picked([1, 2]), picked([7, 2]), picked([]))
+    for got in each(4, stdout):
+        stdout.print(got)
+
+    # Only the one that's called says what a `lock` around the call has to know.
+    shared kept = 1
+    shared other = 2
+    if picked([]) is None:
+        def bump(by: int) -> int:
+            lock ref other:
+                other += by
+                return other
+        stdout.print(bump(1))
+    else:
+        def bump(by: int) -> int:
+            return by
+        lock ref kept:
+            kept += bump(4)
+        lock kept:
+            stdout.print(kept)

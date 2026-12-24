@@ -14,6 +14,7 @@ use crate::effects;
 use crate::infer::{Hole, unsettled};
 use crate::loops::{blocks, exprs};
 use crate::messages::{empty_dict_for_a_set, empty_dict_where_a_set_goes, not_mut};
+use crate::parallel::Rounds;
 use crate::stmt::{not_none, path};
 use crate::types::Type;
 use fennec_syntax::read::line_cases;
@@ -88,7 +89,7 @@ struct Scope {
     barrier: bool,
     /// A `parallel` loop's or comprehension's body, which runs on other tasks: a generator that
     /// can fail, from outside it, can't pass its failure up from there.
-    apart: bool,
+    apart: Option<Rounds>,
     /// The names in this scope that may hold what a `with` lent, with the type it lent and the
     /// scope its block is: they're kept inside that block (see `lent.rs`).
     lent: Vec<(String, Type, usize)>,
@@ -166,6 +167,8 @@ pub(crate) struct FnCx<'c> {
     /// Every expression's type and every declared name's, as they're found.
     pub(crate) exprs: Vec<(Span, Type)>,
     pub(crate) names: Vec<(Span, String, Type)>,
+    /// Where each function written inside this one is, by name, in the order they're met.
+    pub(crate) nested_at: std::collections::BTreeMap<String, Vec<Span>>,
     /// The first type variable this check made.
     first_var: usize,
     /// The type expected where the next expression checked is written, which decides the
@@ -211,6 +214,9 @@ pub(crate) struct FnCx<'c> {
     /// A function parameter read anywhere else counts as called right there (see
     /// `note_function_read`).
     pub(crate) direct_read: Option<(u32, u32)>,
+    /// The function a table's `modify` is given, by span: it's called there by its name, on the
+    /// item where it is, so it can take a `ref`.
+    pub(crate) changer: Option<(u32, u32)>,
     /// How many arrow functions and comprehensions this is inside, which `else` can't leave.
     pub(crate) value_functions: usize,
     /// How many loops this is inside, which `break` and `continue` need.
@@ -260,7 +266,7 @@ impl<'c> FnCx<'c> {
             scopes: vec![Scope {
                 bindings: Vec::new(),
                 barrier: false,
-                apart: false,
+                apart: None,
                 lent: Vec::new(),
                 reaching: Vec::new(),
             }],
@@ -288,6 +294,7 @@ impl<'c> FnCx<'c> {
             reported: 0,
             exprs: Vec::new(),
             names: Vec::new(),
+            nested_at: std::collections::BTreeMap::new(),
             first_var,
             expecting: None,
             tail: None,
@@ -304,6 +311,7 @@ impl<'c> FnCx<'c> {
             task_arrow: None,
             calling: Vec::new(),
             direct_read: None,
+            changer: None,
             value_functions: 0,
             loops: 0,
             ref_loops: Vec::new(),
@@ -755,6 +763,7 @@ impl<'c> FnCx<'c> {
     pub(crate) fn check_test(checker: &'c mut Checker, test: &TestDef) {
         let key = crate::program::test_key(&test.name);
         let mut cx = FnCx::new(checker, &key, "test", true);
+        assigned_in(&test.body, &mut cx.assigned);
         for capability in &test.capabilities {
             let name = capability.ty.as_ref().map_or("", |ty| ty.name.as_str());
             let fits = crate::values::test_receives(name) && capability.default.is_none();
@@ -820,6 +829,7 @@ impl<'c> FnCx<'c> {
             }
             for rule in rules {
                 cx.condition(rule, "where");
+                cx.fails_outside_a_function(rule, &Type::Bool);
             }
             cx.pop();
             for field in &def.fields {
@@ -837,8 +847,11 @@ impl<'c> FnCx<'c> {
         // A field with no type written takes it from its default, so only a written one is
         // expected of the default.
         let actual = if field.ty.is_some() { self.expr_as(default, &expected) } else { self.expr(default) };
+        // One given to a field with its type written is said not to fit it.
+        let failing = if field.ty.is_some() { &expected } else { &actual };
+        let fails = self.fails_outside_a_function(default, failing);
         // `default_problem` says how to write an empty set.
-        let said = field.ty.is_some() && empty_dict_for_a_set(&expected, &actual);
+        let said = fails || field.ty.is_some() && empty_dict_for_a_set(&expected, &actual);
         if !said && !self.checker.fits(&expected, &actual) {
             let what = format!("`{}`", field.name);
             self.mismatched(&what, &expected, &actual, default.span);
@@ -898,7 +911,7 @@ impl<'c> FnCx<'c> {
         self.scopes.push(Scope {
             bindings: Vec::new(),
             barrier,
-            apart: false,
+            apart: None,
             lent: Vec::new(),
             reaching: Vec::new(),
         });
@@ -969,10 +982,26 @@ impl<'c> FnCx<'c> {
 
     /// Marks the innermost scope as a `parallel` loop's or comprehension's body, which runs on
     /// other tasks.
-    pub(crate) fn set_apart(&mut self) {
+    pub(crate) fn set_apart(&mut self, rounds: Rounds) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.apart = true;
+            scope.apart = Some(rounds);
         }
+    }
+
+    /// What the innermost `parallel` body around this is, when `name` is from outside it and no
+    /// function stands between, which can't change the names around it either way.
+    pub(crate) fn rounds_between(&self, name: &str) -> Option<Rounds> {
+        let mut rounds = None;
+        for scope in self.scopes.iter().rev() {
+            if scope.bindings.iter().any(|binding| binding.name == name) {
+                return rounds;
+            }
+            if scope.barrier {
+                return None;
+            }
+            rounds = rounds.or(scope.apart);
+        }
+        None
     }
 
     /// A name read where a generator that can fail can't go, as one from around a nested
@@ -996,7 +1025,9 @@ impl<'c> FnCx<'c> {
     fn check_pending_generators(&mut self) {
         for pending in std::mem::take(&mut self.pending_generators) {
             let ty = match &pending {
-                PendingGenerator::Read { ty, .. } | PendingGenerator::Given { ty, .. } => ty,
+                PendingGenerator::Read { ty, .. }
+                | PendingGenerator::Given { ty, .. }
+                | PendingGenerator::Held { ty, .. } => ty,
             };
             let settled = self.checker.settled(ty);
             let refused = match &pending {
@@ -1007,6 +1038,8 @@ impl<'c> FnCx<'c> {
                 PendingGenerator::Given { called, param, span, .. } => self
                     .makes_a_failing_generator(&settled, &mut Vec::new())
                     .then(|| crate::messages::failing_generator_maker_given(called, param, *span)),
+                PendingGenerator::Held { span, .. } => (!settled.held_generator_failures().is_empty())
+                    .then(|| crate::messages::failing_generator_from_a_with(*span)),
             };
             if let Some(refused) = refused {
                 self.error(refused);
@@ -1300,7 +1333,7 @@ impl<'c> FnCx<'c> {
             if let Some(binding) = scope.bindings.iter().rev().find(|binding| binding.name == name) {
                 return crossed || binding.origin == Origin::Captured;
             }
-            crossed |= scope.barrier || scope.apart;
+            crossed |= scope.barrier || scope.apart.is_some();
         }
         false
     }
@@ -1901,6 +1934,9 @@ pub(crate) enum PendingGenerator {
     /// A value given to `param` of what's `called`, which works out what a function it takes
     /// gives back (`FnCx::maker_given`).
     Given { called: String, param: String, ty: Type, span: Span },
+    /// The value a `with` gives, held till its source's own code has run, and where its block's
+    /// last line is.
+    Held { ty: Type, span: Span },
 }
 
 /// The refusal of a name that is or holds a generator that can fail, read where its failure can't

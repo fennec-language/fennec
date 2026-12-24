@@ -1348,7 +1348,7 @@ fn place_root(expr: &Expr) -> Option<&str> {
 }
 
 /// The names a pattern binds, a `ref` name's included.
-fn pattern_names(pattern: &Pattern) -> Vec<String> {
+pub(crate) fn pattern_names(pattern: &Pattern) -> Vec<String> {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => vec![name.clone()],
         Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) | Pattern::Or(parts) => {

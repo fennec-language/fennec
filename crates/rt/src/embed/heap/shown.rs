@@ -289,6 +289,10 @@ pub(in crate::embed) fn item(
             None | Some(0) => out.push_str("None"),
             Some(address) => item(state, inner, &mut std::iter::once(address), out),
         },
+        Element::Struct { fields, .. } if let Some(shown) = no_text_of_its_own(fields) => {
+            (&mut *words).take(element.words()).for_each(drop);
+            out.push_str(&shown);
+        }
         Element::Struct { name, fields, .. } if is_array(name) => {
             out.push('[');
             for (at, (_, element)) in fields.iter().enumerate() {
@@ -329,6 +333,16 @@ pub(in crate::embed) fn item(
             mine.for_each(drop);
         }
     }
+}
+
+/// What a function or a generator shows, inside a value shown through a generic function's `T` or
+/// in a failure nothing handled: which it is, `<function>` or `<Iterator[int]>`, as `<Clock>` is.
+/// Its block's fields are where its code is and what it holds, which differ from run to run.
+fn no_text_of_its_own(fields: &Fields) -> Option<String> {
+    let first = fields.first()?.0.as_ref();
+    let shown =
+        if first == crate::packed::CODE { "function" } else { first.strip_prefix(crate::packed::RESUME)? };
+    Some(format!("<{shown}>"))
 }
 
 fn header(state: &State, words: [u64; 3], out: &mut Written) {

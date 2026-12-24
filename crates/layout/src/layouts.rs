@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fennec_check::Type;
+use fennec_rt::packed::{CODE, RESUME};
 use fennec_syntax::{Expr, TypeDef};
 
 use crate::named::Asked;
@@ -1450,12 +1451,13 @@ fn written(sources: &Sources<'_>, name: &str) -> Option<Written> {
 }
 
 /// A generator's block, by what it gives, what it can fail with, and the locals it keeps. A
-/// field's offset counts from the first word after the block's count and shape.
+/// field's offset counts from the first word after the block's count and shape. The first field's
+/// name ends with the type it's shown as, `Iterator[int]`, for a value that holds one.
 #[must_use]
-pub fn generator_definition(item: &Type, failure: Option<&Type>, slots: &[Type]) -> Written {
+pub fn generator_definition(shown: &str, item: &Type, failure: Option<&Type>, slots: &[Type]) -> Written {
     let field = |name: &str, ty: &Type| (name.to_owned(), ty.clone(), None);
     let mut fields = vec![
-        field("\0resume", &Type::Int),
+        field(&format!("{RESUME}{shown}"), &Type::Int),
         field("\0pc", &Type::Int),
         field("\0started", &Type::Bool),
         field("\0failure", failure.unwrap_or(&Type::Int)),
@@ -1474,7 +1476,7 @@ pub fn generator_definition(item: &Type, failure: Option<&Type>, slots: &[Type])
 #[must_use]
 pub fn closure_definition(captures: &[Type]) -> Written {
     let field = |name: String, ty: &Type| (name, ty.clone(), None);
-    let mut fields = vec![field("\0code".to_owned(), &Type::Int), field("\0let_go".to_owned(), &Type::Int)];
+    let mut fields = vec![field(CODE.to_owned(), &Type::Int), field("\0let_go".to_owned(), &Type::Int)];
     for (at, capture) in captures.iter().enumerate() {
         fields.push(field(format!("\0capture{at}"), capture));
     }
@@ -1557,8 +1559,10 @@ mod tests {
 
     #[test]
     fn a_generator_is_boxed_with_the_header_every_generator_has() {
-        let definitions =
-            vec![("g".to_owned(), generator_definition(&Type::Str, None, &[Type::Int, Type::Str]))];
+        let definitions = vec![(
+            "g".to_owned(),
+            generator_definition("Iterator[str]", &Type::Str, None, &[Type::Int, Type::Str]),
+        )];
         let layouts = Layouts::from_definitions(&definitions);
         let id = layouts.id("g").unwrap();
         assert_eq!(layouts.ty(&Type::Named("g".to_owned())), Ty::Boxed(id));
@@ -1567,7 +1571,7 @@ mod tests {
             i32::try_from(field.offset).unwrap() + FIELDS
         };
         assert_eq!(
-            [at("\0resume"), at("\0pc"), at("\0started"), at("\0failure"), at("\0item")],
+            [at("\0resume Iterator[str]"), at("\0pc"), at("\0started"), at("\0failure"), at("\0item")],
             [GEN_RESUME, GEN_PC, GEN_STARTED, GEN_FAILURE, GEN_ITEM]
         );
     }

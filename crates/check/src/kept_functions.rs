@@ -166,8 +166,31 @@ impl<'c> Walk<'c> {
             self.bound.insert(self.key.clone(), Bound::default());
             self.stmts(&test.body);
         }
+        for (key, value) in self.values_outside() {
+            self.key = key;
+            self.bound.insert(self.key.clone(), Bound::default());
+            self.expr(&value);
+        }
         self.captured_by_functions();
         self.through_values();
+    }
+
+    /// Each value the program writes outside its functions, by the key it's checked by: a
+    /// constant's, a field's default and a `where` rule, any of which can hold blocks.
+    fn values_outside(&self) -> Vec<(String, Expr)> {
+        let program = &self.checker.program;
+        let constants = program.constants.iter().filter(|(_, entry)| !entry.prelude);
+        let mut found: Vec<(String, Expr)> =
+            constants.map(|(name, entry)| (format!("const {name}"), entry.value.clone())).collect();
+        for (name, info) in program.types.iter().filter(|(_, info)| !info.prelude) {
+            let cases = info.def.cases.iter().flat_map(|case| &case.fields);
+            for value in
+                info.def.fields.iter().chain(cases).flat_map(|field| field.default.iter().chain(&field.rule))
+            {
+                found.push((crate::holds::fields_key(name), value.clone()));
+            }
+        }
+        found
     }
 
     fn function(&mut self, key: &str, def: &FnDef, around: Option<String>) {
@@ -219,7 +242,7 @@ impl<'c> Walk<'c> {
                 self.stmts(body);
             }
             StmtKind::Def(def) => {
-                let key = format!("{}.{}", self.key, def.name);
+                let key = self.checker.program.nested_in(&self.key, def);
                 if let Some(bound) = self.bound.get_mut(&self.key) {
                     bound.functions.insert(def.name.clone());
                 }

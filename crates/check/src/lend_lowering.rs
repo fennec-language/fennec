@@ -46,12 +46,15 @@ pub(crate) struct Source {
 /// The fields each `match` with `ref` cases binds by name, by its case, found by the `match`'s span.
 type RefMatches = BTreeMap<(u32, u32), Vec<Option<Vec<String>>>>;
 
+/// What each `with` whose value is used gives, by its span.
+type WithValues = BTreeMap<(u32, u32), crate::types::Type>;
+
 /// Writes in every `with` over a source in `module`, saying whether there were any.
 pub(crate) fn lower(
     module: &mut Module,
     sources: &BTreeMap<(u32, u32), Source>,
     launches: &BTreeMap<(u32, u32), crate::launch::Launch>,
-    (ref_matches, test_fails): (&RefMatches, &BTreeMap<(u32, u32), TypeExpr>),
+    (ref_matches, with_values, test_fails): (&RefMatches, &WithValues, &BTreeMap<(u32, u32), TypeExpr>),
 ) -> bool {
     if sources.is_empty() && launches.is_empty() && ref_matches.is_empty() {
         return false;
@@ -83,6 +86,7 @@ pub(crate) fn lower(
         sources,
         launches,
         ref_matches,
+        with_values,
         made,
         returns: Vec::new(),
         failing: Vec::new(),
@@ -133,6 +137,7 @@ pub(crate) fn lower(
             _ => {}
         }
     }
+    fennec_syntax::visit::values_mut(module, &mut |value| lowering.value(value));
     // Only what this pass wrote in is a change: `made` starts from what earlier passes made.
     let wrote = lowering.made > made;
     if wrote {
@@ -232,6 +237,8 @@ struct Lowering<'s> {
     launches: &'s BTreeMap<(u32, u32), crate::launch::Launch>,
     /// Each `match` with a `ref` case, with the fields each such case puts back.
     ref_matches: &'s BTreeMap<(u32, u32), Vec<Option<Vec<String>>>>,
+    /// What each `with` whose value is used gives, as the last line of a `match` case does.
+    with_values: &'s WithValues,
     /// How many have been written in, which makes each one's hidden names its own.
     made: usize,
     /// The return type written for each function being walked, innermost last.
@@ -835,6 +842,23 @@ const BROKE: i64 = 2;
 const CONTINUED: i64 = 3;
 
 impl Lowering<'_> {
+    /// A value outside every function, as a constant's: what a `match` in it opens can't fail, as
+    /// there's nothing to pass a failure up from.
+    fn value(&mut self, value: &mut Expr) {
+        self.returns.push(None);
+        self.failing.push(false);
+        self.fails.push(None);
+        let held = Stmt { kind: StmtKind::Expr(value.clone()), span: value.span };
+        let held = std::slice::from_ref(&held);
+        self.binds.push(fennec_syntax::sight::bound_in(held, &[]));
+        self.tail_cases(held);
+        self.cases_in(value);
+        self.binds.pop();
+        self.fails.pop();
+        self.failing.pop();
+        self.returns.pop();
+    }
+
     fn function(&mut self, def: &mut FnDef) {
         // A source runs only where it's written in, from its body as it was checked, and what's
         // in that body is written in there, around the caller's block. Written in here too, a
@@ -856,19 +880,24 @@ impl Lowering<'_> {
                 tail_withs(&def.body, &mut self.tails);
             }
         }
-        // So does a case's last line, as an `except` block has to give a value or leave.
-        fennec_syntax::read::in_stmts(&def.body, &mut |expr| {
+        self.tail_cases(&def.body);
+        self.stmts(&mut def.body);
+        self.binds.pop();
+        self.fails.pop();
+        self.failing.pop();
+        self.returns.pop();
+    }
+
+    /// Notes each `with` that's the last line of a `match` case in `body`, as an `except` block has
+    /// to give a value or leave.
+    fn tail_cases(&mut self, body: &[Stmt]) {
+        fennec_syntax::read::in_stmts(body, &mut |expr| {
             if let ExprKind::Match { arms, .. } = &expr.kind {
                 for arm in arms {
                     tail_withs(&arm.body, &mut self.tails);
                 }
             }
         });
-        self.stmts(&mut def.body);
-        self.binds.pop();
-        self.fails.pop();
-        self.failing.pop();
-        self.returns.pop();
     }
 
     /// Readies a block's failures for its cleanup. With somewhere to hold one, each `?` becomes a
@@ -877,9 +906,9 @@ impl Lowering<'_> {
     fn ready_failures(&self, block: &mut Vec<Stmt>, cleanup: &[Stmt]) -> bool {
         let funneled = !cleanup.is_empty() && self.held_failure().is_some();
         if funneled {
-            fail_through(block, &[]);
+            fail_through(block, &[], false);
         } else if !cleanup.is_empty() {
-            fail_through(block, cleanup);
+            fail_through(block, cleanup, false);
         }
         funneled
     }
@@ -935,7 +964,10 @@ impl Lowering<'_> {
             StmtKind::With { value, body: block, lock: false, .. } if self.is_source(value) => {
                 let Some(inner) = block.last_mut() else { return };
                 match &mut inner.kind {
-                    StmtKind::Expr(value) => inner.kind = StmtKind::Return(Some(value.clone())),
+                    // A `match` whose every case leaves gives no value to give back.
+                    StmtKind::Expr(value) if !never_passed(value) => {
+                        inner.kind = StmtKind::Return(Some(value.clone()));
+                    }
                     _ => self.tail_returned(block),
                 }
             }
@@ -1183,6 +1215,38 @@ impl Lowering<'_> {
         Some(())
     }
 
+    /// Holds what a `with`'s block gives, as the last line of a `match` case, in `given`, set in
+    /// `written` before the source's body, giving the lines that give it once the source's own code
+    /// after its `lend` has run. Nothing when what it gives has no written form.
+    fn value_held(
+        &self,
+        block: &mut [Stmt],
+        given: &str,
+        at: Span,
+        written: &mut Vec<Stmt>,
+    ) -> Option<Vec<Stmt>> {
+        let Some(ty) = self.with_values.get(&(at.start, at.end)) else { return Some(Vec::new()) };
+        // `None` alone has no type to hold it by, and needs none: it's `None` after too.
+        if matches!(ty, crate::types::Type::None) {
+            let none = Expr { kind: ExprKind::None, span: here(at) };
+            let ends = held_as(block, &mut |_| StmtKind::Pass);
+            return Some(ends.then(|| stmt(StmtKind::Expr(none), at)).into_iter().collect());
+        }
+        if !held_as(block, &mut |value| assign(given, value, false, None).kind) {
+            return Some(Vec::new());
+        }
+        let mut optional = written_type(ty)?.0;
+        optional.optional = true;
+        written.push(assign(given, Expr { kind: ExprKind::None, span: here(at) }, true, Some(optional)));
+        let mut after = Vec::new();
+        // An optional's `None` is a value the block can give too.
+        if !matches!(ty, crate::types::Type::Optional(_)) {
+            after.push(stmt(StmtKind::Assert(is_held(given, at)), at));
+        }
+        after.push(stmt(StmtKind::Expr(name(given, at)), at));
+        Some(after)
+    }
+
     /// `with call as name: block` written in as the source's body, or nothing if it can't be.
     fn expand(
         &mut self,
@@ -1229,8 +1293,10 @@ impl Lowering<'_> {
         let in_place = !source.lends_copy && lent_in_place(def, (&mut written, &mut body), &renamed, &suffix);
         let (exit, returned, failed) = (hidden("exit"), hidden("returned"), hidden("failed"));
         let mut caller = Caller::new(&exit, &returned, at);
+        let mut block = block.to_vec();
+        let given = self.value_held(&mut block, &hidden("given"), at, &mut written)?;
         if !replace_lend(&mut body, &mut |value, otherwise| {
-            let mut block = block.to_vec();
+            let mut block = block.clone();
             let (place, binding) = match &value.kind {
                 ExprKind::Name(place) if in_place => (place.clone(), None),
                 _ => (lent_as.clone(), Some(declared_as(&declared, &lent_as, value))),
@@ -1282,6 +1348,7 @@ impl Lowering<'_> {
         written.extend(self.ways_kept(ways, (&exit, &returned, &failed), at)?);
         written.extend(body);
         written.extend(left_again(always, (ways, self.returns_optional()), (&exit, &returned, &failed), at));
+        written.extend(given);
         Some(written)
     }
 }
@@ -1653,13 +1720,50 @@ fn returned_always(returned: &str, at: Span) -> Vec<Stmt> {
     vec![stmt(StmtKind::Assert(given), at), stmt(StmtKind::Return(Some(name(returned, at))), at)]
 }
 
-/// The spans of the `with`s that are `body`'s last line, through an `if` with an `else`, a
-/// `match`'s cases, and a `with`'s own block.
+/// Writes `held` of the value a block gives in place of its last line, on each way it ends with
+/// one, saying whether any does.
+fn held_as(block: &mut [Stmt], held: &mut dyn FnMut(Expr) -> StmtKind) -> bool {
+    if always_leaves(block) {
+        return false;
+    }
+    let Some(last) = block.last_mut() else { return false };
+    let at = last.span;
+    match &mut last.kind {
+        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
+            arms.iter_mut().fold(false, |any, arm| held_as(&mut arm.body, held) | any)
+        }
+        StmtKind::Expr(value) => {
+            let value = value.clone();
+            *last = Stmt { kind: held(value), span: at };
+            true
+        }
+        StmtKind::If { branches, otherwise: Some(otherwise) } => {
+            let any = held_as(otherwise, held);
+            branches.iter_mut().fold(any, |any, (_, branch)| held_as(branch, held) | any)
+        }
+        StmtKind::With { body, .. } | StmtKind::OnFailure { body, .. } => held_as(body, held),
+        _ => false,
+    }
+}
+
+/// Whether `cond` is what `value_held` or `returned_always` asserts, that a `with`'s block gave its
+/// value, which every way there did.
+#[must_use]
+pub fn held_by_a_with(cond: &Expr) -> bool {
+    matches!(&cond.kind, ExprKind::Binary { op: fennec_syntax::BinOp::IsNot, lhs, .. }
+        if written_in(cond.span) && matches!(&lhs.kind, ExprKind::Name(name)
+            if name.contains(HIDDEN_BY) && (name.starts_with("given") || name.starts_with("returned"))))
+}
+
+/// The spans of the `with`s that are `body`'s last line, or the one that always leaves it, through an `if` with an `else`, a
+/// `match`'s cases, and a `with`'s or a `lock`'s own block.
 fn tail_withs(body: &[Stmt], tails: &mut BTreeSet<(u32, u32)>) {
-    let Some(last) = body.last() else { return };
+    let Some(last) = body.iter().find(|stmt| leaves(stmt)).or(body.last()) else { return };
     match &last.kind {
-        StmtKind::With { body: block, lock: false, .. } => {
-            tails.insert((last.span.start, last.span.end));
+        StmtKind::With { body: block, lock, .. } => {
+            if !lock {
+                tails.insert((last.span.start, last.span.end));
+            }
             tail_withs(block, tails);
         }
         StmtKind::If { branches, otherwise: Some(otherwise) } => {
@@ -1686,10 +1790,14 @@ fn failed_always(failed: &str, at: Span) -> Vec<Stmt> {
 }
 
 /// Whether every way through a block leaves it: by `return`, `fail`, a `break` or `continue` of a
-/// loop around it, or never ending, in a `while True:` nothing breaks out of.
+/// loop around it, or never ending, in a `while True:` nothing breaks out of. Lines after one that
+/// leaves never run.
 fn always_leaves(block: &[Stmt]) -> bool {
-    let Some(last) = block.last() else { return false };
-    match &last.kind {
+    block.iter().any(leaves)
+}
+
+fn leaves(stmt: &Stmt) -> bool {
+    match &stmt.kind {
         StmtKind::Return(_) | StmtKind::Fail(_) | StmtKind::Break | StmtKind::Continue => true,
         StmtKind::If { branches, otherwise: Some(otherwise) } => {
             branches.iter().all(|(_, body)| always_leaves(body)) && always_leaves(otherwise)
@@ -1698,11 +1806,16 @@ fn always_leaves(block: &[Stmt]) -> bool {
         StmtKind::While { cond, body } => {
             matches!(cond.kind, ExprKind::Bool(true)) && !crate::effects::breaks(body)
         }
-        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
-            !arms.is_empty() && arms.iter().all(|arm| always_leaves(&arm.body))
-        }
+        StmtKind::Expr(value) => never_passed(value),
         _ => false,
     }
+}
+
+/// Whether a value is a `match` that nothing gets past, as every case leaves. A `with` block leaves
+/// when its body does: what the source runs after its `lend`, and a lock let go of, come before.
+pub(crate) fn never_passed(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Match { arms, .. }
+        if !arms.is_empty() && arms.iter().all(|arm| always_leaves(&arm.body)))
 }
 
 /// `if exit == kind: then`.
@@ -2041,9 +2154,11 @@ fn stmt_break(span: Span) -> Stmt {
 }
 
 /// Each way the caller's block can fail, a `fail` or a `?`, runs `otherwise` first.
-fn fail_through(body: &mut Vec<Stmt>, otherwise: &[Stmt]) {
+/// `valued` says the block's last line gives its value, as a `match` case's may.
+fn fail_through(body: &mut Vec<Stmt>, otherwise: &[Stmt], valued: bool) {
     let mut at = 0;
     while at < body.len() {
+        let valued = valued && at + 1 == body.len();
         let Some(stmt) = body.get_mut(at) else { return };
         // A function written inside fails by itself, not the block.
         if matches!(stmt.kind, StmtKind::Def(_)) {
@@ -2054,14 +2169,17 @@ fn fail_through(body: &mut Vec<Stmt>, otherwise: &[Stmt]) {
         let mut made = 0;
         // A whole line that's a `?` becomes a `match` whose failing case runs the cleanup
         // already: its cases aren't the program's, so they're not walked again.
-        if hoist_tries(stmt, otherwise, &mut before, &mut made) {
+        if hoist_tries((stmt, valued), otherwise, &mut before, &mut made) {
             let count = before.len();
             body.splice(at..at, before);
             at += count + 1;
             continue;
         }
         // A `fail` written in an `else`, or another `match` inside the line, fails the block too.
-        line_cases(stmt, &mut |cases| fail_through(cases, otherwise));
+        match &mut stmt.kind {
+            StmtKind::Expr(value) => cases_fail_through(value, otherwise, valued),
+            _ => line_cases(stmt, &mut |cases| fail_through(cases, otherwise, true)),
+        }
         match &mut stmt.kind {
             StmtKind::Fail(error) if otherwise.iter().any(cleanup_fails) => {
                 // The block's failure, held to take the cleanup's as notes, fails it after.
@@ -2077,20 +2195,23 @@ fn fail_through(body: &mut Vec<Stmt>, otherwise: &[Stmt]) {
             }
             StmtKind::If { branches, otherwise: rest } => {
                 for (_, body) in branches {
-                    fail_through(body, otherwise);
+                    fail_through(body, otherwise, valued);
                 }
                 if let Some(body) = rest {
-                    fail_through(body, otherwise);
+                    fail_through(body, otherwise, valued);
                 }
             }
             // A round's failure leaves where the loop ends, and a round can't write outside itself.
             StmtKind::For { iter, .. } if crate::parallel::parallel_items(iter).is_some() => {}
-            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-                fail_through(body, otherwise);
+            StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
+                fail_through(body, otherwise, false);
+            }
+            StmtKind::With { body, .. } => {
+                fail_through(body, otherwise, valued);
             }
             StmtKind::OnFailure { cleanup, body, .. } => {
-                fail_through(cleanup, otherwise);
-                fail_through(body, otherwise);
+                fail_through(cleanup, otherwise, false);
+                fail_through(body, otherwise, valued);
             }
             _ => {}
         }
@@ -2100,13 +2221,37 @@ fn fail_through(body: &mut Vec<Stmt>, otherwise: &[Stmt]) {
     }
 }
 
+/// `fail_through` in each block of a line that's `value` alone. What it gives is used only where
+/// `valued` says, and so is what its cases and its `except` give, but a `match` deeper in it, as
+/// one a call is given, is always for its value.
+fn cases_fail_through(value: &mut Expr, otherwise: &[Stmt], valued: bool) {
+    match &mut value.kind {
+        ExprKind::Match { subject, arms } => {
+            outer_cases(subject, &mut |cases| fail_through(cases, otherwise, true));
+            for arm in arms {
+                fail_through(&mut arm.body, otherwise, valued);
+            }
+        }
+        ExprKind::Else { value, default, .. } => {
+            cases_fail_through(value, otherwise, valued);
+            cases_fail_through(default, otherwise, valued);
+        }
+        _ => outer_cases(value, &mut |cases| fail_through(cases, otherwise, true)),
+    }
+}
+
 /// Takes each `?` in what a statement runs before its blocks out to its own `match` before it,
 /// which runs `otherwise` before failing: `x = f()?` becomes
 /// `got = match f(): case Ok(v): v / case Err(e): otherwise; fail e`, then `x = got`.
-fn hoist_tries(held: &mut Stmt, otherwise: &[Stmt], before: &mut Vec<Stmt>, made: &mut usize) -> bool {
+fn hoist_tries(
+    (held, valued): (&mut Stmt, bool),
+    otherwise: &[Stmt],
+    before: &mut Vec<Stmt>,
+    made: &mut usize,
+) -> bool {
     // A whole line that's a `?`, like `file.write_text(text)?`, is a `match` statement: what it
-    // gives back may be nothing, which no name holds.
-    if let StmtKind::Expr(Expr { kind: ExprKind::Try { value, context: None }, .. }) = &held.kind {
+    // gives back may be nothing, which no name holds. One that gives its block's value isn't.
+    if !valued && let StmtKind::Expr(Expr { kind: ExprKind::Try { value, context: None }, .. }) = &held.kind {
         let span = held.span;
         // The `?`s inside what it's of run first, each with the cleanup on its failure.
         let mut value = value.as_ref().clone();
@@ -3368,13 +3513,13 @@ mod tests {
             &mut module,
             &checked.sources,
             &launches,
-            (&matches, &std::collections::BTreeMap::new())
+            (&matches, &std::collections::BTreeMap::new(), &std::collections::BTreeMap::new())
         ));
         assert!(!super::lower(
             &mut module,
             &checked.sources,
             &launches,
-            (&matches, &std::collections::BTreeMap::new())
+            (&matches, &std::collections::BTreeMap::new(), &std::collections::BTreeMap::new())
         ));
     }
 

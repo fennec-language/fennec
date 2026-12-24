@@ -25,8 +25,12 @@ impl FnCx<'_> {
             self.error(Diagnostic::new(message, at).with_help(help));
             return;
         }
-        self.not_a_secret(ty, how, at);
-        self.no_handle_shown(ty, how, at);
+        // What lowering writes in shows only a failure passing up, for a note on it, which shows a
+        // secret as `Secret(hidden)` and may hold what has no text, as the one ending `main` does.
+        if !self.checker.once_again() {
+            self.not_a_secret(ty, how, at);
+            self.no_handle_shown(ty, how, at);
+        }
         if !self.shown_in_lock(ty, how, at) {
             self.note_run_inside(ty, "str", at);
         }

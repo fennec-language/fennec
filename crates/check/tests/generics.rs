@@ -392,7 +392,7 @@ fn functions_of_one_type_go_in_one_list_or_dict() {
         [
             "an item here should be a (int) -> int, but this is a (str) -> str @ shout",
             "this list mixes a (int) -> int and a (str) -> str @ [doubled, shout]",
-            "an item here should be a (int) -> int, but this is a function @ same",
+            "`same` has type parameters, so it can't be held as a value @ same",
         ]
     );
 }
@@ -1285,6 +1285,25 @@ fn a_generic_type_that_holds_itself_with_a_bigger_type_is_refused() {
         problems(&through),
         [
             "`Pair` holds itself through `Tree` with a bigger type each time: here `Tree`'s `T` is `(U, U)`, so it would need a type for every size, and can't be built @ Tree[(U, U)]"
+        ]
+    );
+    // Each level doubles here, and there are two ways to go on from each: looking through what one
+    // holds took more memory than a machine has, so nothing may. A field typed by its default is
+    // no different, nor is one that's used.
+    let wide = "from std import json\n\nstruct Pair[U]:\n    left: list[Pair[(U, U)]]\n    right: list[Pair[list[U]]]\n\n\
+        def main(stdout: Stdout):\n    stdout.print(json.dumps(Pair[int](left=[], right=[])))\n";
+    assert_eq!(
+        problems(wide),
+        [
+            "`Pair` holds itself with a bigger type each time: here `Pair`'s `U` is `(U, U)`, so it would need a type for every size, and can't be built @ list[Pair[(U, U)]]"
+        ]
+    );
+    let by_default = "struct Pair[U]:\n    made = lefts[U]()\n\ndef lefts[U]() -> list[Pair[(U, U)]]:\n    return []\n\n\
+        def main(stdout: Stdout):\n    stdout.print(Pair[int]())\n";
+    assert_eq!(
+        problems(by_default),
+        [
+            "`Pair` holds itself with a bigger type each time: here `Pair`'s `U` is `(U, U)`, so it would need a type for every size, and can't be built @ made = lefts[U]()"
         ]
     );
     let fine = format!(

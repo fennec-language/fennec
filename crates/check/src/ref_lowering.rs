@@ -32,7 +32,7 @@
 
 use std::collections::BTreeMap;
 
-use fennec_syntax::{Arg, Expr, ExprKind, FnDef, Module, Pattern, REF, Span, Stmt, StmtKind, TypeExpr};
+use fennec_syntax::{Arg, Expr, ExprKind, Module, Pattern, REF, Span, Stmt, StmtKind, TypeExpr};
 
 use crate::checker::Checker;
 use crate::lend_lowering::{assign, here, name, stmt};
@@ -49,10 +49,10 @@ pub(crate) enum Through {
 }
 
 /// The `for ref` loops in a function whose bodies read what they loop over, by the loop's span.
-pub(crate) fn live_loops(checker: &Checker, key: &str, def: &FnDef) -> Vec<((u32, u32), Through)> {
+pub(crate) fn live_loops(checker: &Checker, key: &str, stmts: &[Stmt]) -> Vec<((u32, u32), Through)> {
     let mut found = Vec::new();
     let body = checker.typed.get(key);
-    loops_in(&def.body, &mut |each| {
+    loops_in(stmts, &mut |each| {
         let StmtKind::For { names, is_mut: true, iter, body: block } = &each.kind else { return };
         let ([item], Some(looped)) = (names.as_slice(), place(iter)) else { return };
         let through = match body.and_then(|body| body.expr(iter.span)) {
@@ -195,7 +195,7 @@ fn pattern_binds(pattern: &Pattern, held: &str) -> bool {
 /// loops over, and says whether there was one.
 pub(crate) fn lower(module: &mut Module, live: &BTreeMap<(u32, u32), Through>) -> bool {
     let mut written = false;
-    fennec_syntax::visit::functions_mut(module, &mut |def| stmts(&mut def.body, live, &mut written));
+    fennec_syntax::visit::blocks_mut(module, &mut |body| stmts(body, live, &mut written));
     written
 }
 

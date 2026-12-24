@@ -1,0 +1,97 @@
+# A block whose last line can fail, `risky(got)?`, gives its value inside a `with` that cleans up when
+# its block fails, as it does anywhere.
+
+error Oops:
+    code: int
+
+def guarded(code: int, stdout: Stdout) -> with int:
+    lend code except:
+        stdout.print("cleaned", code)
+
+def risky(code: int) -> int fails Oops:
+    if code > 2: fail Oops(code)
+    return code
+
+def noted(code: int, stdout: Stdout) fails Oops:
+    if code > 2: fail Oops(code)
+    stdout.print("noted", code)
+
+def nothing_used(code: int, stdout: Stdout) fails Oops:
+    with guarded(code, stdout) as got:
+        match got:
+            case 1: noted(got, stdout)?
+            case _:
+                if got > 3:
+                    noted(got, stdout)?
+                else:
+                    noted(1, stdout)?
+        noted(got, stdout) except why:
+            stdout.print(why)
+            noted(2, stdout)?
+        lock_it(got, stdout)?
+
+def lock_it(code: int, stdout: Stdout) fails Oops:
+    shared count = 0
+    with guarded(code, stdout) as got:
+        lock ref count:
+            noted(got, stdout)?
+        lock ref count:
+            count += 1
+            noted(got, stdout)?
+
+def used(code: int, stdout: Stdout) -> int fails Oops:
+    shared count = 0
+    with guarded(code, stdout) as got:
+        one = match got:
+            case 1:
+                if code == 1:
+                    risky(got)?
+                else:
+                    risky(7)?
+            case 2:
+                with guarded(9, stdout) as deeper:
+                    risky(deeper - 8)?
+            case 3:
+                risky(got) except why:
+                    stdout.print("caught", why)
+                    risky(2)?
+            case _:
+                lock ref count:
+                    count += 1
+                    risky(got)?
+        two = risky(1 if got == 1 else 2)?
+        stdout.print(one, two, f"{risky(1)?}")
+        return match got:
+            case 1: risky(got)?
+            case _: one + risky(two)?
+
+def failing_block(code: int, stdout: Stdout) -> int fails Oops:
+    with guarded(code, stdout) as got:
+        match got:
+            case 1: return risky(1)?
+            case _: return risky(got)?
+
+def each(code: int, stdout: Stdout) -> Iterator[int] fails Oops:
+    with guarded(code, stdout) as got:
+        yield match got:
+            case 1: risky(1)?
+            case _: risky(got)?
+        kept = match got:
+            case 1: risky(1)?
+            case _: risky(2)?
+        yield kept
+
+def main(stdout: Stdout) fails Oops:
+    for code in range(1, 6):
+        nothing_used(code, stdout) except why: stdout.print("failed", why)
+        given = used(code, stdout) except why:
+            stdout.print("failed", why)
+            0
+        stdout.print("got", given)
+        kept = failing_block(code, stdout) except why:
+            stdout.print("failed", why)
+            0
+        stdout.print(kept)
+        if code > 2: continue
+        for item in each(code, stdout)?:
+            stdout.print("item", item)

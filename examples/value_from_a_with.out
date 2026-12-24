@@ -1,0 +1,29 @@
+closed 1
+closed 3
+closed 2
+None 5 3
+["[2, 2, 9]", "[2, 2, 9]", "x"] ["[2, 2, 9]"]
+["early"] ["[2, 2, 9]", "[2, 2, 9]"]
+undone 2
+refused 2
+closed 1
+closed 1
+None here None
+closed 0
+closed 1
+Color.Red Color.Named(name="n2") 
+closed 0
+closed 1
+Color.Red 
+closed 0
+closed 1
+Color.Red Color.Named(name="two") Color.Named(name="n2") 
+closed 3
+closed 1
+60 a [2.5]
+closed 4
+closed 0
+closed 2
+13 0 200
+undone 1
+refused 1

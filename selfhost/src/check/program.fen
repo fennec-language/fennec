@@ -102,6 +102,8 @@ struct Program:
         if not prelude and type_def.name in self.types and self.types[type_def.name].prelude:
             self.shadowed[type_def.name] = self.types[type_def.name]
         if not prelude:
+            # The same for an interface of the library's, as `std.io`'s `Writer`.
+            _ = self.interfaces.pop(type_def.name)
             methods = f"{type_def.name}."
             functions = self.functions
             for key in functions.keys():
@@ -249,6 +251,10 @@ struct Program:
     def is_interface(self, name: str) -> bool:
         return name in self.interfaces or name in built_in_interfaces()
 
+    ## Whether a name is a type of the program's own, whatever the library calls by it.
+    def is_own(self, name: str) -> bool:
+        return name in self.types and not self.types[name].prelude
+
     ## A type's type parameters, in order: `T` for `Deque[T]`.
     def type_params(self, name: str) -> list[str]:
         if name not in self.types: return []
@@ -269,9 +275,12 @@ struct Program:
         return generics + entry.inherited + entry.function.generics
 
     ## The types as the standard library's own declarations see them: its own, where a
-    ## program's type of the same name replaced one.
+    ## program's type of the same name replaced one, and what's built in, as `Table`.
     def std_types(self) -> dict[str, TypeInfo]:
         mut seen = self.types
+        for name in built_in_types():
+            if self.is_own(name):
+                _ = seen.pop(name)
         for name, info in self.shadowed.items():
             seen[name] = info
         return seen
@@ -314,7 +323,7 @@ struct Program:
         if name == "shared" and len(written.args) == 0: return .Unknown
         # `ref unit = units[at]`, which takes the place's type.
         if name == "ref" and len(written.args) == 0: return .Unknown
-        builtin = name in built_in_types()
+        builtin = name in built_in_types() and not self.is_own(name)
         if (
             not builtin
             and name not in generics
@@ -360,6 +369,7 @@ struct Program:
     ## a function type at least its return type.
     def type_arg_count(self, name: str, given: int) -> int:
         if name == "->": return max(given, 1)
+        if self.is_own(name): return len(self.type_params(name))
         if name in ["list", "set", "SoaList", "Iterator", "Id", "Table"]: return 1
         if name in ["dict", "Result", "array"]: return 2
         if name == "tuple": return given

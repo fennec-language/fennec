@@ -9,6 +9,7 @@ assignment_order.fen
 baked_constants.fen
 bench_blocks.fen
 bits.fen
+blocks_in_a_constant.fen
 bound_by_operators.fen
 builtins.fen
 bytes.fen
@@ -41,6 +42,7 @@ discard.fen
 doc_examples.fen
 durations.fen
 early_returns.fen
+either_call.fen
 else_block.fen
 else_leaves.fen
 ends_of_nested_lists.fen
@@ -73,6 +75,7 @@ functions_as_values.fen
 functions_in_fields.fen
 functions_more.fen
 functions_passed.fen
+functions_shown.fen
 game.fen
 game_math.fen
 game_math_f32.fen
@@ -136,6 +139,8 @@ narrowing_nested_fields.fen
 nested_functions_native.fen
 nested_functions_that_change.fen
 notes_added.fen
+nothing_given_back.fen
+value_that_can_fail.fen
 numbers.fen
 object_receivers.fen
 operator_overloads.fen
@@ -145,6 +150,7 @@ own_equality.fen
 own_expect.fen
 own_in.fen
 own_index_places.fen
+own_names_saved.fen
 own_positions.fen
 own_std_names.fen
 own_std_types.fen
@@ -261,8 +267,10 @@ toml_hostile.fen
 tree_values.fen
 trees.fen
 tuples_gone_through.fen
+two_functions_one_name.fen
 types_more.fen
 unions.fen
+value_from_a_with.fen
 values.fen
 vectors.fen
 what_a_check_leaves.fen

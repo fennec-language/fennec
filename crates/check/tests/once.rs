@@ -56,6 +56,106 @@ fn a_generator_passed_in_is_used_once_there_too() {
     assert_eq!(problems(&twice), ["this generator has already been used @ numbers"]);
 }
 
+/// A generator a loop, a `with`, a `case`, an unpacking or a check for `None` names is used once as
+/// any is. A second use of one passed the check, and the run stopped there.
+#[test]
+fn a_generator_named_any_way_is_used_once() {
+    let sources = "def lends() -> with Iterator[int]:\n    lend count(2)\n\n\
+        def both() -> (int, Iterator[int]):\n    return 1, count(2)\n\n\
+        def maybe(flag: bool) -> Iterator[int]?:\n    return count(2) if flag else None\n\n\
+        enum Pick:\n    One(at: Iterator[int])\n    Neither\n\n";
+    let twice = "stdout.print(list(g), list(g))";
+    for body in [
+        format!("    held = {{1: count(2)}}\n    for at, g in held.items():\n        {twice}\n"),
+        format!("    for g in [count(2)]:\n        {twice}\n"),
+        format!("    for ref g in held:\n        {twice}\n"),
+        format!("    with lends() as g:\n        {twice}\n"),
+        format!("    at, g = both()\n    {twice}\n    stdout.print(at)\n"),
+        format!("    g = maybe(flag)\n    if g is not None:\n        {twice}\n"),
+        format!(
+            "    match Pick.One(count(2)):\n        case .One(g): {twice}\n        case .Neither: pass\n"
+        ),
+        "    stdout.print([(list(g), list(g)) for g in [count(2)]])\n".to_owned(),
+        "    show: () -> bool = () => list(g) == list(g)\n    stdout.print(show())\n".to_owned(),
+    ] {
+        let param = if body.contains("ref g") {
+            "mut held: list[Iterator[int]] = [count(2)]"
+        } else if body.contains("show") {
+            "g = count(2)"
+        } else {
+            "pass"
+        };
+        let source = format!("{COUNT}{sources}def f(stdout: Stdout, flag: bool):\n    {param}\n{body}");
+        assert_eq!(problems(&source), ["this generator has already been used @ g"], "{body}");
+    }
+    // Every way through a `match`, and a `with` block, runs its use.
+    let said = ["this generator has already been used @ g"];
+    let case = "    g = count(3)\n    match flag:\n        case True: stdout.print(sum(g))\n        case False: stdout.print(list(g))\n    stdout.print(sum(g))\n";
+    assert_eq!(in_function(case), said);
+    let block = "    g = count(3)\n    shared n = 1\n    lock n:\n        stdout.print(sum(g), n)\n    stdout.print(sum(g))\n";
+    assert_eq!(in_function(block), said);
+}
+
+/// A use that only some ways through a line reach proves nothing after it, and neither does one
+/// before the name is given another generator. Each of these was refused, and runs.
+#[test]
+fn a_use_in_part_of_a_line_or_of_another_generator_is_no_use() {
+    let refill = "def refill(ref g: Iterator[int]):\n    g = count(1)\n\n\
+        def both() -> (int, Iterator[int]):\n    return 1, count(2)\n\n";
+    let first = "    mut g = count(3)\n";
+    let last = "    stdout.print(list(g))\n";
+    for between in [
+        "    if flag and sum(g) == 3:\n        stdout.print(1)\n",
+        "    if flag or sum(g) == 3:\n        stdout.print(1)\n",
+        "    stdout.print(sum(g) if flag else 0)\n",
+        "    stdout.print({1: 2}.get(1) else sum(g))\n",
+        "    match flag:\n        case True: stdout.print(sum(g))\n        case False: pass\n",
+        "    stdout.print(sum(g))\n    refill(ref g)\n",
+        "    stdout.print(sum(g))\n    _, g = both()\n",
+        "    stdout.print(sum(g))\n    while True:\n        g = count(2)\n        break\n",
+        "    stdout.print(sum(g))\n    for _ in range(1):\n        refill(ref g)\n",
+        "    stdout.print(sum(g))\n    if flag:\n        g = count(2)\n    else:\n        refill(ref g)\n",
+    ] {
+        let source = format!("{COUNT}{refill}def f(stdout: Stdout, flag: bool):\n{first}{between}{last}");
+        assert_eq!(problems(&source), Vec::<String>::new(), "{between}");
+    }
+    let again =
+        "    g = count(3)\n    stdout.print(sum(g))\n    stdout.print([sum(g) for g in [count(1)]])\n";
+    assert_eq!(in_function(again), Vec::<String>::new());
+}
+
+/// A source that uses what it lent once the block is done, where the block used it too, is each
+/// right as written: the run stops at the second use. It was said to be an internal error.
+#[test]
+fn a_source_using_what_it_lent_is_left_to_the_run() {
+    let source = format!(
+        "{COUNT}def lends(stdout: Stdout) -> with Iterator[int]:\n    g = count(2)\n    lend g\n    \
+         stdout.print(list(g))\n\ndef main(stdout: Stdout):\n    with lends(stdout) as got:\n        \
+         stdout.print(list(got))\n"
+    );
+    let mut module = fennec_syntax::parse(&source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check_to_emit(&module).err(), None);
+}
+
+/// A `test` block is held to what a function's body is. These passed the check, and `fennec test`
+/// then said the program didn't check once trimmed.
+#[test]
+fn a_test_is_held_to_what_a_body_is() {
+    let used = format!("{COUNT}test 'twice':\n    g = count(3)\n    assert sum(g) == sum(g)\n");
+    assert_eq!(problems(&used), ["this generator has already been used @ g"]);
+    let changed =
+        "test 'grows':\n    mut xs = [1]\n    for x in xs:\n        xs.append(x)\n    assert xs == [1]\n";
+    assert_eq!(problems(changed), ["you can't change `xs` while looping over it @ xs.append(x)"]);
+    let gives = |word: &str| format!("a test gives nothing back, so there's no value to `{word}` here");
+    assert_eq!(problems("test 'a':\n    return 5\n"), [format!("{} @ 5", gives("return"))]);
+    assert_eq!(problems("test 'a':\n    yield 5\n"), [format!("{} @ yield 5", gives("yield"))]);
+    let early = "test 'a':\n    def five() -> int:\n        return 5\n    if five() == 5:\n        return\n    assert five() == 6\n";
+    assert_eq!(problems(early), Vec::<String>::new());
+    let above = "test 'a':\n    assert n == 1\n    n = 1\n";
+    assert_eq!(problems(above), ["`n` is used before it's given a value @ n"]);
+}
+
 /// Two generators that can fail, each in its own way, for the tests of where one can go.
 const FAILING: &str = "error Shut:\n    name: str\n\nerror Wrapped:\n    why: str\n\ndef first(name: str) -> Iterator[int] fails Shut:\n    yield 1\n    fail Shut(name=name)\n\ndef second(why: str) -> Iterator[int] fails Wrapped:\n    yield 2\n    fail Wrapped(why=why)\n\n";
 
@@ -375,4 +475,24 @@ fn a_generator_taking_a_ref_is_a_compile_error() {
                   def main(stdout: Stdout):\n    mut items = [1, 2, 3]\n    stdout.print(list(drained(items)))\n    \
                   emptied(ref items)\n    stdout.print(items)\n";
     assert_eq!(problems(copied), Vec::<String>::new());
+}
+
+/// A `with`'s value is held till its source's own code has run, and a generator that can fail
+/// can't be: it passed the check, then didn't build. One made into a list first can.
+#[test]
+fn a_with_doesnt_give_a_generator_that_can_fail() {
+    let program = |given: &str| {
+        format!(
+            "error Shut:\n    name: str\n\ndef other(name: str) -> Iterator[int] fails Shut:\n    \
+             yield 1\n    fail Shut(name)\n\ndef opened(n: int) -> with int:\n    lend n\n\n\
+             def main(stdout: Stdout) fails Shut:\n    kept = match len(\"a\"):\n        case 1:\n            \
+             with opened(1) as at:\n                stdout.print(at)\n                {given}\n        \
+             case _: {given}\n    for each in kept: stdout.print(each)\n"
+        )
+    };
+    assert_eq!(
+        problems(&program("other(\"a\")?")),
+        ["a `with` can't give a generator that can fail as its value @ other(\"a\")?"]
+    );
+    assert_eq!(problems(&program("list(other(\"a\")?)")), Vec::<String>::new());
 }

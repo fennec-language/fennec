@@ -212,7 +212,7 @@ impl Interp {
             Value::Id(id) => {
                 let _ = write!(out, "Id({})", id.slot);
             }
-            Value::Func(_) => return unsupported("printing a function"),
+            Value::Func(_) => out.push_str("<function>"),
             Value::Cap(_) => return unsupported("printing a capability"),
             Value::Shared(cell) => {
                 let held = self.shown_cell(cell)?;

@@ -167,7 +167,8 @@ impl Lowering<'_> {
         let result = self.type_at(span).filter(|ty| matches!(ty, Type::Result(..)));
         let instance = self.context.type_instance(type_name);
         let base = instance.as_ref().map_or(type_name, |copy| copy.base.as_str());
-        let body = self.context.signatures.types().body(&format!("fields of {base}"));
+        let checked = format!("fields of {base}");
+        let body = self.context.signatures.types().body(&checked);
         let body = body.ok_or_else(|| format!("the fields of `{type_name}` have no types"))?;
         let dest = result.as_ref().map(|ty| self.temporary(ty.clone()));
         let join = self.new_block();
@@ -175,6 +176,7 @@ impl Lowering<'_> {
         let outer_scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let copy_of = instance.map(|copy| copy.subst).unwrap_or_default();
         let outer_subst = std::mem::replace(&mut self.subst, copy_of);
+        let outer_base = std::mem::replace(&mut self.base, checked);
         for ((name, ty), value) in fields.iter().zip(&values) {
             let local = self.declare(name, ty.clone());
             self.emit(InstKind::Copy { dest: local, value: value.clone() }, span);
@@ -186,6 +188,7 @@ impl Lowering<'_> {
         self.body = outer_body;
         self.scopes = outer_scopes;
         self.subst = outer_subst;
+        self.base = outer_base;
         lowered?;
         let made = self.temporary(Type::Named(type_name.to_owned()));
         self.emit(InstKind::Make { dest: made, type_name: type_name.to_owned(), fields: values }, span);

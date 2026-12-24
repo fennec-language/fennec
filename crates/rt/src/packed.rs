@@ -73,6 +73,12 @@ pub fn hidden(field: &str) -> bool {
     field == LOCK || field == NOTES
 }
 
+/// How the first field of a generator's block is named: this, then the type it's shown as.
+pub const RESUME: &str = "\0resume ";
+
+/// The first field of a closure's block.
+pub const CODE: &str = "\0code";
+
 /// Whether a struct's or a case's field is shown when the value is printed: not one the layout
 /// keeps for itself, and not a `_` one, private to its type's file, which printing would show to
 /// code anywhere.

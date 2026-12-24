@@ -1,0 +1,36 @@
+{
+  "table": {
+    "rows": [
+      [
+        {
+          "text": "a"
+        },
+        {
+          "text": "b"
+        }
+      ],
+      []
+    ],
+    "name": "sheet"
+  },
+  "writer": {
+    "Person": {
+      "name": "Ada"
+    }
+  },
+  "reader": {
+    "seen": {
+      "page": 3
+    }
+  },
+  "serializer": {
+    "kept": {
+      "door": 7
+    }
+  },
+  "deserializer": {
+    "from_": "Nobody"
+  }
+}
+True Writer.Person(name="Ada") Serializer(kept=Secret(door=7))
+Database(tables={"first": Table(rows=[[Cell(text="a"), Cell(text="b")], []], name="sheet")})

@@ -803,6 +803,7 @@ Standard input is a `Reader` through `stdin.reader()`. <!-- claim: standard-inpu
   A method can't call one: as a method has no copy of its own for each type, calling one there is a compile error that shows the generic function to write, `def saved[D: Database](repo: Repo[D])`. <!-- claim: method-cant-call-one-as -->
 - A source can't `lend` while it holds a lock it took. <!-- claim: source-cant-lend-while-holds -->
   Opening a file inside a lock is fine. <!-- claim: opening-file-inside-lock-fine -->
+- A source is written outside any other function, and called by its name: one inside a function, or held as a value, is a compile error. <!-- claim: source-written-outside-any-other -->
 - `for conn in parallel(server):` lends each connection to its own round's task, closed when that round ends. <!-- claim: for-conn-in-parallel-server -->
   It's a plain loop, not `for ref`, and a connection's methods take `self`. <!-- claim: plain-loop-not-for-ref -->
   A generator can't `lend` its items: there's no `Iterator[with T]`. <!-- claim: generator-cant-lend-items-there -->
@@ -1360,6 +1361,7 @@ user = found else return f"Nobody here is called {name}."
   A crash in a round is a crash of the code that made the call, and its report says the calls the crash left in the round before the caller's. <!-- claim: crash-in-round-is-callers -->
   `break` stops new rounds from starting and lets the running ones finish, and a failure passing up cuts them short, like a failed `launch`. <!-- claim: break-stops-new-rounds-from -->
   A `return` or `yield` in a round, written as a statement or in an `except` arm, is a compile error: `parallel` runs its rounds at once, so one can't leave the function while the others run. <!-- claim: return-in-round-written-as -->
+  A round can't change what's outside it either, in a loop or a comprehension, since the others run beside it: `sum(...)`, or a list of what each round gives, takes the place of a total each would add to. <!-- claim: round-cant-change-what-outside -->
   `continue` ends a round, and the other rounds go on. <!-- claim: continue-ends-round-other-rounds -->
   **Not built yet:** a loop over a list whose body has a `break` or `continue`, a `for ref` one whose body can fail, and a comprehension or sum with an `if` run their rounds one after another, so a round that waits for another waits forever (#3210). <!-- claim: not-built-yet-loop-over -->
   Each connection a server lends closes when its round ends, however it ends. <!-- claim: each-connection-server-lends-closes -->
@@ -1515,6 +1517,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
   One that may be missing is `((int) -> str)?`, and is called once it's been checked, as `if button.on_hover is not None:`. <!-- claim: one-that-may-be-missing -->
   A type's method can't take the name of one of its fields, so `button.on_click(3)` means one thing. <!-- claim: type-method-cant-take-name -->
 - A function on a type is called with its brackets, even one that takes nothing: `Vec3.zero` is a compile error whose fix writes `Vec3.zero()`, and a name after a type without them is one of its cases, as `Light.Green`. <!-- claim: function-on-type-called-its-brackets -->
+- A function goes where its type does, as `doubled` in a `list[(int) -> int]`, and one with type parameters or a `ref` parameter, which no function's type says, is only called by its name. <!-- claim: function-goes-where-its-type -->
 - A value is shown by the name its type is written with, never with type arguments: a generic struct prints as `Holder(item=3)`, not `Holder[int](item=3)`, and a generic enum's case as `Choice.Picked(value=7)`, in `print`, an f-string, `str()` and a failed `assert`. <!-- claim: value-shown-name-type-written -->
 - `abs` is a builtin the same way: `abs(x)` for the numeric types, and for any type with `def abs(self) -> Self`, which `abs(x)` calls. <!-- claim: abs-builtin-same-way-abs -->
   Not built yet: `abs(x)` on the sized numbers. <!-- claim: not-built-yet-abs-x -->

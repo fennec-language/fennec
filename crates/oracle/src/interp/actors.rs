@@ -67,7 +67,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use fennec_syntax::{Span, Stmt, WithName};
+use fennec_syntax::{Span, WithName};
 
 use super::calls::ArgVal;
 use super::parallel::{ChannelUse, Handed, RoundsRan, Scope, Work};
@@ -1093,7 +1093,7 @@ impl Interp {
         &mut self,
         task: Value,
         (inbox, names): (Option<usize>, &'static [WithName]),
-        body: &'static [Stmt],
+        body: &super::sources::Block,
     ) -> Run<()> {
         // A task with an inbox has a channel of its own, which its block sends on through what it
         // lends, `as sends`, and which closes when the block ends.
@@ -1112,7 +1112,7 @@ impl Interp {
         self.push_scope(Scope::Launch(launched))?;
         let mark = self.mark();
         let lent = channel.map_or(Value::Int(0), |number| end(true, number));
-        let ran = self.lend_names(names, lent).and_then(|()| self.stmts(body));
+        let ran = self.lend_names(names, lent).and_then(|()| self.with_block(body));
         self.restore(mark);
         self.pop_scope();
         let (pending, fails) = self.left_as(ran, number)?;

@@ -21,6 +21,14 @@ pub(crate) fn lent(ty: &Type) -> Option<&Type> {
     }
 }
 
+/// Whether a function that gives back `returns` is a `with` source, one that can fail included.
+pub(crate) fn is_source(returns: &Type) -> bool {
+    match returns {
+        Type::Result(value, _) => lent(value).is_some(),
+        other => lent(other).is_some(),
+    }
+}
+
 impl FnCx<'_> {
     /// `lend value`, or `lend value except:` with what runs when the caller's block fails.
     pub(crate) fn lend(&mut self, value: &Expr, otherwise: &[Stmt], span: Span) -> Flow {

@@ -49,7 +49,10 @@ pub(crate) fn lower(module: &mut Module, declared: &BTreeMap<(u32, u32), Type>) 
                 lowering.stmts(&mut test.body);
             }
             Item::TypeAlias { ty, .. } => lowering.written(Some(ty)),
-            Item::Const { ty, .. } => lowering.written(ty.as_ref()),
+            Item::Const { ty, value, .. } => {
+                lowering.written(ty.as_ref());
+                lowering.exprs(value);
+            }
             Item::Stmt(stmt) => lowering.stmts(std::slice::from_mut(stmt)),
             Item::Import(_) => {}
         }
@@ -108,6 +111,7 @@ impl Lowering<'_> {
     fn type_def(&mut self, def: &mut TypeDef) {
         for field in def.fields.iter_mut().chain(def.cases.iter_mut().flat_map(|case| &mut case.fields)) {
             self.written(field.ty.as_ref());
+            field.default.iter_mut().chain(field.rule.iter_mut()).for_each(|value| self.exprs(value));
         }
         for method in &mut def.methods {
             self.function(method);

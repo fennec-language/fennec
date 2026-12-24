@@ -1,0 +1,10 @@
+<function> <function> [<function>, <function>] (1, <function>)
+{"a": <function>} Pick.One(run=<function>) Pick.Two
+Job(run=<function>, backup=<function>) Job(run=<function>, backup=None)
+printed <function>
+printed <function>
+printed [<function>, 3]
+printed <function>
+Sources(numbers=<Iterator[int]>, words=<Iterator[str]>, colors=[<Iterator[list[Color]]>])
+<Iterator[int]> <Iterator[float]>
+10

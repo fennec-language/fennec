@@ -1026,6 +1026,9 @@ impl<'a> Lowering<'a> {
             }
             StmtKind::Fail(error) => self.fail(error, stmt.span)?,
             StmtKind::Yield(value) => self.yield_value(value, stmt.span)?,
+            // What a `with` written in holds its block's value in says so for the check alone. For a
+            // type parameter that stands for an optional, the value it holds can be `None`.
+            StmtKind::Assert(cond) if fennec_check::held_by_a_with(cond) => {}
             StmtKind::Assert(cond) => self.assert(cond)?,
             StmtKind::With { value, names, body, .. } => {
                 self.with_block(value, names, body, tail, stmt.span)?;
@@ -1116,7 +1119,7 @@ impl<'a> Lowering<'a> {
         let discarded =
             name.strip_prefix('_').is_some_and(|rest| rest.starts_with(fennec_syntax::visit::HIDDEN));
         if discarded && op.is_none() && self.type_at(value.span) == Some(Type::Unit) {
-            return self.effect(value);
+            return self.tail_expr(value, Tail::Drop);
         }
         // A name made while fusing a stage is new, and holds what it's first given.
         let binds_item = declares && target.span == value.span && op.is_none();
@@ -1272,7 +1275,32 @@ impl<'a> Lowering<'a> {
         {
             return self.else_effect(value, default, expr.span);
         }
+        // `log.append(line) if keep else out.print(line)`: each side is only run.
+        if let ExprKind::Cond { then, cond, otherwise } = &expr.kind
+            && self.type_at(expr.span) == Some(Type::Unit)
+        {
+            return self.either_side(cond, [then, otherwise], |body, side| body.tail_expr(side, Tail::Drop));
+        }
         self.expr(expr).map(|_| ())
+    }
+
+    /// Runs one of two expressions by what `cond` is, and goes on after either.
+    fn either_side(
+        &mut self,
+        cond: &Expr,
+        sides: [&Expr; 2],
+        run: impl Fn(&mut Self, &Expr) -> Lowered<()>,
+    ) -> Lowered<()> {
+        let cond = self.expr(cond)?;
+        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond, then: yes, otherwise: no });
+        for (block, side) in [yes, no].into_iter().zip(sides) {
+            self.current = block;
+            run(self, side)?;
+            self.finish(Terminator::Jump(join));
+        }
+        self.current = join;
+        Ok(())
     }
 
     /// A duration literal: `30s` is `Duration(nanos=30_000_000_000)`.
@@ -1489,18 +1517,13 @@ impl<'a> Lowering<'a> {
         (then, cond, otherwise): (&Expr, &Expr, &Expr),
     ) -> Lowered<Operand> {
         let dest = self.temporary(self.ty(expr)?);
-        let cond = self.expr(cond)?;
-        let (yes, no, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.finish(Terminator::Branch { cond, then: yes, otherwise: no });
-        for (block, side) in [(yes, then), (no, otherwise)] {
-            self.current = block;
-            let value = self.expr(side)?;
-            let ty = self.local_type(dest);
-            let value = self.coerce(value, &ty, side.span)?;
-            self.emit(InstKind::Copy { dest, value }, side.span);
-            self.finish(Terminator::Jump(join));
-        }
-        self.current = join;
+        self.either_side(cond, [then, otherwise], |body, side| {
+            let value = body.expr(side)?;
+            let ty = body.local_type(dest);
+            let value = body.coerce(value, &ty, side.span)?;
+            body.emit(InstKind::Copy { dest, value }, side.span);
+            Ok(())
+        })?;
         Ok(Operand::Local(dest))
     }
 }

@@ -176,6 +176,7 @@ impl FnCx<'_> {
                 continue;
             }
             let Some((ty, _)) = self.lookup(&name) else { continue };
+            self.kept_apart(&ty, crate::copies::Apart::Task);
             if self.holds_generator(&self.checker.settled(&ty), &mut Vec::new()) {
                 self.error(
                     Diagnostic::new(
@@ -249,45 +250,9 @@ impl FnCx<'_> {
         None
     }
 
-    /// Whether a value of type `ty` is, or holds, a generator: an `Iterator`, among its items,
-    /// members or fields, however deep. `seen` stops a type that holds itself.
+    /// `Checker::holds_generator`, for code being checked.
     pub(crate) fn holds_generator(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
-        match ty {
-            Type::Iterator(..) => true,
-            Type::List(item)
-            | Type::Array(item, _)
-            | Type::Set(item)
-            | Type::Optional(item)
-            | Type::Table(item) => self.holds_generator(item, seen),
-            Type::Dict(key, value) | Type::Result(key, value) => {
-                self.holds_generator(key, seen) || self.holds_generator(value, seen)
-            }
-            Type::Tuple(items) | Type::Union(items) => {
-                items.iter().any(|item| self.holds_generator(item, seen))
-            }
-            Type::Generic(_, args) if args.iter().any(|arg| self.holds_generator(arg, seen)) => true,
-            Type::Named(owner) | Type::Generic(owner, _) => {
-                if seen.contains(owner) {
-                    return false;
-                }
-                seen.push(owner.clone());
-                let Some(info) = self.checker.program.type_info(owner) else { return false };
-                let mut fields: Vec<(Option<String>, String)> =
-                    info.def.fields.iter().map(|field| (None, field.name.clone())).collect();
-                for case in &info.def.cases {
-                    fields.extend(
-                        case.fields.iter().map(|field| (Some(case.name.clone()), field.name.clone())),
-                    );
-                }
-                let args = self.checker.program.type_args(ty);
-                fields.into_iter().any(|(case, field)| {
-                    let held = self.checker.field_type(owner, case.as_deref(), &field).substitute(&args);
-                    let held = self.checker.settled(&held);
-                    self.holds_generator(&held, seen)
-                })
-            }
-            _ => false,
-        }
+        self.checker.holds_generator(ty, seen)
     }
 
     /// The task and where `inbox_size=` is given, checking `launch`'s options.
@@ -621,5 +586,48 @@ impl Task {
             }
         });
         placed.then_some(())
+    }
+}
+
+impl crate::checker::Checker {
+    /// Whether a value of type `ty` is, or holds, a generator: an `Iterator`, among its items,
+    /// members or fields, however deep. `seen` stops a type that holds itself.
+    pub(crate) fn holds_generator(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Type::Iterator(..) => true,
+            Type::List(item)
+            | Type::Array(item, _)
+            | Type::Set(item)
+            | Type::Optional(item)
+            | Type::Table(item) => self.holds_generator(item, seen),
+            Type::Dict(key, value) | Type::Result(key, value) => {
+                self.holds_generator(key, seen) || self.holds_generator(value, seen)
+            }
+            Type::Tuple(items) | Type::Union(items) => {
+                items.iter().any(|item| self.holds_generator(item, seen))
+            }
+            Type::Generic(_, args) if args.iter().any(|arg| self.holds_generator(arg, seen)) => true,
+            Type::Named(owner) | Type::Generic(owner, _) => {
+                if seen.contains(owner) {
+                    return false;
+                }
+                seen.push(owner.clone());
+                let Some(info) = self.program.type_info(owner) else { return false };
+                let mut fields: Vec<(Option<String>, String)> =
+                    info.def.fields.iter().map(|field| (None, field.name.clone())).collect();
+                for case in &info.def.cases {
+                    fields.extend(
+                        case.fields.iter().map(|field| (Some(case.name.clone()), field.name.clone())),
+                    );
+                }
+                let args = self.program.type_args(ty);
+                fields.into_iter().any(|(case, field)| {
+                    let held = self.field_type(owner, case.as_deref(), &field).substitute(&args);
+                    let held = self.settled(&held);
+                    self.holds_generator(&held, seen)
+                })
+            }
+            _ => false,
+        }
     }
 }

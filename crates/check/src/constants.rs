@@ -80,9 +80,49 @@ impl FnCx<'_> {
             None => actual,
         };
         let ty = cx.checker.settled(&ty);
+        let fails = cx.fails_outside_a_function(value, &ty);
+        // Every function reads a constant, tasks at once included, and a generator is used once.
+        let once = !fails && cx.holds_generator(&ty, &mut Vec::new());
+        if once {
+            let message =
+                format!("`{name}` holds a generator, which is used once, so it can't be a constant");
+            cx.error(Diagnostic::new(message, value.span).with_help(crate::launch::GENERATOR_HELP));
+        }
+        let ty = if fails || once { Type::Unknown } else { ty };
         cx.names.push((value.span, name.to_owned(), ty.clone()));
         cx.finish(std::slice::from_ref(&ty));
         forget_vars(&ty)
+    }
+
+    /// Reports what `value`, of type `ty`, fails with: a constant's value, or a field's default or
+    /// `where` rule, has no function around it to pass a failure up from. Returns whether it fails.
+    pub(crate) fn fails_outside_a_function(&mut self, value: &Expr, ty: &Type) -> bool {
+        let passed_up = !std::mem::take(&mut self.errors).is_empty();
+        if passed_up {
+            self.error(
+                Diagnostic::new("there's no function here to pass a failure up from", value.span).with_help(
+                    "give a value in its place with `except`, or work it out in a function that says `fails`",
+                ),
+            );
+        } else if matches!(ty, Type::Result(..)) {
+            self.error(crate::messages::unhandled(value, Some(ty)));
+        }
+        passed_up || matches!(ty, Type::Result(..))
+    }
+
+    /// Reports a `return` where there's no function to leave, as in `LIMIT = found() else return 5`
+    /// or a field's default. Returns whether it is one.
+    pub(crate) fn returns_from_nothing(&mut self, span: Span) -> bool {
+        // A function written in a constant's value has a signature, and one to leave.
+        let found =
+            crate::holds::outside_a_function(&self.key) && self.checker.signature(&self.key).is_none();
+        if found {
+            self.error(
+                Diagnostic::new("there's no function here to `return` from", span)
+                    .with_help("write the value alone, without `return`"),
+            );
+        }
+        found
     }
 
     /// Reports a change to a constant, if `name` is one that isn't hidden by a local name.

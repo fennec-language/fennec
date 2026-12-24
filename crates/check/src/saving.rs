@@ -184,7 +184,9 @@ fn generated_among(checker: &mut Checker, types: &[TypeDef], written: &BTreeSet<
 pub(crate) fn uses_saving(module: &Module) -> bool {
     // A program's own interface by one of these names is its own business.
     let own = module.items.iter().any(|item| match item {
-        Item::Interface(interface) => SAVING_NAMES.contains(&interface.name.as_str()),
+        Item::Interface(interface) => {
+            SAVING_NAMES.contains(&fennec_syntax::rename::shown_type_name(&interface.name))
+        }
         _ => false,
     });
     if own {

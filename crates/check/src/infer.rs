@@ -518,6 +518,10 @@ pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&Named>) -> Diagno
         Some(Named { shared: true, .. }) => {
             "give it a value first, or change it in a `lock` to one that isn't None".to_owned()
         }
+        // `_ = None`, by the name of its own each `_` has.
+        Some(Named { name, .. }) if name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)) => {
+            "take this line out: it throws away a value with nothing in it".to_owned()
+        }
         Some(Named { name, .. }) => format!("write the type with the name, like `{name}: {written}`"),
         None => format!("write the type with the name, like `{example}: {written}`"),
     };

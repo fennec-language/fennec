@@ -864,6 +864,7 @@ impl Interp {
         match &last.kind {
             StmtKind::Expr(expr) => self.eval(expr),
             StmtKind::With { value, names, body, lock: true } => self.lock(value, names, body, true),
+            StmtKind::With { value, names, body, lock: false } => self.with_value(value, names, body),
             StmtKind::If { branches, otherwise } => {
                 for (cond, body) in branches {
                     if self.truth(cond)? {

@@ -1,0 +1,7 @@
+error: there's no function here to pass a failure up from
+ --> examples/errors/constant_fails.fen:2:8
+  |
+2 | SIZE = int.parse("12")?
+  |        ^^^^^^^^^^^^^^^^
+  |
+  = help: give a value in its place with `except`, or work it out in a function that says `fails`

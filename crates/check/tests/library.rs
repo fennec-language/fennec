@@ -742,6 +742,20 @@ fn a_case_two_enums_share_is_named_by_an_enum_the_program_never_imported() {
     assert_eq!(fennec_check::check_to_emit(&module).err(), None);
 }
 
+/// The same where nothing says the case's type: the enum is the one the program can name, which what
+/// it's resolved to has to say, as an enum it never imported is there too.
+#[test]
+fn a_case_with_no_type_expected_is_named_by_the_enum_the_program_sees() {
+    let source = "from std import log\n\nenum Mood:\n    Fine\n    Error\n    Told(why: str)\n\n\
+        struct Held[T]:\n    value: T\n\nFEELS = .Error\nKEPT = Held(.Error)\n\n\
+        def main(stdout: Stdout):\n    lines = log.Log(out=stdout, level=.Debug)\n    \
+        stdout.print(lines.enabled(.Error), FEELS, KEPT)\n    held = Held(.Error)\n    many = [.Error, .Told(\"a\")]\n    \
+        stdout.print(held, many)\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check_to_emit(&module).err(), None);
+}
+
 /// A field or a parameter whose default is a case more than one enum has says its type, as the dot
 /// doesn't. Resolved, the case has its enum's name written in, and the build then said the type
 /// wasn't needed.

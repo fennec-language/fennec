@@ -1,0 +1,75 @@
+# A generic function given one that gives nothing back, as one that only prints, runs as it does for
+# any other: what it keeps is `None`.
+
+error Lost:
+    n: int
+
+struct Queue[T]:
+    jobs: list[() -> T]
+
+    def run(ref self) -> list[T]:
+        mut given = list[T]()
+        for job in self.jobs:
+            given.append(job())
+        self.jobs.clear()
+        return given
+
+def timed[T](name: str, out: Stdout, work: () -> T) -> T:
+    out.print("start", name)
+    result = work()
+    out.print("end", name)
+    return result
+
+def tried[T, E](out: Stdout, work: () -> T fails E) -> T fails E:
+    result = work()?
+    out.print("fine")
+    return result
+
+def tried_or[T, E](out: Stdout, work: () -> T fails E) -> T?:
+    result = work() except why:
+        out.print("failed", why)
+        return None
+    return result
+
+def both[T, U](one: () -> T, two: () -> U) -> (T, U):
+    return one(), two()
+
+def shown[T](work: () -> T) -> str:
+    kept = work()
+    return f"{kept} {[kept]}"
+
+def later[T](work: () -> T) -> () -> T:
+    return () => work()
+
+def yielded[T](work: () -> T) -> Iterator[T]:
+    for _ in range(2):
+        yield work()
+
+def none() -> int?:
+    return None
+
+def lose(n: int, out: Stdout) fails Lost:
+    if n == 2: fail Lost(n)
+    out.print("kept", n)
+
+def main(stdout: Stdout) fails Lost:
+    timed("a", stdout, () => stdout.print("in a"))
+    timed("b", stdout, () => timed("c", stdout, () => stdout.print("in c")))
+    stdout.print(timed("d", stdout, () => 3))
+
+    # One that fails, and one that can't.
+    tried(stdout, () => lose(1, stdout)?)?
+    tried(stdout, () => lose(2, stdout)?) except why: stdout.print(why)
+    tried(stdout, () => stdout.print("can't fail"))
+    _ = tried_or(stdout, () => lose(2, stdout)?)
+    stdout.print(tried_or(stdout, none), tried_or(stdout, () => 4))
+
+    # Kept in a tuple, a list, a struct, or a function made of it.
+    pair = both(() => stdout.print("one"), () => 2)
+    stdout.print(pair[1], shown(() => stdout.print("shown")))
+    again = later(() => stdout.print("later"))
+    again()
+    for _ in yielded(() => stdout.print("yielded")):
+        stdout.print("item")
+    mut queue = Queue([() => stdout.print("first"), () => stdout.print("second")])
+    stdout.print(len(queue.run()), len(queue.jobs))

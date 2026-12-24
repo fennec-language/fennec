@@ -943,13 +943,12 @@ fn output_a_wait_cant_write_stops_the_program() -> std::io::Result<()> {
     }
     let main = "from std.time import Clock\n\ndef main(stdout: Stdout, stderr: Stderr, clock: Clock):\n";
     let prints = "    for i in range(12):\n        stdout.print(i, \"a line of a hundred letters or so \" * 3)\n        clock.sleep(2ms)\n";
-    // Past the 512 bytes it may write at its sixth line, so with prints to come, and at its last.
+    let last = "    for i in range(4):\n        stdout.print(i)\n        clock.sleep(2ms)\n    stdout.print(\"a line of 1,250 letters. \" * 50)\n";
+    // Past what it may write with prints to come, and at its last. What `ulimit -f 1` lets it write
+    // is 512 bytes in some shells, as dash, and 1024 in others, as the `bash` that a Mac's `sh` is.
     let programs = [
         (format!("{main}{prints}    stderr.write_line(\"went on\")?\n    return\n"), false),
-        (
-            format!("{main}{}    stderr.write_line(\"went on\")?\n    return\n", prints.replace("12", "5")),
-            true,
-        ),
+        (format!("{main}{last}    stderr.write_line(\"went on\")?\n    return\n"), true),
     ];
     for (source, to_its_end) in programs {
         let dir = folder("wait_cant_write")?;
@@ -2346,6 +2345,69 @@ def main(stdout: Stdout):
         stdout.print("failed", why)
 "#;
 
+/// A generator that an `if`, an `else` or a `match` picks in the loop's own `enumerate` or `zip` is
+/// the loop's, as one made there with a call is: its failure passes up, and it's let go of as the
+/// loop is left. After what `zip` read first, the failure was lost and the loop ended as if done,
+/// what a generator held was let go of only as the function ended, and the rest stopped the build.
+#[test]
+fn a_generator_picked_in_enumerate_or_zip_is_the_loops() -> std::io::Result<()> {
+    prints_in_both_builds(
+        "generator_picked",
+        GENERATOR_PICKED,
+        "a 0\nfailed Shut(name=\"a\")\nb 0\nb 1\nfailed Shut(name=\"b\")\nb 0\nb 1\nfailed Shut(name=\"b\")\n\
+         d 0\nlet go d\nleft\nd 0\nlet go d\nleft\n",
+    )
+}
+
+const GENERATOR_PICKED: &str = r#"error Shut:
+    name: str
+
+def held(name: str, stdout: Stdout) -> with str:
+    lend name
+    stdout.print("let go", name)
+
+def breaking(name: str, last: int) -> Iterator[str] fails Shut:
+    for n in range(last):
+        yield f"{name} {n}"
+    fail Shut(name=name)
+
+def fine(name: str, stdout: Stdout) -> Iterator[str]:
+    with held(name, stdout) as kept:
+        for n in range(9):
+            yield f"{kept} {n}"
+
+def maybe(name: str, stdout: Stdout) -> Iterator[str]?:
+    return fine(name, stdout) if name == "c" else None
+
+def second(first: bool, stdout: Stdout) fails Shut:
+    for _, line in zip([1, 2, 3], breaking("a", 1)? if first else breaking("b", 2)?):
+        stdout.print(line)
+    stdout.print("lost")
+
+def numbered(name: str, stdout: Stdout) fails Shut:
+    for _, line in enumerate(breaking("a", 1)? if name == "a" else breaking("b", 2)?):
+        stdout.print(line)
+    stdout.print("lost")
+
+def left(stdout: Stdout):
+    for line, _ in zip(maybe("d", stdout) else fine("d", stdout), [1, 2]):
+        stdout.print(line)
+        break
+    stdout.print("left")
+    for _, line in enumerate(fine("c", stdout) if len("ab") == 1 else fine("d", stdout)):
+        stdout.print(line)
+        break
+    stdout.print("left")
+
+def main(stdout: Stdout):
+    for first in [True, False]:
+        second(first, stdout) except why:
+            stdout.print("failed", why)
+    numbered("b", stdout) except why:
+        stdout.print("failed", why)
+    left(stdout)
+"#;
+
 const GENERATOR_ZIPPED_FIRST_FAILS: &str = r#"error Shut:
     name: str
 
@@ -3257,6 +3319,53 @@ fn a_secret_stays_hidden_in_what_a_failure_says() -> std::io::Result<()> {
         "{main_said}"
     );
     assert!(!main_said.contains("hunter2"), "{main_said}");
+    Ok(())
+}
+
+const HIDDEN_IN_A_WITH: &str = r#"from std.crypto import Secret
+
+error Refused:
+    Denied(token: Secret[str])
+    Closed(run: () -> int)
+
+def ward(out: Stdout) -> with int fails Refused:
+    lend 1 except:
+        out.print("undone")
+
+def tried(n: int, out: Stdout) -> int fails Refused:
+    with ward(out)? as held:
+        if n == held: fail .Denied(token=Secret.of("hun" + "ter2"))
+        if n == 2: fail .Closed(run=() => n)
+        return held
+
+def main(stdout: Stdout) fails Refused:
+    for n in range(3):
+        got = tried(n, stdout) except why:
+            case .Denied(token): 40 + len(token.expose_secret())
+            case .Closed(run): run()
+        stdout.print(got)
+    _ = tried(1, stdout)?
+"#;
+
+/// A failure holding a `Secret` or a function leaves a `with` whose source cleans up after it, and
+/// the `Secret` stays hidden in what's said when it ends `main`.
+#[test]
+fn a_failure_holding_a_secret_or_a_function_leaves_a_with() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("hidden_in_a_with")?;
+    let program = dir.join("hidden_in_a_with.fen");
+    std::fs::write(&program, HIDDEN_IN_A_WITH)?;
+    let executable = dir.join("hidden_in_a_with");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "1\nundone\n47\nundone\n2\nundone\n");
+    let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+    assert!(said.contains("Refused.Denied(token=Secret(hidden))"), "{said}");
+    assert!(!said.contains("hunter2"), "{said}");
     Ok(())
 }
 

@@ -38,6 +38,7 @@ pub use shapes::SavedAs;
 mod fields;
 mod function;
 pub use fields::{each_field_type, fields_of};
+pub use lend_lowering::held_by_a_with;
 pub use lock_lowering::held_name;
 mod generic;
 mod generic_copies;
@@ -277,10 +278,10 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
     library_parses()?;
     let names = own_type_names(module);
     let mut renamed = module.clone();
-    hide_interface_params(&mut renamed);
     if !names.is_empty() {
         fennec_syntax::rename::rename_types(&mut renamed, &names);
     }
+    hide_interface_params(&mut renamed);
     let mut checker = checker::Checker::new(&renamed);
     checker.again = again;
     checker.run(scope).map_err(|problems| as_written(problems, &names))
@@ -385,7 +386,9 @@ fn without_hidden(text: &str) -> String {
 }
 
 /// Gives each parameter typed by an interface a hidden type parameter bound by it, the
-/// program's own interfaces and the standard library's alike.
+/// program's own interfaces and the standard library's alike. The program's types that share a name
+/// with a library type have the names they're checked under by now: what's written in here, as the
+/// methods that save a type, means the library's by a library name.
 fn hide_interface_params(module: &mut Module) {
     saving::generate(module);
     fennec_syntax::rename::self_as_its_type(module);
@@ -411,9 +414,9 @@ fn hide_interface_params(module: &mut Module) {
 /// Gives a program's types that share a name with a library type the names they're checked
 /// under, in place, for a module about to run.
 fn own_types_apart(module: &mut Module) -> BTreeMap<String, String> {
-    hide_interface_params(module);
     let names = own_type_names(module);
     fennec_syntax::rename::rename_types(module, &names);
+    hide_interface_params(module);
     names
 }
 
@@ -1321,6 +1324,7 @@ fn differing_table(one: &Checked, other: &Checked) -> &'static str {
         field_args,
         named_patterns,
         shared_values,
+        with_values,
         sources,
         widened_values,
         widened_lends,
@@ -1692,8 +1696,8 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     let nested = lend_lowering::nest(module, &checked.opened_apart);
     let sources = sources_found(checked);
     let test_fails = tests_failing(module, (&checked.test_errors, &checked.signatures));
-    let sources_written =
-        lend_lowering::lower(module, &sources, &checked.launches, (&checked.ref_matches, &test_fails));
+    let found = (&checked.ref_matches, &checked.with_values, &test_fails);
+    let sources_written = lend_lowering::lower(module, &sources, &checked.launches, found);
     // A copy just written in has spans of its own: what the check found in a source's text is
     // found in each copy too.
     let (ref_items, live_refs) = (
@@ -1976,6 +1980,8 @@ pub struct Checked {
     named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
     /// What each `shared name = value` holds, which lowering writes in.
     shared_values: BTreeMap<(u32, u32), Type>,
+    /// What each `with` whose value is used gives, which lowering holds till the source is done.
+    with_values: BTreeMap<(u32, u32), Type>,
     /// The source each call that lends is to, which lowering writes in where it's used.
     sources: BTreeMap<(u32, u32), lend_lowering::Source>,
     /// Each function named where one failing more ways goes, written in as an arrow calling it.

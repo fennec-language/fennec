@@ -797,8 +797,14 @@ impl Interp {
         unsupported(format!("the case `.{case}` of a type the oracle doesn't know"))
     }
 
-    /// Calls what `prepare` worked out.
+    /// Calls what `prepare` worked out. What gives nothing gives `None`, which generic code that
+    /// keeps what a function it's given gives back holds.
     pub(crate) fn invoke(&mut self, target: Target, given: Vec<ArgVal>, expr: &'static Expr) -> Run<Value> {
+        let gave = self.invoke_as(target, given, expr)?;
+        Ok(if matches!(gave, Value::Unit) { Value::None } else { gave })
+    }
+
+    fn invoke_as(&mut self, target: Target, given: Vec<ArgVal>, expr: &'static Expr) -> Run<Value> {
         match target {
             Target::Def { def, parent, receiver, types, captured } => {
                 self.call_def_captured((def, types, captured), parent, receiver, given, expr.span)

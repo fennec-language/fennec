@@ -54,6 +54,9 @@ pub const NEVER_FAIL: &[&str] = &[
     // partway, as the compiler works out: it runs no program code. Any generator it finds others
     // let go of waits for `fennec_free`, which can fail.
     "fennec_free_plain",
+    // A list emptied, under `with`, which sets no flag: a generator among its items waits for
+    // `fennec_free` too.
+    "fennec_list_clear",
     // `intrinsics.report(text)`: a line on standard error, written or let go, under `with`, which
     // sets no flag.
     "fennec_report",

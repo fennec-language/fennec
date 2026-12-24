@@ -37,7 +37,7 @@ pub(crate) fn lower(module: &mut Module, found: &BTreeMap<(u32, u32), Dispatch>)
     }
     below_written(module);
     let mut wrote = false;
-    fennec_syntax::visit::functions_mut(module, &mut |def| wrote |= stmts(&mut def.body, found));
+    fennec_syntax::visit::blocks_mut(module, &mut |body| wrote |= stmts(body, found));
     wrote
 }
 

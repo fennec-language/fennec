@@ -729,3 +729,99 @@ fn a_block_that_ends_in_a_with_that_leaves_still_leaves_once_written_in() {
         assert_eq!(written_in(&program(block, true)), empty, "{block}");
     }
 }
+
+/// A function's last line can be a `with` whose block always leaves, however it does: by a `match`
+/// that returns or fails in every case, or with a line after the one that leaves. Each passed the
+/// check as written, and was a mistake in the compiler once the source was written in.
+#[test]
+fn a_function_that_ends_in_a_with_that_leaves_has_its_value() {
+    let blocks = [
+        "match n:\n    case 0: fail Lost(\"zero\")\n    case _: fail Lost(held)\n",
+        "match n:\n    case 0: return 0\n    case _: return len(held)\n",
+        "match n:\n    case 0: return 0\n    case _: fail Lost(held)\n",
+        "match n:\n    case 0:\n        return 0\n        assert held == \"a\"\n    case _: fail Lost(held)\n",
+        "return len(held)\nassert held == \"a\"\n",
+        "if n == 0:\n    return 0\nelse:\n    fail Lost(held)\nassert held == \"a\"\n",
+        "mut k = n\nwhile True:\n    k += 1\n    if k > 3: return len(held)\n",
+    ];
+    let places = [
+        ("    with ward(\"a\") as held:\n", 8, ""),
+        ("    with ward(\"a\") as held:\n", 8, "    assert n == 1\n"),
+        ("    with ward(\"b\") as other:\n        with ward(other) as held:\n", 12, ""),
+        ("    if n > 5:\n        return 5\n    else:\n        with ward(\"a\") as held:\n", 12, ""),
+        (
+            "    match n:\n        case 5: return 5\n        case _:\n            with ward(\"a\") as held:\n",
+            16,
+            "",
+        ),
+        ("    shared count = n\n    lock count:\n        with ward(\"a\") as held:\n", 12, ""),
+    ];
+    for (before, by, after) in places {
+        for block in blocks {
+            let pad = " ".repeat(by);
+            let lines: Vec<String> = block.lines().map(|line| format!("{pad}{line}\n")).collect();
+            let lines = lines.concat();
+            let source = format!(
+                "error Lost:\n    name: str\n\ndef ward(name: str) -> with str:\n    lend name\n\n\
+                def tried(n: int) -> int fails Lost:\n{before}{lines}{after}\n\
+                def main(stdout: Stdout) fails Lost:\n    stdout.print(tried(1)?)\n"
+            );
+            let mut module = fennec_syntax::parse(&source).unwrap();
+            assert_eq!(fennec_check::check_and_resolve(&mut module).err(), None, "{source}");
+            assert_eq!(fennec_check::check_to_emit(&module).err(), None, "{source}");
+        }
+    }
+}
+
+/// A `with` gives its block's last value wherever a block gives one, as a `match` case does: written
+/// in, the value is held till the source's own code has run. Each passed the check as written, and
+/// was a mistake in the compiler once the source was written in.
+#[test]
+fn a_with_gives_its_blocks_value_where_a_block_gives_one() {
+    let blocks = [
+        ("int", "len(held)\n"),
+        ("int?", "None if held == \"\" else 1\n"),
+        ("list[str]", "[]\n"),
+        ("int", "if held == \"\": return 0\nlen(held)\n"),
+        ("int", "if held == \"\":\n    fail Lost(held)\nelif n > 1:\n    1\nelse:\n    2\n"),
+        ("int", "match n:\n    case 0: return 0\n    case _: len(held)\n"),
+        ("int", "with ward(held) as deeper:\n    len(deeper)\n"),
+    ];
+    let places = [
+        ("    given: TYPE = match n:\n        case 1:\n            with ward(\"a\") as held:\n", 16),
+        ("    shared count = n\n    given: TYPE = lock count:\n        with ward(\"a\") as held:\n", 12),
+    ];
+    for (before, by) in places {
+        for (ty, block) in blocks {
+            let pad = " ".repeat(by);
+            let lines: Vec<String> = block.lines().map(|line| format!("{pad}{line}\n")).collect();
+            let other = if before.contains("match") {
+                if ty == "list[str]" { "        case _: []\n" } else { "        case _: 0\n" }
+            } else {
+                ""
+            };
+            let source = format!(
+                "error Lost:\n    name: str\n\ndef ward(name: str) -> with str:\n    lend name\n\n\
+                def tried(n: int) -> int fails Lost:\n{}{}{other}    assert given == given\n    return 1\n\n\
+                def main(stdout: Stdout) fails Lost:\n    stdout.print(tried(1)?)\n",
+                before.replace("TYPE", ty),
+                lines.concat(),
+            );
+            let mut module = fennec_syntax::parse(&source).unwrap();
+            assert_eq!(fennec_check::check_and_resolve(&mut module).err(), None, "{source}");
+            assert_eq!(fennec_check::check_to_emit(&module).err(), None, "{source}");
+        }
+    }
+}
+
+/// A generator gives its items with `yield`, so a call on its last line gives nothing, wherever its
+/// `yield`s are. One with them all inside a loop was told to `return` the call.
+#[test]
+fn a_generator_can_end_in_a_call() {
+    for block in ["for i in range(2):\n        yield i", "if at > 1:\n        yield at", "yield at"] {
+        let source = format!(
+            "def each(at: int, stdout: Stdout) -> Iterator[int]:\n    {block}\n    stdout.print('done')\n"
+        );
+        assert_eq!(problems_as_written(&source), Vec::<String>::new(), "{source}");
+    }
+}

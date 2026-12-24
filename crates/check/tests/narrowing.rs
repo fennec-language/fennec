@@ -428,6 +428,9 @@ fn checked_fields_are_forgotten_when_their_value_changes() {
             if player.weapon is not None:
                 player.weapon = None
                 more = player.weapon.damage
+            if player.weapon is None:
+                player.weapon = Weapon(damage=2)
+                given = player.weapon.damage
 
         def b(ghost_free: int):
             if ghost is None:
@@ -436,6 +439,7 @@ fn checked_fields_are_forgotten_when_their_value_changes() {
     assert_eq!(
         problems(&format!("{FIND}\n{}", crate::dedent(program))),
         [
+            "this might be None @ player.weapon.damage",
             "this might be None @ player.weapon.damage",
             "this might be None @ player.weapon.damage",
             "`ghost` doesn't exist @ ghost",

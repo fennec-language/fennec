@@ -38,6 +38,13 @@ impl Place {
             && self.steps.iter().zip(&other.steps).all(|(a, b)| a.is_none() || b.is_none() || a == b)
     }
 
+    /// Whether this is an item of `other`, or something in one, rather than all of it.
+    pub(crate) fn is_in(&self, other: &Place) -> bool {
+        self.steps.len() > other.steps.len()
+            && self.overlaps(other)
+            && self.steps.get(other.steps.len()).is_some_and(Option::is_none)
+    }
+
     /// This place, with `inner` read as a place under it.
     fn under(&self, inner: &[Step]) -> Place {
         Place { root: self.root.clone(), steps: self.steps.iter().chain(inner).cloned().collect() }

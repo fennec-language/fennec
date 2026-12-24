@@ -1,0 +1,39 @@
+# Names, items and fields given one value each: every value is worked out first, then each goes in
+# its own place, left to right, so an item's index may read what's set after it.
+struct Fox:
+    name: str
+    x: float
+    y: float
+
+    def turn(ref self):
+        self.x, self.y = self.y, 0
+
+def said(stdout: Stdout, number: int) -> int:
+    stdout.print("worked out", number)
+    return number
+
+def main(stdout: Stdout):
+    mut items = ["a", "b", "c"]
+    items[0], items[1] = items[1], items[0]
+    stdout.print(items)
+    mut fox = Fox(name="Ash", x=1.0, y=2.0)
+    fox.turn()
+    stdout.print(fox)
+    mut count = 1
+    count, fox.name, items[-1] = 2, items[2], fox.name
+    stdout.print(count, fox.name, items)
+    mut sizes = {"wide": 3, "tall": 4}
+    sizes["wide"], sizes["tall"] = sizes["tall"], sizes["wide"]
+    stdout.print(sizes)
+
+    # The values come first, then each place, from the left.
+    mut numbers = [0, 0]
+    numbers[said(stdout, 0)], numbers[said(stdout, 1)] = said(stdout, 7), said(stdout, 8)
+    stdout.print(numbers)
+    # `order[0]` is set last here, so it's still what finds the first place.
+    mut order = [2, 0, 1]
+    order[order[0]], order[0] = order[0], order[order[0]]
+    stdout.print(order)
+    # How long a list is stays as it was when an item is given another value.
+    order[0], order[len(order) - 1] = order[len(order) - 1], order[0]
+    stdout.print(order)

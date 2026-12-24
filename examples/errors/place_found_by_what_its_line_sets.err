@@ -1,0 +1,7 @@
+error: `order[order[0]]` is found after this line sets `order[0]`
+ --> examples/errors/place_found_by_what_its_line_sets.fen:3:15
+  |
+3 |     order[0], order[order[0]] = order[order[0]], order[0]
+  |               ^^^^^^^^^^^^^^^
+  |
+  = help: the value would go where the new `order[0]` says: give each its own line, in the order you mean

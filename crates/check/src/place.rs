@@ -3,6 +3,7 @@
 
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span, TypeExpr};
 
+use crate::Signature;
 use crate::function::{Binding, FnCx, Origin};
 use crate::types::{Type, a};
 
@@ -149,26 +150,9 @@ impl FnCx<'_> {
                     None => self.assign_name(name, target.span, op, ty, declare_mut),
                 }
             }
-            ExprKind::Tuple(names) => {
-                let ty = self.expr(value);
-                let parts = self.unpack(&ty, names.len(), value.span);
-                for (name, ty) in names.iter().zip(parts) {
-                    if let ExprKind::Name(text) = &name.kind {
-                        let new = self.lookup(text).is_none();
-                        // Only lowering writes these as `mut`: a source's name for what it lends.
-                        self.assign_name(text, name.span, None, ty, declare_mut && new);
-                        if new {
-                            self.unpacked(text);
-                        }
-                    } else {
-                        // Only lowering writes a place here: what a `ref` name or a lock's stands for.
-                        let held = self.place_type(name);
-                        self.record(name.span, &held);
-                    }
-                }
-            }
+            ExprKind::Tuple(targets) => return self.assign_each(targets, value, declare_mut),
             ExprKind::Index { object, index } if op.is_none() && self.has_set_index(object) => {
-                let held = self.set_index(object, index, value);
+                let held = self.set_index(object, index, Given::Value(value));
                 self.record(target.span, &held);
             }
             _ if self.shared_place(target) => {
@@ -179,21 +163,107 @@ impl FnCx<'_> {
         self.lent_kept(target, value);
     }
 
-    /// `place = value` and `place += value`, for a field or an item.
-    fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
+    /// `a, b = b, a`, for names, fields and items alike: each part is checked against what its
+    /// target holds, as it is when it's given alone. The values are worked out before anything
+    /// changes, so what's known of a place still holds in them.
+    fn assign_each(&mut self, targets: &[Expr], value: &Expr, declare_mut: bool) {
+        let written = match &value.kind {
+            ExprKind::Tuple(items) if items.len() == targets.len() => Some(items),
+            _ => None,
+        };
+        let parts = if let Some(items) = written {
+            self.parts_given(targets, items, value.span)
+        } else {
+            let ty = self.expr(value);
+            self.unpack(&ty, targets.len(), value.span)
+        };
+        for (at, (target, ty)) in targets.iter().zip(parts).enumerate() {
+            let from = written.and_then(|items| items.get(at)).unwrap_or(value);
+            self.note_written(target, from);
+            match &target.kind {
+                ExprKind::Name(name) => {
+                    let new = self.lookup(name).is_none();
+                    // Only lowering writes these as `mut`: a source's name for what it lends.
+                    self.assign_name(name, target.span, None, ty, declare_mut && new);
+                    if new {
+                        self.unpacked(name);
+                    }
+                }
+                ExprKind::Index { object, index } if self.has_set_index(object) => {
+                    let held = self.set_index(object, index, Given::Part(&ty, from.span));
+                    self.record(target.span, &held);
+                }
+                _ if self.shared_place(target) => {}
+                _ => {
+                    let held = self.changed_place(target, false);
+                    if !self.checker.fits(&held, &ty) {
+                        let held = self.checker.settled(&held);
+                        self.mismatched("this", &held, &ty, from.span);
+                    }
+                    self.given_in_place(target, ty);
+                }
+            }
+            self.lent_kept(target, from);
+        }
+    }
+
+    /// The types of the values written out for several targets, `items`, each worked out as what
+    /// goes in its own target: `self.x, self.y = 0, 1` gives two floats where those are.
+    fn parts_given(&mut self, targets: &[Expr], items: &[Expr], span: Span) -> Vec<Type> {
+        let mut parts = Vec::new();
+        for (target, item) in targets.iter().zip(items) {
+            let ty = match self.type_taken(target) {
+                Some(taken) => self.expr_as(item, &taken),
+                None => self.expr(item),
+            };
+            let nothing = self.needs_a_value("this tuple would hold", item);
+            parts.push(if nothing { Type::Unknown } else { self.checker.with_function_types(&ty) });
+        }
+        self.record(span, &Type::Tuple(parts.clone()));
+        parts
+    }
+
+    /// The type a target takes, without saying anything about it: `None` for a new name.
+    fn type_taken(&mut self, target: &Expr) -> Option<Type> {
+        if let ExprKind::Name(name) = &target.kind {
+            return self.declared_type(name);
+        }
+        let report = std::mem::replace(&mut self.report, false);
+        let taken = match &target.kind {
+            ExprKind::Index { object, .. } if self.has_set_index(object) => {
+                let held = self.peek_type(object);
+                self.set_index_signature(&held)
+                    .and_then(|signature| signature.params.into_iter().nth(2))
+                    .map(|param| param.ty)
+            }
+            _ if self.holds_literal(target) => Some(Type::LiteralStr),
+            _ => Some(self.place_type(target)),
+        };
+        self.report = report;
+        taken
+    }
+
+    /// Checks a field or an item can change, and gives the type it takes, or for `+=` and so on,
+    /// which reads it first, the type it's known to hold.
+    fn changed_place(&mut self, target: &Expr, read: bool) -> Type {
         let known = self.known_in_place(target);
         self.mut_place(target, "this can't be assigned to");
         self.own_indexes_can_write(target);
         self.items_held_fixed(target);
-        let current = match known {
-            Some(known) if op.is_some() => known,
+        let held = match known {
+            Some(known) if read => known,
             Some(_) => self.declared_in_place(target).unwrap_or(Type::Unknown),
             None => self.place_type(target),
         };
-        self.record(target.span, &current);
+        self.record(target.span, &held);
         // An item of a `list[LiteralStr]` takes only text written in the source, as the
         // list does (`literal.rs`), though reading it gives a `str`.
-        let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
+        if self.holds_literal(target) { Type::LiteralStr } else { held }
+    }
+
+    /// `place = value` and `place += value`, for a field or an item.
+    fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
+        let current = self.changed_place(target, op.is_some());
         let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
         // `small += 1`: a number literal takes the size of what it changes.
         let sized = crate::expect::sizes_literals(&current) && crate::expect::number_literal(value);
@@ -230,12 +300,33 @@ impl FnCx<'_> {
     fn given_in_place(&mut self, target: &Expr, ty: Type) {
         self.track_place(target);
         if self.known_in_place(target).is_none() {
+            self.given_by_a_name(target, &ty);
             return;
         }
         if let (Some(path), Some(declared)) = (crate::stmt::path(target), self.declared_in_place(target)) {
             let held = self.held_as(&declared, ty);
             self.set_type(&path, held);
         }
+    }
+
+    /// `ref spot = held.at` is written in as the field, once a program's been checked as it was
+    /// written, and `spot = 5` made `spot` a number from there on, so the same goes for the field:
+    /// `spot + 1` after it is `held.at + 1`. A field a program gives a value itself is read as what
+    /// it's declared to hold, which the first check held it to.
+    fn given_by_a_name(&mut self, target: &Expr, ty: &Type) {
+        let Some(path) = crate::stmt::path(target).filter(|path| path.contains('.')) else { return };
+        if !self.checker.again || self.checker.settled(ty).maybe_none() {
+            return;
+        }
+        let declared = self.place_type(target);
+        if !self.checker.settled(&declared).maybe_none() {
+            return;
+        }
+        if self.lookup(&path).is_none() {
+            self.declare(&path, declared.clone(), false, target.span);
+        }
+        let held = self.held_as(&declared, ty.clone());
+        self.set_type(&path, held);
     }
 
     /// The type what's given to a name is checked against: its written type, or what it holds
@@ -497,23 +588,37 @@ impl FnCx<'_> {
 
     /// `grid[at] = value` on a type with its own `def []=`. Returns the type of the value it
     /// takes.
-    fn set_index(&mut self, object: &Expr, index: &Expr, value: &Expr) -> Type {
+    fn set_index(&mut self, object: &Expr, index: &Expr, given: Given<'_>) -> Type {
         let ty = self.expr(object);
-        let Some(name) = ty.type_name() else { return Type::Unknown };
-        let Some((key, _)) = self.checker.program.method(name, "[]=") else { return Type::Unknown };
-        let Some(signature) = self.method_signature(&ty, &key) else { return Type::Unknown };
+        let Some(signature) = self.set_index_signature(&ty) else { return Type::Unknown };
         if signature.params.first().is_some_and(|param| param.is_mut) {
             self.mut_place(object, "`[]=` changes its value, so call it on something held in a mut name");
         }
-        let args = [(index, signature.params.get(1)), (value, signature.params.get(2))];
+        let args = [(Given::Value(index), signature.params.get(1)), (given, signature.params.get(2))];
         for (arg, param) in args {
-            let actual = self.expr_where(arg, param.map(|param| &param.ty));
+            let (actual, span) = match arg {
+                Given::Value(value) => (self.expr_where(value, param.map(|param| &param.ty)), value.span),
+                Given::Part(ty, span) => (ty.clone(), span),
+            };
             if let Some(param) = param {
-                self.check_arg(param, &actual, arg.span);
+                self.check_arg(param, &actual, span);
             }
         }
         signature.params.get(2).map_or(Type::Unknown, |param| param.ty.clone())
     }
+
+    /// What the `def []=` of a type takes, when it has one.
+    fn set_index_signature(&mut self, ty: &Type) -> Option<Signature> {
+        let (key, _) = self.checker.program.method(ty.type_name()?, "[]=")?;
+        self.method_signature(ty, &key)
+    }
+}
+
+/// What goes in a place: a value on its own, or the part of one that several places share, by its
+/// type and where it's written.
+enum Given<'g> {
+    Value(&'g Expr),
+    Part(&'g Type, Span),
 }
 
 /// A type whose items can be changed in place: a list, buffer, array, set or dict, or a generic

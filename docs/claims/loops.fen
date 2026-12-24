@@ -43,3 +43,5 @@ def main(stdout: Stdout):
     mut order = [1, 2, 3, 4]
     order.swap(0, -1)
     stdout.print(order)
+    order[0], order[-1] = order[-1], order[0]
+    stdout.print(order)

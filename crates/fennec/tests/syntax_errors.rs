@@ -22,6 +22,8 @@ fn syntax_errors_say_what_was_expected_and_found() {
         ("def [x](self):", "expected a function name, found `[`"),
         ("struct Point", "expected `:`, found the end of the line"),
         ("x = 1 1", "expected the end of the line, found a number"),
+        ("items[0], shown() = 1, 2", "this can't be assigned to"),
+        ("items[0], (low, high) = 1, pair", "this can't be assigned to"),
     ];
     for (source, message) in cases {
         let error = fennec_syntax::parse(&format!("{source}\n")).err().map(|diagnostic| diagnostic.message);

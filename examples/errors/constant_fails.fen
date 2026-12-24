@@ -1,0 +1,5 @@
+# A constant has no function around it to pass a failure up from.
+SIZE = int.parse("12")?
+
+def main(stdout: Stdout):
+    stdout.print(SIZE)

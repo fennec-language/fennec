@@ -426,7 +426,7 @@ impl FnCx<'_> {
             self.runs_generator(generator, &made);
         }
         self.checker.values.passed.push(Passed {
-            name: callee.rsplit('.').next().unwrap_or_default().to_owned(),
+            name: crate::messages::own_name(&callee).to_owned(),
             callee,
             param: param.to_owned(),
             does: "loops over",
@@ -558,7 +558,7 @@ impl FnCx<'_> {
             },
             _ => Given::Unknown,
         };
-        let name = callee.rsplit('.').next().unwrap_or_default().to_owned();
+        let name = crate::messages::own_name(&callee).to_owned();
         self.checker.values.passed.push(Passed {
             callee,
             name,
@@ -699,7 +699,7 @@ impl Checker {
             self.lock_calls.iter().map(|call| (place_of(call.span), call.held.clone())).collect();
         for (at, call) in &calls {
             let span = Span { start: at.0, end: at.1 };
-            let name = call.callee.rsplit('.').next().unwrap_or_default();
+            let name = crate::messages::own_name(&call.callee);
             for (param, ty) in call.names.iter().zip(&call.types) {
                 let Some(held) = shown.get(&(call.callee.clone(), param.clone())) else { continue };
                 let mut own = BTreeSet::new();
@@ -889,7 +889,7 @@ impl Checker {
                 continue;
             }
             let Some((_, param)) = called.iter().find(|(function, _)| function == key) else { continue };
-            let name = key.rsplit('.').next().unwrap_or_default();
+            let name = crate::messages::own_name(key);
             self.diagnostics.push(
                 Diagnostic::new(
                     format!("`{name}` calls the function it's given as `{param}`, so it's called only by name, where what it's given can be checked"),

@@ -1,0 +1,29 @@
+start a
+in a
+end a
+start b
+start c
+in c
+end c
+end b
+start d
+end d
+3
+kept 1
+fine
+Lost(n=2)
+can't fail
+fine
+failed Lost(n=2)
+None 4
+one
+shown
+2 None [None]
+later
+yielded
+item
+yielded
+item
+first
+second
+2 0

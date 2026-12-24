@@ -4,9 +4,10 @@
 //! directly or through others; its written signature stands in, and the functions in such a
 //! cycle are checked again until their errors stop growing.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, TestDef};
+use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, StmtKind, TestDef};
 
 use crate::effects::{self, Effects};
 use crate::function::{Binding, FnCx};
@@ -144,6 +145,7 @@ no_spans!(
     crate::union_sources::Dispatch,
     crate::routes::Route,
     (String, Type, String, String),
+    (String, Type, crate::copies::Apart),
 );
 
 impl HoldsSpan for (u32, u32) {
@@ -177,7 +179,7 @@ impl HoldsSpan for Expr {
         if hit(self.span) {
             return true;
         }
-        let mut probe = [Stmt { kind: fennec_syntax::StmtKind::Expr(self.clone()), span: self.span }];
+        let mut probe = [Stmt { kind: StmtKind::Expr(self.clone()), span: self.span }];
         let mut found = false;
         fennec_syntax::visit::in_stmts(&mut probe, &mut |inner| found = found || hit(inner.span));
         found
@@ -255,6 +257,7 @@ tables! {
     field_args: BTreeMap<(u32, u32), String>,
     named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
     shared_values: BTreeMap<(u32, u32), Type>,
+    with_values: BTreeMap<(u32, u32), Type>,
     sources: BTreeMap<(u32, u32), crate::lend_lowering::Source>,
     widened_values: BTreeMap<(u32, u32), usize>,
     widened_lends: BTreeSet<(u32, u32)>,
@@ -262,6 +265,7 @@ tables! {
     generic_calls: BTreeMap<(u32, u32), crate::generic_copies::Call>,
     generic_method_calls: BTreeMap<(u32, u32), crate::generic_copies::Call>,
     format_params: BTreeSet<(String, Type, String, String)>,
+    kept_apart: BTreeSet<(String, Type, crate::copies::Apart)>,
     union_sources: BTreeMap<(u32, u32), crate::union_sources::Dispatch>,
     opened_apart: BTreeSet<(u32, u32)>,
     launches: BTreeMap<(u32, u32), crate::launch::Launch>,
@@ -420,7 +424,9 @@ impl Tables {
         all.extend(self.launches.values().flat_map(crate::launch::Launch::types));
         all.extend(self.routes.values().flat_map(|route| route.takes.iter().map(|(_, ty)| ty)));
         all.extend(self.shared_values.values());
+        all.extend(self.with_values.values());
         all.extend(self.format_params.iter().map(|(_, ty, _, _)| ty));
+        all.extend(self.kept_apart.iter().map(|(_, ty, _)| ty));
         all.extend(&self.saved_types);
         all
     }
@@ -504,6 +510,8 @@ pub(crate) struct Checker {
     pub(crate) named_patterns: BTreeMap<(u32, u32, String), Vec<String>>,
     /// What each `shared name = value` holds, by the name's span.
     pub(crate) shared_values: BTreeMap<(u32, u32), Type>,
+    /// What each `with` block whose value is used gives, by the `with`'s span.
+    pub(crate) with_values: BTreeMap<(u32, u32), Type>,
     /// The source each call that lends is to, by the call's span.
     pub(crate) sources: BTreeMap<(u32, u32), crate::lend_lowering::Source>,
     /// Each name of a function passed where one failing more ways goes, by its span, with how many
@@ -524,6 +532,10 @@ pub(crate) struct Checker {
     /// function, the type, the format and the interface it's written or read through. Each call's
     /// own type is checked once every function is.
     pub(crate) format_params: BTreeSet<(String, Type, String, String)>,
+    /// What each generic function keeps in a `shared` value or gives a task that may hold one of its
+    /// type parameters: the function, the type, and which. Neither can take a generator, which a
+    /// type parameter may turn out to be: `copies::generators_kept` looks at what each call gives.
+    pub(crate) kept_apart: BTreeSet<(String, Type, crate::copies::Apart)>,
     /// Each `with` source called on a union, by the call's span, written in for each member.
     pub(crate) union_sources: BTreeMap<(u32, u32), crate::union_sources::Dispatch>,
     /// The `with`s that open several handles, by their values' span, which lowering nests one
@@ -708,10 +720,8 @@ impl Checker {
     /// `new`, but not yet looking for library types used without their import.
     fn with_imports_unchecked(module: &Module) -> Self {
         let mut program = Self::program_of(module);
-        let mut diagnostics = std::mem::take(&mut program.problems);
-        diagnostics.extend(crate::privacy::top_level_underscores(module));
+        program.problems.extend(crate::privacy::top_level_underscores(module));
         Checker {
-            program,
             states: BTreeMap::new(),
             fields: BTreeMap::new(),
             locals: BTreeMap::new(),
@@ -737,6 +747,7 @@ impl Checker {
             field_args: BTreeMap::new(),
             named_patterns: BTreeMap::new(),
             shared_values: BTreeMap::new(),
+            with_values: BTreeMap::new(),
             sources: BTreeMap::new(),
             widened_values: BTreeMap::new(),
             widened_lends: BTreeSet::new(),
@@ -744,6 +755,7 @@ impl Checker {
             generic_calls: BTreeMap::new(),
             generic_method_calls: BTreeMap::new(),
             format_params: BTreeSet::new(),
+            kept_apart: BTreeSet::new(),
             union_sources: BTreeMap::new(),
             opened_apart: BTreeSet::new(),
             launches: BTreeMap::new(),
@@ -783,7 +795,8 @@ impl Checker {
             handovers: crate::holds::Handovers::default(),
             holds: module.holds.clone(),
             worked_out: BTreeMap::new(),
-            diagnostics,
+            diagnostics: std::mem::take(&mut program.problems),
+            program,
             unused_failures: BTreeSet::new(),
         }
     }
@@ -949,6 +962,13 @@ impl Checker {
     pub(crate) fn run_saying(mut self, scope: Scope) -> (Result<Checked, Vec<Diagnostic>>, bool) {
         self.start(scope);
         self.check_declarations();
+        // A type that holds itself with a bigger type each time has no end, so what looks through
+        // what a type holds would never be done with one: nothing after this is given one.
+        let growing = crate::copies::growing_types(&self);
+        if !growing.is_empty() {
+            self.diagnostics.extend(growing);
+            return self.refused();
+        }
         let keys: Vec<String> = self
             .program
             .functions
@@ -1002,12 +1022,9 @@ impl Checker {
         }
         // After the body rules, which find a failure read as a plain value, so it has its fix too.
         self.pass_failures_up();
-        // A generic that comes back to itself, or holds itself, with a bigger type each time can't
-        // be built.
+        // A generic that comes back to itself with a bigger type each time can't be built.
         if self.in_library() || self.diagnostics.is_empty() {
             let growing = crate::copies::growing(&self);
-            self.diagnostics.extend(growing);
-            let growing = crate::copies::growing_types(&self);
             self.diagnostics.extend(growing);
         }
         // What a program as lowering rewrote it hands over is what it handed as written.
@@ -1016,11 +1033,18 @@ impl Checker {
             self.diagnostics.extend(refused);
             let refused = crate::kept_functions::refused(&mut self);
             self.diagnostics.extend(refused);
+            let refused = crate::copies::generators_kept(&mut self);
+            self.diagnostics.extend(refused);
         }
         if self.diagnostics.is_empty() {
             let moved = self.types_moved();
             return (Ok(self.checked(structs, errors)), moved);
         }
+        self.refused()
+    }
+
+    /// What `run_saying` gives of a program that doesn't check: what's wrong with it, in order.
+    fn refused(self) -> (Result<Checked, Vec<Diagnostic>>, bool) {
         let moved = self.types_moved();
         let library = self.in_library();
         let mut diagnostics = self.diagnostics;
@@ -1188,12 +1212,16 @@ impl Checker {
                 *ty = self.settled(ty);
             }
         }
-        for ty in tables.shared_values.values_mut() {
+        for ty in tables.shared_values.values_mut().chain(tables.with_values.values_mut()) {
             *ty = self.settled(ty);
         }
         tables.format_params = std::mem::take(&mut tables.format_params)
             .into_iter()
             .map(|(function, ty, format, through)| (function, self.settled(&ty), format, through))
+            .collect();
+        tables.kept_apart = std::mem::take(&mut tables.kept_apart)
+            .into_iter()
+            .map(|(function, ty, apart)| (function, self.settled(&ty), apart))
             .collect();
         tables.saved_types = tables.saved_types.iter().map(|ty| self.settled(ty)).collect();
         tables
@@ -1287,6 +1315,7 @@ impl Checker {
             field_args: self.field_args,
             named_patterns: self.named_patterns,
             shared_values: self.shared_values,
+            with_values: self.with_values,
             sources,
             widened_values: self.widened_values,
             widened_lends: self.widened_lends,
@@ -1475,37 +1504,26 @@ impl Checker {
             .collect();
         let mut settled = crate::loops::Settled::default();
         let mut live = Vec::new();
-        for (key, entry) in self.program.functions.iter().filter(|(_, entry)| self.reports(entry.prelude)) {
-            live.extend(crate::ref_lowering::live_loops(self, key, &entry.def));
+        for (key, body, passes) in self.bodies() {
+            live.extend(crate::ref_lowering::live_loops(self, &key, &body));
             // What a call changes under a `ref` comes from the callee's body, however many calls
             // down, so a function carried over is held to these again.
-            problems.extend(crate::loops::check_function(self, &mut settled, key, &entry.def));
+            problems.extend(crate::loops::check_body(self, &mut settled, &key, &body));
             // One carried over from the check before held to the rest then, as it is now: they
             // read only its own typed body.
-            if self.carried.contains(key) {
+            if self.carried.contains(&key) {
                 continue;
             }
-            problems.extend(crate::loops::check_arguments(&entry.def.body));
-            problems.extend(crate::once::check_function(self, key, &entry.def));
+            problems.extend(crate::loops::check_arguments(&body));
             // What lowering writes reads a failure its own way; the program as written is held
-            // to `?` and `else`.
+            // to `?` and `else`. A source written in where it's used can use what it lent after the
+            // block did, which nothing in either shows: the run stops there.
             if !self.again {
-                let passes = entry
-                    .def
-                    .fails
-                    .as_ref()
-                    .map_or(crate::plain::Passes::Nowhere, crate::plain::Passes::Declared);
-                problems.extend(crate::plain::check_body(self, key, &entry.def.body, passes));
+                problems.extend(crate::once::check_body(self, &key, &body));
+                problems.extend(crate::plain::check_body(self, &key, &body, passes));
             }
         }
         self.live_refs.extend(live);
-        for test in &self.program.tests {
-            problems.extend(crate::loops::check_arguments(&test.body));
-            if !self.again {
-                let key = crate::program::test_key(&test.name);
-                problems.extend(crate::plain::check_body(self, &key, &test.body, crate::plain::Passes::Test));
-            }
-        }
         // A change that's lost matters only once what's written is otherwise right. What's about
         // to be emitted has been checked as written and rewritten since: a `with` function's body
         // is written into its caller, where a change to a `ref` parameter is to a local, and a
@@ -1530,6 +1548,34 @@ impl Checker {
             }
         }
         self.diagnostics.extend(problems);
+    }
+
+    /// Every body whose findings are reported: each function's, each test's, and each constant's
+    /// value and each type's field defaults and `where` rules, as lines that give them back. With
+    /// each go the key its types are under and where a failure in it can pass up.
+    fn bodies(&self) -> impl Iterator<Item = (String, Cow<'_, [Stmt]>, crate::plain::Passes<'_>)> {
+        use crate::plain::Passes;
+        let functions = self.program.functions.iter().filter(|(_, entry)| self.reports(entry.prelude));
+        let functions = functions.map(|(key, entry)| {
+            let passes = entry.def.fails.as_ref().map_or(Passes::Nowhere, Passes::Declared);
+            (key.clone(), Cow::Borrowed(entry.def.body.as_slice()), passes)
+        });
+        let tests = self.program.tests.iter().map(|test| {
+            let key = crate::program::test_key(&test.name);
+            (key, Cow::Borrowed(test.body.as_slice()), Passes::Test)
+        });
+        let constants = self.program.constants.iter().filter(|(_, entry)| self.reports(entry.prelude));
+        let given = |value: &Expr| Stmt { kind: StmtKind::Return(Some(value.clone())), span: value.span };
+        let constants = constants.map(move |(name, entry)| {
+            (crate::holds::const_key(name), Cow::Owned(vec![given(&entry.value)]), Passes::Nowhere)
+        });
+        let types = self.program.types.values().filter(|info| self.reports(info.prelude));
+        let types = types.map(move |info| {
+            let fields = info.def.fields.iter().chain(info.def.cases.iter().flat_map(|case| &case.fields));
+            let values = fields.flat_map(|field| field.default.iter().chain(&field.rule)).map(given);
+            (crate::holds::fields_key(&info.def.name), Cow::Owned(values.collect()), Passes::Nowhere)
+        });
+        functions.chain(tests).chain(constants).chain(types)
     }
 
     fn params(&self, entry: &FnEntry) -> Vec<ParamType> {
@@ -1591,7 +1637,7 @@ impl Checker {
     /// `return`. One whose type isn't known yet, as in a function that calls itself, which is
     /// checked again once it is, counts as that value, so both checks say the same.
     fn ends_on_value(&self, key: &str, body: &[Stmt], value: &Type) -> bool {
-        let Some(fennec_syntax::StmtKind::Expr(last)) = body.last().map(|stmt| &stmt.kind) else {
+        let Some(StmtKind::Expr(last)) = body.last().map(|stmt| &stmt.kind) else {
             return false;
         };
         match self.typed.get(key).and_then(|body| body.expr(last.span)) {
@@ -2136,11 +2182,24 @@ impl Checker {
                 if ((!ty.is_known() && ty != Type::Unknown) || ty == Type::None) && report {
                     self.diagnostics.push(field_needs_type(&found.name, &ty, default.span));
                 }
+                // A function by name is kept as any function of its type can be, so the field can be
+                // called, and given another.
+                let ty = self.with_function_types(&ty);
                 if ty == Type::None { Type::Unknown } else { forget_vars(&ty) }
             }
             (None, None) => Type::Unknown,
         };
-        self.fields.insert(key, Some(ty.clone()));
+        self.fields.insert(key.clone(), Some(ty.clone()));
+        // One whose type its default says can grow its type too, as one written out can
+        // (`run_saying`).
+        if found.ty.is_none() && ty.has_params() {
+            let growing = crate::copies::growing_types(self);
+            if !growing.is_empty() {
+                self.diagnostics.extend(growing);
+                self.fields.insert(key, Some(Type::Unknown));
+                return Type::Unknown;
+            }
+        }
         ty
     }
 
@@ -2159,6 +2218,8 @@ impl Checker {
         // What `shared names = []` holds is known by what's put in it after.
         let held = std::mem::take(&mut self.shared_values);
         self.shared_values = held.into_iter().map(|(at, ty)| (at, self.settled(&ty))).collect();
+        let given = std::mem::take(&mut self.with_values);
+        self.with_values = given.into_iter().map(|(at, ty)| (at, self.settled(&ty))).collect();
     }
 
     /// The last line of defense: an expression in the program whose type still isn't known,

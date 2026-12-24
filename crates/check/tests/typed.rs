@@ -315,7 +315,16 @@ fn assert_fully_typed(file: &str, source: &str) {
         for expr in &exprs {
             values(expr, &mut found);
         }
-        for expr in found.exprs {
+        // Another function by its name in a block before it has the plain key, and this one's is
+        // numbered after it.
+        let typed = |body: &fennec_check::Body| found.exprs.iter().all(|expr| body.expr(expr.span).is_some());
+        let body = if typed(body) {
+            body
+        } else {
+            let numbered = (2..9).filter_map(|before| checked.types.body(&format!("{key}'{before}")));
+            numbered.into_iter().find(|body| typed(body)).unwrap_or(body)
+        };
+        for expr in &found.exprs {
             assert!(
                 body.expr(expr.span).is_some(),
                 "{file}, {key}: `{}` has no type",

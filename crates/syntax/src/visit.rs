@@ -38,6 +38,36 @@ pub fn functions_mut(module: &mut Module, edit: &mut dyn FnMut(&mut FnDef)) {
     }
 }
 
+/// Calls `edit` on each value a module writes outside its functions and tests: a constant's, a
+/// field's default and a `where` rule. A `match` in one holds statements, as a function does.
+pub fn values_mut(module: &mut Module, edit: &mut dyn FnMut(&mut Expr)) {
+    for item in &mut module.items {
+        match item {
+            Item::Const { value, .. } => edit(value),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
+                let cases = def.cases.iter_mut().flat_map(|case| case.fields.iter_mut());
+                for field in def.fields.iter_mut().chain(cases) {
+                    field.default.iter_mut().chain(field.rule.iter_mut()).for_each(&mut *edit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Calls `edit` on the statements of every function, method and test in a module, and on those of
+/// each outermost `match` case in a value outside them, which `values_mut` finds: everywhere a module
+/// holds statements a pass over them has to reach.
+pub fn blocks_mut(module: &mut Module, edit: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    functions_mut(module, &mut |def| edit(&mut def.body));
+    for item in &mut module.items {
+        if let Item::Test(test) = item {
+            edit(&mut test.body);
+        }
+    }
+    values_mut(module, &mut |value| all_outer_cases(value, edit));
+}
+
 /// The interfaces every type that can fits automatically.
 pub const BUILT_IN_INTERFACES: [&str; 4] = ["Eq", "Hashable", "Ordered", "Format"];
 

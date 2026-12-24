@@ -345,6 +345,12 @@ const CONST: &str = "const ";
 /// What a type's field defaults are checked under, before its name.
 const FIELDS: &str = "fields of ";
 
+/// Whether what's checked under `key` is outside any function: a constant's value, or a type's
+/// field defaults and `where` rules.
+pub(crate) fn outside_a_function(key: &str) -> bool {
+    key.starts_with(CONST) || key.starts_with(FIELDS)
+}
+
 /// The key a constant's value is checked under.
 pub(crate) fn const_key(name: &str) -> String {
     format!("{CONST}{name}")

@@ -9,6 +9,13 @@ use crate::types::{Type, a, article};
 /// What an `IdMap` is called now, and where it is.
 pub(crate) const TABLE: &str = "it's called `Table` now, from `std.collections`";
 
+/// The name a function was written with, from the key it's checked by: `bump` for `main.bump`, and
+/// for `main.bump'2`, a second function by that name written inside `main`.
+pub(crate) fn own_name(key: &str) -> &str {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    last.split(fennec_syntax::visit::HIDDEN).next().unwrap_or(last)
+}
+
 /// An unknown name, with a pointer to the Fennec spelling when it's a habit from elsewhere.
 pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
     if name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)) {
@@ -445,6 +452,13 @@ pub(crate) fn failing_generator_in_parallel(span: Span) -> Diagnostic {
     Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
 }
 
+/// A `with` whose block gives a generator that can fail: it's held while the source's own code
+/// runs, where its failure can't pass up as it says.
+pub(crate) fn failing_generator_from_a_with(span: Span) -> Diagnostic {
+    let message = "a `with` can't give a generator that can fail as its value";
+    Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
+}
+
 /// `except` on an arrow function's call whose value holds a generator that can fail: the arrow's
 /// `?` counted that failure as the arrow's own, and `except` leaves it nowhere to go here.
 pub(crate) fn except_on_an_arrow_giving_one(span: Span) -> Diagnostic {
@@ -522,7 +536,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         )),
         (Type::Iterator(_, None), Type::Iterator(_, Some(_))) => diagnostic.with_help(FAILING_GENERATOR_HELP),
         (Type::Arrow(..), Type::Function(key)) => {
-            let name = key.rsplit('.').next().unwrap_or(key);
+            let name = own_name(key);
             diagnostic.with_help(format!(
                 "`{name}` has to take and give back what {} says, with no `ref` parameter or type parameters of its own",
                 a(expected)

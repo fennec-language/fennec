@@ -1,0 +1,132 @@
+# A `with` gives the value on its block's last line, wherever a block gives one: a `match` case, a
+# `lock`, the end of a function. The source's own code after its `lend` runs first.
+
+error Refused:
+    n: int
+
+enum Color:
+    Red
+    Named(name: str)
+
+def opened(n: int, out: Stdout) -> with int fails Refused:
+    if n > 5: fail Refused(n)
+    lend n except:
+        out.print("undone", n)
+    out.print("closed", n)
+
+def doubled(items: list[int], ref log: list[str]) -> with list[int]:
+    held = [item * 2 for item in items]
+    lend held
+    log.append(f"{held}")
+
+# In a `match` case: a value, an optional's `None`, and one from a `with` inside another.
+def sized(n: int, out: Stdout) -> int? fails Refused:
+    found = match n:
+        case 1:
+            with opened(n, out)? as held:
+                None if held == 1 else held
+        case 2:
+            with opened(n, out)? as first:
+                with opened(first + 1, out)? as second:
+                    first + second
+        case _: n
+    return found
+
+# Some ways through the block give a value, and some leave.
+def listed(n: int, ref log: list[str], out: Stdout) -> list[str] fails Refused:
+    words: list[str] = match n:
+        case 1:
+            with doubled([n, n], ref log) as ref twice:
+                twice.append(9)
+                if len(log) > 0: return ["early"]
+                [f"{twice}", "x"]
+        case 2:
+            with opened(n, out)? as held:
+                if held == 2: fail Refused(held)
+                []
+        case _: []
+    return log + words
+
+# In a loop, where the block can leave the round or the loop.
+def colors(n: int, out: Stdout) -> str fails Refused:
+    mut text = ""
+    for i in range(3):
+        color: Color = match i:
+            case 0:
+                with opened(i, out)? as held:
+                    if n == held: continue
+                    .Red
+            case 1:
+                with opened(i, out)? as held:
+                    if n == held:
+                        break
+                    elif n == 2:
+                        .Named("two")
+                    else:
+                        .Red
+            case _: .Named(f"n{i}")
+        text += f"{color} "
+    return text
+
+# As the last line of a `lock`, of a generic function's case, and of an `except` block's `match`.
+def locked(n: int, out: Stdout) -> int fails Refused:
+    shared count = n
+    total = lock ref count:
+        with opened(count, out)? as held:
+            count += held
+            count * 10
+    return total
+
+def passed[T](item: T, n: int, out: Stdout) -> T fails Refused:
+    kept = match n:
+        case 1:
+            with opened(n, out)? as _:
+                item
+        case _: item
+    return kept
+
+# What's given can be `None` alone, or a type parameter's own optional.
+def missing(n: int, out: Stdout) -> str? fails Refused:
+    word: str? = match n:
+        case 1:
+            with opened(n, out)? as _:
+                None
+        case _: "here"
+    return word
+
+def mended(n: int, out: Stdout) -> int fails Refused:
+    return refused(n) except Refused(size):
+        match size:
+            case 9:
+                with opened(4, out)? as four:
+                    four + size
+            case _: 0
+
+def refused(n: int) -> int fails Refused:
+    fail Refused(n)
+
+# At the end of a function, a `match` that leaves in every case is what the function gives.
+def last(n: int, out: Stdout) -> int fails Refused:
+    with opened(n, out)? as held:
+        match held:
+            case 0: return 0
+            case 1: fail Refused(held)
+            case _: return held * 100
+
+def main(stdout: Stdout) fails Refused:
+    stdout.print(sized(1, stdout)?, sized(2, stdout)?, sized(3, stdout)?)
+    mut log = list[str]()
+    stdout.print(listed(1, ref log, stdout)?, log)
+    stdout.print(listed(1, ref log, stdout)?, log)
+    _ = listed(2, ref log, stdout) except Refused(n):
+        stdout.print("refused", n)
+        []
+    none: int? = None
+    stdout.print(missing(1, stdout)?, missing(2, stdout)?, passed(none, 1, stdout)?)
+    for n in range(3):
+        stdout.print(colors(n, stdout)?)
+    stdout.print(locked(3, stdout)?, passed("a", 1, stdout)?, passed([2.5], 2, stdout)?)
+    stdout.print(mended(9, stdout)?, last(0, stdout)?, last(2, stdout)?)
+    _ = last(1, stdout) except Refused(n):
+        stdout.print("refused", n)
+        0

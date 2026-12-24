@@ -609,7 +609,7 @@ fn a_named_function_goes_where_its_function_type_is_written() {
         problems(program),
         [
             "`f` should be a (int) -> int, but this is a (int, int) -> int @ add",
-            "`touch` should be a (int) -> nothing, but this is a function @ bump",
+            "`bump` takes `ref n`, so it can't be held as a value @ bump",
         ]
     );
 }
@@ -666,6 +666,86 @@ fn what_has_no_value_to_hold_isnt_kept_or_shown() {
             "`done` would hold nothing: what it calls gives back nothing @ risky(False)?",
             "`same` has type parameters, so it can't be held as a value @ same",
             "`bump` takes `ref total`, so it can't be held as a value @ bump",
+        ]
+    );
+}
+
+/// One that can't be held is refused wherever it would be, not only where it's given a name: in a
+/// list, a struct, either side of an `if`, or passed to a function that takes any type. Called by
+/// its name, it's fine.
+#[test]
+fn a_function_that_cant_be_held_goes_nowhere_as_a_value() {
+    let program = "
+        struct Box[T]:
+            value: T
+
+        def bump(ref at: int) -> int:
+            at += 1
+            return at
+
+        def same[T](value: T) -> T:
+            return value
+
+        def lent(n: int) -> with int:
+            lend n
+
+        def doubled(n: int) -> int:
+            return n * 2
+
+        def main(stdout: Stdout):
+            mut at = 1
+            def nested(ref to: int):
+                to += 1
+            nested(ref at)
+            with lent(same(bump(ref at))) as held:
+                stdout.print(held, same(doubled)(1), [doubled][0](2), Box(doubled).value(3))
+            {line}
+    ";
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&program.replace("{line}", "pass")), empty);
+    let bump = "`bump` takes `ref at`, so it can't be held as a value @ bump";
+    let generic = "`same` has type parameters, so it can't be held as a value @ same";
+    let source = "`lent` is a `with` source, so it can't be held as a value @ lent";
+    for (line, said) in [
+        ("stdout.print([bump][0](ref at))", vec![bump]),
+        ("stdout.print(same(bump)(ref at))", vec![bump]),
+        ("stdout.print((bump if at == 1 else bump)(ref at))", vec![bump, bump]),
+        ("stdout.print([step(ref at) for step in [bump]])", vec![bump]),
+        ("same(nested)(ref at)", vec!["`nested` takes `ref to`, so it can't be held as a value @ nested"]),
+        ("stdout.print([same][0](1))", vec![generic]),
+        ("stdout.print(len({'a': same}))", vec![generic]),
+        ("kept: list[(int) -> int] = [same]", vec![generic]),
+        ("kept = lent", vec![source]),
+        ("with same(lent)(1) as held: stdout.print(held)", vec![source]),
+        ("with [lent][0](1) as held: stdout.print(held)", vec![source]),
+    ] {
+        assert_eq!(problems(&program.replace("{line}", line)), said, "{line}");
+    }
+}
+
+/// What gives nothing isn't kept through an `if` or a `match` either, and has no `None` for an
+/// `else` to stand in for.
+#[test]
+fn nothing_isnt_kept_through_what_picks_it() {
+    let program = "
+        def main(stdout: Stdout):
+            at = 1
+            stdout.print(1) if at == 1 else stdout.print(2)
+            _ = stdout.print(1) if at == 1 else stdout.print(2)
+            picked = (stdout.print(1) if at == 1 else stdout.print(2))
+            matched = match at:
+                case 1: stdout.print(1)
+                case _: stdout.print(2)
+            stdout.print(3) else stdout.print(4)
+    ";
+    let said = problems(program);
+    let said: Vec<&str> = said.iter().filter_map(|said| said.split(" @ ").next()).collect();
+    assert_eq!(
+        said,
+        [
+            "`picked` would hold nothing: what it calls gives back nothing",
+            "`matched` would hold nothing: what it calls gives back nothing",
+            "this gives nothing back, so it has no `else`",
         ]
     );
 }

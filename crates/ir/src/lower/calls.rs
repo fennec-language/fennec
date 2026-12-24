@@ -465,6 +465,7 @@ impl Lowering<'_> {
             _ => callee,
         };
         let mut write_backs = Vec::new();
+        let mut fitted = None;
         let dest;
         if let Some((mut name, object, changes)) = self.builtin(callee) {
             self.shown_by_failing(&name, object)?;
@@ -504,9 +505,11 @@ impl Lowering<'_> {
                 }
             }
         } else {
-            let (function, values, lock) =
+            let (function, values, lock, gives) =
                 self.direct((callee, args), keep.as_ref(), &mut write_backs, span)?;
-            dest = keep.map(|ty| self.temporary(ty));
+            // A generic function given one that gives nothing gives back `None` for it.
+            fitted = keep.clone().filter(|keep| *keep != gives && none_for_nothing(keep) == gives);
+            dest = if fitted.is_some() { Some(gives) } else { keep }.map(|ty| self.temporary(ty));
             // A generic intrinsic's copy, like `intrinsics.id_slot[Unit]`, is still the intrinsic.
             let intrinsic = function.split_once('[').map_or(function.as_str(), |(base, _)| base);
             if self.context.intrinsics.contains(intrinsic) {
@@ -534,7 +537,14 @@ impl Lowering<'_> {
             }
         }
         self.write_back(write_backs, span)?;
-        Ok(dest)
+        self.given_as(dest, fitted, span)
+    }
+
+    /// What a call gave, made the type its caller has of it, when that's another.
+    fn given_as(&mut self, given: Option<LocalId>, to: Option<Type>, span: Span) -> Lowered<Option<LocalId>> {
+        let (Some(to), Some(local)) = (to, given) else { return Ok(given) };
+        let value = self.coerce(Operand::Local(local), &to, span)?;
+        Ok(Some(self.in_local(value, &to, span)))
     }
 
     /// `sorted(items, reverse=r)` and `items.sort(reverse=r)`, with or without `key=`, as Python
@@ -993,7 +1003,7 @@ impl Lowering<'_> {
         keep: Option<&Type>,
         write_backs: &mut Vec<WriteBack>,
         span: Span,
-    ) -> Lowered<(String, Vec<Operand>, Option<Lock>)> {
+    ) -> Lowered<(String, Vec<Operand>, Option<Lock>, Type)> {
         let (key, object) = match &callee.kind {
             _ if let Some(found) = self.tuple_saved(callee) => found?,
             _ if self.std_member(callee).is_some() => (self.std_member(callee).unwrap_or_default(), None),
@@ -1071,7 +1081,7 @@ impl Lowering<'_> {
             }
         }
         let values: Option<Vec<Operand>> = values.into_iter().collect();
-        Ok((function, values.ok_or("a parameter has no argument")?, lock))
+        Ok((function, values.ok_or("a parameter has no argument")?, lock, signature.returns))
     }
 
     /// What a method is called on, read before its arguments into `reads`, which copies it back
@@ -1362,4 +1372,10 @@ const LOWERED: [&str; 9] = [
 /// Whether `value` names the local that the method it's given to is called on and changes.
 fn is_what_changes(value: &Expr, changed: Option<&str>) -> bool {
     changed.is_some_and(|name| matches!(&value.kind, ExprKind::Name(given) if given == name))
+}
+
+/// A type with `None` for each part that gives nothing: what a generic function gives back where
+/// `ty` is what its caller has of it.
+pub(super) fn none_for_nothing(ty: &Type) -> Type {
+    ty.replaced(&mut |part| (*part == Type::Unit).then_some(Type::None))
 }

@@ -113,12 +113,7 @@ impl Lowering<'_> {
                 self.emit(InstKind::MakeSome { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
-            Type::Result(ok, _) => {
-                let value = self.coerced_inside(value, ok, span)?;
-                let dest = self.temporary(to.clone());
-                self.emit(InstKind::MakeOk { dest, value: Some(value) }, span);
-                Ok(Operand::Local(dest))
-            }
+            Type::Result(ok, _) => self.as_result(value, (&from, ok, to), span),
             // A member where its union goes, tagged with which member it is.
             Type::Union(members) if let Some(member) = members.iter().position(|member| *member == from) => {
                 let dest = self.temporary(to.clone());
@@ -176,6 +171,44 @@ impl Lowering<'_> {
             }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
+    }
+
+    /// A value as a result that didn't fail. A result of `None`, which a generic gives back for a
+    /// function that gives nothing or fails, is a result of nothing as it is: its failure, or not.
+    fn as_result(
+        &mut self,
+        value: Operand,
+        (from, ok, to): (&Type, &Type, &Type),
+        span: Span,
+    ) -> Lowered<Operand> {
+        if let Type::Result(held, error) = from
+            && (&**held, ok) == (&Type::None, &Type::Unit)
+        {
+            return Ok(self.result_of_nothing(value, (error, to), span));
+        }
+        let value = self.coerced_inside(value, ok, span)?;
+        let dest = self.temporary(to.clone());
+        self.emit(InstKind::MakeOk { dest, value: Some(value) }, span);
+        Ok(Operand::Local(dest))
+    }
+
+    /// A result of `None` as a result of nothing: its failure, or success.
+    fn result_of_nothing(&mut self, value: Operand, (error, to): (&Type, &Type), span: Span) -> Operand {
+        let dest = self.temporary(to.clone());
+        let failed = self.temporary(Type::Bool);
+        self.emit(InstKind::IsErr { dest: failed, value: value.clone() }, span);
+        let (wrong, fine, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(failed), then: wrong, otherwise: fine });
+        self.current = wrong;
+        let held = self.temporary(error.clone());
+        self.emit(InstKind::GetErr { dest: held, value }, span);
+        self.emit(InstKind::MakeErr { dest, error: Operand::Local(held) }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = fine;
+        self.emit(InstKind::MakeOk { dest, value: None }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = join;
+        Operand::Local(dest)
     }
 
     /// A value made to fit what an optional or a result holds, of exactly that type, which one is
@@ -422,6 +455,9 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<Operand> {
         match (from, read) {
+            // A `() -> T` a generic type holds, where the `T` is what gives nothing: it's held as
+            // giving `None`.
+            (from, read) if super::calls::none_for_nothing(&read) == *from => self.coerce(value, &read, span),
             // A local given a function by name holds it as a closure. An optional a check has
             // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
             // goes it's the `T?` inside, so its `None` is kept apart from the `T??`'s own
@@ -663,6 +699,11 @@ impl Lowering<'_> {
         let ty = self.ty(expr)?;
         let value = self.expr(value)?;
         let held = type_in(&self.locals, &value).ok_or("a value has no type")?;
+        // `except` handles only a failure, and in a generic's copy given a function that can't fail
+        // there's none: a `None` it gives is its value.
+        if matches!(expr.kind, ExprKind::Else { except: true, .. }) && !matches!(held, Type::Result(..)) {
+            return self.coerce(value, &ty, span);
+        }
         let missing = self.temporary(Type::Bool);
         match &held {
             Type::Optional(_) => self.emit(InstKind::IsNone { dest: missing, value: value.clone() }, span),

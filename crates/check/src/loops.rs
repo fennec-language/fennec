@@ -27,7 +27,7 @@ type Step = Option<String>;
 /// A place: a name and the steps after it, like `xs[i].hp`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
-    root: String,
+    pub(crate) root: String,
     steps: Vec<Step>,
 }
 
@@ -195,12 +195,12 @@ struct Loops<'c, 's> {
     problems: Vec<Diagnostic>,
 }
 
-/// Checks a function's loops, reporting each change to what a loop goes over.
-pub(crate) fn check_function(
+/// Checks a body's loops, reporting each change to what a loop goes over.
+pub(crate) fn check_body(
     checker: &Checker,
     settled: &mut Settled,
     key: &str,
-    def: &FnDef,
+    stmts: &[Stmt],
 ) -> Vec<Diagnostic> {
     let mut loops = Loops {
         checker,
@@ -213,16 +213,16 @@ pub(crate) fn check_function(
         names: RefNames::default(),
         problems: Vec::new(),
     };
-    loops.loops_in(&def.body, checker.typed.get(key));
-    loops.local_refs_in(&def.body, checker.typed.get(key));
+    loops.loops_in(stmts, checker.typed.get(key));
+    loops.local_refs_in(stmts, checker.typed.get(key));
     // What a `with` source changes after its `lend` comes after the block once that's written in,
     // where nothing written in the block is called by its name.
     if !checker.again {
-        loops.nested_reads_in(&def.body, checker.typed.get(key));
+        loops.nested_reads_in(stmts, checker.typed.get(key));
     }
-    loops.ref_cases_in(&def.body, checker.typed.get(key));
-    loops.generators_in(&def.body, checker.typed.get(key));
-    let (placed, names) = crate::ref_names::as_places(&def.body);
+    loops.ref_cases_in(stmts, checker.typed.get(key));
+    loops.generators_in(stmts, checker.typed.get(key));
+    let (placed, names) = crate::ref_names::as_places(stmts);
     loops.names = names;
     loops.arguments_changing_their_call(&placed, checker.typed.get(key));
     loops.problems
@@ -1022,7 +1022,7 @@ fn mentions(stmt: &Stmt, name: &str) -> bool {
 
 /// Each name some statements give a new value, as `count = 2` or `count += 1` does, as a place
 /// of the whole name, with where. A nested function's own statements are its own.
-fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
+pub(crate) fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
     for stmt in stmts {
         if let StmtKind::Assign { target, .. } = &stmt.kind
             && stmt.kind.local_ref().is_none()

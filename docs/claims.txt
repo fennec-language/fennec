@@ -63,8 +63,8 @@ dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.f
 same-goes-for-optional-keys | refused | docs/claims/optional-in-dict-or-set-refused.fen
 match-takes-every-value-what | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-with-if-might-not | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
-generator-used-once | refused | docs/claims/generator-used-once-refused.fen
-passing-function-loops-over-one | refused | docs/claims/generator-used-once-refused.fen
+generator-used-once | refused | docs/claims/generator-used-once-refused.fen crates/check/tests/once.rs::a_test_is_held_to_what_a_body_is crates/check/tests/constants.rs::a_constant_holds_no_generator
+passing-function-loops-over-one | refused | docs/claims/generator-used-once-refused.fen crates/check/tests/once.rs::a_generator_named_any_way_is_used_once
 second-use-compiler-cant-see | runs | docs/claims/generator-used-again-in-a-loop.fen
 generator-can-fail-got-with | runs | docs/claims/generator-that-can-fail.fen
 there-can-named-built-another | runs | docs/claims/generator-that-can-fail.fen
@@ -268,6 +268,7 @@ generic-function-using-def-saved | runs | docs/claims/source-in-an-interface.fen
 method-cant-call-one-as | refused | docs/claims/method-calling-an-interfaces-source-refused.fen crates/check/tests/lent.rs::an_interfaces_source_runs_from_a_generic_function_not_a_method
 source-cant-lend-while-holds | refused | docs/claims/source-that-lends-badly-refused.fen crates/check/tests/shared.rs::a_source_cant_lend_inside_a_lock
 opening-file-inside-lock-fine | runs | docs/claims/printing-and-files-inside-a-lock.fen
+source-written-outside-any-other | refused | crates/check/tests/lent.rs::a_function_inside_another_is_no_source crates/check/tests/calls.rs::a_function_that_cant_be_held_goes_nowhere_as_a_value
 for-conn-in-parallel-server | runs | crates/fennec/tests/parallel.rs::a_native_server_runs_each_connection_as_its_own_task
 plain-loop-not-for-ref | refused | docs/claims/for-ref-over-a-server-refused.fen
 generator-cant-lend-items-there | refused | docs/claims/generator-cant-lend-refused.fen
@@ -434,7 +435,7 @@ reason-say-something-expect-compile | refused | examples/errors/expect_without_r
 try-isnt-keyword | refused | examples/errors/try_except.fen
 reserved-only-try-can-compile | refused | examples/errors/try_except.fen
 t-fails-e-made-only | refused | crates/check/tests/errors.rs::ok_err_and_result_are_refused_with_what_to_write
-what-can-fail-never-plain | refused | docs/claims/failure-never-a-plain-value-refused.fen docs/claims/failure-compared-or-handed-on-refused.fen crates/check/tests/errors.rs::what_can_fail_is_never_a_plain_value
+what-can-fail-never-plain | refused | docs/claims/failure-never-a-plain-value-refused.fen docs/claims/failure-compared-or-handed-on-refused.fen crates/check/tests/errors.rs::what_can_fail_is_never_a_plain_value crates/check/tests/constants.rs::what_can_fail_is_no_part_of_a_constant
 expect-reason-assert-fails-read | runs | crates/fennec/tests/cli.rs::an_assert_that_something_fails_says_what_really_happened docs/claims/expect-crashes-with-its-reason.fen
 there-no-exit | refused | examples/errors/exit.fen
 fail-out-main-prints-failure | runs | docs/claims/main-may-leave-out-fails.fen crates/fennec/tests/executables.rs::programs_whose_main_fails_end_with_one_saying_why
@@ -451,6 +452,7 @@ let-one-piece-fail-alone | runs | docs/claims/failure-out-of-a-parallel-loop.fen
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively crates/fennec/tests/parallel.rs::a_break_out_of_a_stream_lets_its_running_chunks_finish_and_starts_no_more crates/fennec/tests/parallel.rs::an_item_that_fails_cuts_a_stream_short
 return-in-round-written-as | refused | docs/claims/parallel-return-in-a-round-refused.fen crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
+round-cant-change-what-outside | refused | crates/check/tests/mutation.rs::no_parallel_round_changes_what_is_outside_it
 continue-ends-round-other-rounds | runs | docs/claims/parallel-reads-what-it-loops-over.fen
 not-built-yet-loop-over | not built
 each-connection-server-lends-closes | runs | crates/fennec/tests/llvm/servers.rs::a_servers_rounds_continue_and_break_natively
@@ -554,6 +556,7 @@ function-field-holds-called-as | runs | docs/claims/functions-in-fields.fen
 one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims/functions-in-fields-refused.fen
 type-method-cant-take-name | refused | docs/claims/functions-in-fields-refused.fen
 function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
+function-goes-where-its-type | refused | crates/check/tests/calls.rs::a_function_that_cant_be_held_goes_nowhere_as_a_value crates/check/tests/generics.rs::functions_of_one_type_go_in_one_list_or_dict
 value-shown-name-type-written | runs | docs/claims/shown-with-no-type-arguments.fen
 abs-builtin-same-way-abs | runs | docs/claims/builtins-call-a-types-own.fen
 not-built-yet-abs-x | not built

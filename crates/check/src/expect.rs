@@ -638,6 +638,9 @@ impl FnCx<'_> {
     /// a generic struct does, so `.Picked(7)` where a `Choice[u8]` goes holds a `u8`.
     fn case_where(&mut self, (case, at): (&str, Span), args: &[Arg], expected: &Type, span: Span) -> Type {
         let owner = self.case_owner(case, expected, at);
+        if owner.is_none() && self.generic_with_case(expected, case).is_none() {
+            self.one_enum_meant(case, at);
+        }
         self.case_of(owner.as_deref(), case, args, expected, span)
     }
 

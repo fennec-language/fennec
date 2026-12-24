@@ -5928,6 +5928,18 @@ fn a_stop_beside_more_than_it_is_refused() {
     }
 }
 
+/// A run given up over something the oracle doesn't model says what it was, whichever of its
+/// threads ends first. Each waits for another here, and one woken before the reason was noted ended
+/// the run with none, up to once in 40 runs.
+#[test]
+fn a_run_given_up_says_why_every_time() {
+    let why = "a `parallel` round that stops the call after the rounds after it ran beside it";
+    let (rest, _) = STOPPING_REFUSED.into_iter().find(|(_, said)| *said == why).unwrap();
+    for _ in 0..20 {
+        assert_eq!(stopping(rest).1, Ended::Unsupported(why.to_owned()));
+    }
+}
+
 /// How a block ends that its task's failure doesn't end: by its own crash, or by a send to another
 /// channel that's closed, each of which stops its waiting task, or with nothing wrong, where its
 /// task's own block failed and the task went on. The last has two stops one after the other, the

@@ -1,0 +1,91 @@
+# A constant, a field's default and a `where` rule can hold a `match` whose cases do what any block
+# does: open a `with`, hold a `lock`, change a `ref` case, write a function of their own.
+
+error Off:
+    Not
+
+enum Pick:
+    One(at: int)
+    Two
+
+def raised(n: int) -> with int:
+    lend n + 1
+
+def guarded(n: int) -> with int:
+    held = n
+    lend held except:
+        _ = str(held)
+    _ = str(held + 1)
+
+def ready(n: int) -> int fails Off:
+    if n > 5: fail .Not
+    return n
+
+SIZE = match 1:
+    case 1:
+        mut total = 0
+        for i in range(3):
+            with raised(i) as got:
+                if got == 1: continue
+                total += got
+        total
+    case _: 0
+
+SHARED = match SIZE:
+    case 5:
+        shared count = 3
+        for i in range(4):
+            lock ref count:
+                count += i
+        lock count:
+            count
+    case _: 0
+
+READY = ready(9) except .Not:
+    match SIZE:
+        case 5:
+            with guarded(9) as got:
+                got * 2
+        case _: 1
+
+struct Box:
+    side: int where match side:
+        case 0: False
+        case _:
+            with raised(side) as got:
+                got > 1
+    area = match SHARED:
+        case 9:
+            def squared(n: int) -> int:
+                return n * n
+            squared(4)
+        case _: 0
+    label = match SIZE:
+        case 5:
+            def squared(text: str) -> str:
+                return text + text
+            squared("ab")
+        case _: ""
+
+struct Kept[T]:
+    item: T
+    at: int = match READY:
+        case 18:
+            mut pick: Pick = .One(3)
+            match pick:
+                case .One(ref at): at += 1
+                case .Two: pass
+            match pick:
+                case .One(at): at
+                case .Two: 0
+        case _: 0
+
+BOXES = [Box(1), Box(2, area=7)]
+
+def main(stdout: Stdout):
+    stdout.print(SIZE, SHARED, READY)
+    stdout.print(BOXES)
+    stdout.print(Kept("a"), Kept([2.5], at=1))
+
+test "the same in a test":
+    assert Box(3).area + SIZE == 21

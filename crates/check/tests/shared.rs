@@ -1423,7 +1423,7 @@ fn a_generator_isnt_handed_to_a_task_or_a_shared_value_yet() {
 
 /// A `shared` value holds a `def` as its function type, so any other that takes and gives back the
 /// same can go there too. One with a type parameter or a `ref` parameter has no function type, and
-/// is refused where it's held, saying what to write.
+/// is refused as it is anywhere else it's held.
 #[test]
 fn a_shared_value_holds_a_def_as_its_function_type() {
     let program = |first: &str| {
@@ -1435,13 +1435,9 @@ fn a_shared_value_holds_a_def_as_its_function_type() {
     };
     let fine = program("one").replace("held.clear()", "held.append(two)");
     assert_eq!(problems(&fine), Vec::<String>::new());
-    for name in ["same", "grown"] {
-        let said = problems(&program(name));
-        let wanted = format!(
-            "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter @ [{name}]"
-        );
-        assert_eq!(said, [wanted]);
-        assert_eq!(helps(&program(name)), ["wrap it in an arrow that has neither, and calls it"]);
+    for (name, why) in [("same", "has type parameters"), ("grown", "takes `ref items`")] {
+        let wanted = format!("`{name}` {why}, so it can't be held as a value @ {name}");
+        assert_eq!(problems(&program(name)), [wanted]);
     }
 }
 
@@ -1821,7 +1817,7 @@ fn a_shared_value_made_empty_holds_whats_put_in_it() {
     );
     assert_eq!(
         problems(&program("[]", "held.append(same)")),
-        ["a `shared` value can't hold `same`, which has a type parameter or a `ref` parameter @ []"]
+        ["`same` has type parameters, so it can't be held as a value @ same"]
     );
     assert_eq!(
         helps(&program("[]", "stdout.print(len(held))")),
@@ -1837,4 +1833,83 @@ fn a_plain_value_where_a_shared_one_goes_says_how_to_make_one() {
         ["a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
           `shared scores = ...`, and give that name here"]
     );
+}
+
+/// The program each call below is made in: what they call keeps what it's given in a `shared` value
+/// or gives it to a task, through a method, a nested function or another generic function.
+const KEEPING: &str = r"from std.concurrent import Crashed
+
+def numbers() -> Iterator[int]:
+    yield 1
+
+struct Held[T]:
+    item: T
+
+    def keep(self) -> shared list[T]:
+        shared kept = [self.item]
+        return kept
+
+struct Holder:
+    made: Iterator[int]
+
+def outer[U](item: U) -> shared list[U]:
+    def inner() -> shared list[U]:
+        return Held(item).keep()
+    return inner()
+
+def in_task[T](item: T) -> int fails Crashed:
+    shared count = 0
+    with launch(() => counted(item, count))?:
+        pass
+    lock count: return count
+
+def counted[T](item: T, count: shared int):
+    lock ref count: count += len([item])
+
+def gives_function[T](run: (T) -> int, stdout: Stdout) fails Crashed:
+    with launch(() => stdout.print(1 if run is not None else 2))?:
+        pass
+
+def takes(items: Iterator[int]) -> int:
+    return sum(items)
+
+def main(stdout: Stdout) fails Crashed:
+";
+
+/// In a generic function `T` may turn out to be a generator, which neither a `shared` value nor a
+/// task can take: the call that makes it one is refused. The first stopped the build, and the second
+/// stopped the program as it ran.
+#[test]
+fn a_generic_function_keeps_no_generator_where_a_task_reaches() {
+    let kept = |name: &str, param: &str, ty: &str, at: &str| {
+        vec![format!(
+            "`{name}` keeps what it's given in a `shared` value, which can't hold a generator yet: here its `{param}` is `{ty}` @ {at}"
+        )]
+    };
+    let line = |line: &str| problems(&format!("{KEEPING}    {line}\n"));
+    for (call, name, param, ty) in [
+        ("Held(numbers()).keep()", "Held.keep", "T", "Iterator[int]"),
+        ("outer(numbers())", "outer", "U", "Iterator[int]"),
+        ("outer(Holder(numbers()))", "outer", "U", "Holder"),
+        ("outer([numbers()])", "outer", "U", "list[Iterator[int]]"),
+    ] {
+        assert_eq!(
+            line(&format!("made = {call}\n    lock made as held: stdout.print(len(held))")),
+            kept(name, param, ty, call)
+        );
+    }
+    assert_eq!(
+        line("stdout.print(in_task(numbers())?)"),
+        [
+            "`in_task` gives a task what it's given, and a task can't take a generator from around it yet: here its `T` is `Iterator[int]` @ in_task(numbers())"
+        ]
+    );
+    // What holds none goes, and so does a function that only takes one.
+    for fine in [
+        "made = outer(3)\n    lock made as held: stdout.print(held)",
+        "stdout.print(in_task([3])?)",
+        "gives_function(takes, stdout)?",
+    ] {
+        assert_eq!(line(fine), Vec::<String>::new(), "{fine}");
+    }
 }

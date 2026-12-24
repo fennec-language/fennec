@@ -139,6 +139,10 @@ impl Checker {
         if self.program.takes_lock(ty) {
             return ty.type_name().map(str::to_owned);
         }
+        // A function that takes what's `shared` holds none itself.
+        if let Type::Arrow(_, returns) = ty {
+            return self.shared_inside(returns, seen);
+        }
         for child in ty.children() {
             if let Some(found) = self.shared_inside(&child.clone(), seen) {
                 return Some(found);
@@ -538,14 +542,20 @@ impl FnCx<'_> {
         self.push(false);
         if let ([value], [_, _, ..]) = (items.as_slice(), names) {
             self.split_lent(value, types.first().unwrap_or(&Type::Unknown), names, body);
-            let flow = self.stmts(body, used);
-            self.pop();
-            self.lock = outer;
-            self.locked_types = outer_types;
-            return flow;
+        } else {
+            self.declare_with_names(names, types, &items, body);
         }
-        self.declare_with_names(names, types, &items, body);
         let flow = self.stmts(body, used);
+        // A field's default is looked at for its type first, when less may be known, so what the
+        // last look says is what counts.
+        if used && !flow.exits && !matches!(flow.ty, Type::Unit) {
+            self.checker.with_values.insert((at.start, at.end), flow.ty.clone());
+            let span = body.last().map_or(at, |last| last.span);
+            let held = crate::function::PendingGenerator::Held { ty: flow.ty.clone(), span };
+            self.pending_generators.push(held);
+        } else {
+            self.checker.with_values.remove(&(at.start, at.end));
+        }
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;

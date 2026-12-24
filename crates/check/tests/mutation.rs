@@ -604,6 +604,72 @@ fn a_parallel_loop_cant_change_names_outside_it() {
     );
 }
 
+/// Whatever way a round changes something from outside it: through a field, an item, a method of
+/// the program's own, a `ref` argument, or a comprehension inside it. A comprehension over
+/// `parallel` has the same rounds, in its item, its key and its `if`, and gave a wrong answer:
+/// each round changed a copy, so the change was lost.
+#[test]
+fn no_parallel_round_changes_what_is_outside_it() {
+    let held = "
+        struct Bag:
+            many: list[int]
+
+            def take(ref self) -> int:
+                return self.many.pop() else 0
+
+        def bump(ref at: int, by: int) -> int:
+            at += by
+            return at
+
+        def main(stdout: Stdout):
+            mut xs = [1, 2]
+            mut at = 1
+            mut bag = Bag(many=[1, 2])
+            mut names = {1: 'a'}
+            {line}
+            stdout.print(xs, at, bag, names)
+    ";
+    let looped = [
+        ("_ = bag.many.pop()", "bag", "bag.many"),
+        ("_ = bag.take()", "bag", "bag"),
+        ("bag.many[0] = n", "bag", "bag.many[0]"),
+        ("_ = [bump(ref at, k) for k in range(2)]", "at", "at"),
+        ("_ = [xs.pop() for _ in parallel(range(2))]", "xs", "xs"),
+    ];
+    for (body, name, at) in looped {
+        let what = if body.contains("parallel") { "comprehension" } else { "loop" };
+        let program = held.replace("{line}", &format!("for n in parallel(range(2)): {body}"));
+        let said = format!("a `parallel` {what} can't change `{name}`, which is outside it @ {at}");
+        assert_eq!(problems(&program), [said], "{body}");
+    }
+    let made = [
+        ("[xs.pop() for n in parallel(range(2))]", "xs", "xs"),
+        ("[bag.take() for n in parallel(range(2))]", "bag", "bag"),
+        ("[bump(ref bag.many[0], n) for n in parallel(range(2))]", "bag", "bag.many[0]"),
+        ("[n for n in parallel(range(2)) if bump(ref at, n) > 1]", "at", "at"),
+        ("{n: bump(ref at, n) for n in parallel(range(2))}", "at", "at"),
+        ("{bump(ref at, n) for n in parallel(range(2))}", "at", "at"),
+        ("{n: names.pop(n) else '' for n in parallel(range(2))}", "names", "names"),
+        ("sum(bump(ref at, n) for n in parallel(range(2)))", "at", "at"),
+        ("[[bump(ref at, k) for k in range(2)] for n in parallel(range(2))]", "at", "at"),
+    ];
+    for (value, name, at) in made {
+        let program = held.replace("{line}", &format!("stdout.print({value})"));
+        let said = format!("a `parallel` comprehension can't change `{name}`, which is outside it @ {at}");
+        assert_eq!(problems(&program), [said], "{value}");
+    }
+    // What a round made is its own to change, and what isn't over `parallel` runs in turn.
+    let empty: [&str; 0] = [];
+    for value in
+        ["[[bump(ref at, k) for k in range(2)] for n in range(2)]", "[at + n for n in parallel(range(2))]"]
+    {
+        let program = held.replace("{line}", &format!("stdout.print({value})"));
+        assert_eq!(problems(&program), empty, "{value}");
+    }
+    let own = "for n in parallel(range(2)):\n                mut own = [n]\n                own.append(n)\n                stdout.print(own.pop())";
+    assert_eq!(problems(&held.replace("{line}", own)), empty);
+}
+
 /// `parallel` runs its rounds at once, so a round can't leave the function, with `return` or
 /// `yield`, as a statement, in a nested block or in an `except` arm, and a `for ref` round can't
 /// read what it goes over. A function or arrow function written in a round has its own `return`,

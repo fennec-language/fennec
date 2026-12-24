@@ -1,0 +1,54 @@
+# A type of the program's own is saved and loaded as any is, whatever it's called: a name the
+# standard library gives a type of its own, one it never saves among them, means the program's.
+from std import json
+
+struct Cell:
+    text: str
+
+struct Table:
+    rows: list[list[Cell]]
+    name = "sheet"
+
+# std's `Secret` is never saved, and its `Reader` and `Writer` are what a file is read through.
+struct Secret:
+    door: int
+
+enum Writer:
+    Nobody
+    Person(name: str)
+
+struct Reader:
+    seen: dict[str, int]
+
+# What std's own code saves through.
+struct Serializer:
+    kept: Secret
+
+struct Deserializer:
+    from_: Writer
+
+# Used, and never saved.
+struct Database:
+    tables: dict[str, Table]
+
+struct Book:
+    table: Table
+    writer: Writer
+    reader: Reader
+    serializer: Serializer
+    deserializer: Deserializer
+
+def main(stdout: Stdout) fails ParseError:
+    book = Book(
+        table=Table(rows=[[Cell("a"), Cell("b")], []]),
+        writer=.Person("Ada"),
+        reader=Reader(seen={"page": 3}),
+        serializer=Serializer(kept=Secret(door=7)),
+        deserializer=Deserializer(from_=.Nobody),
+    )
+    text = json.dumps(book, indent=2)
+    stdout.print(text)
+    again = json.loads[Book](text)?
+    stdout.print(again == book, again.writer, again.serializer)
+    database = Database(tables={"first": book.table})
+    stdout.print(database)

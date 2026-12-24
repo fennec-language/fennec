@@ -32,6 +32,26 @@ pub fn each_function<'a>(module: &'a Module, look: &mut dyn FnMut(&'a FnDef)) {
     }
 }
 
+/// The statements of each outermost `match` case in the values a module writes outside its functions
+/// and tests, as `visit::blocks_mut` reaches them: a constant's, a field's default and a `where`
+/// rule. What a function's body is held to, these are too.
+pub fn value_blocks(module: &Module) -> Vec<&[Stmt]> {
+    let mut found = Vec::new();
+    for item in &module.items {
+        match item {
+            Item::Const { value, .. } => found.extend(all_cases(value)),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
+                let fields = def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields));
+                for value in fields.flat_map(|field| field.default.iter().chain(&field.rule)) {
+                    found.extend(all_cases(value));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Calls `look` on every expression in a function's body.
 pub fn in_function<'a>(def: &'a FnDef, look: &mut dyn FnMut(&'a Expr)) {
     function(def, look);

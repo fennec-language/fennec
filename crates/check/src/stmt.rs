@@ -6,6 +6,7 @@ use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, FnDef, Span, Stmt, StmtKi
 use crate::effects;
 use crate::function::{Binding, FnCx, Origin};
 use crate::messages::unhandled;
+use crate::parallel::Rounds;
 use crate::types::{Type, article};
 
 /// How a block or statement finishes: its value, and whether it always leaves early
@@ -136,7 +137,11 @@ impl FnCx<'_> {
                     self.statement_matches.push((expr.span.start, expr.span.end));
                 }
                 let ty = self.expr(expr);
-                if always_leaves(expr) { Flow::exit() } else { Flow { ty, exits: false } }
+                if crate::lend_lowering::never_passed(expr) {
+                    Flow::exit()
+                } else {
+                    Flow { ty, exits: false }
+                }
             }
             StmtKind::Assign { value, .. } if crate::only_checked(stmt) => {
                 self.stands_for(value);
@@ -224,6 +229,9 @@ impl FnCx<'_> {
             );
             return Flow::exit();
         }
+        if self.returns_from_nothing(span) {
+            return Flow::exit();
+        }
         if let Some(Expr { kind: ExprKind::Call { callee, .. }, span: call }) = value
             && matches!(&callee.kind, ExprKind::Name(name) if name == "Err")
         {
@@ -245,6 +253,7 @@ impl FnCx<'_> {
         if let Some(value) = value {
             self.passes_up_unmarked(value, &ty);
             self.lent_not_given(value, &ty, "gives back");
+            self.test_gives_nothing("return", value.span);
         }
         // A function that says `fails E` returns nothing without an arrow, or fails.
         let checked = self.declared.clone().or_else(|| self.fails.as_ref().map(|_| Type::Unit));
@@ -293,6 +302,17 @@ impl FnCx<'_> {
         )
     }
 
+    /// Refuses a value given back or yielded, by `word`, in a `test` block's own lines: nothing is
+    /// there to take it.
+    fn test_gives_nothing(&mut self, word: &str, span: Span) {
+        // A function written in a test has the test's key with a name after it.
+        if self.key.starts_with("test \"") && self.key.ends_with('"') {
+            let message = format!("a test gives nothing back, so there's no value to `{word}` here");
+            let help = "check the value with `assert`, and leave a test early with `return` alone";
+            self.error(Diagnostic::new(message, span).with_help(help));
+        }
+    }
+
     /// `yield`, whose items have to fit `-> Iterator[T]`.
     fn yield_stmt(&mut self, value: &Expr, span: Span) -> Flow {
         self.not_under_lock(
@@ -310,6 +330,7 @@ impl FnCx<'_> {
         };
         let ty = self.expr_where(value, item);
         self.lent_not_given(value, &ty, "yields");
+        self.test_gives_nothing("yield", span);
         // A function that yields gives back its items one at a time, so it says so, once.
         if self.yields.is_empty()
             && let Some(other) = declared
@@ -534,7 +555,6 @@ impl FnCx<'_> {
         }
         if parallel.is_some() {
             self.note_wait("`parallel`", iter.span);
-            self.writes_only_its_own(body, names);
         }
         if let Some(items) = parallel {
             self.rounds_at_once((names, is_mut), items, body);
@@ -568,7 +588,7 @@ impl FnCx<'_> {
         self.push(false);
         if let Some(items) = parallel {
             self.no_failing_generator_apart(&item, items.span);
-            self.set_apart();
+            self.set_apart(Rounds::Loop);
         }
         // A `for ref` over text written in the source gives only such text (`literal.rs`). One
         // refused gives what's unknown, so its body says nothing more of a key it didn't mean.
@@ -895,12 +915,15 @@ impl FnCx<'_> {
     }
 
     /// `name = value` where what's given has no value to hold: what a call that gives back
-    /// nothing gives, or a function with type parameters or a `ref` parameter, which native code
-    /// holds no one function for. Called where it's needed, each is fine.
+    /// nothing gives. Called where it's needed, it's fine.
     fn kept_as_a_value(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(name) = &target.kind else { return };
         let Some(given) = self.recorded(value.span).map(|ty| self.checker.settled(&ty)) else { return };
-        if given == Type::Unit && matches!(value.kind, ExprKind::Call { .. } | ExprKind::Try { .. }) {
+        let runs = matches!(
+            value.kind,
+            ExprKind::Call { .. } | ExprKind::Try { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. }
+        );
+        if given == Type::Unit && runs {
             let message = format!("`{name}` would hold nothing: what it calls gives back nothing");
             let help = format!("call it on a line of its own, without `{name} =`");
             self.error(Diagnostic::new(message, value.span).with_help(help));
@@ -908,20 +931,7 @@ impl FnCx<'_> {
             if let Some(binding) = self.binding_mut(name) {
                 (binding.ty, binding.declared) = (Type::Unknown, Type::Unknown);
             }
-            return;
         }
-        let (Type::Function(key), ExprKind::Name(function)) = (&given, &value.kind) else { return };
-        let Some(signature) = self.checker.signature(key) else { return };
-        let why = if !signature.generics.is_empty() {
-            "has type parameters".to_owned()
-        } else if let Some(param) = signature.params.iter().find(|param| param.is_mut) {
-            format!("takes `ref {}`", param.name)
-        } else {
-            return;
-        };
-        let message = format!("`{function}` {why}, so it can't be held as a value");
-        let help = format!("call `{function}` by its name where it's needed, as `{function}(...)`");
-        self.error(Diagnostic::new(message, value.span).with_help(help));
     }
 
     /// A function defined inside this one. It can read the names around it, but not change them.
@@ -1008,13 +1018,24 @@ impl FnCx<'_> {
         }
     }
 
+    /// The key a function written inside this one is checked by: `main.bump`, and `main.bump'2` for a
+    /// second one by that name, in another block, which is another function with a type of its own.
+    fn nested_key(&mut self, def: &FnDef) -> String {
+        let seen = self.nested_at.entry(def.name.clone()).or_default();
+        let at = seen.iter().position(|span| *span == def.span).unwrap_or_else(|| {
+            seen.push(def.span);
+            seen.len() - 1
+        });
+        crate::program::nested_key(&self.key, &def.name, at)
+    }
+
     fn nested(&mut self, def: &FnDef) {
         let own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
         let reads: Vec<String> =
             fennec_syntax::sight::used_from_outside(&def.body, &own).into_iter().collect();
         self.note_closure(&def.name, &reads, &own);
         self.note_nested_function(def);
-        let key = format!("{}.{}", self.key, def.name);
+        let key = self.nested_key(def);
         // A function written inside another is keyed by both their names, which a std module's
         // function can have, as `core.str.padding`: std's code would call the program's.
         if self.report && self.checker.program.functions.get(&key).is_some_and(|entry| entry.prelude) {
@@ -1181,26 +1202,6 @@ pub(crate) fn path(expr: &Expr) -> Option<String> {
             path(object).map(|object| format!("{object}.[{at}]"))
         }
         _ => None,
-    }
-}
-
-/// Whether a `match` never gets past itself, because every case leaves.
-fn always_leaves(expr: &Expr) -> bool {
-    let ExprKind::Match { arms, .. } = &expr.kind else { return false };
-    arms.iter().all(|arm| block_leaves(&arm.body))
-}
-
-fn block_leaves(stmts: &[Stmt]) -> bool {
-    match stmts.last().map(|stmt| &stmt.kind) {
-        Some(StmtKind::Return(_) | StmtKind::Fail(_) | StmtKind::Break | StmtKind::Continue) => true,
-        Some(StmtKind::If { branches, otherwise: Some(otherwise) }) => {
-            branches.iter().all(|(_, body)| block_leaves(body)) && block_leaves(otherwise)
-        }
-        Some(StmtKind::Expr(inner)) => always_leaves(inner),
-        // A `with` block leaves when its body does: what the source runs after giving way,
-        // and a lock let go of, come before it leaves.
-        Some(StmtKind::With { body, .. }) => block_leaves(body),
-        _ => false,
     }
 }
 

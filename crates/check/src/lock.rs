@@ -37,21 +37,6 @@ pub(crate) fn shared(held: Type) -> Type {
     Type::Generic(SHARED.to_owned(), vec![held])
 }
 
-/// The first function in a type that no function type says: one with type parameters or a `ref`
-/// parameter.
-fn function_with_no_type(ty: &Type) -> Option<String> {
-    let mut found = None;
-    ty.map(&mut |part| {
-        if let Type::Function(key) = part
-            && found.is_none()
-        {
-            found = Some(key.clone());
-        }
-        None
-    });
-    found
-}
-
 impl FnCx<'_> {
     /// `shared scores = Scores()`: `scores` is a new `shared` value holding what's given.
     pub(crate) fn shared_declaration(&mut self, name: &str, value: &Expr, at: Span) {
@@ -93,22 +78,23 @@ impl FnCx<'_> {
 
     /// Refuses what a `shared` value can't hold, given at `span`.
     fn shared_can_hold(&mut self, held: &Type, span: Span) {
-        if let Some(name) = function_with_no_type(held) {
-            let message = format!(
-                "a `shared` value can't hold `{name}`, which has a type parameter or a `ref` parameter"
-            );
-            self.error(
-                Diagnostic::new(message, span)
-                    .with_help("wrap it in an arrow that has neither, and calls it"),
-            );
-        }
         // What a `shared` value holds is kept where every task can reach it, and a generator
         // can't be kept there yet.
+        self.kept_apart(held, crate::copies::Apart::Shared);
         if self.holds_generator(held, &mut Vec::new()) {
             self.error(
                 Diagnostic::new("a `shared` value can't hold a generator yet", span)
                     .with_help(crate::launch::GENERATOR_HELP),
             );
+        }
+    }
+
+    /// Notes a type parameter `held`, kept in a `shared` value or given a task, may hold, which a
+    /// call may make a generator.
+    pub(crate) fn kept_apart(&mut self, held: &Type, apart: crate::copies::Apart) {
+        let held = self.checker.settled(held);
+        if held.has_params() {
+            self.checker.kept_apart.insert((self.key.clone(), held, apart));
         }
     }
 

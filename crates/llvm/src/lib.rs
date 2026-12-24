@@ -505,7 +505,8 @@ fn definitions_of(program: &Program, blocks: Option<&Layouts>) -> Vec<(String, W
     let generators = program.generators.iter().map(|def| {
         let slots: Vec<_> = def.slots.iter().map(|slot| kinds::canon_in(blocks, slot)).collect();
         let item = kinds::canon_in(blocks, &def.item);
-        (def.name.clone(), generator_definition(&item, def.fails.then_some(&failure), &slots))
+        let shown = format!("Iterator[{}]", def.item);
+        (def.name.clone(), generator_definition(&shown, &item, def.fails.then_some(&failure), &slots))
     });
     let errors = program.errors.iter().map(|def| {
         let mut written = fields(&def.fields);

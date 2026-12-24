@@ -2115,7 +2115,9 @@ pub(super) fn child_places(state: &State, block: &[u64], found: &mut Vec<usize>)
     let hidden = |fields: &[(Rc<str>, Element)]| {
         fields.iter().any(|(name, _)| name.starts_with('\0') && &**name != "\0notes")
     };
-    let closure = |fields: &[(Rc<str>, Element)]| fields.first().is_some_and(|(name, _)| &**name == "\0code");
+    let closure = |fields: &[(Rc<str>, Element)]| {
+        fields.first().is_some_and(|(name, _)| &**name == crate::packed::CODE)
+    };
     if matches!(element.as_ref(), Element::Struct { fields, .. } if hidden(fields) && !closure(fields)) {
         return Err(Diagnostic::new(
             "a task or a `shared` value can't take a generator yet, nor a function that captures one: keep its items with `list(...)` first, and hand on the list",

@@ -830,6 +830,9 @@ impl FnCx<'_> {
             if goes.is_some() && !crate::expect::written_with_cases(&arg.value) {
                 self.cases_may_be_named(&arg.value);
             }
+            if name == "modify" {
+                self.changer = Some((arg.value.span.start, arg.value.span.end));
+            }
             let ty = self.arg_as(arg, receives, goes);
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {

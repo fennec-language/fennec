@@ -1547,3 +1547,10 @@ fn a_type_negated_is_told_to_have_a_method() {
         ["only a number is negated, as `-count`: convert it first, as `-int.parse(text)?`"]
     );
 }
+
+/// `_ = None` keeps nothing, so its help was to write a type for a name no one wrote, `_'0`.
+#[test]
+fn nothing_thrown_away_is_told_to_go() {
+    let program = "def main():\n    _ = None\n";
+    assert_eq!(helps(program), ["take this line out: it throws away a value with nothing in it"]);
+}

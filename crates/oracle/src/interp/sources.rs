@@ -2,11 +2,21 @@
 //! caller's block runs there, in the caller's frame, with what was lent; then the source carries
 //! on, after its `lend` if the block ended well, or in its `lend ... except:` block if it failed.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use fennec_syntax::{Expr, ExprKind, Stmt, StmtKind, WithName};
 
 use super::calls::Target;
 use super::{Flow, Interp, Run, lost, unsupported};
 use crate::value::Value;
+
+/// A `with`'s block, and where the value it gives goes when its `with` is the last line of a
+/// `match` case or another block that gives one.
+#[derive(Clone)]
+pub(crate) struct Block {
+    body: &'static [Stmt],
+    gives: Option<Arc<Mutex<Option<Value>>>>,
+}
 
 /// A `with` whose source is running: what its `lend` hands the caller's block, and how the
 /// block ended.
@@ -19,7 +29,7 @@ pub(crate) struct Lending {
     handles: Vec<(&'static Expr, &'static [WithName])>,
     /// Which handle this is.
     level: usize,
-    body: &'static [Stmt],
+    body: Block,
     lent: bool,
     /// A `return`, `break` or `continue` the block ended with, which leaves the `with` once the
     /// source has finished.
@@ -33,6 +43,31 @@ impl Interp {
         names: &'static [WithName],
         body: &'static [Stmt],
     ) -> Run<()> {
+        self.with_over(value, names, Block { body, gives: None })
+    }
+
+    /// A `with` whose block's last line is its value, given once its source has finished.
+    pub(crate) fn with_value(
+        &mut self,
+        value: &'static Expr,
+        names: &'static [WithName],
+        body: &'static [Stmt],
+    ) -> Run<Value> {
+        let given = Arc::new(Mutex::new(None));
+        self.with_over(value, names, Block { body, gives: Some(Arc::clone(&given)) })?;
+        let mut given = given.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(given.take().unwrap_or(Value::Unit))
+    }
+
+    /// Runs a `with`'s block, keeping what it gives where its `with` finds it.
+    pub(crate) fn with_block(&mut self, block: &Block) -> Run<()> {
+        let Some(gives) = &block.gives else { return self.block(block.body) };
+        let value = self.block_value(block.body)?;
+        *gives.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+        Ok(())
+    }
+
+    fn with_over(&mut self, value: &'static Expr, names: &'static [WithName], body: Block) -> Run<()> {
         let handles: Vec<(&'static Expr, &'static [WithName])> = match &value.kind {
             ExprKind::Tuple(items) if items.len() == names.len() && items.len() > 1 => {
                 items.iter().zip(names.chunks(1)).collect()
@@ -46,7 +81,7 @@ impl Interp {
         &mut self,
         handles: Vec<(&'static Expr, &'static [WithName])>,
         level: usize,
-        body: &'static [Stmt],
+        body: Block,
     ) -> Run<()> {
         let Some((handle, _)) = handles.get(level).copied() else {
             return unsupported("a `with` with no handle");
@@ -63,7 +98,7 @@ impl Interp {
                 return unsupported("a `with launch` beside other handles");
             }
             let names = handles.get(level).map_or(&[][..], |(_, names)| *names);
-            return self.launch(call, names, body);
+            return self.launch(call, names, &body);
         }
         let mark = self.write_backs.len();
         let (target, given) = self.prepare(call, callee, args)?;
@@ -81,7 +116,7 @@ impl Interp {
                 if level + 1 < handles.len() {
                     interp.open(handles, level + 1, body)
                 } else {
-                    interp.block(body)
+                    interp.with_block(&body)
                 }
             });
         }
@@ -136,7 +171,7 @@ impl Interp {
         let Some(lending) = self.lends.get_mut(at) else { return lost("a `with` lost its source") };
         lending.lent = true;
         let (caller, handles, level, body) =
-            (lending.caller_frame, lending.handles.clone(), lending.level, lending.body);
+            (lending.caller_frame, lending.handles.clone(), lending.level, lending.body.clone());
         let names = handles.get(level).map_or(&[][..], |(_, names)| *names);
         self.cur = caller;
         let mark = self.mark();
@@ -145,7 +180,11 @@ impl Interp {
             _ => self.lend_names(names, lent),
         };
         let ran = bound.and_then(|()| {
-            if level + 1 < handles.len() { self.open(handles, level + 1, body) } else { self.block(body) }
+            if level + 1 < handles.len() {
+                self.open(handles, level + 1, body)
+            } else {
+                self.with_block(&body)
+            }
         });
         self.restore(mark);
         self.cur = here;

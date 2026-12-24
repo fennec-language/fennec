@@ -467,10 +467,12 @@ pub(crate) fn bodies_of(module: &Module) -> Vec<&[Stmt]> {
         Item::Test(test) => Some(test.body.as_slice()),
         _ => None,
     });
-    tests.chain(every_def(module).into_iter().map(|def| def.body.as_slice())).collect()
+    let values = fennec_syntax::read::value_blocks(module);
+    tests.chain(values).chain(every_def(module).into_iter().map(|def| def.body.as_slice())).collect()
 }
 
-/// Each function and method in a module, those written inside them and inside tests included.
+/// Each function and method in a module, those written inside them, inside tests and inside a
+/// constant's or a field's value included.
 pub(crate) fn every_def(module: &Module) -> Vec<&FnDef> {
     let mut all = Vec::new();
     fennec_syntax::read::each_function(module, &mut |def| nested(def, &mut all));
@@ -478,6 +480,9 @@ pub(crate) fn every_def(module: &Module) -> Vec<&FnDef> {
         if let Item::Test(test) = item {
             nested_in(&test.body, &mut all);
         }
+    }
+    for block in fennec_syntax::read::value_blocks(module) {
+        nested_in(block, &mut all);
     }
     all
 }
@@ -520,10 +525,7 @@ fn nested_in<'d>(body: &'d [Stmt], all: &mut Vec<&'d FnDef>) {
 /// or each case's or branch's last line, of a `match` or an `if` that ends it, or a `with` block's.
 fn def_return(def: &FnDef) -> Vec<Diagnostic> {
     let Some(ret) = def.ret.as_ref() else { return Vec::new() };
-    if ret.name == "None"
-        || ret.name == "with"
-        || def.body.iter().any(|stmt| matches!(stmt.kind, StmtKind::Yield(_)))
-    {
+    if ret.name == "None" || ret.name == "with" || fennec_syntax::fuse::has_yield(&def.body) {
         return Vec::new();
     }
     let mut found = Vec::new();

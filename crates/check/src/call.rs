@@ -111,7 +111,7 @@ impl FnCx<'_> {
                     None => self.method_call(object, name, (*optional, callee.span), (&[], args), span),
                 };
             }
-            ExprKind::Variant(name) => return self.construct_variant(None, name, args, span),
+            ExprKind::Variant(name) => return self.dotted_case(name, callee.span, args, span),
             ExprKind::Index { object, index } => {
                 if let Some(made) = self.made_collection(callee, (object, index), args, span) {
                     return made;
@@ -146,11 +146,12 @@ impl FnCx<'_> {
         self.direct_read = outer;
         let gives = match callee_ty {
             Type::Function(key) => {
-                let name = key.rsplit('.').next().unwrap_or_default().to_owned();
+                let name = crate::messages::own_name(&key).to_owned();
                 self.call_function(&key, &name, args, span)
             }
             Type::Arrow(params, returns) => self.call_value(callee, (params, *returns), args, span),
-            Type::Unknown => {
+            // One still to be worked out is reported where it comes from.
+            Type::Unknown | Type::Var(_) => {
                 self.ignore_args(args);
                 Type::Unknown
             }
@@ -1071,6 +1072,12 @@ impl FnCx<'_> {
             Type::Result(..) => self.unusable(crate::messages::result_used(object, ty), args),
             Type::Named(name) | Type::Generic(name, _) if self.checker.program.type_info(name).is_some() => {
                 self.receive_from_every(object, method, span);
+                // A field whose default says no type has been reported already.
+                if self.has_field(ty, method) && self.checker.field_type(name, None, method) == Type::Unknown
+                {
+                    self.ignore_args(args);
+                    return Type::Unknown;
+                }
                 if let Some(problem) = self.field_called(call, ty) {
                     return self.unusable(problem, args);
                 }
@@ -1923,6 +1930,23 @@ impl FnCx<'_> {
                 Type::Unknown
             }
         }
+    }
+
+    /// Notes the enum a leading-dot case is of, where nothing says its type and the program can name
+    /// only one with it, `.Error` beside the `LogLevel` it never imported. What runs has that enum's
+    /// name written in: std's own is imported there, and the dot alone would mean either.
+    pub(crate) fn one_enum_meant(&mut self, case: &str, at: Span) {
+        if let [owner] = self.checker.program.enums_meant_by_case(case, at).as_slice()
+            && self.checker.program.enums_with_case(case, at).len() > 1
+        {
+            self.checker.cases.insert((at.start, at.end), owner.clone());
+        }
+    }
+
+    /// A leading-dot case, its name at `at`, where nothing says its type.
+    pub(crate) fn dotted_case(&mut self, case: &str, at: Span, args: &[Arg], span: Span) -> Type {
+        self.one_enum_meant(case, at);
+        self.construct_variant(None, case, args, span)
     }
 
     /// Builds an enum case, like `.Circle(radius=1.0)` or `Shape.Circle(1.0)`. Without a

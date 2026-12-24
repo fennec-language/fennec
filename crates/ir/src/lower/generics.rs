@@ -57,6 +57,11 @@ impl Instances {
     }
 }
 
+/// What a value of this type is held as: `None` for what gives nothing.
+fn nothing_as_none(ty: Type) -> Type {
+    if ty == Type::Unit { Type::None } else { ty }
+}
+
 /// Whether a type still has a type parameter in it, or a generic type not made its copy yet.
 pub(super) fn mentions_param(ty: &Type) -> bool {
     mentions(ty, |_, _| true)
@@ -106,7 +111,8 @@ fn leaves_open(signature: &Signature) -> bool {
 impl Context<'_> {
     /// A type with its parameters filled in, and each generic type as its copy.
     pub(super) fn concrete(&self, ty: &Type, subst: &Subst) -> Type {
-        let inner = |item: &Type| Box::new(self.concrete(item, subst));
+        let whole = |item: &Type| Box::new(self.concrete(item, subst));
+        let inner = |item: &Type| Box::new(nothing_as_none(self.concrete(item, subst)));
         match ty {
             Type::Param(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
             Type::List(item) => Type::List(inner(item)),
@@ -117,7 +123,7 @@ impl Context<'_> {
             Type::Set(item) => Type::Set(inner(item)),
             // As the checker has it, an optional of an optional stays one: `V?` with `V` a `str?`
             // is a `str??`, which tells "nothing there" from "a `None` there".
-            Type::Optional(item) => match self.concrete(item, subst) {
+            Type::Optional(item) => match nothing_as_none(self.concrete(item, subst)) {
                 held @ (Type::None | Type::Unknown) => held,
                 held => Type::Optional(Box::new(held)),
             },
@@ -128,19 +134,19 @@ impl Context<'_> {
             // in, is the `T`, as the checker has it.
             Type::Result(ok, error) => match self.concrete(error, subst) {
                 error if error.fails_with_nothing() => self.concrete(ok, subst),
-                error => Type::Result(inner(ok), Box::new(error)),
+                error => Type::Result(whole(ok), Box::new(error)),
             },
-            Type::Tuple(items) => Type::Tuple(items.iter().map(|item| self.concrete(item, subst)).collect()),
+            Type::Tuple(items) => Type::Tuple(items.iter().map(|item| *inner(item)).collect()),
             // A generic type among a union's members, like `Secret[str]` in `str | Secret[str]`, is
             // its copy, as anywhere else.
             Type::Union(members) => {
                 Type::Union(members.iter().map(|member| self.concrete(member, subst)).collect())
             }
             Type::Arrow(params, returns) => {
-                Type::Arrow(params.iter().map(|param| self.concrete(param, subst)).collect(), inner(returns))
+                Type::Arrow(params.iter().map(|param| *inner(param)).collect(), whole(returns))
             }
             Type::Generic(name, args) => {
-                let args: Vec<Type> = args.iter().map(|arg| self.concrete(arg, subst)).collect();
+                let args: Vec<Type> = args.iter().map(|arg| *inner(arg)).collect();
                 self.type_copy(name, args)
             }
             other => other.clone(),
@@ -426,6 +432,13 @@ impl Lowering<'_> {
         }
         if let Some(returns) = returns {
             context.unify_nothing(&raw.returns, returns, &mut subst);
+        }
+        // Generic code can keep what a function it's given gives back, as `result = work()` does. One
+        // that gives nothing gives `None` there. The compiler's own functions keep nothing.
+        if !context.intrinsics.contains(base.as_str()) {
+            for ty in subst.values_mut() {
+                *ty = nothing_as_none(std::mem::replace(ty, Type::None));
+            }
         }
         let filled = context.instantiate(raw, &subst);
         if !is_generic(raw) {

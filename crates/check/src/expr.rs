@@ -7,6 +7,7 @@ use crate::builtins;
 use crate::function::FnCx;
 use crate::infer::Hole;
 use crate::messages::{bad_spec, describe, might_be_none, unhandled_result, unknown_name};
+use crate::parallel::Rounds;
 use crate::program::TypeKind;
 use crate::stmt::{not_none, path};
 use crate::types::{Type, a, article};
@@ -72,7 +73,7 @@ impl FnCx<'_> {
             | ExprKind::Dict(_)
             | ExprKind::Comprehension { .. } => self.written_out(expr),
             ExprKind::Name(name) => self.name(name, span),
-            ExprKind::Variant(name) => self.construct_variant(None, name, &[], span),
+            ExprKind::Variant(name) => self.dotted_case(name, span, &[], span),
             ExprKind::Unary { op, expr: inner } => self.unary(*op, inner, span),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
                 self.condition(lhs, op.symbol());
@@ -607,6 +608,37 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of a name that's the function `key`, read at `span`. One with type parameters or a
+    /// `ref` parameter, or a `with` source, is only called by its name: native code holds no one
+    /// function for it, and a function's type, as `(int) -> int`, says none of these.
+    fn function_read(&mut self, name: &str, key: String, span: Span) -> Type {
+        let called = self.direct_read == Some((span.start, span.end));
+        let signature = if called { None } else { self.checker.signature(&key) };
+        let generic = signature.as_ref().is_some_and(|signature| !signature.generics.is_empty());
+        let why = signature.and_then(|signature| {
+            let by_modify = self.changer == Some((span.start, span.end));
+            let changed = signature.params.iter().find(|param| param.is_mut && !by_modify);
+            if generic {
+                Some("has type parameters".to_owned())
+            } else if crate::lend::is_source(&signature.returns) {
+                Some("is a `with` source".to_owned())
+            } else {
+                changed.map(|param| format!("takes `ref {}`", param.name))
+            }
+        });
+        let Some(why) = why else { return Type::Function(key) };
+        let message = format!("`{name}` {why}, so it can't be held as a value");
+        let help = if generic {
+            format!(
+                "write a function that calls `{name}` with a type of its own, or an arrow function where one is called right there, as `key=item => {name}(item)`"
+            )
+        } else {
+            format!("call `{name}` by its name where it's needed, as `{name}(...)`")
+        };
+        self.error(Diagnostic::new(message, span).with_help(help));
+        Type::Unknown
+    }
+
     fn name(&mut self, name: &str, span: Span) -> Type {
         // A `with` source's own function or constant, written into its caller where something
         // there names it too, is the top-level one.
@@ -637,13 +669,16 @@ impl FnCx<'_> {
             {
                 return declared;
             }
-            return ty;
+            return match settled {
+                Type::Function(key) => self.function_read(name, key, span),
+                _ => ty,
+            };
         }
         if self.names_function(name) {
-            return Type::Function(name.to_owned());
+            return self.function_read(name, name.to_owned(), span);
         }
         if let Some(function) = self.std_function(name, span) {
-            return Type::Function(function);
+            return self.function_read(name, function, span);
         }
         if let Some(constant) = self.named_constant(name, span)
             && let Some(ty) = self.checker.constant_type(&constant)
@@ -1617,7 +1652,7 @@ impl FnCx<'_> {
         self.push(kept);
         if let Some(items) = self.parallel_over(iter) {
             self.no_failing_generator_apart(&item, items.span);
-            self.set_apart();
+            self.set_apart(Rounds::Comprehension);
         }
         self.value_functions += 1;
         self.bind_looped(names, (iter, &item), false, span);

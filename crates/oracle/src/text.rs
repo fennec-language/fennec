@@ -57,10 +57,7 @@ pub(crate) fn quoted(text: &str) -> String {
             out.extend(['\\', *letter]);
             continue;
         }
-        // Rust quotes a lone character with its joining marks left alone after another one.
-        let after = format!("-{c}");
-        let seen =
-            if at == 0 { format!("{c:?}").chars().count() == 3 } else { after.escape_debug().count() == 2 };
+        let seen = if fennec_syntax::joining::joins(c) { at > 0 } else { c.escape_debug().count() == 1 };
         if seen || c == '\'' {
             out.push(c);
             continue;

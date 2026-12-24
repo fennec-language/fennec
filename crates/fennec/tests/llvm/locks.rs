@@ -2704,8 +2704,8 @@ fn a_shared_value_of_a_type_parameter_is_locked_and_put_back() -> std::io::Resul
     Ok(())
 }
 
-/// A generator can't be kept in a `shared` value yet. The checker says so where the type is written
-/// out, and the build does where a type parameter turns out to be one.
+/// A generator can't be kept in a `shared` value yet, which the check says where a type parameter
+/// turns out to be one too.
 #[test]
 fn a_generator_kept_in_a_shared_value_by_generic_code_isnt_built() -> std::io::Result<()> {
     if !ready() {
@@ -2725,7 +2725,7 @@ fn a_generator_kept_in_a_shared_value_by_generic_code_isnt_built() -> std::io::R
     std::fs::remove_dir_all(&dir)?;
     let said = String::from_utf8_lossy(&built.stderr).into_owned();
     assert!(!built.status.success(), "it built");
-    assert!(said.contains("it keeps a generator in a `shared` value"), "{said}");
+    assert!(said.contains("`kept_in` keeps what it's given in a `shared` value"), "{said}");
     Ok(())
 }
 

@@ -1,0 +1,46 @@
+noted 1
+noted 1
+noted 1
+noted 1
+1 1 1
+got 1
+1
+item 1
+item 1
+noted 1
+noted 2
+noted 2
+noted 2
+1 2 1
+got 3
+2
+item 2
+item 2
+noted 1
+Oops(code=3)
+noted 2
+cleaned 3
+cleaned 3
+failed Oops(code=3)
+caught Oops(code=3)
+2 2 1
+got 4
+cleaned 3
+failed Oops(code=3)
+0
+cleaned 4
+failed Oops(code=4)
+cleaned 4
+failed Oops(code=4)
+got 0
+cleaned 4
+failed Oops(code=4)
+0
+cleaned 5
+failed Oops(code=5)
+cleaned 5
+failed Oops(code=5)
+got 0
+cleaned 5
+failed Oops(code=5)
+0

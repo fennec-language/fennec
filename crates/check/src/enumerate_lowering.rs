@@ -20,12 +20,7 @@ use crate::lend_lowering::{assign, here, int, name, stmt};
 /// Writes in each `for at, ref item in enumerate(items)`, and says whether there was one.
 pub(crate) fn lower(module: &mut Module, items: &BTreeMap<(u32, u32), bool>) -> bool {
     let mut cx = Cx { made: 0, items };
-    fennec_syntax::visit::functions_mut(module, &mut |def| function(def, &mut cx));
-    for item in &mut module.items {
-        if let fennec_syntax::Item::Test(test) = item {
-            stmts(&mut test.body, &mut cx);
-        }
-    }
+    fennec_syntax::visit::blocks_mut(module, &mut |body| stmts(body, &mut cx));
     cx.made > 0
 }
 

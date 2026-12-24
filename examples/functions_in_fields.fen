@@ -28,6 +28,12 @@ struct Board:
     def add(ref self, points: int):
         self.score = self.scored(self.score, points)
 
+# A field with no type written takes it from its default, a function's too.
+struct Dial:
+    name: str
+    turn = triple
+    turns = [triple, triple]
+
 def is_big(n: int) -> bool fails Refused:
     if n < 0: fail Refused(f"{n} is below 0")
     return n > 10
@@ -63,3 +69,7 @@ def main(stdout: Stdout) fails Refused:
     board.add(2)
     board.add(3)
     stdout.print(board.score)
+
+    dial = Dial("low")
+    fast = Dial("fast", turn=(n) => n * 100)
+    stdout.print(dial.turn(4), dial.turns[1](5), fast.turn(4))

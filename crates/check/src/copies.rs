@@ -274,6 +274,87 @@ fn types_given(
     }
 }
 
+/// Where what a function takes is kept out of its own reach, where no generator can be kept yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Apart {
+    /// In a `shared` value.
+    Shared,
+    /// Read by a task from around it.
+    Task,
+}
+
+/// Each call that gives a generic function a generator it keeps in a `shared` value or gives a task,
+/// itself or through what it calls. Neither can take one, which the check says where the type is
+/// written out, but in the generic function it's only `T`.
+pub(crate) fn generators_kept(checker: &mut crate::checker::Checker) -> Vec<fennec_syntax::Diagnostic> {
+    let mut kept: std::collections::BTreeMap<(String, String), Apart> = std::collections::BTreeMap::new();
+    for (function, ty, apart) in &checker.kept_apart {
+        for param in params_kept(ty) {
+            kept.entry((declaring(checker, function, &param), param)).or_insert(*apart);
+        }
+    }
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let calls: Vec<_> = checker
+        .generic_calls
+        .iter()
+        .chain(&checker.generic_method_calls)
+        .map(|(at, call)| (*at, call.clone()))
+        .collect();
+    // What calls one of these with a type parameter of its own keeps that one too.
+    loop {
+        let had = kept.len();
+        for (_, call) in &calls {
+            for (name, ty) in call.names.iter().zip(&call.types) {
+                let Some(apart) = kept.get(&(call.callee.clone(), name.clone())).copied() else { continue };
+                for param in params_kept(&checker.settled(ty)) {
+                    kept.entry((declaring(checker, &call.caller, &param), param)).or_insert(apart);
+                }
+            }
+        }
+        if kept.len() == had {
+            break;
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    for ((start, end), call) in &calls {
+        let written =
+            checker.program.functions.get(&call.caller).is_none_or(|entry| checker.reports(entry.prelude));
+        for (name, ty) in call.names.iter().zip(&call.types) {
+            let Some(apart) = kept.get(&(call.callee.clone(), name.clone())).copied() else { continue };
+            let ty = checker.settled(ty);
+            if !written || !checker.holds_generator(&ty, &mut Vec::new()) {
+                continue;
+            }
+            let callee = fennec_syntax::without_kits(&call.callee);
+            let message = match apart {
+                Apart::Shared => format!(
+                    "`{callee}` keeps what it's given in a `shared` value, which can't hold a generator yet: here its `{name}` is `{ty}`"
+                ),
+                Apart::Task => format!(
+                    "`{callee}` gives a task what it's given, and a task can't take a generator from around it yet: here its `{name}` is `{ty}`"
+                ),
+            };
+            let span = fennec_syntax::Span { start: *start, end: *end };
+            found.entry((*start, *end)).or_insert_with(|| {
+                fennec_syntax::Diagnostic::new(message, span).with_help(crate::launch::GENERATOR_HELP)
+            });
+        }
+    }
+    found.into_values().collect()
+}
+
+/// Each type parameter a value of type `ty` may hold a value of, as `Checker::holds_generator` looks
+/// for a generator: a function that takes or gives one holds none.
+fn params_kept(ty: &Type) -> Vec<String> {
+    match ty {
+        Type::Param(name) => vec![name.clone()],
+        Type::Arrow(..) | Type::Id(_) => Vec::new(),
+        other => other.children().into_iter().flat_map(params_kept).collect(),
+    }
+}
+
 /// The function whose own type parameter `param` is, seen from `function`: a nested function's
 /// parameter from the function around it is that one's, however deep.
 pub(crate) fn declaring(checker: &crate::checker::Checker, function: &str, param: &str) -> String {

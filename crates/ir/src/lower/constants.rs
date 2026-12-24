@@ -128,7 +128,9 @@ impl<'a> Lowering<'a> {
     fn constant(name: &str, context: &'a Context<'a>) -> Lowered<Vec<Function>> {
         let written = context.constants.get(name).ok_or("there's no such constant")?;
         let (body, returns) = held_type(context, name, written.value)?;
-        let instance = super::generics::FunctionInstance::plain(name);
+        // What's written inside it, as a nested function, is found by the key it was checked by.
+        let mut instance = super::generics::FunctionInstance::plain(name);
+        instance.base = format!("const {name}");
         let mut lowering = Lowering::new(&instance, context, body, returns);
         lowering.tail_expr(written.value, Tail::Return)?;
         Ok(lowering.finished(0, Vec::new()))

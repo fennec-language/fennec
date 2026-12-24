@@ -189,7 +189,28 @@ pub(crate) struct Imports {
 /// How deeply type aliases may refer to each other, which also stops an alias naming itself.
 const ALIAS_DEPTH: usize = 16;
 
+/// The key a function written inside another is checked by, by how many by its name come before it.
+pub(crate) fn nested_key(outer: &str, name: &str, before: usize) -> String {
+    match before {
+        0 => format!("{outer}.{name}"),
+        _ => format!("{outer}.{name}{}{}", fennec_syntax::visit::HIDDEN, before + 1),
+    }
+}
+
 impl Program {
+    /// The key `def`, written inside the function `outer` names, was checked by.
+    pub(crate) fn nested_in(&self, outer: &str, def: &FnDef) -> String {
+        let mut before = 0;
+        loop {
+            let key = nested_key(outer, &def.name, before);
+            match self.functions.get(&key) {
+                Some(entry) if entry.def.span == def.span => return key,
+                Some(_) => before += 1,
+                None => return nested_key(outer, &def.name, 0),
+            }
+        }
+    }
+
     /// Adds a program's own declarations.
     pub(crate) fn add(&mut self, module: &Module, prelude: bool) {
         self.add_with(module, prelude, &Copies);

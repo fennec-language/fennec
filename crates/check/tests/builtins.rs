@@ -524,6 +524,7 @@ fn a_key_has_to_be_a_function() {
         [
             "`sorted` compares what `key=` gives with `<`, but it gives nothing @ shown",
             "`min` compares what `key=` gives with `<`, but it might be None @ least",
+            "`same` has type parameters, so it can't be held as a value @ same",
         ]
     );
 }

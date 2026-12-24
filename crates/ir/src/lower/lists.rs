@@ -2012,15 +2012,18 @@ impl Lowering<'_> {
     }
 
     /// Whether an argument to `enumerate` or `zip` is a generator made right there: a call giving
-    /// one, or a `?` taken out of one.
+    /// one, a `?` taken out of one, or an `if`, an `else` or a `match` that picks one, which has no
+    /// name to be let go of by either.
     fn made_here(&self, arg: &fennec_syntax::Arg) -> bool {
         let made = match &arg.value.kind {
             ExprKind::Try { value, .. } => value.as_ref(),
             _ => &arg.value,
         };
-        arg.name.is_none()
-            && matches!(made.kind, ExprKind::Call { .. })
-            && matches!(self.type_at(arg.value.span), Some(Type::Iterator(..)))
+        let picked = matches!(
+            made.kind,
+            ExprKind::Call { .. } | ExprKind::Cond { .. } | ExprKind::Else { .. } | ExprKind::Match { .. }
+        );
+        arg.name.is_none() && picked && matches!(self.type_at(arg.value.span), Some(Type::Iterator(..)))
     }
 
     /// Runs a loop over what `over` says, owning `owned` too. Each it owns is let go as the loop is

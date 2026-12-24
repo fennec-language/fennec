@@ -15,7 +15,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use fennec_syntax::{Arg, Expr, ExprKind, Span, Stmt, WithName};
+use fennec_syntax::{Arg, Expr, ExprKind, Span, WithName};
 
 use super::{Flow, Interp, Run, unsupported};
 use crate::value::{Channel, Value};
@@ -82,7 +82,7 @@ impl Interp {
         &mut self,
         call: &'static Expr,
         names: &'static [WithName],
-        body: &'static [Stmt],
+        body: &super::sources::Block,
     ) -> Run<()> {
         let ExprKind::Call { args, .. } = &call.kind else {
             return unsupported("a launch that isn't a call");

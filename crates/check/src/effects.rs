@@ -4,10 +4,8 @@
 //! Nested functions and arrow functions are their own bodies, so they aren't searched.
 
 pub(crate) use fennec_syntax::read::children;
-use fennec_syntax::read::line_cases;
+use fennec_syntax::read::{blocks_under, line_cases};
 use fennec_syntax::{Expr, ExprKind, Span, Stmt, StmtKind};
-
-use crate::loops::blocks;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effects {
@@ -27,24 +25,15 @@ pub(crate) fn of_body(body: &[Stmt]) -> Effects {
 pub(crate) fn yields_in_launch_blocks(body: &[Stmt], inside: bool) -> Vec<Span> {
     let mut found = Vec::new();
     for stmt in body {
+        if inside && matches!(stmt.kind, StmtKind::Yield(_)) {
+            found.push(stmt.span);
+        }
+        let launched = matches!(&stmt.kind, StmtKind::With { value, .. } if launches(value));
+        for block in blocks_under(stmt) {
+            found.extend(yields_in_launch_blocks(block, inside || launched));
+        }
         for block in line_cases(stmt) {
             found.extend(yields_in_launch_blocks(block, inside));
-        }
-        match &stmt.kind {
-            StmtKind::Yield(_) if inside => found.push(stmt.span),
-            StmtKind::If { branches, otherwise } => {
-                for (_, block) in branches {
-                    found.extend(yields_in_launch_blocks(block, inside));
-                }
-                found.extend(yields_in_launch_blocks(otherwise.as_deref().unwrap_or_default(), inside));
-            }
-            StmtKind::With { value, body, .. } => {
-                found.extend(yields_in_launch_blocks(body, inside || launches(value)));
-            }
-            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::OnFailure { body, .. } => {
-                found.extend(yields_in_launch_blocks(body, inside));
-            }
-            _ => {}
         }
     }
     found
@@ -129,9 +118,6 @@ fn expression(expr: &Expr, effects: &mut Effects) {
         ExprKind::Try { .. } => effects.fails = true,
         ExprKind::Match { arms, .. } => {
             for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    expression(guard, effects);
-                }
                 block(&arm.body, effects);
             }
         }
@@ -162,7 +148,7 @@ pub(crate) fn breaks(body: &[Stmt]) -> bool {
             || match &stmt.kind {
                 StmtKind::Break => true,
                 StmtKind::While { .. } | StmtKind::For { .. } => false,
-                _ => blocks(stmt).into_iter().any(breaks),
+                _ => blocks_under(stmt).into_iter().any(breaks),
             }
     })
 }

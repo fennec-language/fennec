@@ -3236,3 +3236,125 @@ fn shared_types_that_differ_only_in_their_marks_are_two() -> std::io::Result<()>
     }
     prints_holding_nothing("shared_marks", LISTS_MISSING_AND_OF_MISSING, "[2] [4, None]\n")
 }
+
+const PARAMS_IN_A_LOCK_THAT_CRASHES: &str = r#"from std.concurrent import Crashed
+
+struct Guest:
+    name: str
+    notes: list[str]
+
+## Reads its `ref` parameters under a lock, then crashes.
+def crash_reading(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock ref room:
+        room.append(guest.name)
+        room = words + guest.notes + [words[at]]
+
+## Changes its `ref` parameters under a lock, then crashes.
+def crash_changing(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock ref room:
+        words.append(room[0])
+        guest.notes = room + guest.notes
+        room[0] = words[at]
+
+## Gives its `ref` parameters what a lock that only reads holds, then crashes.
+def crash_taking(room: shared list[str], ref words: list[str], ref guest: Guest, at: int):
+    lock room:
+        words = room
+        guest = Guest(name=room[0], notes=room)
+        words.append(room[at])
+
+def crash(room: shared list[str], way: int):
+    mut words = [f"a word long enough to need a block {n}" for n in range(2)]
+    mut guest = Guest(name="a guest with a name long enough", notes=["a note long enough to need a block"])
+    if way == 0:
+        crash_reading(room, ref words, ref guest, at=9)
+    elif way == 1:
+        crash_changing(room, ref words, ref guest, at=9)
+    else:
+        crash_taking(room, ref words, ref guest, at=9)
+
+def crashed(room: shared list[str], way: int) fails Crashed:
+    with launch(() => crash(room, way))?:
+        pass
+
+def main(stdout: Stdout):
+    shared room = ["what the room holds, long enough to need a block"]
+    mut crashes = [0, 0, 0]
+    for n in range(60):
+        crashed(room, n % 3) except Crashed():
+            crashes[n % 3] += 1
+    lock room:
+        stdout.print(crashes, room)
+"#;
+
+/// A crash in a lock lets go of what a `ref` parameter held in the locked value's table: what the
+/// lock copied in to read it or change it, or what it was given of the value itself. Its place is
+/// the caller's, and was left pointing there, so the blocks stayed in the table until the value
+/// went, and a caller that outlived the value let go of blocks that had gone with it.
+#[test]
+fn a_crash_in_a_lock_lets_go_of_what_its_ref_parameters_held() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_in_a_lock_with_ref_parameters")?;
+    let program = dir.join("crash_in_a_lock_with_ref_parameters.fen");
+    std::fs::write(&program, PARAMS_IN_A_LOCK_THAT_CRASHES)?;
+    let wanted = "[20, 20, 20] [\"what the room holds, long enough to need a block\"]\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
+const CHANGED_WHILE_READING_ANOTHER: &str = r#"from std.concurrent import Crashed
+
+error Refused:
+    why: str
+
+struct Guest:
+    name: str
+    notes: list[str]
+
+## Changes one value while it reads another, and fails with a message made there.
+def move_in(rooms: shared list[str], guests: shared list[Guest], n: int) fails Refused:
+    lock rooms as room, guests as ref staying:
+        mut guest = Guest(name=f"a guest long enough to need a block {n}", notes=[])
+        guest.name += room[0]
+        guest.notes.append(f"a note long enough to need a block {n}")
+        staying[0] = guest
+        staying[0].name = f"a name long enough to need a block {n}"
+        staying[0].notes.append(room[0])
+        if n % 2 == 1:
+            fail Refused(why=f"no room for a guest long enough to need a block {n}")
+
+def move_all(rooms: shared list[str], guests: shared list[Guest], refused: shared int):
+    for n in range(40):
+        move_in(rooms, guests, n) except Refused():
+            lock ref refused: refused += 1
+
+def all_moved(rooms: shared list[str], guests: shared list[Guest], refused: shared int) fails Crashed:
+    with launch(() => move_all(rooms, guests, refused))?:
+        pass
+
+def main(stdout: Stdout) fails Crashed:
+    shared rooms = ["a room long enough to need a block"]
+    shared guests = [Guest(name="nobody", notes=[])]
+    shared refused = 0
+    all_moved(rooms, guests, refused)?
+    lock refused: stdout.print(refused)
+    lock guests: stdout.print(guests)
+"#;
+
+/// A struct or an error changed in a `lock` that reads one value and changes another leaves nothing
+/// behind. While both are held no block looks like this thread's own, so a change copied the block, as
+/// one that's shared, and the one copied was never freed: every failure with a message made there left
+/// two blocks in the value's table.
+#[test]
+fn whats_changed_while_another_value_is_read_leaves_nothing() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("changed_while_reading_another")?;
+    let program = dir.join("changed_while_reading_another.fen");
+    std::fs::write(&program, CHANGED_WHILE_READING_ANOTHER)?;
+    let wanted = "20\n[Guest(name=\"a name long enough to need a block 38\", notes=[\"a note long enough to need a \
+                  block 38\", \"a room long enough to need a block\"])]\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}

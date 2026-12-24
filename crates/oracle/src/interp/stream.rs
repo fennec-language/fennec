@@ -446,42 +446,37 @@ impl Interp {
         Ok(Interp::stream_of(Source::Gen(link), shown))
     }
 
-    /// A generator expression kept to use later: what it reads is copied now, as it was made.
+    /// A generator expression kept to use later: what it goes over is worked out now, as in Python,
+    /// and what the rest of it reads is copied now, as it was made.
     pub(crate) fn generator_of(&mut self, expr: &'static Expr) -> Run<Value> {
         let ExprKind::Comprehension { elem, names, iter, cond, .. } = &expr.kind else {
             return unsupported("a generator that isn't one");
         };
-        let mut reads: Vec<&'static Expr> = vec![elem, iter];
-        if let Some(cond) = cond {
-            reads.push(cond);
-        }
+        let call = self.parallel_call(iter)?;
+        let mut reads: Vec<&'static Expr> = vec![elem];
+        reads.extend(cond.as_deref());
+        reads.extend(call.is_some().then_some(&**iter));
+        // The source first: what it changes by `ref`, the rest reads as changed.
+        let over = if call.is_some() { None } else { Some(self.eval(iter)?) };
         let captured = self.captured(&reads, &[])?;
         let shown = self.program.type_at(expr.span).map(super::calls::shown_type);
-        let call = self.parallel_call(iter)?;
         let link = self.spawn(move |interp| {
             let vars = captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
             let previous = interp.push_frame(vars, None)?;
-            let ran = match call {
-                Some(call) => interp.yield_parallel(elem, names, call, cond.as_deref()),
-                None => interp.yield_each(elem, names, iter, cond.as_deref()),
+            let ran = match (call, over) {
+                (Some(call), _) => interp.yield_parallel(elem, names, call, cond.as_deref()),
+                (None, Some(over)) => {
+                    interp.each_over(elem, names, (over, iter.span), cond.as_deref(), &mut |interp, item| {
+                        interp.yield_value(item)?;
+                        Ok(true)
+                    })
+                }
+                (None, None) => unsupported("a generator over nothing"),
             };
             interp.pop_frame(previous);
             ran
         })?;
         Ok(Interp::stream_of(Source::Gen(link), shown))
-    }
-
-    fn yield_each(
-        &mut self,
-        elem: &'static Expr,
-        names: &'static [String],
-        iter: &'static Expr,
-        cond: Option<&'static Expr>,
-    ) -> Run<()> {
-        self.each_of(elem, names, iter, cond, &mut |interp, item| {
-            interp.yield_value(item)?;
-            Ok(true)
-        })
     }
 
     /// Runs `each` on every item a generator expression makes, here and now, until it says to
@@ -495,7 +490,19 @@ impl Interp {
         each: &mut dyn FnMut(&mut Interp, Value) -> Run<bool>,
     ) -> Run<()> {
         let over = self.eval(iter)?;
-        let mut items = self.items_of(over, iter.span)?;
+        self.each_over(elem, names, (over, iter.span), cond, each)
+    }
+
+    /// `each_of` over what's already worked out, written at `at`.
+    fn each_over(
+        &mut self,
+        elem: &'static Expr,
+        names: &'static [String],
+        (over, at): (Value, Span),
+        cond: Option<&'static Expr>,
+        each: &mut dyn FnMut(&mut Interp, Value) -> Run<bool>,
+    ) -> Run<()> {
+        let mut items = self.items_of(over, at)?;
         let mark = self.frame()?.vars.len();
         let ran = (|| {
             while let Some(item) = self.next_item(&mut items)? {

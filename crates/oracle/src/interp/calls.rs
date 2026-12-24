@@ -316,9 +316,13 @@ impl Interp {
             let read = self.read_place(place, callee.span)?;
             *receiver = Receiver::Value(read);
         }
-        let lazy = matches!(target, Target::Builtin(_));
+        let builtin = matches!(target, Target::Builtin(_));
         let mut given = Vec::with_capacity(args.len());
-        for arg in args {
+        for (at, arg) in args.iter().enumerate() {
+            // A builtin reads a generator expression straight away, so nothing needs copying for it,
+            // unless an argument after it could change what it reads.
+            let mut after = args.iter().skip(at + 1);
+            let lazy = builtin && after.all(|later| !later.is_mut && later.value.is_steady());
             given.push(self.arg_value(arg, lazy)?);
         }
         Ok((target, given))

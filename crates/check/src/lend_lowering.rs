@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fennec_syntax::sight::Binder;
-use fennec_syntax::visit::{line_cases, outer_cases};
+use fennec_syntax::visit::{blocks_under, line_cases, outer_cases};
 use fennec_syntax::{
     Copied, Expr, ExprKind, FnDef, Item, MatchArm, Module, Pattern, SourceCopy, Span, Stmt, StmtKind,
     TypeExpr, WithName,
@@ -1439,24 +1439,28 @@ fn retype_written(body: &mut [Stmt], given: &BTreeMap<String, (TypeExpr, Expr)>)
     for each in body {
         match &mut each.kind {
             StmtKind::Assign { ty: Some(ty), .. } => retype_one(ty, given),
-            StmtKind::If { branches, otherwise } => {
-                for (_, body) in branches {
-                    retype_written(body, given);
-                }
-                if let Some(body) = otherwise {
-                    retype_written(body, given);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
-                retype_written(body, given);
-            }
-            StmtKind::Lend { otherwise, .. } => retype_written(otherwise, given),
+            StmtKind::Def(def) => retype_def(def, given),
             _ => {}
         }
+        for block in blocks_under(each) {
+            retype_written(block, given);
+        }
+        // A `match`'s cases and an `except why:`'s block, in the statement's own line.
+        for value in fennec_syntax::visit::stmt_exprs(each) {
+            fennec_syntax::visit::all_outer_cases(value, &mut |cases| retype_written(cases, given));
+        }
     }
+}
+
+/// The types a function written inside names, but not its own type parameters.
+fn retype_def(def: &mut FnDef, given: &BTreeMap<String, (TypeExpr, Expr)>) {
+    let mut given = given.clone();
+    given.retain(|name, _| def.generics.iter().all(|own| own.name != *name));
+    let params = def.params.iter_mut().filter_map(|param| param.ty.as_mut());
+    for ty in params.chain(&mut def.ret).chain(&mut def.fails) {
+        retype_one(ty, &given);
+    }
+    retype_written(&mut def.body, &given);
 }
 
 /// `value` given to `lent_as`, with the type `declared` has.
@@ -1967,7 +1971,7 @@ fn lent_can_change(body: &mut [Stmt], lent: &str, mut declared: bool) -> bool {
                 }
             }
         }
-        for block in blocks_in(each) {
+        for block in blocks_under(each) {
             if lent_can_change(block, lent, declared) {
                 return true;
             }
@@ -2602,7 +2606,7 @@ fn passing_noted(body: &mut Vec<Stmt>, passing: &Expr, (in_arm, made): (bool, &m
             continue;
         }
         if !matches!(each.kind, StmtKind::Def(_)) {
-            for block in blocks_in(each) {
+            for block in blocks_under(each) {
                 passing_noted(block, passing, (in_arm, made), span);
             }
             if let StmtKind::Expr(value) | StmtKind::Assign { value, .. } = &mut each.kind {
@@ -3311,7 +3315,7 @@ fn fails_in(body: &mut [Stmt]) -> bool {
     body.iter_mut().any(|each| match &each.kind {
         StmtKind::Fail(_) => true,
         StmtKind::Def(_) => false,
-        _ => blocks_in(each).into_iter().any(|block| fails_in(block)),
+        _ => blocks_under(each).into_iter().any(|block| fails_in(block)),
     })
 }
 
@@ -3350,26 +3354,13 @@ fn functions_emptied(body: &mut [Stmt]) {
     });
 }
 
-/// The statement blocks directly inside a statement, to change.
-fn blocks_in(each: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
-    match &mut each.kind {
-        StmtKind::If { branches, otherwise } => {
-            branches.iter_mut().map(|(_, body)| body).chain(otherwise.as_mut()).collect()
-        }
-        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => vec![body],
-        StmtKind::Lend { otherwise, .. } => vec![otherwise],
-        StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup, body],
-        _ => Vec::new(),
-    }
-}
-
 fn defs_emptied(body: &mut [Stmt]) {
     for each in body {
         if let StmtKind::Def(def) = &mut each.kind {
             def.body.clear();
             continue;
         }
-        for block in blocks_in(each) {
+        for block in blocks_under(each) {
             defs_emptied(block);
         }
     }

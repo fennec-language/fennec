@@ -35,8 +35,8 @@ pub(super) fn is_fill_marker(value: &Expr) -> bool {
 pub(super) struct Fill {
     dest: LocalId,
     kind: CompKind,
-    elem: Expr,
-    value: Option<Expr>,
+    pub(super) elem: Expr,
+    pub(super) value: Option<Expr>,
 }
 
 /// The most code one loop is fused into, as `fuse` counts it, with the loops inside it. Each copy
@@ -329,12 +329,14 @@ impl Lowering<'_> {
             }
             None => vec![marker],
         };
-        let Some(expansion) = self.expanded(names, iter, &body) else { return Ok(false) };
+        // Pushed first, as what fills the collection is part of what the loop runs.
         self.fills.push(Fill { dest, kind, elem: parts.elem.clone(), value: parts.value.cloned() });
-        let lowered = self.fused(names, expansion);
+        let expansion = self.expanded(names, iter, &body);
+        let fused = expansion.is_some();
+        let lowered = expansion.map_or(Ok(()), |expansion| self.fused(names, expansion));
         self.fills.pop();
         lowered?;
-        Ok(true)
+        Ok(fused)
     }
 
     /// The type of a value a stage's copy binds. What fusing wrote itself has no type of its
@@ -371,6 +373,9 @@ impl Lowering<'_> {
             }
             stage = inner;
         }
+        if !self.reads_the_same(names, iter, body) {
+            return None;
+        }
         let generator = |key: &str| {
             let copying = self.copied.iter().any(|(copied, ..)| copied == key);
             let base = self.context.base_key(key);
@@ -382,7 +387,13 @@ impl Lowering<'_> {
             let ty = self.type_at(object.span)?;
             Some(format!("{}.{name}", super::calls::owner_name(&ty)?))
         };
-        let around = fuse::Surroundings { generator: &generator, is_local: &is_local, method: &method };
+        let steady = |name: &str| !self.turn_changes(body, &[name]) && !self.value_changes(iter, &[name]);
+        let around = fuse::Surroundings {
+            generator: &generator,
+            is_local: &is_local,
+            method: &method,
+            steady: &steady,
+        };
         let expansion = fuse::expand(names, iter, body, &around)?;
         let within = self.yielded.is_empty() || self.fused_size + expansion.size() < MOST_FUSED;
         within.then_some(expansion)

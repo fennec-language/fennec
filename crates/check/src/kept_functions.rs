@@ -365,9 +365,6 @@ impl<'c> Walk<'c> {
             ExprKind::Match { subject, arms } => {
                 for arm in arms {
                     self.pattern(&arm.pattern, subject);
-                    if let Some(guard) = &arm.guard {
-                        self.expr(guard);
-                    }
                     self.stmts(&arm.body);
                 }
             }

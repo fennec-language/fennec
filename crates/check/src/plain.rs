@@ -65,20 +65,14 @@ impl Walk<'_> {
             // task that fails, fails the block.
             StmtKind::With { value, .. } => self.read(value),
             StmtKind::Lend { value, .. } => self.expr(value),
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                self.block(cleanup);
-                self.block(body);
-            }
             _ => {
                 for value in crate::loops::exprs(stmt) {
                     self.expr(value);
                 }
             }
         }
-        for inner in crate::loops::blocks(stmt) {
-            if !matches!(stmt.kind, StmtKind::OnFailure { .. }) {
-                self.block(inner);
-            }
+        for inner in fennec_syntax::read::blocks_under(stmt) {
+            self.block(inner);
         }
     }
 

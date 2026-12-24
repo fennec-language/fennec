@@ -123,7 +123,7 @@ impl FnCx<'_> {
         }
         // A `shared` value is never compared: `list.index`, `remove(item)` and `count` and a
         // generic's `==` on one would read what it holds outside the lock that makes it true.
-        if bound == "Eq" && self.checker.shows_shared(&self.checker.settled(ty), &mut Vec::new()) {
+        if bound == "Eq" && self.checker.shows_shared(&self.checker.settled(ty)) {
             let what = if self.checker.program.is_shared(ty) {
                 "a `shared` value can't be compared".to_owned()
             } else {

@@ -99,13 +99,11 @@ fn reads_in(body: &[Stmt], found: &mut Vec<Place>) {
         for value in crate::loops::exprs(stmt) {
             reads(value, found);
         }
-        for block in crate::loops::blocks(stmt) {
+        for block in fennec_syntax::read::blocks_under(stmt) {
             reads_in(block, found);
         }
-        match &stmt.kind {
-            StmtKind::Def(def) => reads_in(&def.body, found),
-            StmtKind::OnFailure { cleanup, .. } => reads_in(cleanup, found),
-            _ => {}
+        if let StmtKind::Def(def) = &stmt.kind {
+            reads_in(&def.body, found);
         }
     }
 }

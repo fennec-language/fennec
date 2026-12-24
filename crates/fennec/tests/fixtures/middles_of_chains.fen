@@ -1,0 +1,62 @@
+# Every kind of middle a chain of comparisons can have, in every place one goes: each is made once.
+
+struct Version:
+    major: int
+    name: str
+
+    def <(self, other: Version) -> bool:
+        return self.major < other.major
+
+def said[T](value: T, words: str, stdout: Stdout) -> T:
+    stdout.print("made", words)
+    return value
+
+def under(numbers: list[int]) -> Iterator[int]:
+    for x in numbers:
+        yield x
+
+error Bad:
+    Big
+
+def maybe(n: int) -> int fails Bad:
+    if n > 3: fail .Big
+    return n
+
+def tried(n: int, stdout: Stdout) -> bool fails Bad:
+    return 0 < said(maybe(n)?, "tried", stdout) < 3
+
+def small(n: int, stdout: Stdout) -> bool:
+    match n:
+        case x if 0 < said(x, "guard", stdout) < 5: return True
+        case _: return False
+
+def main(stdout: Stdout):
+    stdout.print(0 < said(3, "a", stdout) < 5)
+    stdout.print(5 < said(3, "a", stdout) < said(4, "b", stdout))
+    stdout.print(0 < said(1, "a", stdout) < said(2, "b", stdout) < said(3, "c", stdout) < 9)
+    stdout.print(0 < said(1, "a", stdout) < said(1, "b", stdout) < said(3, "c", stdout) < 9)
+    word = "mm"
+    stdout.print("a" < said(word + "x", "text", stdout) < "z")
+    stdout.print("a" < word + "y" <= word + "y" < "z")
+    stdout.print([1] < said([2, 3], "list", stdout) < [4])
+    stdout.print([1] == said([1], "list", stdout) == [1] != [2])
+    stdout.print((1, "a") < said((2, word + "b"), "pair", stdout) < (3, "c"))
+    stdout.print(Version(1, "a") < said(Version(2, word), "version", stdout) < Version(3, "c"))
+    stdout.print(1.5 < said(2.5, "float", stdout) < 3.5)
+    found = under([1, 2])
+    stdout.print(0 < sum(found) < 5)
+    stdout.print(0 < sum(x for x in [1, 2]) < 5)
+    stdout.print(3 in said([3], "in", stdout) == [3])
+    stdout.print(small(3, stdout), small(9, stdout))
+    one = tried(2, stdout) except bad: f"{bad}" == ""
+    two = tried(8, stdout) except bad: f"{bad}" == ""
+    stdout.print(one, two)
+    stdout.print([x for x in range(4) if 0 < said(x, "each", stdout) < 3])
+    stdout.print(sorted([2, 7, 1], key=(x) => 0 < said(x, "arrow", stdout) < 3))
+    mut n = 0
+    while 0 <= said(n, "while", stdout) < 2:
+        n += 1
+    if 0 < said(1, "x", stdout) < 3 and 0 < said(2, "y", stdout) < 3:
+        stdout.print("both")
+    stdout.print((0 < said(1, "in", stdout) < 3) == (0 < said(5, "out", stdout) < 3) == False)
+    stdout.print(0 < (said(4, "z", stdout) if 0 < said(1, "w", stdout) < 3 else 7) < 5)

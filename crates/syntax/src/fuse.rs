@@ -40,19 +40,8 @@ fn binding(name: &str, value: Expr, declare_mut: bool) -> Stmt {
 /// Whether a function is a generator: it has a `yield` of its own.
 pub fn has_yield(body: &[Stmt]) -> bool {
     body.iter().any(|stmt| {
-        read::line_cases(stmt).into_iter().any(has_yield)
-            || match &stmt.kind {
-                StmtKind::Yield(_) => true,
-                StmtKind::If { branches, otherwise } => {
-                    branches.iter().any(|(_, body)| has_yield(body))
-                        || otherwise.as_deref().is_some_and(has_yield)
-                }
-                StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::With { body, .. }
-                | StmtKind::OnFailure { body, .. } => has_yield(body),
-                _ => false,
-            }
+        matches!(stmt.kind, StmtKind::Yield(_))
+            || read::blocks_under(stmt).into_iter().chain(read::line_cases(stmt)).any(has_yield)
     })
 }
 
@@ -174,9 +163,13 @@ pub struct Surroundings<'a> {
     pub is_local: &'a dyn Fn(&str) -> bool,
     /// The key of a method of what an expression gives, which `generator` looks up.
     pub method: &'a dyn Fn(&Expr, &str) -> Option<String>,
+    /// Whether a name keeps its value through the loop and what the call it's over works out.
+    pub steady: &'a dyn Fn(&str) -> bool,
 }
 
-/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused.
+/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused. What makes a
+/// stage's items reads the names around it as it runs, so the caller has to know that neither the body
+/// nor the rest of a call the stage is passed to changes one of those.
 pub fn expand(names: &[String], iter: &Expr, body: &[Stmt], around: &Surroundings<'_>) -> Option<Expansion> {
     match &iter.kind {
         ExprKind::Comprehension {
@@ -352,29 +345,17 @@ fn copied_in(
     if free.iter().any(|name| !locals.contains(name) && (around.is_local)(name)) {
         return None;
     }
-    let generators = |name: &str| (around.generator)(name).is_some();
-    let (mut stmts, renamed) = bind_params(&def, args, span, &locals, &generators)?;
+    let Bound { mut stmts, renamed, stages } = bind_params(&def, args, span, &locals, around)?;
     let params = renamed
         .iter()
         .filter(|(from, _)| def.params.iter().any(|param| param.name == *from))
         .map(|(from, fresh)| (fresh.clone(), from.clone()))
         .collect();
-    let staged: Vec<String> = def
-        .params
-        .iter()
-        .zip(args)
-        .filter(|(_, arg)| is_stage(&arg.value, &generators))
-        .map(|(param, _)| param.name.clone())
-        .collect();
+    let staged: Vec<String> = stages.iter().map(|(param, _)| param.clone()).collect();
     let mut copy = def.body.clone();
     rename_stmts(&mut copy, &renamed, &staged);
-    for (param, arg) in def.params.iter().zip(args) {
-        if staged.contains(&param.name)
-            && let Some(slot) = source_slot(&mut copy, &param.name)
-        {
-            let mut stage = arg.value.clone();
-            // Nothing the copy does can change the loop's names before its source is read.
-            hoist_sources(&mut stage, &|_| true, &generators, &mut stmts);
+    for (param, stage) in stages {
+        if let Some(slot) = source_slot(&mut copy, &param) {
             *slot = stage;
         }
     }
@@ -435,31 +416,46 @@ fn rewrite_exits(body: &mut Vec<Stmt>, stop: &str) {
     }
 }
 
-/// Hidden names for a function's locals, and statements giving its parameters their values.
+/// A call to a function whose body is copied in.
+struct Bound {
+    /// Gives its parameters their values, and works out what each stage passed in needs, left to right
+    /// as the call does.
+    stmts: Vec<Stmt>,
+    /// Hidden names for its locals.
+    renamed: Renames,
+    /// The parameters given a stage, each with it: it goes where the parameter's loop is.
+    stages: Vec<(String, Expr)>,
+}
+
+/// What copying a function's body in for this call needs, or `None` where it can't be.
 fn bind_params(
     def: &FnDef,
     args: &[Arg],
     span: Span,
     locals: &[String],
-    generators: &dyn Fn(&str) -> bool,
-) -> Option<(Vec<Stmt>, Renames)> {
+    around: &Surroundings<'_>,
+) -> Option<Bound> {
+    let generators = |name: &str| (around.generator)(name).is_some();
     let renamed = locals.iter().map(|name| (name.clone(), hidden(name, span))).collect::<Vec<_>>();
-    let mut stmts = Vec::new();
+    let (mut stmts, mut stages) = (Vec::new(), Vec::new());
     for (param, arg) in def.params.iter().zip(args) {
         if param.is_mut || arg.is_mut || arg.name.is_some() {
             return None;
         }
-        if is_stage(&arg.value, generators) {
+        if is_stage(&arg.value, &generators) {
             // It has to be used exactly once, as the source of a loop.
             if !used_once_as_source(&def.body, &param.name) {
                 return None;
             }
+            let mut stage = arg.value.clone();
+            hoist_sources(&mut stage, around.steady, &generators, &mut stmts);
+            stages.push((param.name.clone(), stage));
             continue;
         }
         let (_, fresh) = renamed.iter().find(|(from, _)| *from == param.name)?;
         stmts.push(binding(fresh, arg.value.clone(), false));
     }
-    Some((stmts, renamed))
+    Some(Bound { stmts, renamed, stages })
 }
 
 fn used_once_as_source(body: &[Stmt], param: &str) -> bool {

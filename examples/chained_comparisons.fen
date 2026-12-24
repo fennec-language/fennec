@@ -1,0 +1,22 @@
+# Comparisons chain, as `low <= n < high`: the middle is worked out once, so a call there runs once,
+# and what's after the first comparison that isn't so doesn't run at all.
+
+def measured(size: int, stdout: Stdout) -> int:
+    stdout.print("measuring", size)
+    return size
+
+def counting(numbers: list[int]) -> Iterator[int]:
+    for n in numbers:
+        yield n
+
+def main(stdout: Stdout):
+    stdout.print(0 < measured(3, stdout) < 5)
+    stdout.print(5 < measured(3, stdout) < measured(4, stdout))
+    stdout.print(0 < measured(1, stdout) < measured(2, stdout) < 9)
+
+    # A generator can be used once, and here it is.
+    found = counting([1, 2])
+    stdout.print(0 < sum(found) < 5)
+
+    word = "mid"
+    stdout.print("a" < word + "way" < "z")

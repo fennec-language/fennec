@@ -3,9 +3,13 @@
 //! the lock's edge is copied: what the body reads from outside goes in, what it leaves outside comes
 //! out, and what it only used stays behind, let go of while the lock's still held.
 //!
-//! The IR has no other way to say so, so this writes it in as three builtins:
+//! The IR has no other way to say so, so this writes it in as builtins:
 //! `shared.in`, `shared.out` and `shared.drop`. A read lock copies nothing in: its body reads what's
 //! outside as it is.
+//!
+//! A `ref` parameter's place is the caller's, so a crash inside the lock can't leave it holding what's
+//! in the value's table. The backend empties one that's gone in while the lock's still held, and
+//! `shared.keeps` tells it of one a read lock's body changes, which nothing copied in.
 
 use std::collections::{HashMap, HashSet};
 
@@ -193,6 +197,8 @@ fn guard(function: &mut Function, region: &Region, edge: &Edge) -> Vec<(usize, u
     for (local, before) in &edge.changed {
         if *before && region.write {
             entering.push(builtin("shared.in", Some(*local), *local, span));
+        } else if function.mut_params.contains(&local.0) {
+            entering.push(builtin("shared.keeps", None, *local, span));
         }
     }
     let mut leaving = Vec::new();

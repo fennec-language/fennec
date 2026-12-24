@@ -1,0 +1,40 @@
+## Tasks that crash in a `lock` after taking a copy of what the value holds, beside another that goes
+## on changing it: a crash lets go of the copy while the lock's still held.
+from std.concurrent import Crashed
+
+## Takes what the room holds into the caller's own list, then reads past its end.
+def crash_taking(room: shared list[str], ref taken: list[str], at: int):
+    lock room:
+        taken = room
+        taken.append(room[at])
+
+def crash(room: shared list[str]):
+    mut taken = ["what the caller held, long enough to need a block"]
+    crash_taking(room, ref taken, at=9)
+
+def crash_often(room: shared list[str], crashes: shared int):
+    for _ in range(40):
+        crash_once(room) except Crashed():
+            lock ref crashes:
+                crashes += 1
+
+def crash_once(room: shared list[str]) fails Crashed:
+    with launch(() => crash(room))?:
+        pass
+
+def change_often(room: shared list[str]):
+    for n in range(400):
+        lock ref room:
+            room = room[1:] + [f"what the room holds, long enough to need a block {n}"]
+
+def main(stdout: Stdout) fails Crashed:
+    shared room = [f"what the room held first, long enough to need a block {n}" for n in range(3)]
+    shared crashes = 0
+    with launch(() => crash_often(room, crashes))?:
+        with launch(() => change_often(room))?:
+            pass
+    lock crashes:
+        stdout.print(f"{crashes} crashes")
+    lock room:
+        for held in room:
+            stdout.print(held)

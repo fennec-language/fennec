@@ -1,0 +1,29 @@
+13 [2, 3]
+23 [3, 4]
+33 [4, 5]
+11 Level.High(by=6)
+21 Level.High(by=11)
+31 Level.High(by=16)
+11 [Level.High(by=12), Level.Low]
+21 [Level.High(by=33), Level.Low]
+31 [Level.High(by=64), Level.Low]
+11 2
+21 3
+31 4
+14 8
+24 8
+34 8
+14 6
+24 7
+34 8
+11 Counter(n=15)
+21 Counter(n=22)
+31 Counter(n=36)
+46 37 Counter(n=37)
+56 1 Counter(n=0)
+66 1 Counter(n=1)
+1 2
+2 3
+3 4
+4 5
+failed Bad.Big

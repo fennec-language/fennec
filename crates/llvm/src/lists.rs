@@ -710,7 +710,9 @@ impl Emit<'_, '_, '_> {
     /// that puts it back.
     pub(crate) fn take_waiting_places(&mut self, inst: &InstKind, span: Span) -> Result<(), String> {
         let args = match inst {
-            InstKind::Builtin { name, .. } if matches!(name.as_str(), "shared.drop" | "value.let_go") => {
+            InstKind::Builtin { name, .. }
+                if matches!(name.as_str(), "shared.drop" | "shared.keeps" | "value.let_go") =>
+            {
                 return Ok(());
             }
             InstKind::Call { args, .. } | InstKind::Builtin { args, .. } => args,

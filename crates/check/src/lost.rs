@@ -168,17 +168,15 @@ fn reads(expr: &Expr, live: &mut Live) {
             live.insert(name.clone());
         }
         ExprKind::Lambda { body, .. } => reads(body, live),
-        ExprKind::Match { subject, arms } => {
-            reads(subject, live);
+        ExprKind::Match { arms, .. } => {
             for arm in arms {
                 reads_in(&arm.body, live);
             }
         }
-        _ => {
-            for inner in children(expr) {
-                reads(inner, live);
-            }
-        }
+        _ => {}
+    }
+    for inner in children(expr) {
+        reads(inner, live);
     }
 }
 
@@ -441,6 +439,7 @@ impl<'a> Lost<'a> {
                 let mut before = Live::new();
                 for arm in arms {
                     before.extend(self.block(&arm.body, live.clone()));
+                    arm.guard.iter().for_each(|guard| reads(guard, &mut before));
                 }
                 reads(subject, &mut before);
                 before

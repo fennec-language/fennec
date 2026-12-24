@@ -254,3 +254,42 @@ fn a_lends_except_block_is_read_after_the_lend() {
         ["this change to `own` is lost: nothing reads `own` after this @ own.append(2)"]
     );
 }
+
+/// A `match` case's `if` reads what it names: a change only one reads isn't lost, whether the `match` is
+/// a line of its own or gives a value.
+#[test]
+fn a_cases_if_reads_what_was_changed_above_it() {
+    let line = "
+        def pick(way: int) -> str:
+            mut limit = 1
+            limit += 2
+            match way:
+                case x if x > limit: return \"over\"
+                case _: return \"under\"
+    ";
+    assert_eq!(problems(line), NONE);
+    let valued = "
+        def pick(way: int) -> int:
+            mut limit = 1
+            limit += 2
+            got = match way:
+                case x if x > limit: x
+                case _: 0
+            return got
+    ";
+    assert_eq!(problems(valued), NONE);
+    // Where no case's `if` reads it, it's lost.
+    let lost = "
+        def pick(way: int, stdout: Stdout):
+            mut limit = 1
+            stdout.print(limit)
+            limit += 2
+            match way:
+                case x if x > 3: stdout.print(x)
+                case _: stdout.print(way)
+    ";
+    assert_eq!(
+        problems(lost),
+        ["this change to `limit` is lost: nothing reads `limit` after this @ limit += 2"]
+    );
+}

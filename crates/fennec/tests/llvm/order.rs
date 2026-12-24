@@ -1,6 +1,8 @@
 //! The order things run in: assignments, operands and arguments, left to right.
 
-use super::common::{prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds};
+use super::common::{
+    prints_holding_nothing, prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds,
+};
 
 /// A value stored into another keeps what it held when a name it came from changes after: in a
 /// tuple, a dict, a list by `insert`, a closure, a struct, an optional and a comprehension.
@@ -15,6 +17,51 @@ fn a_stored_value_keeps_what_it_held() -> std::io::Result<()> {
         "([1, 2], 1) [9, 2]\n{\"k\": [1, 2]} [9, 2]\n[[1, 2], [0]] [9, 2]\n3 [9, 2]\n{\"k\": [1, 2]} [9, 2]\n\
          Box(item=[1, 2]) [9, 2]\n[1, 2] [9, 2]\n{\"k\": [1, 2]} [1, 2] [9, 2]\n\
          (\"text that is long enough to live in a block\", 2) 44\n[[1, 2], [1, 2]] [9, 2]\n",
+    )
+}
+
+/// The middle of a chain of comparisons is worked out once, as `f()` in `0 < f() < 5`, whatever it
+/// gives and wherever the chain stands: in a guard, a `while`, a comprehension, an arrow function,
+/// inside another chain, or with a `?` in it. Nothing it made is left.
+#[test]
+fn the_middle_of_a_chain_of_comparisons_is_worked_out_once() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "middles_of_chains",
+        include_str!("../fixtures/middles_of_chains.fen"),
+        include_str!("../fixtures/middles_of_chains.out"),
+    )
+}
+
+/// A call given a generator works out its arguments left to right, the generator's own too, and the
+/// generator reads the names around it as they were when it was made: what's after it in the call can
+/// change one, as `bump(ref k)` does. The generator's were worked out last when a loop ran its body in
+/// place, so it read `k` as changed.
+#[test]
+fn a_call_given_a_generator_works_out_its_arguments_left_to_right() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "arguments_beside_a_generator",
+        include_str!("../../../../examples/arguments_beside_a_generator.fen"),
+        include_str!("../../../../examples/arguments_beside_a_generator.out"),
+    )
+}
+
+/// A loop's body can change a name its generator reads in every way there is: a `for ref`, a case's
+/// `ref`, a method, a field, a `ref` argument, at any depth. The generator reads what the name was.
+#[test]
+fn a_loop_changes_what_its_generator_reads_without_it_seeing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "loops_changing_what_they_read",
+        include_str!("../fixtures/loops_changing_what_they_read.fen"),
+        include_str!("../fixtures/loops_changing_what_they_read.out"),
     )
 }
 

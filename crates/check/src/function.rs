@@ -12,12 +12,12 @@ use crate::ParamType;
 use crate::checker::Checker;
 use crate::effects;
 use crate::infer::{Hole, unsettled};
-use crate::loops::{blocks, exprs};
+use crate::loops::exprs;
 use crate::messages::{empty_dict_for_a_set, empty_dict_where_a_set_goes, not_mut};
 use crate::parallel::Rounds;
 use crate::stmt::{not_none, path};
 use crate::types::Type;
-use fennec_syntax::read::line_cases;
+use fennec_syntax::read::{blocks_under, line_cases};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -1096,7 +1096,7 @@ impl<'c> FnCx<'c> {
         match declared {
             Type::Arrow(_, returns) => returns.has_params(),
             Type::Named(_) | Type::Generic(..)
-                if declared.has_params() && self.checker.holds_function_value(declared, &mut Vec::new()) =>
+                if declared.has_params() && self.checker.holds_function_value(declared) =>
             {
                 true
             }
@@ -1137,11 +1137,9 @@ impl<'c> FnCx<'c> {
                 seen.push(key.clone());
                 self.makes_a_failing_generator(&returns, seen)
             }
-            Type::Generic(_, given) if self.checker.holds_function_value(&ty, &mut Vec::new()) => {
-                given.iter().any(|given| {
-                    !given.held_generator_failures().is_empty() || self.makes_a_failing_generator(given, seen)
-                })
-            }
+            Type::Generic(_, given) if self.checker.holds_function_value(&ty) => given.iter().any(|given| {
+                !given.held_generator_failures().is_empty() || self.makes_a_failing_generator(given, seen)
+            }),
             other => other
                 .children()
                 .into_iter()
@@ -1522,7 +1520,10 @@ impl<'c> FnCx<'c> {
     fn restore_types(&mut self, types: &[Type]) {
         let bindings = self.scopes.iter_mut().flat_map(|scope| scope.bindings.iter_mut());
         for (binding, ty) in bindings.zip(types) {
-            binding.ty = ty.clone();
+            // Most names hold on every path what they held before it.
+            if binding.ty != *ty {
+                binding.ty = ty.clone();
+            }
         }
     }
 
@@ -1530,18 +1531,19 @@ impl<'c> FnCx<'c> {
     /// if it did on every one.
     pub(crate) fn merge(&mut self, paths: &[Snapshot]) {
         let Some((first, rest)) = paths.split_first() else { return };
-        let declared: Vec<Type> =
-            self.scopes.iter().flat_map(|scope| scope.bindings.iter().map(|b| b.declared.clone())).collect();
-        let mut merged = Vec::new();
-        for (at, ty) in first.types.iter().enumerate() {
-            let mut ty = ty.clone();
+        let bindings = self.scopes.iter_mut().flat_map(|scope| scope.bindings.iter_mut());
+        for (at, (binding, ty)) in bindings.zip(&first.types).enumerate() {
+            let mut merged = Cow::Borrowed(ty);
             for other in rest.iter().filter_map(|path| path.types.get(at)) {
-                let fallback = declared.get(at).cloned().unwrap_or(Type::Unknown);
-                ty = self.checker.join(&ty, other).unwrap_or(fallback);
+                if *merged != *other {
+                    let joined = self.checker.join(&merged, other);
+                    merged = Cow::Owned(joined.unwrap_or_else(|| binding.declared.clone()));
+                }
             }
-            merged.push(ty);
+            if binding.ty != *merged {
+                binding.ty = merged.into_owned();
+            }
         }
-        self.restore_types(&merged);
         let lent = paths.iter().all(|path| path.lent == Lending::Lent);
         self.lent_here = if lent { Lending::Lent } else { Lending::NotYet };
     }
@@ -1804,7 +1806,7 @@ impl<'c> FnCx<'c> {
             for expr in exprs(stmt) {
                 self.forget_changed_by(expr);
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 self.forget_changed_in(block);
             }
         }
@@ -2042,7 +2044,7 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         {
             found.push((name.clone(), stmt.span));
         }
-        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+        for block in blocks_under(stmt).into_iter().chain(line_cases(stmt)) {
             assigned_in(block, found);
         }
     }
@@ -2054,7 +2056,7 @@ fn written_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         if let StmtKind::Def(def) = &stmt.kind {
             found.push((def.name.clone(), def.span));
         }
-        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+        for block in blocks_under(stmt).into_iter().chain(line_cases(stmt)) {
             written_in(block, found);
         }
     }

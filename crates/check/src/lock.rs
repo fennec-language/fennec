@@ -124,9 +124,13 @@ impl FnCx<'_> {
             }
             if !matches!(ty, Type::Unknown) {
                 let message = format!("`lock` takes `shared` values, but this is {}", a(ty));
-                self.error(Diagnostic::new(message, item.span).with_help(
-                    "make it with `shared name = ...`, or use `with` for what's lent, like a file",
-                ));
+                let help = match ty {
+                    Type::Optional(inner) if held(inner).is_some() => {
+                        "it may be `None`, so check that first, as `if name is not None:`"
+                    }
+                    _ => "make it with `shared name = ...`, or use `with` for what's lent, like a file",
+                };
+                self.error(Diagnostic::new(message, item.span).with_help(help));
             }
             inner.push(Type::Unknown);
         }

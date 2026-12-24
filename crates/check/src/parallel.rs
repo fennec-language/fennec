@@ -78,10 +78,9 @@ fn leaves_in(body: &[Stmt], found: &mut Vec<(&'static str, Span)>) {
             StmtKind::Def(_) => continue,
             StmtKind::Return(_) => found.push(("return", stmt.span)),
             StmtKind::Yield(_) => found.push(("yield", stmt.span)),
-            StmtKind::OnFailure { cleanup, .. } => leaves_in(cleanup, found),
             _ => {}
         }
-        for block in crate::loops::blocks(stmt) {
+        for block in fennec_syntax::read::blocks_under(stmt) {
             leaves_in(block, found);
         }
         for value in crate::loops::exprs(stmt) {

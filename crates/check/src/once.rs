@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use fennec_syntax::read::blocks_under;
 use fennec_syntax::{Also, BinOp, Diagnostic, Expr, ExprKind, MatchArm, Span, Stmt, StmtKind};
 
 use crate::Body;
 use crate::checker::Checker;
-use crate::loops::{blocks, exprs, given_new_values};
+use crate::loops::{exprs, given_new_values};
 use crate::pattern::pattern_names;
 use crate::types::Type;
 
@@ -163,7 +164,7 @@ impl Walk<'_> {
                 for expr in exprs(stmt) {
                     self.uses(expr, state);
                 }
-                for block in blocks(stmt) {
+                for block in blocks_under(stmt) {
                     self.maybe(block, state.clone(), state);
                 }
                 true
@@ -266,6 +267,11 @@ impl Walk<'_> {
             | ExprKind::Else { value: lhs, default: rhs, .. } => {
                 self.uses(lhs, state);
                 let mut both = state.clone();
+                // `0 < sum(made) < 5` works out its middle once, in the left side.
+                let rhs = match &rhs.kind {
+                    ExprKind::Binary { rhs: last, .. } if expr.chained_middle().is_some() => last,
+                    _ => rhs,
+                };
                 self.uses(rhs, &mut both);
                 *state = self.meet(&[state.clone(), both]);
             }

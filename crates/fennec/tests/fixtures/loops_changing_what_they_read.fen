@@ -1,0 +1,97 @@
+# Every way a loop's body changes a name its generator reads: the generator goes on with what the
+# name was when it was made.
+
+error Bad:
+    Big
+
+enum Level:
+    Low
+    High(by: int)
+
+    def by(self) -> int:
+        match self:
+            case .Low: return 0
+            case .High(by): return by
+
+struct Counter:
+    n: int
+
+    def step(ref self) -> int:
+        self.n += 1
+        return self.n
+
+    def twice(self) -> int:
+        return self.n * 2
+
+def checked(numbers: Iterator[int], most: int) -> Iterator[int] fails Bad:
+    for n in numbers:
+        if n > most: fail .Big
+        yield n
+
+def bump(ref k: int) -> int:
+    k += 1
+    return k
+
+def by_loop(stdout: Stdout):
+    mut seen = [1, 2]
+    for n in (n + sum(seen) for n in [10, 20, 30]):
+        for ref one in seen:
+            one += 1
+        stdout.print(n, seen)
+
+def by_case(stdout: Stdout):
+    mut level = Level.High(by=1)
+    for n in (n + level.by() for n in [10, 20, 30]):
+        match level:
+            case .High(ref by): by += 5
+            case .Low: pass
+        stdout.print(n, level)
+    mut levels = [Level.High(by=1), Level.Low]
+    for n in (n + levels[0].by() for n in [10, 20, 30]):
+        if n > 5:
+            match levels[0]:
+                case .High(ref by): by += n
+                case .Low: pass
+        stdout.print(n, levels)
+
+def by_method(stdout: Stdout):
+    mut counter = Counter(n=1)
+    for n in (n + counter.n for n in [10, 20, 30]):
+        stdout.print(n, counter.step())
+    for n in (n + counter.n for n in [10, 20, 30]):
+        stdout.print(n, counter.twice())
+    for n in (n + counter.n for n in [10, 20, 30]):
+        if n > 5:
+            stdout.print(n, [counter.step(), 0][0] + 1)
+
+def by_field(stdout: Stdout):
+    mut counter = Counter(n=1)
+    for n in (n + counter.n for n in [10, 20, 30]):
+        while counter.n < n:
+            counter.n += 7
+        stdout.print(n, counter)
+    for n in (n + counter.n for n in [10, 20, 30]):
+        got = match n % 28:
+            case 0:
+                counter = Counter(n=0)
+                1
+            case _: bump(ref counter.n)
+        stdout.print(n, got, counter)
+
+def by_ref_through_a_failing_one(stdout: Stdout) -> int fails Bad:
+    mut k = 1
+    for n in checked((n * k for n in [1, 2, 3]), 9)?:
+        stdout.print(n, bump(ref k))
+    for n in checked((n * k for n in [1, 2, 3]), bump(ref k))?:
+        stdout.print(n, k)
+    return k
+
+def main(stdout: Stdout):
+    by_loop(stdout)
+    by_case(stdout)
+    by_method(stdout)
+    by_field(stdout)
+    last = by_ref_through_a_failing_one(stdout) except why:
+        stdout.print("failed", why)
+        return
+    stdout.print(last)

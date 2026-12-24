@@ -1379,6 +1379,7 @@ impl Emit<'_, '_, '_> {
                 ) && scalar(lhs)
                     && scalar(rhs)
             }
+            InstKind::Builtin { name, .. } if name == "shared.keeps" => true,
             InstKind::Builtin { name, args, .. }
                 if matches!(name.as_str(), "shared.drop" | "value.let_go") =>
             {

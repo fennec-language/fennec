@@ -197,7 +197,7 @@ impl FnCx<'_> {
     pub(crate) fn note_function_value(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(name) = &target.kind else { return };
         let Some((ty, _)) = self.lookup(name) else { return };
-        if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
+        if !self.checker.holds_function_value(&ty) {
             return;
         }
         let mut reads = Vec::new();

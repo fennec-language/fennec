@@ -973,7 +973,7 @@ impl FnCx<'_> {
                 self.checker.values.captured_arrows.push((key.to_owned(), generator));
                 continue;
             }
-            if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
+            if !self.checker.holds_function_value(&ty) {
                 continue;
             }
             // By the type it's declared with, a function's or an optional one's, as callers' values

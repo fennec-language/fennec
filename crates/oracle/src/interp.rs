@@ -363,6 +363,9 @@ pub(crate) struct Interp {
     pub(crate) cur: usize,
     pub(crate) next_id: u64,
     pub(crate) lends: Vec<sources::Lending>,
+    /// The middle of each chain of comparisons running, as `f()` in `0 < f() < 5`, the innermost last,
+    /// with what it gave once it has.
+    pub(crate) middles: Vec<(&'static Expr, Option<Value>)>,
     pub(crate) yields: Option<stream::YieldSide>,
     depth: usize,
     constants: HashMap<String, Value>,
@@ -422,6 +425,7 @@ impl Interp {
             cur: 0,
             next_id: 1,
             lends: Vec::new(),
+            middles: Vec::new(),
             yields,
             depth: 0,
             constants: HashMap::new(),
@@ -1449,20 +1453,10 @@ fn shared_declared(kind: &StmtKind) -> Option<&str> {
 
 /// Whether statements yield, outside any function written inside them.
 fn yields_in(body: &[Stmt]) -> bool {
+    use fennec_syntax::read::{blocks_under, line_cases};
     body.iter().any(|stmt| {
-        fennec_syntax::read::line_cases(stmt).into_iter().any(yields_in)
-            || match &stmt.kind {
-                StmtKind::Yield(_) => true,
-                StmtKind::If { branches, otherwise } => {
-                    branches.iter().any(|(_, body)| yields_in(body))
-                        || otherwise.as_deref().is_some_and(yields_in)
-                }
-                StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-                    yields_in(body)
-                }
-                StmtKind::Lend { otherwise, .. } => yields_in(otherwise),
-                _ => false,
-            }
+        matches!(stmt.kind, StmtKind::Yield(_))
+            || blocks_under(stmt).into_iter().chain(line_cases(stmt)).any(yields_in)
     })
 }
 

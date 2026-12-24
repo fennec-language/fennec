@@ -44,6 +44,22 @@ fn a_use_that_may_not_happen_or_a_new_generator_is_left_to_the_run() {
     }
 }
 
+/// The middle of a chain of comparisons is worked out once, so a generator there is used once. It was
+/// refused as used twice.
+#[test]
+fn the_middle_of_a_chain_of_comparisons_uses_a_generator_once() {
+    let empty: [&str; 0] = [];
+    for chain in ["0 < sum(g) < 5", "0 < 1 < sum(g) < 5", "0 < sum(g) < 5 < 7"] {
+        assert_eq!(in_function(&format!("    g = count(3)\n    stdout.print({chain})\n")), empty, "{chain}");
+    }
+    let said = ["this generator has already been used @ g"];
+    for body in
+        ["stdout.print(sum(g) < sum(g) < 5)", "stdout.print(0 < sum(g) < 5)\n    stdout.print(sum(g))"]
+    {
+        assert_eq!(in_function(&format!("    g = count(3)\n    {body}\n")), said, "{body}");
+    }
+}
+
 #[test]
 fn a_generator_passed_in_is_used_once_there_too() {
     let empty: [&str; 0] = [];

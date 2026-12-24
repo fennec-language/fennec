@@ -232,6 +232,27 @@ fn a_shared_value_cant_be_a_constant() {
 }
 
 #[test]
+fn a_shared_value_that_may_be_missing_shows_apart_from_one_that_holds_what_may_be() {
+    let program = |cell: &str, body: &str| {
+        format!(
+            "type Word = str?\n\ndef found(n: int) -> str?:\n    return \"a\" if n > 0 else None\n\n\
+             def show(cell: {cell}) -> int:\n    lock cell as held:\n        return 1 if held is None else 2\n\n\
+             def main(stdout: Stdout):\n    word = found(1)\n    shared kept = word\n    stdout.print({body})\n"
+        )
+    };
+    assert_eq!(problems(&program("shared Word", "show(kept)")), Vec::<String>::new());
+    let missing = program("shared str?", "show(kept)");
+    assert_eq!(
+        problems(&missing),
+        [
+            "`lock` takes `shared` values, but this is a shared str? @ cell",
+            "`cell` should be a shared str?, but this is a shared (str?) @ kept"
+        ]
+    );
+    assert_eq!(helps(&missing)[0], "it may be `None`, so check that first, as `if name is not None:`");
+}
+
+#[test]
 fn a_lock_changes_values_through_the_names_it_gives() {
     let text = format!(
         "{ACCOUNT}def transfer(a: shared Account, b: shared Account, amount: int):\n    lock a, b as ref x, ref y:\n        \

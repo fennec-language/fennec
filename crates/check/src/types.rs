@@ -709,8 +709,14 @@ impl fmt::Display for Type {
                 write!(f, "with {}", lent.join(""))
             }
             Type::Generic(name, items) if name == crate::lock::SHARED && items.len() == 1 => {
-                let held: Vec<String> = items.iter().map(ToString::to_string).collect();
-                write!(f, "shared {}", held.join(""))
+                // `shared str?` is a `shared` value that may be missing, so one whose text may be
+                // missing shows its brackets.
+                match &items[0] {
+                    held @ (Type::Optional(_) | Type::Union(_) | Type::Arrow(..)) => {
+                        write!(f, "shared ({held})")
+                    }
+                    held => write!(f, "shared {held}"),
+                }
             }
             Type::Generic(name, items) => {
                 let items: Vec<String> = items.iter().map(ToString::to_string).collect();

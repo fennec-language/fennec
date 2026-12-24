@@ -2236,7 +2236,7 @@ pub extern "C" fn alloc(shape: i64) -> i64 {
 }
 
 /// A copy of a shared block for one owner to change: owned once, sharing its boxed
-/// fields. The block copied loses that owner.
+/// fields. The block copied loses that owner, and is freed if it was its last.
 pub extern "C" fn unshare(address: i64) -> i64 {
     super::made_with("fennec_unshare", |state| {
         let address = u64::try_from(address).unwrap_or(0);
@@ -2245,16 +2245,6 @@ pub extern "C" fn unshare(address: i64) -> i64 {
             return 0;
         };
         let mut copy: Box<[u64]> = block.into();
-        // The block copied loses an owner, in its count, or for its lender to take off.
-        if let Some(block) = state.heap.block_mut(address) {
-            if !uncounted(block)
-                && let Some(count) = block.first_mut()
-            {
-                *count = count.saturating_sub(1);
-            }
-        } else {
-            state.heap.change_lent_owners(address, -1);
-        }
         if let Some(count) = copy.first_mut() {
             *count = 1;
         }
@@ -2269,6 +2259,10 @@ pub extern "C" fn unshare(address: i64) -> i64 {
             retain(state, child);
         }
         state.heap.keep_scratch(held);
+        // The block copied goes when that was its last owner. Native code copies one only it owns when
+        // it can't tell that it does, as it can't of any while it holds a lock to read with one to
+        // write (`READING_WHILE_WRITING_OWNER`): each struct changed there left its block behind.
+        release(state, address);
         state.heap.insert(copy)
     })
 }

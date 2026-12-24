@@ -181,6 +181,26 @@ fn copying_a_big_list_lets_its_scratch_room_go() {
     finish();
 }
 
+/// A block copied to be changed is freed when the copy takes over its last owner, and what it holds
+/// is counted for the copy alone. It stayed, counted by no one, with everything it held.
+#[test]
+fn a_copy_that_takes_the_last_owner_frees_what_it_copied() {
+    let str = Rc::new(Element::Str);
+    let tables = Tables { shapes: vec![Rc::clone(&str)], elements: vec![str], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let before = with(|state| state.heap.live());
+    let texts = ["a text long enough to need a block", "another text long enough to need a block"];
+    let list = with(|state| super::super::lists::list_of_strings(state, 0, &texts));
+    let held = with(|state| state.heap.live());
+    let copy = heap::unshare(list);
+    with(|state| assert_eq!(state.heap.live(), held, "the copy in place of the list, and the same texts"));
+    with(|state| {
+        super::release(state, copy.cast_unsigned());
+        assert_eq!(state.heap.live(), before);
+    });
+    finish();
+}
+
 /// Freeing a block that holds many others lets go of the room it listed them in, where a short
 /// one's is kept for the next: kept, one list of 20,000 strings freed held 160 KB of it on its
 /// thread for the rest of the run.

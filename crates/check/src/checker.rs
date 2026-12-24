@@ -433,6 +433,16 @@ impl Tables {
     }
 }
 
+/// What a check works out about types the first time it's asked, and keeps.
+#[derive(Default)]
+pub(crate) struct Asked {
+    /// The standard library's types that save by their fields, and those that only load.
+    library_saved: Option<(BTreeSet<String>, BTreeSet<String>)>,
+    /// Whether each type holds a function value, by its name: see
+    /// [`Checker::holds_function_value`].
+    pub(crate) hold_functions: HashMap<String, bool>,
+}
+
 /// What the check before found for one function, to carry over.
 struct Carried {
     /// For a test, what it fails with, by its span.
@@ -569,12 +579,8 @@ pub(crate) struct Checker {
     /// saves or loads it: where the tuples a program saves are found (see `tuple_lowering`), once
     /// `copies::saved_through_calls` puts in what each call of a generic function gives it.
     pub(crate) saved_types: BTreeSet<(String, Type)>,
-    /// The standard library's types that save by their fields, and those that only load, worked out
-    /// when first asked.
-    library_saved: Option<(BTreeSet<String>, BTreeSet<String>)>,
-    /// Whether each type holds a function value, by its name, once one's asked about: see
-    /// [`Checker::holds_function_value`].
-    pub(crate) hold_functions: HashMap<String, bool>,
+    /// What's worked out about types the first time it's asked.
+    pub(crate) asked: Asked,
     /// Each constant's type, once worked out. `None` while its value is being checked.
     pub(crate) const_types: BTreeMap<String, Option<Type>>,
     /// The functions being checked, innermost last.
@@ -776,8 +782,7 @@ impl Checker {
             native_formats: BTreeMap::new(),
             native_json_bodies: BTreeSet::new(),
             saved_types: BTreeSet::new(),
-            library_saved: None,
-            hold_functions: HashMap::new(),
+            asked: Asked::default(),
             const_types: BTreeMap::new(),
             checking: Vec::new(),
             revisit: BTreeSet::new(),
@@ -2179,10 +2184,11 @@ impl Checker {
         {
             return false;
         }
-        if self.library_saved.is_none() {
-            self.library_saved = Some(crate::saving::library_saved(self));
+        if self.asked.library_saved.is_none() {
+            self.asked.library_saved = Some(crate::saving::library_saved(self));
         }
-        self.library_saved
+        self.asked
+            .library_saved
             .as_ref()
             .is_some_and(|(saved, load_only)| saved.contains(name) || loading && load_only.contains(name))
     }

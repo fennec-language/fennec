@@ -708,15 +708,14 @@ impl fmt::Display for Type {
                 let lent: Vec<String> = items.iter().map(ToString::to_string).collect();
                 write!(f, "with {}", lent.join(""))
             }
+            // `shared str?` is a `shared` value that may be missing, so one whose text may be missing
+            // shows its brackets.
             Type::Generic(name, items) if name == crate::lock::SHARED && items.len() == 1 => {
-                // `shared str?` is a `shared` value that may be missing, so one whose text may be
-                // missing shows its brackets.
-                match &items[0] {
-                    held @ (Type::Optional(_) | Type::Union(_) | Type::Arrow(..)) => {
-                        write!(f, "shared ({held})")
-                    }
-                    held => write!(f, "shared {held}"),
-                }
+                let held = items.iter().map(|held| match held {
+                    Type::Optional(_) | Type::Union(_) | Type::Arrow(..) => format!("({held})"),
+                    _ => held.to_string(),
+                });
+                write!(f, "shared {}", held.collect::<String>())
             }
             Type::Generic(name, items) => {
                 let items: Vec<String> = items.iter().map(ToString::to_string).collect();

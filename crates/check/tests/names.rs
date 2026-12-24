@@ -897,12 +897,13 @@ fn deep_nesting_checks_in_no_time() {
 #[test]
 fn many_types_that_hold_each_other_check_in_no_time() {
     let many = 300;
-    let types: String = (0..many)
+    let types: Vec<String> = (0..many)
         .map(|at| {
             let (next, far) = ((at + 1) % many, (at * 5 + 2) % many);
             format!("struct S{at}:\n    next: list[S{next}]\n    far: dict[str, S{far}]\n\n")
         })
         .collect();
+    let types = types.concat();
     let program = format!(
         "from std import json\n\n{types}def main(stdout: Stdout):\n    \
          stdout.print(json.dumps(S0(next=[], far={{}})))\n"

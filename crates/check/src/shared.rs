@@ -84,7 +84,8 @@ impl Checker {
     ///
     /// It's asked of every local a nested function reads, so each type is looked inside once.
     pub(crate) fn holds_function_value(&mut self, ty: &Type) -> bool {
-        let mut looked = Looked { names: std::mem::take(&mut self.hold_functions), ..Looked::default() };
+        let mut looked =
+            Looked { names: std::mem::take(&mut self.asked.hold_functions), ..Looked::default() };
         let function = |_: &Checker, ty: &Type| matches!(ty, Type::Arrow(..)).then_some(true);
         let found = self.type_holds(ty, &function, &mut looked);
         // One that holds itself was taken to hold none while it was looked inside, so where the look
@@ -97,8 +98,8 @@ impl Checker {
             }
         }
         // A field's default can ask this too, while it's worked out.
-        looked.names.extend(std::mem::take(&mut self.hold_functions));
-        self.hold_functions = looked.names;
+        looked.names.extend(std::mem::take(&mut self.asked.hold_functions));
+        self.asked.hold_functions = looked.names;
         found
     }
 

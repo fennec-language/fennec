@@ -1,7 +1,5 @@
 //! The clocks' readings, and bytes as hex text and back.
 
-use std::fmt::Write;
-
 use crate::format;
 use crate::value::Value;
 
@@ -36,9 +34,15 @@ pub(crate) fn hex(data: &[u8], sep: &str) -> String {
         if at > 0 {
             out.push_str(sep);
         }
-        let _ = write!(out, "{byte:02x}");
+        out.push(hex_digit(byte >> 4));
+        out.push(hex_digit(byte & 15));
     }
     out
+}
+
+/// The hex digit of a number under 16. `{:02x}` takes 40 times the instructions.
+fn hex_digit(of: u8) -> char {
+    char::from(if of < 10 { b'0' + of } else { b'a' - 10 + of })
 }
 
 /// What's wrong with text that `from_hex` stopped reading at `at`.
@@ -69,4 +73,19 @@ pub(crate) fn from_hex(text: &str) -> Result<Vec<u8>, usize> {
         bytes.push(u8::try_from(high * 16 + low).map_err(|_| at)?);
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{from_hex, hex};
+
+    #[test]
+    fn every_byte_is_two_hex_digits_that_read_back() {
+        for byte in 0..=255 {
+            assert_eq!(hex(&[byte], ":"), format!("{byte:02x}"));
+        }
+        assert_eq!(hex(&[0x0f, 0xa9, 0xff], ":"), "0f:a9:ff");
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(from_hex(&hex(&all, "")), Ok(all));
+    }
 }

@@ -1065,6 +1065,57 @@ def main(net: Net, stdout: Stdout):
     )
 }
 
+/// A native program's server on `::1` is reached at `::1`, and one on `::` over IPv6 and IPv4 both,
+/// with each client's address as it is, an IPv4 one's as IPv4. So is a UDP socket, which answers
+/// each sender. A machine with no IPv6, as a container may be, has nothing to run it with; the
+/// machines that check a change all have it.
+#[test]
+fn a_server_listens_on_ipv6_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    if let Err(none) = std::net::TcpListener::bind(("::1", 0)) {
+        assert!(std::env::var_os("CI").is_none(), "this machine has no IPv6 to test with: {none}");
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+def address(there: str) -> str:
+    return \":\".join(there.split(\":\")[:-1])
+
+def heard(net: Net, host: str, at: str) -> str fails NetError:
+    with net.listen(0, host=host)? as server:
+        with net.connect(at, server.port)? as client:
+            client.write(\"hi\\n\")?
+            with server.accept()? as conn:
+                line = conn.read_line()?
+                said = line else \"nothing\"
+                return f\"{server.host} heard {said} from {address(conn.peer)}\"
+
+def answered(net: Net, host: str, at: str) -> str fails NetError:
+    with net.udp(host=host)? as server, net.udp(host=\"::\")? as client:
+        client.send_to(\"hi\", f\"{at}:{server.port}\")?
+        packet = server.receive(timeout=5s)?
+        server.send_to(\"back\", packet.sender)?
+        back = client.receive(timeout=5s)?
+        return f\"{server.host} answered {address(packet.sender)}, from {address(back.sender)}\"
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    stdout.print(heard(net, \"::1\", at=\"::1\")?)
+    stdout.print(heard(net, \"::\", at=\"::1\")?)
+    stdout.print(heard(net, \"::\", at=\"127.0.0.1\")?)
+    stdout.print(answered(net, \"::1\", at=\"[::1]\")?)
+    stdout.print(answered(net, \"::\", at=\"[::1]\")?)
+    stdout.print(answered(net, \"::\", at=\"127.0.0.1\")?)
+";
+    prints_in_both_builds(
+        "listen_ipv6",
+        source,
+        "::1 heard hi from [::1]\n:: heard hi from [::1]\n:: heard hi from 127.0.0.1\n\
+         ::1 answered [::1], from [::1]\n:: answered [::1], from [::1]\n:: answered 127.0.0.1, from 127.0.0.1\n",
+    )
+}
+
 /// The address this machine would send from to reach the network: one of its own that isn't
 /// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
 fn this_machines_other_address() -> std::io::Result<std::net::IpAddr> {

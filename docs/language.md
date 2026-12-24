@@ -1833,10 +1833,12 @@ result = process.run(t"git log --author={author}")?
   A server in a container, or behind a proxy on another machine, is written `net.listen(8080, host="0.0.0.0")`, as nothing outside reaches it otherwise. <!-- claim: server-in-container-behind-proxy -->
   `net.udp(port=9001)`, a UDP server, binds `127.0.0.1` the same way, while `net.udp()`, on port 0, is a client and binds every address, as any outgoing socket does. <!-- claim: net-udp-port-9001-udp -->
   A UDP socket on `127.0.0.1` that sends elsewhere fails, saying to open it with `host="0.0.0.0"`. <!-- claim: udp-socket-127-0-0 -->
-  `host` is an IPv4 address, never a name: `"localhost"` can stand for `127.0.0.1` or `::1`, and systems differ on which comes first. <!-- claim: host-ipv4-address-never-name -->
-  A name, `""` or `"*"` fails with `NetError.Other`, saying to leave `host=` out or write `"0.0.0.0"`, and so does an IPv6 address, which isn't built yet, and an address that isn't this machine's. <!-- claim: name-fails-with-neterror-other -->
+  `host` is an address, never a name: `"localhost"` can stand for `127.0.0.1` or `::1`, and systems differ on which comes first. <!-- claim: host-address-never-name -->
+  A name, `""` or `"*"` fails with `NetError.Other`, saying to leave `host=` out or write `"0.0.0.0"`, and so does an address that isn't this machine's. <!-- claim: name-fails-with-neterror-other -->
   `server.host` and a UDP socket's `host` say what's bound, beside `port`. <!-- claim: server-host-udp-socket-host -->
-  Not built yet: IPv6, as `"::1"` and `"::"`. <!-- claim: not-built-yet-ipv6-as -->
+  `host="::1"` is this machine only over IPv6, and `host="::"` every address it has, IPv6 and IPv4 both. <!-- claim: host-1-machine-only-over -->
+  An IPv4 address that reaches a socket on `"::"` is shown as IPv4, like `10.0.0.7:4096`, in a connection's `peer` and a packet's `sender`. <!-- claim: ipv4-address-reaches-socket-shown -->
+  A UDP socket on an IPv4 address sends to a name's first IPv4 address, one on an IPv6 address to its first IPv6 one, and one on `"::"` to its first of either. <!-- claim: udp-socket-ipv4-address-sends -->
 - `net.get`, `net.post` and `net.request` fail with `NetError.Other` once a response's body passes `most_body=` bytes, the limit under Saving data unless given, however it comes: by its length, in chunks, or until the server hangs up. <!-- claim: net-get-net-post-net -->
   A length past it is refused before any of the body is read. <!-- claim: length-past-refused-before-any -->
 - `compress.gunzip`, `unzlib` and `inflate` fail with an `InvalidValue` once what they give back would pass `most=` bytes, 64 MB unless given, so a small file can't fill memory. <!-- claim: compress-gunzip-unzlib-inflate-fail -->

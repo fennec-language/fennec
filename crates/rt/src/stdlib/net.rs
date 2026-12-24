@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -551,7 +551,7 @@ impl Fake {
         }))
     }
 
-    pub(crate) fn listen(&mut self, port: u16, address: Ipv4Addr, tls: bool) -> Result<Made, Failure> {
+    pub(crate) fn listen(&mut self, port: u16, address: IpAddr, tls: bool) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.servers.values().any(|(taken, _)| *taken == port) {
@@ -616,7 +616,7 @@ impl Fake {
         Ok(())
     }
 
-    pub(crate) fn udp(&mut self, port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
+    pub(crate) fn udp(&mut self, port: u16, address: IpAddr) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.udp.values().any(|(taken, _)| *taken == port) {
@@ -1824,10 +1824,29 @@ type Secured = Box<dyn SecureStream>;
 /// 300 connections at once were reset (#1903).
 const LISTEN_QUEUE: i32 = i32::MAX;
 
+/// A socket for `address`, not bound yet. One for `::`, every address, takes IPv4 too, as its name
+/// says: Linux and macOS open one so unless they're set otherwise, and Windows doesn't.
+fn opened(address: std::net::SocketAddr, kind: socket2::Type) -> std::io::Result<socket2::Socket> {
+    let socket = socket2::Socket::new(socket2::Domain::for_address(address), kind, None)?;
+    if address.is_ipv6() && address.ip().is_unspecified() {
+        socket.set_only_v6(false)?;
+    }
+    Ok(socket)
+}
+
+/// An address as a program is shown it, like `10.0.0.7:4096` or `[2001:db8::7]:4096`. A socket on
+/// `::` has an IPv4 one as `::ffff:10.0.0.7`, which is written as the IPv4 address it is.
+fn shown(address: std::net::SocketAddr) -> String {
+    match address.ip().to_canonical() {
+        IpAddr::V4(plain) => std::net::SocketAddr::from((plain, address.port())).to_string(),
+        IpAddr::V6(_) => address.to_string(),
+    }
+}
+
 /// A listener on `address`, at its port or at one the system picks for 0, with as long a queue as
 /// the system allows.
 fn bound(address: std::net::SocketAddr) -> std::io::Result<TcpListener> {
-    let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None)?;
+    let socket = opened(address, socket2::Type::STREAM)?;
     // As Rust's `bind` does everywhere but Windows, where it would let another socket take the
     // port too: a server started again binds its port at once, not once the last one's closed
     // connections have timed out.
@@ -1843,24 +1862,18 @@ fn bound(address: std::net::SocketAddr) -> std::io::Result<TcpListener> {
 ///
 /// A name isn't taken, `localhost` included: it can stand for two addresses, `127.0.0.1` and
 /// `::1`, and systems differ on which comes first, so a server on one is refused at the other. An
-/// address is what's bound, so it's what's written. Nor is an IPv6 address yet: sockets here are
-/// IPv4 only. Each fails as `NetError.Other`, which a `HOST` read from the environment can come to,
-/// rather than stopping the program.
-fn listen_address(host: &str) -> Result<Ipv4Addr, Failure> {
-    let leave_it_out =
-        "leave `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address";
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(address)) => Ok(address),
-        Ok(IpAddr::V6(_)) => Err(Failure::Other(format!(
-            "`{host}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}"
-        ))),
-        Err(_) => Err(Failure::Other(format!(
-            "`host=\"{host}\"` isn't an address, and a server listens on an address, not a name: {leave_it_out}"
-        ))),
-    }
+/// address is what's bound, so it's what's written. It fails as `NetError.Other`, which a `HOST`
+/// read from the environment can come to, rather than stopping the program.
+fn listen_address(host: &str) -> Result<IpAddr, Failure> {
+    host.parse::<IpAddr>().map(|address| address.to_canonical()).map_err(|_| {
+        Failure::Other(format!(
+            "`host=\"{host}\"` isn't an address, and a server listens on an address, not a name: leave \
+             `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address"
+        ))
+    })
 }
 
-fn listen(port: u16, address: Ipv4Addr, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
+fn listen(port: u16, address: IpAddr, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
     let listener =
         bound(std::net::SocketAddr::from((address, port))).map_err(|error| match error.kind() {
             ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
@@ -2201,7 +2214,7 @@ fn handle_and_port(made: &Made) -> (i64, u16) {
 /// A listener on a port of its own, for tests of taking connections by hand: its handle and port.
 #[cfg(test)]
 pub(crate) fn listened() -> (i64, u16) {
-    handle_and_port(&listen(0, Ipv4Addr::LOCALHOST, None).ok().unwrap())
+    handle_and_port(&listen(0, std::net::Ipv4Addr::LOCALHOST.into(), None).ok().unwrap())
 }
 
 /// The next connection on a listener, waiting no longer than `limit`, or as long as it takes.
@@ -2213,7 +2226,7 @@ pub(crate) fn accepted_within(server: i64, limit: Option<Duration>) -> Result<i6
 /// A UDP socket on a port of its own: its handle and port.
 #[cfg(test)]
 pub(crate) fn udp_bound() -> (i64, u16) {
-    handle_and_port(&udp(0, Ipv4Addr::LOCALHOST).ok().unwrap())
+    handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST.into()).ok().unwrap())
 }
 
 /// The next packet on a UDP socket, waiting no longer than `limit`.
@@ -2942,7 +2955,7 @@ fn accept(handle: i64, timeout: Option<Duration>) -> Result<(i64, String), Failu
     #[cfg(not(any(test, feature = "threads")))]
     let (stream, peer) = accept_in_the_kernel(&listening.listener, timeout)?;
     stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
-    kept_after_accept(listening.tls.as_ref(), stream, peer.to_string())
+    kept_after_accept(listening.tls.as_ref(), stream, shown(peer))
 }
 
 /// Keeps a connection a server just took, by its handle. When the server has TLS, the server's
@@ -3016,8 +3029,13 @@ fn accepted_securely(tls: &Arc<dyn TlsServer>, stream: &TcpStream) -> Result<(Se
     Ok((tls.accepted(tcp, HANDSHAKE_TIMEOUT, None)?, false))
 }
 
-fn udp(port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
-    let socket = UdpSocket::bind((address, port)).map_err(|error| match error.kind() {
+fn udp(port: u16, address: IpAddr) -> Result<Made, Failure> {
+    let bound = |address: std::net::SocketAddr| {
+        let socket = opened(address, socket2::Type::DGRAM)?;
+        socket.bind(&address.into())?;
+        Ok(UdpSocket::from(socket))
+    };
+    let socket = bound((address, port).into()).map_err(|error: std::io::Error| match error.kind() {
         ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
         ErrorKind::AddrNotAvailable => {
             Failure::Other(format!("`{address}` isn't an address of this machine"))
@@ -3053,11 +3071,16 @@ fn udp_socket(handle: i64) -> Result<Arc<Udp>, Failure> {
     }
 }
 
+/// The next packet, and who sent it as a program is shown it.
+fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+    next_packet(handle, timeout).map(|(data, sender)| (data, shown(sender)))
+}
+
 /// The next packet and who sent it, waited for on a poll: a task that can park parks, and anything
 /// else waits in a poll of its thread's own. Closing the socket from here ends the wait. It used
 /// to wait in the kernel a tenth of a second at a time, to notice a close, holding its worker.
 #[cfg(any(test, feature = "threads"))]
-fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+fn next_packet(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, std::net::SocketAddr), Failure> {
     let udp = udp_socket(handle)?;
     let (socket, waits) = (&udp.socket, &udp.waits);
     waits.never_blocking(|| socket.set_nonblocking(true))?;
@@ -3067,7 +3090,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
         match socket.recv_from(&mut data) {
             Ok((size, sender)) => {
                 data.truncate(size);
-                return Ok((data, sender.to_string()));
+                return Ok((data, sender));
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 if waits.closed.load(Ordering::SeqCst) {
@@ -3089,7 +3112,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
 /// The next packet and who sent it, without threads. It looks up its socket each time it looks
 /// for a packet, so closing the socket ends the wait.
 #[cfg(not(any(test, feature = "threads")))]
-fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), Failure> {
+fn next_packet(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, std::net::SocketAddr), Failure> {
     let started = Instant::now();
     let mut data = vec![0; MOST_IN_A_PACKET];
     loop {
@@ -3105,7 +3128,7 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
         match udp.socket.recv_from(&mut data) {
             Ok((size, sender)) => {
                 data.truncate(size);
-                return Ok((data, sender.to_string()));
+                return Ok((data, sender));
             }
             // Windows says this of a packet this socket sent earlier that nothing took. Nothing's
             // wrong with the socket, and UDP doesn't say what's lost.
@@ -3119,28 +3142,43 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
     }
 }
 
+/// Which of the addresses `found` for `host` a UDP socket on `bound` sends to: the first it can
+/// reach, as `localhost` can give `::1` first, which one on an IPv4 address couldn't send to. One on
+/// `::` reaches them all, an IPv4 one by its name there. One on loopback reaches only this machine,
+/// and the system says so in its own words, or drops what's sent with nothing said.
+fn sent_from(
+    bound: IpAddr,
+    host: &str,
+    mut found: impl Iterator<Item = std::net::SocketAddr>,
+) -> Result<std::net::SocketAddr, Failure> {
+    let everywhere = bound == IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED);
+    let target = found
+        .find(|target| everywhere || target.ip().to_canonical().is_ipv4() == bound.is_ipv4())
+        .ok_or_else(|| Failure::NotFound(host.to_owned()))?;
+    let to = target.ip().to_canonical();
+    if bound.is_loopback() && !to.is_loopback() {
+        let every = if bound.is_ipv4() { "0.0.0.0" } else { "::" };
+        return Err(Failure::Other(format!(
+            "this socket is on {bound}, so it reaches only this machine: open it with `host=\"{every}\"`"
+        )));
+    }
+    Ok(match to {
+        IpAddr::V4(to) if everywhere => (to.to_ipv6_mapped(), target.port()).into(),
+        IpAddr::V4(to) => (to, target.port()).into(),
+        // As it was found, with its zone.
+        IpAddr::V6(_) => target,
+    })
+}
+
 /// Sends one packet to an address like `"127.0.0.1:9001"`.
 fn send_to(handle: i64, data: &[u8], address: &str) -> Result<(), Failure> {
     let udp = udp_socket(handle)?;
     let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
-    // The socket is IPv4, so of a name's addresses it takes the first IPv4 one: `localhost` can
-    // give `::1` first, which it couldn't send to.
-    let target = address
-        .to_socket_addrs()
-        .map_err(|_| Failure::NotFound(host.to_owned()))?
-        .find(std::net::SocketAddr::is_ipv4)
-        .ok_or_else(|| Failure::NotFound(host.to_owned()))?;
-    // A socket on loopback reaches only this machine, and the system says so in its own words, or
-    // drops what's sent with nothing said.
-    if let Ok(bound) = udp.socket.local_addr()
-        && bound.ip().is_loopback()
-        && !target.ip().is_loopback()
-    {
-        return Err(Failure::Other(format!(
-            "this socket is on {}, so it reaches only this machine: open it with `host=\"0.0.0.0\"`",
-            bound.ip()
-        )));
-    }
+    let found = address.to_socket_addrs().map_err(|_| Failure::NotFound(host.to_owned()))?;
+    let target = match udp.socket.local_addr() {
+        Ok(bound) => sent_from(bound.ip(), host, found)?,
+        Err(error) => return Err(Failure::of(&error, None)),
+    };
     #[cfg(not(any(test, feature = "threads")))]
     {
         udp.socket.send_to(data, target).map(|_| ()).map_err(|error| Failure::of(&error, None))
@@ -3549,8 +3587,8 @@ pub(crate) mod tests {
     /// A server binds `127.0.0.1` unless it's given `host=` (decided 2026-11-30), as a UDP
     /// socket on a port named does: from another address of this machine nothing reaches either
     /// on `127.0.0.1`, and on `0.0.0.0` that address does. Each says what it's bound to as its
-    /// `host`. A name, `localhost` included, isn't taken, nor yet an IPv6 address, and an address
-    /// that isn't this machine's fails, saying so. A UDP socket on `127.0.0.1` sending elsewhere
+    /// `host`. A name, `localhost` included, isn't taken, and an address that isn't this machine's
+    /// fails, saying so. A UDP socket on `127.0.0.1` sending elsewhere
     /// is told why it can't.
     #[test]
     fn a_server_listens_on_this_machine_only_unless_its_given_a_host() {
@@ -3593,15 +3631,11 @@ pub(crate) mod tests {
             );
             assert_eq!(super::listen_address(name), Err(Failure::Other(words)));
         }
-        for six in ["::1", "::"] {
-            let words =
-                format!("`{six}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}");
-            assert_eq!(super::listen_address(six), Err(Failure::Other(words)));
-        }
         let elsewhere = super::listen(0, [192, 0, 2, 1].into(), None).map(drop);
         assert_eq!(elsewhere, Err(Failure::Other("`192.0.2.1` isn't an address of this machine".to_owned())));
-        let (looped, _) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
-        let (listening, port) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
+        let (looped, _) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST.into()).unwrap());
+        let (listening, port) =
+            super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST.into()).unwrap());
         assert_eq!(super::send_to(looped, b"here", &format!("localhost:{port}")), Ok(()));
         assert_eq!(
             super::send_to(looped, b"away", &format!("{other}:9")),
@@ -3612,6 +3646,110 @@ pub(crate) mod tests {
         );
         close(looped);
         close(listening);
+    }
+
+    /// Whether this machine has IPv6, so its own `::1` can be bound. A container may have none. The
+    /// machines that check a change all do, so nothing is passed over there with nothing said.
+    fn has_ipv6() -> bool {
+        let has = std::net::TcpListener::bind(("::1", 0)).is_ok();
+        assert!(has || std::env::var_os("CI").is_none(), "this machine has no IPv6 to test with");
+        has
+    }
+
+    /// `host=` takes an IPv6 address, and gives it back in its shortest form. An IPv4 one written as
+    /// IPv6 is the IPv4 one, which is what's bound and what `host` says.
+    #[test]
+    fn a_host_is_an_ipv4_or_an_ipv6_address() {
+        for (host, bound) in [
+            ("::1", "::1"),
+            ("::", "::"),
+            ("0:0:0:0:0:0:0:1", "::1"),
+            ("2001:DB8::7", "2001:db8::7"),
+            ("::ffff:127.0.0.1", "127.0.0.1"),
+            ("0.0.0.0", "0.0.0.0"),
+        ] {
+            assert_eq!(super::listen_address(host).map(|address| address.to_string()), Ok(bound.to_owned()));
+        }
+        assert!(super::listen_address("[::1]").is_err(), "brackets go with a port, in a URL");
+    }
+
+    /// An IPv4 address a socket on `::` has as IPv6 is shown as IPv4, and any other as it is.
+    #[test]
+    fn an_ipv4_address_is_shown_plainly() {
+        for (address, said) in [
+            ("[::ffff:10.0.0.7]:4096", "10.0.0.7:4096"),
+            ("10.0.0.7:4096", "10.0.0.7:4096"),
+            ("[2001:db8::7]:4096", "[2001:db8::7]:4096"),
+            ("[::1]:80", "[::1]:80"),
+        ] {
+            assert_eq!(super::shown(address.parse().unwrap()), said);
+        }
+    }
+
+    /// A UDP socket sends to the first of a name's addresses it can reach: an IPv4 one from an IPv4
+    /// address, an IPv6 one from an IPv6 address, and either from `::`. With none, nothing's there
+    /// to reach by that name. One on loopback says how to reach further.
+    #[test]
+    fn a_udp_socket_sends_to_the_first_address_it_can_reach() {
+        let sent = |bound: &str, found: &[&str]| {
+            let found = found.iter().map(|address| address.parse().unwrap());
+            super::sent_from(bound.parse().unwrap(), "there", found).map(|to| to.to_string())
+        };
+        let (six, four) = ("[2001:db8::7]:9", "10.0.0.7:9");
+        let to = |address: &str| Ok(address.to_owned());
+        let nothing = || Err(Failure::NotFound("there".to_owned()));
+        assert_eq!(sent("0.0.0.0", &[six, four]), to(four));
+        assert_eq!(sent("0.0.0.0", &["[::ffff:10.0.0.7]:9"]), to(four));
+        assert_eq!(sent("0.0.0.0", &[six]), nothing());
+        assert_eq!(sent("2001:db8::1", &[four, six]), to(six));
+        assert_eq!(sent("2001:db8::1", &[four]), nothing());
+        assert_eq!(sent("::", &[six, four]), to(six));
+        assert_eq!(sent("::", &[four, six]), to("[::ffff:10.0.0.7]:9"));
+        assert_eq!(sent("127.0.0.1", &["[::1]:9", "127.0.0.1:9"]), to("127.0.0.1:9"));
+        assert_eq!(sent("::1", &["127.0.0.1:9", "[::1]:9"]), to("[::1]:9"));
+        for (bound, every, away) in [("127.0.0.1", "0.0.0.0", four), ("::1", "::", six)] {
+            let words = format!(
+                "this socket is on {bound}, so it reaches only this machine: open it with `host=\"{every}\"`"
+            );
+            assert_eq!(sent(bound, &[away]), Err(Failure::Other(words)));
+        }
+    }
+
+    /// A server on `::1` is reached at `::1` and not at `127.0.0.1`, and one on `::` at both, on
+    /// every system, with an IPv4 client's address shown as IPv4. So it is for UDP, where each
+    /// sender hears the answer sent back to the address it was shown as.
+    #[test]
+    fn a_server_listens_on_ipv6_and_on_both_at_once() {
+        if !has_ipv6() {
+            return;
+        }
+        for (host, reached) in [("::1", vec!["::1"]), ("::", vec!["::1", "127.0.0.1"])] {
+            let address = super::listen_address(host).unwrap();
+            let (server, port) = super::handle_and_port(&super::listen(0, address, None).unwrap());
+            let (socket, udp_port) = super::handle_and_port(&udp(0, address).unwrap());
+            for from in ["::1", "127.0.0.1"] {
+                let Ok(client) = std::net::TcpStream::connect((from, port)) else {
+                    assert!(!reached.contains(&from), "nothing at {from} for a server on {host}");
+                    continue;
+                };
+                assert!(reached.contains(&from), "a server on {host} was reached at {from}");
+                let (conn, peer) = super::accept(server, Some(std::time::Duration::from_secs(5))).unwrap();
+                assert_eq!(peer, client.local_addr().unwrap().to_string());
+                close(conn);
+
+                let sender = std::net::UdpSocket::bind((from, 0)).unwrap();
+                sender.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                sender.send_to(b"hi", (from, udp_port)).unwrap();
+                let (data, who) = receive(socket, Some(std::time::Duration::from_secs(5))).unwrap();
+                assert_eq!((data.as_slice(), &who), (&b"hi"[..], &sender.local_addr().unwrap().to_string()));
+                super::send_to(socket, b"back", &who).unwrap();
+                let mut answer = [0; 8];
+                let (size, by) = sender.recv_from(&mut answer).unwrap();
+                assert_eq!((&answer[..size], by.port()), (&b"back"[..], udp_port));
+            }
+            close(server);
+            close(socket);
+        }
     }
 
     /// An error taking a connection that is that connection's own, gone before it was taken, is
@@ -3638,7 +3776,7 @@ pub(crate) mod tests {
     #[test]
     fn connections_reset_before_theyre_taken_dont_fail_a_programs_accept() {
         use std::io::{Read as _, Write as _};
-        let Ok((_, fields)) = super::listen(0, std::net::Ipv4Addr::LOCALHOST, None) else {
+        let Ok((_, fields)) = super::listen(0, std::net::Ipv4Addr::LOCALHOST.into(), None) else {
             panic!("no server")
         };
         let field = |name: &str| {
@@ -3782,7 +3920,7 @@ pub(crate) mod tests {
             fake.socket_method(handle, "Connection.start_tls", &[Value::str("localhost")], span).unwrap()
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST.into(), false) else {
             panic!("it didn't listen")
         };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
@@ -3815,7 +3953,7 @@ pub(crate) mod tests {
             assert!(format!("{error:?}").contains(why), "{error:?}");
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST.into(), false) else {
             panic!("it didn't listen")
         };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
@@ -4278,7 +4416,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_receive_with_nothing_waiting_fails_rather_than_waiting() {
         let mut fake = Fake::default();
-        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST.into()) else { panic!("no socket") };
         let Some((_, Value::Int(handle))) = socket.first().cloned() else { panic!("no handle") };
         let limit = std::time::Duration::from_millis(10);
         assert!(matches!(fake.receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));
@@ -4291,7 +4429,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_socket_closed_here_says_so_when_used_again() {
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST.into(), false) else {
             panic!("it didn't listen")
         };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
@@ -4309,7 +4447,7 @@ pub(crate) mod tests {
             matches!(fake.write(other_end, b"to nobody"), Err(Failure::Closed)),
             "the other end's is closed"
         );
-        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST.into()) else { panic!("no socket") };
         let Some((_, Value::Int(socket))) = socket.first().cloned() else { panic!("no handle") };
         fake.close(socket);
         assert!(here(fake.send_to(socket, b"gone", "localhost:9")));
@@ -4318,7 +4456,7 @@ pub(crate) mod tests {
     /// UDP has no `shutdown`, so a read on another thread has to find out for itself.
     #[test]
     fn closing_a_udp_socket_ends_a_read_waiting_on_another_thread() {
-        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST.into()) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let waiting = std::thread::spawn(move || receive(handle, None));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -4328,7 +4466,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_udp_read_gives_up_when_told_to() {
-        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST.into()) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let limit = std::time::Duration::from_millis(5);
         assert!(matches!(receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));

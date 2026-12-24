@@ -904,14 +904,14 @@ struct PackReader:
         mut n = first & 127
         mut shift = 7
         while True:
-            b = self._byte()?
-            if shift == 63 and b > 1: fail self._fail("a number is too long")
+            byte = self._byte()?
+            if shift == 63 and byte > 1: fail self._fail("a number is too long")
             # A last byte of 0 after others adds nothing, so the number has a shorter form. Each
             # number has one form, so the same value always packs to the same bytes, and a hash or
             # a signature over them can't be kept while the bytes change.
-            if b == 0: fail self._fail("a number is written in more bytes than it needs")
-            n = n | ((b & 127) << shift)
-            if b < 128: return n
+            if byte == 0: fail self._fail("a number is written in more bytes than it needs")
+            n = n | ((byte & 127) << shift)
+            if byte < 128: return n
             shift += 7
             if shift > 63: fail self._fail("a number is too long")
         return n
@@ -942,8 +942,7 @@ struct PackReader:
 
     def _deeper(ref self) fails ParseError:
         self._depth += 1
-        if self._depth > self._most_deep:
-            fail self._too_deep()
+        if self._depth > self._most_deep: fail self._too_deep()
 
     def _too_deep(self) -> ParseError:
         return self._fail(f"it nests deeper than the limit of {self._most_deep}")
@@ -959,8 +958,7 @@ struct PackReader:
     ## Counts `n` items against the limit on items, before any is read.
     def _items(ref self, n: int) fails ParseError:
         self._items_left -= n
-        if self._items_left < 0:
-            fail self._too_many()
+        if self._items_left < 0: fail self._too_many()
 
     def _too_many(self) -> ParseError:
         return self._fail(f"it holds more than the limit of {self._longest} items")

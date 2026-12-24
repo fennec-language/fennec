@@ -426,6 +426,9 @@ def wrong_type_args(written: TypeExpr, wanted: int) -> Diagnostic:
         example = f"{name}[int]"
     elif name in ["Id", "Table"]:
         example = f"{name}[Enemy]"
+    elif wanted > 0:
+        given = ", ".join(["int"] * wanted)
+        example = f"{name}[{given}]"
     mut message = f"`{name}` doesn't take types in brackets"
     if wanted == 1:
         message = f"`{name}` needs 1 type in brackets"

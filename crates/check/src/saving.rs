@@ -596,6 +596,19 @@ impl Read<'_> {
     }
 }
 
+/// The fields saved of a struct, or of every case of an enum, each with its case. A field with
+/// `@skip` isn't saved, so it can be of a type that can't be.
+pub(crate) fn saved_fields(program: &crate::program::Program, name: &str) -> Vec<(Option<String>, String)> {
+    let Some(info) = program.type_info(name) else { return Vec::new() };
+    let own =
+        info.def.fields.iter().filter(|field| !field.is_skipped()).map(|field| (None, field.name.clone()));
+    let cases = info.def.cases.iter().flat_map(|case| {
+        let saved = case.fields.iter().filter(|field| !field.is_skipped());
+        saved.map(move |field| (Some(case.name.clone()), field.name.clone()))
+    });
+    own.chain(cases).collect()
+}
+
 /// Whether a type is a union, or holds one.
 pub(crate) fn holds_union(ty: &Type) -> bool {
     match ty {

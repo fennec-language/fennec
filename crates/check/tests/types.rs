@@ -734,6 +734,28 @@ fn an_array_of_sized_numbers_has_a_zero_to_fill_it_with() {
     assert_eq!(problems(program), Vec::<String>::new());
 }
 
+/// So does a struct with type parameters, as one without does: it said "a Spot[int] has no zero".
+#[test]
+fn an_array_of_a_generic_struct_is_filled_with_its_defaults() {
+    let program = "
+        struct Spot[T]:
+            held = list[T]()
+            count = 0
+
+        struct Named[T]:
+            name: T
+
+        def main(stdout: Stdout):
+            mut row = array[Spot[int], 2]()
+            row[1].held.append(7)
+            stdout.print(row, array[Named[str], 2]())
+    ";
+    assert_eq!(
+        problems(program),
+        ["a Named[str] has no zero to fill an array with @ array[Named[str], 2]()"]
+    );
+}
+
 #[test]
 fn loops_go_over_collections() {
     let program = "

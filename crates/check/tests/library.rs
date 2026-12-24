@@ -1333,3 +1333,116 @@ fn a_type_given_to_a_function_that_isnt_there_is_let_be() {
         ]
     );
 }
+
+/// A struct with type parameters is a table as one without them is: `toml` refused it, saying it
+/// needs a struct. What it's given may be `None` where a field holds it, and nowhere else, which a
+/// call of a generic function says too. That was found by the build, or not at all.
+#[test]
+fn a_generic_struct_is_a_toml_document() {
+    let program = "
+        from std import toml
+        from std.collections import Deque
+
+        struct Doc[T]:
+            title: T
+            pages = list[T]()
+
+        struct Note[T]:
+            text: T
+
+        def saved[T: Serializable](title: T) -> str:
+            return toml.dumps(Note(title))
+
+        def listed[T: Serializable](title: T) -> str:
+            return toml.dumps(Doc(title))
+
+        def passed[T: Serializable](title: T) -> str:
+            return listed(title)
+
+        def main(stdout: Stdout) fails ParseError:
+            text: str? = None
+            stdout.print(toml.loads[Doc[int]](toml.dumps(Doc(1, pages=[2])))?.pages)
+            stdout.print(toml.dumps(Note(text)), saved(text), listed(1), passed('a'))
+            stdout.print(toml.dumps(Doc(text)))
+            stdout.print(passed(text))
+            stdout.print(toml.dumps(Deque.of([1])))
+    ";
+    assert_eq!(
+        problems(&program.replace('\'', "\"")),
+        [
+            "TOML has no None, so it can write one only as a field's value @ toml.dumps(Doc(text))",
+            "TOML has no None, so it can write one only as a field's value @ passed(text)",
+            "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not a Deque[int] @ Deque.of([1])",
+        ]
+    );
+}
+
+/// A tuple can't be saved with a union in it yet, and where the union comes through a type
+/// parameter, the call that gives it says so, through as many functions as there are between. The
+/// check passed, and the build stopped.
+#[test]
+fn a_union_in_a_saved_tuple_is_refused_at_the_call_that_gives_it() {
+    let program = "
+        from std import json, pack
+
+        struct Held[T]:
+            pair: (T, int)
+
+        def paired[T: Serializable](item: T) -> bytes:
+            return pack.dumps([(item, 1)])
+
+        def passed[T: Serializable](item: T) -> bytes:
+            return paired([item])
+
+        def kept[T: Serializable](item: T) -> str:
+            return json.dumps(Held((item, 1)))
+
+        def listed[T: Serializable](item: T) -> bytes:
+            return pack.dumps([item])
+
+        def mixed(size: int) -> int | str:
+            if size > 0: return size
+            return 'none'
+
+        def main(stdout: Stdout):
+            some = mixed(1)
+            stdout.print(paired(1), passed('a'), kept(1.5), listed(some))
+            stdout.print(paired(some))
+            stdout.print(passed(some))
+            stdout.print(kept(some))
+            stdout.print(pack.dumps(Held((some, 1))))
+    ";
+    let gives = "saves or loads what it's given in a tuple, and";
+    let holds = "holds a union, which a tuple can't save yet";
+    let through = program.replace("pack.dumps(Held((some, 1)))", "1");
+    assert_eq!(
+        problems(&through.replace('\'', "\"")),
+        [
+            format!("`paired` {gives} `(int | str, int)` {holds} @ paired(some)"),
+            format!("`passed` {gives} `(list[int | str], int)` {holds} @ passed(some)"),
+            format!("`kept` {gives} `(int | str, int)` {holds} @ kept(some)"),
+        ]
+    );
+    // What says itself how it's saved can hold one.
+    let by_hand = "
+            pair: (T, int)
+
+            def serialize(self, ref out: Serializer):
+                self.pair[1].serialize(ref out)
+
+            def deserialize(ref src: Deserializer) -> Self fails ParseError:
+                fail ParseError('no', line=1, column=1)
+    ";
+    let own = program
+        .replace("\n            pair: (T, int)\n", by_hand)
+        .replace("paired(some)", "1")
+        .replace("passed(some)", "1");
+    assert_eq!(problems(&own.replace('\'', "\"")), Vec::<String>::new());
+    let direct = program.replace("paired(some)", "1").replace("passed(some)", "1").replace("kept(some)", "1");
+    assert_eq!(
+        problems(&direct.replace('\'', "\"")),
+        [
+            "`Held[int | str]` isn't a `Serializable`: it holds `(int | str, int)`, a tuple holding a union, which can't be saved yet @ pack.dumps(Held((some, 1)))"
+        ]
+    );
+}

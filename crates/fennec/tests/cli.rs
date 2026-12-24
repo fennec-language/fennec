@@ -442,37 +442,50 @@ fn test_fails_when_a_test_fails() {
 /// with something else that isn't, or take the sentence off the language page if nothing is left.
 #[test]
 fn what_llvm_cant_build_yet_is_said_and_fails_only_the_tests_that_reach_it() {
-    let source = "from std import json
-
-def saves[T: Serializable](item: T) -> str:
-    return json.dumps([(item, 1)])
+    let source = "def shown[T](item: T) -> str:
+    return f\"<{item}>\"
 
 def either(n: int) -> int | str:
     if n > 0: return n
     return \"none\"
 
 def main(stdout: Stdout):
-    stdout.print(saves(either(1)))
+    stdout.print(shown(either(1)))
 
 test \"a number\":
-    assert saves(5) == \"[[5, 1]]\"
+    assert shown(5) == \"<5>\"
 
 test \"a number or text\":
-    assert saves(either(1)) == \"[[1, 1]]\"
+    assert shown(either(1)) == \"<1>\"
 ";
-    let why = "isn't lowered yet: there's no saving for the tuple `(int | str, int)`";
-    let checked = fennec_on("check", "unbuilt_check", source).unwrap();
+    // No program is known that passes the check and can't be built, so one function is said to be.
+    let unbuilt = |command: &str, name: &str, source: &str| -> std::io::Result<Output> {
+        let dir = fennec_temp::Temp::at(
+            std::env::temp_dir().join(format!("fennec-cli-{}-{name}", std::process::id())),
+        );
+        std::fs::create_dir_all(&dir)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        crate::executables::fennec_command()
+            .args([command, &program.to_string_lossy()])
+            .current_dir(repo())
+            .env("FENNEC_NO_CACHE", "1")
+            .env("FENNEC_UNBUILT", "shown[int | str]")
+            .output()
+    };
+    let why = "`shown[int | str]` isn't lowered yet: `FENNEC_UNBUILT` names it";
+    let checked = unbuilt("check", "unbuilt_check", source).unwrap();
     assert!(checked.status.success(), "{}", text(&checked.stderr));
-    let built = fennec_on("build", "unbuilt_build", source).unwrap();
+    let built = unbuilt("build", "unbuilt_build", source).unwrap();
     assert_eq!(built.status.code(), Some(1));
     assert!(text(&built.stderr).starts_with("error: ") && text(&built.stderr).contains(why), "{built:?}");
     // With its tests taken out, which `run` would stop at.
     let alone = source.split("\ntest ").next().unwrap_or_default();
-    let ran = fennec_on("run", "unbuilt_run", alone).unwrap();
+    let ran = unbuilt("run", "unbuilt_run", alone).unwrap();
     assert_eq!(ran.status.code(), Some(1));
     assert_eq!(text(&ran.stdout), "");
     assert!(text(&ran.stderr).contains(why), "{ran:?}");
-    let tested = fennec_on("test", "unbuilt_test", source).unwrap();
+    let tested = unbuilt("test", "unbuilt_test", source).unwrap();
     assert_eq!(tested.status.code(), Some(1));
     assert_eq!(text(&tested.stdout), "  ✗ a number or text\n1 passed, 1 failed\n");
     let said = text(&tested.stderr);

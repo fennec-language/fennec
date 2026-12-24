@@ -503,7 +503,7 @@ impl Program {
 
     pub(crate) fn kind_of(&self, ty: &Type) -> Option<TypeKind> {
         match ty {
-            Type::Named(name) => self.type_info(name).map(|info| info.kind),
+            Type::Named(name) | Type::Generic(name, _) => self.type_info(name).map(|info| info.kind),
             _ => None,
         }
     }
@@ -889,6 +889,7 @@ fn wrong_type_args(written: &TypeExpr, wanted: usize) -> Diagnostic {
         "Result" => "Result[int, IoError]".to_owned(),
         "list" | "set" | "SoaList" => format!("{name}[int]"),
         "Id" | "Table" => format!("{name}[Enemy]"),
+        _ if wanted > 0 => format!("{name}[{}]", vec!["int"; wanted].join(", ")),
         _ => name.clone(),
     };
     let message = if wanted == 0 {

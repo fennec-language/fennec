@@ -1042,6 +1042,8 @@ impl Checker {
             self.diagnostics.extend(refused);
             let refused = crate::copies::unfit_types(&mut self);
             self.diagnostics.extend(refused);
+            let refused = crate::copies::unfit_tuples(&mut self);
+            self.diagnostics.extend(refused);
         }
         if self.diagnostics.is_empty() {
             let moved = self.types_moved();

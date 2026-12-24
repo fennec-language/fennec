@@ -276,3 +276,59 @@ fn a_collection_of_several_types_is_told_the_union_to_write() {
     let written = "def f():\n    row: dict[str, bool | int | str] = {'name': 'bo', 'age': 3, 'admin': True}\n    _ = row\n";
     assert_eq!(problems(written), Vec::<String>::new());
 }
+
+/// `is` can't ask for a type that takes types in brackets, and each message says to `match`
+/// instead: one said `Circle` is no value, to make one, and others to ask `is` after all.
+#[test]
+fn what_is_cant_ask_says_to_match() {
+    let program = "
+        struct Circle[T]:
+            radius: T
+
+            def drawn(self) -> int:
+                return 1
+
+        struct Square:
+            side: int
+
+        def pick(size: int) -> Circle[int] | Square:
+            if size > 0: return Circle(size)
+            return Square(size)
+
+        def listed(size: int) -> int | list[int]:
+            if size > 0: return size
+            return [size]
+
+        def main(stdout: Stdout):
+            shape = pick(2)
+            some = listed(2)
+            stdout.print(shape is Circle, shape is not Circle[int], some is list, shape is Square)
+            stdout.print(shape.drawn(), pick(3).drawn())
+    ";
+    let cant = "`is` can't ask for a type that takes types in brackets, as `Circle` does, yet";
+    let missing = "a Square has no method `drawn`, so a Circle[int] | Square doesn't either";
+    assert_eq!(
+        problems(program),
+        [
+            format!("{cant} @ Circle"),
+            format!("{cant} @ Circle[int]"),
+            "`is` can't ask for a type that takes types in brackets, as `list` does, yet @ list".to_owned(),
+            format!("{missing} @ shape.drawn()"),
+            format!("{missing} @ pick(3).drawn()"),
+        ]
+    );
+    let asks = "ask with `match shape:` and `case Circle():`";
+    let gives = "give a Square a `def drawn(self)` too, or";
+    assert_eq!(
+        helps(program),
+        [
+            asks.to_owned(),
+            asks.to_owned(),
+            "ask about the union's other types, as `some is not int` where the rest is an int".to_owned(),
+            format!("{gives} narrow it first, with `match shape:` and `case Circle():`"),
+            format!(
+                "{gives} give it a name first, as `held = pick(3)`, then ask with `match held:` and `case Circle():`"
+            ),
+        ]
+    );
+}

@@ -1,6 +1,6 @@
 //! Operators: the built-in ones, and a type's own, which are calls to its methods.
 
-use fennec_check::Type;
+use fennec_check::{Signature, Type};
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
 use super::calls::owner_name;
@@ -742,14 +742,8 @@ impl Lowering<'_> {
             return Ok(None);
         };
         let right = type_in(&self.locals, rhs);
-        // A type with the operator again for another type on its right calls the one for this.
         let key = match (&right, swap) {
-            (Some(right), false) => self
-                .context
-                .signatures
-                .operator_again(&key)
-                .find(|(_, signature)| signature.params.get(1).is_some_and(|param| param.ty == *right))
-                .map_or(key, |(found, _)| found.to_owned()),
+            (Some(right), false) => self.operator_taking(key, right),
             _ => key,
         };
         let given = if swap { [right, Some(left)] } else { [Some(left), right] };
@@ -770,6 +764,33 @@ impl Lowering<'_> {
         let value = Operand::Local(dest);
         self.emit(InstKind::Unary { dest: flipped, op: UnaryOp::Not, value }, span);
         Ok(Some(Operand::Local(flipped)))
+    }
+
+    /// The key of the definition of an operator that takes `right` on its right, `key` being its
+    /// first's: a type can define one again for another type, and a generic type's are told apart by
+    /// what they take in this copy of it.
+    fn operator_taking(&self, key: String, right: &Type) -> String {
+        let context = self.context;
+        let base = context.base_key(&key);
+        if context.signatures.operator_again(&base).next().is_none() {
+            return key;
+        }
+        let subst = key
+            .rsplit_once('.')
+            .and_then(|(owner, _)| context.type_instance(owner))
+            .map(|instance| instance.subst)
+            .unwrap_or_default();
+        let takes = |signature: &Signature| {
+            context.instantiate(signature, &subst).params.get(1).is_some_and(|param| param.ty == *right)
+        };
+        if context.signatures.get(&base).is_some_and(takes) {
+            return key;
+        }
+        let again = context.signatures.operator_again(&base).find(|(_, signature)| takes(signature));
+        match again.and_then(|(found, _)| found.strip_prefix(&base)) {
+            Some(other_right) => format!("{key}{other_right}"),
+            None => key,
+        }
     }
 
     /// Whether an operator on these values is built in.

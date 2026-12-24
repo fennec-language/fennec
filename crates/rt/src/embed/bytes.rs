@@ -9,6 +9,7 @@
 use fennec_syntax::{Diagnostic, Span};
 
 use super::heap::{NEVER_FREED_COUNT, block_text, text_address};
+use super::text::bytes_of;
 use super::{State, fail_with, with};
 use crate::collections::{from_hex, hex, hex_problem};
 use crate::value::Value;
@@ -406,11 +407,28 @@ pub extern "C" fn from_hex_problem(text: i64) -> i64 {
     })
 }
 
-/// `text.encode()`.
-pub extern "C" fn encode(text: i64) -> i64 {
+/// `text.encode()`, for a string's header, its three words: its bytes are read where they are, in
+/// the header or its block, and copied once, into the new block.
+pub extern "C" fn encode(t0: u64, t1: u64, t2: u64) -> i64 {
     super::made_with("fennec_str_encode", |state| {
-        let held = text_at(state, text);
-        make(state, held.as_bytes())
+        let text = [t0, t1, t2];
+        let (_, length) = bytes_of(state, &text);
+        let used = length.div_ceil(8);
+        // Made first, and filled from the string where it is, with no copy of its bytes between.
+        let mut block = written_from(state, length, used);
+        let (words, _) = bytes_of(state, &text);
+        let held = words.get(..used).unwrap_or_default();
+        if let Some(bytes) = block.get_mut(HEADER_WORDS..HEADER_WORDS + held.len()) {
+            bytes.copy_from_slice(held);
+        }
+        // What's after the last byte in its word is zero, not the tag an inline header has there.
+        let after = length % 8;
+        if after != 0
+            && let Some(last) = block.get_mut(HEADER_WORDS + used - 1)
+        {
+            *last &= u64::MAX >> (64 - 8 * after);
+        }
+        state.heap.insert(block)
     })
 }
 
@@ -423,7 +441,8 @@ pub(super) fn write(state: &mut State, value: &Value) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        HEADER_WORDS, builder, builder_room, data_at, grow, join, make, new, slice, text_at, text_part,
+        HEADER_WORDS, builder, builder_room, data_at, encode, grow, join, make, new, slice, text_at,
+        text_part,
     };
     use crate::embed::{Tables, dicts, failed, finish, heap, start, with};
 
@@ -480,6 +499,31 @@ mod tests {
         made.push(empty);
         for block in made {
             heap::free(block);
+        }
+        finish();
+    }
+
+    /// `encode` gives the block `make` does for a text's bytes, word for word but for its owner
+    /// count, whether the text is in its header, up to the 23 bytes one holds, or in a block: the
+    /// last word has zeros after the bytes, not an inline header's tag.
+    #[test]
+    fn a_texts_bytes_are_the_same_block_wherever_the_text_is_held() {
+        start(Tables::default(), crate::Inputs::default());
+        with(|state| state.tables.str_shape = 5);
+        for length in 0..=40 {
+            let text: String = "é".chars().chain("abcdefgh".chars().cycle()).take(length).collect();
+            let block = with(|state| super::text_address(state, &text));
+            let held = [block.cast_unsigned(), u64::try_from(text.len()).unwrap(), 0];
+            let inline = (text.len() <= 23).then(|| crate::embed::text::inline(text.as_bytes()));
+            for [t0, t1, t2] in [Some(held), inline].into_iter().flatten() {
+                let encoded = encode(t0, t1, t2);
+                assert!(!failed());
+                with(|state| {
+                    let plain = make(state, text.as_bytes());
+                    let words = |at: i64| state.heap.block(at.cast_unsigned()).map(<[u64]>::to_vec);
+                    assert_eq!(words(encoded), words(plain), "{text:?} encoded");
+                });
+            }
         }
         finish();
     }

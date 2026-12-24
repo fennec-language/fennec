@@ -1660,7 +1660,7 @@ impl Heap {
         };
         let mut taken = Taken::Walked;
         let block = self.blocks.take_if(at, |block| {
-            // A string, which holds no other block, or a list of a kind whose items hold nothing,
+            // A string or bytes, which hold no other block, or a list of a kind whose items hold nothing,
             // or one with no items at all, as a list made empty and never added to is, or one of
             // strings' headers all inline, as a `split` into short parts makes. Only a kind of
             // list's shape is looked at: past them are other blocks, like cells, whose third word
@@ -1668,6 +1668,7 @@ impl Heap {
             let plain = !is_handle_block(block)
                 && shape_word(block).is_some_and(|shape| {
                     shape == str_shape
+                        || shape == BYTES_SHAPE
                         || shape
                             .checked_sub(first_list)
                             .and_then(|number| usize::try_from(number).ok())

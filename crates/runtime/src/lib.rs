@@ -462,7 +462,7 @@ export! {
     fennec_bytes_decode_problem(a0: i64) -> i64 => bytes::decode_problem(a0);
     fennec_bytes_from_hex(a0: i64) -> i64 => bytes::from_hex_text(a0);
     fennec_bytes_from_hex_problem(a0: i64) -> i64 => bytes::from_hex_problem(a0);
-    fennec_str_encode(a0: i64) -> i64 => bytes::encode(a0);
+    fennec_str_encode(a0: u64, a1: u64, a2: u64) -> i64 => bytes::encode(a0, a1, a2);
     fennec_assert_sides(a0: i64, a1: i64, a2: i64, a3: i64) => checks::assert_sides(a0, a1, a2, a3);
     fennec_assert_said(a0: i64, a1: i64, a2: i64) => checks::assert_said(a0, a1, a2);
     fennec_list_sorted_with(a0: i64, a1: extern "C" fn(i64, i64) -> i64) -> i64 => lists::sorted_with(a0, a1);

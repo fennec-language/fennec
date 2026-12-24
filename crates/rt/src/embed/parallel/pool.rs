@@ -478,6 +478,12 @@ impl Pool {
         self.mail.iter().any(Mail::waits)
     }
 
+    /// Whether worker `at` has mail to take now, not once its look for work ends.
+    #[cfg(test)]
+    pub(in crate::embed) fn is_hurried(&self, at: usize) -> bool {
+        self.mail.get(at).is_some_and(|mail| mail.any.load(Ordering::SeqCst))
+    }
+
     /// What each worker published for the deadlock check as it last went to sleep.
     pub(in crate::embed) fn published(&self) -> &[Mutex<crate::embed::deadlock::Published>] {
         &self.published

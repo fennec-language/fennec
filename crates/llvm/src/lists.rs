@@ -1739,7 +1739,31 @@ impl Emit<'_, '_, '_> {
         let (element, list) = (self.temp(), self.temp());
         self.line(&format!("{element} = load i64, ptr @\"{symbol}\", !invariant.load !1"));
         self.line(&format!("{list} = call ptr @{helper}(i64 {element}, i64 {count})"));
+        self.new_list_facts(&list, count, helper);
         list
+    }
+
+    /// Says what a list just made by `helper` is: one with a single owner, and as long as it was
+    /// asked for when it was made whole. LLVM doesn't see either past the calls that made it: it
+    /// kept a path where someone else held the list, with a copy, and checked each index into it
+    /// against a length read back, though the loop there went no further than the list was made.
+    fn new_list_facts(&mut self, list: &str, count: &str, helper: &str) {
+        // A constant's count is too high for any to have it alone.
+        if helper == "fennec_list_constant" {
+            return;
+        }
+        let span = self.here_span();
+        // Only its count, not `alone`: on a worker that also asks whose heap it's in, and one made
+        // in a lock may be in the heap of what's locked.
+        let (owners, one) = (self.temp(), self.temp());
+        self.line(&format!("{owners} = load i64, ptr {list}{HEADER_ACCESS}"));
+        self.line(&format!("{one} = icmp eq i64 {owners}, 1"));
+        self.assumed(&one, "a new list has one owner", span);
+        if helper == "fennec_list_new" {
+            let (length, whole) = (self.list_length(list), self.temp());
+            self.line(&format!("{whole} = icmp eq i64 {length}, {count}"));
+            self.assumed(&whole, "a list made whole is as long as it was asked for", span);
+        }
     }
 
     pub(crate) fn list_length(&mut self, list: &str) -> String {

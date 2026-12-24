@@ -33,12 +33,15 @@ fn begin() {
 /// These tests' own pool, whose workers' runtimes have these tests' tables.
 fn pool() -> &'static Pool {
     static POOL: std::sync::OnceLock<&'static Pool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        let setup: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
-            start(tables(), crate::Inputs::default());
-        });
-        crate::embed::parallel::with_setup(2, &setup)
-    })
+    POOL.get_or_init(|| pool_of(2))
+}
+
+/// A pool of `workers` for one test alone, which can then say what mail they have.
+fn pool_of(workers: usize) -> &'static Pool {
+    let setup: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        start(tables(), crate::Inputs::default());
+    });
+    crate::embed::parallel::with_setup(workers, &setup)
 }
 
 fn launch(body: crate::embed::serve::TaskBody) -> i64 {
@@ -1369,6 +1372,79 @@ fn a_worker_takes_what_can_wait_after_the_job_it_is_in() {
         BUSY.store(2, Ordering::SeqCst);
         until("done", || DID.load(Ordering::SeqCst) == 1);
     }
+}
+
+/// Keeps the only worker of `pool` in a job until `held` is 2, so its mail stays as it's sent.
+fn hold(pool: &'static Pool, held: &'static AtomicI64) {
+    held.store(0, Ordering::SeqCst);
+    pool.run_on(
+        0,
+        Box::new(|_| {
+            held.store(1, Ordering::SeqCst);
+            while held.load(Ordering::SeqCst) == 1 {
+                std::thread::yield_now();
+            }
+        }),
+    );
+    until("held", || held.load(Ordering::SeqCst) == 1);
+}
+
+/// What a sender owes a worker that's to take its mail soon is that it takes it now, once the
+/// sender waits.
+#[test]
+fn a_sender_about_to_wait_hurries_the_workers_it_sent_mail_that_can_wait() {
+    static HELD: AtomicI64 = AtomicI64::new(0);
+    static DID: AtomicI64 = AtomicI64::new(0);
+    let pool = pool_of(1);
+    hold(pool, &HELD);
+    pool.run_on_soon(0, Box::new(|_| DID.store(1, Ordering::SeqCst)));
+    assert!(!pool.is_hurried(0), "it can wait");
+    crate::embed::parallel::hurry_owed();
+    assert!(pool.is_hurried(0), "it can't any more");
+    HELD.store(2, Ordering::SeqCst);
+    until("done", || DID.load(Ordering::SeqCst) == 1);
+}
+
+static ENOUGH_ON: AtomicI64 = AtomicI64::new(0);
+
+extern "C" fn drains_for_enough(_env: i64, _thread: i64) -> i64 {
+    let mut value = 0;
+    while channel_receive(ENOUGH_ON.load(Ordering::SeqCst), PATIENCE, &mut value) == DONE {}
+    0
+}
+
+/// A parked receiver's wake waits only when its messages come in runs, and only until enough of
+/// them wait: 32, or half of what the channel holds if that's fewer. Any other goes at once.
+#[test]
+fn a_wake_waits_only_for_a_run_and_only_until_enough_wait() {
+    static HELD: AtomicI64 = AtomicI64::new(0);
+    begin();
+    let pool = pool_of(1);
+    // What each channel holds, whether its messages come in runs, and how many it takes for the
+    // receiver to be woken at once.
+    for (size, in_runs, enough) in
+        [(64, true, 32), (100, true, 32), (9, true, 5), (2, true, 1), (64, false, 1)]
+    {
+        let channel = channel_new(size);
+        ENOUGH_ON.store(channel, Ordering::SeqCst);
+        let task = launch_on(pool, drains_for_enough, 0);
+        let found = find(channel).unwrap();
+        until("parked", || found.queue().receivers.len() == 1);
+        hold(pool, &HELD);
+        found.queue().in_runs = in_runs;
+        for sent in 1..=enough {
+            assert_eq!(channel_send(channel, sent, 0, PATIENCE), DONE);
+            let waits = sent < enough;
+            let case = format!("{sent} sent of {size}, in runs: {in_runs}");
+            assert_eq!(found.queue().soon.is_some(), waits, "{case}");
+            assert_eq!(pool.is_hurried(0), !waits, "{case}");
+        }
+        HELD.store(2, Ordering::SeqCst);
+        channel_close(channel);
+        assert_eq!(end(task), 0);
+        channel_free(channel);
+    }
+    finish();
 }
 
 /// The channel the stopped-with-a-message test's tasks receive from, the worker each is on, and

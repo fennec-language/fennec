@@ -5833,8 +5833,9 @@ def main(stdout: Stdout):
         let calls = many.matches("call void @fen_proof_empty(").count();
         assert!(calls >= returns, "{calls} calls for {returns} returns");
         assert!(many.contains("%proof.slots = alloca ["), "the table");
-        // Written out for each local at each return, the returns alone had over 100,000 lines.
-        assert!(many.lines().count() < 40_000, "{} lines", many.lines().count());
+        // Written out for each local at each return, the returns alone had over 100,000 lines. Each
+        // of the 300 lists is checked where it's made too.
+        assert!(many.lines().count() < 50_000, "{} lines", many.lines().count());
         assert!(!few.contains("@fen_proof_empty(") && few.contains("proof_broken"), "{few}");
         // A build that doesn't check proofs has none of it.
         let (plain, _, _) = emit(&program)?;
@@ -6028,6 +6029,44 @@ def main(stdout: Stdout):
         for proof in ["gets one a turn, from 0", "is as long as its loop", "whose length was kept aside"] {
             assert!(said.iter().any(|text| text.contains(proof)), "{proof}: {said:?}");
         }
+        Ok(())
+    }
+
+    /// LLVM is told a new list has one owner, and that one made whole is as long as it was asked
+    /// for: without both, a loop writing to a list it just made copied it if someone else held
+    /// it, and checked every index. One only given room is still empty, and a constant's count
+    /// is too high for anyone to have it alone, so neither may be said of those.
+    #[test]
+    fn a_new_list_is_said_to_be_what_the_runtime_makes() -> Result<(), String> {
+        let said = |list: &str, made_by: &str| -> Result<(bool, bool), String> {
+            let source = format!(
+                "def made(n: int) -> int:\n    items = {list}\n    return len(items) + n\n\ndef main(stdout: Stdout):\n    stdout.print(made(5))\n"
+            );
+            let mut program = lowered(&source)?;
+            if made_by == "fennec_list_constant" {
+                // As `embed_folder`'s lists are, with no folder to embed.
+                for inst in program
+                    .functions
+                    .iter_mut()
+                    .flat_map(|one| &mut one.blocks)
+                    .flat_map(|one| &mut one.insts)
+                {
+                    if let InstKind::MakeList { dest, items } = &inst.kind {
+                        inst.kind = InstKind::ConstantList { dest: *dest, items: items.clone() };
+                    }
+                }
+            }
+            let checked = Shared { proofs: crate::Proofs::Checked, ..Shared::default() };
+            let (units, shared, _) = emit_with(&program, Cpu::Usual, checked)?;
+            let text: String = units.iter().map(|unit| unit.text.as_str()).collect();
+            assert!(text.contains(&format!("= call ptr @{made_by}(")), "{list} isn't by {made_by}: {text}");
+            let has = |proof: &str| shared.literals.values().any(|said| said.contains(proof));
+            Ok((has("a new list has one owner"), has("a list made whole is as long as it was asked for")))
+        };
+        assert_eq!(said("[0 for i in range(n)]", "fennec_list_new")?, (true, true));
+        assert_eq!(said("[n, n + 1]", "fennec_list_new")?, (true, true));
+        assert_eq!(said("[i * 2 for i in range(n)]", "fennec_list_with_room")?, (true, false));
+        assert_eq!(said("[3, 1, 2]", "fennec_list_constant")?, (false, false));
         Ok(())
     }
 

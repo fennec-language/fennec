@@ -1,0 +1,34 @@
+# A line that starts with `setdefault` changes the dict's own value for the key, put there first when
+# the key is missing: by a method, an item or a field.
+struct Bag:
+    items: list[str]
+    weight = 0
+
+    def add(ref self, item: str) -> int:
+        self.items.append(item)
+        return len(self.items)
+
+def main(stdout: Stdout):
+    mut groups: dict[int, list[str]] = {}
+    for word in ["ant", "bee", "wasp", "fly", "moth"]:
+        groups.setdefault(len(word), []).append(word)
+    stdout.print(groups)
+    mut rows: dict[str, dict[str, int]] = {}
+    rows.setdefault("mon", {})["ann"] = 1
+    rows.setdefault("mon", {})["bob"] = 2
+    rows.setdefault("tue", {})["ann"] = 3
+    rows.setdefault("tue", {})["ann"] += 4
+    stdout.print(rows)
+    mut bags: dict[str, Bag] = {}
+    bags.setdefault("ann", Bag([])).weight += 5
+    count = bags.setdefault("ann", Bag([])).add("rope")
+    stdout.print(count, bags)
+    mut tree: dict[str, dict[str, list[int]]] = {}
+    tree.setdefault("a", {}).setdefault("b", []).append(1)
+    tree.setdefault("a", {}).setdefault("b", []).append(2)
+    tree.setdefault("a", {}).setdefault("c", []).append(3)
+    stdout.print(tree)
+    # A copy, as every call gives.
+    mut kept = groups.setdefault(3, [])
+    kept.append("cat")
+    stdout.print(kept, groups[3])

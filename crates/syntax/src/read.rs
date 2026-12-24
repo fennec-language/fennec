@@ -347,7 +347,10 @@ fn expr<'a>(value: &'a Expr, change: &mut dyn FnMut(&'a Expr)) {
 fn pattern<'a>(pattern: &'a Pattern, change: &mut dyn FnMut(&'a Expr)) {
     match pattern {
         Pattern::Literal(value) => expr(value, change),
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 self::pattern(arg, change);
             }

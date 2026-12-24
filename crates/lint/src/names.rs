@@ -95,7 +95,10 @@ fn is_upper(name: &str) -> bool {
 fn pattern_names<'m>(pattern: &'m Pattern, found: &mut Vec<&'m str>) {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => found.push(name),
-        Pattern::Variant { args: items, .. } | Pattern::Tuple(items) | Pattern::Or(items) => {
+        Pattern::Variant { args: items, .. }
+        | Pattern::Tuple(items)
+        | Pattern::List { items, .. }
+        | Pattern::Or(items) => {
             for item in items {
                 pattern_names(item, found);
             }

@@ -88,6 +88,22 @@ pub(crate) fn place(expr: &Expr) -> Option<Place> {
     }
 }
 
+/// The place an expression names where it's changed: as `place`, and the dict's value for the key where
+/// `groups.setdefault(key, [])` puts one in, which is changed there.
+fn changed_place(expr: &Expr) -> Option<Place> {
+    let (object, step) = match &expr.kind {
+        ExprKind::Attr { object, name, optional: false } => (object.as_ref(), Some(name.clone())),
+        ExprKind::Index { object, .. } => (object.as_ref(), None),
+        _ => match crate::put_first::put_in(expr) {
+            Some(dict) => (dict, None),
+            None => return place(expr),
+        },
+    };
+    let mut found = changed_place(object)?;
+    found.steps.push(step);
+    Some(found)
+}
+
 /// The collections a loop goes over: `xs` in `for x in xs`, also through `enumerate(xs)`,
 /// `reversed(xs)`, `zip(xs, ys)` and a dict's `keys()`, `values()` and `items()`. A slice is
 /// a copy, so a loop over one goes over nothing that can change.
@@ -457,7 +473,7 @@ impl Loops<'_, '_> {
     /// fine, and `unit.keep(unit.home)` is when `keep` leaves `home` alone.
     fn receiver_given_again(&mut self, callee: &Expr, args: &[Arg], body: Option<&Body>) {
         let ExprKind::Attr { object, name, .. } = &callee.kind else { return };
-        let Some(called_on) = place(object) else { return };
+        let Some(called_on) = changed_place(object) else { return };
         let Some(body) = body else { return };
         let Some(owner) = body.expr(object.span).and_then(Type::type_name) else { return };
         let Some((key, entry)) = self.checker.program.method(owner, name) else { return };
@@ -533,7 +549,7 @@ impl Loops<'_, '_> {
     ) -> Vec<(Place, &'e Expr)> {
         let mut held = Vec::new();
         if let ExprKind::Attr { object, name, .. } = &callee.kind
-            && let Some(receiver) = place(object)
+            && let Some(receiver) = changed_place(object)
         {
             for inner in self.method_changes(object, name, body) {
                 held.push((receiver.under(&inner), object.as_ref()));
@@ -966,7 +982,11 @@ pub(crate) fn place_text(expr: &Expr) -> String {
             };
             format!("{}[{at}]", place_text(object))
         }
-        _ => "...".to_owned(),
+        // Changed where it is, it's the dict's value for that key.
+        _ => match crate::put_first::put_in(expr) {
+            Some(dict) => format!("{}[...]", place_text(dict)),
+            None => "...".to_owned(),
+        },
     }
 }
 

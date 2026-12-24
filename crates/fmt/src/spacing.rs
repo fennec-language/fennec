@@ -242,7 +242,8 @@ impl<'a> Analyzer<'_, 'a> {
             "." if after_operand => Role::Attr,
             "." => Role::VariantDot,
             "?" => Role::Postfix,
-            "-" | "~" if !after_operand => Role::UnaryMinus,
+            // `*` with nothing before it is a pattern's, as in `case [first, *rest]:`.
+            "-" | "~" | "*" if !after_operand => Role::UnaryMinus,
             // An annotation's name follows its `@` straight away, like `@skip`.
             "@" => Role::UnaryMinus,
             "=" if self.is_kwarg(at) => Role::KwargEq,

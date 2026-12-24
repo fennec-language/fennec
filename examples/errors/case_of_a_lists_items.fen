@@ -1,4 +1,7 @@
+def ends(words: list[str]) -> str:
+    match words:
+        case [*first, middle, *last]: return middle
+        case _: return "none"
+
 def main(stdout: Stdout):
-    match "go north".split():
-        case ["go", way]: stdout.print(way)
-        case _: stdout.print("what?")
+    stdout.print(ends(["a"]))

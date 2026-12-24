@@ -2692,7 +2692,7 @@ impl Machine {
                 lines.push(shape.grow().to_string());
                 lines.push(shape.shown());
             }
-            NarrowWay::Is => {
+            NarrowWay::Is | NarrowWay::FieldIs => {
                 let grown = shape.grow();
                 let read = match &shape {
                     Member::Crate(_) => shape.shown().replacen("crate ", "", 1),

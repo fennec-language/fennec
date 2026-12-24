@@ -702,6 +702,7 @@ def report(shapes: list[Shape], stdout: Stdout):
             stdout.print(s.radius)                 # s is a Circle here
 ```
 - A `Circle` goes anywhere a `Circle | Square` is expected. `if s is Circle:` narrows `s` inside the block, and `match` handles each member, checked for exhaustiveness.
+- A field is narrowed as a name is (2026-12-24): `if room.thing is Walker:` makes `room.thing` a `Walker` inside, as `if room.thing is not None:` always did for an optional. A line that might have changed it, one that gives `room` or the field another value or a call that takes either with `ref`, ends that, and the error after it says which line did. An item, `rooms[0].thing`, isn't narrowed: two indexes may mean one item, so it's named first.
 - When every member has a method, the union has it too, and the union fits any interface all its members fit. Calls go through a jump table.
 - Order and nesting don't matter: `A | B` is `B | A`, and a union inside a union flattens. A duplicate member, like `int | int`, is an error. Two union values are equal when they hold the same member with equal values, and they hash the same way.
 - `None` is never a member. `str | None` is an error whose fix writes `str?`, and an optional union is `(A | B)?`, so an optional of an optional, `T??`, never collapses into `T?`.
@@ -1296,6 +1297,11 @@ Tests comparing against pinned outputs sort output from parallel bodies, and hea
 - `items.swap(i, j)` stays, for a swap by position that reads as one step.
 *Why:* A swap is one of the first things written from habit, by people and by AI. Python's order is kept, so what compiles means what it does there, but a place that moves as its line runs is a known trap in Python, so it's an error that says so rather than a wrong answer.
 
+**`groups.setdefault(key, []).append(item)` changes the list in the dict (2026-12-24),** as in Python. A call gives a copy, so this is the one call that stands for a place: the dict's value for that key, put there first when it's missing. It works for any change, `rows.setdefault(day, {})[name] = 1` and `bags.setdefault(who, Bag()).add(item)` included, and for one `setdefault` through another.
+- It has to be what its line starts with, so that the value is put in before anything else on the line runs. `count(out, out.setdefault(key, []).pop())` is refused, and says to put the value in on a line of its own.
+- It can't go where a `ref` does, as `ref row = groups.setdefault(key, [])`, and gives a copy anywhere else, as `row = groups.setdefault(key, [])` does.
+*Why:* Grouping is one of the commonest loops there is, and this is how Python writes it, so people and AI write it from habit. The two lines it took, a check that the key is there and then the change, look the key up by hand twice. A rule for all calls, that a method may give back a place, would make every call one a reader has to look up, so it's `setdefault` alone.
+
 **A `with` or a `lock` of several things can go in brackets (2026-12-22):** `with (a as x, b as y):`, over several lines with a comma after the last, as in Python. They change nothing: it's the same statement as one without them. `fennec fmt` writes them when the statement is too long for a line and takes them off when it isn't, so there's one way it looks.
 *Why:* A long `with` broke inside its calls, and read as `)? as left, launch(` down the page, with what each part was called hard to find.
 
@@ -1424,6 +1430,12 @@ kind = match tok:
 - A guarded arm never counts toward covering every case, so the exhaustiveness check stays sound: a `match` still needs an unguarded arm for each case, or it doesn't compile. Arms are tried in order.
 
 *Why:* An or-pattern says once what several arms would repeat, and a guard keeps a condition in the arm it belongs to. Neither costs anything at run time.
+
+**`case` matches a list by its items, as in Python (2026-12-24):** `case ["go", way]:` takes a list of two whose first is `"go"`, and `case [first, *rest]:` one with at least one item.
+- Each item has any pattern, a list's or an enum case's included. One `*name` or `*_` takes the items the others leave, at either end or between them, as a new list.
+- A list has endless lengths, so the cases cover it when some of them take every length: `case []:` with `case [first, *rest]:`, or `case _:`.
+- It's for a `list`. A tuple has its own pattern, in round brackets, and commas with no brackets are refused, where Python takes them.
+*Why:* Reading a command, `go north`, took a check of `len(words)` and an index for each word, two places to get the number wrong. The pattern says both at once, and its shape is the list's.
 
 **`"  " * depth` repeats a string, and `[0] * 100` a list.** Each is the type's own `def *`. A list's gives each item a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own, where Python's rows are one list. Lists joined 2026-12-22.
 

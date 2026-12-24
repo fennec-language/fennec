@@ -17,8 +17,6 @@ def main(stdout: Stdout):
     stdout.print(effect is Effect.Haste)
     stdout.print(inf, nan, pi)
     stdout.print(Deque(pairs))
-    mut groups = dict[int, list[str]]()
-    groups.setdefault(3, []).append("fox")
 
 def saved[T](value: T) -> str:
     return json.dumps(value)

@@ -1396,7 +1396,7 @@ fn a_checked_field_goes_with_ref_where_what_it_was_declared_goes() {
 /// `is` follows names, not fields, so its advice for `room.thing.steps` to ask
 /// `if room.thing is Walker:` was refused in the same words once followed.
 #[test]
-fn a_union_in_a_field_is_told_to_have_a_name_first() {
+fn a_union_in_a_field_is_told_to_be_asked_for_its_type() {
     let program = "
         struct Walker:
             steps: int
@@ -1410,16 +1410,15 @@ fn a_union_in_a_field_is_told_to_have_a_name_first() {
             thing: Tower | Walker
 
         def f(room: Room, rooms: list[Room]) -> int:
-            if room.thing is Walker:
-                room.thing.go()
-                return room.thing.steps
-            return rooms[0].thing.steps
+            room.thing.go()
+            steps = room.thing.steps
+            return steps + rooms[0].thing.steps
     ";
     assert_eq!(
         helps(program),
         [
-            "give a Tower a `def go(self)` too, or give it a name first, as `thing = room.thing`, then ask `if thing is Walker:`",
-            "only `Walker` has `.steps`: give it a name first, as `thing = room.thing`, then ask `if thing is Walker:` and read `.steps` there",
+            "give a Tower a `def go(self)` too, or ask `if room.thing is Walker:`",
+            "only `Walker` has `.steps`: ask `if room.thing is Walker:` and read `.steps` there",
             "only `Walker` has `.steps`: give it a name first, as `thing = rooms[0].thing`, then ask `if thing is Walker:` and read `.steps` there",
         ]
     );
@@ -1438,4 +1437,106 @@ fn a_list_in_a_tuple_holds_the_items_its_type_says() {
             return kept[0] + len(more)
     ";
     assert_eq!(problems(program), Vec::<String>::new());
+}
+
+const ROOMS: &str = "
+struct Walker:
+    steps: int
+
+    def go(ref self): self.steps += 1
+
+struct Tower:
+    height: int
+
+struct Pond:
+    depth: float
+
+struct Room:
+    thing: Walker | Tower | Pond
+    spare: (Walker | Tower)? = None
+
+    def drain(ref self): self.thing = Tower(1)
+
+struct House:
+    room: Room
+
+def shown[T](value: T): pass
+
+def poke(ref room: Room): room.thing = Pond(0.5)
+";
+
+fn with_rooms(body: &str) -> String {
+    format!("{ROOMS}\n{}", crate::dedent(body))
+}
+
+/// `if room.thing is Walker:` narrows the field, inside it and to what's left after one that
+/// leaves, wherever a name would be narrowed.
+#[test]
+fn a_fields_type_is_checked_where_it_is() {
+    let program = "
+        def f(ref house: House, rooms: list[Room]) -> int:
+            if house.room.thing is Walker:
+                house.room.thing.go()
+                house.room.thing.steps += 1
+                return house.room.thing.steps
+            if house.room.thing is Pond: return int(house.room.thing.depth) else 0
+            total = sum(room.thing.steps for room in rooms if room.thing is Walker)
+            for room in rooms:
+                if room.thing is not Tower: continue
+                shown(room.thing.height)
+                if room.spare is not None and room.spare is Tower: shown(room.spare.height)
+            return total + house.room.thing.height + (rooms[0].room_steps() else 0)
+
+        extend Room:
+            def room_steps(self) -> int?:
+                match self.thing:
+                    case Walker(): return self.thing.steps
+                    case Tower(): return self.thing.height
+                    case _: return None
+    ";
+    let program =
+        program.replace("int(house.room.thing.depth) else 0", "1 if house.room.thing.depth > 0.0 else 0");
+    assert_eq!(problems(&with_rooms(&program)), Vec::<String>::new());
+}
+
+/// What the check found stops holding once the field may hold another type, and the error says
+/// which line did that.
+#[test]
+fn a_field_checked_is_checked_again_once_it_may_have_changed() {
+    let program = "
+        def drained(ref room: Room) -> int:
+            if room.thing is Walker:
+                room.drain()
+                return room.thing.steps
+            return 0
+
+        def poked(ref room: Room) -> int:
+            if room.thing is Walker:
+                poke(ref room)
+                return room.thing.steps
+            return 0
+
+        def given(ref room: Room, other: Room) -> int:
+            if room.thing is Walker:
+                room = other
+                return room.thing.steps
+            return 0
+
+        def item(rooms: list[Room]) -> int:
+            if rooms[0].thing is Walker: return rooms[0].thing.steps
+            return 0
+    ";
+    let at = |place: &str| format!("a Pond | Tower | Walker has no field `steps` @ {place}.thing.steps");
+    let program = with_rooms(program);
+    assert_eq!(problems(&program), [at("room"), at("room"), at("room"), at("rooms[0]")]);
+    let again = "`room.thing` was checked with `is`, but the line the note points at might have changed it: check it again after that line, with `if room.thing is Walker:`";
+    assert_eq!(
+        helps(&program),
+        [
+            again,
+            again,
+            again,
+            "only `Walker` has `.steps`: give it a name first, as `thing = rooms[0].thing`, then ask `if thing is Walker:` and read `.steps` there",
+        ]
+    );
 }

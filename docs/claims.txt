@@ -63,6 +63,9 @@ dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.f
 same-goes-for-optional-keys | refused | docs/claims/optional-in-dict-or-set-refused.fen
 match-takes-every-value-what | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-with-if-might-not | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
+case-go-way-takes-list | runs | docs/claims/list-matched-by-its-items.fen
+one-rest-among-them-takes | runs | docs/claims/list-matched-by-its-items.fen
+so-case-case-first-rest | refused | docs/claims/list-matched-by-its-items-refused.fen docs/claims/list-matched-by-its-items.fen
 generator-used-once | refused | docs/claims/generator-used-once-refused.fen crates/check/tests/once.rs::a_test_is_held_to_what_a_body_is crates/check/tests/constants.rs::a_constant_holds_no_generator
 passing-function-loops-over-one | refused | docs/claims/generator-used-once-refused.fen crates/check/tests/once.rs::a_generator_named_any_way_is_used_once
 second-use-compiler-cant-see | runs | docs/claims/generator-used-again-in-a-loop.fen
@@ -356,10 +359,11 @@ left-for-when-real-programs | explains | read
 union-mixes-types-already-exist | runs | docs/claims/union-narrows.fen
 each-value-held-in-place | cost | crates/fennec/tests/llvm/refs.rs::a_list_of_a_union_holds_its_items_in_place crates/ir/tests/ir.rs::a_union_is_tagged_by_its_member_and_tested_and_read_by_it
 if-x-is-circle-narrows | runs | docs/claims/union-narrows.fen docs/claims/union-match-handles-each-member-refused.fen
+field-narrowed-as-name-is | runs | docs/claims/union-narrows-in-a-field.fen docs/claims/union-narrows-in-a-field-refused.fen
 after-if-x-is-circle | runs | docs/claims/union-narrows.fen
 method-every-member-union-too | runs | docs/claims/union-narrows.fen
 with-source-every-member-union | runs | docs/claims/union-source-every-member-has.fen
-called-field-holding-union-which | refused | docs/claims/union-source-on-a-field-refused.fen
+called-what-is-cant-narrow | refused | docs/claims/union-source-on-an-item-refused.fen docs/claims/union-source-every-member-has.fen
 none-never-member-str-none | refused | docs/claims/none-never-a-member-refused.fen crates/check/tests/unions.rs::a_union_has_no_none_no_member_twice_and_no_type_parameter docs/claims/optional-union.fen
 optional-optional-t-forms-only | runs | docs/claims/optional-of-an-optional.fen
 writing-one-hand-anywhere-type | refused | docs/claims/optional-of-an-optional-by-hand-refused.fen
@@ -518,6 +522,9 @@ brackets-around-them-say-same | runs | crates/fmt/tests/style.rs::values_a_retur
 tuple-kept-under-one-name | refused | docs/claims/values-for-one-name-refused.fen docs/claims/values-with-commas.fen
 items-n-gives-new-list | runs | docs/claims/everyday-spellings.fen
 each-copy-own-0-3 | runs | docs/claims/everyday-spellings.fen
+groups-setdefault-key-append-item | runs | docs/claims/setdefault-changes-the-dict.fen
+so-line-starts-with-setdefault | runs | docs/claims/setdefault-changes-the-dict.fen
+anywhere-else-setdefault-gives-copy | refused | docs/claims/setdefault-gives-a-copy-refused.fen docs/claims/setdefault-changes-the-dict.fen
 taking-from-empty-collection-gives | runs | docs/claims/taking-from-a-collection.fen
 pop-at-gives-none-position | runs | docs/claims/taking-from-a-collection.fen
 dict-pop-key-gives-v | runs | docs/claims/taking-from-a-collection.fen

@@ -537,7 +537,7 @@ impl<'k> Scope<'k> {
                     self.pattern(arg);
                 }
             }
-            Pattern::Tuple(items) | Pattern::Or(items) => {
+            Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
                 for item in items {
                     self.pattern(item);
                 }

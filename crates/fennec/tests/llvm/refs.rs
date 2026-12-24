@@ -3234,3 +3234,49 @@ fn places_given_on_one_line_hold_what_they_were_given() -> std::io::Result<()> {
     let source = include_str!("../fixtures/places_swapped.fen");
     prints_holding_nothing("places_swapped", source, include_str!("../fixtures/places_swapped.out"))
 }
+
+/// `groups.setdefault(key, []).append(item)` changes the dict's own value, whatever the key and
+/// the value are, wherever the line is, and works out each part of the line once, in order.
+#[test]
+fn a_line_that_starts_with_setdefault_changes_the_dict() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/setdefault_changes.fen");
+    prints_holding_nothing("setdefault_changes", source, include_str!("../fixtures/setdefault_changes.out"))?;
+    let source = include_str!("../fixtures/setdefault_changes_in_order.fen");
+    let shown = include_str!("../fixtures/setdefault_changes_in_order.out");
+    prints_holding_nothing("setdefault_changes_in_order", source, shown)?;
+    let source = include_str!("../fixtures/setdefault_changes_anywhere.fen");
+    let shown = include_str!("../fixtures/setdefault_changes_anywhere.out");
+    prints_holding_nothing("setdefault_changes_anywhere", source, shown)
+}
+
+/// `if room.thing is Walker:` narrows the field, so what's inside reads and changes it where it is.
+#[test]
+fn a_field_checked_for_its_type_is_read_and_changed_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/fields_narrowed.fen");
+    prints_holding_nothing("fields_narrowed", source, include_str!("../fixtures/fields_narrowed.out"))?;
+    let source = include_str!("../fixtures/fields_narrowed_in_loops.fen");
+    let shown = include_str!("../fixtures/fields_narrowed_in_loops.out");
+    prints_holding_nothing("fields_narrowed_in_loops", source, shown)?;
+    let source = include_str!("../fixtures/fields_that_lend.fen");
+    prints_holding_nothing("fields_that_lend", source, include_str!("../fixtures/fields_that_lend.out"))
+}
+
+/// A `case` takes a list by its items: how many there are, what each is, and the rest of them.
+#[test]
+fn a_list_is_matched_by_its_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/lists_matched_by_items.fen");
+    prints_holding_nothing(
+        "lists_matched_by_items",
+        source,
+        include_str!("../fixtures/lists_matched_by_items.out"),
+    )
+}

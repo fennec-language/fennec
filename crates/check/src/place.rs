@@ -16,6 +16,18 @@ pub(crate) fn root(expr: &Expr) -> Option<&str> {
     }
 }
 
+/// The name a changed place starts at: as `root`, and `groups` in `groups.setdefault(key, [])`,
+/// which stands for the dict's value for that key where it's changed.
+pub(crate) fn changed_root(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Name(name) => Some(name),
+        ExprKind::Attr { object, optional: false, .. } | ExprKind::Index { object, .. } => {
+            changed_root(object)
+        }
+        _ => crate::put_first::put_in(expr).and_then(changed_root),
+    }
+}
+
 impl FnCx<'_> {
     /// `ref unit = units[at]`: a name for a field or item of something that can change, for
     /// the rest of the block. Its type is the place's.
@@ -92,16 +104,20 @@ impl FnCx<'_> {
             )));
             return None;
         }
+        // What `groups.setdefault(key, [])` puts in is changed in the dict.
+        match self.put_first(expr) {
+            // The call to `setdefault` has said so already where the dict can't change.
+            Ok(Some(dict)) if changed_root(dict).is_none() => return None,
+            Ok(Some(dict)) => return self.place_to_change(dict, what),
+            Ok(None) => {}
+            Err(problem) => {
+                self.error(problem);
+                return None;
+            }
+        }
         match root(expr) {
             None => {
-                let mut problem = Diagnostic::new(what, expr.span);
-                // Python's way to add to a list in a dict changes a copy here.
-                if let ExprKind::Call { callee, .. } = &expr.kind
-                    && matches!(&callee.kind, ExprKind::Attr { name, .. } if name == "setdefault")
-                {
-                    problem = problem.with_help("`setdefault` gives a copy: put the value in first, as `if key not in groups: groups[key] = []`, then change it there, as `groups[key].append(item)`");
-                }
-                self.error(problem);
+                self.error(Diagnostic::new(what, expr.span));
                 None
             }
             Some(name) => {

@@ -1,0 +1,11 @@
+Walker(steps=5, seen=[9])
+t4 t4 no spare
+p2.5 p2.5 spare 1
+not a tower b
+[Room(name="a", thing=Walker(steps=5, seen=[]), spare=None), Room(name="b", thing=Pond(depth=2.5), spare=Tower(height=1))]
+Walker(steps=105, seen=[9])
+Room(name="hall", thing=Tower(height=1), spare=None)
+1 1
+[] [5]
+yes [9]
+105

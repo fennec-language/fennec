@@ -1,0 +1,39 @@
+# A field is narrowed as a name is: inside the `if`, and to what's left after one that leaves. It's
+# checked again once it may hold another type.
+struct Walker:
+    steps: int
+
+    def step(ref self):
+        self.steps += 1
+
+struct Rock:
+    weight: int
+
+struct Door:
+    is_open: bool
+
+struct Room:
+    thing: Walker | Rock | Door
+
+struct House:
+    room: Room
+
+def moved(house: House) -> str:
+    if house.room.thing is Walker: return f"walked {house.room.thing.steps}"
+    if house.room.thing is Door: return f"open: {house.room.thing.is_open}"
+    return f"weighs {house.room.thing.weight}"
+
+def main(stdout: Stdout):
+    mut room = Room(thing=Walker(steps=3))
+    if room.thing is Walker:
+        room.thing.step()
+        room.thing.steps += 10
+        stdout.print(room.thing.steps)
+    stdout.print(room)
+    if room.thing is Walker:
+        room.thing = Rock(weight=5)
+        if room.thing is Rock:
+            stdout.print("a rock of", room.thing.weight)
+    things: list[Walker | Rock | Door] = [Walker(steps=1), Rock(weight=2), Door(is_open=True)]
+    for thing in things:
+        stdout.print(moved(House(room=Room(thing=thing))))

@@ -8,9 +8,9 @@ use super::Lowering;
 use super::calls::owner_name;
 use super::parallel::assigned_roots;
 
-/// The names around it that what makes a generator's items reads: each generator expression's item and `if`, one
-/// passed to a yield function, `enumerate` or `zip` included. What it goes over and a call's other
-/// arguments are worked out once, before the first item.
+/// The names around it that what makes a generator's items reads: each generator expression's item and
+/// `if`, one passed to a yield function, `enumerate` or `zip` included. What it goes over and a call's
+/// other arguments are worked out once, before the first item.
 pub(super) fn of_items<'e>(iter: &'e Expr, found: &mut Vec<&'e str>) {
     match &iter.kind {
         ExprKind::Comprehension { kind: CompKind::Generator, elem, names, iter, cond, .. } => {
@@ -59,7 +59,7 @@ impl Lowering<'_> {
         of_items(iter, &mut read);
         let changed = |name: &String| read.contains(&name.as_str());
         !names.iter().any(changed)
-            && (read.is_empty() || !self.body_changes(body, &read))
+            && (read.is_empty() || !self.turn_changes(body, &read))
             && !self.changed_after(iter)
     }
 
@@ -75,12 +75,22 @@ impl Lowering<'_> {
                 args.iter().any(|arg| {
                     let changes = !read.is_empty()
                         && (arg.is_mut && within(&arg.value, &read) || self.value_changes(&arg.value, &read));
-                    names_of(&arg.value, &mut read);
+                    of_items(&arg.value, &mut read);
                     changes || self.changed_after(&arg.value)
                 })
             }
             _ => false,
         }
+    }
+
+    /// Whether what a loop runs for an item changes one of `names`: its body, or what goes in the
+    /// collections the comprehensions being lowered make, which their loops' bodies only stand for.
+    pub(super) fn turn_changes(&self, body: &[Stmt], names: &[&str]) -> bool {
+        self.body_changes(body, names)
+            || self.fills.iter().any(|fill| {
+                self.value_changes(&fill.elem, names)
+                    || fill.value.as_ref().is_some_and(|value| self.value_changes(value, names))
+            })
     }
 
     /// Whether a loop's body changes one of `names`, at any depth.

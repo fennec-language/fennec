@@ -163,11 +163,13 @@ pub struct Surroundings<'a> {
     pub is_local: &'a dyn Fn(&str) -> bool,
     /// The key of a method of what an expression gives, which `generator` looks up.
     pub method: &'a dyn Fn(&Expr, &str) -> Option<String>,
+    /// Whether a name keeps its value through the loop and what the call it's over works out.
+    pub steady: &'a dyn Fn(&str) -> bool,
 }
 
-/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused. A stage reads the
-/// names around it as it runs, so the caller has to know that neither the body nor the rest of a call the
-/// stage is passed to changes one.
+/// `for names in iter: body` with no generator, if `iter` is a stage that can be fused. What makes a
+/// stage's items reads the names around it as it runs, so the caller has to know that neither the body
+/// nor the rest of a call the stage is passed to changes one of those.
 pub fn expand(names: &[String], iter: &Expr, body: &[Stmt], around: &Surroundings<'_>) -> Option<Expansion> {
     match &iter.kind {
         ExprKind::Comprehension {
@@ -446,7 +448,7 @@ fn bind_params(
                 return None;
             }
             let mut stage = arg.value.clone();
-            hoist_sources(&mut stage, &|_| true, &generators, &mut stmts);
+            hoist_sources(&mut stage, around.steady, &generators, &mut stmts);
             stages.push((param.name.clone(), stage));
             continue;
         }

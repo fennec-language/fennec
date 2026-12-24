@@ -65,3 +65,10 @@ def main(stdout: Stdout):
         seen.clear()
         stdout.print(at, n, len(seen))
     stdout.print([n + bump(ref step) for n in (n * step for n in items)])
+
+    # The second generator goes over the items there were when it was made.
+    mut found = [1, 2]
+    for n in joined((n for n in found), times((n for n in found), 10)):
+        found.append(n)
+        stdout.print(n)
+    stdout.print(len(found))

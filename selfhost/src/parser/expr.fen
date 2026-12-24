@@ -517,8 +517,8 @@ extend Parser:
         made = Expr(kind=.Index(name, index=held), span=span)
         return Expr(kind=.Try(made, None), span=span) if optional else made
 
-    ## Whether a `(` here opens a function type's parameters: its `)` is followed by `->`, which
-    ## follows no expression.
+    ## Whether a `(` here opens a function type's parameters, or a tuple with a function type in it:
+    ## its `)` is followed by `->`, or one is inside it, and no expression has one.
     def at_function_type(self) -> bool:
         if not self.at_punct("("): return False
         mut depth = 0
@@ -529,6 +529,7 @@ extend Parser:
                 case .Punct(")") | .Punct("]"):
                     depth -= 1
                     if depth == 0: return self.peek_at(at + 1) == .Punct("->")
+                case .Punct("->"): return True
                 case .Newline | .Indent | .Dedent | .Eof: return False
                 case _: pass
             at += 1

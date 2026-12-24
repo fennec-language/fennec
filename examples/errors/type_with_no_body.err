@@ -1,0 +1,7 @@
+error: expected `:`, found the end of the line
+ --> examples/errors/type_with_no_body.fen:1:14
+  |
+1 | error Refused
+  |              ^
+  |
+  = help: write `error Refused:`, with what it holds on the lines under it, or `pass` where that's nothing

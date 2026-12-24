@@ -1,0 +1,5 @@
+struct Point(x: int, y: int):
+    pass
+
+def main(stdout: Stdout):
+    stdout.print("here")

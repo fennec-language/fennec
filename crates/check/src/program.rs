@@ -887,8 +887,12 @@ fn wrong_type_args(written: &TypeExpr, wanted: usize) -> Diagnostic {
     let example = match name.as_str() {
         "dict" => "dict[str, int]".to_owned(),
         "Result" => "Result[int, IoError]".to_owned(),
-        "list" | "set" | "SoaList" => format!("{name}[int]"),
         "Id" | "Table" => format!("{name}[Enemy]"),
+        "array" => "array[int, 4]".to_owned(),
+        _ if wanted > 0 => {
+            let types = ["int", "str"].into_iter().cycle().take(wanted).collect::<Vec<_>>();
+            format!("{name}[{}]", types.join(", "))
+        }
         _ => name.clone(),
     };
     let message = if wanted == 0 {
@@ -905,17 +909,72 @@ pub(crate) fn not_an_error(what: &str, ty: &Type, span: Span) -> Diagnostic {
         .with_help("declare one with `error`, like `error Failed:` with a `why: str` field, as `fail` takes")
 }
 
+/// What other languages call a type, and what to write for it.
+const OTHER_TYPES: &[(&[&str], &str)] = &[
+    (&["double", "float64", "real", "Float", "f16"], "write `float`, or `f32` for 32 bits"),
+    (&["float32"], "write `f32`"),
+    (&["usize", "isize", "long", "int64", "Int", "integer", "Integer"], "write `int`"),
+    (&["number", "Number"], "write `int` or `float`"),
+    (&["i128", "u128"], "write `int`, which is 64 bits, the widest integer there is"),
+    (&["byte", "uint8", "uchar"], "write `u8`"),
+    (&["short", "int16"], "write `i16`"),
+    (&["int32"], "write `i32`"),
+    (&["int8"], "write `i8`"),
+    (&["uint16"], "write `u16`"),
+    (&["uint32", "uint"], "write `u32`"),
+    (&["uint64"], "write `u64`"),
+    (&["string", "String", "Str"], "write `str`"),
+    (&["char", "Char", "rune"], "write `str`: a character is text of one"),
+    (&["boolean", "Boolean", "Bool"], "write `bool`"),
+    (&["bytearray", "Buffer"], "write `bytes`"),
+    (&["List"], "write `list`"),
+    (
+        &["Vec", "Array", "ArrayList", "Sequence", "Iterable", "Collection"],
+        "write `list[int]`, with what it holds in the brackets",
+    ),
+    (&["Dict"], "write `dict`"),
+    (
+        &["Map", "HashMap", "Mapping", "defaultdict", "OrderedDict"],
+        "write `dict[str, int]`, with its keys' type and then its values'",
+    ),
+    (&["Set"], "write `set`"),
+    (&["HashSet", "FrozenSet", "frozenset"], "write `set[int]`, with what it holds in the brackets"),
+    (&["Tuple"], "write what it holds in brackets, as `(int, str)`"),
+    (&["Optional", "Option", "Maybe"], "write `?` after the type, like `Enemy?`"),
+    (&["Union"], "write each type it may be with `|` between them, as `int | str`"),
+    (
+        &["Any", "any", "object", "unknown"],
+        "say each type it may be, as `int | str`, or take any with a type parameter, as `def shown[T](item: T) -> str:`",
+    ),
+    (
+        &["Callable", "function", "Function", "Fn", "FnMut", "FnOnce", "Func"],
+        "write what it takes and what it gives back, as `(int) -> str`",
+    ),
+    (
+        &["void", "unit", "Unit", "NoReturn"],
+        "a `def` that gives nothing back has no `->`, and a function's type says `nothing`, as `(int) -> nothing`",
+    ),
+    (&["Final", "ClassVar"], "take it off: a name keeps its value unless it's made with `mut`"),
+    (
+        &["Mutex", "RwLock", "Arc", "Rc", "RefCell"],
+        "write `shared` before the type, as `counts: shared Counts`, and change it in a `lock`",
+    ),
+    (
+        &["Exception", "Error"],
+        "declare your own with `error`, like `error Failed:` with a `why: str` field, or say which one, as `IoError`",
+    ),
+    (&["datetime", "DateTime", "date", "Date"], "write `Time`, after `from std.time import Time`"),
+    (&["timedelta"], "write `Duration`, after `from std.time import Duration`"),
+    (&["Decimal"], "count in the smallest part with an `int`, as `pence: int`"),
+    (&["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
+];
+
 pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     let diagnostic = Diagnostic::new(format!("`{name}` isn't a type"), span);
+    if let Some((_, help)) = OTHER_TYPES.iter().find(|(names, _)| names.contains(&name)) {
+        return diagnostic.with_help(*help);
+    }
     match name {
-        "double" | "f16" => diagnostic.with_help("write `float`, or `f32` for 32 bits"),
-        "usize" | "isize" | "long" => diagnostic.with_help("write `int`"),
-        // `int` is 64 bits, the widest integer there is, so a wider one is written as `int` too.
-        "i128" | "u128" => diagnostic.with_help("write `int`, which is 64 bits, the widest integer there is"),
-        "string" | "String" => diagnostic.with_help("write `str`"),
-        "boolean" | "Bool" => diagnostic.with_help("write `bool`"),
-        "List" | "Dict" | "Set" => diagnostic.with_help(format!("write `{}`", name.to_lowercase())),
-        "Optional" => diagnostic.with_help("write `?` after the type, like `Enemy?`"),
         // The type's name comes first in what's written, before any brackets.
         "IdMap" => diagnostic
             .with_help(crate::messages::TABLE)
@@ -994,11 +1053,13 @@ pub(crate) fn default_problem(
         return None;
     }
     let between = Span { start: name_end, end: default.span.start };
-    let empty = match &default.kind {
-        ExprKind::List(items) => items.is_empty(),
-        ExprKind::Dict(pairs) => pairs.is_empty(),
-        _ => false,
-    };
+    // A type that isn't one is said by itself.
+    let empty = *resolved != Type::Unknown
+        && match &default.kind {
+            ExprKind::List(items) => items.is_empty(),
+            ExprKind::Dict(pairs) => pairs.is_empty(),
+            _ => false,
+        };
     // A `list[shared T]()` can't be written, since `shared T` is a type and not a value, so
     // `= []` is how one starts empty.
     if empty && !holds_shared(ty) {

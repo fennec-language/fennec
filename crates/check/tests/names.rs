@@ -975,6 +975,112 @@ fn an_optional_in_a_union_is_told_to_go_around_it() {
     assert_eq!(help("def f(n: int | str | None): pass\n"), said);
 }
 
+/// Python's name for something a std module has under another name, or that comes through a
+/// capability, says what to write here.
+#[test]
+fn pythons_name_in_a_std_module_says_what_to_write() {
+    for (line, wanted) in [
+        ("from std import path\n\ndef f():\n    _ = path.join(\"a\", \"b\")\n", "`Path(folder) / name`"),
+        ("from std import time\n\ndef f():\n    time.sleep(1.0)\n", "`clock.sleep(500ms)`"),
+        ("from std.random import randint\n\ndef f():\n    _ = randint(1, 6)\n", "`mut rng = Random(7)`"),
+        ("from std import fs\n\ndef f():\n    _ = fs.open(\"a\")\n", "`fs: Fs` in `main`'s parameters"),
+    ] {
+        let said = helps(line);
+        assert!(said.iter().any(|help| help.contains(wanted)), "{line}: {said:?}");
+    }
+}
+
+/// A capability's methods are built in, and what's said of one it hasn't got counts all of them:
+/// `exist` is a slip for `exists`, and the list has `list_dir`.
+#[test]
+fn a_capabilitys_built_in_methods_are_all_named() {
+    let help = |call: &str| helps(&format!("def f(fs: Fs) fails IoError:\n    _ = fs.{call}(\"a\")?\n"));
+    assert_eq!(help("exist"), ["did you mean `exists`?"]);
+    assert!(help("contents").iter().any(|said| said.contains("`list_dir`") && said.contains("`walk`")));
+}
+
+/// Going over a dict a call gives back names the call, not `...`.
+#[test]
+fn both_of_a_dict_a_call_gives_are_gone_over_by_its_items() {
+    let source = "def ages() -> dict[str, int]: return {\"ann\": 3}\n\n\
+        def f():\n    for name, age in ages(): pass\n";
+    assert_eq!(helps(source), ["go over both with `for name, age in ages().items()`"]);
+}
+
+/// An operator a declared type hasn't got says how to get it, not to make both sides numbers.
+#[test]
+fn an_operator_a_type_hasnt_got_says_how_to_have_it() {
+    let help = |line: &str| {
+        helps(&format!(
+            "from std.math import Vec2\nfrom std.time import Time\n\nstruct Money:\n    pence: int\n    \
+             def +(self, other: Money) -> Money: return Money(self.pence + other.pence)\n\n\
+             def f(v: Vec2, m: Money, at: Time):\n    _ = {line}\n"
+        ))
+    };
+    assert_eq!(help("v / 2.0"), ["multiply it instead, as `value * (1.0 / by)`"]);
+    assert_eq!(
+        help("2.0 * v"),
+        ["the one on the left says what `*` does: put a Vec2 first, as `value * by`"]
+    );
+    assert_eq!(help("m - m"), ["give `Money` one of its own, as `def -(self, other: Money) -> Money:`"]);
+    assert_eq!(help("m * 3"), ["give `Money` one of its own, as `def *(self, other: int) -> Money:`"]);
+    assert_eq!(help("at * 3"), ["`Time` has `+` and `-`"]);
+}
+
+/// Another language's method on a std type, or on a list, says the one Fennec has.
+#[test]
+fn another_languages_method_says_fennecs() {
+    let help = |line: &str| {
+        helps(&format!(
+            "from std.collections import Counter, Heap\nfrom std.path import Path\nfrom std.re import Regex\n\n\
+             def f(found: Regex, counts: Counter[str], heap: Heap[int], file: Path, names: list[str], text: str):\n    _ = {line}\n"
+        ))
+    };
+    for (line, wanted) in [
+        ("found.findall(text)", "use `find_all(text)`"),
+        ("counts.count(text)", "write `counts[item]`, which is 0 for one it hasn't seen"),
+        ("heap.top()", "use `peek()`"),
+        ("file.suffix()", "use `extension()`, which leaves the `.` out"),
+        ("names.set(0, text)", "write `items[0] = value`"),
+        ("names.zip(names)", "write `zip(left, right)`"),
+        ("text.repeat(3)", "write `name * 3`"),
+    ] {
+        assert_eq!(help(line), [wanted], "{line}");
+    }
+}
+
+/// A function, a module or a type other languages have says what Fennec writes for it.
+#[test]
+fn another_languages_function_or_type_says_fennecs() {
+    let value = |line: &str| {
+        helps(&format!("def shown(count: int) -> str:\n    _ = {line}\n    return f\"{{count}}\"\n"))
+    };
+    for (line, wanted) in [
+        ("json.dumps(count)", "import it at the top of the file: `from std import json`"),
+        ("math.sqrt(2.0)", "import it at the top of the file: `from std import math`"),
+        ("deepcopy(count)", "a plain `=` makes a copy already: `kept = value`"),
+        ("parseInt(\"1\")", "write `int.parse(text)?`, or `float.parse(text)?`"),
+        ("bool(count)", "write the test itself, as `count != 0` or `len(items) > 0`"),
+        (
+            "self.count",
+            "only a method has a `self`: write `def shown` under a type's fields, with `self` first",
+        ),
+        ("count != None", "take the test out: an int always holds a value, as its type has no `?`"),
+    ] {
+        assert_eq!(value(line), [wanted], "{line}");
+    }
+    let ty = |ty: &str| helps(&format!("def shown(given: {ty}):\n    _ = given\n"));
+    for (name, wanted) in [
+        ("int64", "write `int`"),
+        ("HashMap[str, int]", "write `dict[str, int]`, with its keys' type and then its values'"),
+        ("Tuple[int, int]", "write what it holds in brackets, as `(int, str)`"),
+        ("Iterator", "write it like `Iterator[int]`"),
+        ("array", "write it like `array[int, 4]`"),
+    ] {
+        assert_eq!(ty(name), [wanted], "{name}");
+    }
+}
+
 /// Two functions by one name in blocks of their own are each checked by its own parameters and
 /// what it does: the last one written stood for both.
 #[test]
@@ -1020,4 +1126,22 @@ fn two_functions_by_one_name_in_blocks_of_their_own_are_two() {
                 stdout.print(outer('b'))
     ";
     assert_eq!(problems(deeper), Vec::<String>::new());
+}
+
+/// A function's type that gives nothing back is written `() -> nothing`, which other languages
+/// write another way: each says so.
+#[test]
+fn a_functions_type_that_gives_nothing_says_how_its_written() {
+    let program = |ty: &str| {
+        format!(
+            "def shown(work: {ty}):\n    work()\n\ndef main(stdout: Stdout):\n    shown(() => stdout.print(1))\n"
+        )
+    };
+    let how = "the type of a function that gives nothing back is written `() -> nothing`, with what it takes in the brackets";
+    let value = "`work` gives back `None`, which is a value: the type of a function that gives nothing back is `() -> nothing`";
+    assert_eq!(helps(&program("() -> None")), [value, how]);
+    assert_eq!(helps(&program("()")), [how, how]);
+    assert_eq!(helps(&program("() -> void")).len(), 1);
+    let none: [&str; 0] = [];
+    assert_eq!(helps(&program("() -> nothing")), none);
 }

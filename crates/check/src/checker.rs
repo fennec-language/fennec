@@ -1695,6 +1695,9 @@ impl Checker {
             self.diagnostics.retain(|said| said.span != def.span || !said.message.contains(&shape));
             self.diagnostics.push(missing_return_type(&def, &value, (effects.yields, ends_on), fixable));
         }
+        // Told once: its callers would be told that they give back `None` too.
+        let meant_nothing = def.ret.is_none() && value == Type::None && given_as_none(&def).is_some();
+        let value = if meant_nothing { Type::Unit } else { value };
         if let (Some(ret), Some(arrow)) = (&def.ret, def.arrow)
             && matches!(ret.name.as_str(), "None" | "nothing")
             && ret.args.is_empty()
@@ -2039,8 +2042,8 @@ impl Checker {
     /// Notes that the function being checked used a signature that may still grow.
     fn mark_stale(&mut self) {
         if let Some(caller) = self.checking.last() {
-            let outermost = self.outermost(caller);
-            self.revisit.insert(outermost);
+            let outermost = self.checked_again_with(caller).map(str::to_owned);
+            self.revisit.extend(outermost);
         }
     }
 
@@ -2064,6 +2067,12 @@ impl Checker {
         key
     }
 
+    /// The function checked again for `key` to be. A constant's value and a field's default are
+    /// worked out once and kept, with the functions written in them, so those have none.
+    fn checked_again_with<'k>(&self, key: &'k str) -> Option<&'k str> {
+        Some(self.outermost_of(key)).filter(|outer| self.program.functions.contains_key(*outer))
+    }
+
     /// The functions that call `outer`, or a function written inside it, or use its signature,
     /// each by the outermost key it's written under: those checked again when `outer` is. The
     /// keys of the functions written inside `outer` start with its own, so they're found together.
@@ -2075,11 +2084,8 @@ impl Checker {
                 break;
             }
             if self.outermost_of(callee) == outer {
-                // A constant's value or a field's default is a caller too, but one worked out
-                // once and kept, never checked again: only functions are.
-                let functions =
-                    callers.iter().filter(|caller| self.program.functions.contains_key(caller.as_str()));
-                found.extend(functions.map(|caller| self.outermost_of(caller).to_owned()));
+                let again = callers.iter().filter_map(|caller| self.checked_again_with(caller));
+                found.extend(again.map(str::to_owned));
             }
         }
         found
@@ -2273,10 +2279,19 @@ impl Checker {
         }
     }
 
-    /// Forgets what each name in a function holds, which is checked again.
+    /// Forgets what each name in a function holds, and in the functions written inside it, which
+    /// are checked again with it.
     fn forget_locals(&mut self, function: &str) {
-        let prefix = format!("{function}/");
-        self.locals.retain(|name, _| !name.starts_with(&prefix));
+        let functions = &self.program.functions;
+        self.locals.retain(|local, _| {
+            let Some(rest) = local.strip_prefix(function) else { return true };
+            // A std module's function can be named after another one, as `core.str.padding` is.
+            let inside = || {
+                let key = local.split('/').next().unwrap_or(local);
+                rest.starts_with('.') && functions.get(key).is_some_and(|entry| entry.nested)
+            };
+            !(rest.starts_with('/') || inside())
+        });
     }
 
     /// Records the type a function's name holds, for compilers to use.
@@ -2448,6 +2463,13 @@ fn arrow_to_nothing(name: &str, arrow: Span, ret: Span) -> Diagnostic {
         .with_fix(arrow.to(ret), "")
 }
 
+/// The parameter whose type says a function gives back `None`, where what's meant gives nothing
+/// back, as `work` in `def shown(work: () -> None): work()`.
+fn given_as_none(def: &FnDef) -> Option<&str> {
+    let none = |ty: &fennec_syntax::TypeExpr| written(ty).ends_with("-> None");
+    def.params.iter().find(|param| param.ty.as_ref().is_some_and(none)).map(|param| param.name.as_str())
+}
+
 /// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type and
 /// a `return` before a last line that is that value.
 fn missing_return_type(
@@ -2487,6 +2509,11 @@ fn missing_return_type(
         value => (format!("gives back {}", a(value)), value.source().map(|value| format!(" -> {value}"))),
     };
     let message = format!("`{}` {what}, so its return type has to be written", def.name);
+    if let (Type::None, Some(param)) = (value, given_as_none(def)) {
+        return Diagnostic::new(message, def.span).with_help(format!(
+            "`{param}` gives back `None`, which is a value: the type of a function that gives nothing back is `() -> nothing`"
+        ));
+    }
     let Some(written) = written.filter(|_| fixable) else {
         return Diagnostic::new(message, def.span).with_help(format!(
             "write the type it gives back after the parameters: `{signature} -> <type>:`"

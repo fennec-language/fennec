@@ -3,7 +3,14 @@
 use super::Parser;
 use crate::ast::{Expr, ExprKind, MatchArm, Pattern};
 use crate::diagnostic::Diagnostic;
+use crate::span::Span;
 use crate::token::{Kw, Punct, Tok};
+
+/// The built-in types a `case` names in other languages to test for one.
+const BUILT_IN_TYPES: [&str; 18] = [
+    "int", "float", "bool", "str", "bytes", "list", "dict", "set", "i8", "i16", "i32", "i64", "u8", "u16",
+    "u32", "u64", "f32", "f64",
+];
 
 impl Parser {
     /// Whether `match` here starts a match rather than naming something called `match`.
@@ -61,7 +68,9 @@ impl Parser {
                 return Err(self.unexpected("`case`"));
             }
             let arm_start = self.advance().span;
+            let pattern_start = self.span();
             let pattern = self.pattern()?;
+            self.type_or_name_in_case(&pattern, pattern_start)?;
             let guard = if self.eat_kw(Kw::If) { Some(self.expr()?) } else { None };
             self.expect_p(Punct::Colon)?;
             let body = self.block()?;
@@ -69,6 +78,29 @@ impl Parser {
         }
         self.block_ended = true;
         Ok(arms)
+    }
+
+    /// Refuses a built-in type written as a `case`, as `case int:`, which would be a name for any
+    /// value, and a name after a `case`'s pattern, as `case Circle as round:`.
+    fn type_or_name_in_case(&self, pattern: &Pattern, start: Span) -> Result<(), Diagnostic> {
+        let one = std::slice::from_ref(pattern);
+        let alternatives = if let Pattern::Or(several) = pattern { several } else { one };
+        for alternative in alternatives {
+            if let Pattern::Bind(name) = alternative
+                && BUILT_IN_TYPES.contains(&name.as_str())
+            {
+                let message = format!("`case {name}` doesn't test for a type");
+                let help = format!("a built-in type is tested with `is`, as `if value is {name}:`");
+                return Err(Diagnostic::new(message, start.to(self.prev_span())).with_help(help));
+            }
+        }
+        if self.at_kw(Kw::As) {
+            return Err(Diagnostic::new("a `case` can't name the value it matches", self.span()).with_help(
+                "name the value before the `match`, as `match shape:`: inside `case Circle:`, `shape` is a \
+                 `Circle`",
+            ));
+        }
+        Ok(())
     }
 
     /// A pattern, or several separated by `|`, any of which matches.

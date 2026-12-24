@@ -37,6 +37,88 @@ fn two_word_field(first: &str, second: &str) -> String {
     }
 }
 
+/// Says what's wrong with a line in a type's body that names a field and gives it no type and no
+/// default: `next` and `after` are what follows the name.
+fn field_alone(name: &str, next: &Tok, after: &Tok, at: Span) -> Diagnostic {
+    if let Some((message, help)) = not_a_field(name, next, after) {
+        return Diagnostic::new(message, at).with_help(help);
+    }
+    let help = match next {
+        Tok::Name(meant) if name == "shared" => shared_in_type(meant),
+        Tok::Name(meant) => two_word_field(name, meant),
+        Tok::P(Punct::Question) => {
+            format!("a field that may have no value says so in its type, as `{name}: int?`")
+        }
+        // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
+        _ if names_a_type(name) => format!("each field has a name: write `value: {name}`"),
+        _ => format!("write `{name}: int`, or a default like `{name} = 0`"),
+    };
+    Diagnostic::new(format!("field `{name}` needs a type or a default"), at).with_help(help)
+}
+
+/// What to say of a line in a type's body that was never meant as a field: a method written as
+/// another language does, or a line that belongs somewhere else.
+fn not_a_field(name: &str, next: &Tok, after: &Tok) -> Option<(String, String)> {
+    let starts_with_def = || "a method starts with `def`".to_owned();
+    let (message, help) = match (name, next, after) {
+        ("static" | "class", Tok::Kw(Kw::Def), _) => (
+            format!("a method has no `{name}` of its own"),
+            format!("take out `{name}`: a method without `self` is called on the type, as `Shape.square(3)`"),
+        ),
+        (_, Tok::Kw(Kw::Def), _) => {
+            (format!("a method has no `{name}` of its own"), format!("take out `{name}`"))
+        }
+        ("func" | "fn" | "function" | "fun", Tok::Name(method), _) => {
+            (starts_with_def(), format!("write `def {method}` in place of `{name} {method}`"))
+        }
+        ("self", Tok::P(Punct::Dot), Tok::Name(field)) => (
+            "a type's field is written without `self`".to_owned(),
+            format!("write `{field}: int`, or a default like `{field} = 0`"),
+        ),
+        ("struct" | "enum" | "interface" | "error" | "import" | "from", Tok::Name(_), _) => {
+            (format!("`{name}` doesn't go inside a type"), "move it out, to the top of the file".to_owned())
+        }
+        ("for" | "if" | "while" | "with" | "match" | "return" | "fail", _, _)
+            if !matches!(next, Tok::Newline) =>
+        {
+            (
+                format!("`{name}` doesn't go in a type's body"),
+                "a type holds only its fields and its methods: put what's to be done in a method".to_owned(),
+            )
+        }
+        (_, Tok::P(Punct::LParen), after) if !names_a_type(name) && names_self(after) => {
+            (starts_with_def(), format!("write `def {name}(`"))
+        }
+        _ => return None,
+    };
+    Some((message, help))
+}
+
+/// Says what's wrong with a line in an interface's body that isn't a method, from its first tokens.
+fn not_an_interface_method(first: &Tok, next: &Tok, after: &Tok, at: Span) -> Diagnostic {
+    let word = match first {
+        Tok::Name(name) => Some(name.as_str()),
+        Tok::Kw(kw) => Some(kw.text()),
+        _ => None,
+    };
+    if let Some(word) = word {
+        if let Some((message, help)) = not_a_field(word, next, after) {
+            return Diagnostic::new(message, at).with_help(help);
+        }
+        if matches!(next, Tok::P(Punct::Colon | Punct::Assign)) {
+            return Diagnostic::new("an interface has no fields", at)
+                .with_help(format!("ask for a method that gives it, as `def {word}(self) -> int`"));
+        }
+    }
+    Diagnostic::new("an interface holds only methods", at)
+        .with_help("each is a line with no body, as `def area(self) -> float`")
+}
+
+/// Whether what follows a `(` starts a method's parameters.
+fn names_self(tok: &Tok) -> bool {
+    matches!(tok, Tok::Name(name) if name == "self" || name == "ref")
+}
+
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
 pub fn parse(source: &str) -> Result<Module, Diagnostic> {
     Parser::new(written_by_hand(lex(source, 0)?)?).module()
@@ -650,11 +732,30 @@ impl Parser {
         }
         let generics = self.generic_params()?;
         let span = start.to(self.prev_span());
+        if self.at_p(Punct::LParen)
+            && matches!((self.peek_at(1), self.peek_at(2)), (Tok::Name(_), Tok::P(Punct::Colon)))
+        {
+            return Err(Diagnostic::new("a type's fields go under its name", self.span()).with_help(
+                "end the line with `:`, and write each field on one of its own, as `width: int`",
+            ));
+        }
         // Python's `class Circle(Shape):`.
         if self.at_p(Punct::LParen) {
             return Err(Diagnostic::new("a type isn't made from another", self.span()).with_help(
                 "take the brackets off: a type fits an interface by having its methods, and holds another type in a field",
             ));
+        }
+        if self.at(&Tok::Newline) || self.at(&Tok::Eof) {
+            let kind = if is_enum {
+                "enum"
+            } else if is_error {
+                "error"
+            } else {
+                "struct"
+            };
+            return Err(self.unexpected("`:`").with_help(format!(
+                "write `{kind} {name}:`, with what it holds on the lines under it, or `pass` where that's nothing"
+            )));
         }
         self.expect_p(Punct::Colon)?;
         self.expect_block_start()?;
@@ -693,7 +794,7 @@ impl Parser {
                 let field = self.field(true)?;
                 default_comes_last(&def.fields, &field)?;
                 def.fields.push(Field { annotations, ..field });
-                self.end_line()?;
+                self.end_part("field")?;
             }
         }
         Ok(def)
@@ -736,9 +837,33 @@ impl Parser {
         }
     }
 
+    /// The end of a field's or a case's line, which other languages end with a `,`.
+    fn end_part(&mut self, what: &str) -> Result<(), Diagnostic> {
+        let help = match self.peek() {
+            Tok::P(Punct::Comma | Punct::Pipe) => {
+                format!("each {what} goes on a line of its own, with nothing after it")
+            }
+            Tok::P(Punct::Colon) if what == "case" => {
+                "what a case holds goes in brackets, as `Circle(radius: float)`".to_owned()
+            }
+            Tok::P(Punct::Assign) if what == "case" => {
+                "a case has no number of its own: take it off, and write a method that gives one where it's needed"
+                    .to_owned()
+            }
+            _ => return self.end_line(),
+        };
+        let message = format!("expected the end of the line, found {}", describe(self.peek()));
+        Err(Diagnostic::new(message, self.span()).with_help(help))
+    }
+
     /// `name: type`, `name = default`, or both, with a `where` rule when `rules` allows.
     fn field(&mut self, rules: bool) -> Result<Field, Diagnostic> {
         let start = self.span();
+        if matches!(self.peek(), Tok::Str(_)) {
+            return Err(Diagnostic::new("a string on its own line does nothing", start).with_help(
+                "a doc comment is `##` above what it's about, as `## Where it is.` above a field",
+            ));
+        }
         let name = self.field_name("a field name")?;
         let ty = if self.eat_p(Punct::Colon) { Some(self.type_expr()?) } else { None };
         let default = if self.eat_p(Punct::Assign) { Some(self.expr()?) } else { None };
@@ -749,21 +874,7 @@ impl Parser {
             None
         };
         if ty.is_none() && default.is_none() {
-            // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
-            let help = if name == "shared"
-                && let Tok::Name(meant) = self.peek()
-            {
-                shared_in_type(meant)
-            } else if let Tok::Name(next) = self.peek() {
-                two_word_field(&name, next)
-            } else if names_a_type(&name) {
-                format!("each field has a name: write `value: {name}`")
-            } else {
-                format!("write `{name}: int`, or a default like `{name} = 0`")
-            };
-            return Err(
-                Diagnostic::new(format!("field `{name}` needs a type or a default"), start).with_help(help)
-            );
+            return Err(field_alone(&name, self.peek(), self.peek_at(1), start));
         }
         Ok(Field { name, ty, default, rule, annotations: Vec::new(), span: start.to(self.prev_span()) })
     }
@@ -784,7 +895,7 @@ impl Parser {
             self.expect_p(Punct::RParen)?;
         }
         let span = start.to(self.prev_span());
-        self.end_line()?;
+        self.end_part("case")?;
         Ok(Case { name, fields, span })
     }
 
@@ -801,6 +912,14 @@ impl Parser {
         let mut methods = Vec::new();
         while !self.eat(&Tok::Dedent) && !self.at(&Tok::Eof) {
             if !self.eat_kw(Kw::Pass) {
+                if !self.at_kw(Kw::Def) {
+                    return Err(not_an_interface_method(
+                        self.peek(),
+                        self.peek_at(1),
+                        self.peek_at(2),
+                        self.span(),
+                    ));
+                }
                 methods.push(self.signature()?);
                 if self.at_p(Punct::Colon) {
                     return Err(Diagnostic::new("an interface's method has no body", self.span())
@@ -915,6 +1034,10 @@ impl Parser {
                 bounds.push(self.type_expr()?);
                 while self.eat_p(Punct::Amp) {
                     bounds.push(self.type_expr()?);
+                }
+                if self.at_p(Punct::Plus) || self.at_kw(Kw::And) {
+                    return Err(Diagnostic::new("`&` joins what a type parameter has to be", self.span())
+                        .with_help(format!("write `&` here, as `{name}: Ordered & Hashable`")));
                 }
             }
             generics.push(Generic { name, bounds, span: start.to(self.prev_span()) });

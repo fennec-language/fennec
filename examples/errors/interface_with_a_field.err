@@ -1,0 +1,7 @@
+error: an interface has no fields
+ --> examples/errors/interface_with_a_field.fen:2:5
+  |
+2 |     name: str
+  |     ^^^^
+  |
+  = help: ask for a method that gives it, as `def name(self) -> int`

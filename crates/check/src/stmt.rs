@@ -790,7 +790,7 @@ impl FnCx<'_> {
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
-            let place = crate::loops::place_text(iter);
+            let place = fennec_syntax::short_text(iter).unwrap_or_else(|| crate::loops::place_text(iter));
             let names_text = names.join(", ");
             let told = match (&over, over.type_name()) {
                 (Type::Dict(..), _) | (_, Some("SortedMap")) => Some((
@@ -1080,9 +1080,14 @@ impl FnCx<'_> {
     /// Checks a condition is a bool.
     pub(crate) fn condition(&mut self, cond: &Expr, keyword: &str) {
         let ty = self.expr(cond);
-        if !self.checker.fits(&Type::Bool, &ty) {
-            let counted = self.counted(&ty);
-            self.error(crate::messages::not_bool(keyword, (&ty, counted), (cond, cond.span)));
+        self.is_condition(&ty, cond, keyword);
+    }
+
+    /// Checks a condition of type `ty` is a bool.
+    pub(crate) fn is_condition(&mut self, ty: &Type, cond: &Expr, keyword: &str) {
+        if !self.checker.fits(&Type::Bool, ty) {
+            let counted = self.counted(ty);
+            self.error(crate::messages::not_bool(keyword, (ty, counted), (cond, cond.span)));
         }
     }
 }

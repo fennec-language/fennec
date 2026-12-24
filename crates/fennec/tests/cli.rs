@@ -4786,6 +4786,30 @@ def main(net: Net, stdout: Stdout) -> int:
     assert_eq!(hints, said, "{shown}");
 }
 
+/// `fennec fix` never leaves a program that checked with an error to mend by hand. Taking out
+/// `items`, which `size` never reads, would leave nothing reading the name `main` changes, so that
+/// one stays, and the `mut` nothing needs still goes.
+#[test]
+fn fix_leaves_a_program_that_checks_checking() {
+    let dir = scratch("fix_keeps_checking").unwrap();
+    let program = dir.join("size.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def size(items: list[int], count: int) -> int:\n    return count + 1\n\n\
+         def main(stdout: Stdout):\n    mut found = [1]\n    found.append(2)\n    mut count = 3\n    \
+         stdout.print(size(found, count))\n",
+    )
+    .unwrap();
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    let after = std::fs::read_to_string(&program).unwrap();
+    assert!(after.contains("size(found, count)") && after.contains("    count = 3"), "{after}");
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "4\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `fennec fix` makes the fixes of what `fennec check` refuses, a bare `True` among positional
 /// arguments among them, so the program it leaves checks and prints what it did.
 #[test]

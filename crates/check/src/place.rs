@@ -50,6 +50,9 @@ impl FnCx<'_> {
         if let Some(root) = root(place) {
             self.reaches_into(name, root);
         }
+        if let Some(stood_for) = crate::loops::place(place) {
+            self.names_place(name, &stood_for);
+        }
     }
 
     /// What's left where a `ref` was written in: from here on, `place` is known as the name was. It

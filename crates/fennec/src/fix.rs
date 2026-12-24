@@ -36,7 +36,9 @@ pub(crate) fn fix(path: &str) -> ExitCode {
             lints.extend(fennec_lint::unused_elses(&program.module));
             let mut diagnostics: Vec<_> = lints.into_iter().map(|lint| lint.diagnostic).collect();
             program.no_fixes_in_dependencies(&mut diagnostics);
-            let changed = program.own_changes(program.sources.fixed(&diagnostics));
+            diagnostics.retain(|diagnostic| !diagnostic.fixes.is_empty());
+            let made = fixes_that_check(path, &program, &diagnostics);
+            let changed = program.own_changes(program.sources.fixed(&made));
             if changed.is_empty() {
                 return ExitCode::SUCCESS;
             }
@@ -62,6 +64,46 @@ pub(crate) fn fix(path: &str) -> ExitCode {
     }
     eprintln!("error: fixes kept showing more fixes; run `fennec fix` again to go on");
     ExitCode::FAILURE
+}
+
+/// The lints whose fixes leave the program checking, or with errors that all have fixes of their
+/// own. A program that checked is never left with an error to mend by hand: taking out an argument
+/// can leave nothing reading the name it was, which is then an error. Halves are tried apart, so
+/// one such fix keeps only itself from being made.
+fn fixes_that_check(
+    path: &str,
+    program: &fennec_kit::Program,
+    lints: &[fennec_syntax::Diagnostic],
+) -> Vec<fennec_syntax::Diagnostic> {
+    if lints.is_empty() || still_checks(path, program, lints) {
+        return lints.to_vec();
+    }
+    if lints.len() == 1 {
+        return Vec::new();
+    }
+    let (first, second) = lints.split_at(lints.len() / 2);
+    let first = fixes_that_check(path, program, first);
+    let second = fixes_that_check(path, program, second);
+    let both = [first.as_slice(), second.as_slice()].concat();
+    // Each half is fine alone: together, they may leave nothing reading a name.
+    if first.is_empty() || second.is_empty() || still_checks(path, program, &both) {
+        return both;
+    }
+    first
+}
+
+/// Whether a program with the fixes of `lints` made checks, or has only errors with fixes.
+fn still_checks(path: &str, program: &fennec_kit::Program, lints: &[fennec_syntax::Diagnostic]) -> bool {
+    let changed = program.own_changes(program.sources.fixed(lints));
+    let overlay = changed.into_iter().map(|(file, text)| (file.into(), text)).collect();
+    let Ok(fixed) = fennec_kit::load_with(Path::new(path), path, fennec_kit::Entry::Everything, &overlay)
+    else {
+        return false;
+    };
+    match crate::copy_rule::check_to_run(&mut fixed.module.clone(), &fixed.sources) {
+        Ok(_) => true,
+        Err(problems) => problems.iter().all(|problem| !problem.fixes.is_empty()),
+    }
 }
 
 /// Makes the fixes a file's parse error carries, like writing `ref` for each `mut` on a

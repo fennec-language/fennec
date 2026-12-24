@@ -1,0 +1,7 @@
+error: a string on its own line does nothing
+ --> examples/errors/text_among_fields.fen:2:5
+  |
+2 |     """Where something is."""
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: a doc comment is `##` above what it's about, as `## Where it is.` above a field

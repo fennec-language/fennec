@@ -41,9 +41,14 @@ examples/errors/assert_message.fen	# an example of the syntax error "an `assert`
 examples/errors/assign_to_tuple_with_op.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
 examples/errors/async_def.fen	# an example of the syntax error "Fennec doesn't have `async`", pinned in its .err
 examples/errors/backslash_continuation.fen	# an example of the syntax error "Fennec doesn't go on to the next line with `\`", pinned in its .err
+examples/errors/bounds_joined_with_a_plus.fen	# an example of the syntax error "`&` joins what a type parameter has to be", pinned in its .err
 examples/errors/bytes_in_quotes.fen	# an example of the syntax error "a string can't start with `b`", pinned in its .err
 examples/errors/case_field_without_a_name.fen	# an example of the syntax error "field `float` needs a type or a default", pinned in its .err
+examples/errors/case_given_a_name.fen	# an example of the syntax error "a `case` can't name the value it matches", pinned in its .err
+examples/errors/case_of_a_built_in_type.fen	# an example of the syntax error "`case int` doesn't test for a type", pinned in its .err
 examples/errors/case_of_a_lists_items.fen	# an example of the syntax error "a `case` can't look at a list's items", pinned in its .err
+examples/errors/case_with_a_number.fen	# an example of the syntax error "expected the end of the line, found `=`", pinned in its .err
+examples/errors/case_with_a_type.fen	# an example of the syntax error "expected the end of the line, found `:`", pinned in its .err
 examples/errors/chain_on_next_line.fen	# an example of the syntax error "a chain of calls goes on to the next line only inside brackets", pinned in its .err
 examples/errors/chained_assignment.fen	# an example of the syntax error "Fennec gives one name its value at a time", pinned in its .err
 examples/errors/class.fen	# an example of the syntax error "Fennec doesn't have `class`", pinned in its .err
@@ -66,11 +71,15 @@ examples/errors/except_type_without_brackets.fen	# an example of the syntax erro
 examples/errors/except_with_no_name.fen	# an example of the syntax error "`except` names the failure it handles", pinned in its .err
 examples/errors/export_field.fen	# an example of the syntax error "a field or method has no `export` of its own", pinned in its .err
 examples/errors/extend_field.fen	# an example of the syntax error "an extension adds methods only", pinned in its .err
+examples/errors/field_with_self.fen	# an example of the syntax error "a type's field is written without `self`", pinned in its .err
+examples/errors/fields_in_brackets.fen	# an example of the syntax error "a type's fields go under its name", pinned in its .err
+examples/errors/fields_with_commas.fen	# an example of the syntax error "expected the end of the line, found `,`", pinned in its .err
 examples/errors/finally.fen	# an example of the syntax error "Fennec doesn't have `finally`", pinned in its .err
 examples/errors/fstring_lone_brace.fen	# an example of the syntax error "`}` without a matching `{`", pinned in its .err
 examples/errors/fstring_repr.fen	# an example of the syntax error "an f-string has no `!r`", pinned in its .err
 examples/errors/global.fen	# an example of the syntax error "Fennec doesn't have `global`", pinned in its .err
 examples/errors/interface_method_with_a_body.fen	# an example of the syntax error "an interface's method has no body", pinned in its .err
+examples/errors/interface_with_a_field.fen	# an example of the syntax error "an interface has no fields", pinned in its .err
 examples/errors/interface_with_a_type_parameter.fen	# an example of the syntax error "an interface has no type parameters of its own", pinned in its .err
 examples/errors/keyword_as_a_name.fen	# an example of the syntax error "expected a name, found `from`", pinned in its .err
 examples/errors/keyword_local.fen	# an example of the syntax error "expected a value, found `=`", pinned in its .err
@@ -80,6 +89,8 @@ examples/errors/lambda.fen	# an example of the syntax error "Fennec doesn't have
 examples/errors/list_joined_with_a_star.fen	# an example of the syntax error "Fennec doesn't unpack with `*`", pinned in its .err
 examples/errors/match_in_brackets.fen	# an example of the syntax error "a `match`'s cases can't be read here", pinned in its .err
 examples/errors/match_with_an_else.fen	# an example of the syntax error "expected `:`, found `else`", pinned in its .err
+examples/errors/method_with_static.fen	# an example of the syntax error "a method has no `static` of its own", pinned in its .err
+examples/errors/method_without_def.fen	# an example of the syntax error "a method starts with `def`", pinned in its .err
 examples/errors/missing_paren.fen	# an example of the syntax error "expected `)`, found `stdout`", pinned in its .err
 examples/errors/mut_at_top_level.fen	# an example of the syntax error "there's no `mut` at the top level of a file, so there's no state shared between functions", pinned in its .err
 examples/errors/mut_named_argument.fen	# an example of the syntax error "expected `)`, found `=`", pinned in its .err
@@ -107,9 +118,11 @@ examples/errors/struct_made_from_another.fen	# an example of the syntax error "a
 examples/errors/tab_inside_line.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
 examples/errors/tabs.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
 examples/errors/tabs_mixed_with_spaces.fen	# an example of the syntax error "tabs aren't allowed", pinned in its .err
+examples/errors/text_among_fields.fen	# an example of the syntax error "a string on its own line does nothing", pinned in its .err
 examples/errors/try_except.fen	# an example of the syntax error "Fennec doesn't have `try`", pinned in its .err
 examples/errors/tuple_item_by_dot.fen	# an example of the syntax error "a tuple's items are read with brackets, not `.1`", pinned in its .err
 examples/errors/type_name_with_a_parameter.fen	# an example of the syntax error "a type's other name can't have type parameters", pinned in its .err
+examples/errors/type_with_no_body.fen	# an example of the syntax error "expected `:`, found the end of the line", pinned in its .err
 examples/errors/unclosed_string.fen	# an example of the syntax error "this string never ends", pinned in its .err
 examples/errors/value_expected.fen	# an example of the syntax error "expected a value, found `)`", pinned in its .err
 examples/errors/walrus.fen	# an example of the syntax error "Fennec doesn't have `:=`", pinned in its .err

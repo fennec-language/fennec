@@ -1,7 +1,7 @@
 //! The standard library modules whose functions exist only once imported: `std.json`,
 //! `std.toml` and `std.path`.
 
-use crate::{helps, problems};
+use crate::{check, helps, problems};
 
 /// The problems in statements, in a `main` that can fail, after some imports.
 fn with_imports(imports: &str, body: &str) -> Vec<String> {
@@ -188,7 +188,7 @@ fn reading_gives_back_a_result_of_the_type_asked_for() {
         stdout.print(loads[dict[str, int]]('a = 1')? + 1)
         stdout.print(loads[int]('1') else 0)
     ";
-    let unhandled = "this is the result of something that can fail @ loads[int]('1') + 1".replace('\'', "\"");
+    let unhandled = "this is the result of something that can fail @ loads[int]('1')".replace('\'', "\"");
     assert_eq!(
         with_imports("from std.json import loads", program),
         [unhandled.as_str(), "can't use `+` on a dict and an int @ loads[dict[str, int]](\"a = 1\")? + 1"]
@@ -641,9 +641,9 @@ fn an_import_from_the_wrong_module_says_the_right_one() {
     }
     // A function by that name elsewhere does something else, so what's here is said first.
     assert_eq!(
-        help("from std.json import parse"),
+        help("from std.json import quote"),
         [
-            "`std.json` provides loads, dumps, ParseError, JsonNames, JsonExtra, dump, load, and `parse` is in `std.url`"
+            "`std.json` provides loads, dumps, ParseError, JsonNames, JsonExtra, dump, load, and `quote` is in `std.url`"
         ]
     );
 }
@@ -706,6 +706,64 @@ fn a_program_to_emit_is_checked_through_what_lowering_calls() {
     }
     // What nothing reaches, and lowering never calls on its own, isn't.
     assert!(signatures.get("Deque.appendleft").is_none());
+}
+
+/// A name whose type is known only further down has the function around it checked twice. What a
+/// function written inside that one found for it the first time isn't kept: `items` had two types,
+/// and a dev run's check said another than a build's.
+#[test]
+fn a_nested_functions_name_has_the_type_its_last_check_gave() {
+    let source = "def main(stdout: Stdout):\n    def inner():\n        mut items = []\n        \
+        for turn in range(2):\n            stdout.print(f\"{items}\")\n            items.append(turn)\n    inner()\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    let signatures = fennec_check::check_to_run(&mut module).unwrap();
+    let found = signatures.local("main.inner", "items");
+    assert_eq!(found, Some(&fennec_check::Type::List(Box::new(fennec_check::Type::Int))));
+}
+
+/// A function written in a field's default is checked once. When it called one still being worked
+/// out, what its names hold was forgotten and never found again, and a dev build's own check of
+/// the build stopped it.
+#[test]
+fn a_function_in_a_default_keeps_what_its_names_hold() {
+    let source = "
+        from std.concurrent import Crashed, PoolError, pool
+
+        error Refused:
+            why: str
+
+        struct Link:
+            number: int
+
+            def reset(self) -> bool: return True
+
+            def close(self): pass
+
+        def refused() -> Link fails Refused:
+            return Refusing(1).run()?
+
+        def lent(size: int) fails PoolError | Crashed:
+            Lending(1).run(size)?
+
+        struct Lending:
+            n: int
+            run = match 1:
+                case 1:
+                    def inside(size: int) fails PoolError | Crashed:
+                        with pool[Link, Refused](open=() => refused()?, size=size)? as _: pass
+                    inside
+                case _: lent
+
+        struct Refusing:
+            n: int
+            run = match 1:
+                case 1:
+                    def failing() -> Link fails Refused: fail Refused(why='away')
+                    failing
+                case _: refused
+    ";
+    let checked = check(source).unwrap();
+    assert_eq!(checked.local(".inside", "size"), Some(&fennec_check::Type::Int));
 }
 
 /// A program a source is written into, like `with launch(...)`, is checked again after it's

@@ -1,0 +1,7 @@
+error: a type's fields go under its name
+ --> examples/errors/fields_in_brackets.fen:1:13
+  |
+1 | struct Point(x: int, y: int):
+  |             ^
+  |
+  = help: end the line with `:`, and write each field on one of its own, as `width: int`

@@ -57,6 +57,7 @@ error_cases.fen
 error_words.fen
 errors_and_none.fen
 extend.fen
+failing_functions_kept.fen
 fails.fen
 fails_several.fen
 fallible_blocks.fen
@@ -72,6 +73,7 @@ formatting.fen
 fs.fen
 functions.fen
 functions_as_values.fen
+functions_held.fen
 functions_in_fields.fen
 functions_more.fen
 functions_passed.fen
@@ -80,6 +82,7 @@ game.fen
 game_math.fen
 game_math_f32.fen
 generators.fen
+generators_failing_held.fen
 generators_failing_pipeline.fen
 generators_fused.fen
 generic_cases_shown.fen
@@ -133,6 +136,7 @@ match_all_leave.fen
 matching.fen
 method_chains.fen
 multiline_strings.fen
+narrow_beside_wide.fen
 narrowed_net_and_fs.fen
 narrowing_fields.fen
 narrowing_nested_fields.fen

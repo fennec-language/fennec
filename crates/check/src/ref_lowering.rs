@@ -60,7 +60,7 @@ pub(crate) fn live_loops(checker: &Checker, key: &str, stmts: &[Stmt]) -> Vec<((
             Some(Type::Table(_)) => Through::Ids,
             _ => return,
         };
-        if body_reads(block, &looped, item) {
+        if body_reads(block, &looped, item, &Place::clone) {
             found.push(((each.span.start, each.span.end), through));
         }
     });
@@ -68,10 +68,16 @@ pub(crate) fn live_loops(checker: &Checker, key: &str, stmts: &[Stmt]) -> Vec<((
 }
 
 /// Whether a `for ref`'s body reads what it loops over, other than through its item's name.
-pub(crate) fn body_reads(block: &[Stmt], looped: &Place, item: &str) -> bool {
+/// `itself` gives the place a `ref` name written there stands for.
+pub(crate) fn body_reads(
+    block: &[Stmt],
+    looped: &Place,
+    item: &str,
+    itself: &dyn Fn(&Place) -> Place,
+) -> bool {
     let mut read = Vec::new();
     reads_in(block, &mut read);
-    read.iter().any(|read| read.overlaps(looped)) && !binds(block, item)
+    read.iter().any(|read| itself(read).overlaps(looped)) && !binds(block, item)
 }
 
 /// Calls `each` on every statement in a body, those in nested blocks and functions included.

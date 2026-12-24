@@ -1,0 +1,6 @@
+True True False True
+True True False
+[None, 3, None] [None, None, 3] [None, 3, 4, 5] [4, 5, None, 3]
+[None, 3, None, 4, 5]
+[(1, "ann"), (2, None)] [(2, None), (1, "ann")]
+(None, 2) [(None, 2), (None, 2)] True

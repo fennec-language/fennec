@@ -301,6 +301,9 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
             who: who.replace(fennec_syntax::KIT_MARK, "."),
             method: method.to_owned(),
         });
+    if let Some(help) = crate::habits::std_type_help(ty, method) {
+        return diagnostic.with_help(help);
+    }
     match method {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "add" if matches!(ty, Type::Dict(key, _) if !key.is_known()) => {
@@ -494,6 +497,11 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
     if empty_dict_for_a_set(expected, actual) {
         return empty_dict_where_a_set_goes(expected, span);
     }
+    if *actual == Type::None && !expected.maybe_none() {
+        let missing = Type::Optional(Box::new(expected.clone()));
+        return Diagnostic::new(format!("{what} should be {}, but this is `None`", a(expected)), span)
+            .with_help(format!("a type that can have no value says so with a `?`, as `{missing}`"));
+    }
     if actual.maybe_none() && !expected.maybe_none() {
         return might_be_none(span);
     }
@@ -519,6 +527,9 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                     fennec_syntax::Edit { span: Span { start: span.end, end: span.end }, text: ")".to_owned() },
                 ],
             ),
+        (Type::List(wanted), Type::List(given)) if **wanted == Type::Int && matches!(**given, Type::Sized(_)) => {
+            diagnostic.with_help("make each an int, as `[int(each) for each in items]`")
+        }
         (Type::Int, Type::Float) => {
             diagnostic.with_help("convert it with int(...), round(...) or math.floor(...)")
         }
@@ -535,6 +546,10 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
             "an array is written out item by item, or made with `{expected}()`, each item its type's zero, and then set",
         )),
         (Type::Iterator(_, None), Type::Iterator(_, Some(_))) => diagnostic.with_help(FAILING_GENERATOR_HELP),
+        // `work: () -> None`, and `work: ()`, given one that gives nothing back.
+        (wanted, Type::Arrow(_, given)) if gives_nothing(given) && takes_none(wanted) => {
+            diagnostic.with_help(NOTHING_HELP)
+        }
         (Type::Arrow(..), Type::Function(key)) => {
             let name = own_name(key);
             diagnostic.with_help(format!(
@@ -550,7 +565,73 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         (_, Type::Generic(given, _)) if given == crate::lock::SHARED => {
             diagnostic.with_help("read what it holds in a `lock`, as `lock scores:` with `scores.best` under it")
         }
-        _ => diagnostic,
+        _ => match another_collection(expected, actual) {
+            Some(help) => diagnostic.with_help(help),
+            None => diagnostic,
+        },
+    }
+}
+
+/// How the type of a function that gives nothing back is written.
+pub(crate) const NOTHING_HELP: &str = "the type of a function that gives nothing back is written `() -> nothing`, with what it takes in the brackets";
+
+/// Whether what a function gives back is nothing, or that or a failure.
+fn gives_nothing(returns: &Type) -> bool {
+    match returns {
+        Type::Result(held, _) => **held == Type::Unit,
+        returns => *returns == Type::Unit,
+    }
+}
+
+/// Whether this is what another language writes for a function that gives nothing back, as
+/// `() -> None`, `() -> ()` or only `()`.
+fn takes_none(wanted: &Type) -> bool {
+    let none = |ty: &Type| *ty == Type::None || matches!(ty, Type::Tuple(items) if items.is_empty());
+    match wanted {
+        Type::Arrow(_, returns) => match &**returns {
+            Type::Result(held, _) => none(held),
+            returns => none(returns),
+        },
+        Type::Optional(held) => takes_none(held),
+        wanted => none(wanted) && *wanted != Type::None,
+    }
+}
+
+/// What makes the collection that's wanted from one that holds the same things.
+fn another_collection(expected: &Type, actual: &Type) -> Option<&'static str> {
+    Some(match (expected, actual) {
+        (Type::List(wanted), Type::Dict(key, _)) if wanted == key => {
+            "take its keys, as `list(ages)`, or its values, as `list(ages.values())`"
+        }
+        (Type::List(wanted), Type::Str) if **wanted == Type::Str => {
+            "split it, as `line.split(\",\")`, or take its characters, as `list(line)`"
+        }
+        (Type::Str, Type::List(given)) if **given == Type::Str => "join them, as `\", \".join(names)`",
+        (Type::List(wanted), given) if *given != Type::Str && items_are(given, wanted) => {
+            "make a list of what it holds, as `list(names)`"
+        }
+        (Type::Set(wanted), given) if *given != Type::Str && items_are(given, wanted) => {
+            "make a set of what it holds, as `set(names)`"
+        }
+        (Type::Dict(key, value), Type::List(pair)) if matches!(&**pair, Type::Tuple(both) if *both == [(**key).clone(), (**value).clone()]) => {
+            "make a dict of the pairs, as `{name: age for name, age in pairs}`"
+        }
+        _ => return None,
+    })
+}
+
+/// Whether a loop over `ty`, one of the collections a list can be made from, goes over `item`s.
+fn items_are(ty: &Type, item: &Type) -> bool {
+    match ty {
+        Type::List(held) | Type::Set(held) | Type::Array(held, _) | Type::Iterator(held, None) => {
+            **held == *item
+        }
+        Type::Tuple(items) => !items.is_empty() && items.iter().all(|each| each == item),
+        Type::Generic(name, held) if matches!(name.as_str(), "Deque" | "SortedSet") => {
+            held.first() == Some(item)
+        }
+        Type::Named(name) => name == "Args" && *item == Type::Str,
+        _ => false,
     }
 }
 

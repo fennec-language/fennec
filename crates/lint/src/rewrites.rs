@@ -400,10 +400,12 @@ fn expressions(module: &Module, sources: &Sources) -> Vec<Lint> {
     found
 }
 
-/// `pass` in a block that has something else in it.
+/// `pass` in a block that has something else in it. A block of nothing but `pass` keeps one.
 fn needless_pass(stmts: &[Stmt], found: &mut Vec<Lint>) {
+    let is_pass = |stmt: &&Stmt| matches!(stmt.kind, StmtKind::Pass);
     if stmts.len() > 1 {
-        for stmt in stmts.iter().filter(|stmt| matches!(stmt.kind, StmtKind::Pass)) {
+        let kept = usize::from(stmts.iter().all(|stmt| is_pass(&stmt)));
+        for stmt in stmts.iter().filter(is_pass).skip(kept) {
             let diagnostic =
                 Diagnostic::new("this block doesn't need `pass`", stmt.span).with_fix(stmt.span, "");
             found.push(Lint::new("needless-pass", diagnostic));

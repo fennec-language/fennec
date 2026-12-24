@@ -1,0 +1,5 @@
+interface Shape:
+    def area(self) -> float
+
+def largest[T: Shape + Eq](shapes: list[T]) -> T?:
+    return shapes.first()

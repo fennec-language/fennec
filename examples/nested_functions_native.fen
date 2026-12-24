@@ -25,6 +25,15 @@ def kept(start: int) -> list[int]:
     found = [seen(n) for n in range(3)]
     return found
 
+# What `items` holds is known only at its `append`, after it's shown.
+def shown_as_it_grows(stdout: Stdout):
+    def grow(times: int):
+        mut items = []
+        for turn in range(times):
+            stdout.print(f"{items} then {turn}")
+            items.append(turn)
+    grow(3)
+
 def rolling(items: list[int]) -> list[int]:
     mut found = []
     for at, item in enumerate(items):
@@ -49,3 +58,4 @@ def main(stdout: Stdout):
         if at == 0:
             changing.append(item + 9)
         stdout.print(at, item, len(changing))
+    shown_as_it_grows(stdout)

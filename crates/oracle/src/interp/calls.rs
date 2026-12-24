@@ -610,6 +610,14 @@ impl Interp {
         }
     }
 
+    /// Whether an expression is the name of a type the program declares, or a std module does.
+    fn names_a_type(&self, expr: &Expr) -> bool {
+        let ExprKind::Name(name) = &expr.kind else { return false };
+        !self.is_bound(name)
+            && !self.program.constant_at(name, expr.span)
+            && self.program.types.contains_key(&*self.type_named(name))
+    }
+
     /// `object.name(...)`: a method, a type's own function or case, or `None` when `object` is a
     /// missing value in a chain an `else` ends, so nothing's called.
     fn attr_target(
@@ -619,6 +627,11 @@ impl Interp {
         args: &'static [Arg],
         expr: &'static Expr,
     ) -> Run<Option<Target>> {
+        // `Tree[int, str].new()` is `Tree.new()`, with the types said.
+        let object = match &object.kind {
+            ExprKind::Index { object: inner, .. } if self.names_a_type(inner) => inner,
+            _ => object,
+        };
         if let ExprKind::Name(owner) = &object.kind
             && !self.is_bound(owner)
             && !self.program.constant_at(owner, object.span)

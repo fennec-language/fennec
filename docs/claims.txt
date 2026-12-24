@@ -557,6 +557,7 @@ one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims
 type-method-cant-take-name | refused | docs/claims/functions-in-fields-refused.fen
 function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
 function-goes-where-its-type | refused | crates/check/tests/calls.rs::a_function_that_cant_be_held_goes_nowhere_as_a_value crates/check/tests/generics.rs::functions_of_one_type_go_in_one_list_or_dict
+type-one-gives-nothing-back | runs | examples/either_call.fen
 value-shown-name-type-written | runs | docs/claims/shown-with-no-type-arguments.fen
 abs-builtin-same-way-abs | runs | docs/claims/builtins-call-a-types-own.fen
 not-built-yet-abs-x | not built

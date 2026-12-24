@@ -157,7 +157,11 @@ impl FnCx<'_> {
             }
             other => {
                 let message = format!("{} can't be called", a(&other));
-                let help = "only a function can be called: take the `(...)` off to use the value as it is";
+                let help = match &other {
+                    // `work: ()`, for a function that takes and gives back nothing.
+                    Type::Tuple(items) if items.is_empty() => crate::messages::NOTHING_HELP,
+                    _ => "only a function can be called: take the `(...)` off to use the value as it is",
+                };
                 self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
             }
         };

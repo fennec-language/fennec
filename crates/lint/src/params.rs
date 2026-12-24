@@ -6,7 +6,7 @@
 //! that has to take the parameter. Methods are left alone, since an interface may need the
 //! parameter. One parameter of a function is removed at a time, so its edits never overlap.
 
-use fennec_syntax::{Arg, Diagnostic, ExprKind, FnDef, Item, Module, Param, Sources, Span};
+use fennec_syntax::{Arg, Diagnostic, ExprKind, FnDef, Item, Module, Param, Sources, Span, TypeExpr};
 
 use crate::Lint;
 use crate::dead::reads;
@@ -142,6 +142,20 @@ fn unread(def: &FnDef) -> Option<(usize, &Param)> {
     })
 }
 
+/// Whether the parameter at `index` is all that tells a call what one of the function's type
+/// parameters stands for, as `item: T` in `def size[T](item: T) -> int` is: without it, no call
+/// could be built.
+fn says_a_type(def: &FnDef, index: usize) -> bool {
+    fn names(ty: &TypeExpr, name: &str) -> bool {
+        ty.name == name || ty.args.iter().any(|arg| names(arg, name))
+    }
+    let says = |param: &Param, name: &str| param.ty.as_ref().is_some_and(|ty| names(ty, name));
+    def.generics.iter().any(|generic| {
+        let mut saying = def.params.iter().enumerate().filter(|(_, param)| says(param, &generic.name));
+        saying.next().is_some_and(|(at, _)| at == index) && saying.next().is_none()
+    })
+}
+
 pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = Vec::new();
     for item in &module.items {
@@ -156,7 +170,7 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         let Some(removed) = without(&params, index) else { continue };
         let mut edits = vec![removed];
         let mut ok = true;
-        let mut fixable = true;
+        let mut fixable = !says_a_type(def, index);
         for args in calls {
             match at_call(&args, index, &param.name, sources) {
                 AtCall::Remove(edit) => edits.push(edit),
@@ -171,6 +185,8 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         let message = format!("`{}` never reads `{}`", def.name, param.name);
         let help = if fixable {
             "take it out, and its argument at every call"
+        } else if says_a_type(def, index) {
+            "take it out, with the type parameter only it uses, and its argument at every call"
         } else {
             "take it out, and its argument at every call, keeping what an argument does that's more than a value, as a call that prints"
         };

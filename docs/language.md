@@ -1518,6 +1518,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
   A type's method can't take the name of one of its fields, so `button.on_click(3)` means one thing. <!-- claim: type-method-cant-take-name -->
 - A function on a type is called with its brackets, even one that takes nothing: `Vec3.zero` is a compile error whose fix writes `Vec3.zero()`, and a name after a type without them is one of its cases, as `Light.Green`. <!-- claim: function-on-type-called-its-brackets -->
 - A function goes where its type does, as `doubled` in a `list[(int) -> int]`, and one with type parameters or a `ref` parameter, which no function's type says, is only called by its name. <!-- claim: function-goes-where-its-type -->
+  The type of one that gives nothing back ends in `nothing`, as `(str) -> nothing`. <!-- claim: type-one-gives-nothing-back -->
 - A value is shown by the name its type is written with, never with type arguments: a generic struct prints as `Holder(item=3)`, not `Holder[int](item=3)`, and a generic enum's case as `Choice.Picked(value=7)`, in `print`, an f-string, `str()` and a failed `assert`. <!-- claim: value-shown-name-type-written -->
 - `abs` is a builtin the same way: `abs(x)` for the numeric types, and for any type with `def abs(self) -> Self`, which `abs(x)` calls. <!-- claim: abs-builtin-same-way-abs -->
   Not built yet: `abs(x)` on the sized numbers. <!-- claim: not-built-yet-abs-x -->

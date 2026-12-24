@@ -2351,6 +2351,8 @@ found:
             Some(dest) if value_kind == Kind::Str && *self.kind_of(dest)? == Kind::MaybeText => {
                 self.assign(dest, &value)
             }
+            // A dict holds a function as a block, which doesn't say what the function takes.
+            Some(dest) if matches!(self.kind_of(dest)?, Kind::Closure(..)) => self.assign(dest, &value),
             Some(dest) => {
                 // Given where an optional's wanted.
                 let optional = self.kind_of(dest)?.clone();

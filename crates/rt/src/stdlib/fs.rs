@@ -1814,6 +1814,7 @@ pub(crate) fn path_text(value: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::rc::Rc;
 
     use fennec_syntax::Span;
@@ -1821,6 +1822,31 @@ mod tests {
     use super::{Fail, handle_of, real_file, real_fs};
     use crate::stdlib::faults;
     use crate::value::Value;
+
+    /// On Windows, a file written beneath a narrowed `Fs`'s folder takes its target's place by its
+    /// handle, over what was there. By its path it would too, only slower, so nothing else would
+    /// show that it stopped.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_written_beneath_is_renamed_by_its_handle_on_windows() {
+        use std::io::Write as _;
+        let folder = std::env::temp_dir().join(format!("fennec-by-handle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("a/b")).unwrap();
+        std::fs::write(folder.join("a/b/save.txt"), "old").unwrap();
+        let opened = cap_std::fs::Dir::open_ambient_dir(&folder, cap_std::ambient_authority()).unwrap();
+        let place = super::written_at(&std::sync::Arc::new(opened), Path::new("a/b/save.txt")).unwrap();
+        let (mut file, temporary) = place.new_beside().unwrap();
+        file.write_all(b"new").unwrap();
+        let renamed = super::renamed_by_handle(&file, &place.here, &place.name);
+        super::not_made(&temporary);
+        drop((file, place));
+        let now = std::fs::read_to_string(folder.join("a/b/save.txt")).unwrap();
+        let left = std::fs::read_dir(folder.join("a/b")).unwrap().count();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(renamed, "Windows didn't rename it by its handle");
+        assert_eq!((now.as_str(), left), ("new", 1));
+    }
 
     /// The system's failures that a caller may handle differently each have a case of their own,
     /// on the real file system, and the rest are `Other`. Each is said in Fennec's words, the same
@@ -1882,7 +1908,7 @@ mod tests {
     }
 
     /// The names in `folder`, in order.
-    fn names(folder: &std::path::Path) -> Vec<String> {
+    fn names(folder: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(folder)
             .into_iter()
             .flatten()
@@ -1901,7 +1927,7 @@ mod tests {
     }
 
     /// A `File` made to write `target`, its block not yet ended.
-    fn made(target: &std::path::Path, durable: bool) -> Rc<Value> {
+    fn made(target: &Path, durable: bool) -> Rc<Value> {
         let path = Value::str(&target.to_string_lossy());
         match real_fs("_create", &[path, Value::Bool(durable)], Span::default()) {
             Ok(Value::Ok(file)) => file,

@@ -672,6 +672,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// A walk, of the whole `Fs` and of a narrowed one, goes into every folder and lists a link to
+    /// one without going into it, however many levels down, telling them apart by what each
+    /// folder's listing says they are.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_walk_goes_into_folders_and_lists_a_link_to_one() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link_folder;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as link_folder;
+        let folder = scratch("walk");
+        std::fs::create_dir_all(format!("{folder}/a/deep/deeper")).unwrap();
+        std::fs::create_dir_all(format!("{folder}/empty")).unwrap();
+        std::fs::write(format!("{folder}/a/deep/note.txt"), "note").unwrap();
+        std::fs::write(format!("{folder}/a.txt"), "beside").unwrap();
+        link_folder("deep", format!("{folder}/a/link")).unwrap();
+        link_folder("nowhere", format!("{folder}/a/lost")).unwrap();
+        let wanted =
+            ["a", "a/deep", "a/deep/deeper", "a/deep/note.txt", "a/link", "a/lost", "a.txt", "empty"]
+                .map(|name| format!("{folder}/{name}"));
+        let narrowed = ok(call(&fs_in(&folder), "walk", &[Value::str(&folder)]));
+        let whole = crate::stdlib::fs::real_fs("walk", &[Value::str(&folder)], Span::default()).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(texts(&narrowed), wanted);
+        assert_eq!(texts(&ok(whole)), wanted);
+    }
+
     /// Through an `Fs` narrowed to a folder and to reading, a database on the disk opens for
     /// reading only, and one that isn't there isn't made.
     #[test]

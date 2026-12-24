@@ -156,7 +156,7 @@ impl Checker {
         if let Some(kind) = self.handle_of(&ty).filter(|kind| wanted(*kind)) {
             return Some(kind);
         }
-        for child in ty.children() {
+        for child in self.held_in(&ty) {
             if let Some(kind) = self.handle_within(&child.clone(), wanted, seen) {
                 return Some(kind);
             }

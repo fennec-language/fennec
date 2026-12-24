@@ -1,0 +1,32 @@
+# A function out of a dict or a list, and one that may be missing, taken out and shown. So with a generator.
+
+def double(n: int) -> int:
+    return n * 2
+
+def counted() -> Iterator[int]:
+    yield 1
+
+def find[T](items: list[T], at: int) -> T?:
+    return items[at] if at < len(items) else None
+
+def go[T](x: T, stdout: Stdout):
+    stdout.print(find([x], 0), find([x], 4))
+    stdout.print(f"{find([x], 0)} {find([x], 4)} {[find([x], 0), None]}")
+    mut kept = {"a": x, "b": x}
+    old = kept.pop("a")
+    stdout.print(old, kept.pop("zz"), kept)
+    if old is not None:
+        stdout.print(old)
+    _ = kept.pop("b")
+
+def handler(ref by: dict[str, (int) -> int], name: str) -> (int) -> int:
+    return by.pop(name) else double
+
+def main(stdout: Stdout):
+    go(double, stdout)
+    go(3, stdout)
+    go(counted(), stdout)
+    base = [1, 2, 3]
+    mut by = {"add": double}
+    by["more"] = (n) => n + len(base)
+    stdout.print(handler(ref by, "more")(1), handler(ref by, "more")(1), len(by))

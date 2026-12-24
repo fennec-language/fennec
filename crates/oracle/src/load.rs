@@ -555,7 +555,8 @@ fn tables(
     })
 }
 
-/// What the checker gave each field of the program's own structs and enums. A type the program
+/// What the checker gave each field of the program's own structs and enums, and of the standard
+/// library's that keep nothing to themselves, which save by their fields too. A type the program
 /// names as the standard library names one of its own is checked under another name, which is
 /// looked for first.
 fn typed_fields(
@@ -564,7 +565,12 @@ fn typed_fields(
 ) -> (HashMap<String, TypedFields>, HashMap<String, TypedCases>) {
     let mut fields = HashMap::new();
     let mut cases = HashMap::new();
-    for item in &module.items {
+    let library = fennec_syntax::prelude_modules().unwrap_or_default();
+    let open = library.iter().flat_map(|module| &module.items).filter(|item| match item {
+        Item::Struct(def) => !def.fields.iter().any(|field| field.name.starts_with('_')),
+        _ => true,
+    });
+    for item in open.chain(&module.items) {
         match item {
             Item::Struct(def) => {
                 let renamed = format!("{}{}", def.name, fennec_syntax::rename::RENAMED);

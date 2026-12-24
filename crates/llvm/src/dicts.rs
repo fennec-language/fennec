@@ -389,6 +389,14 @@ impl Emit<'_, '_, '_> {
 
     /// A key as `find` takes it: a word for a number, or an address.
     fn key_value(&mut self, operand: &Operand, word: Word) -> Result<String, String> {
+        // A generic function's `T` may be an optional, which a dict holds as an enum, where a local
+        // has one of a string or a block as one word.
+        if let Word::Plain(_) = word
+            && let Some(kind) = self.word_kind(word)
+            && self.is_optional(&kind)
+        {
+            return self.value_for_entry(operand, &kind);
+        }
         let (value, kind) = self.operand(operand)?;
         if kind == Kind::Bool {
             let wide = self.temp();
@@ -2352,9 +2360,10 @@ found:
                 self.assign(dest, &value)
             }
             Some(dest) => {
-                // Given where an optional's wanted.
+                // Given where an optional's wanted. One word holds an optional block as it holds the
+                // block, and a function, whose word doesn't say what it takes, is one either way.
                 let optional = self.kind_of(dest)?.clone();
-                if matches!(optional, Kind::Maybe(_)) {
+                if matches!(optional, Kind::Maybe(_) | Kind::Closure(..)) {
                     return self.assign(dest, &value);
                 }
                 let (number, fields) = self.case_of(&optional, "Some")?;

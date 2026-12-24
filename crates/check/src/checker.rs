@@ -146,6 +146,7 @@ no_spans!(
     crate::routes::Route,
     (String, Type, String, String),
     (String, Type, crate::copies::Apart),
+    (String, Type),
 );
 
 impl HoldsSpan for (u32, u32) {
@@ -274,7 +275,7 @@ tables! {
     ref_items: BTreeMap<(u32, u32), bool>,
     native_formats: BTreeMap<(u32, u32), String>,
     native_json_bodies: BTreeSet<(u32, u32)>,
-    saved_types: BTreeSet<Type>,
+    saved_types: BTreeSet<(String, Type)>,
 }
 
 /// What one function's check adds to what's followed across functions: whom it calls, what it
@@ -427,7 +428,7 @@ impl Tables {
         all.extend(self.with_values.values());
         all.extend(self.format_params.iter().map(|(_, ty, _, _)| ty));
         all.extend(self.kept_apart.iter().map(|(_, ty, _)| ty));
-        all.extend(&self.saved_types);
+        all.extend(self.saved_types.iter().map(|(_, ty)| ty));
         all
     }
 }
@@ -532,9 +533,10 @@ pub(crate) struct Checker {
     /// function, the type, the format and the interface it's written or read through. Each call's
     /// own type is checked once every function is.
     pub(crate) format_params: BTreeSet<(String, Type, String, String)>,
-    /// What each generic function keeps in a `shared` value or gives a task that may hold one of its
-    /// type parameters: the function, the type, and which. Neither can take a generator, which a
-    /// type parameter may turn out to be: `copies::generators_kept` looks at what each call gives.
+    /// What each generic function keeps in a `shared` value, gives a task or uses as a dict's key that
+    /// may hold one of its type parameters: the function, the type, and which. The first two can't
+    /// take a generator, nor the last a function, which a type parameter may turn out to be:
+    /// `copies::unfit_types` looks at what each call gives.
     pub(crate) kept_apart: BTreeSet<(String, Type, crate::copies::Apart)>,
     /// Each `with` source called on a union, by the call's span, written in for each member.
     pub(crate) union_sources: BTreeMap<(u32, u32), crate::union_sources::Dispatch>,
@@ -563,9 +565,13 @@ pub(crate) struct Checker {
     /// The values given as `json=` to an HTTP call whose type has its own `def serialize`, which
     /// native code writes through `json.native_dumps` before sending.
     pub(crate) native_json_bodies: BTreeSet<(u32, u32)>,
-    /// Every type asked whether it's `Serializable` or `Deserializable`: where the tuples a
-    /// program saves are found (see `tuple_lowering`).
-    pub(crate) saved_types: BTreeSet<Type>,
+    /// Every type asked whether it's `Serializable` or `Deserializable`, with the function that
+    /// saves or loads it: where the tuples a program saves are found (see `tuple_lowering`), once
+    /// `copies::saved_through_calls` puts in what each call of a generic function gives it.
+    pub(crate) saved_types: BTreeSet<(String, Type)>,
+    /// The standard library's types that save by their fields, and those that only load, worked out
+    /// when first asked.
+    library_saved: Option<(BTreeSet<String>, BTreeSet<String>)>,
     /// Each constant's type, once worked out. `None` while its value is being checked.
     pub(crate) const_types: BTreeMap<String, Option<Type>>,
     /// The functions being checked, innermost last.
@@ -708,6 +714,7 @@ impl Checker {
     fn program_of(module: &Module) -> Program {
         let mut program = library().clone();
         program.add(module, false);
+        program.problems.extend(crate::privacy::top_level_underscores(module));
         // The library's functions as this program runs them, rewritten as its own code is.
         for (key, def) in &module.std_rewritten {
             if let Some(entry) = program.functions.get_mut(key) {
@@ -720,7 +727,6 @@ impl Checker {
     /// `new`, but not yet looking for library types used without their import.
     fn with_imports_unchecked(module: &Module) -> Self {
         let mut program = Self::program_of(module);
-        program.problems.extend(crate::privacy::top_level_underscores(module));
         Checker {
             states: BTreeMap::new(),
             fields: BTreeMap::new(),
@@ -767,6 +773,7 @@ impl Checker {
             native_formats: BTreeMap::new(),
             native_json_bodies: BTreeSet::new(),
             saved_types: BTreeSet::new(),
+            library_saved: None,
             const_types: BTreeMap::new(),
             checking: Vec::new(),
             revisit: BTreeSet::new(),
@@ -1033,7 +1040,7 @@ impl Checker {
             self.diagnostics.extend(refused);
             let refused = crate::kept_functions::refused(&mut self);
             self.diagnostics.extend(refused);
-            let refused = crate::copies::generators_kept(&mut self);
+            let refused = crate::copies::unfit_types(&mut self);
             self.diagnostics.extend(refused);
         }
         if self.diagnostics.is_empty() {
@@ -1223,7 +1230,10 @@ impl Checker {
             .into_iter()
             .map(|(function, ty, apart)| (function, self.settled(&ty), apart))
             .collect();
-        tables.saved_types = tables.saved_types.iter().map(|ty| self.settled(ty)).collect();
+        tables.saved_types = std::mem::take(&mut tables.saved_types)
+            .into_iter()
+            .map(|(function, ty)| (function, self.settled(&ty)))
+            .collect();
         tables
     }
 
@@ -1269,12 +1279,13 @@ impl Checker {
         errors: BTreeMap<String, crate::Struct>,
     ) -> Checked {
         let (tables_of, graph_of) = self.settled_by_function();
+        // Before the calls it follows are taken.
+        let saved_types = crate::copies::saved_through_calls(&self);
         let (sources, launches, generic_calls) = self.settled_writes();
         let enums = self.enums();
         let locals = std::mem::take(&mut self.locals);
         // A type asked about before what it holds was known, like the list in `pack.dumps(pairs)`
         // before `pairs.append((1, "a"))`, is what it holds once the check is done.
-        let saved_types = std::mem::take(&mut self.saved_types).iter().map(|ty| self.settled(ty)).collect();
         let own_saving = self.own_saving();
         let functions = self
             .states
@@ -2146,6 +2157,22 @@ impl Checker {
         };
         let found = fields?.iter().find(|f| f.name == field)?;
         self.program.resolve_in(found.ty.as_ref()?, &self.program.type_params(owner)).ok()
+    }
+
+    /// Whether a type is one of the standard library's that saves by its fields, as `Vec2` is, or only
+    /// loads, for `loading`, and has no methods for it yet.
+    pub(crate) fn saves_by_its_fields(&mut self, name: &str, loading: bool) -> bool {
+        if !self.program.type_info(name).is_some_and(|info| info.prelude)
+            || self.program.method(name, "deserialize").is_some()
+        {
+            return false;
+        }
+        if self.library_saved.is_none() {
+            self.library_saved = Some(crate::saving::library_saved(self));
+        }
+        self.library_saved
+            .as_ref()
+            .is_some_and(|(saved, load_only)| saved.contains(name) || loading && load_only.contains(name))
     }
 
     pub(crate) fn field_type(&mut self, owner: &str, case: Option<&str>, field: &str) -> Type {

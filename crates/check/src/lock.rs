@@ -147,6 +147,9 @@ impl FnCx<'_> {
             self.declare_as(&held.name, ty, held.is_mut, Origin::Locked, held.span);
         }
         let flow = self.stmts(body, used);
+        if used && !flow.exits {
+            self.gives_no_failing_generator("lock", &flow.ty, body, value.span);
+        }
         self.pop();
         self.lock = outer;
         flow

@@ -80,7 +80,11 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
                 .iter()
                 .all(|item| *item == Type::None || crate::saving::saved(&checker, item, &generated))
     });
-    if tuples.is_empty() {
+    let named: BTreeSet<String> =
+        open.iter().filter_map(|ty| Some(ty.split('[').next()?.to_owned())).collect();
+    crate::lend_lowering::past_std_written(module);
+    let pairs = crate::saving::library_pairs(&mut checker, &named);
+    if tuples.is_empty() && pairs.is_empty() {
         return false;
     }
     let written: BTreeSet<String> = module
@@ -91,7 +95,6 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
             _ => None,
         })
         .collect();
-    crate::lend_lowering::past_std_written(module);
     let mut made = Vec::new();
     for tuple in &tuples {
         let (save, load) = (saving_function("serialize", tuple), saving_function("deserialize", tuple));
@@ -106,9 +109,10 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
         made.push(saving);
         made.push(loading);
     }
-    if made.is_empty() {
+    if made.is_empty() && pairs.is_empty() {
         return false;
     }
+    module.items.extend(pairs);
     module.items.extend(made.into_iter().map(Item::Function));
     true
 }

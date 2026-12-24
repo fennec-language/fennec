@@ -1058,7 +1058,7 @@ impl<'c> Walk<'c> {
         }
         let mut parts: Vec<Type> = match &ty {
             Type::Arrow(_, returns) => vec![returns.as_ref().clone()],
-            other => other.children().into_iter().cloned().collect(),
+            other => self.checker.held_in(other).into_iter().cloned().collect(),
         };
         if let Type::Named(name) | Type::Generic(name, _) = &ty
             && let Some(info) = self.checker.program.type_info(name)
@@ -1333,7 +1333,7 @@ impl<'c> Walk<'c> {
             }
             _ => {}
         }
-        for child in ty.children() {
+        for child in self.checker.held_in(ty) {
             if !matches!(ty, Type::Arrow(..)) {
                 held.extend(self.capabilities_in(&child.clone(), seen));
             }

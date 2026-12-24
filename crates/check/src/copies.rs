@@ -13,7 +13,7 @@
 //!   for a billion. A program of ordinary generics asks for a few copies a function, so it never
 //!   comes near.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::types::Type;
 
@@ -274,23 +274,28 @@ fn types_given(
     }
 }
 
-/// Where what a function takes is kept out of its own reach, where no generator can be kept yet.
+/// What a generic function does with what it takes that not every type can have done to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Apart {
     /// In a `shared` value.
     Shared,
     /// Read by a task from around it.
     Task,
+    /// Sent on a channel, or received from one.
+    Channel,
+    /// As a dict's key or a set's item.
+    Key,
 }
 
-/// Each call that gives a generic function a generator it keeps in a `shared` value or gives a task,
-/// itself or through what it calls. Neither can take one, which the check says where the type is
-/// written out, but in the generic function it's only `T`.
-pub(crate) fn generators_kept(checker: &mut crate::checker::Checker) -> Vec<fennec_syntax::Diagnostic> {
-    let mut kept: std::collections::BTreeMap<(String, String), Apart> = std::collections::BTreeMap::new();
+/// Each call that gives a generic function a type it can't take, for what it does with it, itself or
+/// through what it calls: a generator it keeps in a `shared` value, sends on a channel or gives a task, or a key a dict
+/// can't find again. The check says so where the type is written out, but in the generic function
+/// it's only `T`.
+pub(crate) fn unfit_types(checker: &mut crate::checker::Checker) -> Vec<fennec_syntax::Diagnostic> {
+    let mut kept: std::collections::BTreeSet<(String, String, Apart)> = std::collections::BTreeSet::new();
     for (function, ty, apart) in &checker.kept_apart {
-        for param in params_kept(ty) {
-            kept.entry((declaring(checker, function, &param), param)).or_insert(*apart);
+        for param in params_kept(checker, ty) {
+            kept.insert((declaring(checker, function, &param), param, *apart));
         }
     }
     if kept.is_empty() {
@@ -302,14 +307,21 @@ pub(crate) fn generators_kept(checker: &mut crate::checker::Checker) -> Vec<fenn
         .chain(&checker.generic_method_calls)
         .map(|(at, call)| (*at, call.clone()))
         .collect();
-    // What calls one of these with a type parameter of its own keeps that one too.
+    let does = |kept: &std::collections::BTreeSet<(String, String, Apart)>, callee: &str, param: &str| {
+        [Apart::Shared, Apart::Task, Apart::Channel, Apart::Key]
+            .into_iter()
+            .filter(|apart| kept.contains(&(callee.to_owned(), param.to_owned(), *apart)))
+            .collect::<Vec<_>>()
+    };
+    // What calls one of these with a type parameter of its own does the same with that one.
     loop {
         let had = kept.len();
         for (_, call) in &calls {
             for (name, ty) in call.names.iter().zip(&call.types) {
-                let Some(apart) = kept.get(&(call.callee.clone(), name.clone())).copied() else { continue };
-                for param in params_kept(&checker.settled(ty)) {
-                    kept.entry((declaring(checker, &call.caller, &param), param)).or_insert(apart);
+                for apart in does(&kept, &call.callee, name) {
+                    for param in params_kept(checker, &checker.settled(ty)) {
+                        kept.insert((declaring(checker, &call.caller, &param), param, apart));
+                    }
                 }
             }
         }
@@ -321,37 +333,84 @@ pub(crate) fn generators_kept(checker: &mut crate::checker::Checker) -> Vec<fenn
     for ((start, end), call) in &calls {
         let written =
             checker.program.functions.get(&call.caller).is_none_or(|entry| checker.reports(entry.prelude));
+        if !written {
+            continue;
+        }
         for (name, ty) in call.names.iter().zip(&call.types) {
-            let Some(apart) = kept.get(&(call.callee.clone(), name.clone())).copied() else { continue };
             let ty = checker.settled(ty);
-            if !written || !checker.holds_generator(&ty, &mut Vec::new()) {
-                continue;
+            for apart in does(&kept, &call.callee, name) {
+                let callee = fennec_syntax::without_kits(&call.callee);
+                if let Some((message, help)) = unfit(checker, (&callee, name), &ty, apart) {
+                    let span = fennec_syntax::Span { start: *start, end: *end };
+                    found
+                        .entry((*start, *end))
+                        .or_insert_with(|| fennec_syntax::Diagnostic::new(message, span).with_help(help));
+                }
             }
-            let callee = fennec_syntax::without_kits(&call.callee);
-            let message = match apart {
-                Apart::Shared => format!(
-                    "`{callee}` keeps what it's given in a `shared` value, which can't hold a generator yet: here its `{name}` is `{ty}`"
-                ),
-                Apart::Task => format!(
-                    "`{callee}` gives a task what it's given, and a task can't take a generator from around it yet: here its `{name}` is `{ty}`"
-                ),
-            };
-            let span = fennec_syntax::Span { start: *start, end: *end };
-            found.entry((*start, *end)).or_insert_with(|| {
-                fennec_syntax::Diagnostic::new(message, span).with_help(crate::launch::GENERATOR_HELP)
-            });
         }
     }
     found.into_values().collect()
 }
 
+/// Every type a program saves or loads. What a generic function saves holds its type parameters, as
+/// `list[(T, int)]` does, so it's saved as what each call gives it, through as many generic functions
+/// as there are between. Nothing grows without end on the way: `growing` refused that already.
+pub(crate) fn saved_through_calls(checker: &crate::checker::Checker) -> std::collections::BTreeSet<Type> {
+    let mut calls: HashMap<&str, Vec<&crate::generic_copies::Call>> = HashMap::new();
+    for call in checker.generic_calls.values().chain(checker.generic_method_calls.values()) {
+        calls.entry(&call.callee).or_default().push(call);
+    }
+    let mut saved = std::collections::BTreeSet::new();
+    let mut seen = HashSet::new();
+    let mut open: Vec<(String, Type)> =
+        checker.saved_types.iter().map(|(function, ty)| (function.clone(), checker.settled(ty))).collect();
+    while let Some((function, ty)) = open.pop() {
+        if ty.has_params() && seen.insert((function.clone(), ty.clone())) {
+            for call in calls.get(function.as_str()).into_iter().flatten() {
+                let types = call.types.iter().map(|ty| checker.settled(ty));
+                let given: Vec<(String, Type)> = call.names.iter().cloned().zip(types).collect();
+                open.push((call.caller.clone(), ty.substitute(&given)));
+            }
+        }
+        saved.insert(ty);
+    }
+    saved
+}
+
+/// Why `callee` can't be given `ty` for its type parameter `name`, if it can't, for what it does
+/// with it.
+fn unfit(
+    checker: &mut crate::checker::Checker,
+    (callee, name): (&str, &str),
+    ty: &Type,
+    apart: Apart,
+) -> Option<(String, &'static str)> {
+    if apart == Apart::Key {
+        let (problem, help) = crate::keys::unfit_key(checker, ty)?;
+        let message = format!(
+            "`{callee}` uses what it's given as a dict key or set item: here its `{name}` is `{ty}`, which can't be one, because {problem}"
+        );
+        return Some((message, help));
+    }
+    if !checker.holds_generator(ty, &mut Vec::new()) {
+        return None;
+    }
+    let does = match apart {
+        Apart::Shared => "keeps what it's given in a `shared` value, which can't hold a generator yet",
+        Apart::Channel => "sends what it's given on a channel, which can't carry a generator yet",
+        _ => "gives a task what it's given, and a task can't take a generator from around it yet",
+    };
+    let message = format!("`{callee}` {does}: here its `{name}` is `{ty}`");
+    Some((message, crate::launch::GENERATOR_HELP))
+}
+
 /// Each type parameter a value of type `ty` may hold a value of, as `Checker::holds_generator` looks
 /// for a generator: a function that takes or gives one holds none.
-fn params_kept(ty: &Type) -> Vec<String> {
+fn params_kept(checker: &crate::checker::Checker, ty: &Type) -> Vec<String> {
     match ty {
         Type::Param(name) => vec![name.clone()],
-        Type::Arrow(..) | Type::Id(_) => Vec::new(),
-        other => other.children().into_iter().flat_map(params_kept).collect(),
+        Type::Arrow(..) => Vec::new(),
+        other => checker.held_in(other).into_iter().flat_map(|held| params_kept(checker, held)).collect(),
     }
 }
 

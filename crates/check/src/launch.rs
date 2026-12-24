@@ -6,6 +6,7 @@
 //! Once checked, it's written in as a `with` source made for it (see `source`), so it runs as
 //! any source does, around `std.intrinsics`' `launch` and `launch_end`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, FnDef, Item, Span, Stmt, WithName};
@@ -253,6 +254,29 @@ impl FnCx<'_> {
     /// `Checker::holds_generator`, for code being checked.
     pub(crate) fn holds_generator(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
         self.checker.holds_generator(ty, seen)
+    }
+
+    /// A channel can't carry a generator yet, for the reason a task can't take one: what's sent is
+    /// kept where both ends reach it. Said once for each type of message, at the first value of a
+    /// channel's type or of one of its ends'.
+    pub(crate) fn no_generator_sent(&mut self, exprs: &BTreeMap<(u32, u32), Type>) {
+        let mut seen = BTreeSet::new();
+        for ((start, end), ty) in exprs {
+            let Type::Generic(_, held) = ty else { continue };
+            let ([message], Some(crate::values::Handle::ChannelEnd)) =
+                (held.as_slice(), self.checker.handle_of(ty))
+            else {
+                continue;
+            };
+            self.kept_apart(message, crate::copies::Apart::Channel);
+            let message = self.checker.settled(message);
+            if self.holds_generator(&message, &mut Vec::new()) && seen.insert(message) {
+                let span = Span { start: *start, end: *end };
+                self.error(
+                    Diagnostic::new("a channel can't carry a generator yet", span).with_help(GENERATOR_HELP),
+                );
+            }
+        }
     }
 
     /// The task and where `inbox_size=` is given, checking `launch`'s options.
@@ -593,6 +617,12 @@ impl crate::checker::Checker {
     /// Whether a value of type `ty` is, or holds, a generator: an `Iterator`, among its items,
     /// members or fields, however deep. `seen` stops a type that holds itself.
     pub(crate) fn holds_generator(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
+        if matches!(ty, Type::Generic(..)) {
+            let held: Vec<Type> = self.held_in(ty).into_iter().cloned().collect();
+            if held.iter().any(|held| self.holds_generator(held, seen)) {
+                return true;
+            }
+        }
         match ty {
             Type::Iterator(..) => true,
             Type::List(item)
@@ -606,7 +636,6 @@ impl crate::checker::Checker {
             Type::Tuple(items) | Type::Union(items) => {
                 items.iter().any(|item| self.holds_generator(item, seen))
             }
-            Type::Generic(_, args) if args.iter().any(|arg| self.holds_generator(arg, seen)) => true,
             Type::Named(owner) | Type::Generic(owner, _) => {
                 if seen.contains(owner) {
                     return false;

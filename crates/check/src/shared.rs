@@ -112,7 +112,7 @@ impl Checker {
         if let Some(found) = found(self, &ty) {
             return found;
         }
-        if ty.children().into_iter().any(|child| self.type_holds(child, found, seen)) {
+        if self.held_in(&ty).into_iter().any(|child| self.type_holds(child, found, seen)) {
             return true;
         }
         let (Type::Named(name) | Type::Generic(name, _)) = &ty else { return false };
@@ -143,7 +143,7 @@ impl Checker {
         if let Type::Arrow(_, returns) = ty {
             return self.shared_inside(returns, seen);
         }
-        for child in ty.children() {
+        for child in self.held_in(ty) {
             if let Some(found) = self.shared_inside(&child.clone(), seen) {
                 return Some(found);
             }
@@ -194,7 +194,7 @@ impl Checker {
     /// The `shared` types a value of this type reaches through what it holds, at any depth,
     /// including the type itself when it's `shared`. `seen` is as in [`Self::type_holds`].
     pub(crate) fn shared_reached(&mut self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
-        for child in ty.children() {
+        for child in self.held_in(ty) {
             self.shared_reached(&child.clone(), seen, found);
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return };
@@ -550,9 +550,7 @@ impl FnCx<'_> {
         // last look says is what counts.
         if used && !flow.exits && !matches!(flow.ty, Type::Unit) {
             self.checker.with_values.insert((at.start, at.end), flow.ty.clone());
-            let span = body.last().map_or(at, |last| last.span);
-            let held = crate::function::PendingGenerator::Held { ty: flow.ty.clone(), span };
-            self.pending_generators.push(held);
+            self.gives_no_failing_generator("with", &flow.ty, body, at);
         } else {
             self.checker.with_values.remove(&(at.start, at.end));
         }
@@ -560,6 +558,19 @@ impl FnCx<'_> {
         self.lock = outer;
         self.locked_types = outer_types;
         flow
+    }
+
+    /// Has the value of `body`, a `with` or a `lock` by `word`, looked at once its type is known: a
+    /// generator that can fail isn't held past the block. It's said at the block's last line.
+    pub(crate) fn gives_no_failing_generator(
+        &mut self,
+        word: &'static str,
+        ty: &Type,
+        body: &[Stmt],
+        at: Span,
+    ) {
+        let span = body.last().map_or(at, |last| last.span);
+        self.pending_generators.push(crate::function::PendingGenerator::Held { word, ty: ty.clone(), span });
     }
 
     /// `with launch(...)` with no `?` is refused: a task's crash is a failure, and one passes up only

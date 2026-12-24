@@ -728,6 +728,12 @@ fn a_function_that_cant_be_held_goes_nowhere_as_a_value() {
 #[test]
 fn nothing_isnt_kept_through_what_picks_it() {
     let program = "
+        error Bad:
+            why: str
+
+        def shown(stdout: Stdout) fails Bad:
+            stdout.print('shown')
+
         def main(stdout: Stdout):
             at = 1
             stdout.print(1) if at == 1 else stdout.print(2)
@@ -736,6 +742,7 @@ fn nothing_isnt_kept_through_what_picks_it() {
             matched = match at:
                 case 1: stdout.print(1)
                 case _: stdout.print(2)
+            handled = shown(stdout) except why: stdout.print(why)
             stdout.print(3) else stdout.print(4)
     ";
     let said = problems(program);
@@ -745,6 +752,7 @@ fn nothing_isnt_kept_through_what_picks_it() {
         [
             "`picked` would hold nothing: what it calls gives back nothing",
             "`matched` would hold nothing: what it calls gives back nothing",
+            "`handled` would hold nothing: what it calls gives back nothing",
             "this gives nothing back, so it has no `else`",
         ]
     );

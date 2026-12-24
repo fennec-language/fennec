@@ -1,0 +1,60 @@
+## The standard library's own types save by their fields, as a program's do: a game's positions and
+## its dice, in JSON, TOML and `std.pack`.
+
+from std import json, pack, toml
+from std.math import Mat3, Vec2, Vec3
+from std.random import Random
+
+struct Actor:
+    name: str
+    at: Vec2
+    trail = list[Vec2]()
+    aim: Vec3? = None
+
+struct World:
+    actors: list[Actor]
+    dice: Random
+    marks: dict[str, Vec2]
+    ends: (Vec2, int)
+
+def round_trip[T: Serializable & Deserializable](value: T) -> T fails ParseError:
+    return pack.loads[T](pack.dumps(value))?
+
+def main(stdout: Stdout) fails ParseError:
+    mut world = World(
+        actors=[
+            Actor("fox", Vec2(1.0, 2.5), trail=[Vec2(0.0, 0.5)]),
+            Actor("owl", Vec2(3.0, 0.25), aim=Vec3(z=1.0)),
+        ],
+        dice=Random(7),
+        marks={"home": Vec2(9.0, 9.0)},
+        ends=(Vec2(4.0, 4.0), 2),
+    )
+    _ = world.dice.randint(1, 6)
+    text = json.dumps(world)
+    stdout.print(text)
+    stdout.print(toml.dumps(world.actors[1]))
+
+    # Loaded back, the dice go on from where they were.
+    mut again = json.loads[World](text)?
+    mut packed = pack.loads[World](pack.dumps(world))?
+    stdout.print(again == world, packed == world)
+    stdout.print(
+        world.dice.randint(1, 1000) == again.dice.randint(1, 1000),
+        world.dice == again.dice,
+        packed.dice.randint(1, 1000),
+    )
+
+    # On its own, in a list, and through a generic function.
+    stdout.print(json.dumps(Vec2(0.5, 1.5)), json.loads[list[Vec2]]("[{\"x\": 1.0}]")?)
+    stdout.print(
+        round_trip(Mat3())? == Mat3(),
+        round_trip([Random(3)])?,
+        round_trip((Vec2(1.0), "b"))?,
+    )
+
+    # What's loaded is held to the type's own fields.
+    at = json.loads[Vec2]("{\"x\": \"far\"}") except why:
+        stdout.print(why)
+        Vec2()
+    stdout.print(at)

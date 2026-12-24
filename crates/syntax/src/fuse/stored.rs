@@ -29,46 +29,48 @@ impl Declared {
         declared
     }
 
+    /// Every statement's, whatever it's in: a change missed here would let a stage read a name after
+    /// it, as one in a `with` whose source has an `except` once did.
     fn walk(&mut self, body: &[Stmt]) {
         for stmt in body {
             match &stmt.kind {
-                StmtKind::Assign { target, op, declare_mut, value, .. } => {
+                StmtKind::Assign { target, op, declare_mut, .. } => {
                     self.target(target, op.is_some(), *declare_mut);
-                    self.in_match(value);
                 }
-                StmtKind::Expr(value) => self.in_match(value),
-                StmtKind::If { branches, otherwise } => {
-                    for (_, body) in branches {
-                        self.walk(body);
-                    }
-                    self.walk(otherwise.as_deref().unwrap_or_default());
-                }
-                StmtKind::While { body, .. } | StmtKind::Lend { otherwise: body, .. } => self.walk(body),
-                StmtKind::For { names, is_mut, body, .. } => {
+                StmtKind::For { names, is_mut, .. } => {
                     self.names.extend(names.iter().cloned());
                     if *is_mut {
                         self.changing.extend(names.iter().cloned());
                     }
-                    self.walk(body);
                 }
-                StmtKind::With { names, body, .. } => {
+                StmtKind::With { names, .. } => {
                     self.names.extend(names.iter().map(|held| held.name.clone()));
                     self.changing
                         .extend(names.iter().filter(|held| held.is_mut).map(|held| held.name.clone()));
-                    self.walk(body);
                 }
+                StmtKind::OnFailure { name, .. } => self.names.push(name.clone()),
                 StmtKind::Def(def) => self.names.push(def.name.clone()),
                 _ => {}
+            }
+            for block in crate::read::blocks_under(stmt) {
+                self.walk(block);
+            }
+            for value in crate::read::stmt_exprs(stmt) {
+                self.in_matches(value);
             }
         }
     }
 
-    fn in_match(&mut self, value: &Expr) {
+    /// The names the cases of every `match` in `value` bind, and what's declared in them.
+    fn in_matches(&mut self, value: &Expr) {
         if let ExprKind::Match { arms, .. } = &value.kind {
             for arm in arms {
                 pattern_names(&arm.pattern, &mut self.names);
                 self.walk(&arm.body);
             }
+        }
+        for inner in crate::read::children(value) {
+            self.in_matches(inner);
         }
     }
 
@@ -217,31 +219,11 @@ impl Moving<'_> {
         let mut at = 0;
         while at < body.len() {
             if !self.move_stage(body, at) {
-                if let Some(stmt) = body.get_mut(at) {
-                    self.inner_blocks(stmt);
+                for block in body.get_mut(at).map(visit::blocks_under).unwrap_or_default() {
+                    self.block(block);
                 }
                 at += 1;
             }
-        }
-    }
-
-    fn inner_blocks(&mut self, stmt: &mut Stmt) {
-        match &mut stmt.kind {
-            StmtKind::If { branches, otherwise } => {
-                for (_, body) in branches {
-                    self.block(body);
-                }
-                if let Some(body) = otherwise {
-                    self.block(body);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
-                self.block(body);
-            }
-            _ => {}
         }
     }
 

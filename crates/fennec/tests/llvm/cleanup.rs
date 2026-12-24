@@ -239,6 +239,83 @@ fn a_with_source_s_types_and_special_forms_mean_its_own_where_it_s_written_in() 
     prints_in_both_builds("source_fields", SOURCE_FIELDS, "[\"depth\", \"name\"] 3\n")
 }
 
+/// A generator kept in a name in a `with` block whose source has an `except:` reads each name around it
+/// as it was when it was made, as it does anywhere. What moves one to where it's used looked for what
+/// changes everywhere but in such a block, so it read `limit` and `numbers` after they changed.
+#[test]
+fn a_generator_kept_in_a_with_block_reads_names_as_they_were() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("with_keeps_a_generator", WITH_KEEPS_A_GENERATOR, "12\n15\n1 [2, 3]\nclosed\n")
+}
+
+const WITH_KEEPS_A_GENERATOR: &str = r#"def held(n: int, stdout: Stdout) -> with int:
+    lend n except:
+        stdout.print("undone")
+    stdout.print("closed")
+
+def main(stdout: Stdout):
+    numbers = [1, 2, 3, 4, 5]
+    with held(3, stdout) as given:
+        mut limit = given
+        stage = (x * limit for x in numbers if x > limit)
+        limit = 1
+        for x in stage: stdout.print(x)
+        mut more = [1, 2]
+        later = (x + 1 for x in more)
+        more.append(9)
+        stdout.print(limit, list(later))
+        more.append(limit)
+        assert len(more) == 4
+"#;
+
+/// A generic source's `T` is what it's called with in every type its body writes: in a `match`'s case,
+/// an `except why:`'s block and a function written inside, too. Before, those stopped the build with
+/// an internal error, that `T` isn't a type.
+#[test]
+fn a_generic_source_writes_its_type_in_cases_and_functions_inside() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("source_types_inside", SOURCE_TYPES_INSIDE, SOURCE_TYPES_INSIDE_PRINTS)
+}
+
+const SOURCE_TYPES_INSIDE: &str = r#"error Bad:
+    why: str
+
+def checked[T](item: T, n: int) -> T fails Bad:
+    if n > 5: fail Bad(why="big")
+    return item
+
+def kept[T](item: T, n: int, stdout: Stdout) -> with list[T] fails Bad:
+    def twice(one: T) -> list[T]:
+        both: list[T] = [one, one]
+        return both
+    mut every: list[T] = twice(item)
+    match n:
+        case 1:
+            none: list[T] = []
+            every.extend(none)
+        case _:
+            more: list[T] = [item]
+            every.extend(more)
+    got = checked(item, n) except why:
+        spare: list[T] = [item, item]
+        stdout.print(why.why, len(spare))
+        item
+    every.append(got)
+    lend every except:
+        gone: list[T] = [item]
+        stdout.print("undone", len(gone))
+
+def main(stdout: Stdout) fails Bad:
+    with kept("a", 1, stdout)? as given: stdout.print(given)
+    with kept(7, 9, stdout)? as given: stdout.print(given)
+"#;
+
+const SOURCE_TYPES_INSIDE_PRINTS: &str = "[\"a\", \"a\", \"a\"]\nbig 2\n[7, 7, 7, 7]\n";
+
 /// A source's cleanup reads the caller's `log` where a loop inside the block names `log` again. In a
 /// `test`, which holds the block's failure since #2040, the cleanup runs once after the block. In a
 /// `main` that doesn't say what it fails with, where nothing holds the failure, the cleanup is

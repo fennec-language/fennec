@@ -19,7 +19,7 @@ use crate::checker::Checker;
 use crate::ref_names::RefNames;
 use crate::types::Type;
 pub(crate) use fennec_syntax::read::stmt_exprs as exprs;
-use fennec_syntax::read::{all_cases, line_cases, stmt_exprs};
+use fennec_syntax::read::{all_cases, blocks_under, line_cases, stmt_exprs};
 
 /// A step along a place: a field, or an index, which could be any item.
 type Step = Option<String>;
@@ -277,7 +277,7 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+            let inner = blocks_under(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.loops_in(block, body);
             }
@@ -322,7 +322,7 @@ impl Loops<'_, '_> {
                     self.problems.push(problem);
                 }
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 self.local_refs_in(block, body);
             }
             for case in exprs(stmt).into_iter().flat_map(all_cases) {
@@ -346,7 +346,7 @@ impl Loops<'_, '_> {
             {
                 self.changed_after(def, stmts.get(at + 1..).unwrap_or_default(), body);
             }
-            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+            let inner = blocks_under(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.nested_reads_in(block, body);
             }
@@ -377,7 +377,7 @@ impl Loops<'_, '_> {
                     }
                 }
             }
-            let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+            let inner = blocks_under(stmt).into_iter().chain(line_cases(stmt));
             for block in inner.collect::<Vec<_>>() {
                 self.ref_cases_in(block, body);
             }
@@ -412,7 +412,7 @@ impl Loops<'_, '_> {
             for expr in exprs(stmt) {
                 self.argument_changes_in(expr, body);
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 self.arguments_changing_their_call(block, body);
             }
         }
@@ -487,7 +487,7 @@ impl Loops<'_, '_> {
             for expr in exprs(stmt) {
                 self.generators_in_expr(expr, body);
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 self.generators_in(block, body);
             }
         }
@@ -601,7 +601,7 @@ impl Loops<'_, '_> {
             for expr in exprs(stmt) {
                 self.calls_in(expr, body, &mut found);
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 found.extend(self.changes_in(block, body));
             }
         }
@@ -786,7 +786,7 @@ fn arguments_in_block(stmts: &[Stmt], names: &RefNames, problems: &mut Vec<Diagn
         for expr in exprs(stmt) {
             arguments_in(expr, names, problems);
         }
-        for block in blocks(stmt) {
+        for block in blocks_under(stmt) {
             arguments_in_block(block, names, problems);
         }
         if let StmtKind::Def(def) = &stmt.kind {
@@ -984,41 +984,10 @@ fn placed(args: &[Arg]) -> impl Iterator<Item = (usize, &Arg)> {
 pub(crate) fn statements<'s>(body: &'s [Stmt], all: &mut Vec<&'s Stmt>) {
     for stmt in body {
         all.push(stmt);
-        match &stmt.kind {
-            StmtKind::If { branches, otherwise } => {
-                for (_, body) in branches {
-                    statements(body, all);
-                }
-                if let Some(body) = otherwise {
-                    statements(body, all);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::Lend { otherwise: body, .. } => statements(body, all),
-            StmtKind::OnFailure { cleanup, body, .. } => {
-                statements(cleanup, all);
-                statements(body, all);
-            }
-            _ => {}
+        for body in blocks_under(stmt) {
+            statements(body, all);
         }
         stmt_exprs(stmt).into_iter().flat_map(all_cases).for_each(|body| statements(body, all));
-    }
-}
-
-/// The blocks directly inside a statement, but not a nested function's.
-pub(crate) fn blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
-    match &stmt.kind {
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().map(|(_, block)| block.as_slice()).chain(otherwise.as_deref()).collect()
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. }
-        | StmtKind::Lend { otherwise: body, .. } => vec![body],
-        _ => Vec::new(),
     }
 }
 
@@ -1048,7 +1017,7 @@ pub(crate) fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
                 }
             }
         }
-        let inner = blocks(stmt).into_iter().chain(line_cases(stmt));
+        let inner = blocks_under(stmt).into_iter().chain(line_cases(stmt));
         for block in inner.collect::<Vec<_>>() {
             given_new_values(block, found);
         }
@@ -1061,7 +1030,7 @@ fn refs_in(stmts: &[Stmt], found: &mut Vec<(String, Span)>) {
         if let Some((name, held)) = crate::ref_lowering::named_ref(stmt) {
             found.push((name.to_owned(), held.span));
         }
-        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+        for block in blocks_under(stmt).into_iter().chain(line_cases(stmt)) {
             refs_in(block, found);
         }
     }

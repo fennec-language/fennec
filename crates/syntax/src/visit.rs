@@ -286,6 +286,30 @@ pub fn stmt_exprs(each: &mut Stmt) -> Vec<&mut Expr> {
     }
 }
 
+/// The blocks of statements under a statement, to change: `read::blocks_under`'s.
+pub fn blocks_under(stmt: &mut Stmt) -> Vec<&mut Vec<Stmt>> {
+    match &mut stmt.kind {
+        StmtKind::If { branches, otherwise } => {
+            branches.iter_mut().map(|(_, body)| body).chain(otherwise.as_mut()).collect()
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::With { body, .. }
+        | StmtKind::Lend { otherwise: body, .. } => vec![body],
+        StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup, body],
+        StmtKind::Expr(_)
+        | StmtKind::Assign { .. }
+        | StmtKind::Return(_)
+        | StmtKind::Fail(_)
+        | StmtKind::Yield(_)
+        | StmtKind::Assert(_)
+        | StmtKind::Def(_)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass => Vec::new(),
+    }
+}
+
 /// Calls `each` on the blocks written in a statement's own line, as `read::line_cases` finds them.
 pub fn line_cases(stmt: &mut Stmt, each: &mut dyn FnMut(&mut Vec<Stmt>)) {
     for value in stmt_exprs(stmt) {
@@ -487,23 +511,11 @@ fn stmts_mut(module: &mut Module, edit: &mut dyn FnMut(&mut Stmt)) {
     fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut Stmt)) {
         for each in body {
             edit(each);
-            match &mut each.kind {
-                StmtKind::If { branches, otherwise } => {
-                    for (_, body) in branches {
-                        nested(body, edit);
-                    }
-                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
-                }
-                StmtKind::OnFailure { cleanup, body, .. } => {
-                    nested(cleanup, edit);
-                    nested(body, edit);
-                }
-                StmtKind::Def(def) => nested(&mut def.body, edit),
-                StmtKind::With { body, .. }
-                | StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::Lend { otherwise: body, .. } => nested(body, edit),
-                _ => {}
+            if let StmtKind::Def(def) = &mut each.kind {
+                nested(&mut def.body, edit);
+            }
+            for block in blocks_under(each) {
+                nested(block, edit);
             }
         }
     }
@@ -554,23 +566,11 @@ pub fn typed_defaults(module: &mut Module, edit: &mut dyn FnMut(&mut TypeExpr, &
     }
     fn nested(body: &mut [Stmt], edit: &mut dyn FnMut(&mut TypeExpr, &Expr)) {
         for each in body {
-            match &mut each.kind {
-                StmtKind::Def(def) => params(def, edit),
-                StmtKind::If { branches, otherwise } => {
-                    for (_, body) in branches {
-                        nested(body, edit);
-                    }
-                    nested(otherwise.as_deref_mut().unwrap_or_default(), edit);
-                }
-                StmtKind::OnFailure { cleanup, body, .. } => {
-                    nested(cleanup, edit);
-                    nested(body, edit);
-                }
-                StmtKind::With { body, .. }
-                | StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::Lend { otherwise: body, .. } => nested(body, edit),
-                _ => {}
+            if let StmtKind::Def(def) = &mut each.kind {
+                params(def, edit);
+            }
+            for block in blocks_under(each) {
+                nested(block, edit);
             }
         }
     }

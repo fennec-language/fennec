@@ -10,6 +10,34 @@ use super::common::{
     ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
+/// A `match` case's `if` in a `for ref` loop reads the list as the loop has changed it so far, as any
+/// other line there does. What decides whether an item can be changed where it is didn't look in one,
+/// so the case read the item's old value.
+#[test]
+fn a_cases_if_reads_what_a_ref_loop_changed() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "case_if_in_a_ref_loop",
+        CASE_IF_IN_A_REF_LOOP,
+        "first 2\nfirst 2\n[[1, 1], [2, 1]]\n",
+    )
+}
+
+const CASE_IF_IN_A_REF_LOOP: &str = r#"struct Room:
+    items: list[int]
+
+def main(stdout: Stdout):
+    mut rooms = [Room(items=[1]), Room(items=[2])]
+    for ref room in rooms:
+        room.items.append(1)
+        match len(room.items):
+            case k if len(rooms[0].items) > 1: stdout.print("first", k)
+            case _: stdout.print("none")
+    stdout.print([room.items for room in rooms])
+"#;
+
 /// A struct holding a `u64`, an `f32`, `bytes`, a set, a text, a `str?` and a dict is held in place,
 /// as are a program's own types named `Option`, `Match`, `Table` and `Id`: each compared with `==`,
 /// printed, copied and changed, its copy unchanged, and used as a dict's value, after other values

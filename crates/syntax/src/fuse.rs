@@ -40,19 +40,8 @@ fn binding(name: &str, value: Expr, declare_mut: bool) -> Stmt {
 /// Whether a function is a generator: it has a `yield` of its own.
 pub fn has_yield(body: &[Stmt]) -> bool {
     body.iter().any(|stmt| {
-        read::line_cases(stmt).into_iter().any(has_yield)
-            || match &stmt.kind {
-                StmtKind::Yield(_) => true,
-                StmtKind::If { branches, otherwise } => {
-                    branches.iter().any(|(_, body)| has_yield(body))
-                        || otherwise.as_deref().is_some_and(has_yield)
-                }
-                StmtKind::While { body, .. }
-                | StmtKind::For { body, .. }
-                | StmtKind::With { body, .. }
-                | StmtKind::OnFailure { body, .. } => has_yield(body),
-                _ => false,
-            }
+        matches!(stmt.kind, StmtKind::Yield(_))
+            || read::blocks_under(stmt).into_iter().chain(read::line_cases(stmt)).any(has_yield)
     })
 }
 

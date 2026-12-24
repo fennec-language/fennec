@@ -1,11 +1,12 @@
 //! Lints about which way code goes: what can't run, what can't differ, and branches that only
 //! give back what their condition already says.
 
+use fennec_syntax::read::blocks_under;
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind, UnaryOp};
 
 use crate::Lint;
 use crate::rewrites::{operand, raw, replaceable, written};
-use crate::sizes::{blocks, end_of, functions, under};
+use crate::sizes::{blocks, end_of, functions};
 
 /// Whether code after this statement in its block can never run.
 fn leaves(stmt: &Stmt) -> bool {
@@ -276,7 +277,7 @@ fn needless_return(stmts: &[Stmt], found: &mut Vec<Lint>) {
             found.push(Lint::new("needless-return", diagnostic));
         }
         StmtKind::If { .. } => {
-            for block in under(last) {
+            for block in blocks_under(last) {
                 needless_return(block, found);
             }
         }

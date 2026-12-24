@@ -12,12 +12,12 @@ use crate::ParamType;
 use crate::checker::Checker;
 use crate::effects;
 use crate::infer::{Hole, unsettled};
-use crate::loops::{blocks, exprs};
+use crate::loops::exprs;
 use crate::messages::{empty_dict_for_a_set, empty_dict_where_a_set_goes, not_mut};
 use crate::parallel::Rounds;
 use crate::stmt::{not_none, path};
 use crate::types::Type;
-use fennec_syntax::read::line_cases;
+use fennec_syntax::read::{blocks_under, line_cases};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -1771,7 +1771,7 @@ impl<'c> FnCx<'c> {
             for expr in exprs(stmt) {
                 self.forget_changed_by(expr);
             }
-            for block in blocks(stmt) {
+            for block in blocks_under(stmt) {
                 self.forget_changed_in(block);
             }
         }
@@ -2008,7 +2008,7 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         {
             found.push((name.clone(), stmt.span));
         }
-        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+        for block in blocks_under(stmt).into_iter().chain(line_cases(stmt)) {
             assigned_in(block, found);
         }
     }
@@ -2020,7 +2020,7 @@ fn written_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         if let StmtKind::Def(def) = &stmt.kind {
             found.push((def.name.clone(), def.span));
         }
-        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+        for block in blocks_under(stmt).into_iter().chain(line_cases(stmt)) {
             written_in(block, found);
         }
     }

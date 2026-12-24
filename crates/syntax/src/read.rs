@@ -67,8 +67,8 @@ pub fn in_stmts<'a>(body: &'a [Stmt], look: &mut dyn FnMut(&'a Expr)) {
     stmts(body, look);
 }
 
-/// The expressions directly inside an expression, except an arrow function's body and a
-/// match's arms (which are statements).
+/// The expressions directly inside an expression, a `match` case's `if` among them, but not an arrow
+/// function's body, or a case's, which is statements (`cases`).
 pub fn children(expr: &Expr) -> Vec<&Expr> {
     match &expr.kind {
         ExprKind::FStr(parts) => parts
@@ -100,7 +100,9 @@ pub fn children(expr: &Expr) -> Vec<&Expr> {
         ExprKind::Slice { object, start, end } => {
             [Some(object.as_ref()), start.as_deref(), end.as_deref()].into_iter().flatten().collect()
         }
-        ExprKind::Match { subject, .. } => vec![subject],
+        ExprKind::Match { subject, arms } => std::iter::once(subject.as_ref())
+            .chain(arms.iter().filter_map(|arm| arm.guard.as_ref()))
+            .collect(),
         ExprKind::Int(_)
         | ExprKind::Bytes(_)
         | ExprKind::Folder(_)
@@ -192,6 +194,34 @@ pub fn all_cases(value: &Expr) -> Vec<&[Stmt]> {
         found.extend(all_cases(inner));
     }
     found
+}
+
+/// The blocks of statements under a statement, as an `if`'s branches are: every one there is, for a walk
+/// over a body's statements to go on into. A function written there isn't one: its body is its own.
+/// Those in the statement's own line are `line_cases`'.
+///
+/// Every kind of statement is named, so a new one can't be left out by a walk that uses this.
+pub fn blocks_under(stmt: &Stmt) -> Vec<&[Stmt]> {
+    match &stmt.kind {
+        StmtKind::If { branches, otherwise } => {
+            branches.iter().map(|(_, body)| body.as_slice()).chain(otherwise.as_deref()).collect()
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::With { body, .. }
+        | StmtKind::Lend { otherwise: body, .. } => vec![body],
+        StmtKind::OnFailure { cleanup, body, .. } => vec![cleanup, body],
+        StmtKind::Expr(_)
+        | StmtKind::Assign { .. }
+        | StmtKind::Return(_)
+        | StmtKind::Fail(_)
+        | StmtKind::Yield(_)
+        | StmtKind::Assert(_)
+        | StmtKind::Def(_)
+        | StmtKind::Break
+        | StmtKind::Continue
+        | StmtKind::Pass => Vec::new(),
+    }
 }
 
 /// The blocks written in a statement's own line, as `why`'s in `line = read() except why:`, rather

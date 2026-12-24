@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Files in a folder an `Fs` is narrowed to are faster on Windows,** as with `fs.only("saves")`: writing a small file takes less than half as long, and reading one about two thirds. Walking a folder no longer looks at each thing in it, on any system.
 - **`rows[next()] += a + b` finds its place once.** It called `next()` for each piece added, so the pieces could go into different rows. A type's own `[]=` ran for each piece too, and a field with a `where` rule was refused halfway: `even.word += "c" + "d"`.
 - **`for ref v in rows[next()]:` calls `next()` once.** It read one row and wrote its items into another, and over a `Table` it called `next()` again each round.
 - **A text or a list grows in place inside a list or a dict:** `lines[i] += word`, `table[key] += word`, `groups[key] += [item]` and `for ref line in lines: line += word` copied all of it each time, so a loop of them took time with the square of its rounds. 60,000 rounds take about 10 ms, not most of a second.

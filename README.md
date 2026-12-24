@@ -128,7 +128,7 @@ Every program in [`examples/`](examples) is a test: it must print exactly its `.
 - `crates/daemon`: what a command and the build daemon say to each other, and where the daemon listens, shared by `crates/fennec`, which runs the daemon, and the launcher.
 - `crates/fennec`: the `fennec` command.
 - `crates/bench` and `crates/count`: the benchmark suite, and counting the instructions a program runs.
-- `crates/blake3`, `crates/re` and `crates/parked`: hashing, regular expressions and parked network tasks for the standard library.
+- `crates/blake3`, `crates/re`, `crates/parked` and `crates/winfile`: hashing, regular expressions, parked network tasks, and files by their folder's handle on Windows, for the standard library.
 - `crates/reference` and `crates/fuzz`: the site's generated reference page, written from the examples, and fuzzing.
 - `crates/oracle`: a test oracle that runs a program a second way, so a difference from the compiled program shows a bug. It takes the parser, the checker's types and std's Fennec source from the compiler and models the rest on its own. Fennec itself has no interpreter.
 - `crates/temp`: temporary files and folders for tests, removed however a test ends.

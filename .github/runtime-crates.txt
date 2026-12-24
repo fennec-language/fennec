@@ -24,3 +24,4 @@ rustls-platform-verifier | the system's own certificates, for TLS
 same-file | telling whether two paths are one file, for `fs` and SQLite
 signal-hook | signals on Unix
 socket2 | a server's listen queue as long as the system allows, and on Windows a socket's send buffer size
+windows-sys | on Windows, opening and renaming files beneath a narrowed `fs`'s folder by its handle, in one call each (through fennec-winfile; cap-std and others already bring it)

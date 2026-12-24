@@ -55,7 +55,7 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || inputs.os && inputs.os != 'all' && format('["{0}"]', inputs.os) || '["windows-latest", "ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A build from nothing takes 10 minutes more on Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 90 }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}
     defaults:
       run:
         shell: bash
@@ -101,17 +101,49 @@ jobs:
           cargo rustc --release --locked -p fennec-runtime --features threads --target-dir target/threads --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1
           cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
           cp "$(find target/threads/release/deps -name 'fennec_runtime-*.bc' -print -quit)" target/release/libfennec_runtime_threads.bc
-      - name: Measure with the twins holding as much, and as they are
+      - name: Measure every kernel against its twin
+        env:
+          OS: ${{ matrix.os }}
+          KERNELS: ${{ inputs.kernels }}
         run: |
-          gcc -O2 -shared -fPIC -o "$RUNNER_TEMP/held.so" bench/amd-try/held.c
-          lscpu | grep 'Model name'
-          echo "## twins as they are"
-          ./target/release/fennec-bench llvm-suite --runs 10 --kernels bench/kernels --json plain.json
-          echo "## twins holding 1 GB"
-          HELD="$RUNNER_TEMP/held.so" ./target/release/fennec-bench llvm-suite --runs 10 --kernels bench/kernels --json held.json
-          python3 bench/amd-try/both.py plain.json held.json
-          TMPDIR="$RUNNER_TEMP" ./target/release/fennec-bench realworld --runs 10 --markdown real.md
-          cat real.md
+          folder=bench/kernels
+          if [ -n "$KERNELS" ]; then
+            folder=bench/some-kernels
+            mkdir "$folder"
+            read -ra names <<< "$KERNELS"
+            for name in "${names[@]}"; do cp "bench/kernels/$name".* "$folder"; done
+          fi
+          ./target/release/fennec-bench llvm-suite --runs 10 --kernels "$folder" --json "suite-$OS.json"
+      - name: Measure parallel against rayon
+        if: "!inputs.kernels"
+        env:
+          OS: ${{ matrix.os }}
+        run: ./target/release/fennec-bench parallel --runs 10 --markdown "suite-parallel-$OS.md"
+      # Two of them keep a database in the temporary folder, which is `/tmp` when nothing says: a
+      # folder Windows doesn't have.
+      - name: Measure real programs against Rust with crates
+        if: "!inputs.kernels"
+        env:
+          OS: ${{ matrix.os }}
+          TMPDIR: ${{ runner.temp }}
+        run: ./target/release/fennec-bench realworld --runs 10 --markdown "suite-realworld-$OS.md"
+      # It reads a server's memory from `ps`, which Windows doesn't have.
+      - name: Measure a server under load against Rust and Go
+        if: runner.os != 'Windows' && !inputs.kernels
+        env:
+          OS: ${{ matrix.os }}
+        run: ./target/release/fennec-bench server --runs 5 --markdown "suite-server-$OS.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: suite-${{ matrix.os }}
+          retention-days: 7
+          path: |
+            suite-*.json
+            suite-parallel-*.md
+            suite-realworld-*.md
+            suite-server-*.md
+          if-no-files-found: ignore
 
   report:
     name: Report and keep the history

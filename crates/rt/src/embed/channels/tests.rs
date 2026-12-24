@@ -1008,6 +1008,27 @@ fn a_channel_freed_while_another_thread_keeps_it_is_closed_to_that_thread() {
     finish();
 }
 
+/// A thread that found a channel may keep it a while after it's freed, and what it keeps is small:
+/// the messages left in it go, and so does what named its listeners.
+#[test]
+fn a_freed_channel_a_thread_keeps_holds_no_messages_and_no_listeners() {
+    begin();
+    let channel = channel_new_every(4);
+    for _ in 0..3 {
+        assert!(channel_listen(channel, 1) > 0);
+    }
+    assert_eq!(channel_send(channel, 1, 0, FOREVER), DONE);
+    let kept = find(channel).unwrap();
+    let held = || {
+        let queue = kept.queue();
+        (queue.messages.len(), queue.every.as_ref().map(every::Listeners::count))
+    };
+    assert_eq!(held(), (1, Some(3)));
+    channel_free(channel);
+    assert_eq!(held(), (0, Some(0)));
+    finish();
+}
+
 /// How many threads are asleep on `channel`, waiting for room and for a message, and how many
 /// times it's told them to look again.
 fn asleep(channel: i64) -> (usize, usize, i64) {

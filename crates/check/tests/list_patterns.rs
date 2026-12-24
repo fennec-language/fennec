@@ -84,6 +84,7 @@ fn the_cases_take_every_list_or_its_an_error() {
         "[*_, last]; []",
         "[]; [_]; [_, _, *_]",
         "[]; [.Red, *_]; [.Green, *_]",
+        "[]; [*_, .Red]; [*_, .Green]",
         "[] | [_, *_]",
     ];
     assert_eq!(matched("lights", &lights), 0);
@@ -108,7 +109,7 @@ fn the_cases_take_every_list_or_its_an_error() {
 #[test]
 fn a_value_that_isnt_a_list_says_what_to_write() {
     let program = "
-        def told(words: list[str], ends: (int, int), args: Args, both: list[int] | list[str], text: str) -> int:
+        def told(words: list[str], ends: (int, int), args: Args, both: list[int] | list[str], cells: array[int, 2], text: str) -> int:
             match words:
                 case (first, second): return 1
                 case _: pass
@@ -120,6 +121,9 @@ fn a_value_that_isnt_a_list_says_what_to_write() {
                 case _: pass
             match both:
                 case [_]: return 1
+                case _: pass
+            match cells:
+                case [_, _]: return 1
                 case _: pass
             match text:
                 case [letter, *_]: return 1
@@ -137,6 +141,7 @@ fn a_value_that_isnt_a_list_says_what_to_write() {
             list("a (int, int)"),
             list("an Args"),
             list("a list[int] | list[str]"),
+            list("an array[int, 2]"),
             list("a str"),
         ]
     );
@@ -147,6 +152,7 @@ fn a_value_that_isnt_a_list_says_what_to_write() {
             "write a tuple's items in round brackets, as `case (first, second):`",
             "make a list of the arguments first, as `match list(args):`",
             "it can be more than one kind of list, which a `case` can't tell apart",
+            "read an array's items by their places, as `cells[0]`",
             "match it with one name, as `case value:`, or a value, as `case 3:`",
         ]
     );
@@ -164,4 +170,31 @@ fn an_item_isnt_changed_through_its_name() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said.iter().all(|said| said.starts_with("`ref` names a field of the case it's in @ case [ref")));
     assert_eq!(helps(program), ["change a list's item by its place, as `items[0] = value`"]);
+}
+
+/// A union with a list in it takes a case for each of its other types, and cases for every list.
+#[test]
+fn the_list_in_a_union_takes_cases_for_every_length() {
+    let matched = |cases: &str| {
+        let program = format!(
+            "
+            struct Walker:
+                steps: int
+
+            def f(held: Walker | list[str]) -> int:
+                match held:
+                    case Walker(steps): return steps
+                    {cases}
+            "
+        );
+        problems(&program)
+    };
+    assert_eq!(
+        matched("case []: return 0\n                    case [_, *rest]: return len(rest)"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        matched("case [_, *rest]: return len(rest)"),
+        ["this `match` doesn't handle `list[str]` @ held"]
+    );
 }

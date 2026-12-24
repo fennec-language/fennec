@@ -88,6 +88,15 @@ def main(stdout: Stdout):
     big.setdefault("a", [])[0] = 9
     big.setdefault("a", [])[0] += 1
     stdout.print(big)
+    # The default is worked out for a key that's there too, as for any call.
+    started = () => numbers(stdout)
+    big.setdefault("a", started()).append(6)
+    big.setdefault("c", started()).append(7)
+    stdout.print(big)
+
+def numbers(stdout: Stdout) -> list[int]:
+    stdout.print("numbers")
+    return [0]
 
 def groups_of(count: int) -> dict[int, list[int]]:
     mut out: dict[int, list[int]] = {}

@@ -1281,7 +1281,7 @@ impl<'a> Lowering<'a> {
         {
             let name = "value.let_go".to_owned();
             let args = vec![Operand::Local(given)];
-            self.emit(InstKind::Builtin { dest: None, name, args, changes: true }, span);
+            self.emit(InstKind::Builtin { dest: None, name, args, changes: false }, span);
         }
         Ok(())
     }

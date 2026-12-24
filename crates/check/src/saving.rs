@@ -99,32 +99,8 @@ pub(crate) fn generate(module: &mut Module) {
     }
     let mut checker = Checker::new(module);
     let types = program_types(module);
-    let written = written_by_hand(module);
-    let generated = generated_among(&mut checker, &types, &written);
-    // What can't be saved but can be loaded, as a struct holding a `Secret` can, gets only its
-    // `deserialize`: what can't be loaded takes what holds it with it in the same way.
-    let mut load_only: BTreeSet<String> = types
-        .iter()
-        .filter(|def| {
-            !written.contains(&def.name)
-                && !has_method(def)
-                && never_saved(&def.name).is_none()
-                && !generated.contains(&def.name)
-        })
-        .map(|def| def.name.clone())
-        .collect();
-    loop {
-        let before = load_only.len();
-        for def in &types {
-            let loadable: BTreeSet<String> = generated.union(&load_only).cloned().collect();
-            if load_only.contains(&def.name) && !all_loaded(&mut checker, def, &loadable) {
-                load_only.remove(&def.name);
-            }
-        }
-        if load_only.len() == before {
-            break;
-        }
-    }
+    let all: Vec<TypeDef> = types.iter().cloned().chain(open_types().iter().cloned()).collect();
+    let (generated, load_only) = saved_and_loaded(&mut checker, &all, &written_by_hand(module));
     crate::lend_lowering::past_std_written(module);
     let mut written = Written::default();
     let mut made = Vec::new();
@@ -140,24 +116,117 @@ pub(crate) fn generate(module: &mut Module) {
     }
 }
 
+/// Of `types`, the names of those saved and loaded, and of those only loaded: what can't be saved but
+/// can be loaded, as a struct holding a `Secret` can, gets only its `deserialize`. What can't be
+/// loaded takes what holds it with it in the same way.
+fn saved_and_loaded(
+    checker: &mut Checker,
+    types: &[TypeDef],
+    written: &BTreeSet<String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let generated = generated_among(checker, types, written);
+    let mut load_only: BTreeSet<String> = types
+        .iter()
+        .filter(|def| {
+            !written.contains(&def.name)
+                && !has_method(def)
+                && never_saved(&def.name).is_none()
+                && !generated.contains(&def.name)
+        })
+        .map(|def| def.name.clone())
+        .collect();
+    loop {
+        let before = load_only.len();
+        for def in types {
+            if !load_only.contains(&def.name) {
+                continue;
+            }
+            let loadable: BTreeSet<String> = generated.union(&load_only).cloned().collect();
+            if !all_loaded(checker, def, &loadable) {
+                load_only.remove(&def.name);
+            }
+        }
+        if load_only.len() == before {
+            return (generated, load_only);
+        }
+    }
+}
+
 /// The program's own types, a `shared` one's aside, which saving makes a pair for if it can.
 fn program_types(module: &Module) -> Vec<TypeDef> {
-    module
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Struct(def) | Item::Enum(def) if !def.shared => Some(def.clone()),
-            _ => None,
-        })
-        .collect()
+    types_among(&module.items)
 }
+
+fn types_among(items: &[Item]) -> Vec<TypeDef> {
+    let defined = items.iter().filter_map(|item| match item {
+        Item::Struct(def) | Item::Enum(def) if !def.shared => Some(def.clone()),
+        _ => None,
+    });
+    defined.collect()
+}
+
+/// The standard library's types that keep nothing to themselves and have no way of their own to be
+/// saved, as `Vec2` and `Path`: they save by their fields, as a program's types do. One with a `_`
+/// field, as `Heap` has, isn't among them.
+fn open_types() -> &'static [TypeDef] {
+    static OPEN: std::sync::OnceLock<Vec<TypeDef>> = std::sync::OnceLock::new();
+    OPEN.get_or_init(|| {
+        let library = fennec_syntax::prelude_modules().unwrap_or_default();
+        let by_hand: BTreeSet<String> = library.iter().flat_map(written_by_hand).collect();
+        let mut found: Vec<TypeDef> = library.iter().flat_map(|module| types_among(&module.items)).collect();
+        found.retain(|def| {
+            !def.name.starts_with('_')
+                && !has_method(def)
+                && !by_hand.contains(&def.name)
+                && !def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)).any(private)
+        });
+        found
+    })
+}
+
+/// The names of the standard library's open types that save by their fields, and of those that only
+/// load, as a `Certificate`, which holds a `Secret`. A program that saves one gets its pair written
+/// in by [`library_pairs`], so programs that don't pay nothing for it.
+pub(crate) fn library_saved(checker: &mut Checker) -> (BTreeSet<String>, BTreeSet<String>) {
+    saved_and_loaded(checker, open_types(), &BTreeSet::new())
+}
+
+/// The pairs for the standard library's open types in `named` that have none yet.
+pub(crate) fn library_pairs(checker: &mut Checker, named: &BTreeSet<String>) -> Vec<Item> {
+    let (saved, load_only) = library_saved(checker);
+    let mut written = Written::default();
+    let mut made = Vec::new();
+    // Numbered by where each is in the library, past any program's own, so a program checked again
+    // with some of them trimmed away gives none another's number.
+    for (at, def) in open_types().iter().enumerate() {
+        let both = saved.contains(&def.name);
+        if named.contains(&def.name)
+            && (both || load_only.contains(&def.name))
+            && checker.program.method(&def.name, "deserialize").is_none()
+            && let Some(items) = pair_for((checker, &mut written), (LIBRARY_FROM + at, both), def)
+        {
+            made.extend(items);
+        }
+    }
+    if written.fill(&mut made).is_none() {
+        return Vec::new();
+    }
+    let mut pairs = Module { items: made, ..Module::default() };
+    crate::hide_interfaces_in_library_pairs(&mut pairs);
+    pairs.items
+}
+
+/// The number the first of the standard library's types has in what's written for it.
+const LIBRARY_FROM: usize = 1_000_000;
 
 /// The program's types `generate` makes a `serialize` and a `deserialize` for, or made them for
 /// already, which `saved` takes. Asked once they're made, it's those still to make, none, and
 /// `saved` finds the made ones by their methods, so `saved` answers the same before and after:
 /// what asks needn't come after `generate`.
 pub(crate) fn generated_types(checker: &mut Checker, module: &Module) -> BTreeSet<String> {
-    generated_among(checker, &program_types(module), &written_by_hand(module))
+    let mut types = program_types(module);
+    types.extend(open_types().iter().cloned());
+    generated_among(checker, &types, &written_by_hand(module))
 }
 
 /// Of `types`, those that write neither method and aren't never saved, and whose fields can all
@@ -268,6 +337,14 @@ pub(crate) fn private_without_default(def: &TypeDef) -> Option<&Field> {
         .iter()
         .chain(def.cases.iter().flat_map(|case| &case.fields))
         .find(|field| private(field) && field.default.is_none())
+}
+
+/// Whether a type is the standard library's, with `_` fields a load could give their defaults, as a
+/// `Heap` is: loaded that way it would be empty, whatever was saved.
+fn keeps_some_to_itself(checker: &Checker, name: &str) -> bool {
+    checker.program.type_info(name).is_some_and(|info| {
+        info.prelude && info.def.fields.iter().any(private) && private_without_default(&info.def).is_none()
+    }) && !holds_handle(&checker.program, name)
 }
 
 /// The name a field is saved under, when `@serialize(name=...)` gave it one.
@@ -1097,6 +1174,12 @@ fn field_stops(
         Type::Dict(key, value) => field_stops(checker, key, place, (field, owner), seen)
             .or_else(|| field_stops(checker, value, place, (field, owner), seen)),
         Type::Function(_) | Type::Arrow(..) => stop("a function".to_owned()),
+        Type::Tuple(items) if items.len() < 2 => stop("a tuple of one item".to_owned()),
+        Type::Tuple(items) if items.iter().any(holds_union) => stop("a tuple holding a union".to_owned()),
+        Type::Tuple(items) => items
+            .iter()
+            .filter(|item| **item != Type::None)
+            .find_map(|item| field_stops(checker, item, place, (field, owner), seen)),
         Type::Union(members) if members.iter().all(tested_by_name) => {
             members.iter().find_map(|member| field_stops(checker, member, place, (field, owner), seen))
         }
@@ -1106,6 +1189,11 @@ fn field_stops(
         Type::Named(_) | Type::Generic(..) if checker.program.is_shared(ty) => stop("`shared`".to_owned()),
         Type::Named(name) | Type::Generic(name, _) if let Some((what, _)) = never_saved(name) => {
             stop(what.to_owned())
+        }
+        Type::Named(name) | Type::Generic(name, _)
+            if keeps_some_to_itself(checker, name) && !has_both(checker, name) =>
+        {
+            stop(format!("a standard library `{name}`"))
         }
         Type::Named(name) | Type::Generic(name, _) if checker.program.type_info(name).is_some() => {
             stops_in(checker, name, place, seen)

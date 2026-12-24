@@ -1913,3 +1913,46 @@ fn a_generic_function_keeps_no_generator_where_a_task_reaches() {
         assert_eq!(line(fine), Vec::<String>::new(), "{fine}");
     }
 }
+
+/// A channel carries no generator either, in a message, a struct in one, or what a generic function
+/// sends: it passed the check, then stopped the build, or the program as it sent one in a struct.
+#[test]
+fn a_generator_isnt_sent_on_a_channel_yet() {
+    let program = |body: &str| {
+        format!(
+            "from std.concurrent import Crashed, Inbox, channel\n\n\
+             def numbers() -> Iterator[int]:\n    yield 1\n\n\
+             struct Holder:\n    items: Iterator[int]\n\n\
+             def pass_on[T](item: T, stdout: Stdout):\n    with channel[T](size=1) as line:\n        \
+             line.send(item) except why: stdout.print(why)\n        got = line.receive()\n        \
+             stdout.print(got is None)\n\n{body}"
+        )
+    };
+    let sent = |message: &str, item: &str| {
+        program(&format!(
+            "def main(stdout: Stdout):\n    with channel[{message}](size=1) as line:\n        \
+             line.send({item}) except why: stdout.print(why)\n"
+        ))
+    };
+    let said = "a channel can't carry a generator yet @ line";
+    assert_eq!(problems(&sent("Iterator[int]", "numbers()")), [said]);
+    assert_eq!(problems(&sent("Holder", "Holder(items=numbers())")), [said]);
+    assert_eq!(problems(&sent("list[int]", "list(numbers())")), Vec::<String>::new());
+    let inbox = "def takes(inbox: Inbox[Holder], stdout: Stdout):\n    \
+                 for held in inbox: stdout.print(sum(held.items))\n\n\
+                 def main(stdout: Stdout) fails Crashed:\n    \
+                 with launch((inbox) => takes(inbox, stdout))? as sender:\n        \
+                 sender.send(Holder(items=numbers())) except why: stdout.print(why)\n";
+    assert_eq!(
+        problems(&program(inbox)),
+        ["a channel can't carry a generator yet @ inbox", "a channel can't carry a generator yet @ sender"]
+    );
+    let passed = |item: &str| program(&format!("def main(stdout: Stdout):\n    pass_on({item}, stdout)\n"));
+    assert_eq!(
+        problems(&passed("numbers()")),
+        [
+            "`pass_on` sends what it's given on a channel, which can't carry a generator yet: here its `T` is `Iterator[int]` @ pass_on(numbers(), stdout)"
+        ]
+    );
+    assert_eq!(problems(&passed("[3]")), Vec::<String>::new());
+}

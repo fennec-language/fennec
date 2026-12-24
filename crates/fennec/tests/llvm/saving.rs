@@ -878,6 +878,125 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// The standard library's own types save by their fields: in a program's type, a union, a tuple, a
+/// table and a generic type or function, beside a program's type by a library type's name. One that
+/// holds a secret, as a `Certificate`, only loads, and one with a rule is held to it as it loads.
+#[test]
+fn the_librarys_own_types_save_by_their_fields() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("library_types_saved_every_way", LIBRARY_TYPES, LIBRARY_TYPES_SAVED)
+}
+
+const LIBRARY_TYPES: &str = r#"from std import json, pack
+from std.collections import Table, TreeNode
+from std.fs import Metadata
+from std.log import LogLevel
+from std.math import Vec2
+from std.net import Certificate, Packet
+from std.path import Path
+from std.re import Match, Regex
+
+struct Vec3:
+    word: str
+    at: Vec2
+
+struct Site:
+    name: str
+    cert: Certificate
+
+struct Mixed:
+    either: Vec2 | Path | int
+    names: Regex
+    found: Match?
+    by_place: dict[str, list[(Vec2, Path)]]
+    items: Table[Vec3]
+    level = LogLevel.Warn
+
+struct Holder[T]:
+    held: T
+    more: list[T]
+
+def there_and_back[T: Serializable & Deserializable](value: T) -> T fails ParseError:
+    from_json = json.loads[T](json.dumps(value))?
+    return pack.loads[T](pack.dumps(from_json))?
+
+def main(stdout: Stdout) fails ParseError:
+    mut items = Table[Vec3]()
+    _ = items.add(Vec3("own", Vec2(1.0, y=2.0)))
+    mixed = Mixed(Path("a/b"), names=Regex("a+"), found=Regex("a+").search("caat"), by_place={"x": [(Vec2(), Path("c"))]}, items=items)
+    stdout.print(json.dumps(mixed))
+    again = there_and_back(mixed)?
+    stdout.print(json.dumps(again) == json.dumps(mixed), len(again.names.find_all("aa a")))
+    stdout.print(there_and_back(Holder(Vec2(0.5), more=[Vec2(1.5)]))?)
+    stdout.print(there_and_back(TreeNode(Path("t")))?.value, there_and_back(Packet(bytes([7]), sender="a"))?)
+    stdout.print(there_and_back(Metadata(3, is_file=True, is_dir=False))?)
+    either: list[Vec2 | Path] = [Path("p"), Vec2(2.0)]
+    stdout.print(json.dumps(either), there_and_back(either)?)
+    site = json.loads[Site]("""{"name": "a", "cert": {"chain": "c", "key": "k"}}""")?
+    stdout.print(site.name, site.cert.chain, site.cert.key.expose_secret())
+    rule = json.loads[Regex]("""{"pattern": "("}""") except why:
+        stdout.print(why)
+        Regex("b")
+    stdout.print(rule.pattern, len(pack.dumps(Vec2(), exact=True)))
+"#;
+
+const LIBRARY_TYPES_SAVED: &str = r#"{"either": {"Path": {"text": "a/b"}}, "names": {"pattern": "a+"}, "found": {"text": "aa", "start": 1, "end": 3, "groups": []}, "by_place": {"x": [[{"x": 0.0, "y": 0.0}, {"text": "c"}]]}, "items": [{"word": "own", "at": {"x": 1.0, "y": 2.0}}], "level": "Warn"}
+True 2
+Holder(held=Vec2(x=0.5, y=0.0), more=[Vec2(x=1.5, y=0.0)])
+Path(text="t") Packet(data=bytes([7]), sender="a")
+Metadata(size=3, is_file=True, is_dir=False)
+[{"Path": {"text": "p"}}, {"Vec2": {"x": 2.0, "y": 0.0}}] [Path(text="p"), Vec2(x=2.0, y=0.0)]
+a c k
+in the text, Regex.pattern is "(", which breaks its `where` rule `is_regex(pattern)`, at line 1, column 1
+b 32
+"#;
+
+/// A tuple holding a type parameter, saved in a generic function, saves as what each call gives it,
+/// from a generic function that hands its own on, a method of a generic type and a nested function.
+#[test]
+fn a_tuple_of_a_type_parameter_saves_as_what_each_call_gives() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuples_of_a_type_parameter",
+        r#"from std import json, pack, toml
+
+struct Ranked[A]:
+    pairs: list[(A, int)]
+
+    def packed[B: Serializable & Deserializable](self, other: B) -> int:
+        return len(pack.dumps([(other, True)]))
+
+def back[T: Serializable & Deserializable](item: T) -> list[(T, int)] fails ParseError:
+    text = json.dumps([(item, 1)])
+    def again(more: T) -> list[(T, int)] fails ParseError:
+        return json.loads[list[(T, int)]](text)? + [(more, 2)]
+    return again(item)?
+
+def wrapped[U: Serializable & Deserializable](item: U) -> str fails ParseError:
+    kept = Ranked([([item], 3)])
+    return json.dumps(kept) + json.dumps(back([item])?) + toml.dumps({"at": [(item, 1.5)]})
+
+def main(stdout: Stdout) fails ParseError:
+    stdout.print(back("a")?, back(2.5)?)
+    stdout.print(wrapped("b")?, wrapped((1, no("x")))?)
+    stdout.print(Ranked([(1, 2)]).packed("text") > 0)
+
+def no(word: str) -> bool:
+    return word == ""
+"#,
+        r#"[("a", 1), ("a", 2)] [(2.5, 1), (2.5, 2)]
+{"pairs": [[["b"], 3]]}[[["b"], 1], [["b"], 2]]at = [["b", 1.5]]
+ {"pairs": [[[[1, false]], 3]]}[[[[1, false]], 1], [[[1, false]], 2]]at = [[[1, false], 1.5]]
+
+True
+"#,
+    )
+}
+
 /// A tuple saves as an array of its items, as in Python's `json.dumps`, and loads back, through
 /// std's readers and writers in Fennec: in a list, in a field, inside
 /// another tuple, in an enum's case, as a dict's and a `SortedMap`'s keys, with an item that's

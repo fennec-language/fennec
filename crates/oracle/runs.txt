@@ -76,6 +76,9 @@ functions_in_fields.fen
 functions_more.fen
 functions_passed.fen
 functions_shown.fen
+functions_taken_out.fen
+ids_of_anything.fen
+library_types_saved.fen
 game.fen
 game_math.fen
 game_math_f32.fen

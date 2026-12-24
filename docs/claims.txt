@@ -22,7 +22,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 1
+at most | none yet | 0
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -855,7 +855,7 @@ without-except-why-would-pass | outside | crates/fennec/tests/llvm/servers.rs::t
 when-main-block-ends-autosave | outside | crates/fennec/tests/llvm/servers.rs::the_pages_chat_server_shares_rooms_keeps_messages_and_outlives_a_failed_client
 there-no-lifetime-move-destructor | explains | read
 fennec-run-runs-tests-change | outside | crates/fennec/tests/unchanged_tests.rs::only_the_tests_a_change_affects_run_again crates/fennec/tests/reached_runs.rs::an_edit_to_an_embedded_file_runs_the_tests_before_a_run_again
-where-llvm-cant-build-something | none yet
+where-llvm-cant-build-something | runs | crates/fennec/tests/cli.rs::what_llvm_cant_build_yet_is_said_and_fails_only_the_tests_that_reach_it
 fennec-no-interpreter-no-jit | outside | crates/fennec/tests/llvm/text.rs::a_built_program_prints_what_it_should
 native-program-small-fennec-build | cost | .github/scripts/linkage-check.sh
 launcher-runs-toolchain-kit-asks | outside | crates/launcher/tests/launcher.rs::a_kit_gets_its_toolchain_once_pins_it_and_runs_it_from_then_on crates/launcher/tests/launcher.rs::a_kit_runs_only_the_toolchain_its_lock_pins

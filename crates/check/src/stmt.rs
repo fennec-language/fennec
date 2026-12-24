@@ -921,7 +921,11 @@ impl FnCx<'_> {
         let Some(given) = self.recorded(value.span).map(|ty| self.checker.settled(&ty)) else { return };
         let runs = matches!(
             value.kind,
-            ExprKind::Call { .. } | ExprKind::Try { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. }
+            ExprKind::Call { .. }
+                | ExprKind::Try { .. }
+                | ExprKind::Else { .. }
+                | ExprKind::Cond { .. }
+                | ExprKind::Match { .. }
         );
         if given == Type::Unit && runs {
             let message = format!("`{name}` would hold nothing: what it calls gives back nothing");

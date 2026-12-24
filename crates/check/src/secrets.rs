@@ -149,7 +149,7 @@ impl FnCx<'_> {
                 }
             }
         }
-        ty.children().into_iter().find_map(|inner| self.secret_in(inner, path, seen))
+        self.checker.held_in(ty).into_iter().find_map(|inner| self.secret_in(inner, path, seen))
     }
 
     /// Where a `Secret` is among the fields of the struct or enum `name`.

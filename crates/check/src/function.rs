@@ -346,6 +346,7 @@ impl<'c> FnCx<'c> {
             .map(|(span, name, ty)| (((span.start, span.end), name.clone()), ty.clone()))
             .collect();
         crate::keys::check_dict_keys(&mut self, &exprs);
+        self.no_generator_sent(&exprs);
         crate::keys::check_no_optionals_held(&mut self, &exprs);
         let mut all: Vec<Type> = exprs.values().chain(names.values()).cloned().collect();
         all.extend(extra.iter().cloned());
@@ -1038,8 +1039,8 @@ impl<'c> FnCx<'c> {
                 PendingGenerator::Given { called, param, span, .. } => self
                     .makes_a_failing_generator(&settled, &mut Vec::new())
                     .then(|| crate::messages::failing_generator_maker_given(called, param, *span)),
-                PendingGenerator::Held { span, .. } => (!settled.held_generator_failures().is_empty())
-                    .then(|| crate::messages::failing_generator_from_a_with(*span)),
+                PendingGenerator::Held { word, span, .. } => (!settled.held_generator_failures().is_empty())
+                    .then(|| crate::messages::failing_generator_from_a(word, *span)),
             };
             if let Some(refused) = refused {
                 self.error(refused);
@@ -1934,9 +1935,9 @@ pub(crate) enum PendingGenerator {
     /// A value given to `param` of what's `called`, which works out what a function it takes
     /// gives back (`FnCx::maker_given`).
     Given { called: String, param: String, ty: Type, span: Span },
-    /// The value a `with` gives, held till its source's own code has run, and where its block's
-    /// last line is.
-    Held { ty: Type, span: Span },
+    /// The value a `with` or a `lock` gives, by `word`, held till its source's own code has run or
+    /// it has unlocked, and where its block's last line is.
+    Held { word: &'static str, ty: Type, span: Span },
 }
 
 /// The refusal of a name that is or holds a generator that can fail, read where its failure can't

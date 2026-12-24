@@ -1,0 +1,67 @@
+## An `Id` is only a number that names a thing in a `Table`, so ids can be compared, counted and used
+## as keys whatever the thing itself is: here a name with its own `==`, and one that holds a secret.
+## So can a `Seat[Name]`, which names its type and holds only a number.
+
+from std.collections import Counter, Graph, Id, Table, Tree
+from std.crypto import Secret
+
+struct Name:
+    text: str
+
+    def ==(self, other: Name) -> bool:
+        return self.text.lower() == other.text.lower()
+
+struct Login:
+    user: Name
+    password: Secret[str]
+
+struct Team:
+    lead: Id[Login]
+    others: list[Id[Login]]
+
+struct Seat[T]:
+    number: int
+
+enum Turn:
+    Of(login: Id[Login])
+    Nobody
+
+def distinct[T: Hashable](items: list[T]) -> int:
+    return len(set(items))
+
+def main(stdout: Stdout):
+    mut logins = Table[Login]()
+    ann = logins.add(Login(Name("Ann"), Secret.of("one")))
+    bob = logins.add(Login(Name("Bob"), Secret.of("two")))
+    stdout.print(ann == bob, ann == ann, bob in [ann, bob], [ann, bob].index(bob))
+
+    mut seats = {ann: 1, bob: 2}
+    seats[ann] = 5
+    stdout.print(
+        seats[ann],
+        seats[bob],
+        distinct([ann, bob, ann]),
+        Counter.of([ann, bob, ann])[ann],
+    )
+    stdout.print(
+        Team(ann, [bob]) == Team(ann, [bob]),
+        Turn.Of(ann) == .Of(bob),
+        Turn.Of(ann) == .Nobody,
+    )
+
+    front: Seat[Name] = Seat(1)
+    back: Seat[Name] = Seat(2)
+    taken = {front: "Ann", back: "Bob"}
+    stdout.print(front == back, taken[back], distinct([front, back, front]))
+
+    mut family = Tree[Name]()
+    root = family.add(Name("Root"))
+    child = family.add(Name("Child"), parent=root)
+    family.remove(child)
+    stdout.print(len(family), family.children(root) == [])
+
+    mut roads = Graph[Name, int]()
+    home = roads.add_node(Name("Home"))
+    shop = roads.add_node(Name("Shop"))
+    roads.add_edge(home, shop, 4)
+    stdout.print(roads.shortest_path(home, shop, (_) => 1.0) == [home, shop])

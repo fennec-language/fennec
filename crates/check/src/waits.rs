@@ -638,7 +638,7 @@ impl Checker {
             if checker.program.is_shared(ty) { Some(true) } else { own().then_some(false) }
         };
         let mut shared = self.type_holds(&ty, &shows, &mut Vec::new());
-        for child in ty.children() {
+        for child in self.held_in(&ty) {
             shared |= self.shown_inside(child, params);
         }
         shared
@@ -750,7 +750,7 @@ impl Checker {
         keys: &mut BTreeSet<String>,
     ) {
         let ty = self.settled(ty);
-        for child in ty.children() {
+        for child in self.held_in(&ty) {
             self.own_methods_inside(child, method, params, seen, keys);
         }
         let owner = match &ty {

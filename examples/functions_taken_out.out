@@ -1,0 +1,13 @@
+<function> None
+<function> None [<function>, None]
+<function> None {"b": <function>}
+<function>
+3 None
+3 None [3, None]
+3 None {"b": 3}
+3
+<Iterator[int]> None
+<Iterator[int]> None [<Iterator[int]>, None]
+<Iterator[int]> None {"b": <Iterator[int]>}
+<Iterator[int]>
+4 2 1

@@ -19,7 +19,8 @@ impl Program {
     ) {
         let name = &extension.name;
         let problem = match self.type_info(name) {
-            Some(info) if info.prelude && !prelude => {
+            // What `saving::library_pairs` writes for one is the library's too, by its spans.
+            Some(info) if info.prelude && !prelude && !extension.span.in_prelude() => {
                 Some(not_own(name, "is from the standard library", extension))
             }
             Some(_) => None,

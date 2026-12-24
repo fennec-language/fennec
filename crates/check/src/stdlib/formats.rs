@@ -134,8 +134,30 @@ impl FnCx<'_> {
 
     /// Whether `name` is a standard library collection written in its natural shape.
     fn has_shape(&self, name: &str) -> bool {
-        matches!(name, "SortedMap" | "SortedSet" | "Deque" | "Grid" | "Counter")
+        matches!(name, "SortedMap" | "SortedSet" | "Deque" | "Packed" | "Grid" | "Counter")
             && self.checker.program.type_info(name).is_some_and(|info| info.prelude)
+    }
+
+    /// What a type keeps to itself, in `_` fields, that stops it being saved or loaded: one with no
+    /// default for a load to give, or any in a standard library type with no way of its own to
+    /// save it, or load it, as a `Heap` or a `Url`.
+    fn kept_private(
+        &self,
+        format: &str,
+        name: &str,
+        (span, field, loading): (Span, Option<&str>, bool),
+    ) -> Result<(), Diagnostic> {
+        self.private_without_default(format, name, (span, field))?;
+        let method = if loading { "deserialize" } else { "serialize" };
+        let kept = self.checker.program.type_info(name).is_some_and(|info| {
+            info.prelude && info.def.fields.iter().any(|field| field.name.starts_with('_'))
+        });
+        if !kept || self.checker.program.method(name, method).is_some() {
+            return Ok(());
+        }
+        let what = format!("a `{name}`, not saved by the standard library yet");
+        Err(Diagnostic::new(cant_hold(format, field, &what), span)
+            .with_help("save what it's made from, and make it again from that"))
     }
 
     /// The fields a format saves of a struct, or of every case of an enum, each with its case.
@@ -304,7 +326,7 @@ impl FnCx<'_> {
                     return Ok(());
                 }
                 seen.push(key);
-                self.private_without_default(format, name, (span, field))?;
+                self.kept_private(format, name, (span, field, loading))?;
                 for (case, own) in self.fields_of(name) {
                     let given = self.checker.program.type_args(ty);
                     let field_type = self.checker.field_type(name, case.as_deref(), &own).substitute(&given);
@@ -432,6 +454,7 @@ fn none_outside_a_field(ty: &Type, program: &crate::program::Program) -> bool {
                     }));
                 }
             }
+            Type::Id(_) => {}
             other => pending.extend(other.children().into_iter().cloned()),
         }
     }

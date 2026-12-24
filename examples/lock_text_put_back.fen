@@ -1,0 +1,55 @@
+# Text a `lock` holds goes back to what it was when the block fails, however it was changed: added
+# to where it is, or handed to a function that changes it. So does what may be None.
+
+error Refused:
+    reason: str
+
+struct Entry:
+    title: str
+    note: str?
+
+type Score = int?
+
+def finish(ref text: str):
+    text += ", done"
+
+def label(ref note: str?):
+    note = "seen" if note is None else None
+
+def record(diary: shared str, line: str, limit: int) fails Refused:
+    lock ref diary:
+        diary += line
+        finish(ref diary)
+        if len(diary) > limit: fail Refused(reason=f"{len(diary)} characters")
+
+def retitle(entry: shared Entry, limit: int) fails Refused:
+    lock ref entry:
+        finish(ref entry.title)
+        entry.title += "!"
+        label(ref entry.note)
+        if len(entry.title) > limit: fail Refused(reason=entry.title)
+
+def clear(ref score: Score):
+    score = None
+
+def restart(best: shared Score, sure: bool) fails Refused:
+    lock ref best:
+        clear(ref best)
+        if not sure: fail Refused(reason="not sure")
+
+def first_score() -> Score:
+    return 12
+
+def main(stdout: Stdout):
+    shared diary = "Mon"
+    for line in [" rain", " wind and a little sun later on", " fog"]:
+        record(diary, line, limit=30) except Refused(reason): stdout.print("refused:", reason)
+        stdout.print(diary)
+    shared entry = Entry(title="Walk", note=None)
+    for limit in [20, 12, 40]:
+        retitle(entry, limit=limit) except Refused(reason): stdout.print("refused:", reason)
+        stdout.print(entry)
+    shared best = first_score()
+    for sure in [False, True]:
+        restart(best, sure=sure) except Refused(reason): stdout.print("refused:", reason)
+        stdout.print("best", best)

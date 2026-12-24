@@ -11,21 +11,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, Span};
+use fennec_syntax::{CompKind, Diagnostic, Expr, ExprKind, Span};
 
 use crate::checker::Checker;
-use crate::function::FnCx;
+use crate::function::{FnCx, Origin};
 use crate::types::Type;
 
 /// What a function waits on that calls a function value it can't follow: one held in a list or a
 /// field, say, which could be any function at all.
 const UNFOLLOWED: &str = "a function value that can't be followed";
 
-/// What to do instead, on every message about waiting inside a lock.
 /// What to do instead, on every message about a lock taken inside another.
 const TOGETHER: &str =
     "take them in one `lock`, like `lock ref a, ref b:`, so they can't be taken in opposite orders";
 
+/// What to do instead, on every message about waiting inside a lock.
 const WAIT_FIRST: &str = "do the waiting first, then take the lock: a task that waits while it holds one stops every task that wants it";
 
 /// A call made inside a lock body, to be judged once every function is checked.
@@ -51,15 +51,17 @@ pub(crate) struct Values {
     called: Vec<(String, String, Option<String>)>,
     /// What's passed for a function parameter, at each call.
     passed: Vec<Passed>,
-    /// What each arrow function waits on itself, by span.
+    /// What each arrow function waits on itself, by span, and each generator a name or a parameter
+    /// holds (see `Making`). So with `calls` below.
     waits: BTreeMap<(u32, u32), String>,
     /// The functions each arrow function calls, by span. `None` stands for a function value
     /// whose function can't be known.
     calls: BTreeMap<(u32, u32), BTreeSet<Option<String>>>,
     /// What each arrow function locks itself, by span.
     pub(crate) locks: BTreeMap<(u32, u32), String>,
-    /// Each call inside a lock to an arrow function a local name holds: its span, the name, where
-    /// it's called and the lock held.
+    /// Each call inside a lock to an arrow function a local name holds, and each read there of a
+    /// generator one holds: its span, what happens to the name, as "`go` is called", where, and
+    /// the lock held.
     local_calls: Vec<((u32, u32), String, Span, String)>,
     /// Each function parameter a nested function calls, captured from the function it's in: the
     /// nested function's key, then the parameter's, by its function's key and its name. Calling
@@ -109,10 +111,19 @@ struct Passed {
     callee: String,
     name: String,
     param: String,
+    /// What the function does with it, for messages: "calls" or "loops over".
+    does: &'static str,
     given: Given,
     span: Span,
     /// The lock held where the call is, as a message says it.
     held: Option<String>,
+}
+
+impl Passed {
+    /// What's done with it while the lock `held` is, as a message starts.
+    fn said(&self, held: &str) -> String {
+        format!("`{}` {} `{}` {held}, and ", self.name, self.does, self.param)
+    }
 }
 
 /// What a function value passed is.
@@ -125,6 +136,65 @@ enum Given {
     /// The caller's own parameter, by the caller's key and the parameter's name.
     Param(String, String),
     Unknown,
+}
+
+/// A call or a generator expression whose generator does nothing until it's looped over. What it
+/// does then is kept in `Values` by its span, as what an arrow function does is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Making {
+    /// The whole value's span.
+    key: (u32, u32),
+    runs: Runs,
+}
+
+/// What of a `Making` runs later.
+#[derive(Clone, Copy, Debug)]
+enum Runs {
+    /// A call itself, or a name read that holds a generator, but not the call's arguments, which
+    /// are worked out when it's made.
+    At(Span),
+    /// A generator expression, but for what it loops over.
+    Within(Span, Span),
+}
+
+impl Making {
+    /// What `value` may make a generator with, when it's a call or a generator expression. One of
+    /// those runs what it loops over too, when that's a generator.
+    pub(crate) fn of(value: &Expr) -> Vec<Making> {
+        let mut makings = Vec::new();
+        let (mut looped, key) = (value, key_of(value));
+        loop {
+            match &looped.kind {
+                ExprKind::Try { value, .. } => looped = value,
+                ExprKind::Comprehension { kind: CompKind::Generator, iter, .. } => {
+                    makings.push(Making { key, runs: Runs::Within(looped.span, iter.span) });
+                    looped = iter;
+                }
+                ExprKind::Call { .. } | ExprKind::Name(_) => {
+                    makings.push(Making { key, runs: Runs::At(looped.span) });
+                    return makings;
+                }
+                _ => return makings,
+            }
+        }
+    }
+
+    /// Whether what's written at `span` runs when the generator is looped over.
+    fn runs(self, span: Span) -> bool {
+        let within = |outer: Span| outer.start <= span.start && span.end <= outer.end;
+        match self.runs {
+            Runs::At(at) => span == at,
+            Runs::Within(whole, first) => within(whole) && !within(first),
+        }
+    }
+}
+
+/// What a generator that `value` makes is kept by, whatever `?` passes up from making it.
+fn key_of(value: &Expr) -> (u32, u32) {
+    match &value.kind {
+        ExprKind::Try { value, .. } => key_of(value),
+        _ => (value.span.start, value.span.end),
+    }
 }
 
 impl crate::checker::HoldsSpan for LockCall {
@@ -140,7 +210,7 @@ impl crate::checker::HoldsSpan for Values {
         let Values { called: _, passed, waits, calls, locks, local_calls, through: _, captured_arrows } =
             self;
         passed.iter().any(|passed| {
-            let Passed { callee: _, name: _, param: _, given, span, held: _ } = passed;
+            let Passed { callee: _, name: _, param: _, does: _, given, span, held: _ } = passed;
             hit(*span) || matches!(given, Given::Arrow(arrow, _) if arrow.holds_span(hit))
         }) || waits.holds_span(hit)
             || calls.holds_span(hit)
@@ -211,6 +281,109 @@ impl FnCx<'_> {
         for arrow in &self.arrows_open {
             self.checker.values.waits.entry(*arrow).or_insert_with(|| what.to_owned());
         }
+        for making in self.making.iter().filter(|making| making.runs(span)) {
+            self.checker.values.waits.entry(making.key).or_insert_with(|| what.to_owned());
+        }
+    }
+
+    /// Checks a value with what a generator it makes does kept by its span.
+    pub(crate) fn making<T>(&mut self, value: &Expr, check: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.making.len();
+        self.making.extend(Making::of(value));
+        let checked = check(self);
+        self.making.truncate(outer);
+        checked
+    }
+
+    /// Keeps the generator a name that isn't `mut` is declared with on the name's binding.
+    pub(crate) fn keep_generator(&mut self, target: &Expr, value: &Expr) {
+        let (ExprKind::Name(name), None) = (&target.kind, &self.lock) else { return };
+        let generator = match &value.kind {
+            ExprKind::Name(read) => self.local_generator(read),
+            _ => Making::of(value).first().map(|making| making.key),
+        };
+        let Some(generator) = generator else { return };
+        if !self.lookup(name).is_some_and(|(ty, _)| self.is_generator(&ty)) {
+            return;
+        }
+        if let Some(binding) = self.binding_mut(name)
+            && binding.origin == Origin::Local
+            && !binding.is_mut
+        {
+            binding.generator = Some(generator);
+        }
+    }
+
+    pub(crate) fn is_generator(&mut self, ty: &Type) -> bool {
+        matches!(self.checker.settled(ty), Type::Iterator(..))
+    }
+
+    /// Has each of `outer`, arrow functions and generators by span, do what `generator` does.
+    fn runs_generator(&mut self, generator: (u32, u32), outer: &[(u32, u32)]) {
+        let values = &mut self.checker.values;
+        for outer in outer {
+            if let Some(what) = values.waits.get(&generator).cloned() {
+                values.waits.entry(*outer).or_insert(what);
+            }
+            let calls = values.calls.get(&generator).cloned().unwrap_or_default();
+            values.calls.entry(*outer).or_default().extend(calls);
+        }
+    }
+
+    /// The generators being made that what's at `span` runs in.
+    fn made_with(&self, span: Span) -> impl Iterator<Item = (u32, u32)> {
+        self.making.iter().filter(move |making| making.runs(span)).map(|making| making.key)
+    }
+
+    /// A name holding a generator, read: whatever loops over it from here runs what's left of it,
+    /// so inside a lock it's judged as a call there is, and in an arrow function or another
+    /// generator it's something that does. A parameter's is what each caller passes.
+    pub(crate) fn note_generator_read(&mut self, name: &str, ty: &Type, span: Span) {
+        let runs_in: Vec<(u32, u32)> = self.arrows_open.iter().copied().chain(self.made_with(span)).collect();
+        if !self.report || (self.lock.is_none() && runs_in.is_empty()) || !self.is_generator(ty) {
+            return;
+        }
+        if let Some(generator) = self.local_generator(name) {
+            self.runs_generator(generator, &runs_in);
+            if let Some(held) = self.lock.clone() {
+                self.checker.values.local_calls.push((generator, format!("`{name}` runs"), span, held));
+            }
+        } else if let Some((owner, param)) = self.param_key(name)
+            && self.lock.is_some()
+        {
+            self.checker.values.called.push((owner, param, self.lock.clone()));
+        }
+    }
+
+    /// What's passed for a parameter that takes a generator, of the function whose arguments are
+    /// being matched, in the call at `call`: a generator that call makes loops over it. One that
+    /// can't be followed is left alone.
+    pub(crate) fn note_passed_generator(&mut self, param: &str, value: &Expr, call: Span) {
+        let Some(callee) = self.calling.last().cloned().filter(|callee| !callee.is_empty()) else { return };
+        if !self.report {
+            return;
+        }
+        let given = match &value.kind {
+            ExprKind::Name(name) => self
+                .local_generator(name)
+                .map(|at| Given::Arrow(at, false))
+                .or_else(|| self.param_key(name).map(|(owner, param)| Given::Param(owner, param))),
+            _ => Making::of(value).first().map(|making| Given::Arrow(making.key, true)),
+        };
+        let Some(given) = given else { return };
+        if let Given::Arrow(generator, _) = given {
+            let made: Vec<(u32, u32)> = self.made_with(call).collect();
+            self.runs_generator(generator, &made);
+        }
+        self.checker.values.passed.push(Passed {
+            name: callee.rsplit('.').next().unwrap_or_default().to_owned(),
+            callee,
+            param: param.to_owned(),
+            does: "loops over",
+            given,
+            span: value.span,
+            held: self.lock.clone(),
+        });
     }
 
     /// A function parameter, of a function's type or an optional one, read where the read isn't
@@ -262,7 +435,7 @@ impl FnCx<'_> {
             if let Some(held) = held
                 && self.report
             {
-                self.checker.values.local_calls.push((arrow, name.clone(), span, held));
+                self.checker.values.local_calls.push((arrow, format!("`{name}` is called"), span, held));
             }
             return;
         }
@@ -340,6 +513,7 @@ impl FnCx<'_> {
             callee,
             name,
             param: param.to_owned(),
+            does: "calls",
             given,
             span: value.span,
             held: self.lock.clone(),
@@ -353,10 +527,27 @@ impl FnCx<'_> {
         }
     }
 
+    /// Notes each type's own `method` that something done with a value of type `ty` runs: its `str`
+    /// when it's shown, and its `==` or `<` when it's compared, in it or anything inside it, as a list
+    /// of them is. One of a type parameter may be any type's, as a method called on one is, but for
+    /// text: a library type that shows what it holds is given that type where it's shown.
+    pub(crate) fn note_run_inside(&mut self, ty: &Type, method: &str, span: Span) {
+        let own = self.checker.program.functions.get(&self.key).is_none_or(|entry| !entry.prelude);
+        let mut keys = BTreeSet::new();
+        self.checker.own_methods_inside(ty, method, own || method != "str", &mut Vec::new(), &mut keys);
+        for key in keys {
+            self.checker.own_callers.entry(key.clone()).or_default().insert(self.key.clone());
+            self.note_lock_call(&key, method, span);
+        }
+    }
+
     /// Keeps a call made inside a lock body, for when every function's waits are known.
     pub(crate) fn note_lock_call(&mut self, callee: &str, name: &str, span: Span) {
         for arrow in &self.arrows_open {
             self.checker.values.calls.entry(*arrow).or_default().insert(Some(callee.to_owned()));
+        }
+        for making in self.making.iter().filter(|making| making.runs(span)) {
+            self.checker.values.calls.entry(making.key).or_default().insert(Some(callee.to_owned()));
         }
         if let Some(held) = self.lock.clone()
             && self.report
@@ -372,6 +563,47 @@ impl FnCx<'_> {
 }
 
 impl Checker {
+    /// The keys of each program type's own `method` in `ty` or anything inside it, for
+    /// `note_run_inside`. One that has its own runs that, and whatever it does with what it holds.
+    fn own_methods_inside(
+        &mut self,
+        ty: &Type,
+        method: &str,
+        params: bool,
+        seen: &mut Vec<String>,
+        keys: &mut BTreeSet<String>,
+    ) {
+        let ty = self.settled(ty);
+        for child in ty.children() {
+            self.own_methods_inside(child, method, params, seen, keys);
+        }
+        let owner = match &ty {
+            Type::Param(_) if params => {
+                keys.insert(format!("*.{method}"));
+                return;
+            }
+            Type::Named(owner) | Type::Generic(owner, _) if !seen.contains(owner) => owner.clone(),
+            _ => return,
+        };
+        seen.push(owner.clone());
+        if let Some((key, entry)) = self.program.method(&owner, method) {
+            if !entry.prelude {
+                keys.insert(key);
+            }
+            return;
+        }
+        let Some(info) = self.program.type_info(&owner) else { return };
+        let mut fields: Vec<(Option<String>, String)> =
+            info.def.fields.iter().map(|field| (None, field.name.clone())).collect();
+        for case in &info.def.cases {
+            fields.extend(case.fields.iter().map(|field| (Some(case.name.clone()), field.name.clone())));
+        }
+        for (case, field) in fields {
+            let held = self.field_type(&owner, case.as_deref(), &field);
+            self.own_methods_inside(&held, method, false, seen, keys);
+        }
+    }
+
     /// Notes that the function `key` takes a lock itself: a nested function by its own key, so it's
     /// counted where it's called, not wherever the function around it is.
     pub(crate) fn note_takes_lock(&mut self, key: &str, what: &str) {
@@ -429,28 +661,44 @@ impl Checker {
         let values = std::mem::take(&mut self.values);
         let (called, locked) = params_called(&values, &self.lock_calls, &self.own_callers);
         self.handed_on_by_value(&values, &called);
+        // What runs inside a lock with nothing wrong of its own, by span: a generator runs the
+        // function values given to the call that made it, which are judged after.
+        let mut runs: Vec<((u32, u32), &str)> = Vec::new();
         for passed in &values.passed {
             let target = (passed.callee.clone(), passed.param.clone());
-            let held = locked
-                .get(&target)
-                .cloned()
-                .or_else(|| passed.held.clone().filter(|_| called.contains(&target)));
+            let held =
+                locked.get(&target).or_else(|| passed.held.as_ref().filter(|_| called.contains(&target)));
             let Some(held) = held else { continue };
             // An arrow function written inside a lock was checked as running there.
             if matches!(passed.given, Given::Arrow(_, true)) && passed.held.is_some() {
                 continue;
             }
-            let said = format!("`{}` calls `{}` {held}, and ", passed.name, passed.param);
-            if let Some(problem) =
-                self.verdict(&values, &passed.given, waiting, locking).problem(&said, passed.span)
-            {
+            let verdict = self.verdict(&values, &passed.given, waiting, locking);
+            if let Some(problem) = verdict.problem(&passed.said(held), passed.span) {
                 self.diagnostics.push(problem);
+            } else if let Given::Arrow(at, _) = passed.given {
+                runs.push((at, held));
             }
         }
-        for (arrow, name, span, held) in &values.local_calls {
-            let said = format!("`{name}` is called {held}, and ");
+        for (arrow, does, span, held) in &values.local_calls {
+            let said = format!("{does} {held}, and ");
             let verdict = self.verdict(&values, &Given::Arrow(*arrow, false), waiting, locking);
             if let Some(problem) = verdict.problem(&said, *span) {
+                self.diagnostics.push(problem);
+            } else {
+                runs.push((*arrow, held));
+            }
+        }
+        for passed in &values.passed {
+            let target = (passed.callee.clone(), passed.param.clone());
+            if passed.held.is_some() || locked.contains_key(&target) || !called.contains(&target) {
+                continue;
+            }
+            let Some((_, held)) = runs.iter().find(|(at, _)| within_arrow(*at, passed.span)) else {
+                continue;
+            };
+            let verdict = self.verdict(&values, &passed.given, waiting, locking);
+            if let Some(problem) = verdict.problem(&passed.said(held), passed.span) {
                 self.diagnostics.push(problem);
             }
         }

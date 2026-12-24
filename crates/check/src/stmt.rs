@@ -509,8 +509,10 @@ impl FnCx<'_> {
         for counting in ["len", "is_live"] {
             if let Some((counted, _)) = self.checker.program.method(name, counting) {
                 let _ = self.method_signature(&ty, &counted);
+                self.note_lock_call(&counted, counting, span);
             }
         }
+        self.note_lock_call(&key, "[]", span);
         self.method_signature(&ty, &key).map(|signature| signature.returns)
     }
 
@@ -879,7 +881,7 @@ impl FnCx<'_> {
             self.discarded.insert((value.span.start, value.span.end));
         }
         let reported = self.reported;
-        self.assign(target, op, value, declare_mut, ty);
+        self.making(value, |cx| cx.assign(target, op, value, declare_mut, ty));
         if discarded {
             self.discarded.remove(&(value.span.start, value.span.end));
         }
@@ -888,6 +890,7 @@ impl FnCx<'_> {
             self.kept_as_a_value(target, value);
         }
         self.keep_function_value(target, value);
+        self.keep_generator(target, value);
         self.note_function_value(target, value);
     }
 
@@ -950,6 +953,11 @@ impl FnCx<'_> {
         let mut around = false;
         for name in reads.iter().filter(|name| !own.contains(name)) {
             let Some((ty, _)) = self.lookup(name) else { continue };
+            // A generator from around it is run wherever the nested function is, if it loops over it.
+            if let Some(generator) = self.local_generator(name) {
+                self.checker.values.captured_arrows.push((key.to_owned(), generator));
+                continue;
+            }
             if !self.checker.holds_function_value(&ty, &mut Vec::new()) {
                 continue;
             }
@@ -1001,6 +1009,7 @@ impl FnCx<'_> {
             stands_at: Vec::new(),
             arrow: None,
             alias: None,
+            generator: None,
         });
         let report = self.report;
         let inherited = self.generics.clone();

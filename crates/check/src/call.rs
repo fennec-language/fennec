@@ -543,7 +543,8 @@ impl FnCx<'_> {
             if followed {
                 self.direct_read = Some((arg.value.span.start, arg.value.span.end));
             }
-            let ty = self.arg_as(arg, &receives, found.map(|(_, param)| &param.ty));
+            let ty =
+                self.making(&arg.value, |cx| cx.arg_as(arg, &receives, found.map(|(_, param)| &param.ty)));
             self.direct_read = outer;
             let gives_nothing = self.needs_a_value("this argument would be", &arg.value);
             let ty = if gives_nothing { Type::Unknown } else { ty };
@@ -554,10 +555,12 @@ impl FnCx<'_> {
             {
                 self.note_lent(&arg.value, &callee);
             }
-            if let Some((_, param)) = found
-                && self.takes_function(&param.ty)
-            {
-                self.note_passed_function(&param.name, &arg.value);
+            if let Some((_, param)) = found {
+                if self.takes_function(&param.ty) {
+                    self.note_passed_function(&param.name, &arg.value);
+                } else if self.is_generator(&param.ty) {
+                    self.note_passed_generator(&param.name, &arg.value, span);
+                }
             }
             let Some((at, param)) = found else {
                 let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
@@ -779,12 +782,13 @@ impl FnCx<'_> {
     /// argument.
     pub(crate) fn call_operator(&mut self, receiver: &Type, key: &str, arg: &Type, span: Span) -> Type {
         self.note_operator(key, span, [receiver, arg]);
+        self.note_lock_call(key, operator_of(key), span);
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, arg, span);
         }
         let declared = self.checker.declared_params(key);
-        let operator = key.rsplit('.').next().unwrap_or(key).to_owned();
+        let operator = operator_of(key).to_owned();
         for (param, given) in declared.iter().zip([receiver, arg]) {
             self.maker_given(&operator, param, given, span);
         }
@@ -831,6 +835,7 @@ impl FnCx<'_> {
         let Type::Param(name) = left else { return None };
         let (_, def) = self.bound_method(name, method)?;
         self.note_interface_operator(method, span, [left, right]);
+        self.note_run_inside(left, method, span);
         let signature = self.interface_method(&def, left);
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, right, span);
@@ -2186,4 +2191,10 @@ fn left_out(shown: &str, field: &str, (asked, fields): (Option<&str>, usize), sp
         None => pass,
     };
     Diagnostic::new(format!("`{shown}` needs a value for `{field}`"), span).with_help(help)
+}
+
+/// The operator a type's method by `key` is, as `+` for `Vec.+`.
+fn operator_of(key: &str) -> &str {
+    let written = key.split(crate::extend::OTHER_RIGHT).next().unwrap_or(key);
+    written.rsplit('.').next().unwrap_or(written)
 }

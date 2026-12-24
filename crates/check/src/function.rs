@@ -45,6 +45,9 @@ pub(crate) struct Binding {
     /// The function parameter, by its function's key and its name, a name that isn't `mut` was
     /// declared holding, as `job = work`: calling the name calls the parameter (see `param_key`).
     pub(crate) alias: Option<(String, String)>,
+    /// The generator, by span, a name that isn't `mut` was declared holding, as `found = matching()`
+    /// or `found = (... for ...)`: looping over the name runs it (see `local_generator`).
+    pub(crate) generator: Option<(u32, u32)>,
 }
 
 /// Where a name came from, for explaining how to make it changeable.
@@ -190,6 +193,9 @@ pub(crate) struct FnCx<'c> {
     /// The arrow functions being checked, innermost last, by span: what each waits on and calls
     /// is kept for wherever it's called.
     pub(crate) arrows_open: Vec<(u32, u32)>,
+    /// The values being checked that a name or a parameter will hold, innermost last, that may make
+    /// a generator: what each does is kept by its span, for wherever it's looped over.
+    pub(crate) making: Vec<crate::waits::Making>,
     /// The arrow `with launch(...)` is given, while it's checked: its call's failure is the task's
     /// own, as `except` takes one, so it's written with no `?`.
     pub(crate) task_arrow: Option<(u32, u32)>,
@@ -288,6 +294,7 @@ impl<'c> FnCx<'c> {
             kept_generators: 0,
             looped_here: Vec::new(),
             arrows_open: Vec::new(),
+            making: Vec::new(),
             task_arrow: None,
             calling: Vec::new(),
             direct_read: None,
@@ -1124,6 +1131,7 @@ impl<'c> FnCx<'c> {
                 stands_at: Vec::new(),
                 arrow: None,
                 alias: None,
+                generator: None,
             },
             at,
         );
@@ -1150,6 +1158,7 @@ impl<'c> FnCx<'c> {
             stands_at: Vec::new(),
             arrow: None,
             alias: None,
+            generator: None,
         };
         self.declare_with(binding, at);
     }
@@ -1332,6 +1341,13 @@ impl<'c> FnCx<'c> {
         (matches!(binding.origin, Origin::Local | Origin::Captured) && !binding.is_mut)
             .then_some(binding.arrow)
             .flatten()
+    }
+
+    /// The generator the local name in sight was declared with, by span, when it isn't `mut`, as
+    /// `local_arrow` finds an arrow function.
+    pub(crate) fn local_generator(&self, name: &str) -> Option<(u32, u32)> {
+        let bindings = self.scopes.iter().rev().flat_map(|scope| scope.bindings.iter().rev());
+        bindings.into_iter().find(|binding| binding.name == name)?.generator
     }
 
     /// The function parameter the name in sight is, by its function's key and its name: a

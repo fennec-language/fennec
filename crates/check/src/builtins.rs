@@ -1116,6 +1116,7 @@ impl FnCx<'_> {
             item => item,
         };
         self.asks_for_own_order(name, &item, false);
+        self.note_run_inside(&item, "<", span);
         if item.is_known()
             && let Err((why, fix)) = self.fits_bound(&item, "Ordered")
         {
@@ -1160,6 +1161,7 @@ impl FnCx<'_> {
             return;
         }
         self.asks_for_own_order(name, &gives, true);
+        self.note_run_inside(&gives, "<", at);
         if gives == Type::Unit {
             let message = format!("`{name}` compares what `key=` gives with `<`, but it gives nothing");
             let help = "give back what to compare, as `key=(item) => item.name`";

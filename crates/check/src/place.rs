@@ -452,6 +452,7 @@ impl FnCx<'_> {
             stands_at: Vec::new(),
             arrow: None,
             alias: None,
+            generator: None,
         };
         self.declare_with(binding, at);
         self.record(at, &self.checker.settled(&ty));
@@ -642,6 +643,9 @@ impl FnCx<'_> {
     fn set_index(&mut self, object: &Expr, index: &Expr, given: Given<'_>) -> Type {
         let ty = self.expr(object);
         let Some(signature) = self.set_index_signature(&ty) else { return Type::Unknown };
+        if let Some((key, _)) = ty.type_name().and_then(|name| self.checker.program.method(name, "[]=")) {
+            self.note_lock_call(&key, "[]=", index.span);
+        }
         if signature.params.first().is_some_and(|param| param.is_mut) {
             self.mut_place(object, "`[]=` changes its value, so call it on something held in a mut name");
         }

@@ -527,6 +527,7 @@ impl FnCx<'_> {
         }
         if !outer && let Some((ty, _)) = self.lookup(name) {
             self.note_function_read(name, span);
+            self.note_generator_read(name, &ty, span);
             // A generator that can fail passes its failure up from where it's looped over, so only
             // the function that made it, and counts its failure, may loop over it: not one around
             // it, from a name that is one or that holds one in a list, a tuple or a struct.
@@ -800,6 +801,7 @@ impl FnCx<'_> {
             self.error(unhandled_result(span));
         } else if !self.own_equality(left, right, op, span, right_span) {
             self.comparable(left, right, op, span);
+            self.note_run_inside(left, "==", span);
         }
         Type::Bool
     }
@@ -1030,6 +1032,7 @@ impl FnCx<'_> {
         if self.compares_handle("`in`", (&settled, &settled), (span, span)) {
             return;
         }
+        self.note_run_inside(&settled, "==", span);
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let convert = match (&held, item) {
@@ -1054,6 +1057,7 @@ impl FnCx<'_> {
             self.call_operator(left, &key, right, right_span);
             return;
         }
+        self.note_run_inside(left, "<", span);
         if let Type::Param(name) = left
             && !self.is_ordered(left)
         {
@@ -1485,6 +1489,7 @@ impl FnCx<'_> {
     fn iterated(&mut self, ty: &Type, span: Span) -> Type {
         let name = ty.type_name().unwrap_or_default();
         if let Some((key, _)) = self.checker.program.method(name, "iter") {
+            self.note_lock_call(&key, "iter", span);
             return match self.method_signature(ty, &key).map(|signature| signature.returns) {
                 Some(Type::List(item) | Type::Iterator(item, _)) => *item,
                 Some(Type::Unknown) | None => Type::Unknown,

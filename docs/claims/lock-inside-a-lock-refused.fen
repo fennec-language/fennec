@@ -1,5 +1,6 @@
 # A `lock` inside another `lock` is a compile error, however many calls down it's taken, through
-# an interface too, where the error names the implementation that takes the lock.
+# an interface too, where the error names the implementation that takes the lock. A type's own
+# operator is a call, and a generator's body runs where it's looped over.
 interface Counter:
     def count(self) -> int
 
@@ -17,6 +18,16 @@ def read(count: shared int) -> int:
 def deeper(count: shared int) -> int:
     return read(count)
 
+struct Purse:
+    held: shared int
+
+    def +(self, more: int) -> int:
+        return more + read(self.held)
+
+def readings(count: shared int) -> Iterator[int]:
+    for _ in range(3):
+        yield read(count)
+
 def through[T: Counter](counter: T, total: shared int):
     lock total as ref n:
         n += counter.count()
@@ -32,6 +43,14 @@ def main(stdout: Stdout):
     lock first as ref a:
         a += deeper(second)
         # error: `deeper` takes `count`'s lock while `a` is locked
+    purse = Purse(held=second)
+    lock first as ref a:
+        a = purse + 1
+        # error: `+` takes `count`'s lock while `a` is locked
+    each = readings(second)
+    lock first as ref a:
+        a = sum(each)
+        # error: `each` runs while `a` is locked, and this takes `count`'s lock
     through(Shared(held=first), second)
     lock first, second as ref a, b:
         a += b

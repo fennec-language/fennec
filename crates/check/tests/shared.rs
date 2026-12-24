@@ -1596,3 +1596,139 @@ fn a_task_cant_take_a_function_that_captures_a_generator() {
     let items = "    items = list(g)\n    step: () -> int = () => sum(items)\n";
     assert_eq!(problems(&around(items)), Vec::<String>::new());
 }
+
+/// Two shared numbers, `count` and `held`, a function that takes `count`'s lock, and a type whose
+/// own methods all do.
+const TALLY: &str = "def act(count: shared int) -> int:
+    lock count as ref now:
+        now += 1
+        return now
+
+struct Tally:
+    count: shared int
+    size: int
+
+    def count_now(self) -> int: return act(self.count)
+    def ==(self, other: Tally) -> bool: return act(self.count) == 1
+    def <(self, other: Tally) -> bool: return act(self.count) == act(other.count)
+    def +(self, other: Tally) -> int: return act(self.count)
+    def [](self, at: int) -> int: return at + act(self.count)
+    def []=(ref self, at: int, given: int): _ = act(self.count) + at + given
+    def in(self, at: int) -> bool: return at == act(self.count)
+    def iter(self) -> Iterator[int]:
+        yield act(self.count)
+
+struct Pair:
+    left: Tally
+
+def readings(count: shared int) -> Iterator[int]:
+    yield act(count)
+
+def numbers(top: int) -> Iterator[int]:
+    for each in range(top): yield each
+
+def doubled(items: Iterator[int]) -> Iterator[int]:
+    for each in items: yield each * 2
+
+def mapped(items: list[int], call: (int) -> int) -> Iterator[int]:
+    for each in items: yield call(each)
+
+def into(items: Iterator[int], held: shared int):
+    lock held as ref now:
+        for each in items: now += each
+
+def main():
+    shared count = 0
+    shared held = 0
+    mut one = Tally(count=count, size=1)
+    two = Tally(count=count, size=1)
+";
+
+/// The first thing wrong with `lines` at the end of `main` in `TALLY`'s program.
+fn tallied(lines: &str) -> Option<String> {
+    let lines: String = lines.lines().map(|line| format!("    {line}\n")).collect();
+    problems(&format!("{TALLY}{lines}")).into_iter().next()
+}
+
+/// A type's own operators, and what runs them, as `sorted` does its `<`, are calls: one that takes
+/// a lock is refused inside another, and so is one of a value inside what's compared.
+#[test]
+fn an_operator_that_takes_a_lock_is_refused_inside_one() {
+    let ways = [
+        ("+", "n += one + two"),
+        ("[]", "n += one[1]"),
+        ("[]=", "one[1] = 2"),
+        ("in", "n = 1 if 1 in one else 2"),
+        ("iter", "for each in one: n += each"),
+        ("<", "n = 1 if one >= two else 2"),
+        ("<", "n = 1 if [one] < [two] else 2"),
+        ("<", "n = len(sorted([one, two]))"),
+        ("<", "n = max([one, two]).size"),
+        ("<", "n = min(one, two).size"),
+        ("<", "mut both = [one, two]\n    both.sort()\n    n = len(both)"),
+        ("<", "n = len(sorted([1, 2], key=_ => two))"),
+    ];
+    for (operator, way) in ways {
+        let said = tallied(&format!("lock held as ref n:\n    {way}"));
+        let expected = format!("`{operator}` takes `count`'s lock while `n` is locked");
+        assert!(said.as_ref().is_some_and(|said| said.starts_with(&expected)), "{way}: {said:?}");
+        assert_eq!(
+            tallied(&format!("mut n = 0\n{}\n_ = n + one.count_now()", way.replace("\n    ", "\n"))),
+            None,
+            "{way}"
+        );
+    }
+}
+
+/// `==` too, where a type with its own is compared or looked for. One that holds a
+/// `shared` value isn't compared at all, so this one waits.
+#[test]
+fn an_equality_that_waits_is_refused_inside_a_lock() {
+    for way in ["one == two", "one != two", "one in [two]"] {
+        let program = |lock: &str, indent: &str| {
+            format!(
+                "struct Slow:\n    clock: Clock\n\n    def ==(self, other: Slow) -> bool:\n        self.clock.sleep(1ms)\n        return True\n\n\
+                 def main(stdout: Stdout, clock: Clock):\n    shared held = 0\n    one = Slow(clock=clock)\n    two = Slow(clock=clock)\n{lock}    {indent}stdout.print({way})\n    lock held: stdout.print(held)\n"
+            )
+        };
+        let said = problems(&program("    lock held:\n", "    "));
+        assert!(
+            said.len() == 1 && said[0].starts_with("`==` waits on `Clock.sleep` while `held` is locked"),
+            "{way}: {said:?}"
+        );
+        assert_eq!(problems(&program("", "")), [""; 0], "{way}");
+    }
+}
+
+/// A generator does nothing where it's made, and its body runs where it's looped over: inside a
+/// lock, whatever a name or a parameter holding one does is judged as a call there is, and what's
+/// worked out when it was made isn't.
+#[test]
+fn a_generator_that_takes_a_lock_isnt_looped_over_inside_one() {
+    let refused = [
+        "late = readings(count)\nlock held as ref n: n = sum(late)",
+        "late = (act(count) for _ in range(2))\nlock held as ref n: n = sum(late)",
+        "late = readings(count)\nlater = (each for each in late)\nlock held as ref n: n = sum(later)",
+        "late = doubled(doubled(readings(count)))\nlock held as ref n: n = sum(late)",
+        "late = mapped([1], each => each + act(count))\nlock held as ref n: n = sum(late)",
+        "late = readings(count)\nadd = () => sum(late)\nlock held as ref n: n = add()",
+        "late = readings(count)\ndef add() -> int: return sum(late)\nlock held as ref n: n = add()",
+        "late = readings(count)\ninto(late, held)",
+        "into(doubled(readings(count)), held)",
+    ];
+    for way in refused {
+        let said = tallied(way);
+        assert!(said.as_ref().is_some_and(|said| said.contains("takes `count`'s lock")), "{way}: {said:?}");
+    }
+    let fine = [
+        "late = numbers(act(count))\nlock held as ref n: n = sum(late)",
+        "late = (each for each in numbers(act(count)))\nlock held as ref n: n = sum(late)",
+        "late = numbers(1 + sum(readings(count)))\nlock held as ref n: n = sum(late)",
+        "late = mapped([act(count)], each => each + 1)\nlock held as ref n: n = sum(late)",
+        "all = list(readings(count))\nlock held as ref n: n = sum(all)",
+        "into(doubled(numbers(act(count))), held)",
+    ];
+    for way in fine {
+        assert_eq!(tallied(way), None, "{way}");
+    }
+}

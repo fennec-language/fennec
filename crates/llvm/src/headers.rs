@@ -1774,9 +1774,9 @@ done:
     }
 
     /// `bytes_text(data, start, end)`: the text in those bytes of `data`, which a format has
-    /// checked are inside it. A short run of ASCII is made inline straight from the bytes, with
-    /// nothing to allocate, and anything else by the runtime, which checks it's UTF-8 and gives
-    /// the empty text when it isn't.
+    /// checked are inside it. A short run is put together as an inline header, whose words show
+    /// whether it's all ASCII, and one that isn't is kept only if the runtime finds it's UTF-8. A
+    /// longer run is the runtime's to make. Bytes that aren't UTF-8 give the empty text.
     pub(crate) fn bytes_text(
         &mut self,
         dest: fennec_ir::LocalId,
@@ -1788,42 +1788,37 @@ done:
         let (size, short) = (self.temp(), self.temp());
         self.line(&format!("{size} = sub i64 {end}, {start}"));
         self.line(&format!("{short} = icmp ule i64 {size}, 23"));
-        let base = self.offset(&data, fennec_rt::embed::bytes::DATA_OFFSET);
-        let at = self.temp();
-        self.line(&format!("{at} = getelementptr inbounds i8, ptr {base}, i64 {start}"));
-        let (head, body, tail, fast, slow, done) = (
-            self.label("run_ascii"),
-            self.label("run_byte"),
-            self.label("run_checked"),
+        let (fast, wide, slow, done) = (
             self.label("run_inline"),
+            self.label("run_wide"),
             self.label("run_runtime"),
             self.label("run_done"),
         );
-        let before = self.current.clone();
-        self.line(&format!("br i1 {short}, label %{head}, label %{slow}"));
-        // Every byte under 128, or-ed together, is under 128.
-        self.start_block(&head);
-        let (step, seen, more, next, joined) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{step} = phi i64 [ 0, %{before} ], [ {next}, %{body} ]"));
-        self.line(&format!("{seen} = phi i64 [ 0, %{before} ], [ {joined}, %{body} ]"));
-        self.line(&format!("{more} = icmp ult i64 {step}, {size}"));
-        self.line(&format!("br i1 {more}, label %{body}, label %{tail}"));
-        self.start_block(&body);
-        let (place, byte, wide) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{place} = getelementptr inbounds i8, ptr {at}, i64 {step}"));
-        self.line(&format!("{byte} = load i8, ptr {place}"));
-        self.line(&format!("{wide} = zext i8 {byte} to i64"));
-        self.line(&format!("{joined} = or i64 {seen}, {wide}"));
-        self.line(&format!("{next} = add i64 {step}, 1"));
-        self.line(&format!("br label %{head}"));
-        self.start_block(&tail);
-        let ascii = self.temp();
-        self.line(&format!("{ascii} = icmp ult i64 {seen}, 128"));
-        self.line(&format!("br i1 {ascii}, label %{fast}, label %{slow}"));
+        self.line(&format!("br i1 {short}, label %{fast}, label %{slow}"));
         self.start_block(&fast);
+        let base = self.offset(&data, fennec_rt::embed::bytes::DATA_OFFSET);
+        let at = self.temp();
+        self.line(&format!("{at} = getelementptr inbounds i8, ptr {base}, i64 {start}"));
         let piece = self.inline_from(&at, &size);
+        // Each byte's top bit, set in none that's ASCII; the last word's own top byte is the tag.
+        let [a, b, c] = self.header_words(&piece);
+        let (some, held, all, high, ascii) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{some} = or i64 {a}, {b}"));
+        self.line(&format!("{held} = and i64 {c}, {}", u64::MAX >> 8));
+        self.line(&format!("{all} = or i64 {some}, {held}"));
+        self.line(&format!("{high} = and i64 {all}, {}", i64::from_ne_bytes([0x80; 8])));
+        self.line(&format!("{ascii} = icmp eq i64 {high}, 0"));
         let fast_end = self.current.clone();
+        self.line(&format!("br i1 {ascii}, label %{done}, label %{wide}"));
+        self.start_block(&wide);
+        self.declare("declare i8 @fennec_inline_is_text(i64, i64, i64) nounwind");
+        let (said, is_text, checked) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{said} = call i8 @fennec_inline_is_text(i64 {a}, i64 {b}, i64 {c})"));
+        self.line(&format!("{is_text} = icmp ne i8 {said}, 0"));
+        let empty = [0, 0, i64::MIN].map(|word| format!("i64 {word}")).join(", ");
+        self.line(&format!("{checked} = select i1 {is_text}, {HEADER} {piece}, {HEADER} [{empty}]"));
+        let wide_end = self.current.clone();
         self.line(&format!("br label %{done}"));
         self.start_block(&slow);
         self.declare("declare ptr @fennec_bytes_text_part(ptr, i64, i64) nounwind");
@@ -1834,7 +1829,9 @@ done:
         self.line(&format!("br label %{done}"));
         self.start_block(&done);
         let result = self.temp();
-        self.line(&format!("{result} = phi {HEADER} [ {piece}, %{fast_end} ], [ {other}, %{slow_end} ]"));
+        self.line(&format!(
+            "{result} = phi {HEADER} [ {piece}, %{fast_end} ], [ {checked}, %{wide_end} ], [ {other}, %{slow_end} ]"
+        ));
         self.assign(dest, &result)
     }
 

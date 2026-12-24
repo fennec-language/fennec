@@ -255,6 +255,15 @@ pub(super) fn bytes_of<'a>(state: &'a State, words: &'a [u64; 3]) -> (&'a [u64],
     }
 }
 
+/// `fennec_inline_is_text(a, b, c)`: whether the bytes in an inline header, put there from a run of
+/// bytes, are UTF-8.
+pub extern "C" fn inline_is_text(a: u64, b: u64, c: u64) -> i8 {
+    let words = [a, b, c];
+    let bytes = words.map(u64::to_le_bytes);
+    let held = bytes.as_flattened().get(..inline_length(&words)).unwrap_or_default();
+    i8::from(std::str::from_utf8(held).is_ok())
+}
+
 /// `fennec_text_contains(text, part)`: `part in text` for two headers, each three words, which
 /// copies neither.
 pub extern "C" fn contains(t0: u64, t1: u64, t2: u64, p0: u64, p1: u64, p2: u64) -> i8 {
@@ -716,6 +725,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An inline header's bytes are UTF-8 or not by the bytes it says it has: a character cut short
+    /// is no text, wherever in the three words it is, and what's past the length isn't looked at.
+    #[test]
+    fn an_inline_header_is_text_only_when_its_bytes_are_utf8() {
+        let is_text = |bytes: &[u8]| {
+            let [a, b, c] = super::inline(bytes);
+            super::inline_is_text(a, b, c) == 1
+        };
+        for before in 0..=19 {
+            let text = "a".repeat(before) + "😀";
+            assert!(is_text(text.as_bytes()), "{text:?}");
+            for cut in 1..4 {
+                let short = text.as_bytes().get(..text.len() - cut).unwrap();
+                assert!(!is_text(short), "{text:?} without its last {cut} bytes");
+            }
+        }
+        assert!(is_text(b""));
+        let [a, b, c] = super::inline(b"ab");
+        assert_eq!(super::inline_is_text(a | 0xff << 16, b, c), 1, "a byte past the end counted");
     }
 
     /// Text that isn't ASCII, at every length in bytes a prefix of it has up to 32,

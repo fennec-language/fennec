@@ -1681,6 +1681,67 @@ fn an_operator_that_takes_a_lock_is_refused_inside_one() {
     }
 }
 
+/// Showing a `shared` value takes its lock, so nothing called inside a lock does: not a function,
+/// an arrow function, a generator, or a generic one given something that holds one.
+#[test]
+fn what_shows_a_shared_value_isnt_called_inside_a_lock() {
+    let program = |call: &str, inside: bool| {
+        let indent = if inside { "lock gate as ref held:\n        held += 1\n        " } else { "" };
+        [
+            "struct Kit:\n    count: shared int\n    size: int\n\n",
+            "struct Box[T]:\n    item: T\n\n    def text(self) -> str: return f\"{self.item}\"\n    def size(self) -> int: return 1\n\n",
+            "struct Named:\n    count: shared int\n\n    def str(self, ref out: StrWriter): out.write(\"named\")\n\n",
+            "struct Reads:\n    count: shared int\n\n    def str(self, ref out: StrWriter):\n        lock self.count as now: out.write(str(now))\n\n",
+            "def plain(count: shared int) -> str: return f\"{count}\"\n\n",
+            "def deep(count: shared int) -> str: return plain(count)\n\n",
+            "def shown[T](given: T) -> str: return f\"{given}\"\n\n",
+            "def shown_deep[T](given: T) -> str: return shown([given])\n\n",
+            "def same[T](given: T) -> T: return given\n\n",
+            "def run(go: () -> str) -> str: return go()\n\n",
+            "def under[T](given: T, gate: shared int) -> str:\n    lock gate as ref held:\n        held += 1\n        return shown(given)\n\n",
+            "def texts(kit: Kit) -> Iterator[str]:\n    yield f\"{kit}\"\n\n",
+            "def main(stdout: Stdout):\n    shared count = 1\n    shared gate = 1\n    kit = Kit(count=count, size=1)\n    named = Named(count=count)\n    reads = Reads(count=count)\n    later = () => f\"{count}\"\n    ",
+            indent,
+            "stdout.print(",
+            call,
+            ")\n    stdout.print(kit, named, reads, later(), under(1, gate))\n",
+        ]
+        .concat()
+    };
+    for call in [
+        "plain(count)",
+        "deep(count)",
+        "shown(kit)",
+        "shown_deep(kit)",
+        "shown(Box(item=kit))",
+        "shown(reads)",
+        "Box(item=kit).text()",
+        "run(() => plain(count))",
+        "run(() => shown(kit))",
+        "run(later)",
+        "later()",
+        "\", \".join(texts(kit))",
+    ] {
+        assert_eq!(problems(&program(call, false)), Vec::<String>::new(), "{call}");
+        let said = problems(&program(call, true));
+        assert!(said.iter().any(|said| said.contains("while `held` is locked")), "{call}: {said:?}");
+    }
+    for call in [
+        "shown(1)",
+        "shown([kit.size])",
+        "Box(item=1).text()",
+        "Box(item=kit).size()",
+        "same(kit).size",
+        "shown(named)",
+    ] {
+        assert_eq!(problems(&program(call, true)), Vec::<String>::new(), "{call}");
+    }
+    for call in ["under(kit, gate)", "under([count], gate)", "under(reads, gate)"] {
+        let said = problems(&program(call, false));
+        assert!(said.iter().any(|said| said.contains("while `held` is locked")), "{call}: {said:?}");
+    }
+}
+
 /// `==` too, where a type with its own is compared or looked for. One that holds a
 /// `shared` value isn't compared at all, so this one waits.
 #[test]

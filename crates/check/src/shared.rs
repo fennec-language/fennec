@@ -102,7 +102,7 @@ impl Checker {
     /// Whether a type is, or anything inside it is, what `found` says: a type it gives nothing for
     /// is looked inside, its arguments and then its fields. `seen` holds the types looked inside, each
     /// once: a type can hold itself, and one held in many places has nothing new there.
-    fn type_holds(
+    pub(crate) fn type_holds(
         &mut self,
         ty: &Type,
         found: &dyn Fn(&Checker, &Type) -> Option<bool>,
@@ -702,6 +702,7 @@ impl FnCx<'_> {
     /// holds under its lock, which a lock body can't take, as one its own thread holds would never
     /// come free.
     pub(crate) fn shown_in_lock(&mut self, ty: &Type, how: &str, at: Span) -> bool {
+        self.note_shown(ty, at);
         let Some(held) = self.lock.clone() else { return false };
         let ty = self.checker.settled(ty);
         if !self.checker.shows_shared(&ty, &mut Vec::new()) {
@@ -743,9 +744,6 @@ impl FnCx<'_> {
     /// A failed `assert` that compares shows each side, which inside a lock body can't hold a
     /// `shared` value. `==` and `!=` are refused everywhere on one.
     pub(crate) fn assert_shown_in_lock(&mut self, cond: &Expr) {
-        if self.lock.is_none() {
-            return;
-        }
         let ExprKind::Binary { op, lhs, rhs } = &cond.kind else { return };
         if matches!(op, fennec_syntax::BinOp::Eq | fennec_syntax::BinOp::NotEq) {
             return;

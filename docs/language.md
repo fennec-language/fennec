@@ -632,7 +632,7 @@ def main(stdout: Stdout):
   What it holds would be read under its lock, and the answer would be old by the time it's used. <!-- claim: what-holds-would-read-under -->
   Compare where it's true, inside the lock, as `lock ana, ben:` then `ana == ben`. <!-- claim: compare-where-true-inside-lock -->
   To ask whether two are the same one, compare the keys or `Id`s they were found by. <!-- claim: ask-whether-two-same-one -->
-- Inside a lock body nothing shows a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
+- Inside a lock body, and in what it calls, nothing shows a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
   Use the name the lock gives, or do it after the block. <!-- claim: use-name-lock-gives-after -->
 - Its memory is freed when the last holder lets go, with no cleanup code. <!-- claim: memory-freed-when-last-holder -->
 

@@ -276,7 +276,7 @@ fn types_given(
 
 /// The function whose own type parameter `param` is, seen from `function`: a nested function's
 /// parameter from the function around it is that one's, however deep.
-fn declaring(checker: &crate::checker::Checker, function: &str, param: &str) -> String {
+pub(crate) fn declaring(checker: &crate::checker::Checker, function: &str, param: &str) -> String {
     let mut key = function;
     while let Some(entry) = checker.program.functions.get(key)
         && entry.inherited.iter().any(|generic| generic.name == param)

@@ -25,6 +25,18 @@ const UNFOLLOWED: &str = "a function value that can't be followed";
 const TOGETHER: &str =
     "take them in one `lock`, like `lock ref a, ref b:`, so they can't be taken in opposite orders";
 
+/// What a function that shows a `shared` value takes, as a message says it.
+const SHOWN: &str = "the lock of a `shared` value it shows";
+
+/// What to do instead of taking the lock `what` inside another.
+fn instead_of_taking(what: &str) -> &'static str {
+    if what == SHOWN {
+        "a `shared` value is shown under its lock, which a lock body can't take again: show it after the block, or show what the lock's name holds"
+    } else {
+        TOGETHER
+    }
+}
+
 /// What to do instead, on every message about waiting inside a lock.
 const WAIT_FIRST: &str = "do the waiting first, then take the lock: a task that waits while it holds one stops every task that wants it";
 
@@ -72,6 +84,10 @@ pub(crate) struct Values {
     /// and the arrow's span: the nested function does what the arrow's own body does, and calls
     /// each parameter the arrow hands on to one that calls it.
     pub(crate) captured_arrows: Vec<(String, (u32, u32))>,
+    /// Each type parameter whose value a function shows, by the function's key and the parameter's
+    /// name, with the lock held where it's shown inside one: a call that gives it a type holding a
+    /// `shared` value takes that value's lock.
+    shown: Vec<(String, String, Option<String>)>,
 }
 
 impl Values {
@@ -87,7 +103,8 @@ impl Values {
     /// Adds what one function's check followed.
     pub(crate) fn add(&mut self, other: &Values) {
         // Named in full, so a field added to `Values` can't be left out of what's carried over.
-        let Values { called, passed, waits, calls, locks, local_calls, through, captured_arrows } = other;
+        let Values { called, passed, waits, calls, locks, local_calls, through, captured_arrows, shown } =
+            other;
         self.called.extend(called.iter().cloned());
         self.passed.extend(passed.iter().cloned());
         self.waits.extend(waits.clone());
@@ -98,6 +115,7 @@ impl Values {
         self.local_calls.extend(local_calls.iter().cloned());
         self.through.extend(through.iter().cloned());
         self.captured_arrows.extend(captured_arrows.iter().cloned());
+        self.shown.extend(shown.iter().cloned());
     }
 }
 
@@ -207,8 +225,17 @@ impl crate::checker::HoldsSpan for LockCall {
 impl crate::checker::HoldsSpan for Values {
     // Named in full, so a field added later can't be left out of what's looked through.
     fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool {
-        let Values { called: _, passed, waits, calls, locks, local_calls, through: _, captured_arrows } =
-            self;
+        let Values {
+            called: _,
+            passed,
+            waits,
+            calls,
+            locks,
+            local_calls,
+            through: _,
+            captured_arrows,
+            shown: _,
+        } = self;
         passed.iter().any(|passed| {
             let Passed { callee: _, name: _, param: _, does: _, given, span, held: _ } = passed;
             hit(*span) || matches!(given, Given::Arrow(arrow, _) if arrow.holds_span(hit))
@@ -237,7 +264,8 @@ impl Verdict {
                 Diagnostic::new(format!("{said}this waits on {what}"), span).with_help(WAIT_FIRST)
             }
             Verdict::Locks(what) => {
-                Diagnostic::new(format!("{said}this takes {what}"), span).with_help(TOGETHER)
+                let help = instead_of_taking(&what);
+                Diagnostic::new(format!("{said}this takes {what}"), span).with_help(help)
             }
             Verdict::Unknown => Diagnostic::new(
                 format!("{said}what this holds can't be known, so it can't be shown not to wait"),
@@ -286,6 +314,25 @@ impl FnCx<'_> {
         }
     }
 
+    /// Notes that the code being checked shows a value of type `ty`, which takes the lock of each
+    /// `shared` value in it, for whatever calls this function inside a lock.
+    pub(crate) fn note_shown(&mut self, ty: &Type, span: Span) {
+        let mut params = BTreeSet::new();
+        let shared = self.checker.shown_inside(ty, &mut params);
+        for param in params {
+            let owner = crate::copies::declaring(self.checker, &self.key, &param);
+            self.checker.values.shown.push((owner, param, self.lock.clone()));
+        }
+        if shared && self.lock.is_none() {
+            self.checker.note_takes_lock(&self.key.clone(), SHOWN);
+            let runs_in: Vec<(u32, u32)> =
+                self.arrows_open.iter().copied().chain(self.made_with(span)).collect();
+            for at in runs_in {
+                self.checker.values.locks.entry(at).or_insert_with(|| SHOWN.to_owned());
+            }
+        }
+    }
+
     /// Checks a value with what a generator it makes does kept by its span.
     pub(crate) fn making<T>(&mut self, value: &Expr, check: impl FnOnce(&mut Self) -> T) -> T {
         let outer = self.making.len();
@@ -324,6 +371,9 @@ impl FnCx<'_> {
         for outer in outer {
             if let Some(what) = values.waits.get(&generator).cloned() {
                 values.waits.entry(*outer).or_insert(what);
+            }
+            if let Some(what) = values.locks.get(&generator).cloned() {
+                values.locks.entry(*outer).or_insert(what);
             }
             let calls = values.calls.get(&generator).cloned().unwrap_or_default();
             values.calls.entry(*outer).or_default().extend(calls);
@@ -530,11 +580,10 @@ impl FnCx<'_> {
     /// Notes each type's own `method` that something done with a value of type `ty` runs: its `str`
     /// when it's shown, and its `==` or `<` when it's compared, in it or anything inside it, as a list
     /// of them is. One of a type parameter may be any type's, as a method called on one is, but for
-    /// text: a library type that shows what it holds is given that type where it's shown.
+    /// text: what's shown of one is followed to each call that says its type (`note_shown`).
     pub(crate) fn note_run_inside(&mut self, ty: &Type, method: &str, span: Span) {
-        let own = self.checker.program.functions.get(&self.key).is_none_or(|entry| !entry.prelude);
         let mut keys = BTreeSet::new();
-        self.checker.own_methods_inside(ty, method, own || method != "str", &mut Vec::new(), &mut keys);
+        self.checker.own_methods_inside(ty, method, method != "str", &mut Vec::new(), &mut keys);
         for key in keys {
             self.checker.own_callers.entry(key.clone()).or_default().insert(self.key.clone());
             self.note_lock_call(&key, method, span);
@@ -562,7 +611,134 @@ impl FnCx<'_> {
     }
 }
 
+/// A call that gives a function's type parameters types, by its span.
+type GenericCall = ((u32, u32), crate::generic_copies::Call);
+
+/// A span, as the checker keys what it finds by it.
+fn place_of(span: Span) -> (u32, u32) {
+    (span.start, span.end)
+}
+
 impl Checker {
+    /// Whether showing a value of type `ty` shows a `shared` value in it, and, in `params`, each
+    /// type parameter whose value it shows. A type with its own `def str` shows what that does, which
+    /// is followed as a call of it, but may show anything it's given.
+    fn shown_inside(&mut self, ty: &Type, params: &mut BTreeSet<String>) -> bool {
+        let ty = self.settled(ty);
+        match &ty {
+            Type::Param(name) => {
+                params.insert(name.clone());
+                return false;
+            }
+            Type::Arrow(..) => return false,
+            _ => {}
+        }
+        let shows = |checker: &Checker, ty: &Type| {
+            let own = || ty.method_owner().is_some_and(|name| checker.program.method(name, "str").is_some());
+            if checker.program.is_shared(ty) { Some(true) } else { own().then_some(false) }
+        };
+        let mut shared = self.type_holds(&ty, &shows, &mut Vec::new());
+        for child in ty.children() {
+            shared |= self.shown_inside(child, params);
+        }
+        shared
+    }
+
+    /// Each type parameter whose value a function shows, itself or through what it calls, with the
+    /// lock held where it's shown inside one: one it gives another function that shows it is shown
+    /// by both.
+    fn params_shown(&mut self, calls: &[GenericCall]) -> BTreeMap<ParamKey, Option<String>> {
+        let mut shown: BTreeMap<ParamKey, Option<String>> = BTreeMap::new();
+        for (function, param, held) in &self.values.shown {
+            let known = shown.entry((function.clone(), param.clone())).or_default();
+            if known.is_none() {
+                known.clone_from(held);
+            }
+        }
+        let locked: BTreeMap<(u32, u32), String> =
+            self.lock_calls.iter().map(|call| (place_of(call.span), call.held.clone())).collect();
+        let mut grew = !shown.is_empty();
+        while grew {
+            grew = false;
+            for (at, call) in calls {
+                for (name, ty) in call.names.iter().zip(&call.types) {
+                    let Some(held) = shown.get(&(call.callee.clone(), name.clone())) else { continue };
+                    let held = held.clone().or_else(|| locked.get(at).cloned());
+                    let mut params = BTreeSet::new();
+                    self.shown_inside(ty, &mut params);
+                    for param in params {
+                        let key = (crate::copies::declaring(self, &call.caller, &param), param);
+                        if shown.get(&key).is_none_or(|known| known.is_none() && held.is_some()) {
+                            shown.insert(key, held.clone());
+                            grew = true;
+                        }
+                    }
+                }
+            }
+        }
+        shown
+    }
+
+    /// Follows each type parameter a function shows to the calls that give it a type: the caller
+    /// takes the lock of a `shared` value in it, and runs each type's own `def str` there. Each call
+    /// that has a `shared` value shown, by its span, with those where a lock is held in what's called
+    /// reported.
+    fn shown_through_calls(&mut self) -> BTreeSet<(u32, u32)> {
+        let mut showing = BTreeSet::new();
+        if self.values.shown.is_empty() {
+            return showing;
+        }
+        let calls: Vec<GenericCall> = self
+            .generic_calls
+            .iter()
+            .chain(&self.generic_method_calls)
+            .map(|(at, call)| (*at, call.clone()))
+            .collect();
+        let shown = self.params_shown(&calls);
+        let locked: BTreeMap<(u32, u32), String> =
+            self.lock_calls.iter().map(|call| (place_of(call.span), call.held.clone())).collect();
+        for (at, call) in &calls {
+            let span = Span { start: at.0, end: at.1 };
+            let name = call.callee.rsplit('.').next().unwrap_or_default();
+            for (param, ty) in call.names.iter().zip(&call.types) {
+                let Some(held) = shown.get(&(call.callee.clone(), param.clone())) else { continue };
+                let mut own = BTreeSet::new();
+                self.own_methods_inside(ty, "str", false, &mut Vec::new(), &mut own);
+                let shared = self.shown_inside(ty, &mut BTreeSet::new());
+                if !shared && own.is_empty() {
+                    continue;
+                }
+                if shared {
+                    showing.insert(*at);
+                    self.note_takes_lock(&call.caller, SHOWN);
+                    if let Some(held) = held {
+                        let message =
+                            format!("`{name}` shows what it's given {held}, and this takes {SHOWN}");
+                        let help = instead_of_taking(SHOWN);
+                        self.diagnostics.push(Diagnostic::new(message, span).with_help(help));
+                    }
+                }
+                for callee in &own {
+                    self.own_callers.entry(callee.clone()).or_default().insert(call.caller.clone());
+                    if let Some(held) = held.as_ref().or_else(|| locked.get(at)) {
+                        let (callee, name, held) = (callee.clone(), name.to_owned(), held.clone());
+                        self.lock_calls.push(LockCall { callee, name, span, held });
+                    }
+                }
+                let callee = Some(call.callee.clone());
+                for (outer, made) in &mut self.values.calls {
+                    if within_arrow(*outer, span) && made.contains(&callee) {
+                        made.extend(own.iter().cloned().map(Some));
+                        if shared {
+                            self.values.locks.entry(*outer).or_insert_with(|| SHOWN.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        showing
+    }
+
     /// The keys of each program type's own `method` in `ty` or anything inside it, for
     /// `note_run_inside`. One that has its own runs that, and whatever it does with what it holds.
     fn own_methods_inside(
@@ -817,6 +993,7 @@ impl Checker {
     /// Reports each call inside a lock to something that waits, following what waits up the
     /// call graph from what waits itself.
     pub(crate) fn waits_under_locks(&mut self) {
+        let showing = self.shown_through_calls();
         self.follow_captured_arrows();
         let mut waiting = self.up_the_calls(&self.waits);
         // What can't be followed, where nothing known to wait is reached: a known wait says more.
@@ -831,9 +1008,13 @@ impl Checker {
             if let Some(what) = self.reached(&waiting, &call.callee) {
                 let message = format!("`{}` waits on {what} {}", call.name, call.held);
                 self.diagnostics.push(Diagnostic::new(message, call.span).with_help(WAIT_FIRST));
-            } else if let Some(what) = self.reached(&locking, &call.callee) {
+            } else if let Some(what) = self
+                .reached(&locking, &call.callee)
+                .or_else(|| showing.contains(&place_of(call.span)).then(|| SHOWN.to_owned()))
+            {
                 let message = format!("`{}` takes {what} {}", call.name, call.held);
-                self.diagnostics.push(Diagnostic::new(message, call.span).with_help(TOGETHER));
+                let help = instead_of_taking(&what);
+                self.diagnostics.push(Diagnostic::new(message, call.span).with_help(help));
             }
         }
     }

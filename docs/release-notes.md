@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Security: `html.render` checks a link whole, whichever part of it a value is.** `<a href="{scheme}://{host}">` let a `scheme` of `javascript` make a link that ran a script, as did a value inside a `javascript:` link of the template's, one after the first in an animation's `values`, and a refresh like `0 url=javascript:...`. Each is refused now.
 - **Two items swap places on one line,** as `items[0], items[1] = items[1], items[0]`. Items, fields and names go on the left together, as `self.x, self.y = self.y, 0`: every value is worked out first, then each goes in its own place, left to right. A place found by what the line has just set, as in `at, items[at] = 3, "x"`, is refused.
 - **Each of several values takes its type from where it goes,** as `x, y = y, 0` where `y` is a `float`, or `mood, door = .Calm, .Shut`.
 - **A value can be stored inside itself,** as `many[0].folders = many` or `one.folders[0] = one`: what goes in is the value as it was. It went in as the same value that held it, so printing it never ended, and it was never let go of.

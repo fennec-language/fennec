@@ -23,3 +23,14 @@ def main(stdout: Stdout):
     # Given a wider type by name, and still known to hold `None`.
     kept: (int?, int) = same
     stdout.print(kept, [kept, pair], kept == same)
+
+    # A list or a function in a tuple is one of the wider type, as one by itself would be.
+    words = (1, ["b"])
+    held: (int?, list[str?]) = words
+    stdout.print(held, [held, (None, [None])])
+    named_work = (2, plain)
+    work: (int?, (int) -> str?) = named_work
+    stdout.print(work[1](4))
+
+def plain(value: int) -> str:
+    return str(value)

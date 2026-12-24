@@ -61,8 +61,6 @@ fn first_in(stmt: &Stmt) -> Option<&Expr> {
         StmtKind::Expr(value) | StmtKind::Return(Some(value)) => Some(value),
         StmtKind::Assign { target, value, ty: None, .. } => match &target.kind {
             ExprKind::Name(_) => Some(value),
-            // Python has no `counts.setdefault(key, 0) += 1` either.
-            ExprKind::Tuple(_) | ExprKind::Call { .. } => None,
             _ => Some(target),
         },
         _ => None,
@@ -117,6 +115,11 @@ impl FnCx<'_> {
         let Type::Dict(key_ty, value_ty) = self.peek_type(dict) else { return Ok(None) };
         let at = (along.span.start, along.span.end);
         if !self.puts_first.contains(&at) {
+            if key(args).is_none() {
+                let message = "`setdefault`'s key is written first where the value it puts in is changed";
+                return Err(Diagnostic::new(message, along.span)
+                    .with_help("write it as `groups.setdefault(key, []).append(item)`"));
+            }
             let message = "a value `setdefault` puts in can be changed only by a line that starts with it";
             return Err(Diagnostic::new(message, along.span).with_help(
                 "change it on a line of its own, as `groups.setdefault(key, []).append(item)`, or put it in first, as `if key not in groups: groups[key] = []`, and change `groups[key]`",

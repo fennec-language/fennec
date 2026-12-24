@@ -3023,8 +3023,7 @@ impl Emit<'_, '_, '_> {
     /// Whether a counted value written to a local stays owned there, as `keeps_inline` says of one
     /// in place, so whatever writes over it, or empties it, lets go of what was there.
     pub(crate) fn keeps(&self, local: LocalId) -> bool {
-        self.owns(local)
-            || (self.is_mut_param(local) && self.kinds.get(local.0).is_some_and(Kind::counted))
+        self.owns(local) || (self.is_mut_param(local) && self.kinds.get(local.0).is_some_and(Kind::counted))
     }
 
     /// Whether what's written to a local stays owned there: by the local, or for a `mut`

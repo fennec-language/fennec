@@ -1008,6 +1008,27 @@ fn a_channel_freed_while_another_thread_keeps_it_is_closed_to_that_thread() {
     finish();
 }
 
+/// A thread that found a channel may keep it a while after it's freed, and what it keeps is small:
+/// the messages left in it go, and so does what named its listeners.
+#[test]
+fn a_freed_channel_a_thread_keeps_holds_no_messages_and_no_listeners() {
+    begin();
+    let channel = channel_new_every(4);
+    for _ in 0..3 {
+        assert!(channel_listen(channel, 1) > 0);
+    }
+    assert_eq!(channel_send(channel, 1, 0, FOREVER), DONE);
+    let kept = find(channel).unwrap();
+    let held = || {
+        let queue = kept.queue();
+        (queue.messages.len(), queue.every.as_ref().map(every::Listeners::count))
+    };
+    assert_eq!(held(), (1, Some(3)));
+    channel_free(channel);
+    assert_eq!(held(), (0, Some(0)));
+    finish();
+}
+
 /// How many threads are asleep on `channel`, waiting for room and for a message, and how many
 /// times it's told them to look again.
 fn asleep(channel: i64) -> (usize, usize, i64) {
@@ -1241,5 +1262,183 @@ fn senders_and_receivers_crossing_on_a_channel_of_one_all_finish() {
     assert_eq!(ended.iter().map(|(_, sum, _)| sum).sum::<i64>(), all * (all - 1) / 2);
     assert_eq!((asleep(channel).0, asleep(channel).1), (0, 0));
     channel_free(channel);
+    finish();
+}
+
+/// The channels the runs test's task drains, and how many it has taken from each.
+static IN_RUNS: [AtomicI64; 2] = [AtomicI64::new(0), AtomicI64::new(0)];
+static TAKEN: [AtomicI64; 2] = [AtomicI64::new(0), AtomicI64::new(0)];
+
+fn drains_counting(which: usize) -> i64 {
+    let mut value = 0;
+    while channel_receive(IN_RUNS[which].load(Ordering::SeqCst), PATIENCE, &mut value) == DONE {
+        TAKEN[which].fetch_add(1, Ordering::SeqCst);
+    }
+    0
+}
+
+extern "C" fn drains_the_first(_env: i64, _thread: i64) -> i64 {
+    drains_counting(0)
+}
+
+extern "C" fn drains_the_second(_env: i64, _thread: i64) -> i64 {
+    drains_counting(1)
+}
+
+/// Waits until a task that's taken `taken` messages in all is parked on channel `which`, and gives
+/// back whether messages come to it in runs.
+fn parked_in_runs(which: usize, taken: i64) -> bool {
+    let channel = find(IN_RUNS[which].load(Ordering::SeqCst)).unwrap();
+    until("parked", || TAKEN[which].load(Ordering::SeqCst) == taken && channel.queue().receivers.len() == 1);
+    channel.queue().in_runs
+}
+
+/// A receiver's wake can wait a moment only when it took a run of messages before it parked. One
+/// that finds a single message each time is woken at once by the next, and a message that waited
+/// arrives though nobody who sent it waits or sends another.
+#[test]
+fn a_receiver_waits_for_more_messages_only_after_a_run_of_them() {
+    begin();
+    let channel = channel_new(64);
+    IN_RUNS[0].store(channel, Ordering::SeqCst);
+    let run = i64::try_from(RUN).unwrap();
+    for word in 0..run {
+        assert_eq!(channel_send(channel, word, 0, PATIENCE), DONE);
+    }
+    let task = launch(drains_the_first);
+    assert!(parked_in_runs(0, run), "it took a run before it parked");
+    // This thread only looks from here on, so the message arrives by the worker's own doing.
+    assert_eq!(channel_send(channel, 1, 0, PATIENCE), DONE);
+    assert!(!parked_in_runs(0, run + 1), "it took one since");
+    assert_eq!(channel_send(channel, 1, 0, PATIENCE), DONE);
+    assert!(!parked_in_runs(0, run + 2));
+    channel_close(channel);
+    assert_eq!(end(task), 0);
+    channel_free(channel);
+    finish();
+}
+
+/// A wake that waits for more messages goes once enough have come, though whoever sends them never
+/// waits: `soon` is taken by the message that makes it enough, and by a receive.
+#[test]
+fn enough_messages_hurry_a_receiver_that_waits_for_more() {
+    begin();
+    let channel = channel_new(8);
+    IN_RUNS[1].store(channel, Ordering::SeqCst);
+    let task = launch(drains_the_second);
+    let mut sent = 0;
+    for round in 0..200 {
+        // Runs of one to eight, so a wake is hurried, or goes by itself, or the sender waits.
+        for word in 0..=round % 8 {
+            assert_eq!(channel_send(channel, word, 0, PATIENCE), DONE);
+            sent += 1;
+        }
+        parked_in_runs(1, sent);
+        assert!(find(channel).unwrap().queue().soon.is_none(), "a receive took it");
+    }
+    channel_close(channel);
+    assert_eq!(end(task), 0);
+    channel_free(channel);
+    finish();
+}
+
+/// A worker takes what it's sent to do soon when the job it's in ends, asked to hurry or not.
+#[test]
+fn a_worker_takes_what_can_wait_after_the_job_it_is_in() {
+    static BUSY: AtomicI64 = AtomicI64::new(0);
+    static DID: AtomicI64 = AtomicI64::new(0);
+    for hurried in [false, true] {
+        BUSY.store(0, Ordering::SeqCst);
+        DID.store(0, Ordering::SeqCst);
+        pool().run_on(
+            0,
+            Box::new(|_| {
+                BUSY.store(1, Ordering::SeqCst);
+                while BUSY.load(Ordering::SeqCst) == 1 {
+                    std::thread::yield_now();
+                }
+            }),
+        );
+        until("busy", || BUSY.load(Ordering::SeqCst) == 1);
+        pool().run_on_soon(0, Box::new(|_| DID.store(1, Ordering::SeqCst)));
+        assert!(pool().has_mail(), "it counts as mail for the deadlock check");
+        if hurried {
+            crate::embed::parallel::hurry_owed();
+        }
+        assert_eq!(DID.load(Ordering::SeqCst), 0);
+        BUSY.store(2, Ordering::SeqCst);
+        until("done", || DID.load(Ordering::SeqCst) == 1);
+    }
+}
+
+/// The channel the stopped-with-a-message test's tasks receive from, the worker each is on, and
+/// how many have ended.
+static STOPPED_ON: AtomicI64 = AtomicI64::new(0);
+static STOPPED_AT: AtomicI64 = AtomicI64::new(0);
+static STOPPED_TOOK: AtomicI64 = AtomicI64::new(0);
+
+extern "C" fn drains_until_stopped(_env: i64, _thread: i64) -> i64 {
+    let at = crate::embed::parallel::here().map_or(-1, |(_, at)| i64::try_from(at).unwrap_or(-1));
+    STOPPED_AT.store(at, Ordering::SeqCst);
+    let mut value = 0;
+    while channel_receive(STOPPED_ON.load(Ordering::SeqCst), PATIENCE, &mut value) == DONE
+        && !crate::embed::failed()
+    {
+        STOPPED_TOOK.fetch_add(1, Ordering::SeqCst);
+    }
+    0
+}
+
+/// A stop and a message's wake that both wait for a worker reach a parked task together, whichever
+/// was sent first: it ends, stopped, leaving no note behind, and the wake left over disturbs
+/// nothing on that worker. Each round's task is launched after the last one's two wakes, and must
+/// still take what it's sent.
+#[test]
+fn a_stop_and_a_waiting_wake_reach_a_task_together() {
+    static HELD: AtomicI64 = AtomicI64::new(0);
+    begin();
+    let run = i64::try_from(RUN).unwrap();
+    for round in 0..20 {
+        let channel = channel_new(64);
+        STOPPED_ON.store(channel, Ordering::SeqCst);
+        STOPPED_TOOK.store(0, Ordering::SeqCst);
+        for word in 0..run {
+            assert_eq!(channel_send(channel, word, 0, PATIENCE), DONE);
+        }
+        let task = launch(drains_until_stopped);
+        let found = find(channel).unwrap();
+        until("parked", || STOPPED_TOOK.load(Ordering::SeqCst) == run && found.queue().receivers.len() == 1);
+        assert!(found.queue().in_runs, "its next wake can wait");
+        // Its worker is held in a job, so what's sent to it stays in its mail until it's let go.
+        HELD.store(0, Ordering::SeqCst);
+        let at = usize::try_from(STOPPED_AT.load(Ordering::SeqCst)).unwrap();
+        pool().run_on(
+            at,
+            Box::new(|_| {
+                HELD.store(1, Ordering::SeqCst);
+                while HELD.load(Ordering::SeqCst) == 1 {
+                    std::thread::yield_now();
+                }
+            }),
+        );
+        until("held", || HELD.load(Ordering::SeqCst) == 1);
+        let message_first = round % 2 == 0;
+        if message_first {
+            assert_eq!(channel_send(channel, 7, 0, PATIENCE), DONE);
+            assert!(found.queue().soon.is_some(), "the wake is one that can wait");
+        }
+        let lets_go = thread(move || {
+            // Long enough for the stop below to be sent.
+            std::thread::sleep(Duration::from_millis(5));
+            let sent = message_first || channel_send(channel, 7, 0, PATIENCE) == DONE;
+            HELD.store(2, Ordering::SeqCst);
+            sent
+        });
+        let mut failure = 0;
+        assert_eq!(launch_end(task, FOREVER, 1, &mut failure), 0, "stopped, quietly, in round {round}");
+        assert!(lets_go.join().unwrap());
+        assert_eq!(noted(channel), (0, 0), "in round {round}");
+        channel_free(channel);
+    }
     finish();
 }

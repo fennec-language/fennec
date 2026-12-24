@@ -114,6 +114,13 @@ jobs:
             for name in "${names[@]}"; do cp "bench/kernels/$name".* "$folder"; done
           fi
           ./target/release/fennec-bench llvm-suite --runs 10 --kernels "$folder" --json "suite-$OS.json"
+      - name: Try page sizes
+        if: inputs.kernels && runner.os == 'Linux'
+        run: |
+          bash bench/amd-try/build.sh "$RUNNER_TEMP/try"
+          python3 bench/amd-try/run.py "$RUNNER_TEMP/try"
+          TMPDIR="$RUNNER_TEMP" ./target/release/fennec-bench realworld --runs 10 --markdown real.md
+          cat real.md
       - name: Measure parallel against rayon
         if: "!inputs.kernels"
         env:

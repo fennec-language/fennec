@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use fennec_check::Type;
 use fennec_ir::{FormatPart, LocalId, Operand};
 use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS, TEXT_ROOM};
 use fennec_syntax::{BinOp, Span};
@@ -80,8 +81,14 @@ impl Emit<'_, '_, '_> {
                 Operand::Str(text) => (text.clone(), None),
                 // A generator shows the type it's of.
                 Operand::Local(local) if *self.kind_of(*local)? == Kind::Gen => {
-                    let ty = self.function.locals.get(local.0).map(|held| held.ty.to_string());
-                    (format!("<{}>", ty.unwrap_or_default()), None)
+                    (self.handle_text(*local).unwrap_or_default(), None)
+                }
+                // An optional one, or an optional function, whose kind doesn't say which it holds.
+                Operand::Local(local) if let Some(shown) = self.maybe_handle(*local) => {
+                    let none = self.handle_missing(arg)?;
+                    let (shown, missing, text) = (self.literal(&shown), self.literal("None"), self.temp());
+                    self.line(&format!("{text} = select i1 {none}, ptr {missing}, ptr {shown}"));
+                    (text, Some(Kind::TextBlock))
                 }
                 other => {
                     let (value, kind) = self.operand(other)?;
@@ -804,6 +811,40 @@ impl Emit<'_, '_, '_> {
         Ok(temp)
     }
 
+    /// What a local that holds a generator or a function shows, whether or not it may hold none.
+    fn handle_text(&self, local: LocalId) -> Option<String> {
+        let mut ty = &self.function.locals.get(local.0)?.ty;
+        while let Type::Optional(held) = ty {
+            ty = held;
+        }
+        match ty {
+            Type::Iterator(..) => Some(format!("<{ty}>")),
+            Type::Arrow(..) => Some("<function>".to_owned()),
+            _ => None,
+        }
+    }
+
+    /// `handle_text` for a local that may hold no generator or function.
+    fn maybe_handle(&self, local: LocalId) -> Option<String> {
+        let maybe = matches!(self.function.locals.get(local.0)?.ty, Type::Optional(_));
+        if maybe { self.handle_text(local) } else { None }
+    }
+
+    /// Whether what `maybe_handle` takes is `None`.
+    fn handle_missing(&mut self, value: &Operand) -> Result<String, String> {
+        let (value, kind) = self.operand(value)?;
+        let none = self.temp();
+        if self.is_optional(&kind) {
+            let (some, _) = self.case_of(&kind, "Some")?;
+            let (base, tag) = (self.fields_at(&value, &kind), self.temp());
+            self.line(&format!("{tag} = load i64, ptr {base}"));
+            self.line(&format!("{none} = icmp ne i64 {tag}, {some}"));
+        } else {
+            self.line(&format!("{none} = icmp eq ptr {value}, null"));
+        }
+        Ok(none)
+    }
+
     /// What a function shows, as the runtime writes one inside a value.
     fn function_text(&mut self) -> String {
         let text = self.literal("<function>");
@@ -840,11 +881,19 @@ impl Emit<'_, '_, '_> {
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
         // A generator shows the type it's of, as `print` writes it, whatever its width.
-        if let (Operand::Local(local), _) = (value, spec)
-            && *self.kind_of(*local)? == Kind::Gen
+        if let Operand::Local(local) = value
+            && let maybe = self.maybe_handle(*local).is_some()
+            && (maybe || *self.kind_of(*local)? == Kind::Gen)
         {
-            let ty = self.function.locals.get(local.0).map(|held| held.ty.to_string()).unwrap_or_default();
-            let text = self.literal(&format!("<{ty}>"));
+            let shown = self.handle_text(*local).unwrap_or_default();
+            let text = self.literal(&shown);
+            if maybe {
+                let none = self.handle_missing(value)?;
+                return self.piece_or_none(&none, |emit| {
+                    emit.retain(&text);
+                    Ok(text)
+                });
+            }
             self.retain(&text);
             return Ok(text);
         }

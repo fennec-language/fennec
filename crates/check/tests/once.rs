@@ -495,4 +495,15 @@ fn a_with_doesnt_give_a_generator_that_can_fail() {
         ["a `with` can't give a generator that can fail as its value @ other(\"a\")?"]
     );
     assert_eq!(problems(&program("list(other(\"a\")?)")), Vec::<String>::new());
+    let locked = |given: &str| {
+        program("[1]").replace("def main(stdout: Stdout) fails Shut:\n", &format!(
+            "def main(stdout: Stdout) fails Shut:\n    shared count = 0\n    walk = lock ref count:\n        \
+             count += 1\n        {given}\n    for each in walk: stdout.print(each)\n"
+        ))
+    };
+    assert_eq!(
+        problems(&locked("other(\"a\")?")),
+        ["a `lock` can't give a generator that can fail as its value @ other(\"a\")?"]
+    );
+    assert_eq!(problems(&locked("list(other(\"a\")?)")), Vec::<String>::new());
 }

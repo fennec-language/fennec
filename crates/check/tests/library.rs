@@ -389,6 +389,40 @@ fn a_capability_is_never_saved_or_loaded() {
     );
 }
 
+/// A standard library type that keeps what it holds to itself, and has no way to save it, is refused
+/// by the check, in a field too, as `pack` refused it. JSON passed it and the build then stopped. A
+/// `Packed`, which saves as its lists, is looked inside, as other collections are.
+#[test]
+fn a_library_type_with_no_saved_form_isnt_saved() {
+    let program = "
+        a = json.dumps(Heap.of([3, 1]))
+        b = json.loads[Heap[int]]('[3, 1]')
+        c = toml.dumps(Kept(Tree[str]()))
+        d = json.dumps(Packed.of([[1], [2, 3]]))
+        e = json.dumps(Packed.of([[{1}]]))
+        f = pack.dumps(Game({(1, 2): 'gold'}, Heap.of([7])))
+        g = pack.dumps(Odd([], []))
+    ";
+    let declarations = "from std import json, pack, toml\nfrom std.collections import Heap, Packed, Tree\n\
+\n\
+                        struct Kept:\n    names: Tree[str]\n\n\
+                        struct Game:\n    loot: dict[(int, int), str]\n    dice: Heap[int]\n\n\
+                        struct Odd:\n    pairs: list[(int, str)]\n    either: list[(int | str, int)]\n\n\
+                        def rows[T](lists: list[list[T]]) -> str:\n    return json.dumps(Packed.of(lists))\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            "JSON can't hold a T @ json.dumps(Packed.of(lists))",
+            "JSON can't hold a `Heap`, not saved by the standard library yet @ json.dumps(Heap.of([3, 1]))",
+            "JSON can't hold a `Heap`, not saved by the standard library yet @ Heap[int]",
+            "TOML can't hold `Kept.names`, which is a `Tree`, not saved by the standard library yet @ toml.dumps(Kept(Tree[str]()))",
+            "JSON can't hold a set @ json.dumps(Packed.of([[{1}]]))",
+            "`Game` isn't a `Serializable`: `Game.dice` is a standard library `Heap`, which can't be saved @ pack.dumps(Game({(1, 2): \"gold\"}, Heap.of([7])))",
+            "`Odd` isn't a `Serializable`: `Odd.either` is a tuple holding a union, which can't be saved @ pack.dumps(Odd([], []))",
+        ]
+    );
+}
+
 /// What the runtime keeps open for this run, a file, a channel's end, a database, is never saved or
 /// loaded, nor anything holding one, through a field, a collection or a generic struct: std marks
 /// each such field `@handle`, and the checker carries it to whatever holds it. Before, loading a

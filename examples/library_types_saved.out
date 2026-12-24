@@ -1,0 +1,19 @@
+{"actors": [{"name": "fox", "at": {"x": 1.0, "y": 2.5}, "trail": [{"x": 0.0, "y": 0.5}], "aim": null}, {"name": "owl", "at": {"x": 3.0, "y": 0.25}, "trail": [], "aim": {"x": 0.0, "y": 0.0, "z": 1.0}}], "dice": {"seed": 7, "drawn": 1}, "marks": {"home": {"x": 9.0, "y": 9.0}}, "ends": [{"x": 4.0, "y": 4.0}, 2]}
+name = "owl"
+trail = []
+
+[at]
+x = 3.0
+y = 0.25
+
+[aim]
+x = 0.0
+y = 0.0
+z = 1.0
+
+True True
+True True 17
+{"x": 0.5, "y": 1.5} [Vec2(x=1.0, y=0.0)]
+True [Random(seed=3, drawn=0)] (Vec2(x=1.0, y=0.0), "b")
+`x` should be an f32, but it's a str
+Vec2(x=0.0, y=0.0)

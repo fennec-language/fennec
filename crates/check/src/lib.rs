@@ -44,6 +44,7 @@ mod generic;
 mod generic_copies;
 mod gone;
 mod habits;
+mod held;
 mod holds;
 mod imports;
 mod index;
@@ -409,6 +410,16 @@ fn hide_interface_params(module: &mut Module) {
         }
     }
     fennec_syntax::visit::interface_params(module, &interfaces);
+}
+
+/// What `hide_interface_params` does to a program's own code, done to the library's saving functions,
+/// which are written in after it.
+fn hide_interfaces_in_library_pairs(pairs: &mut Module) {
+    fennec_syntax::rename::self_as_its_type(pairs);
+    fennec_syntax::rename::discards_apart(pairs);
+    let library = fennec_syntax::prelude_modules().unwrap_or_default();
+    let interfaces = fennec_syntax::visit::interface_names(library.iter());
+    fennec_syntax::visit::interface_params(pairs, &interfaces);
 }
 
 /// Gives a program's types that share a name with a library type the names they're checked
@@ -2238,6 +2249,17 @@ impl Signatures {
         self
     }
 
+    /// A struct's, an error's or an enum's type parameters, and what its fields hold.
+    fn parts(&self, name: &str) -> Option<held::Parts> {
+        if let Some(found) = self.structs.get(name).or_else(|| self.errors.get(name)) {
+            let fields = found.fields.iter().map(|(_, ty)| ty.clone()).collect();
+            return Some(held::Parts { generics: found.generics.clone(), fields });
+        }
+        let found = self.enums.get(name)?;
+        let fields = found.cases.iter().flat_map(|(_, fields)| fields).map(|(_, ty)| ty.clone()).collect();
+        Some(held::Parts { generics: found.generics.clone(), fields })
+    }
+
     /// Whether `==` on values of this type calls a type's own `def ==`: its own, or one of a
     /// type it holds, in a field, an enum case or a collection.
     pub fn own_equality(&self, ty: &Type) -> bool {
@@ -2245,16 +2267,13 @@ impl Signatures {
     }
 
     fn holds_own_equality(&self, ty: &Type, open: &mut Vec<String>) -> bool {
-        let name = match ty {
-            Type::Named(name) => name,
-            Type::Generic(name, args) => {
-                if args.iter().any(|arg| self.holds_own_equality(arg, open)) {
-                    return true;
-                }
-                name
-            }
-            other => return other.children().into_iter().any(|child| self.holds_own_equality(child, open)),
-        };
+        if held::held(ty, &|name| self.parts(name))
+            .into_iter()
+            .any(|held| self.holds_own_equality(held, open))
+        {
+            return true;
+        }
+        let (Type::Named(name) | Type::Generic(name, _)) = ty else { return false };
         if open.contains(name) {
             return false;
         }

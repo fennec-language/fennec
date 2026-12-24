@@ -2944,3 +2944,75 @@ fn a_table_is_compared_by_its_items_own_equality() -> std::io::Result<()> {
     let wanted = format!("True False\nFalse\nFalse\nFalse True False\n{mixed} {mixed} [{mixed}] True\n");
     prints_holding_nothing("tables_compared", TABLES_COMPARED, &wanted)
 }
+
+/// A generic function's keys may be missing, as `T` may be a `str?`: of a string, a list, bytes or a
+/// type that holds itself, which a local has as one word and a dict as an enum. The dict took the one
+/// for the other, so the program crashed or didn't build.
+#[test]
+fn a_type_parameter_that_may_be_missing_is_a_dicts_key() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("keys_that_may_be_missing", OPTIONAL_KEYS, OPTIONAL_KEYS_SHOWN)
+}
+
+const OPTIONAL_KEYS: &str = r#"struct Chain:
+    name: str
+    next: Chain? = None
+
+struct Seen[A]:
+    counts: dict[A, int]
+
+    def see(ref self, item: A) -> int:
+        self.counts[item] = (self.counts.get(item) else 0) + 1
+        return self.counts[item]
+
+def go[T](first: T, other: T, stdout: Stdout):
+    mut kept = {first: 1}
+    kept[other] = 2
+    kept[first] += 5
+    stdout.print(kept, other in kept, {first, other}, set([first, other, first]) == {other, first})
+    for key, count in kept.items(): stdout.print(key, count)
+    mut seen = Seen({other: 3})
+    stdout.print(seen.see(first), seen.see(other), kept.pop(first), kept.keys())
+
+def chain(name: str) -> Chain?:
+    return Chain(name, next=Chain("end")) if name != "" else None
+
+def word(text: str) -> str?:
+    return text if text != "" else None
+
+def items(count: int) -> list[int]?:
+    return list(range(count)) if count > 0 else None
+
+def data(text: str) -> bytes?:
+    return text.encode() if text != "" else None
+
+def main(stdout: Stdout):
+    go(chain("a"), chain(""), stdout)
+    go(word("a word too long to be held in place"), word(""), stdout)
+    go(word(""), word("b"), stdout)
+    go(items(2), items(0), stdout)
+    go(data("c"), data("c"), stdout)
+"#;
+
+const OPTIONAL_KEYS_SHOWN: &str = r#"{Chain(name="a", next=Chain(name="end", next=None)): 6, None: 2} True {Chain(name="a", next=Chain(name="end", next=None)), None} True
+Chain(name="a", next=Chain(name="end", next=None)) 6
+None 2
+1 4 6 [None]
+{"a word too long to be held in place": 6, None: 2} True {"a word too long to be held in place", None} True
+a word too long to be held in place 6
+None 2
+1 4 6 [None]
+{None: 6, "b": 2} True {None, "b"} True
+None 6
+b 2
+1 4 6 ["b"]
+{[0, 1]: 6, None: 2} True {[0, 1], None} True
+[0, 1] 6
+None 2
+1 4 6 [None]
+{bytes([99]): 7} True {bytes([99])} True
+bytes([99]) 7
+4 5 7 []
+"#;

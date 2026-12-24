@@ -452,10 +452,10 @@ pub(crate) fn failing_generator_in_parallel(span: Span) -> Diagnostic {
     Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
 }
 
-/// A `with` whose block gives a generator that can fail: it's held while the source's own code
-/// runs, where its failure can't pass up as it says.
-pub(crate) fn failing_generator_from_a_with(span: Span) -> Diagnostic {
-    let message = "a `with` can't give a generator that can fail as its value";
+/// A `with` or a `lock`, by `word`, whose block gives a generator that can fail: it's held while the
+/// source's own code runs, or the lock is let go, where its failure can't pass up as it says.
+pub(crate) fn failing_generator_from_a(word: &str, span: Span) -> Diagnostic {
+    let message = format!("a `{word}` can't give a generator that can fail as its value");
     Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
 }
 

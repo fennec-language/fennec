@@ -239,7 +239,7 @@ impl FnCx<'_> {
             ty if self.checker.handle_of(ty).is_some() => false,
             Type::Table(_) | Type::Function(_) | Type::Arrow(..) => false,
             Type::Param(name) => self.bounds_of(name).iter().any(|bound| bound == "Hashable"),
-            other => other.children().iter().all(|child| self.is_hashable(child)),
+            other => self.checker.held_in(other).iter().all(|child| self.is_hashable(child)),
         }
     }
 
@@ -276,7 +276,7 @@ impl FnCx<'_> {
             return self.fits_bound(ty, interface);
         }
         if matches!(interface, "Serializable" | "Deserializable") {
-            self.checker.saved_types.insert(ty.clone());
+            self.checker.saved_types.insert((self.key.clone(), ty.clone()));
             if let Type::Optional(inner) = ty
                 && matches!(**inner, Type::Optional(_))
             {
@@ -319,6 +319,17 @@ impl FnCx<'_> {
             for member in members {
                 self.fits_interface(member, interface)
                     .map_err(|(why, fix)| (format!("`{member}` is one of its types, and {why}"), fix))?;
+            }
+            return Ok(());
+        }
+        // One of the standard library's types that saves by its fields has its methods written once the
+        // program is known to save it (see `saving::library_pairs`).
+        if matches!(interface, "Serializable" | "Deserializable")
+            && let Some(name) = ty.type_name()
+            && self.checker.saves_by_its_fields(name, interface == "Deserializable")
+        {
+            for arg in ty.type_args() {
+                self.fits_interface(&arg, interface)?;
             }
             return Ok(());
         }

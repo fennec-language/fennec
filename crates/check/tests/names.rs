@@ -896,7 +896,7 @@ fn deep_nesting_checks_in_no_time() {
 /// saved as JSON took 12 s with optimizations, and minutes without.
 #[test]
 fn many_types_that_hold_each_other_check_in_no_time() {
-    let many = 150;
+    let many = 300;
     let types: String = (0..many)
         .map(|at| {
             let (next, far) = ((at + 1) % many, (at * 5 + 2) % many);
@@ -908,7 +908,10 @@ fn many_types_that_hold_each_other_check_in_no_time() {
          stdout.print(json.dumps(S0(next=[], far={{}})))\n"
     );
     let started = std::time::Instant::now();
-    assert_eq!(problems(&program), Vec::<String>::new());
+    // Each type is checked inside the one that holds it, so it takes the stack every command gives a
+    // check, not a test's.
+    let check = std::thread::Builder::new().stack_size(1 << 28).spawn(move || problems(&program));
+    assert_eq!(check.unwrap().join().unwrap(), Vec::<String>::new());
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
 }
 

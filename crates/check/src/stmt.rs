@@ -821,7 +821,7 @@ impl FnCx<'_> {
             Type::Unknown => {}
             Type::Var(_) => {
                 let parts: Vec<Type> =
-                    (0..count).map(|_| self.checker.fresh(span, crate::infer::Hole::Unpacked)).collect();
+                    (0..count).map(|at| self.checker.fresh(span, crate::infer::Hole::Unpacked(at))).collect();
                 let tuple = Type::Tuple(parts.clone());
                 self.checker.fits(ty, &tuple);
                 return parts;
@@ -1014,7 +1014,7 @@ impl FnCx<'_> {
         let report = self.report;
         let inherited = self.generics.clone();
         let handed = self.checker.generators_handed_up.len();
-        self.checker.check_nested(&key, def, captured, !report, inherited);
+        self.checker.check_nested(&key, def, &captured, !report, inherited);
         // What it couldn't tell about a name of this function's, this function looks at again.
         let handed_up: Vec<_> = self.checker.generators_handed_up.drain(handed..).collect();
         self.pending_generators.extend(handed_up);

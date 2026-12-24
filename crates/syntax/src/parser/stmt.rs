@@ -82,6 +82,16 @@ impl Parser {
             {
                 self.shared_declaration()?
             }
+            // `shared names: list[str] = []`.
+            Tok::Name(word)
+                if word == "shared"
+                    && matches!(self.peek_at(1), Tok::Name(_))
+                    && matches!(self.peek_at(2), Tok::P(Punct::Colon)) =>
+            {
+                self.advance();
+                return Err(Diagnostic::new("a `shared` name takes its type from its value", self.span())
+                    .with_help("write the type in the value, as `shared names = list[str]()`"));
+            }
             Tok::Kw(Kw::Ref) => self.ref_declaration()?,
             Tok::Name(word) if word == "try" && self.is_python_only(&word) => {
                 let refused = python_only(&word, None, start);

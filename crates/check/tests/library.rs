@@ -635,6 +635,13 @@ fn an_import_from_the_wrong_module_says_the_right_one() {
         help("from std.collections import Channel"),
         ["it's in `std.concurrent`: write `from std.concurrent import Channel`"]
     );
+    // Built in, though the standard library's own code reaches one through `std.intrinsics`.
+    for built_in in ["launch", "parallel"] {
+        assert_eq!(
+            help(&format!("from std.concurrent import {built_in}")),
+            [format!("`{built_in}` is there without an import: use it as it is, and leave it out here")]
+        );
+    }
     assert_eq!(help("from std.json import parse").len(), 1);
 }
 

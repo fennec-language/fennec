@@ -15,6 +15,11 @@ use crate::lexer::lex;
 use crate::span::Span;
 use crate::token::{FPart, Kw, Punct, RESERVED, Tok, Token};
 
+/// What to write for `shared` before a parameter's or a field's name, as `shared scores: Scores`.
+fn shared_in_type(name: &str) -> String {
+    format!("`shared` goes with the type: write `{name}: shared` and then the type")
+}
+
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
 pub fn parse(source: &str) -> Result<Module, Diagnostic> {
     Parser::new(written_by_hand(lex(source, 0)?)?).module()
@@ -720,7 +725,11 @@ impl Parser {
             // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
             let is_a_type = matches!(name.as_str(), "int" | "float" | "str" | "bool" | "bytes")
                 || name.starts_with(|first: char| first.is_ascii_uppercase());
-            let help = if is_a_type {
+            let help = if name == "shared"
+                && let Tok::Name(meant) = self.peek()
+            {
+                shared_in_type(meant)
+            } else if is_a_type {
                 format!("each field has a name: write `value: {name}`")
             } else {
                 format!("write `{name}: int`, or a default like `{name} = 0`")
@@ -1017,10 +1026,16 @@ impl Parser {
             });
         }
         if !self.eat_p(Punct::Colon) {
-            return Err(Diagnostic::new(format!("parameter `{name}` needs a type"), self.prev_span())
-                .with_help(format!(
-                    "write it with its type, like `{name}: int`, or give it a default, like `{name}=8`"
-                )));
+            let help = if name == "shared"
+                && let Tok::Name(meant) = self.peek()
+            {
+                shared_in_type(meant)
+            } else {
+                format!("write it with its type, like `{name}: int`, or give it a default, like `{name}=8`")
+            };
+            return Err(
+                Diagnostic::new(format!("parameter `{name}` needs a type"), self.prev_span()).with_help(help)
+            );
         }
         let ty = self.type_expr()?;
         let default = if self.eat_p(Punct::Assign) { Some(self.param_default(&name, is_mut)?) } else { None };

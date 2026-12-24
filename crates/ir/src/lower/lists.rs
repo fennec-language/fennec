@@ -728,6 +728,10 @@ impl Lowering<'_> {
             return self.words_of(error, expr.span);
         }
         let writer = Type::Named("StrWriter".to_owned());
+        if self.may_be_shared(&held) {
+            let value = self.expr(expr)?;
+            return self.shared_shown(value, &held, false, expr.span);
+        }
         let Some(function) = self.own_str(&held) else {
             self.own_texts_within(&held, &mut Vec::new(), expr.span)?;
             return self.expr(expr);
@@ -832,7 +836,7 @@ impl Lowering<'_> {
             return Ok(());
         }
         seen.push(held.clone());
-        if let Some(function) = self.own_str(held) {
+        if let Some(function) = self.own_str_within(held) {
             return self.own_text_function(held, function, span);
         }
         let name = held.to_string();
@@ -860,7 +864,18 @@ impl Lowering<'_> {
 
     /// The `def str` a type writes its own text with, if it has one.
     pub(super) fn own_str(&self, held: &Type) -> Option<String> {
-        let key = format!("{}.str", owner_name(held)?);
+        self.writes_text(held, "str")
+    }
+
+    /// What writes the text of a value of a type that writes its own inside another value: its
+    /// `def str`, but for a `shared` value, which shows there as what it holds does.
+    pub(super) fn own_str_within(&self, held: &Type) -> Option<String> {
+        let shared = self.context.is_shared_value(held);
+        self.writes_text(held, if shared { fennec_syntax::SHARED_WITHIN } else { "str" })
+    }
+
+    fn writes_text(&self, held: &Type, method: &str) -> Option<String> {
+        let key = format!("{}.{method}", owner_name(held)?);
         let writer = Type::Named("StrWriter".to_owned());
         self.resolve(&key, &[Some(held.clone()), Some(writer)], None).map(|(function, _)| function)
     }

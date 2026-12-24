@@ -455,6 +455,13 @@ impl Context<'_> {
         self.shared_types.contains(&base)
     }
 
+    /// Whether it's the type a `shared` value is made with.
+    fn is_shared_value(&self, ty: &Type) -> bool {
+        let Type::Named(name) = ty else { return false };
+        let base = self.type_instance(name).map_or_else(|| name.clone(), |copy| copy.base);
+        base == fennec_syntax::SHARED_DECLARATION
+    }
+
     /// The type of a function as a value, when the IR holds it.
     fn arrow_of(&self, key: &str) -> Option<Type> {
         let signature = self.signatures.get(key)?;
@@ -801,10 +808,12 @@ impl<'a> Lowering<'a> {
             lowering.main_shown(error, def.span)?;
         }
         let plain = lowering.returns == Type::Unit;
-        // A `shared` value is shown by its declaration's `str`, called from the program's code and
-        // from the runtime's, for one inside another value: it takes the lock itself.
-        let shown =
-            signature.params.first().filter(|param| def.name == "str" && context.is_handle(&param.ty));
+        // A `shared` value is shown by its declaration's `str`, or `within` for one inside another
+        // value, which the runtime's code calls too: it takes the lock itself.
+        let shown = signature.params.first().filter(|param| {
+            (def.name == "str" && context.is_handle(&param.ty))
+                || (def.name == fennec_syntax::SHARED_WITHIN && context.is_shared_value(&param.ty))
+        });
         let shown = shown.map(|_| Operand::Local(LocalId(captures.len())));
         if let Some(handle) = &shown {
             lowering.emit(InstKind::Lock { handle: handle.clone(), write: false }, def.span);

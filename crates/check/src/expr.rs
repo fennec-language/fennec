@@ -47,6 +47,10 @@ impl FnCx<'_> {
             _ => ty,
         };
         self.record(expr.span, &ty);
+        // An empty list is one still to be worked out itself, not one that's read.
+        if matches!(expr.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. }) {
+            self.checker.note_read(&ty);
+        }
         ty
     }
 
@@ -274,7 +278,7 @@ impl FnCx<'_> {
             ExprKind::Tuple(items) => Type::Tuple(items.iter().map(|item| self.expr(item)).collect()),
             ExprKind::Dict(pairs) => {
                 let (keys, values): (Vec<Expr>, Vec<Expr>) = pairs.iter().cloned().unzip();
-                let key = self.join_items(&keys, span, Hole::EmptyDict, "this dict's keys mix");
+                let key = self.join_items(&keys, span, Hole::EmptyDictKeys, "this dict's keys mix");
                 let value = self.join_items(&values, span, Hole::EmptyDict, "this dict's values mix");
                 Type::Dict(Box::new(key), Box::new(value))
             }

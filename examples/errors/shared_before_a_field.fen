@@ -1,0 +1,6 @@
+struct Hall:
+    shared names: list[str]
+
+def main(stdout: Stdout):
+    shared names = ["Ada"]
+    stdout.print(Hall(names))

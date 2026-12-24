@@ -1,0 +1,7 @@
+error: a `shared` name takes its type from its value
+ --> examples/errors/shared_name_with_its_type.fen:2:12
+  |
+2 |     shared names: list[str] = []
+  |            ^^^^^
+  |
+  = help: write the type in the value, as `shared names = list[str]()`

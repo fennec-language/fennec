@@ -498,7 +498,11 @@ struct Parser:
         if ty is None and default is None:
             # `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
             is_a_type = name in ["int", "float", "str", "bool", "bytes"] or "A" <= name[0] <= "Z"
-            help = f"each field has a name: write `value: {name}`" if is_a_type else f"write `{name}: int`, or a default like `{name} = 0`"
+            mut help = f"each field has a name: write `value: {name}`" if is_a_type else f"write `{name}: int`, or a default like `{name} = 0`"
+            match self.peek():
+                case .Name(meant) if name == "shared":
+                    help = f"`shared` goes with the type: write `{meant}: shared` and then the type"
+                case _: pass
             fail Diagnostic(
                 message=f"field `{name}` needs a type or a default",
                 span=start,
@@ -764,10 +768,15 @@ struct Parser:
                 span=start.to(self.prev_span()),
             )
         if not self.eat_punct(":"):
+            mut help = f"write it with its type, like `{name}: int`, or give it a default, like `{name}=8`"
+            match self.peek():
+                case .Name(meant) if name == "shared":
+                    help = f"`shared` goes with the type: write `{meant}: shared` and then the type"
+                case _: pass
             fail Diagnostic(
                 message=f"parameter `{name}` needs a type",
                 span=self.prev_span(),
-                help=f"write it with its type, like `{name}: int`, or give it a default, like `{name}=8`",
+                help=help,
             )
         ty = self.type_expr()?
         mut default = None

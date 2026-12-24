@@ -61,6 +61,13 @@ macro_rules! tables {
                 $(self.$field = tables.$field;)*
             }
 
+            /// Forgets what's written by where it is, for what's written in `span`,
+            /// which is about to be checked again.
+            pub(crate) fn forget_tables_in(&mut self, span: Span) {
+                let inside = |at: Span| span.start <= at.start && at.end <= span.end;
+                $(self.$field.forget_at(&inside);)*
+            }
+
             /// Adds what one function's check wrote.
             fn add_tables(&mut self, tables: &Tables) {
                 $(self.$field.extend(tables.$field.clone());)*
@@ -81,6 +88,23 @@ macro_rules! tables {
 /// `hit` says whether a span overlaps that text.
 pub(crate) trait HoldsSpan {
     fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool;
+}
+
+/// A table that can forget what it holds by where that's written.
+trait ForgetAt {
+    fn forget_at(&mut self, hit: &dyn Fn(Span) -> bool);
+}
+
+impl<K: HoldsSpan + Ord, V> ForgetAt for BTreeMap<K, V> {
+    fn forget_at(&mut self, hit: &dyn Fn(Span) -> bool) {
+        self.retain(|at, _| !at.holds_span(hit));
+    }
+}
+
+impl<K: HoldsSpan + Ord> ForgetAt for BTreeSet<K> {
+    fn forget_at(&mut self, hit: &dyn Fn(Span) -> bool) {
+        self.retain(|at| !at.holds_span(hit));
+    }
 }
 
 /// Whether `span` is inside an arrow function's body in `def`. An arrow's body is typed in its
@@ -427,6 +451,8 @@ pub(crate) struct Checker {
     locals: BTreeMap<String, Type>,
     /// Type variables, by number: what each was settled to, and where it was made.
     pub(crate) vars: Vec<Slot>,
+    /// What's read before its type is known.
+    pub(crate) early: crate::infer::Early,
     /// The typed tree, by function.
     pub(crate) typed: BTreeMap<String, Body>,
     /// The enum chosen for each leading-dot case that more than one enum has, by the span
@@ -687,6 +713,7 @@ impl Checker {
             fields: BTreeMap::new(),
             locals: BTreeMap::new(),
             vars: Vec::new(),
+            early: crate::infer::Early::default(),
             typed: BTreeMap::new(),
             cases: BTreeMap::new(),
             float_sums: BTreeSet::new(),
@@ -1004,7 +1031,7 @@ impl Checker {
         let changed = if self.carried.is_empty() { BTreeSet::new() } else { self.changed_functions() };
         for test in self.program.tests.clone() {
             if !self.keeping {
-                FnCx::check_test(self, &test);
+                self.check_test(&test);
                 continue;
             }
             let key = crate::program::test_key(&test.name);
@@ -1024,10 +1051,14 @@ impl Checker {
             }
             let around = (self.take_tables(), self.take_graph());
             self.test_reaching = Some(BTreeSet::new());
-            FnCx::check_test(self, &test);
+            self.check_test(&test);
             let reached = self.test_reaching.take().unwrap_or_default();
             self.keep_apart(&key, around, reached);
         }
+    }
+
+    fn check_test(&mut self, test: &TestDef) {
+        self.known_from_the_start(false, test.span, |checker, _| FnCx::check_test(checker, test));
     }
 
     /// Checks the standard library's methods that lowering calls where a program names none:
@@ -1517,7 +1548,7 @@ impl Checker {
         }
         // A function of the program's own has nothing around it to hand up to.
         let handed = self.generators_handed_up.len();
-        self.check_with(key, Vec::new());
+        self.check_with(key, &[]);
         self.generators_handed_up.truncate(handed);
     }
 
@@ -1526,7 +1557,7 @@ impl Checker {
         &mut self,
         key: &str,
         def: &FnDef,
-        captured: Vec<Binding>,
+        captured: &[Binding],
         prelude: bool,
         inherited: Vec<Generic>,
     ) {
@@ -1563,9 +1594,9 @@ impl Checker {
         }
     }
 
-    fn check_with(&mut self, key: &str, captured: Vec<Binding>) {
+    fn check_with(&mut self, key: &str, captured: &[Binding]) {
         let Some(entry) = self.program.functions.get(key) else { return };
-        let (def, prelude) = (entry.def.clone(), entry.prelude);
+        let (def, prelude, nested) = (entry.def.clone(), entry.prelude, entry.nested);
         let Some(mut signature) = self.declared(key) else { return };
         self.states.insert(key.to_owned(), State::Checking);
         // Checked now, as a function carried over is when what it calls changed: what it gives
@@ -1577,7 +1608,12 @@ impl Checker {
         let around = self.keeping.then(|| (self.take_tables(), self.take_graph()));
         self.checking.push(key.to_owned());
         let prelude = prelude && !self.in_library();
-        let body = FnCx::check_function(self, key, &def, &signature.params, captured, !prelude);
+        let body = self.known_from_the_start(nested || prelude, def.span, |checker, again| {
+            if again {
+                checker.forget_locals(key);
+            }
+            FnCx::check_function(checker, key, &def, &signature.params, captured.to_vec(), !prelude)
+        });
         self.checking.pop();
         if let Some((tables, followed)) = around {
             self.keep_apart(key, (tables, followed), BTreeSet::new());
@@ -2017,8 +2053,7 @@ impl Checker {
                     before.push(signature.clone());
                     self.previous.insert(key.clone(), known_errors(signature));
                 }
-                let prefix = format!("{key}/");
-                self.locals.retain(|name, _| !name.starts_with(&prefix));
+                self.forget_locals(key);
             }
             for key in &keys {
                 if !self.states.contains_key(key) {
@@ -2112,6 +2147,9 @@ impl Checker {
         self.typed = typed;
         let locals = std::mem::take(&mut self.locals);
         self.locals = locals.into_iter().map(|(key, ty)| (key, self.settled(&ty))).collect();
+        // What `shared names = []` holds is known by what's put in it after.
+        let held = std::mem::take(&mut self.shared_values);
+        self.shared_values = held.into_iter().map(|(at, ty)| (at, self.settled(&ty))).collect();
     }
 
     /// The last line of defense: an expression in the program whose type still isn't known,
@@ -2163,6 +2201,12 @@ impl Checker {
                     .with_help("name it with its type written, like `value: int = ...`"),
             );
         }
+    }
+
+    /// Forgets what each name in a function holds, which is checked again.
+    fn forget_locals(&mut self, function: &str) {
+        let prefix = format!("{function}/");
+        self.locals.retain(|name, _| !name.starts_with(&prefix));
     }
 
     /// Records the type a function's name holds, for compilers to use.

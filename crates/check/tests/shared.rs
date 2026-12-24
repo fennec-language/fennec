@@ -1794,3 +1794,47 @@ fn a_generator_that_takes_a_lock_isnt_looped_over_inside_one() {
         assert_eq!(tallied(way), None, "{way}");
     }
 }
+
+/// `shared names = []` holds what's put in it later, as a plain list does, and is held to what a
+/// `shared` value can hold once that's known.
+#[test]
+fn a_shared_value_made_empty_holds_whats_put_in_it() {
+    let program = |made: &str, put: &str| {
+        format!(
+            "def lines() -> Iterator[int]:\n    yield 1\n\ndef same[T](item: T) -> T:\n    return item\n\n\
+             def main(stdout: Stdout):\n    shared names = {made}\n    lock names as ref held:\n        {put}\n    \
+             stdout.print(1)\n"
+        )
+    };
+    let good = [
+        ("[]", "held.append(1)"),
+        ("set()", "held.add(\"a\")"),
+        ("{}", "held[1] = 2.5"),
+        ("None", "held = 5"),
+    ];
+    for (made, put) in good {
+        assert_eq!(problems(&program(made, put)), Vec::<String>::new(), "{put}");
+    }
+    assert_eq!(
+        problems(&program("[]", "held.append(lines())")),
+        ["a `shared` value can't hold a generator yet @ []"]
+    );
+    assert_eq!(
+        problems(&program("[]", "held.append(same)")),
+        ["a `shared` value can't hold `same`, which has a type parameter or a `ref` parameter @ []"]
+    );
+    assert_eq!(
+        helps(&program("[]", "stdout.print(len(held))")),
+        ["write its type in the value, like `shared names = list[int]()`"]
+    );
+}
+
+/// A plain value where a `shared` one goes is told how to make one.
+#[test]
+fn a_plain_value_where_a_shared_one_goes_says_how_to_make_one() {
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    names: shared list[str] = [\"a\"]\n    stdout.print(names)\n"),
+        ["a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
+          `shared scores = ...`, and give that name here"]
+    );
+}

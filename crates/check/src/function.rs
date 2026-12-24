@@ -159,6 +159,8 @@ pub(crate) struct FnCx<'c> {
     /// What couldn't be told about a generator that can fail as it was checked, its type not
     /// worked out yet, looked at again once the function's types are.
     pub(crate) pending_generators: Vec<PendingGenerator>,
+    /// What each `shared` name holds that wasn't worked out when it was made, and where.
+    pub(crate) pending_shared: Vec<(Type, Span)>,
     /// Every expression's type and every declared name's, as they're found.
     pub(crate) exprs: Vec<(Span, Type)>,
     pub(crate) names: Vec<(Span, String, Type)>,
@@ -279,6 +281,7 @@ impl<'c> FnCx<'c> {
             pending_bounds: Vec::new(),
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
+            pending_shared: Vec::new(),
             reported: 0,
             exprs: Vec::new(),
             names: Vec::new(),
@@ -321,6 +324,7 @@ impl<'c> FnCx<'c> {
         self.check_pending_bounds();
         self.check_pending_sums();
         self.check_pending_generators();
+        self.check_pending_shared();
         // An expression looked at twice, like an argument peeked at first, keeps the type
         // it got last.
         let exprs: std::collections::BTreeMap<(u32, u32), Type> =
@@ -335,8 +339,8 @@ impl<'c> FnCx<'c> {
         let mut all: Vec<Type> = exprs.values().chain(names.values()).cloned().collect();
         all.extend(extra.iter().cloned());
         if self.reported == 0 {
-            for (_, span, hole, name) in self.checker.open_since(self.first_var, &all) {
-                self.error(unsettled(&hole, span, name.as_deref()));
+            for (_, span, hole, named) in self.checker.open_since(self.first_var, &all) {
+                self.error(unsettled(&hole, span, named.as_ref()));
             }
         }
         let checker = &mut *self.checker;

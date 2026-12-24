@@ -243,6 +243,7 @@ impl FnCx<'_> {
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),
+            Type::Var(_) if self.checker.told_later(ty) => Ok(()),
             Type::Param(name) => self.saved_param(name, ty, (format, loading)).map_err(|help| {
                 cannot(ty).with_help(help)
             }),

@@ -1,0 +1,10 @@
+Ada "Ada" Ada
+Ada "Ada" None
+B "B"   B 7
+Ticket(owner="Ada", helper="Ada", seat="B")
+Ticket(owner="Ada", helper=None, seat=7)
+["Ada"] ("Ada", 1) {1: "Ada"}
+Ada "Kit" or ["Ada \"Kit\""]
+Ticket(owner="Ada \"Kit\"", helper="Ada \"Kit\"", seat="B")
+~Io~ [~Io~] ~Io~ 4 [4]
+14

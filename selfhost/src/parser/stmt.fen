@@ -58,6 +58,14 @@ extend Parser:
                 if word == "shared" and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct("="):
                     declared = self.shared_declaration()?
                     return self.finished(declared, start)?
+                # `shared names: list[str] = []`.
+                if word == "shared" and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct(":"):
+                    _ = self.advance()
+                    fail Diagnostic(
+                        message="a `shared` name takes its type from its value",
+                        span=self.span(),
+                        help="write the type in the value, as `shared names = list[str]()`",
+                    )
                 self.expr_or_assign()?
             case _: self.expr_or_assign()?
         span = start.to(self.prev_span())

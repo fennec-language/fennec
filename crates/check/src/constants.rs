@@ -9,6 +9,10 @@ use crate::function::FnCx;
 use crate::messages::mismatch;
 use crate::types::Type;
 
+/// What to do about a constant that would be `shared`, or hold a value that is.
+const NO_SHARED_HERE: &str =
+    "there's no `shared` at the top of a file: make it in `main` and pass it to what uses it";
+
 impl Checker {
     /// The type of the constant `name`, if there's one, checking its value the first time
     /// it's needed.
@@ -40,9 +44,7 @@ impl Checker {
         self.checking.pop();
         if !prelude && let Some(inner) = self.shared_inside(&ty, &mut Vec::new()) {
             let message = format!("`{name}` holds `{inner}`, which is `shared`, so it can't be a constant");
-            self.diagnostics.push(Diagnostic::new(message, span).with_help(
-                "there's no `shared` at the top of a file: make it in `main` and pass it to what uses it",
-            ));
+            self.diagnostics.push(Diagnostic::new(message, span).with_help(NO_SHARED_HERE));
         }
         self.const_types.insert(name.to_owned(), Some(ty.clone()));
         Some(ty)
@@ -69,7 +71,9 @@ impl FnCx<'_> {
             Some(written) => {
                 let declared = cx.resolve(written);
                 if !cx.checker.fits(&declared, &actual) {
-                    cx.error(mismatch(&format!("`{name}`"), &declared, &actual, value.span));
+                    let refused = mismatch(&format!("`{name}`"), &declared, &actual, value.span);
+                    let shared = crate::lock::held(&declared).is_some();
+                    cx.error(if shared { refused.with_help(NO_SHARED_HERE) } else { refused });
                 }
                 declared
             }

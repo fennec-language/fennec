@@ -497,6 +497,11 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                 a(expected)
             ))
         }
+        (Type::Generic(wanted, _), given) if wanted == crate::lock::SHARED && given.is_known() => diagnostic
+            .with_help(
+                "a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
+                 `shared scores = ...`, and give that name here",
+            ),
         _ => diagnostic,
     }
 }

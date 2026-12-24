@@ -843,6 +843,17 @@ impl FnCx<'_> {
         Some(signature.returns)
     }
 
+    /// What a method is called on. What's put in a list says what it holds, so that isn't reading it
+    /// too early (`Early`).
+    fn receiver(&mut self, object: &Expr, method: &str) -> Type {
+        let read = self.checker.early.read;
+        let ty = self.expr(object);
+        if matches!(method, "append" | "add" | "insert" | "extend") {
+            self.checker.early.read = read;
+        }
+        ty
+    }
+
     /// `object.method(...)`. `step` is where `object.method` is written, which an `else` may
     /// make optional.
     fn method_call(
@@ -920,7 +931,7 @@ impl FnCx<'_> {
         {
             return self.static_on_param(param, method, (types, args), span);
         }
-        let ty = self.expr(object);
+        let ty = self.receiver(object, method);
         if self.outside_lock(object, &ty, span) {
             self.ignore_args(args);
             return Type::Unknown;

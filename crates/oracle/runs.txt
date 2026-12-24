@@ -185,7 +185,9 @@ serialize_protocol.fen
 sets_native.fen
 shared_accounts.fen
 shared_bank.fen
+shared_filled_later.fen
 shared_handles_held.fen
+shared_shown_inside.fen
 shared_type_not_imported.fen
 signals.fen
 sized_numbers.fen

@@ -127,8 +127,11 @@ pub fn member(module: &str, name: &str, span: Span) -> Result<(), Diagnostic> {
         return Ok(());
     }
     // Looked for in the wrong place: `from std.fs import IoError`, `from std.io import Path`.
-    let elsewhere = MODULES.iter().find(|other| exported(other.name).contains(&name));
-    let help = if crate::stdlib::is_core(name) {
+    // `std.intrinsics` is only for the standard library's own code.
+    let elsewhere =
+        MODULES.iter().find(|other| other.name != "intrinsics" && exported(other.name).contains(&name));
+    // `launch` and `parallel` are built in, however much they look like `std.concurrent`'s.
+    let help = if matches!(name, "launch" | "parallel") || crate::stdlib::is_core(name) {
         format!("`{name}` is there without an import: use it as it is, and leave it out here")
     } else if let Some(other) = elsewhere {
         format!("it's in `std.{0}`: write `from std.{0} import {name}`", other.name)
@@ -175,6 +178,9 @@ pub fn written_type(ty: &crate::TypeExpr) -> String {
 /// The declaration lowering makes for `shared T`: a generic one given `T`, whatever `T` is, so that
 /// generic code's `shared list[T]` is the `shared list[int]` it's given. No program can write it.
 pub const SHARED_DECLARATION: &str = "Shared__";
+
+/// The method of a `shared` value's declaration that writes how it shows inside another value.
+pub const SHARED_WITHIN: &str = "within";
 
 /// `a.b.c` for a chain of names and attributes, like the module path in `std.json.loads`.
 pub fn dotted(expr: &Expr) -> Option<String> {

@@ -528,6 +528,9 @@ struct Lowering<'a> {
     current: BlockId,
     /// The names in each block being lowered, innermost last.
     scopes: Vec<HashMap<String, LocalId>>,
+    /// The middle of each chain of comparisons being lowered, as `f()` in `0 < f() < 5`, innermost
+    /// last, with what it gave once it has.
+    middles: Vec<(Expr, Option<Operand>)>,
     loops: Vec<Loop>,
     /// The `for mut` loops being lowered, innermost last.
     leaving: Vec<places::Leaving>,
@@ -736,6 +739,7 @@ impl<'a> Lowering<'a> {
             copied: Vec::new(),
             bound: HashMap::new(),
             yielded: Vec::new(),
+            middles: Vec::new(),
             fused_size: 0,
             written_types: Vec::new(),
             popping: false,
@@ -1375,12 +1379,19 @@ impl<'a> Lowering<'a> {
     /// in that always fails, ends its block: what's lowered after it goes in a block nothing
     /// reaches, which goes, so none of it runs before the leaving does.
     fn expr(&mut self, expr: &Expr) -> Lowered<Operand> {
+        let middle = self.middles.iter().rposition(|(middle, _)| middle.span == expr.span && middle == expr);
+        if let Some((_, Some(given))) = middle.and_then(|at| self.middles.get(at)) {
+            return Ok(given.clone());
+        }
         let lowered = match builtin_as_method(expr) {
             Some(method) => self.expr_as_written(&method),
             None => self.expr_as_written(expr),
         };
         if !self.is_open() {
             self.current = self.new_block();
+        }
+        if let (Some((_, given)), Ok(value)) = (middle.and_then(|at| self.middles.get_mut(at)), &lowered) {
+            *given = Some(value.clone());
         }
         lowered
     }
@@ -1410,7 +1421,7 @@ impl<'a> Lowering<'a> {
                 .ok_or_else(|| "it uses the nothing `?` gives back".to_owned()),
             ExprKind::Unary { op, expr: inner } => self.unary(*op, inner, expr),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
-                self.short_circuit(*op, lhs, rhs, span)
+                self.short_circuit(expr, *op, lhs, rhs)
             }
             ExprKind::Binary { op: op @ (BinOp::In | BinOp::NotIn), lhs, rhs } => {
                 self.contains(*op, lhs, rhs, span)
@@ -1493,7 +1504,16 @@ impl<'a> Lowering<'a> {
     }
 
     /// `and` and `or`: the right side only runs when the left doesn't settle it.
-    fn short_circuit(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Lowered<Operand> {
+    fn short_circuit(&mut self, expr: &Expr, op: BinOp, lhs: &Expr, rhs: &Expr) -> Lowered<Operand> {
+        let chained = self.middles.len();
+        self.middles.extend(expr.chained_middle().map(|middle| (middle.clone(), None)));
+        let value = self.one_then_other(op, lhs, rhs, expr.span);
+        self.middles.truncate(chained);
+        value
+    }
+
+    /// Lowers `lhs`, then `rhs` where `lhs` doesn't decide what `op` gives.
+    fn one_then_other(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> Lowered<Operand> {
         let dest = self.temporary(Type::Bool);
         let value = self.expr(lhs)?;
         self.emit(InstKind::Copy { dest, value }, span);

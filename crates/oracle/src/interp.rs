@@ -363,6 +363,9 @@ pub(crate) struct Interp {
     pub(crate) cur: usize,
     pub(crate) next_id: u64,
     pub(crate) lends: Vec<sources::Lending>,
+    /// The middle of each chain of comparisons running, as `f()` in `0 < f() < 5`, the innermost last,
+    /// with what it gave once it has.
+    pub(crate) middles: Vec<(&'static Expr, Option<Value>)>,
     pub(crate) yields: Option<stream::YieldSide>,
     depth: usize,
     constants: HashMap<String, Value>,
@@ -422,6 +425,7 @@ impl Interp {
             cur: 0,
             next_id: 1,
             lends: Vec::new(),
+            middles: Vec::new(),
             yields,
             depth: 0,
             constants: HashMap::new(),

@@ -1,6 +1,8 @@
 //! The order things run in: assignments, operands and arguments, left to right.
 
-use super::common::{prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds};
+use super::common::{
+    prints_holding_nothing, prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds,
+};
 
 /// A value stored into another keeps what it held when a name it came from changes after: in a
 /// tuple, a dict, a list by `insert`, a closure, a struct, an optional and a comprehension.
@@ -15,6 +17,21 @@ fn a_stored_value_keeps_what_it_held() -> std::io::Result<()> {
         "([1, 2], 1) [9, 2]\n{\"k\": [1, 2]} [9, 2]\n[[1, 2], [0]] [9, 2]\n3 [9, 2]\n{\"k\": [1, 2]} [9, 2]\n\
          Box(item=[1, 2]) [9, 2]\n[1, 2] [9, 2]\n{\"k\": [1, 2]} [1, 2] [9, 2]\n\
          (\"text that is long enough to live in a block\", 2) 44\n[[1, 2], [1, 2]] [9, 2]\n",
+    )
+}
+
+/// The middle of a chain of comparisons is worked out once, as `f()` in `0 < f() < 5`, whatever it
+/// gives and wherever the chain stands: in a guard, a `while`, a comprehension, an arrow function,
+/// inside another chain, or with a `?` in it. Nothing it made is left.
+#[test]
+fn the_middle_of_a_chain_of_comparisons_is_worked_out_once() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "middles_of_chains",
+        include_str!("../fixtures/middles_of_chains.fen"),
+        include_str!("../fixtures/middles_of_chains.out"),
     )
 }
 

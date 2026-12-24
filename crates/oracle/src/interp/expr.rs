@@ -15,9 +15,22 @@ use crate::text::{self, Number};
 use crate::value::{Func, Held, Text, Value};
 
 impl Interp {
-    #[expect(clippy::too_many_lines, reason = "one arm for each kind of expression")]
     pub(crate) fn eval(&mut self, expr: &'static Expr) -> Run<Value> {
         self.tick()?;
+        let middle = self.middles.iter().rposition(|(middle, _)| middle.span == expr.span && *middle == expr);
+        if let Some((_, Some(given))) = middle.and_then(|at| self.middles.get(at)) {
+            return Ok(given.clone());
+        }
+        let value = self.eval_written(expr)?;
+        if let Some((_, given)) = middle.and_then(|at| self.middles.get_mut(at)) {
+            *given = Some(value.clone());
+        }
+        Ok(value)
+    }
+
+    /// `eval` of an expression that isn't the middle of a chain of comparisons already worked out.
+    #[expect(clippy::too_many_lines, reason = "one arm for each kind of expression")]
+    fn eval_written(&mut self, expr: &'static Expr) -> Run<Value> {
         match &expr.kind {
             ExprKind::Int(n) => self.int_literal(i128::from(*n), expr.span),
             ExprKind::Float(x) => match self.program.type_at(expr.span) {
@@ -122,11 +135,13 @@ impl Interp {
                 unary(*op, value, expr.span)
             }
             ExprKind::Binary { op: BinOp::And, lhs, rhs } => {
-                if self.truth(lhs)? {
-                    self.eval(rhs)
-                } else {
-                    Ok(Value::Bool(false))
-                }
+                let chained = self.middles.len();
+                self.middles.extend(expr.chained_middle().map(|middle| (middle, None)));
+                let both = self
+                    .truth(lhs)
+                    .and_then(|left| if left { self.eval(rhs) } else { Ok(Value::Bool(false)) });
+                self.middles.truncate(chained);
+                both
             }
             ExprKind::Binary { op: BinOp::Or, lhs, rhs } => {
                 if self.truth(lhs)? {

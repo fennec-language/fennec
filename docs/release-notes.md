@@ -11,6 +11,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A `match` case's `if` in a `for ref` loop reads what the loop changed.** `case k if len(rooms[0].items) > 1:` in `for ref room in rooms:` read `rooms[0]` as it was before the loop's change.
 - **A generic `with` source can write its type anywhere in it:** `more: list[T] = [item]` in a `match`'s case, in an `except why:`'s block or in a function written inside stopped the build with an internal error.
 - **A change that only a `match` case's `if` reads isn't refused as lost,** as `limit += 2` before `case x if x > limit:`.
+- **A chain of comparisons works out its middle once,** as in Python: `0 < roll() < 5` called `roll` twice, so it could compare two different numbers, and `0 < sum(found) < 5` was refused for using the generator `found` twice.
 - **A program with many types that hold each other checks faster:** 320 of them saved as JSON take 0.8 s, not 3. What each type holds was worked out again for every name of that type.
 - **A `parallel` loop can't read what it changes through a `ref` name for it,** as `for ref size in parallel(all):` with `world.sizes` read inside, where `all` is a `ref` to that. It stopped the build with an internal error.
 - **A generator that fails partway passes its failure up from wherever it's held:** `zip(names, (line.strip() for line in lines))` ended the loop there with nothing said, and `enumerate(readers[0])` stopped the build.

@@ -267,6 +267,11 @@ impl Walk<'_> {
             | ExprKind::Else { value: lhs, default: rhs, .. } => {
                 self.uses(lhs, state);
                 let mut both = state.clone();
+                // `0 < sum(made) < 5` works out its middle once, in the left side.
+                let rhs = match &rhs.kind {
+                    ExprKind::Binary { rhs: last, .. } if expr.chained_middle().is_some() => last,
+                    _ => rhs,
+                };
                 self.uses(rhs, &mut both);
                 *state = self.meet(&[state.clone(), both]);
             }

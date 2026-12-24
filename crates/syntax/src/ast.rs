@@ -571,6 +571,43 @@ impl TypeExpr {
 }
 
 impl Expr {
+    /// The middle of a chain of comparisons, `f()` in `0 < f() < 5`, when working it out runs code or
+    /// may give something else a second time. A chain is read as `0 < f() and f() < 5`, whose two
+    /// middles are the one written, at one place: it's worked out once, by the left side, and the right
+    /// side compares what that gave.
+    #[must_use]
+    pub fn chained_middle(&self) -> Option<&Expr> {
+        let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &self.kind else { return None };
+        // In `a < b < c < d` the left side is a chain too, and ends with the pair that shares `c`.
+        let before = match &lhs.kind {
+            ExprKind::Binary { op: BinOp::And, rhs: last, .. } => last,
+            _ => lhs,
+        };
+        let ExprKind::Binary { rhs: middle, .. } = &before.kind else { return None };
+        let ExprKind::Binary { lhs: again, .. } = &rhs.kind else { return None };
+        (middle.span == again.span && !middle.is_steady() && middle == again).then_some(middle)
+    }
+
+    /// Whether working this out twice gives the same and runs nothing: names, fields, literals and
+    /// sums of them.
+    fn is_steady(&self) -> bool {
+        match &self.kind {
+            ExprKind::Name(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::None
+            | ExprKind::Variant(_) => true,
+            ExprKind::Attr { object, .. } => object.is_steady(),
+            ExprKind::Index { object, index } => object.is_steady() && index.is_steady(),
+            ExprKind::Binary { lhs, rhs, .. } => lhs.is_steady() && rhs.is_steady(),
+            ExprKind::Unary { expr, .. } => expr.is_steady(),
+            _ => false,
+        }
+    }
+
     /// What `fail` raises with this, each judged on its own: itself, or each side of a condition,
     /// `New() if first else why`.
     #[must_use]

@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A program reserves 512 MB for its stack on Linux and Windows, as on macOS, where it reserved 1 GB.** It's used only as calls nest, and they nest as deep as before.
 - **A `parallel` loop can't read what it changes through a `ref` name for it,** as `for ref size in parallel(all):` with `world.sizes` read inside, where `all` is a `ref` to that. It stopped the build with an internal error.
 - **A generator that fails partway passes its failure up from wherever it's held:** `zip(names, (line.strip() for line in lines))` ended the loop there with nothing said, and `enumerate(readers[0])` stopped the build.
 - **`(None, 2) == pair` is right where `pair` is an `(int?, int)`:** two values that were both `(None, 2)` were said to differ, and so were lists of `None` beside a `list[int?]`, when one of them had its type worked out. And `kept: (int?, int) = pair` can be used where `pair` is a `(None, 2)`: that stopped the build.

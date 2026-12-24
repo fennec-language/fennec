@@ -11,7 +11,7 @@ use std::time::Instant;
 
 /// The libraries Rust's standard library needs from the system, which the runtime
 /// library uses, and the flag that drops the parts of the runtime a program never calls. On
-/// macOS the main thread also gets the runtime's `MAIN_STACK_BYTES` of stack, which the runtime
+/// macOS the main thread also gets the runtime's `STACK_BYTES` of stack, which the runtime
 /// counts on to run the program there, with no thread of its own to start.
 #[cfg(target_os = "macos")]
 const SYSTEM_LIBRARIES: &[&str] =
@@ -1914,7 +1914,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn the_main_stack_linked_is_the_one_the_runtime_counts_on() {
-        let flag = format!("-Wl,-stack_size,{:#x}", fennec_rt::embed::aot::MAIN_STACK_BYTES);
+        let flag = format!("-Wl,-stack_size,{:#x}", fennec_rt::embed::aot::STACK_BYTES);
         assert!(super::SYSTEM_LIBRARIES.contains(&flag.as_str()), "{flag}");
     }
 

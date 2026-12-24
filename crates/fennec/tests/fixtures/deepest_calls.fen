@@ -1,0 +1,35 @@
+# CALLS calls deep, a dict's key DEPTH levels deep is hashed, which the runtime reads into a tree, a
+# call for each level. Compiled code may use half the program's stack, and what it calls there the
+# other half: at the deepest calls allowed, a key nested too deep still stops the program saying so.
+from std.env import Env
+
+struct Node:
+    n: int
+    kids: list[Node]
+
+def chain(depth: int) -> Node:
+    mut made = Node(n=0, kids=list[Node]())
+    for at in range(depth):
+        made = Node(n=at + 1, kids=[made])
+    return made
+
+def keyed(depth: int) -> int:
+    mut seen = dict[Node, int]()
+    seen[chain(depth)] = 7
+    return seen.get(chain(depth)) else -1
+
+# Its calls stay calls, and not a loop: each takes away what the next gives.
+def below(calls: int, depth: int) -> int:
+    if calls == 0: return keyed(depth)
+    held = [calls, calls]
+    return held[calls % 2] - below(calls - 1, depth)
+
+def number(env: Env, name: str) -> int:
+    said = env.get(name) else "0"
+    return int.parse(said) except InvalidValue(): 0
+
+def main(env: Env, stdout: Stdout):
+    calls = number(env, "CALLS")
+    got = below(calls, number(env, "DEPTH"))
+    wanted = calls // 2 + (7 if calls % 2 == 0 else -6)
+    stdout.print("right" if got == wanted else f"{got}, not {wanted}")

@@ -429,11 +429,10 @@ impl Emit<'_, '_, '_> {
     /// `text.encode()`.
     pub(crate) fn text_encoded(&mut self, dest: LocalId, text: &Operand) -> Result<(), String> {
         let (text, _) = self.operand(text)?;
-        self.declare("declare ptr @fennec_str_encode(ptr) nounwind");
+        let [t0, t1, t2] = self.header_words(&text);
+        self.declare("declare ptr @fennec_str_encode(i64, i64, i64) nounwind");
         let made = self.temp();
-        self.on_blocks([&text], |emit, [block]| {
-            emit.line(&format!("{made} = call ptr @fennec_str_encode(ptr {block})"));
-        });
+        self.line(&format!("{made} = call ptr @fennec_str_encode(i64 {t0}, i64 {t1}, i64 {t2})"));
         self.assign(dest, &made)
     }
 }

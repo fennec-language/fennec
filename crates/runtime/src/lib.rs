@@ -190,6 +190,8 @@ pub const NEVER_FAIL: &[&str] = &[
     // a part read as text holds its places to what's there too, and bytes that aren't UTF-8 give
     // the empty text, which what calls it tests for as an answer;
     "fennec_bytes_text_part",
+    // whether an inline header's bytes are UTF-8 only looks at the words it's given;
+    "fennec_inline_is_text",
     // a join only copies the two it's given;
     "fennec_bytes_join",
     // and bytes read as text whatever they hold give a text always, with what isn't UTF-8
@@ -466,7 +468,7 @@ export! {
     fennec_bytes_decode_problem(a0: i64) -> i64 => bytes::decode_problem(a0);
     fennec_bytes_from_hex(a0: i64) -> i64 => bytes::from_hex_text(a0);
     fennec_bytes_from_hex_problem(a0: i64) -> i64 => bytes::from_hex_problem(a0);
-    fennec_str_encode(a0: i64) -> i64 => bytes::encode(a0);
+    fennec_str_encode(a0: u64, a1: u64, a2: u64) -> i64 => bytes::encode(a0, a1, a2);
     fennec_assert_sides(a0: i64, a1: i64, a2: i64, a3: i64) => checks::assert_sides(a0, a1, a2, a3);
     fennec_assert_said(a0: i64, a1: i64, a2: i64) => checks::assert_said(a0, a1, a2);
     fennec_list_sorted_with(a0: i64, a1: extern "C" fn(i64, i64) -> i64) -> i64 => lists::sorted_with(a0, a1);
@@ -556,6 +558,7 @@ export! {
     fennec_str_split_header(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: i64, a7: i64) -> i64 => strings::split_header(a0, a1, a2, a3, a4, a5, a6, a7);
     fennec_str_with_room(a0: i64) -> i64 => strings::with_room(a0);
     fennec_text_block(a0: u64, a1: u64, a2: u64) -> i64 => text::block(a0, a1, a2);
+    fennec_inline_is_text(a0: u64, a1: u64, a2: u64) -> i8 => text::inline_is_text(a0, a1, a2);
     fennec_text_contains(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i8 => text::contains(a0, a1, a2, a3, a4, a5);
     fennec_str_append_header(a0: i64, a1: u64, a2: u64, a3: u64) -> i64 => text::append_header(a0, a1, a2, a3);
     fennec_str_find_header(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i64 => text::find_header(a0, a1, a2, a3, a4, a5);

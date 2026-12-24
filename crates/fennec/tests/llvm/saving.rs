@@ -2084,6 +2084,19 @@ def main(stdout: Stdout) fails ParseError:
     Ok(())
 }
 
+/// A text packed at every size up to 40 bytes loads as it was, with a character of 1 to 4 bytes
+/// anywhere in it, and one with a byte that makes it no UTF-8, wherever it is, is refused: a short
+/// one is made straight from its bytes' words, which show it isn't ASCII, and a longer one by the
+/// runtime.
+#[test]
+fn pack_loads_texts_of_every_size_and_refuses_any_that_isnt_utf8() -> std::io::Result<()> {
+    prints_in_both_builds(
+        "pack_texts_of_every_size",
+        include_str!("../fixtures/pack_texts_of_every_size.fen"),
+        "3044 0\n3280 0\n",
+    )
+}
+
 /// `docs/pack.md` pins `std.pack`'s format, and its test vectors are held to the compiled program
 /// here: each row's hash is the FNV-1a of its shape as the doc says, and `pack.dumps` writes each
 /// row's mode, hash and layout ahead of its value. A change to the format fails here until the

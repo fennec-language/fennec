@@ -812,7 +812,14 @@ export struct Router:
     ## The response to `request`: its route's handler's, a 404 for a path no route has or a
     ## parameter its handler doesn't take, or a 405 for a method its path doesn't take.
     def respond(self, request: Request) -> Response:
-        path = request.raw_path if request.raw_path != "" else request.path
+        return self._respond_at(
+            request,
+            path=request.raw_path if request.raw_path != "" else request.path,
+        )
+
+    ## `respond`, for a request at `path`. A parameter is never written, so a short path's bytes are
+    ## read where it's held, with nothing worked out for each.
+    def _respond_at(self, request: Request, path: str) -> Response:
         size = text_size(path)
         mut node = 0
         mut starts = array[int, 8]()

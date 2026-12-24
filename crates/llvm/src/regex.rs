@@ -181,7 +181,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// A string header's three words, for a runtime call that reads it where it is.
-    fn header_words(&mut self, header: &str) -> [String; 3] {
+    pub(crate) fn header_words(&mut self, header: &str) -> [String; 3] {
         [0, 1, 2].map(|at| self.header_word(header, at))
     }
 

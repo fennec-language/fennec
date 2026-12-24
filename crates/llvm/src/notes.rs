@@ -7,7 +7,7 @@ use fennec_ir::{LocalId, Operand};
 use fennec_layout::Layout;
 use fennec_syntax::Span;
 
-use crate::emit::Emit;
+use crate::emit::{Emit, HEADER_ACCESS};
 use crate::kinds::Kind;
 use crate::lists::FIELDS_OFFSET;
 
@@ -58,19 +58,72 @@ impl Emit<'_, '_, '_> {
         let [Operand::Local(error)] = args else { return Err(format!("`{name}` on something written out")) };
         let kind = self.kind_of(*error)?.clone();
         let slot = self.slot(*error);
-        let Some(at) = self.notes_in(&slot, &kind, true)? else { return Ok(()) };
         let raised = i64::from(name == "error.raised");
-        let (old, new) = (self.temp(), self.temp());
+        let boxed_notes = match kind {
+            Kind::Boxed(id) => notes_offset(self.layout_of(id)?),
+            _ => None,
+        };
+        let held = if boxed_notes.is_some() { None } else { self.notes_in(&slot, &kind, true)? };
+        if boxed_notes.is_none() && held.is_none() {
+            return Ok(());
+        }
         let here = self.label("frame");
         let (place, args) = self.span_values(&here, span);
         for line in place.lines() {
             self.line(line.trim_start());
         }
+        if let Some(offset) = boxed_notes {
+            let helper = self.boxed_frame_helper();
+            let at = FIELDS_OFFSET + offset;
+            self.line(&format!("call void @{helper}(ptr {slot}, i64 {at}, i64 {raised}, {args})"));
+            return Ok(());
+        }
+        let at = held.ok_or("an error without notes")?;
+        let (old, new) = (self.temp(), self.temp());
         self.declare("declare i64 @fennec_notes_frame(i64, i64, i64, i64) nounwind cold");
         self.line(&format!("{old} = load i64, ptr {at}"));
         self.line(&format!("{new} = call i64 @fennec_notes_frame(i64 {old}, i64 {raised}, {args})"));
         self.line(&format!("store i64 {new}, ptr {at}"));
         Ok(())
+    }
+
+    /// Defines the helper that notes where an error in a block leaves a function, making the block
+    /// its owner's alone first, and gives its name. A call each place one fails, not the steps
+    /// written out, keeps a function that can fail small enough to be inlined.
+    fn boxed_frame_helper(&mut self) -> &'static str {
+        let (name, alone) = if self.on_workers() {
+            self.alone_helper();
+            ("fen_boxed_frame_on_workers", "  %alone = call i1 @fen_alone(ptr %error)\n".to_owned())
+        } else {
+            let read = format!("  %count = load i64, ptr %error{HEADER_ACCESS}\n");
+            ("fen_boxed_frame", format!("{read}  %alone = icmp eq i64 %count, 1\n"))
+        };
+        self.declare("declare ptr @fennec_unshare(ptr) nounwind");
+        self.declare("declare i64 @fennec_notes_frame(i64, i64, i64, i64) nounwind cold");
+        self.module.add_helper(
+            name,
+            format!(
+                "define internal void @{name}(ptr %place, i64 %at, i64 %raised, i64 %from, i64 %to) #3 {{
+entry:
+  %error = load ptr, ptr %place
+{alone}  br i1 %alone, label %note, label %shared
+shared:
+  %copy = call ptr @fennec_unshare(ptr %error)
+  store ptr %copy, ptr %place
+  br label %note
+note:
+  %own = phi ptr [ %error, %entry ], [ %copy, %shared ]
+  %notes_at = getelementptr inbounds i8, ptr %own, i64 %at
+  %old = load i64, ptr %notes_at
+  %new = call i64 @fennec_notes_frame(i64 %old, i64 %raised, i64 %from, i64 %to)
+  store i64 %new, ptr %notes_at
+  ret void
+}}
+
+"
+            ),
+        );
+        name
     }
 
     /// The notes word of an error, read where it is: `None` when it isn't an error.

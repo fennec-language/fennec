@@ -357,6 +357,8 @@ fn free_queued(state: &mut State) {
             if !state.heap.texts.get_mut().is_empty() {
                 forget_text(state, address);
             }
+        } else if shape == super::BYTES_SHAPE {
+            // Bytes hold no block.
         } else if shape >= state.tables.str_shape {
             // A list of numbers, the most usual kind, has nothing to look through.
             let number = crate::embed::lists::element_number(state, &block);
@@ -986,8 +988,8 @@ mod tests {
     }
 
     /// A free takes only from this thread's own table, never one behind it, which the address's
-    /// walk finds, and says what it took: a list with nothing in it is plain, but the same list as
-    /// a `shared` value's handle goes to the walk, which puts it back.
+    /// walk finds, and says what it took: a list with nothing in it is plain, as bytes are, but the
+    /// same list as a `shared` value's handle goes to the walk, which puts it back.
     #[test]
     fn a_free_takes_from_its_own_table_and_a_handle_is_never_plain() {
         let (str_shape, first_list) = (0, 1 + crate::embed::dicts::SHAPES);
@@ -1000,6 +1002,11 @@ mod tests {
         heap.blocks.insert(block);
         let taken = heap.take_to_free(at, shapes).map(|(block, taken)| (block.as_ptr().addr(), taken));
         assert!(taken == Some((at, super::super::Taken::Plain)), "an empty list is plain");
+        let bytes = vec![1, super::super::BYTES_SHAPE, 8, 8, 0].into_boxed_slice();
+        let at = bytes.as_ptr().addr();
+        heap.blocks.insert(bytes);
+        let taken = heap.take_to_free(at, shapes).map(|(_, taken)| taken);
+        assert!(taken == Some(super::super::Taken::Plain), "bytes hold no block to walk to");
         let handle = empty_list(crate::embed::guarded::HANDLE_OWNER);
         let at = handle.as_ptr().addr();
         heap.blocks.insert(handle);

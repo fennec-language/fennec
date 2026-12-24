@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use fennec_ir::{FormatPart, Function, GeneratorDef, InstKind, LocalId, Operand, Program, Terminator};
+use fennec_ir::{
+    Block, BlockId, FormatPart, Function, GeneratorDef, InstKind, LocalId, Operand, Program, Terminator,
+};
 use fennec_layout::{Layouts, ListItem, Word};
 use fennec_rt::embed::layout::COUNT;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -39,7 +41,7 @@ fn attributes(cpu: Cpu) -> String {
         _ => "",
     };
     format!(
-        "attributes #0 = {{ nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #1 = {{ cold nounwind{target} }}\nattributes #2 = {{ alwaysinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\n{METADATA}"
+        "attributes #0 = {{ nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #1 = {{ cold nounwind{target} }}\nattributes #2 = {{ alwaysinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #3 = {{ cold noinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\n{METADATA}"
     )
 }
 
@@ -673,13 +675,40 @@ fn audit_unit<'p>(
     Ok(())
 }
 
-/// Whether a function only hands its work on: one block, a few instructions, and one call, to
-/// another function. Inlined where it's called, it costs nothing, and what it calls is reached
-/// with one call fewer, as `field(name, x)` reaches `x.serialize(ref self)`.
+/// Whether a function only hands its work on: a few instructions and one call, to another
+/// function, whose failure it may pass on with `?`. Inlined where it's called, it costs nothing,
+/// and what it calls is reached with one call fewer, as `field(name, x)` reaches
+/// `x.serialize(ref self)`, and `value[T]()` reaches `T.deserialize(ref self)?`.
 fn forwards(function: &Function) -> bool {
-    let [block] = function.blocks.as_slice() else { return false };
-    let calls = block.insts.iter().filter(|inst| matches!(inst.kind, InstKind::Call { .. })).count();
-    block.insts.len() <= 4 && calls == 1 && callees(function).all(|name| name != function.name)
+    let calls =
+        |block: &Block| block.insts.iter().filter(|inst| matches!(inst.kind, InstKind::Call { .. })).count();
+    let first = match function.blocks.as_slice() {
+        [block] => block,
+        [block, others @ ..] if others.iter().all(passes_result_on) => block,
+        _ => return false,
+    };
+    first.insts.len() <= 4 && calls(first) == 1 && callees(function).all(|name| name != function.name)
+}
+
+/// Whether a block only gives back what a call before it gave, or the error it failed with, as
+/// `return work()?` does.
+fn passes_result_on(block: &Block) -> bool {
+    matches!(block.end, Terminator::Return(_))
+        && block.insts.iter().all(|inst| match &inst.kind {
+            InstKind::GetErr { .. }
+            | InstKind::MakeErr { .. }
+            | InstKind::GetOk { .. }
+            | InstKind::MakeOk { .. } => true,
+            InstKind::Builtin { name, .. } => name == "error.passed",
+            _ => false,
+        })
+}
+
+/// Whether a block is where a function fails: by a `fail`, or by a `?` passing on a failure.
+fn leaves_failing(block: &Block) -> bool {
+    block.insts.iter().any(|inst| {
+        matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "error.raised" || name == "error.passed")
+    })
 }
 
 fn size(function: &Function) -> usize {
@@ -1041,11 +1070,24 @@ impl<'p> Module<'_, 'p> {
         })
     }
 
+    /// Whether a function gives back an error, not a result that may be one: it's called only once
+    /// something has failed, so it's kept out of the code that usually runs.
+    fn makes_an_error(&self, function: &Function) -> Result<bool, String> {
+        let (Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id)) = self.kind(&function.returns)? else {
+            return Ok(false);
+        };
+        Ok(self.layouts.get(id).is_some_and(crate::notes::has_notes))
+    }
+
     fn define(&mut self, function: &'p Function, how: &Definition<'_>) -> Result<(), String> {
         let Definition { linkage, name, always_inline, self_target } = *how;
         let ret = self.ret_text(function)?;
         let params = self.params(function, true)?;
-        let attributes = if always_inline { 2 } else { 0 };
+        let attributes = match always_inline {
+            _ if self.makes_an_error(function)? => 3,
+            true => 2,
+            false => 0,
+        };
         let start_symbol = format!("p_{}", function.name);
         let start = function
             .blocks
@@ -5158,7 +5200,15 @@ impl Emit<'_, '_, '_> {
             }
             Terminator::Branch { cond, then, otherwise } => {
                 let (cond, _) = self.operand(cond)?;
-                self.line(&format!("br i1 {cond}, label %bb{}, label %bb{}", then.0, otherwise.0));
+                let fails = |at: &BlockId| self.function.blocks.get(at.0).is_some_and(leaves_failing);
+                // A failure is rare, as every other way out of a function by one is taken to be:
+                // its code goes out of the way, and doesn't count against inlining the rest.
+                let likely = match (fails(then), fails(otherwise)) {
+                    (true, false) => ", !prof !0",
+                    (false, true) => ", !prof !8",
+                    _ => "",
+                };
+                self.line(&format!("br i1 {cond}, label %bb{}, label %bb{}{likely}", then.0, otherwise.0));
             }
             Terminator::Return(value) => self.give_back(value.as_ref())?,
             Terminator::Unreachable => self.line("unreachable"),
@@ -6697,6 +6747,45 @@ def main(stdout: Stdout):
         assert!(forward.contains("@\"f_forward\"(") && forward.contains(") #2 {"), "{forward}");
         let more = text_of(source, "more")?;
         assert!(more.contains("@\"f_more\"(") && !more.contains("@\"f_more\"(i64 %p0) #2 {"), "{more}");
+        Ok(())
+    }
+
+    /// A function that hands its work on and passes a failure of it on with `?`, as `value[T]()`
+    /// does, only forwards too. One that does something with what it got back doesn't.
+    #[test]
+    fn a_function_that_forwards_with_its_failure_is_inlined() -> Result<(), String> {
+        let source = "def work(n: int) -> int fails ParseError:\n    mut total = 0\n    for i in range(n):\n        total += i * n\n    if total > 100: fail ParseError(reason=\"too big\", line=0, column=0)\n    return total\n\n\
+                      def forward(n: int) -> int fails ParseError:\n    return work(n)?\n\n\
+                      def more(n: int) -> int fails ParseError:\n    return work(n)? + 1\n\n\
+                      def main(stdout: Stdout) fails ParseError:\n    stdout.print(forward(3)?, more(2)?)\n";
+        let forward = text_of(source, "forward")?;
+        assert!(
+            forward.contains("define swiftcc void @\"f_forward\"(") && forward.contains(") #2 {"),
+            "{forward}"
+        );
+        let more = text_of(source, "more")?;
+        assert!(
+            more.contains("@\"f_more\"(") && more.contains("%p0, ptr") && more.contains(") #0 {"),
+            "{more}"
+        );
+        Ok(())
+    }
+
+    /// The way out of a function that fails is written as rare, whichever side of the test it's on,
+    /// and a function that makes an error is kept out of line, though it's small enough to copy.
+    #[test]
+    fn a_failure_is_kept_out_of_the_way() -> Result<(), String> {
+        let source = "def too_big(n: int) -> ParseError:\n    return ParseError(reason=f\"{n}\", line=0, column=0)\n\n\
+                      def checked(n: int) -> int fails ParseError:\n    if n > 9: fail too_big(n)\n    return n\n\n\
+                      def main(stdout: Stdout) fails ParseError:\n    stdout.print(checked(3)?)\n";
+        let checked = text_of(source, "checked")?;
+        let test = checked.lines().find(|line| line.contains("br i1") && line.contains("label %bb"));
+        assert!(test.is_some_and(|line| line.ends_with(", !prof !0")), "{checked}");
+        assert!(checked.contains("call void @fen_boxed_frame(ptr %"), "{checked}");
+        let too_big = text_of(source, "too_big")?;
+        let defined = too_big.lines().find(|line| line.contains("@\"f_too_big\"(")).unwrap_or_default();
+        assert!(defined.ends_with("#3 {"), "{defined}");
+        assert!(too_big.contains("attributes #3 = { cold noinline "), "{too_big}");
         Ok(())
     }
 

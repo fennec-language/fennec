@@ -1,0 +1,44 @@
+# `pack.loads` of a text of every size up to 40 bytes: all ASCII, with characters of 2 to 4 bytes
+# anywhere in it, and with a byte at each place that makes it no UTF-8 at all, which is refused.
+
+from std import pack
+
+# The packed form of these bytes as a text, whatever they are: a text's size, under 128, is one byte.
+def packed(raw: bytes) -> bytes:
+    empty = pack.dumps("")
+    return empty[0:len(empty) - 1] + bytes([len(raw)]) + raw
+
+def main(stdout: Stdout):
+    mut same = 0
+    mut wrong = 0
+    for wide in ["b", "é", "€", "😀"]:
+        for size in range(41):
+            for at in range(size + 1):
+                text = "a" * at + wide + "a" * (size - at)
+                raw = text.encode()
+                if len(raw) > 40: continue
+                if pack.dumps(text) != packed(raw):
+                    wrong += 1
+                read = pack.loads[str](packed(raw)) except ParseError():
+                    wrong += 1
+                    continue
+                if read == text and len(read) == size + 1 and read + "!" == text + "!":
+                    same += 1
+                else:
+                    wrong += 1
+
+    mut refused = 0
+    mut kept = 0
+    # A byte that only follows others, one that needs others after it, and two that UTF-8 never has.
+    for bad in [128, 195, 192, 255]:
+        for size in range(1, 41):
+            for at in range(size):
+                raw = bytes([97 for _ in range(at)] + [bad] + [97 for _ in range(size - at - 1)])
+                _ = pack.loads[str](packed(raw)) except error:
+                    if "a text isn't UTF-8" in error.message():
+                        refused += 1
+                    continue
+                kept += 1
+
+    stdout.print(same, wrong)
+    stdout.print(refused, kept)

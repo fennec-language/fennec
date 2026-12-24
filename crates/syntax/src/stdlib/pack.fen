@@ -833,6 +833,10 @@ struct PackReader:
     def _fail(self, message: str) -> ParseError:
         return self._fail_at(self._at, message)
 
+    ## The error for data that ends before what's being read does.
+    def _too_short(self) -> ParseError:
+        return self._fail("the data ends too soon")
+
     ## The error for what starts at byte `at`.
     def _fail_at(self, at: int, message: str) -> ParseError:
         return ParseError(reason=f"{message}, at byte {at}", line=0, column=0)
@@ -857,7 +861,7 @@ struct PackReader:
             # The layout is held to what the data holds, not to the limit on one text: it's read
             # only for data from another shape, a word at a time, as deep as `Limits.depth` allows.
             n = self._varint()?
-            if n < 0 or n > len(self._data) - self._at: fail self._fail("the data ends too soon")
+            if n < 0 or n > len(self._data) - self._at: fail self._too_short()
             self._layout_at = self._at
             self._layout_end = self._at + n
             self._at += n
@@ -871,13 +875,13 @@ struct PackReader:
         return True
 
     def _byte(ref self) -> int fails ParseError:
-        if self._at >= len(self._data): fail self._fail("the data ends too soon")
+        if self._at >= len(self._data): fail self._too_short()
         b = self._data[self._at]
         self._at += 1
         return b
 
     def _word(ref self) -> int fails ParseError:
-        if self._at + 8 > len(self._data): fail self._fail("the data ends too soon")
+        if self._at + 8 > len(self._data): fail self._too_short()
         mut bits = 0
         for at in range(8):
             bits = bits | (self._data[self._at + at] << (8 * at))
@@ -892,18 +896,22 @@ struct PackReader:
             if b < 128:
                 self._at = at + 1
                 return b
+        return self._long_varint()?
+
+    ## A number that takes several bytes, or none that's there.
+    def _long_varint(ref self) -> int fails ParseError:
         first = self._byte()?
         mut n = first & 127
         mut shift = 7
         while True:
-            b = self._byte()?
-            if shift == 63 and b > 1: fail self._fail("a number is too long")
+            byte = self._byte()?
+            if shift == 63 and byte > 1: fail self._fail("a number is too long")
             # A last byte of 0 after others adds nothing, so the number has a shorter form. Each
             # number has one form, so the same value always packs to the same bytes, and a hash or
             # a signature over them can't be kept while the bytes change.
-            if b == 0: fail self._fail("a number is written in more bytes than it needs")
-            n = n | ((b & 127) << shift)
-            if b < 128: return n
+            if byte == 0: fail self._fail("a number is written in more bytes than it needs")
+            n = n | ((byte & 127) << shift)
+            if byte < 128: return n
             shift += 7
             if shift > 63: fail self._fail("a number is too long")
         return n
@@ -918,22 +926,26 @@ struct PackReader:
                 self._at = start + 1
                 return b
         n = self._varint()?
-        if n < 0 or n > self._longest:
-            fail self._fail_at(start, f"a length is over the limit of {self._longest}")
+        if n < 0 or n > self._longest: fail self._too_long(start)
         return n
+
+    def _too_long(self, start: int) -> ParseError:
+        return self._fail_at(start, f"a length is over the limit of {self._longest}")
 
     ## The next `n` bytes, which have to be there.
     def _run(ref self) -> bytes fails ParseError:
         n = self._length()?
-        if n > len(self._data) - self._at: fail self._fail("the data ends too soon")
+        if n > len(self._data) - self._at: fail self._too_short()
         part = self._data[self._at:self._at + n]
         self._at += n
         return part
 
     def _deeper(ref self) fails ParseError:
         self._depth += 1
-        if self._depth > self._most_deep:
-            fail self._fail(f"it nests deeper than the limit of {self._most_deep}")
+        if self._depth > self._most_deep: fail self._too_deep()
+
+    def _too_deep(self) -> ParseError:
+        return self._fail(f"it nests deeper than the limit of {self._most_deep}")
 
     ## Counts an item that took no bytes against the limit on those.
     def _took_nothing(ref self) fails ParseError:
@@ -946,8 +958,10 @@ struct PackReader:
     ## Counts `n` items against the limit on items, before any is read.
     def _items(ref self, n: int) fails ParseError:
         self._items_left -= n
-        if self._items_left < 0:
-            fail self._fail(f"it holds more than the limit of {self._longest} items")
+        if self._items_left < 0: fail self._too_many()
+
+    def _too_many(self) -> ParseError:
+        return self._fail(f"it holds more than the limit of {self._longest} items")
 
     def int(ref self) -> int fails ParseError:
         z = self._varint()?
@@ -960,7 +974,7 @@ struct PackReader:
         return float_of_bits(self._word()?)
 
     def f32(ref self) -> f32 fails ParseError:
-        if self._at + 4 > len(self._data): fail self._fail("the data ends too soon")
+        if self._at + 4 > len(self._data): fail self._too_short()
         mut bits = 0
         for at in range(4):
             bits = bits | (self._data[self._at + at] << (8 * at))
@@ -975,7 +989,7 @@ struct PackReader:
     def text(ref self) -> str fails ParseError:
         start = self._at
         n = self._length()?
-        if n > len(self._data) - self._at: fail self._fail("the data ends too soon")
+        if n > len(self._data) - self._at: fail self._too_short()
         # Made straight from the bytes, which bytes that aren't UTF-8 never come out empty from.
         text = bytes_text(self._data, self._at, self._at + n)
         if n > 0 and text_size(text) == 0: fail self._fail_at(start, "a text isn't UTF-8")

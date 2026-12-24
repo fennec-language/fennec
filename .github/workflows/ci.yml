@@ -344,25 +344,17 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: .github/scripts/temp-left.sh
-      # Which tests passed. A pull request reads its own results, then the shared ones, and
-      # keeps its own apart: GitHub never shows one pull request's cache to another run, so
-      # none can plant a false pass. Only a full run on main writes the shared results.
-      - name: Restore test results
-        if: matrix.part == 'fennec'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/fennec-home
-          key: fennec-tests-${{ github.event.pull_request.number || 'shared' }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: |
-            fennec-tests-${{ github.event.pull_request.number || 'shared' }}-${{ runner.os }}-${{ runner.arch }}-
-            fennec-tests-shared-${{ runner.os }}-${{ runner.arch }}-
+      # Which tests passed isn't kept from one run for the next. It was until 2026-12-24, in caches of
+      # 1 to 3.3 GB, new ones for every push to a pull request or main. GitHub keeps 10 GB for the
+      # repository and drops what was used least recently, and 4 in 10 jobs found no cache of their
+      # build. They saved little: on Arm this step took 10 minutes with them and without.
       - name: Run every example and kit through the fennec command
         if: matrix.part == 'fennec'
         shell: bash
         env:
           FENNEC_HOME: ${{ runner.temp }}/fennec-home
         run: |
-          # After a merge, every test runs, which catches any bug in what the cache reuses.
+          # After a merge, every test runs, whatever the steps before left in the cache.
           all=()
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             all=(--all)
@@ -478,12 +470,6 @@ jobs:
       - name: A changed compiler runs nothing an older one compiled
         if: matrix.part == 'fennec' && matrix.os == 'ubuntu-latest'
         run: .github/scripts/test-stale-cache.sh
-      - name: Save test results
-        if: matrix.part == 'fennec' && github.event_name != 'merge_group'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/fennec-home
-          key: fennec-tests-${{ github.event.pull_request.number || 'shared' }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
   # Native code on an Intel Mac. Linux covers x86-64 and the other Mac covers Arm, but an Arm-only
   # pass can hide what only x86-64 does, like having two return registers, not eight, and macOS

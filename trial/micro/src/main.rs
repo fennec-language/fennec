@@ -56,7 +56,7 @@ fn main() {
     if what == 41 { fn go(p: &Path) { for e in fs::read_dir(p).unwrap() { let e = e.unwrap(); if fs::symlink_metadata(e.path()).unwrap().is_dir() { go(&e.path()) } } } go(&root); }
     if what == 42 { fn go(r: &Dir, p: &Path) { for e in r.read_dir(p).unwrap() { let e = e.unwrap(); let q = p.join(e.file_name()); if e.file_type().unwrap().is_dir() { go(r, &q) } } } go(&open_root(), Path::new(".")); }
     if what == 43 { fn go(r: &Dir, p: &Path) { for e in r.read_dir(p).unwrap() { let e = e.unwrap(); let q = p.join(e.file_name()); if r.symlink_metadata(&q).unwrap().is_dir() { go(r, &q) } } } go(&open_root(), Path::new(".")); }
-    if what < 40 { for ((d, f), data) in names.iter().zip(&texts) {
+    if what < 40 || what >= 50 { for ((d, f), data) in names.iter().zip(&texts) {
         let (p, b) = (rel.join(d).join(f), rel.join(d).join(format!("{f}.partial")));
         let create = |share: u32, access: u32| fs::OpenOptions::new().access_mode(access).write(true).create_new(true).share_mode(share).open(&b).unwrap();
         match what {

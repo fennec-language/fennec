@@ -528,8 +528,7 @@ impl Interp {
             numbered.extend(self.rounds_as.pop().flatten());
             latest = latest.max(self.slept()?);
             if let Err(flow) = settle(ran, &mut made, &mut stop) {
-                self.give_up_handed();
-                return Err(flow);
+                return self.give_up_handed(flow);
             }
             if stop.is_some() && before.is_none() {
                 before = Some(made.len());
@@ -540,10 +539,8 @@ impl Interp {
             // beside it, where in the compiled program they may not have run at all.
             // Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
             if stop.is_some() {
-                self.give_up();
-                return unsupported(
-                    "a `parallel` round that stops the call after the rounds after it ran beside it",
-                );
+                let why = "a `parallel` round that stops the call after the rounds after it ran beside it";
+                return self.give_up_for(Flow::Unsupported(why.into()));
             }
             let (rest, rest_numbered) = self.rest_ended(&handed)?;
             latest = latest.max(self.slept_by(handed.slot)?);
@@ -559,12 +556,13 @@ impl Interp {
         Ok((Ran { made, stop, before }, numbered))
     }
 
-    /// Gives up the run where a call's rounds were handed on and this thread can't take in what
-    /// they make: it's refused, and they're to end.
-    fn give_up_handed(&self) {
+    /// Ends a call with `flow`. Where its rounds were handed on, this thread can't take in what they
+    /// make, so the run is given up: it's refused, and they're to end.
+    fn give_up_handed<T>(&self, flow: Flow) -> Run<T> {
         if self.handing.last().is_some_and(|handing| handing.handed.is_some()) {
-            self.give_up();
+            return self.give_up_for(flow);
         }
+        Err(flow)
     }
 
     /// Round `at` of `work`.

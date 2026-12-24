@@ -34,8 +34,8 @@ fn std_keeps_its_own_helpers_and_constants() {
     assert_eq!(
         with_imports("", &reached),
         [
-            "`padding` is private to the standard library @ padding",
-            "`MOST_ROUTE_PARAMETERS` is private to `std.net` @ MOST_ROUTE_PARAMETERS"
+            "`padding` doesn't exist @ padding",
+            "`MOST_ROUTE_PARAMETERS` doesn't exist @ MOST_ROUTE_PARAMETERS"
         ]
     );
     let imported = "
@@ -140,11 +140,8 @@ fn no_name_std_keeps_is_reached_from_a_program() {
     let helps = helps(&format!("def main():\n{body}"));
     assert_eq!(problems.len(), names.len(), "{problems:#?}");
     for ((name, problem), help) in names.iter().zip(&problems).zip(&helps) {
-        let private = problem.starts_with(&format!("`{name}` is private to "));
         // `open` says first what Python's `open(path)` is in Fennec, and then how to import std's.
-        let imported = problem.starts_with(&format!("`{name}` doesn't exist"))
-            && (help.starts_with("import it") || help.contains(&format!(" import {name}`")));
-        assert!(private || imported, "{name}: {problem} / {help}");
+        assert!(problem.starts_with(&format!("`{name}` doesn't exist")), "{name}: {problem} / {help}");
     }
 }
 
@@ -1219,4 +1216,72 @@ fn a_route_names_its_handlers_parameters_and_clashes_with_none_before_it() {
     );
     let apart = "def main(stdout: Stdout):\n    routes = Router()\n    routes.get(\"/notes/{id}\", show)\n";
     assert_eq!(problems(&format!("{HANDLERS}{apart}")), ["`routes` isn't mut @ routes"]);
+}
+
+/// A plain mistake that happens to be a name std keeps to itself is a mistake like any other:
+/// `word` was "private to `std.uuid`", which says nothing to who forgot to make a `word`.
+#[test]
+fn a_missing_name_std_has_too_is_a_missing_name() {
+    let program = "
+        def main(stdout: Stdout):
+            stdout.print(word)
+    ";
+    assert_eq!(problems(program), ["`word` doesn't exist @ word"]);
+    let near = "
+        def main(stdout: Stdout):
+            words = ['a']
+            stdout.print(word)
+    ";
+    assert_eq!(helps(near), ["did you mean `words`?"]);
+    let said = helps(program).remove(0);
+    assert!(said.starts_with("give it a value first, as `word = ...`"), "{said}");
+    assert!(said.ends_with("is for its own code only"), "{said}");
+}
+
+/// One mistake in a struct's default led to a second error in std's own code that read it, about
+/// a line the program doesn't have.
+#[test]
+fn a_mistake_in_a_program_isnt_told_again_in_stds_code() {
+    let program = "
+        from std import json
+
+        struct Item:
+            count: int = 'a'
+
+        def main(stdout: Stdout):
+            stdout.print(json.loads[Item]('{}')?)
+    ";
+    assert_eq!(problems(program), ["`count` should be an int, but this is a str @ \"a\""]);
+}
+
+/// Python counts from 1 with `enumerate(items, 1)`: the help was only how it's written.
+#[test]
+fn enumerate_given_a_start_says_where_to_add_it() {
+    let help = "`enumerate` counts from 0, so write `at + 1` where you'd count from 1";
+    let start = |given: &str| {
+        helps(&format!("def f(items: list[int]):\n    for at, item in enumerate(items, {given}): pass\n"))
+    };
+    assert_eq!(start("1"), [help.to_owned()]);
+    assert_eq!(start("start=1"), [format!("take `start=` off: {help}")]);
+}
+
+/// The type given to a function that isn't there was told off too, for not being a value.
+#[test]
+fn a_type_given_to_a_function_that_isnt_there_is_let_be() {
+    let program = "
+        from std import json
+
+        struct Item:
+            count: int
+
+        def main(stdout: Stdout):
+            stdout.print(json.parse[Item]('{}')?, json.parse[list[Item]]('{}')?)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`std.json` has nothing called `parse` @ json.parse",
+            "`std.json` has nothing called `parse` @ json.parse"
+        ]
+    );
 }

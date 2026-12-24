@@ -866,6 +866,7 @@ impl FnCx<'_> {
         }
         self.track(guard);
         self.narrow(&crate::stmt::not_none(guard, true));
+        self.narrow_members(&crate::stmt::members(guard, true));
     }
 
     /// The field types of what a `case` names: a case of the enum being matched, an error or

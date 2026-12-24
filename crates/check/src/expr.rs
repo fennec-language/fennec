@@ -172,6 +172,24 @@ impl FnCx<'_> {
         }
     }
 
+    /// The names written for what a case holds, as `(by)` in `seat is .Taken(by)`, which a `match`
+    /// gives. What reads them below isn't refused too.
+    fn names_held(&mut self, case: &Expr) -> String {
+        let ExprKind::Call { args, .. } = &case.kind else { return String::new() };
+        let mut names = Vec::new();
+        for arg in args {
+            let ExprKind::Name(name) = &arg.value.kind else { return String::new() };
+            names.push((name, arg.value.span));
+        }
+        for (name, at) in &names {
+            if self.lookup(name).is_none() {
+                self.declare(name, Type::Unknown, true, *at);
+            }
+        }
+        let names: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
+        if names.is_empty() { String::new() } else { format!("({})", names.join(", ")) }
+    }
+
     /// `seat is .Free`, refused: `==` asks that, and a `match` where the case holds something.
     fn is_case(&mut self, op: BinOp, (lhs, rhs, case): (&Expr, &Expr, &str), span: Span) -> Type {
         let asked = self.expr(lhs);
@@ -186,7 +204,7 @@ impl FnCx<'_> {
             _ => fennec_syntax::short_text(expr).unwrap_or_else(|| "value".to_owned()),
         };
         let help = if holds {
-            format!("ask with `match {}:` and `case .{case}:`", written(lhs))
+            format!("ask with `match {}:` and `case .{case}{}:`", written(lhs), self.names_held(rhs))
         } else {
             let equal = if op == BinOp::Is { "==" } else { "!=" };
             format!("write `{} {equal} {}`", written(lhs), written(rhs))
@@ -389,8 +407,33 @@ impl FnCx<'_> {
         } else {
             "a value has one type: convert one side, as `str(count)` or `int.parse(text)?`, or make an enum with a case for each"
         };
+        let help = self.union_of_items(types, what).unwrap_or_else(|| help.to_owned());
         self.error(Diagnostic::new(format!("{what} {}", kinds.join(" and ")), span).with_help(help));
         Type::Unknown
+    }
+
+    /// The type to write for a collection of several types, as `row: dict[str, bool | int]`, when
+    /// each can be one of a union's. Numbers are converted instead, and so is one side of an `if`.
+    fn union_of_items(&self, types: &[Type], what: &str) -> Option<String> {
+        let (named, before) = match what {
+            "this list mixes" => ("items", "list["),
+            "this set mixes" => ("items", "set["),
+            "this dict's values mix" => ("row", "dict[str, "),
+            _ => return None,
+        };
+        let types: Vec<Type> = types.iter().map(|ty| self.checker.settled(ty).without_literal()).collect();
+        let number = |ty: &Type| matches!(ty, Type::Int | Type::Float | Type::Sized(_));
+        let plain = |ty: &Type| number(ty) || matches!(ty, Type::Bool | Type::Str | Type::Named(_));
+        if types.iter().all(number) || !types.iter().all(plain) {
+            return None;
+        }
+        let mut written: Vec<String> = types.iter().map(ToString::to_string).collect();
+        written.sort();
+        written.dedup();
+        Some(format!(
+            "a value has one type: say each one it may hold, as `{named}: {before}{}] = ...`, or convert one side, as `str(count)`",
+            written.join(" | ")
+        ))
     }
 
     /// A name that doesn't exist, and what was probably meant if there's nothing else to say.
@@ -399,9 +442,6 @@ impl FnCx<'_> {
             return problem;
         }
         if let Some(problem) = self.newcomer_name(name, span) {
-            return problem;
-        }
-        if let Some(problem) = self.std_own(name, span) {
             return problem;
         }
         let mut problem = unknown_name(name, span);
@@ -416,15 +456,40 @@ impl FnCx<'_> {
         match self.similar_name(name).filter(|_| problem.help.is_none()) {
             Some(similar) => problem.with_help(format!("did you mean `{similar}`?")),
             None if problem.help.is_none() => {
-                problem.with_help(format!("give it a value first, as `{name} = ...`, or check the spelling"))
+                let help = format!("give it a value first, as `{name} = ...`, or check the spelling");
+                problem.with_help(match self.std_own(name, span) {
+                    Some(owner) => format!("{help}: the `{name}` in {owner} is for its own code only"),
+                    None => help,
+                })
             }
             None => problem,
         }
     }
 
+    /// A function called above the one written inside this function by that name, or a name read in
+    /// a function inside another above where the one around it writes it.
+    fn written_below(&self, name: &str, span: Span) -> Option<Diagnostic> {
+        let below = |(given, at): &&(String, Span)| given == name && at.start > span.start;
+        if self.written.iter().any(|each| below(&each)) {
+            let message = format!("`{name}` is called above the line that writes it");
+            return Some(
+                Diagnostic::new(message, span).with_help(format!("move `def {name}` above this line")),
+            );
+        }
+        self.checker.around.iter().find(below)?;
+        let message = format!("`{name}` is written below `{}`, which sees only what's above it", self.name);
+        Some(Diagnostic::new(message, span).with_help(format!(
+            "write it above `{}`: two functions that call each other go at the top of the file",
+            self.name
+        )))
+    }
+
     /// A name read above the line that gives it its value, or after the block one was given it in,
     /// or one a Python programmer reaches for that Fennec spells another way: what to write instead.
     fn newcomer_name(&self, name: &str, span: Span) -> Option<Diagnostic> {
+        if let Some(problem) = self.written_below(name, span) {
+            return Some(problem);
+        }
         if let Some((_, at)) = self.assigned.iter().find(|(given, at)| given == name && at.start > span.start)
         {
             return Some(
@@ -478,6 +543,9 @@ impl FnCx<'_> {
             "filter" => "write a comprehension, as `[item for item in items if kept(item)]`",
             "divmod" => "write `(a // b, a % b)`",
             "pow" => "write `a ** b`",
+            "fields" => {
+                "a type's fields are gone over in a loop of their own, as `for field in fields(T):`, with `field.name` and `field.get(value)`"
+            }
             "del" => {
                 "take one out with a method: `items.pop(at)` for a list, `names.discard(key)` for a dict"
             }
@@ -1107,6 +1175,11 @@ impl FnCx<'_> {
         false
     }
 
+    /// Whether `len(...)` takes a value of this type: a collection, or a type with a `len`.
+    pub(crate) fn counted(&self, ty: &Type) -> bool {
+        ty.is_collection() || !ty.maybe_none() && self.has_method(ty, "len")
+    }
+
     pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
         match (op, &ty) {
@@ -1122,15 +1195,9 @@ impl FnCx<'_> {
                 self.error(Diagnostic::new(message, span).with_help(help));
                 Type::Unknown
             }
-            (UnaryOp::Not, Type::Result(value, _)) if **value == Type::Bool => {
-                self.error(crate::messages::not_bool("not", &ty, (inner, span)));
-                Type::Bool
-            }
             (UnaryOp::Not, _) => {
-                self.error(
-                    Diagnostic::new(format!("`not` needs a bool, but this is {}", article(&ty.kind())), span)
-                        .with_help("Fennec has no truthiness: compare explicitly, like `len(items) == 0`"),
-                );
+                let counted = self.counted(&ty);
+                self.error(crate::messages::not_bool("not", (&ty, counted), (inner, span)));
                 Type::Bool
             }
             (UnaryOp::Neg | UnaryOp::BitNot, Type::Result(..)) => {
@@ -1142,10 +1209,16 @@ impl FnCx<'_> {
                 Type::Unknown
             }
             (UnaryOp::Neg, _) => {
-                let help = if ty == Type::Bool {
-                    "a bool is turned around with `not`, as `not done`"
-                } else {
-                    "only a number is negated, as `-count`: convert it first, as `-int.parse(text)?`"
+                let help = match &ty {
+                    Type::Bool => "a bool is turned around with `not`, as `not done`".to_owned(),
+                    Type::Named(name) => format!(
+                        "only a number is negated: a type says its own in a method, as `def negated(self) -> {name}:`"
+                    ),
+                    Type::Str | Type::LiteralStr => {
+                        "only a number is negated, as `-count`: convert it first, as `-int.parse(text)?`"
+                            .to_owned()
+                    }
+                    _ => "only a number is negated, as `-count`".to_owned(),
                 };
                 self.error(
                     Diagnostic::new(format!("can't negate {}", article(&ty.kind())), span).with_help(help),
@@ -1244,6 +1317,12 @@ impl FnCx<'_> {
                     .with_fix(Span { start: span.end, end: span.end }, "()"),
             );
             return Type::Str;
+        }
+        if let Type::Union(_) = self.checker.settled(&ty)
+            && !optional
+            && crate::stmt::followed(object).is_none()
+        {
+            return self.no_field(&self.checker.settled(&ty), (name, Some(object)), span);
         }
         self.field_of(&ty, name, optional, span)
     }
@@ -1350,10 +1429,10 @@ impl FnCx<'_> {
                         );
                         Type::Unknown
                     }
-                    None => self.no_field(ty, name, span),
+                    None => self.no_field(ty, (name, None), span),
                 }
             }
-            _ => self.no_field(ty, name, span),
+            _ => self.no_field(ty, (name, None), span),
         }
     }
 
@@ -1376,7 +1455,8 @@ impl FnCx<'_> {
         }
     }
 
-    fn no_field(&mut self, ty: &Type, name: &str, span: Span) -> Type {
+    /// Refuses a field `ty` doesn't have, of `object`, where that's not a name a check follows.
+    fn no_field(&mut self, ty: &Type, (name, object): (&str, Option<&Expr>), span: Span) -> Type {
         // A union some of whose members have it, as one known to hold one member was, until a
         // `ref` call that could change its member: it's read once it's known to be one again.
         let having: Vec<String> = match ty {
@@ -1401,9 +1481,16 @@ impl FnCx<'_> {
                 ([], _) | (_, None) => (first.clone(), "has"),
                 (_, Some((last, before))) => (format!("{} and {last}", before.join(", ")), "have"),
             };
-            format!(
-                "only {which} {has} `.{name}`: read it where it's known to be one, after an `is` check or in a `match` case for it"
-            )
+            match object {
+                Some(object) => {
+                    let member = first.trim_matches('`');
+                    let named = named_first(object, member);
+                    format!("only {which} {has} `.{name}`: {named} and read `.{name}` there")
+                }
+                None => format!(
+                    "only {which} {has} `.{name}`: read it where it's known to be one, after an `is` check or in a `match` case for it"
+                ),
+            }
         } else {
             format!("take `.{name}` off: {} has no fields", describe(ty))
         };
@@ -1538,6 +1625,7 @@ impl FnCx<'_> {
             self.condition(cond, "if");
             self.track(cond);
             self.narrow(&not_none(cond, true));
+            self.narrow_members(&crate::stmt::members(cond, true));
         }
         let elem = self.expr_where(elem, goes.0);
         let value = value.map_or(Type::Unit, |value| self.expr_where(value, goes.1));
@@ -1649,8 +1737,55 @@ impl FnCx<'_> {
                 self.else_sides([*inner, otherwise], (value_expr, default), except, span)
             }
             Type::None => otherwise,
-            other => other,
+            other => {
+                if !except {
+                    self.nothing_to_else(&other, value_expr, (default, leaves));
+                }
+                other
+            }
         }
+    }
+
+    /// An `else` after what's never `None`, as `1 else 2`, which nothing would run: `if ready: n = 1
+    /// else: n = 2` reads as an `if` with an `else`, and that's what it would be instead. One on a
+    /// name that may be `None`, and is known not to be here, is only not needed, and `unused-else`
+    /// says so of an item and of `max`, unless a block that goes on follows it.
+    fn nothing_to_else(&mut self, ty: &Type, value: &Expr, (default, leaves): (&Expr, bool)) {
+        let block = default.else_block().is_some();
+        let linted = match &value.kind {
+            ExprKind::Index { .. } => leaves || !block,
+            ExprKind::Call { callee, .. } => {
+                !block
+                    || leaves
+                        && matches!(&callee.kind, ExprKind::Name(name) if name == "max" || name == "min")
+            }
+            _ => false,
+        };
+        let unsure = matches!(
+            self.checker.settled(ty),
+            Type::Unknown | Type::Var(_) | Type::Param(_) | Type::None | Type::Optional(_) | Type::Result(..)
+        );
+        let nothing = matches!(ty, Type::Unit);
+        if self.checker.as_rewritten() || unsure || linted && !nothing {
+            return;
+        }
+        if let Some(path) = path(value) {
+            let declared = self.declared_type(&path).unwrap_or_else(|| self.path_type(&path, value.span));
+            if matches!(self.checker.settled(&declared), Type::Optional(_) | Type::None | Type::Unknown) {
+                return;
+            }
+        }
+        let message = if nothing {
+            "this gives nothing back, so it has no `else`"
+        } else {
+            "this is never None, so its `else` never runs"
+        };
+        let help = if block {
+            "an `if`'s `else:` goes on a line of its own, under the `if`: after a value, `else` says what goes where it's `None`"
+        } else {
+            "take the `else` off, or write `a if ready else b` to pick one of two values"
+        };
+        self.error(Diagnostic::new(message, value.span).with_help(help));
     }
 
     /// What an `else` or `except` gives: what's inside the value on its left and what's given in its
@@ -1913,6 +2048,9 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::List(_), Type::List(_)) => {
             "work on a list's items, as `[item * 2 for item in items]`, or join lists with `+`"
         }
+        (Type::List(_), _) if op == BinOp::Add => {
+            "put one more item in with `items.append(item)`, or join lists, as `items + [item]`"
+        }
         (Type::Set(_), Type::Set(_)) if op == BinOp::Sub => "for sets, write `left.difference(right)`",
         (Type::Set(_), Type::Set(_)) if op == BinOp::Add => "for sets, write `left.union(right)`",
         (Type::List(_), _) if op == BinOp::Mul => {
@@ -2042,4 +2180,15 @@ fn swallows_failure(written: Span, inner: &Type) -> Diagnostic {
             a(inner)
         ))
         .with_hint("pass the failure up", end, "?")
+}
+
+/// How to tell which type of a union what's `held` is, where that isn't a name, as `room.thing`:
+/// `is` follows names, so it's given one.
+pub(crate) fn named_first(held: &Expr, member: &str) -> String {
+    let last = match &held.kind {
+        ExprKind::Attr { name, .. } => name.as_str(),
+        _ => "held",
+    };
+    let whole = fennec_syntax::short_text(held).unwrap_or_else(|| "...".to_owned());
+    format!("give it a name first, as `{last} = {whole}`, then ask `if {last} is {member}:`")
 }

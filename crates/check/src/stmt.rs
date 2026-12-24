@@ -978,6 +978,36 @@ impl FnCx<'_> {
         }
     }
 
+    /// Refuses what a function inside another can't be: each passes the check, and the build has
+    /// no closure to make of it.
+    fn not_inside(&mut self, def: &FnDef, reads: &[String]) {
+        // A closure is of one type, so one with type parameters has nothing to be built as.
+        if !def.generics.is_empty() {
+            let message =
+                format!("a function inside another can't have type parameters, as `{}` does", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, or write the types it takes here"),
+            );
+        }
+        // A source is written in where its `with` is, whose names aren't the ones it reads.
+        if def.ret.as_ref().is_some_and(|ret| ret.name == crate::lend::WITH) {
+            let message = format!("a function inside another can't be a `with` source, as `{}` is", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, with what it reads as its parameters"),
+            );
+        }
+        // A generator holds what it reads, and can't hold itself.
+        if fennec_syntax::fuse::has_yield(&def.body) && reads.contains(&def.name) {
+            let message = format!("a generator inside a function can't call itself, as `{}` does", def.name);
+            self.error(
+                Diagnostic::new(message, def.span)
+                    .with_help("move it to the top of the file, with what it reads as its parameters"),
+            );
+        }
+    }
+
     fn nested(&mut self, def: &FnDef) {
         let own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
         let reads: Vec<String> =
@@ -994,6 +1024,7 @@ impl FnCx<'_> {
             );
             self.error(Diagnostic::new(message, def.span).with_help("call it something else"));
         }
+        self.not_inside(def, &reads);
         self.captured_values(&reads, &own, &key);
         let mut captured = self.visible();
         let function = Type::Function(key.clone());
@@ -1014,7 +1045,10 @@ impl FnCx<'_> {
         let report = self.report;
         let inherited = self.generics.clone();
         let handed = self.checker.generators_handed_up.len();
+        let around = self.checker.around.len();
+        self.checker.around.extend(self.assigned.iter().chain(&self.written).cloned());
         self.checker.check_nested(&key, def, &captured, !report, inherited);
+        self.checker.around.truncate(around);
         // What it couldn't tell about a name of this function's, this function looks at again.
         let handed_up: Vec<_> = self.checker.generators_handed_up.drain(handed..).collect();
         self.pending_generators.extend(handed_up);
@@ -1026,7 +1060,8 @@ impl FnCx<'_> {
     pub(crate) fn condition(&mut self, cond: &Expr, keyword: &str) {
         let ty = self.expr(cond);
         if !self.checker.fits(&Type::Bool, &ty) {
-            self.error(crate::messages::not_bool(keyword, &ty, (cond, cond.span)));
+            let counted = self.counted(&ty);
+            self.error(crate::messages::not_bool(keyword, (&ty, counted), (cond, cond.span)));
         }
     }
 }

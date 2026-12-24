@@ -682,6 +682,7 @@ impl Parser {
     }
 
     fn atom(&mut self) -> Result<Expr, Diagnostic> {
+        let at = self.pos;
         let token = self.advance();
         let span = token.span;
         let kind = match token.tok {
@@ -727,11 +728,9 @@ impl Parser {
                 )
                 .with_help("open a `(` before the chain's first value and close it after its last call, as `short = (text` with `.upper())` on the last line"));
             }
-            other => {
-                return Err(Diagnostic::new(
-                    format!("expected a value, found {}", super::describe(&other)),
-                    span,
-                ));
+            _ => {
+                self.pos = at;
+                return Err(self.unexpected("a value"));
             }
         };
         Ok(Expr { kind, span: span.to(self.prev_span()) })

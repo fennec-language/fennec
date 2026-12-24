@@ -197,7 +197,7 @@ impl FnCx<'_> {
     }
 
     /// Why no format holds a value of this type, whatever it holds: what the runtime keeps open for
-    /// this run, a `File` or a `Connection`, or a `shared` value, reached only inside its lock.
+    /// this run, a `File` or a `Connection`, a `shared` value, reached only inside its lock, or a set.
     fn never_held(&self, format: &str, ty: &Type, (span, field): (Span, Option<&str>)) -> Option<Diagnostic> {
         if let Some(name) = ty.type_name()
             && crate::saving::holds_handle(&self.checker.program, name)
@@ -206,6 +206,10 @@ impl FnCx<'_> {
                 Diagnostic::new(cant_hold(format, field, &crate::saving::handle_named(name)), span)
                     .with_help(crate::saving::HANDLE_INSTEAD),
             );
+        }
+        if matches!(ty, Type::Set(_)) {
+            let help = "keep a list there, as `sorted(items)`, and make a set of it with `set(items)`";
+            return Some(Diagnostic::new(cant_hold(format, field, "a set"), span).with_help(help));
         }
         self.checker.program.is_shared(ty).then(|| {
             let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));

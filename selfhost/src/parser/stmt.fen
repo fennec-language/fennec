@@ -283,11 +283,11 @@ extend Parser:
             case _: [target]
         for each in targets:
             if not is_assignable(each):
-                help = match each.kind:
-                    case .Slice:
-                        "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`"
-                    case _: None
-                fail Diagnostic(message="this can't be assigned to", span=each.span, help=help)
+                fail Diagnostic(
+                    message="this can't be assigned to",
+                    span=each.span,
+                    help=cannot_hold(each, changed=op is not None),
+                )
         several = match target.kind:
             case .Tuple(_): op is None
             case _: False
@@ -711,4 +711,18 @@ def starts_value(tok: Tok) -> bool:
 def expr_name(expr: Expr) -> str?:
     match expr.kind:
         case .Name(name): return name
+        case _: return None
+
+## What to write where `target`, which holds nothing, was given a value, `changed` as by `+=`.
+def cannot_hold(target: Expr, changed: bool) -> str?:
+    match target.kind:
+        case .Slice:
+            return "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`"
+        case .Tuple(_):
+            if changed: return "change each on a line of its own"
+            return "give a pair inside a pair one name, then take it apart: `place, count = item`, then `x, y = place`"
+        case .List(_):
+            return "write the names without the `[` and `]`, as `x, y = pair`; a list's items are read by place, as `items[0]`"
+        case .Call:
+            return "a call gives back a value, not a place that holds one: give a name, a field or an item its value"
         case _: return None

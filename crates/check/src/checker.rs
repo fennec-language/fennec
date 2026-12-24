@@ -476,6 +476,9 @@ pub(crate) struct Checker {
     /// still open: handed up to the function around it, which looks again once its own are worked
     /// out (`FnCx::check_pending_generators`).
     pub(crate) generators_handed_up: Vec<crate::function::PendingGenerator>,
+    /// What the functions around the one being checked give a value or write inside themselves,
+    /// and where: a function inside one sees only what's above it.
+    pub(crate) around: Vec<(String, Span)>,
     /// The `!=`s on a type with its own `def ==`, which become `not (a == b)`.
     pub(crate) not_equals: BTreeSet<(u32, u32)>,
     /// The calls `len(x)` and `abs(x)`, which become `x.len()` and `x.abs()`.
@@ -723,6 +726,7 @@ impl Checker {
             defaults: BTreeMap::new(),
             generator_types: BTreeMap::new(),
             generators_handed_up: Vec::new(),
+            around: Vec::new(),
             not_equals: BTreeSet::new(),
             method_calls: BTreeSet::new(),
             array_zeros: BTreeMap::new(),
@@ -1018,7 +1022,12 @@ impl Checker {
             return (Ok(self.checked(structs, errors)), moved);
         }
         let moved = self.types_moved();
+        let library = self.in_library();
         let mut diagnostics = self.diagnostics;
+        // What a mistake in the program leads to in what std's code does with it says nothing more.
+        if !library && diagnostics.iter().any(|problem| !problem.span.in_prelude()) {
+            diagnostics.retain(|problem| !problem.span.in_prelude());
+        }
         diagnostics.sort_by(|a, b| (a.span.start, &a.message).cmp(&(b.span.start, &b.message)));
         diagnostics.dedup();
         (Err(diagnostics), moved)

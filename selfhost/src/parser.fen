@@ -273,6 +273,8 @@ struct Parser:
         return self.advance().span
 
     def unexpected(self, expected: str) -> Diagnostic:
+        habit = self.habit(expected)
+        if habit is not None: return habit
         return Diagnostic(
             message=f"expected {expected}, found {describe(self.peek())}",
             span=self.span(),
@@ -290,6 +292,8 @@ struct Parser:
     ## The keyword `word` where a name goes.
     def keyword(self, word: str, what: str) -> Diagnostic:
         if is_reserved(word): return self.reserved(word)
+        habit = self.habit(what)
+        if habit is not None: return habit
         return Diagnostic(
             message=f"expected {what}, found {describe(self.peek())}",
             span=self.span(),
@@ -415,6 +419,12 @@ struct Parser:
     ## A struct's, enum's or error's name and body. An error's body may have cases.
     def type_body(ref self, start: Span, is_enum: bool, is_error: bool) -> TypeDef fails Diagnostic:
         name = self.name("a type name")?
+        if is_error and self.at_punct("["):
+            fail Diagnostic(
+                message="an error has no type parameters",
+                span=self.span(),
+                help="write the types its fields hold, or hold what it says as text, as `why: str`",
+            )
         generics = self.generic_params()?
         span = start.to(self.prev_span())
         # Python's `class Circle(Shape):`.
@@ -497,12 +507,12 @@ struct Parser:
             rule = self.expr()?
         if ty is None and default is None:
             # `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
-            is_a_type = name in ["int", "float", "str", "bool", "bytes"] or "A" <= name[0] <= "Z"
-            mut help = f"each field has a name: write `value: {name}`" if is_a_type else f"write `{name}: int`, or a default like `{name} = 0`"
-            match self.peek():
+            help = match self.peek():
                 case .Name(meant) if name == "shared":
-                    help = f"`shared` goes with the type: write `{meant}: shared` and then the type"
-                case _: pass
+                    f"`shared` goes with the type: write `{meant}: shared` and then the type"
+                case .Name(meant): two_word_field(name, meant)
+                case _ if names_a_type(name): f"each field has a name: write `value: {name}`"
+                case _: f"write `{name}: int`, or a default like `{name} = 0`"
             fail Diagnostic(
                 message=f"field `{name}` needs a type or a default",
                 span=start,
@@ -904,6 +914,18 @@ struct Parser:
         return TypeExpr(name=name, args=args, optional=optional, span=start.to(self.prev_span()))
 
 ## The number a token is, when it can be an array's size in a type.
+## Whether a word is a type's name, as `int` or `Circle`.
+def names_a_type(word: str) -> bool:
+    return word in ["int", "float", "str", "bool", "bytes"] or "A" <= word[0] <= "Z"
+
+## What to write for a field with two words and no `:`, as other languages' `int count`,
+## `count int` and `mut count: int`.
+def two_word_field(first: str, second: str) -> str:
+    if names_a_type(first) and not names_a_type(second):
+        return f"write its name first, as `{second}: {first}`"
+    if names_a_type(second) and not names_a_type(first): return f"write `{first}: {second}`"
+    return f"take out `{first}`: a field is its name and its type, as `{second}: int`"
+
 def array_size(tok: Tok) -> int?:
     match tok:
         case .Int(value): return value

@@ -42,6 +42,7 @@ pub use lock_lowering::held_name;
 mod generic;
 mod generic_copies;
 mod gone;
+mod habits;
 mod holds;
 mod imports;
 mod index;

@@ -36,7 +36,7 @@ pub(crate) fn item_definitions(item: &Item, found: &mut Vec<(String, Hash)>) {
                     Item::Enum(_) => "enum",
                     _ => "error",
                 };
-                let fields = (&def.name, &def.fields, &def.cases);
+                let fields = ((&def.name, &def.generics), &def.fields, &def.cases);
                 found.push((format!("{kind} {}", def.name), tree_hash(&fields)));
                 for method in &def.methods {
                     found.push((format!("def {}.{}", def.name, method.name), tree_hash(method)));
@@ -48,7 +48,9 @@ pub(crate) fn item_definitions(item: &Item, found: &mut Vec<(String, Hash)>) {
             // An extension's methods are the type's, keyed like the ones in its declaration.
             Item::Extend(extension) => {
                 for method in &extension.methods {
-                    found.push((format!("def {}.{}", extension.name, method.name), tree_hash(method)));
+                    // What the type's parameters are bound to says which values have the method.
+                    let hash = tree_hash(&(&extension.generics, method));
+                    found.push((format!("def {}.{}", extension.name, method.name), hash));
                 }
             }
             Item::TypeAlias { name, .. } => found.push((format!("type {name}"), tree_hash(item))),

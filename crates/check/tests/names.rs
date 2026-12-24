@@ -25,6 +25,9 @@ fn habits_from_other_languages_get_a_hint() {
         ("x = nil", "write `None`"),
         ("x = none", "write `None`"),
         ("x = undefined", "write `None`"),
+        ("x = this", "write `self`, which a method names as its first parameter"),
+        ("x = Some(1)", "a value goes as it is where one that may be None does: write `x` for `Some(x)`"),
+        ("x = Vec()", "write `[]`, or `list[int]()` for an empty list of ints"),
         ("lambda", "write an arrow function: `(x) => x * 2`"),
         ("raise(1)", "Fennec has no exceptions: write `fail SomeError(...)`"),
         ("nothing_here", "give it a value first, as `nothing_here = ...`, or check the spelling"),
@@ -32,6 +35,33 @@ fn habits_from_other_languages_get_a_hint() {
     for (body, help) in hints {
         let program = format!("def main(stdout: Stdout):\n    {body}\n");
         assert_eq!(helps(&program), [help], "{body}");
+    }
+}
+
+#[test]
+fn methods_from_other_languages_say_what_fennec_writes() {
+    let hints = [
+        ("[1].is_empty()", "write `len(x) == 0`"),
+        ("[1].contains(1)", "write `item in x`"),
+        ("[1].map(1)", "write `[x + 1 for x in items]`"),
+        ("[1].sorted()", "write `sorted(x)`"),
+        ("[1].first()", "write `items[0]`"),
+        ("[1].join(1)", "it's called on what goes between: `\", \".join(names)`"),
+        ("[1].push_back(1)", "use `append`"),
+        ("(3).to_string()", "write `str(x)`"),
+        ("(3).toFixed(2)", "write `f\"{x:.2f}\"`"),
+        ("\"a\".to_string()", "it's text already: take it out"),
+        ("\"a\".indexOf(1)", "use `find`, which gives `None` when it isn't there"),
+        ("\"a\".push(1)", "write `name += \"more\"`, where `name` is `mut`"),
+        ("{1: 2}.insert(1)", "a key goes in with its value, as `ages[key] = value`"),
+        ("{1: 2}.entries()", "use `items()`"),
+        ("{1}.insert(1)", "use `add`"),
+        ("{1}.delete(1)", "use `remove`, or `discard` where it may not be there"),
+        ("[1] + 3", "put one more item in with `items.append(item)`, or join lists, as `items + [item]`"),
+    ];
+    for (value, help) in hints {
+        let program = format!("def main(stdout: Stdout):\n    stdout.print({value})\n");
+        assert_eq!(helps(&program), [help], "{value}");
     }
 }
 
@@ -236,7 +266,10 @@ fn nested_functions_see_the_names_before_them() {
             later = 1
             add(1)
     ";
-    assert_eq!(problems(program), ["`later` doesn't exist @ later"]);
+    assert_eq!(
+        problems(program),
+        ["`later` is written below `add`, which sees only what's above it @ later"]
+    );
     let program = "
         def outer(start: int):
             def add(n: int):
@@ -857,4 +890,87 @@ fn deep_nesting_checks_in_no_time() {
         assert_eq!(problems(&source), Vec::<String>::new());
         assert!(started.elapsed().as_secs() < 20, "{:?} for:\n{source}", started.elapsed());
     }
+}
+
+/// A function inside another sees what's above it, so one written below it "doesn't exist" there.
+#[test]
+fn a_function_inside_another_is_called_only_below_it() {
+    let program = "
+        x = twice(1)
+        def twice(n: int) -> int: return n * 2
+        stdout.print(x)
+    ";
+    assert_eq!(in_main(program), ["`twice` is called above the line that writes it @ twice"]);
+    let each_other = "
+        def even(n: int) -> bool: return n == 0 or odd(n - 1)
+        def odd(n: int) -> bool: return n != 0 and even(n - 1)
+        stdout.print(even(4), odd(4))
+    ";
+    assert_eq!(in_main(each_other), ["`odd` is written below `even`, which sees only what's above it @ odd"]);
+}
+
+/// A field written as other languages do says what to write, not to make a field of the first word.
+#[test]
+fn a_field_with_two_words_says_what_to_write() {
+    for (line, help) in [
+        ("mut count: int", "take out `mut`: a field is its name and its type, as `count: int`"),
+        ("let count = 3", "take out `let`: a field is its name and its type, as `count: int`"),
+        ("int count", "write its name first, as `count: int`"),
+        ("Point place", "write its name first, as `place: Point`"),
+        ("count int", "write `count: int`"),
+    ] {
+        let first = line.split(' ').next().unwrap_or_default();
+        let found = fennec_syntax::parse(&format!("struct Held:\n    {line}\n")).unwrap_err();
+        assert_eq!(found.message, format!("field `{first}` needs a type or a default"));
+        assert_eq!(found.help.as_deref(), Some(help), "{line}");
+    }
+}
+
+/// `if ready: n = 1 else: n = 2` read as `1 else: n = 2`, whose `else` never ran, and said nothing.
+#[test]
+fn an_else_after_what_is_never_none_is_refused() {
+    let never = "this is never None, so its `else` never runs";
+    let nothing = "this gives nothing back, so it has no `else`";
+    for (line, said, at) in [
+        ("if n > 7: n = 1 else: n = 2", never, "1"),
+        ("if n > 7: n += 1 else: n -= 1", never, "1"),
+        ("n = 3 else 4", never, "3"),
+        ("n = len([n]) else: return", never, "len([n])"),
+        ("if n > 7: stdout.print(1) else: stdout.print(2)", nothing, "stdout.print(1)"),
+        ("if n > 7: n = [n][0] else: n = 2", never, "[n][0]"),
+        ("if n > 7: n = max([n]) else: n = 2", never, "max([n])"),
+        ("stdout.print(1) else 3", nothing, "stdout.print(1)"),
+    ] {
+        let found = in_main(&format!("\n    mut n = 1\n    {line}\n    stdout.print(n)"));
+        assert_eq!(found, [format!("{said} @ {at}")], "{line}");
+    }
+    // One known not to be None here is only not needed.
+    for fine in [
+        // Those that stop the program instead are `unused-else`'s to say.
+        "first = [1][0] else return\n    stdout.print(first, max([first]) else 3)",
+        "found: int? = 3\n    stdout.print(found else 4)",
+        "found = [1].get(0)\n    if found is None: return\n    stdout.print(found else 4)",
+        "for each in [1, None]:\n        if each is not None and (each else 0) > 0: stdout.print(each)",
+    ] {
+        assert_eq!(in_main(&format!("\n    {fine}")), Vec::<String>::new(), "{fine}");
+    }
+}
+
+/// A function's type says what it takes, not under which names.
+#[test]
+fn a_function_held_as_a_value_takes_nothing_by_name() {
+    let program = "
+        def go(work: (int, int) -> int) -> int:
+            return work(b=1, a=2)
+    ";
+    assert_eq!(problems(program), ["a function held as a value has no names for its arguments, as `b=` @ 1"]);
+}
+
+/// The fix for `int? | str` said `(int? | str)?`, which is refused too.
+#[test]
+fn an_optional_in_a_union_is_told_to_go_around_it() {
+    let help = |program: &str| helps(program).first().cloned().unwrap_or_default();
+    let said = "write `(int | str)?`: an optional says it can be missing";
+    assert_eq!(help("def f(n: int? | str): pass\n"), said);
+    assert_eq!(help("def f(n: int | str | None): pass\n"), said);
 }

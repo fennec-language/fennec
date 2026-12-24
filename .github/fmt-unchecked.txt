@@ -58,6 +58,7 @@ examples/errors/dunder_str.fen	# an example of the syntax error "Fennec doesn't 
 examples/errors/duration_minutes.fen	# an example of the syntax error "`5m` uses `m`, which isn't a unit of time", pinned in its .err
 examples/errors/else_if.fen	# an example of the syntax error "Fennec writes `else if` as `elif`", pinned in its .err
 examples/errors/empty_fstring_braces.fen	# an example of the syntax error "this f-string has an empty `{}`", pinned in its .err
+examples/errors/error_with_a_type_parameter.fen	# an `error` with a type parameter, which doesn't parse
 examples/errors/except_as.fen	# an example of the syntax error "Fennec doesn't name a failure with `as`", pinned in its .err
 examples/errors/except_bare.fen	# an example of the syntax error "`except` names the failure it handles", pinned in its .err
 examples/errors/except_inside_an_expression.fen	# an example of the syntax error "`except` goes after a whole right side, a bare call or `return`", pinned in its .err
@@ -94,6 +95,9 @@ examples/errors/reserved_name.fen	# an example of the syntax error "`unsafe` is 
 examples/errors/reserved_statement.fen	# an example of the syntax error "`extern` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
 examples/errors/reserved_value.fen	# an example of the syntax error "`extern` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
 examples/errors/semicolon.fen	# an example of the syntax error "Fennec doesn't use `;`", pinned in its .err
+examples/errors/shared_before_a_field.fen	# `shared` before a field's name, which doesn't parse
+examples/errors/shared_before_a_parameter.fen	# `shared` before a parameter's name, which doesn't parse
+examples/errors/shared_name_with_its_type.fen	# a `shared` name written with its type, which doesn't parse
 examples/errors/single_quotes.fen	# an example of the syntax error "a string is written in double quotes", pinned in its .err
 examples/errors/slice_assigned_to.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
 examples/errors/slice_with_a_step.fen	# an example of the syntax error "a slice is `items[start:end]`, with no step", pinned in its .err

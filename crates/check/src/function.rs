@@ -110,6 +110,8 @@ pub(crate) struct FnCx<'c> {
     /// Each name the body gives a value with `=`, and where: one read above that line is read too
     /// early, which says more than that it doesn't exist.
     pub(crate) assigned: Vec<(String, Span)>,
+    /// Each function written inside the body, and where, for one called above it.
+    pub(crate) written: Vec<(String, Span)>,
     /// The function's name in the signature table, for naming the functions inside it.
     pub(crate) key: String,
     /// The function's own name, for messages.
@@ -251,6 +253,7 @@ impl<'c> FnCx<'c> {
         let first_var = checker.vars.len();
         FnCx {
             assigned: Vec::new(),
+            written: Vec::new(),
             checker,
             key: key.to_owned(),
             name: name.to_owned(),
@@ -408,6 +411,7 @@ impl<'c> FnCx<'c> {
     ) -> BodyType {
         let mut cx = FnCx::new(checker, key, &def.name, report);
         assigned_in(&def.body, &mut cx.assigned);
+        written_in(&def.body, &mut cx.written);
         let entry = cx.checker.program.functions.get(key);
         cx.generics = entry.map(|entry| cx.checker.program.generics_of(entry)).unwrap_or_default();
         cx.declared = crate::program::written_ret(def).map(|ret| cx.resolve(ret));
@@ -652,9 +656,12 @@ impl<'c> FnCx<'c> {
         } else if empty_dict_for_a_set(declared, &actual) {
             empty_dict_where_a_set_goes(declared, span)
         } else {
+            // What turns one into the other, where something does, as `float(...)` around an int.
+            let turned = crate::messages::mismatch("this", declared, &actual, span);
             let (declared, actual) = (crate::types::a(declared), crate::types::a(&actual));
+            let help = turned.help.unwrap_or_else(|| format!("return {declared}, or change the return type"));
             Diagnostic::new(format!("`{}` returns {declared}, but this is {actual}", self.name), span)
-                .with_help(format!("return {declared}, or change the return type"))
+                .with_help(help)
         };
         self.error(diagnostic);
     }
@@ -1536,7 +1543,7 @@ impl<'c> FnCx<'c> {
 
     /// The type a field path written at `at` holds, from a local, a constant, or a constant named
     /// through its module, as `config.SHOWN.title`.
-    fn path_type(&mut self, path: &str, at: Span) -> Type {
+    pub(crate) fn path_type(&mut self, path: &str, at: Span) -> Type {
         // An item's type is what its holder's says, whatever happened to it.
         if crate::stmt::stands_for_name(path)
             && let Some(declared) = self.declared_type(path)
@@ -1834,6 +1841,20 @@ impl<'c> FnCx<'c> {
                 self.error(Diagnostic::new(message, at));
             }
             Type::Unknown => {}
+            Type::Optional(inner) if matches!(&**inner, Type::Union(members) if members.contains(&wanted)) => {
+                let named = fennec_syntax::short_text(value).unwrap_or_else(|| "value".to_owned());
+                self.error(
+                    crate::messages::might_be_none(value.span).with_help(format!(
+                        "ask that first, as `{named} is not None and {named} is {member}`"
+                    )),
+                );
+            }
+            Type::Errors(_) => {
+                let message = format!("`is {member}` can't tell which failure this is");
+                self.error(Diagnostic::new(message, value.span).with_help(format!(
+                    "ask with a `match` and `case {member}():`, or put the `case` right under `except why:`"
+                )));
+            }
             other => {
                 let message =
                     format!("this is always {}, so `is {member}` says nothing", crate::types::a(other));
@@ -1929,6 +1950,18 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         }
         for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
             assigned_in(block, found);
+        }
+    }
+}
+
+/// Every function `body` writes inside itself, and where, blocks inside included.
+fn written_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
+    for stmt in body {
+        if let StmtKind::Def(def) = &stmt.kind {
+            found.push((def.name.clone(), def.span));
+        }
+        for block in blocks(stmt).into_iter().chain(line_cases(stmt)) {
+            written_in(block, found);
         }
     }
 }

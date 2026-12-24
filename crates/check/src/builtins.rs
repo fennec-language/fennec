@@ -60,6 +60,9 @@ const fn sized(
     shown(name, gives, Some((1, 1)), doc)
 }
 
+/// What Python's `enumerate(items, 1)` and `start=1` are written as.
+const COUNTS_FROM_0: &str = "`enumerate` counts from 0, so write `at + 1` where you'd count from 1";
+
 /// Every builtin.
 const BUILTINS: [Builtin; 35] = [
     shown(
@@ -688,6 +691,26 @@ impl FnCx<'_> {
         Some(no_method(ty, name, span).with_help(help))
     }
 
+    /// A method a builtin type hasn't got: the one another language's name means, or those like it.
+    fn missing_method(&mut self, object: &Expr, ty: &Type, name: &str, span: Span) -> Diagnostic {
+        let mut missing = renamed_method(object, ty, name, span);
+        // `use append` is no help for a type that hasn't got one, as a `SortedSet`.
+        let appends = method(ty, "append").is_some()
+            || ty.method_owner().is_some_and(|owner| self.checker.program.method(owner, "append").is_some());
+        if matches!(name, "push" | "add")
+            && !appends
+            && !matches!(ty, Type::Dict(..) | Type::Str | Type::LiteralStr)
+        {
+            missing.help = None;
+        }
+        if missing.help.is_none()
+            && let Some(help) = self.methods_like(ty, name)
+        {
+            missing = missing.with_help(help);
+        }
+        missing
+    }
+
     pub(crate) fn builtin_method(
         &mut self,
         object: &Expr,
@@ -697,20 +720,7 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         let Some(method) = method(ty, name) else {
-            let mut missing = renamed_method(object, ty, name, span);
-            // `use append` is no help for a type that hasn't got one, as a `SortedSet`.
-            let appends = method(ty, "append").is_some()
-                || ty
-                    .method_owner()
-                    .is_some_and(|owner| self.checker.program.method(owner, "append").is_some());
-            if matches!(name, "push" | "add") && !appends && !matches!(ty, Type::Dict(..)) {
-                missing.help = None;
-            }
-            if missing.help.is_none()
-                && let Some(help) = self.methods_like(ty, name)
-            {
-                missing = missing.with_help(help);
-            }
+            let missing = self.missing_method(object, ty, name, span);
             return self.unusable(missing, args);
         };
         if let Some(refused) = self.refused_method(ty, name, span) {
@@ -791,8 +801,7 @@ impl FnCx<'_> {
     /// `{name}(other=...)`, where `name` takes only `named` by name.
     fn no_parameter(&mut self, name: &str, other: &str, named: &[&str], at: Span) {
         let help = if name == "enumerate" && other == "start" {
-            "take `start=` off: `enumerate` counts from 0, so write `at + 1` where you'd count from 1"
-                .to_owned()
+            format!("take `start=` off: {COUNTS_FROM_0}")
         } else if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
@@ -994,7 +1003,12 @@ impl FnCx<'_> {
                 .unwrap_or((0, 0)),
         };
         if plain.len() < low || plain.len() > high {
-            self.error(wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span));
+            let mut problem =
+                wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span);
+            if name == "enumerate" {
+                problem.help = Some(COUNTS_FROM_0.to_owned());
+            }
+            self.error(problem);
             return Type::Unknown;
         }
         if name == "sum" {
@@ -1525,7 +1539,12 @@ impl FnCx<'_> {
             .unwrap_or_default();
         if !fields.contains(name) {
             let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-            let help = named_help(name, &fields, "change one of its fields: ");
+            let help = if fields.is_empty() {
+                "`copy` changes a struct's fields: `match` an enum's value, and make its case again"
+                    .to_owned()
+            } else {
+                named_help(name, &fields, "change one of its fields: ")
+            };
             let message = format!("`{type_name}` has no field called `{name}`");
             self.error(Diagnostic::new(message, arg.value.span).with_help(help));
             return None;

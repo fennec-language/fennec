@@ -40,6 +40,8 @@ fn conditions_need_bools() {
 #[test]
 fn truthiness_hints_say_what_to_write() {
     let program = "
+        from std.collections import Deque
+
         def main(stdout: Stdout):
             maybe = [1].index(1)
             if [1]:
@@ -49,6 +51,12 @@ fn truthiness_hints_say_what_to_write() {
             if 3:
                 pass
             stdout.print(not 3)
+            items = [1]
+            count = len(items)
+            mut queue = Deque[int]()
+            if count: stdout.print(not items)
+            while queue: queue.append(1)
+            stdout.print(not queue, not maybe, not [1])
     ";
     assert_eq!(
         helps(program),
@@ -56,7 +64,13 @@ fn truthiness_hints_say_what_to_write() {
             "Fennec has no truthiness: write `len(x) > 0`",
             "Fennec has no truthiness: write `maybe is not None`",
             "Fennec has no truthiness: compare explicitly, like `count > 0`",
-            "Fennec has no truthiness: compare explicitly, like `len(items) == 0`",
+            "Fennec has no truthiness: compare explicitly, like `count > 0`",
+            "Fennec has no truthiness: write `count != 0`",
+            "Fennec has no truthiness: write `len(items) == 0`",
+            "Fennec has no truthiness: write `len(queue) > 0`",
+            "Fennec has no truthiness: write `len(queue) == 0`",
+            "Fennec has no truthiness: write `maybe is None`",
+            "Fennec has no truthiness: write `len(x) == 0`",
         ]
     );
 }
@@ -76,14 +90,14 @@ fn not_of_a_result_says_whether_it_holds_a_bool() {
         problems(program),
         [
             "`not` needs a bool, but this can fail @ not positive(\"1\")",
-            "`not` needs a bool, but this is a result @ not int.parse(\"1\")",
+            "this can fail, but nothing handles it @ int.parse(\"1\")",
         ]
     );
     assert_eq!(
         helps(program),
         [
             "pass the failure up with `?`, or handle it with `except why:` first",
-            "Fennec has no truthiness: compare explicitly, like `len(items) == 0`",
+            "`int.parse` can fail with `InvalidValue`: pass it up with `?` from a function that says `fails InvalidValue`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`",
         ]
     );
 }
@@ -1389,6 +1403,50 @@ fn is_with_a_case_says_what_asks_it() {
     assert!(helps[3].ends_with("ask with `match seat:` and `case .Taken:`"), "{helps:?}");
 }
 
+/// The names in `seat is .Taken(by)` go into the `case` to write, and what reads them isn't
+/// refused as well.
+#[test]
+fn a_case_asked_with_is_keeps_its_names() {
+    let program = "
+        enum Seat:
+            Free
+            Taken(by: str, row: int)
+
+        def main(stdout: Stdout):
+            seat = Seat.Taken('Fox', 3)
+            if seat is .Taken(by, row): stdout.print(by, row + 1)
+    ";
+    assert_eq!(
+        problems(program),
+        ["`is` asks which type something is, and `Taken` is a case @ seat is .Taken(by, row)"]
+    );
+    assert_eq!(helps(program), ["ask with `match seat:` and `case .Taken(by, row):`"]);
+}
+
+/// What a comprehension's `if` or a `case`'s guard shows of a union was forgotten, though an
+/// `if` on its own line kept it.
+#[test]
+fn a_comprehensions_if_and_a_guard_show_which_type_a_union_holds() {
+    let program = "
+        struct Walker:
+            steps: int
+
+        struct Tower:
+            name: str
+
+        def main(stdout: Stdout):
+            things: list[Walker | Tower] = [Walker(1), Tower('north')]
+            stdout.print([each.steps for each in things if each is Walker])
+            stdout.print({each.name: 1 for each in things if each is not Walker})
+            stdout.print(sum(each.steps for each in things if each is Walker and each.steps > 0))
+            for each in things:
+                match len(things):
+                    case 2 if each is Tower: stdout.print(each.name)
+                    case _: pass
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+}
+
 /// `is` between two values was taken, and answered False even for `count is count`: it asks only
 /// whether something is None, or which of a union's types it is.
 #[test]
@@ -1469,4 +1527,23 @@ fn a_unions_members_are_saved_by_names_that_tell_them_apart() {
         [named("one·Note"), named("two·Note"), named("two·Tag"), named("Deque'"), fennec_check::Type::Int];
     let labels = fennec_check::Type::member_labels(&members).unwrap();
     assert_eq!(labels, ["one.Note", "two.Note", "Tag", "Deque", "int"]);
+}
+
+/// `-speed` of a type with a `+` and a `*` was told to be read from text, as a number is.
+#[test]
+fn a_type_negated_is_told_to_have_a_method() {
+    let help = |line: &str| {
+        helps(&format!(
+            "struct Speed:\n    x: float\n\ndef f(speed: Speed, xs: list[int]):\n    _ = {line}\n"
+        ))
+    };
+    assert_eq!(
+        help("-speed"),
+        ["only a number is negated: a type says its own in a method, as `def negated(self) -> Speed:`"]
+    );
+    assert_eq!(help("-xs"), ["only a number is negated, as `-count`"]);
+    assert_eq!(
+        help("-'3'"),
+        ["only a number is negated, as `-count`: convert it first, as `-int.parse(text)?`"]
+    );
 }

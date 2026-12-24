@@ -432,7 +432,7 @@ fn module_of(path: &Path) -> String {
 }
 
 /// Every file the two front ends are compared on. Sources that don't live in files, like the
-/// standard library's, are written into `work`.
+/// standard library's, and other languages' spellings, are written into `work`.
 fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
     let mut paths = sources_in(&repo().join("examples"))?;
     paths.extend(sources_in(&repo().join("examples/errors"))?);
@@ -443,8 +443,16 @@ fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
     if std::env::var_os("FENNEC_UNDER_MUTANTS").is_some() {
         paths = paths.into_iter().step_by(MUTANTS_SAMPLE).collect();
     }
+    // Each is three lines: the code, what's said and its help.
+    let habits: Vec<(String, String)> = include_str!("../../syntax/src/parser/habits.txt")
+        .lines()
+        .step_by(3)
+        .enumerate()
+        .map(|(at, code)| (format!("habit_{at}"), format!("def main():\n    {code}\n")))
+        .collect();
     let generated = fennec_syntax::prelude_files()
         .map(|(name, source)| (format!("prelude_{name}"), source))
+        .chain(habits.iter().map(|(name, source)| (name.clone(), source.as_str())))
         .chain(LEX_CASES.iter().map(|(name, source)| (format!("lex_{name}"), *source)))
         .chain(PARSE_CASES.iter().map(|(name, source)| (format!("parse_{name}"), *source)))
         .chain(CHECK_CASES.iter().map(|(name, source)| (format!("check_{name}"), *source)));

@@ -151,15 +151,7 @@ impl FnCx<'_> {
             }
             Type::Arrow(params, returns) => self.call_value(callee, (params, *returns), args, span),
             Type::Unknown => {
-                // What couldn't be called was reported, so a type given to it, as in Python's
-                // `isinstance(shape, Circle)`, says nothing more.
-                for arg in args {
-                    let a_type = matches!(&arg.value.kind, ExprKind::Name(name)
-                        if self.lookup(name).is_none() && self.checker.program.is_type_name(name));
-                    if !a_type {
-                        self.arg_value(arg, &[]);
-                    }
-                }
+                self.ignore_args(args);
                 Type::Unknown
             }
             other => {
@@ -184,6 +176,16 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         self.note_value_call(callee, span);
+        // A type like `(int, int) -> int` has no names in it.
+        if let Some((name, arg)) = args.iter().find_map(|arg| Some((arg.name.as_ref()?, arg))) {
+            let message = format!("a function held as a value has no names for its arguments, as `{name}=`");
+            self.unusable(
+                Diagnostic::new(message, arg.value.span)
+                    .with_help(format!("take `{name}=` off, and give the arguments in order")),
+                args,
+            );
+            return returns;
+        }
         let params: Vec<ParamType> =
             params.into_iter().enumerate().map(|(at, ty)| argument_param(at, ty)).collect();
         // Through a function value, what's called can't be followed by its parameters.
@@ -409,10 +411,21 @@ impl FnCx<'_> {
         );
     }
 
-    /// Checks arguments to something that takes anything, like an arrow function.
+    /// Checks arguments to something that takes anything, as what was refused does. A type there,
+    /// as in Python's `isinstance(shape, Circle)`, says nothing more, and what an arrow function is
+    /// given can't be told, which isn't its own mistake.
     pub(crate) fn ignore_args(&mut self, args: &[Arg]) {
         for arg in args {
-            self.arg_value(arg, &[]);
+            let takes = match &arg.value.kind {
+                ExprKind::Name(name)
+                    if self.lookup(name).is_none() && self.checker.program.is_type_name(name) =>
+                {
+                    continue;
+                }
+                ExprKind::Lambda { params, .. } => vec![Type::Unknown; params.len()],
+                _ => Vec::new(),
+            };
+            self.arg_value(arg, &takes);
         }
     }
 
@@ -1103,13 +1116,15 @@ impl FnCx<'_> {
         if let Some(missing) = members.iter().find(|member| !self.has_method(member, call.method)) {
             let message =
                 format!("{} has no method `{}`, so {} doesn't either", a(missing), call.method, a(&union));
-            let named = fennec_syntax::dotted(call.object).unwrap_or_else(|| "it".to_owned());
-            let help = match members.iter().find(|member| *member != missing) {
-                Some(other) => format!(
-                    "give {} a `def {}(self)` too, or narrow it first, as `if {named} is {other}:`",
-                    a(missing),
-                    call.method
-                ),
+            let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
+            let help = match members.iter().find(|member| self.has_method(member, call.method)) {
+                Some(other) => {
+                    let narrowed = match named {
+                        Some(named) => format!("narrow it first, as `if {named} is {other}:`"),
+                        None => crate::expr::named_first(call.object, &other.to_string()),
+                    };
+                    format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                }
                 None => format!("give {} a `def {}(self)`", a(missing), call.method),
             };
             return self.unusable(

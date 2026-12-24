@@ -2,6 +2,7 @@
 //! expressions in `expr`, and `match` patterns in `pattern`.
 
 mod expr;
+mod habits;
 mod pattern;
 mod stmt;
 mod template;
@@ -18,6 +19,22 @@ use crate::token::{FPart, Kw, Punct, RESERVED, Tok, Token};
 /// What to write for `shared` before a parameter's or a field's name, as `shared scores: Scores`.
 fn shared_in_type(name: &str) -> String {
     format!("`shared` goes with the type: write `{name}: shared` and then the type")
+}
+
+/// Whether a word is a type's name, as `int` or `Circle`.
+fn names_a_type(word: &str) -> bool {
+    matches!(word, "int" | "float" | "str" | "bool" | "bytes")
+        || word.starts_with(|first: char| first.is_ascii_uppercase())
+}
+
+/// What to write for a field with two words and no `:`, as other languages' `int count`,
+/// `count int` and `mut count: int`.
+fn two_word_field(first: &str, second: &str) -> String {
+    match (names_a_type(first), names_a_type(second)) {
+        (true, false) => format!("write its name first, as `{second}: {first}`"),
+        (false, true) => format!("write `{first}: {second}`"),
+        _ => format!("take out `{first}`: a field is its name and its type, as `{second}: int`"),
+    }
 }
 
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
@@ -448,6 +465,9 @@ impl Parser {
     }
 
     fn unexpected(&self, expected: &str) -> Diagnostic {
+        if let Some(habit) = self.habit(expected) {
+            return habit;
+        }
         Diagnostic::new(format!("expected {expected}, found {}", describe(self.peek())), self.span())
     }
 
@@ -466,6 +486,9 @@ impl Parser {
     fn keyword(&self, what: &str) -> Diagnostic {
         if let Tok::Kw(Kw::Reserved(word)) = self.peek() {
             return self.reserved(word);
+        }
+        if let Some(habit) = self.habit(what) {
+            return habit;
         }
         self.unexpected(what)
             .with_help(format!("{} is a keyword, so it can't be a name", describe(self.peek())))
@@ -621,6 +644,10 @@ impl Parser {
     /// A struct's, enum's or error's name and body. An error's body may have cases.
     fn type_body(&mut self, start: Span, is_enum: bool, is_error: bool) -> Result<TypeDef, Diagnostic> {
         let name = self.name("a type name")?;
+        if is_error && self.at_p(Punct::LBracket) {
+            return Err(Diagnostic::new("an error has no type parameters", self.span())
+                .with_help("write the types its fields hold, or hold what it says as text, as `why: str`"));
+        }
         let generics = self.generic_params()?;
         let span = start.to(self.prev_span());
         // Python's `class Circle(Shape):`.
@@ -723,13 +750,13 @@ impl Parser {
         };
         if ty.is_none() && default.is_none() {
             // `Circle(float)`, as other languages write a case that holds a value: the name is a type's.
-            let is_a_type = matches!(name.as_str(), "int" | "float" | "str" | "bool" | "bytes")
-                || name.starts_with(|first: char| first.is_ascii_uppercase());
             let help = if name == "shared"
                 && let Tok::Name(meant) = self.peek()
             {
                 shared_in_type(meant)
-            } else if is_a_type {
+            } else if let Tok::Name(next) = self.peek() {
+                two_word_field(&name, next)
+            } else if names_a_type(&name) {
                 format!("each field has a name: write `value: {name}`")
             } else {
                 format!("write `{name}: int`, or a default like `{name} = 0`")

@@ -185,6 +185,7 @@ fn uses(item: &Item) -> Uses {
         }
         Item::Interface(interface) => interface.methods.iter().for_each(|method| uses.function(method)),
         Item::Extend(extension) => {
+            uses.bounds(&extension.generics);
             extension.methods.iter().for_each(|method| uses.function(method));
             // The type it extends, and with it the type's other extensions.
             uses.names.insert(extension.name.clone());
@@ -264,6 +265,20 @@ mod tests {
                       def other(self) -> int:\n        return helper()\n\n\
                       def main(stdout: Stdout):\n    stdout.print(Point(x=1).x)\n";
         assert!(keeps(source, "Point") && keeps(source, "helper"));
+    }
+
+    /// An interface that only a type parameter names stays with what's bound to it: its own methods
+    /// may be operators, which nothing else reaches it by.
+    #[test]
+    fn an_interface_stays_with_a_type_or_an_extension_bound_to_it() {
+        let source = "interface Number:\n    def +(self, other: Self) -> Self\n\n\
+                      interface Named:\n    def called(self) -> str\n\n\
+                      struct Pair[T: Number]:\n    left: T\n    right: T\n\n\
+                      struct Box[T]:\n    held: T\n\n\
+                      extend Box[T: Named]:\n    def size(self) -> int:\n        return 1\n\n\
+                      def main(stdout: Stdout):\n    stdout.print(Pair(1, 2).left, Box(3).held)\n";
+        assert!(keeps(source, "Pair") && keeps(source, "Number"));
+        assert!(keeps(source, "Box") && keeps(source, "Named"));
     }
 
     /// A `shared Point` written in a kept function means the declaration lowering made for it,

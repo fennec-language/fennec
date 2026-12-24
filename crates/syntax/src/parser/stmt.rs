@@ -323,11 +323,9 @@ impl Parser {
         };
         if let Some(refused) = refused {
             let problem = Diagnostic::new("this can't be assigned to", refused.span);
-            return Err(match &refused.kind {
-                ExprKind::Slice { .. } => problem.with_help(
-                    "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`",
-                ),
-                _ => problem,
+            return Err(match cannot_hold(refused, op.is_some()) {
+                Some(help) => problem.with_help(help),
+                None => problem,
             });
         }
         let value = match (&op, &target.kind) {
@@ -783,4 +781,24 @@ fn starts_value(tok: &Tok) -> bool {
             | Tok::Kw(Kw::True | Kw::False | Kw::None | Kw::Not)
             | Tok::P(Punct::LParen | Punct::LBracket | Punct::LBrace | Punct::Dot | Punct::Minus)
     )
+}
+
+/// What to write where `target`, which holds nothing, was given a value, `changed` as by `+=`.
+fn cannot_hold(target: &Expr, changed: bool) -> Option<&'static str> {
+    Some(match &target.kind {
+        ExprKind::Slice { .. } => {
+            "a slice is a copy: join a new list, as `items = items[:2] + new + items[4:]`"
+        }
+        ExprKind::Tuple(_) if changed => "change each on a line of its own",
+        ExprKind::Tuple(_) => {
+            "give a pair inside a pair one name, then take it apart: `place, count = item`, then `x, y = place`"
+        }
+        ExprKind::List(_) => {
+            "write the names without the `[` and `]`, as `x, y = pair`; a list's items are read by place, as `items[0]`"
+        }
+        ExprKind::Call { .. } => {
+            "a call gives back a value, not a place that holds one: give a name, a field or an item its value"
+        }
+        _ => return None,
+    })
 }

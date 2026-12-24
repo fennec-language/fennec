@@ -8,6 +8,15 @@ use crate::messages::{might_be_none, unhandled_result};
 use crate::types::{Type, a, article};
 
 impl FnCx<'_> {
+    /// Whether what's in brackets is a type, as in `json.parse[Order](text)`: after a function that
+    /// isn't there, it's right as it is.
+    fn names_a_type(&mut self, index: &Expr) -> bool {
+        let named = if let ExprKind::Index { object, .. } = &index.kind { object } else { index };
+        let built_in =
+            matches!(&named.kind, ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set"));
+        built_in || self.as_type_name(named).is_some()
+    }
+
     pub(crate) fn index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
         if let Some(type_name) = self.as_type_name(object) {
             self.error(
@@ -17,6 +26,9 @@ impl FnCx<'_> {
             return Type::Unknown;
         }
         let ty = self.expr(object);
+        if ty == Type::Unknown && self.names_a_type(index) {
+            return Type::Unknown;
+        }
         let at = self.looked_up(index, &ty, &["[]", "[]mut"]);
         match &ty {
             Type::Unknown | Type::Var(_) => Type::Unknown,

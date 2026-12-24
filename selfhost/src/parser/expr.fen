@@ -4,7 +4,7 @@
 ## `crates/syntax/src/parser/expr.rs`.
 
 from ast import Arg, BinOp, Case, CompKind, Expr, ExprKind, FStrPart, Field, FnDef, Generic, Import, Interface, Item, MatchArm, Module, Param, Pattern, Stmt, StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp
-from parser import Parser, describe, interpolated_tokens, is_field_word, is_name
+from parser import Parser, interpolated_tokens, is_field_word, is_name
 from span import Diagnostic, Span
 from token import FPart, Tok, is_reserved
 
@@ -575,6 +575,7 @@ extend Parser:
         )
 
     def atom(ref self) -> Expr fails Diagnostic:
+        at = self.pos
         token = self.advance()
         span = token.span
         kind = match token.tok:
@@ -599,8 +600,8 @@ extend Parser:
                 if (text == "*" or text == "**") and unpacks:
                     fail python_unpacking(text, span.to(self.span()))
                 if text != ".":
-                    self.pos -= 1
-                    fail Diagnostic(message=f"expected a value, found `{text}`", span=span)
+                    self.pos = at
+                    fail self.unexpected("a value")
                 ExprKind.Variant(self.name("an enum case after `.`")?)
             case .Indent:
                 # A chain of calls going on to the next line outside brackets, as `text` with
@@ -614,9 +615,11 @@ extend Parser:
                         span=call,
                         help="open a `(` before the chain's first value and close it after its last call, as `short = (text` with `.upper())` on the last line",
                     )
-                fail Diagnostic(message=f"expected a value, found {describe(.Indent)}", span=span)
-            case other:
-                fail Diagnostic(message=f"expected a value, found {describe(other)}", span=span)
+                self.pos = at
+                fail self.unexpected("a value")
+            case _:
+                self.pos = at
+                fail self.unexpected("a value")
         return Expr(kind=kind, span=span.to(self.prev_span()))
 
     ## The name `ahead` tokens on, if a name is there.
@@ -658,7 +661,8 @@ extend Parser:
                 if is_reserved(word):
                     self.pos -= 1
                     fail self.reserved(word)
-                fail Diagnostic(message=f"expected a value, found `{word}`", span=span)
+                self.pos -= 1
+                fail self.unexpected("a value")
 
     ## `(expr)`, or a tuple: `()`, `(a,)`, `(a, b)`.
     def parenthesized(ref self, start: Span) -> Expr fails Diagnostic:

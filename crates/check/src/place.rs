@@ -439,7 +439,8 @@ impl FnCx<'_> {
         if !self.checker.fits(&declared, ty) {
             self.mismatched(&format!("`{name}`"), &declared, ty, value);
         }
-        let ty = self.held_as(&declared, ty.clone());
+        // A type that was refused says nothing of what the name holds, and nor does its value.
+        let ty = if declared == Type::Unknown { Type::Unknown } else { self.held_as(&declared, ty.clone()) };
         let binding = Binding {
             name: name.to_owned(),
             ty: ty.clone(),

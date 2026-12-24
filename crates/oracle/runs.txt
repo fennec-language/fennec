@@ -9,6 +9,7 @@ assignment_order.fen
 baked_constants.fen
 bench_blocks.fen
 bits.fen
+bound_by_operators.fen
 builtins.fen
 bytes.fen
 calculator.fen
@@ -16,6 +17,7 @@ capability_in_a_collection.fen
 case_guards.fen
 cases_by_value.fen
 cases_of_optionals.fen
+change_a_union_in_a_list.fen
 channel_drop_oldest.fen
 channel_to_every.fen
 channel_waits.fen
@@ -263,6 +265,7 @@ types_more.fen
 unions.fen
 values.fen
 vectors.fen
+what_a_check_leaves.fen
 where_rules.fen
 whitespace_from_python.fen
 whole_numbers.fen

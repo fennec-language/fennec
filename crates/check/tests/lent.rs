@@ -590,3 +590,19 @@ fn every_block_is_held_to_what_a_body_is() {
         }
     }
 }
+
+/// One was checked, then stopped the build: a source is written in where its `with` is.
+#[test]
+fn a_function_inside_another_is_no_source() {
+    let program = "
+        def main(stdout: Stdout):
+            def held(n: int) -> with int:
+                lend n * 2
+            with held(3) as twice:
+                stdout.print(twice)
+    ";
+    assert_eq!(
+        problems(program),
+        ["a function inside another can't be a `with` source, as `held` is @ def held(n: int) -> with int"]
+    );
+}

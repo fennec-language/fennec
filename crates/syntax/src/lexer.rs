@@ -424,8 +424,18 @@ impl Lexer<'_> {
                 format!("an f-string has no `{}`", rest.trim_end()),
                 Span::new(start, start + 2).shifted(self.base),
             )
-            .with_help("`{name}` shows the value as `str(name)` does, and a format goes after `:`, as `{price:.2f}`"),
+            .with_help("`{name}` shows the value as `str(name)` does, `{repr(name)}` as it's written in code, and a format goes after `:`, as `{price:.2f}`"),
+            '!' if self.source.get(..start).is_some_and(|before| {
+                before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ')')
+            }) =>
+            {
+                Diagnostic::new("Fennec has no `!` after a name or a call", one).with_help(
+                    "take out the `!`: there are no macros, and a value that may be None is used after `else`, as `name else \"nobody\"`",
+                )
+            }
             '!' => Diagnostic::new("Fennec writes `not`, not `!`", one).with_help("write `not done`"),
+            '`' => Diagnostic::new("a string is written in double quotes", one)
+                .with_help("write it in `\"`s, as `\"text\"`, with an `f` before it to put values in, as `f\"{name}\"`"),
             '\u{201c}' | '\u{201d}' => Diagnostic::new(format!("a string is written in `\"`s, not `{c}`"), one)
                 .with_help("curly quotes come from an app that writes them for you: type these as `\"`"),
             _ => match unseen(c) {

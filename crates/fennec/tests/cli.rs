@@ -4013,11 +4013,7 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
         .output()
         .unwrap();
     assert!(!refused.status.success());
-    assert!(
-        text(&refused.stderr).contains("`padding` is private to the standard library"),
-        "{}",
-        text(&refused.stderr)
-    );
+    assert!(text(&refused.stderr).contains("`padding` doesn't exist"), "{}", text(&refused.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -308,6 +308,19 @@ impl Lowering<'_> {
         }
     }
 
+    /// Whether a method changes the value it's called on, where `object` holds a `member`.
+    fn member_changes(&mut self, callee: &Expr, object: &Expr, member: &Type) -> bool {
+        let ExprKind::Attr { name, .. } = &callee.kind else { return false };
+        self.retyped.push((object.span, member.clone()));
+        let builtin = self.builtin(callee).map(|(_, _, changes)| changes);
+        self.retyped.pop();
+        builtin.unwrap_or_else(|| {
+            let key = owner_name(member).map(|owner| self.context.base_key(&format!("{owner}.{name}")));
+            let signature = key.and_then(|key| self.context.signatures.get(&key));
+            signature.and_then(|signature| signature.params.first()).is_some_and(|param| param.is_mut)
+        })
+    }
+
     /// A method every member of a union has, called on whichever member it holds: a test for
     /// each member but the last, then that member's method, with what it is read as that member.
     /// It's read again in each branch, so it has to be a name or a path of fields from one.
@@ -326,16 +339,31 @@ impl Lowering<'_> {
             let ExprKind::Attr { name, .. } = &callee.kind else {
                 return Err("it calls a method on a union that isn't a method call".to_owned());
             };
-            let value = self.expr(object)?;
+            // One the method changes goes back where it's held: a list's item, or a dict's value.
+            let mut write_backs = Vec::new();
+            let changed = members.iter().any(|member| self.member_changes(callee, object, member));
+            let value = if changed {
+                self.place(object, (true, false), &mut write_backs, span)?
+            } else {
+                self.expr(object)?
+            };
             self.scopes.push(std::collections::HashMap::new());
-            let held = self.declare(UNION_HELD, ty);
-            self.emit(InstKind::Copy { dest: held, value }, span);
+            match (value, self.scopes.last_mut()) {
+                (Operand::Local(place), Some(scope)) if changed => {
+                    scope.insert(UNION_HELD.to_owned(), place);
+                }
+                (value, _) => {
+                    let held = self.declare(UNION_HELD, ty);
+                    self.emit(InstKind::Copy { dest: held, value }, span);
+                }
+            }
             let named = Expr { kind: ExprKind::Name(UNION_HELD.to_owned()), span: object.span };
             let kind =
                 ExprKind::Attr { object: Box::new(named.clone()), name: name.clone(), optional: false };
             let ran =
                 self.union_method(&Expr { kind, span: callee.span }, (&named, members), args, keep, span);
             self.scopes.pop();
+            self.write_back(write_backs, span)?;
             return ran;
         }
         let union = self.expr(object)?;

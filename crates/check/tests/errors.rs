@@ -202,6 +202,15 @@ fn except_drops_no_failure_without_a_word() {
     let matched =
         body("x = load(n) except why:\n        match why:\n            case _:\n                return 0");
     assert!(matched.contains(&"`match why:` goes away under `except`".to_owned()), "{matched:?}");
+    let given = "x = load(n) except why:\n        said = match why:\n            case .Empty: 0\n            case .Long(size): size\n        return said";
+    assert_eq!(body(given), [dropped]);
+    let program = format!("{declared}def f(n: int) -> int fails Other:\n    {given}\n    return x\n");
+    assert_eq!(
+        helps(&program),
+        [
+            "a `match` on it doesn't count as using it: write its `case`s right under `except why:`, with what each does"
+        ]
+    );
     for used in [
         "x = load(n) except why:\n        return len(why.notes())",
         "x = load(n) except why:\n        fail Other(why=f\"{why}\")",
@@ -1478,4 +1487,33 @@ fn a_case_of_a_type_the_value_never_is_cant_match() {
                 case .Worse: stdout.print(0)
     ";
     assert_eq!(problems(taken), Vec::<String>::new());
+}
+
+/// `why is Bad` of a failure that's one of two said it was "always a Bad | Worse".
+#[test]
+fn a_failure_of_several_errors_is_told_apart_by_a_match() {
+    let program = "
+        error Bad:
+            row: int
+
+        error Worse:
+            code: int
+
+        def run(n: int) -> int fails Bad | Worse:
+            if n == 1: fail Bad(1)
+            if n == 2: fail Worse(2)
+            return n
+
+        def main(stdout: Stdout):
+            got = run(3) except why:
+                if why is Bad: stdout.print('bad')
+                stdout.print(why)
+                return
+            stdout.print(got)
+    ";
+    assert_eq!(problems(program), ["`is Bad` can't tell which failure this is @ why"]);
+    assert_eq!(
+        helps(program),
+        ["ask with a `match` and `case Bad():`, or put the `case` right under `except why:`"]
+    );
 }

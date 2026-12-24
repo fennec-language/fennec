@@ -361,7 +361,7 @@ fn builtin_values_have_their_methods() {
         ]
     );
     let hints = helps(
-        "def main(stdout: Stdout):\n    mut q = [1]\n    q.push(1)\n    'a'.trim()\n    'a'.to_uppercase()\n    'a'.toLowerCase()\n    stdout.log(1)\n    q.copy()\n    q.size()\n    q.first()\n",
+        "def main(stdout: Stdout):\n    mut q = [1]\n    q.push(1)\n    'a'.trim()\n    'a'.to_uppercase()\n    'a'.toLowerCase()\n    stdout.log(1)\n    q.copy()\n    q.size()\n    q.first()\n    q.zap()\n",
     );
     assert_eq!(
         hints,
@@ -373,6 +373,7 @@ fn builtin_values_have_their_methods() {
             "use `stdout.print(...)`",
             "a plain `=` makes a copy already: `kept = value`",
             "use `len(x)`",
+            "write `items[0]`",
             "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`",
         ]
     );
@@ -1014,6 +1015,27 @@ fn an_argument_without_a_name_goes_before_those_with_one() {
             goes("b", "three"),
             goes("last", "5"),
             goes("last", "4"),
+        ]
+    );
+}
+
+/// `items.index_where(each => each.name == name)`, a method no list has, had a second error about
+/// `each`, whose type nothing could say.
+#[test]
+fn an_arrow_given_to_what_isnt_there_is_let_be() {
+    let program = "
+        struct Thing:
+            name: str
+
+        def f(things: list[Thing]):
+            _ = things.index_where(each => each.name == 'a')
+            _ = missing(each => each.name, 3)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "a list has no method `index_where` @ things.index_where(each => each.name == \"a\")",
+            "`missing` doesn't exist @ missing"
         ]
     );
 }

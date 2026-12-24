@@ -1,0 +1,7 @@
+[Ball(place=5, bounces=["to 5"]), Door(open=True)]
+1 Ball(place=6, bounces=["to 5", "to 6"])
+Room(things=[Ball(place=0, bounces=["to 5", "to 6", "to 0"]), Door(open=True)], named={"red": Ball(place=5, bounces=["to 5"]), "front": Door(open=True)})
+5 1
+Ball(place=0, bounces=["to 5", "to 6", "to 0"]) Ball(place=0, bounces=["to 5"]) Ball(place=6, bounces=["to 5", "to 6"])
+[[Door(open=False)], [Ball(place=2, bounces=["to 2"]), Ball(place=4, bounces=["to 4"])]]
+[None, Ball(place=2, bounces=["to 2"])]

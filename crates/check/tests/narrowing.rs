@@ -1392,3 +1392,35 @@ fn a_checked_field_goes_with_ref_where_what_it_was_declared_goes() {
     ";
     assert_eq!(with_nested(program), ["this might be None @ boxed.held[0]"]);
 }
+
+/// `is` follows names, not fields, so its advice for `room.thing.steps` to ask
+/// `if room.thing is Walker:` was refused in the same words once followed.
+#[test]
+fn a_union_in_a_field_is_told_to_have_a_name_first() {
+    let program = "
+        struct Walker:
+            steps: int
+
+            def go(self): pass
+
+        struct Tower:
+            name: str
+
+        struct Room:
+            thing: Tower | Walker
+
+        def f(room: Room, rooms: list[Room]) -> int:
+            if room.thing is Walker:
+                room.thing.go()
+                return room.thing.steps
+            return rooms[0].thing.steps
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "give a Tower a `def go(self)` too, or give it a name first, as `thing = room.thing`, then ask `if thing is Walker:`",
+            "only `Walker` has `.steps`: give it a name first, as `thing = room.thing`, then ask `if thing is Walker:` and read `.steps` there",
+            "only `Walker` has `.steps`: give it a name first, as `thing = rooms[0].thing`, then ask `if thing is Walker:` and read `.steps` there",
+        ]
+    );
+}

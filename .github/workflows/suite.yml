@@ -55,7 +55,7 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || inputs.os && inputs.os != 'all' && format('["{0}"]', inputs.os) || '["windows-latest", "ubuntu-latest", "ubuntu-24.04-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     # A build from nothing takes 10 minutes more on Windows.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 90 }}
     defaults:
       run:
         shell: bash
@@ -63,8 +63,55 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Time each pass of the sieve
-        run: bash bench/amd-try/go.sh "$RUNNER_TEMP/try"
+      # No build cache: the cache action's license isn't one dependency review allows for new
+      # uses, and nothing waits on this job.
+      # Go's and Java's twins are built the way anyone would build them, with each language's own
+      # toolchain at a fixed version, so a change in their numbers is a change in Fennec.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+      # Fennec links programs with LLD and MinGW-w64's libraries on Windows, so it's built for them,
+      # and the `llvm` folder a release has beside `fennec` goes beside it here too. The Rust twins
+      # are built by the same toolchain.
+      - name: Use Rust's gnullvm toolchain and llvm-mingw
+        if: runner.os == 'Windows'
+        run: |
+          .github/scripts/windows.sh toolchain
+          .github/scripts/windows.sh folder target/release/llvm
+      # The runner's virtual CPU hides the counters perf reads, so Valgrind counts by simulating.
+      - name: Install Valgrind
+        if: runner.os == 'Linux'
+        run: |
+          .github/scripts/apt.sh valgrind
+      - name: Build fennec, its runtime library and the suite
+        run: cargo build --release --locked -p fennec -p fennec-runtime -p fennec-bench
+      # A release build puts what it uses of the runtime in the program's own unit, from this.
+      - name: Build the runtime's bitcode
+        run: |
+          cargo rustc --release --locked -p fennec-runtime --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1
+          cp "$(find target/release/deps -name 'fennec_runtime-*.bc' -print -quit)" target/release/libfennec_runtime.bc
+      # The runtime with threads, for `parallel`, on its own so the others don't get `threads` too.
+      - name: Build the runtime with threads, and its bitcode
+        run: |
+          cargo rustc --release --locked -p fennec-runtime --features threads --target-dir target/threads --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1
+          cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+          cp "$(find target/threads/release/deps -name 'fennec_runtime-*.bc' -print -quit)" target/release/libfennec_runtime_threads.bc
+      - name: Measure with the twins holding as much, and as they are
+        run: |
+          gcc -O2 -shared -fPIC -o "$RUNNER_TEMP/held.so" bench/amd-try/held.c
+          lscpu | grep 'Model name'
+          echo "## twins as they are"
+          ./target/release/fennec-bench llvm-suite --runs 10 --kernels bench/kernels --json plain.json
+          echo "## twins holding 1 GB"
+          HELD="$RUNNER_TEMP/held.so" ./target/release/fennec-bench llvm-suite --runs 10 --kernels bench/kernels --json held.json
+          python3 bench/amd-try/both.py plain.json held.json
+          TMPDIR="$RUNNER_TEMP" ./target/release/fennec-bench realworld --runs 10 --markdown real.md
+          cat real.md
 
   report:
     name: Report and keep the history

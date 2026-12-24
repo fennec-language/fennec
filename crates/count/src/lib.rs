@@ -36,8 +36,14 @@ impl Program {
     pub fn run(&self) -> Result<Run, String> {
         let input = self.input()?;
         let started = Instant::now();
-        let output = Command::new(&self.command)
-            .args(&self.args)
+        let mut command = Command::new(&self.command);
+        let _ = command.args(self.args.iter().filter(|arg| *arg != "--held"));
+        if self.args.iter().any(|arg| arg == "--held")
+            && let Ok(held) = std::env::var("HELD")
+        {
+            let _ = command.env("LD_PRELOAD", held);
+        }
+        let output = command
             .stdin(input)
             .output()
             .map_err(|err| format!("couldn't run {}: {err}", self.command.display()))?;

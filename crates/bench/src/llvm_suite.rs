@@ -221,7 +221,8 @@ fn comparable(output: &str, windows: bool) -> String {
 /// Runs a kernel and a twin `runs` times each, taking turns and swapping which goes first,
 /// each with `--time`, and gives back what each side took, or why they can't be compared.
 fn race(kernel: &Kernel, ours: &Program, theirs: &Program, runs: usize) -> Result<(Times, Times), String> {
-    let (ours, theirs) = (timing(ours), timing(theirs));
+    let (ours, mut theirs) = (timing(ours), timing(theirs));
+    theirs.args.push("--held".to_owned());
     let (mut mine, mut twins) = (Times::default(), Times::default());
     for round in 0..runs {
         let ran = if round % 2 == 0 {

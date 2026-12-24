@@ -287,6 +287,15 @@ impl FnCx<'_> {
                     "save a struct or an enum that says which it is".to_owned(),
                 ));
             }
+            // One a generic type holds has no union in its `T` where the type is written.
+            if matches!(ty, Type::Generic(..))
+                && let Some(tuple) = crate::copies::tuple_with_union(self.checker, ty, &mut Vec::new())
+            {
+                return Err((
+                    format!("it holds `{tuple}`, a tuple holding a union, which can't be saved yet"),
+                    "save it in a struct's field instead".to_owned(),
+                ));
+            }
         }
         // A tuple saves and loads as an array of its items, when each of them does (see
         // `tuple_lowering`).
@@ -365,11 +374,7 @@ impl FnCx<'_> {
             .method_owner()
             .and_then(|owner| self.checker.program.method(owner, &wanted.name).map(|(key, _)| key));
         let actual = if let Some(key) = key {
-            if !self.extension_bounds_fit(ty, &key) {
-                let why =
-                    format!("it has no `{wanted_text}`. Its `{}` asks more of what it holds", wanted.name);
-                return Err((why, fix));
-            }
+            self.extension_bounds_fit(ty, &key)?;
             let Some(signature) = self.checker.signature(&key) else { return Ok(()) };
             // A function with no `self` has no value to read its type's parameters from.
             let takes_self = self.checker.program.functions.get(&key).is_some_and(|f| f.def.takes_self());
@@ -447,17 +452,21 @@ impl FnCx<'_> {
 
     /// Whether what a type holds fits the bounds the extension giving it `key` asks for, like
     /// `T: Serializable` in `extend list[T: Serializable]:`.
-    fn extension_bounds_fit(&mut self, ty: &Type, key: &str) -> bool {
-        let Some(entry) = self.checker.program.functions.get(key) else { return true };
+    fn extension_bounds_fit(&mut self, ty: &Type, key: &str) -> Result<(), (String, String)> {
+        let Some(entry) = self.checker.program.functions.get(key) else { return Ok(()) };
         let wanted: Vec<Vec<String>> = entry
             .extension
             .iter()
             .map(|generic| generic.bounds.iter().map(|bound| bound.name.clone()).collect())
             .collect();
-        wanted.into_iter().zip(ty.type_args()).all(|(bounds, arg)| {
+        for (bounds, arg) in wanted.into_iter().zip(ty.type_args()) {
             let arg = self.checker.settled(&arg);
-            !arg.is_known() || bounds.iter().all(|bound| self.fits_bound(&arg, bound).is_ok())
-        })
+            for bound in bounds.iter().filter(|_| arg.is_known()) {
+                self.fits_bound(&arg, bound)
+                    .map_err(|(why, fix)| (format!("it holds {}, and {why}", show(&arg)), fix))?;
+            }
+        }
+        Ok(())
     }
 
     /// A method's signature for a value of type `receiver`, with its type's parameters

@@ -144,6 +144,11 @@ impl FnCx<'_> {
         if let Some(case) = self.case_written(rhs) {
             return self.is_case(op, (lhs, rhs, &case), span);
         }
+        if let Some(refused) = self.is_generic(lhs, rhs) {
+            self.expr(lhs);
+            self.error(refused);
+            return Type::Bool;
+        }
         // `work is None` reads only whether there's a function, so it calls none.
         let tested = match (&lhs.kind, &rhs.kind) {
             (ExprKind::Name(_), ExprKind::None) => Some(lhs.span),
@@ -161,6 +166,33 @@ impl FnCx<'_> {
             self.is_with_none(op, lhs, rhs, span);
         }
         Type::Bool
+    }
+
+    /// `shape is Box` or `shape is Box[int]`, where a `Box` takes types in brackets: `is` can't ask
+    /// for one yet, and a `match` can, but for a built-in type.
+    fn is_generic(&self, lhs: &Expr, rhs: &Expr) -> Option<Diagnostic> {
+        let name = match &rhs.kind {
+            ExprKind::Name(name) => name,
+            ExprKind::Index { object, .. } => match &object.kind {
+                ExprKind::Name(name) => name,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let asked = fennec_syntax::short_text(lhs).unwrap_or_else(|| "value".to_owned());
+        let help = if self.checker.program.type_info(name).is_some_and(|info| !info.def.generics.is_empty()) {
+            format!("ask with `match {asked}:` and `case {name}():`")
+        } else if matches!(name.as_str(), "list" | "dict" | "set") {
+            format!("ask about the union's other types, as `{asked} is not int` where the rest is an int")
+        } else {
+            return None;
+        };
+        let message =
+            format!("`is` can't ask for a type that takes types in brackets, as `{name}` does, yet");
+        Some(Diagnostic::new(message, rhs.span).with_help(help))
     }
 
     /// The enum's case `expr` names, as `.Free`, `Seat.Free` or `.Taken(by)` do.
@@ -549,7 +581,7 @@ impl FnCx<'_> {
             }
             "frozenset" => "a set is a value, so nothing else changes one that's kept: write `set(items)`",
             "fields" => {
-                "a type's fields are gone over in a loop of their own, as `for field in fields(T):`, with `field.name` and `field.get(value)`"
+                "a type's fields are gone over in a loop of their own, as `for field in fields(T):`, with `field.name` and `field.get(value)`. `T` is a type's name or a type parameter: one like `Box[int]` goes to a generic function as its `T`"
             }
             "del" => {
                 "take one out with a method: `items.pop(at)` for a list, `names.discard(key)` for a dict"
@@ -2320,5 +2352,11 @@ pub(crate) fn named_first(held: &Expr, member: &str) -> String {
         _ => "held",
     };
     let whole = fennec_syntax::short_text(held).unwrap_or_else(|| "...".to_owned());
-    format!("give it a name first, as `{last} = {whole}`, then ask `if {last} is {member}:`")
+    // `is` can't ask for one that takes types in brackets.
+    match member.split_once('[') {
+        Some((owner, _)) => format!(
+            "give it a name first, as `{last} = {whole}`, then ask with `match {last}:` and `case {owner}():`"
+        ),
+        None => format!("give it a name first, as `{last} = {whole}`, then ask `if {last} is {member}:`"),
+    }
 }

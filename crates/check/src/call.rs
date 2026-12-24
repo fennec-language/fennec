@@ -1130,9 +1130,13 @@ impl FnCx<'_> {
             let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
             let help = match members.iter().find(|member| self.has_method(member, call.method)) {
                 Some(other) => {
-                    let narrowed = match named {
-                        Some(named) => format!("narrow it first, as `if {named} is {other}:`"),
-                        None => crate::expr::named_first(call.object, &other.to_string()),
+                    let narrowed = match (named, other) {
+                        // `is` can't ask for one that takes types in brackets.
+                        (Some(named), Type::Generic(owner, _)) => {
+                            format!("narrow it first, with `match {named}:` and `case {owner}():`")
+                        }
+                        (Some(named), _) => format!("narrow it first, as `if {named} is {other}:`"),
+                        (None, _) => crate::expr::named_first(call.object, &other.to_string()),
                     };
                     format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
                 }
@@ -1217,7 +1221,7 @@ impl FnCx<'_> {
                     a(union)
                 ),
                 format!(
-                    "narrow it first, as `if {held} is {owner}:` or a `match` case for `{owner}`, where it runs that type's source"
+                    "narrow it first, with `match {held}:` and `case {owner}():`, where it runs that type's source"
                 ),
             )
         } else {
@@ -1637,10 +1641,14 @@ impl FnCx<'_> {
             let keyed = matches!((receiver, &arg), (Type::Dict(..) | Type::Set(_), Type::Param(_)));
             for bound in bounds.into_iter().filter(|bound| !(keyed && bound == "Hashable")) {
                 if let Err((_, fix)) = self.fits_bound(&arg, &bound) {
-                    let message = format!(
-                        "`{method}` needs `{param}` to fit `{bound}`, but here `{param}` is {}",
-                        crate::generic::show(&arg)
-                    );
+                    let given = match &arg {
+                        Type::Param(name) if *name == param => format!("but `{param}` could be any type"),
+                        Type::Param(name) => {
+                            format!("but here `{param}` is `{name}`, which could be any type")
+                        }
+                        other => format!("but here `{param}` is {}", crate::generic::show(other)),
+                    };
+                    let message = format!("`{method}` needs `{param}` to fit `{bound}`, {given}");
                     self.error(Diagnostic::new(message, span).with_help(fix));
                     return false;
                 }
@@ -1852,7 +1860,7 @@ impl FnCx<'_> {
         let Some(zero) = self.zero_of(item, item_written, callee.span) else {
             let message = format!("{} has no zero to fill an array with", a(item));
             let help = match item.as_ref() {
-                Type::Named(name)
+                Type::Named(name) | Type::Generic(name, _)
                     if self
                         .checker
                         .program
@@ -1886,7 +1894,7 @@ impl FnCx<'_> {
             Type::Str => ExprKind::Str(String::new()),
             Type::Optional(_) => ExprKind::None,
             Type::Array(..) => ExprKind::Call { callee: Box::new(written.clone()), args: Vec::new() },
-            Type::Named(name) => {
+            Type::Named(name) | Type::Generic(name, _) => {
                 let info = self.checker.program.type_info(name)?;
                 let all_defaults = info.kind == TypeKind::Struct
                     && !info.def.shared

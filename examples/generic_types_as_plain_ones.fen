@@ -1,0 +1,61 @@
+## A type with type parameters goes where one without them does: as a TOML document, in an array
+## filled with its defaults, and with operators of its own, one that takes an `f32` and one defined
+## for two types on its right.
+
+from std import toml
+
+struct Doc[T]:
+    title: T
+    pages: list[T]
+    note: T? = None
+
+struct Amount[T]:
+    unit: T
+    size: f32
+
+    def *(self, scale: f32) -> Amount[T]:
+        return Amount(self.unit, self.size * scale)
+
+struct Mark[T]:
+    unit: T
+    at: float
+
+    def -(self, other: Mark[T]) -> Length[T]:
+        return Length(self.unit, self.at - other.at)
+
+    def -(self, length: Length[T]) -> Mark[T]:
+        return Mark(self.unit, self.at - length.size)
+
+struct Length[T]:
+    unit: T
+    size: float
+
+def apart[T](first: Mark[T], second: Mark[T]) -> (Length[T], Mark[T]):
+    length = first - second
+    return length, first - length
+
+struct Spot[T]:
+    held = list[T]()
+    count = 0
+
+def saved[T: Serializable](title: T) -> str:
+    return toml.dumps(Doc(title, [title, title]))
+
+def main(stdout: Stdout) fails ParseError:
+    text = toml.dumps(Doc("a", ["b", "c"], note="d"))
+    stdout.print(text)
+    back = toml.loads[Doc[str]](text)?
+    stdout.print(back)
+    stdout.print(saved(3))
+
+    metres = Amount("m", 1.5)
+    stdout.print(metres * 0.5)
+
+    now = Mark("s", 30.0)
+    stdout.print(now - Mark("s", 10.0), now - Length("s", 5.0))
+    stdout.print(apart(Mark(1, 3.0), second=Mark(1, 1.0)))
+
+    mut row = array[Spot[int], 2]()
+    row[0].count = 4
+    row[1].held.append(7)
+    stdout.print(row)

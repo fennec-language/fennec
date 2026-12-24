@@ -377,6 +377,84 @@ pub(crate) fn saved_through_calls(checker: &crate::checker::Checker) -> std::col
     saved
 }
 
+/// Each call that gives a generic function a union it saves or loads in a tuple, as the `(T, int)` of
+/// `json.dumps([(item, 1)])`, itself or through what it calls. A tuple can't be saved with a union in
+/// it yet, which the check says where the type is written out.
+pub(crate) fn unfit_tuples(checker: &mut crate::checker::Checker) -> Vec<fennec_syntax::Diagnostic> {
+    let calls: Vec<((u32, u32), crate::generic_copies::Call)> = checker
+        .generic_calls
+        .iter()
+        .chain(&checker.generic_method_calls)
+        .map(|(at, call)| (*at, call.clone()))
+        .collect();
+    let written = |checker: &crate::checker::Checker, function: &str| {
+        checker.program.functions.get(function).is_none_or(|entry| checker.reports(entry.prelude))
+    };
+    let mut open: Vec<(String, Type)> = checker
+        .saved_types
+        .iter()
+        .filter(|(function, _)| written(checker, function))
+        .map(|(function, ty)| (function.clone(), checker.settled(ty)))
+        .filter(|(_, ty)| ty.has_params())
+        .collect();
+    let mut seen = HashSet::new();
+    let mut found = std::collections::BTreeMap::new();
+    while let Some((function, ty)) = open.pop() {
+        if !seen.insert((function.clone(), ty.clone())) {
+            continue;
+        }
+        for ((start, end), call) in calls.iter().filter(|(_, call)| call.callee == function) {
+            let types = call.types.iter().map(|ty| checker.settled(ty));
+            let given: Vec<(String, Type)> = call.names.iter().cloned().zip(types).collect();
+            let wanted = ty.substitute(&given);
+            if wanted.has_params() {
+                open.push((call.caller.clone(), wanted));
+                continue;
+            }
+            let Some(tuple) = tuple_with_union(checker, &wanted, &mut Vec::new()) else { continue };
+            let callee = fennec_syntax::without_kits(&call.callee);
+            let message = format!(
+                "`{callee}` saves or loads what it's given in a tuple, and `{tuple}` holds a union, which a tuple can't save yet"
+            );
+            let span = fennec_syntax::Span { start: *start, end: *end };
+            found.entry((*start, *end)).or_insert_with(|| {
+                fennec_syntax::Diagnostic::new(message, span).with_help("save it in a struct's field instead")
+            });
+        }
+    }
+    found.into_values().collect()
+}
+
+/// A tuple holding a union in what's saved of a value of type `ty`, however deep.
+pub(crate) fn tuple_with_union(
+    checker: &mut crate::checker::Checker,
+    ty: &Type,
+    seen: &mut Vec<Type>,
+) -> Option<Type> {
+    if let Type::Tuple(items) = ty
+        && items.iter().any(crate::saving::holds_union)
+    {
+        return Some(ty.clone());
+    }
+    let mut held: Vec<Type> = checker.held_in(ty).into_iter().cloned().collect();
+    if let Type::Named(name) | Type::Generic(name, _) = ty {
+        // One that says itself how it's saved may save nothing of what it holds.
+        let by_hand = ["serialize", "deserialize"].iter().any(|method| {
+            let found = checker.program.method(name, method);
+            found.is_some_and(|(_, entry)| !entry.prelude && !entry.def.span.in_prelude())
+        });
+        if by_hand || seen.contains(ty) {
+            return None;
+        }
+        seen.push(ty.clone());
+        let given = checker.program.type_args(ty);
+        for (case, field) in crate::saving::saved_fields(&checker.program, name) {
+            held.push(checker.field_type(name, case.as_deref(), &field).substitute(&given));
+        }
+    }
+    held.iter().find_map(|held| tuple_with_union(checker, held, seen))
+}
+
 /// Why `callee` can't be given `ty` for its type parameter `name`, if it can't, for what it does
 /// with it.
 fn unfit(

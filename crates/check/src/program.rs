@@ -503,7 +503,7 @@ impl Program {
 
     pub(crate) fn kind_of(&self, ty: &Type) -> Option<TypeKind> {
         match ty {
-            Type::Named(name) => self.type_info(name).map(|info| info.kind),
+            Type::Named(name) | Type::Generic(name, _) => self.type_info(name).map(|info| info.kind),
             _ => None,
         }
     }

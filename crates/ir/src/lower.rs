@@ -758,6 +758,9 @@ impl<'a> Lowering<'a> {
     ) -> Lowered<Vec<Function>> {
         let closures::Around { held: captures, itself, by_name } = around;
         let key = instance.name.as_str();
+        if left_unbuilt(key) {
+            return Err("`FENNEC_UNBUILT` names it".to_owned());
+        }
         let raw = context.signatures.get(&instance.base).ok_or("it has no signature")?;
         let signature = context.instantiate(raw, &instance.subst);
         #[cfg(test)]
@@ -1526,6 +1529,12 @@ impl<'a> Lowering<'a> {
         })?;
         Ok(Operand::Local(dest))
     }
+}
+
+/// Whether a dev compiler was asked to take this function as one it can't build, by its key, so a
+/// test can see what's said of one: no program known passes the check and can't be built.
+fn left_unbuilt(key: &str) -> bool {
+    cfg!(debug_assertions) && std::env::var("FENNEC_UNBUILT").is_ok_and(|named| named == key)
 }
 
 /// What an expression that isn't lowered yet is, for saying why.

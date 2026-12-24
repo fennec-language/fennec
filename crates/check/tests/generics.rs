@@ -332,6 +332,7 @@ fn generic_types_need_their_types_written() {
         problems(program),
         ["`Stack` needs 1 type in brackets @ Stack", "`Stack` needs 1 type in brackets @ Stack[int, str]"]
     );
+    assert_eq!(helps(program), ["write it like `Stack[int]`", "write it like `Stack[int]`"]);
 }
 
 #[test]
@@ -1505,5 +1506,65 @@ fn a_nested_function_has_no_type_parameters() {
     assert_eq!(
         problems(program),
         ["a function inside another can't have type parameters, as `same` does @ def same[T](value: T) -> T"]
+    );
+}
+
+/// A generic type's own operator that takes an `f32` takes `0.5`, as a plain type's does: it said
+/// "`scale` should be an f32, but this is a float".
+#[test]
+fn a_generic_types_operator_takes_a_literal_as_the_size_it_says() {
+    let program = "
+        struct Amount[T]:
+            unit: T
+            size: f32
+
+            def *(self, scale: f32) -> Amount[T]:
+                return Amount(self.unit, self.size * scale)
+
+        def halved[T](amount: Amount[T]) -> Amount[T]:
+            return amount * 0.5
+
+        def main(stdout: Stdout):
+            metres = Amount(1, 1.5)
+            stdout.print((metres * 0.5).size, halved(metres).size)
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+}
+
+/// What a list or a dict holds is what stops it being saved, so that's what's said, with where to
+/// put the bound: it said to give a `list[T]` the method. And `T` isn't said to be `T`.
+#[test]
+fn a_type_parameter_that_could_be_anything_is_named_with_its_bound() {
+    let program = "
+        from std import pack
+
+        def counted[T](items: list[T], one: T) -> int:
+            return items.count(one)
+
+        def placed[K](items: list[K], one: K) -> int:
+            return items.count(one)
+
+        def saved[T](item: T) -> bytes:
+            return pack.dumps({'a': [item]})
+
+        def main(stdout: Stdout):
+            stdout.print(counted([1], 1), placed([1], 1), saved(1))
+    ";
+    let program = program.replace('\'', "\"");
+    assert_eq!(
+        problems(&program),
+        [
+            "`count` needs `T` to fit `Eq`, but `T` could be any type @ items.count(one)",
+            "`count` needs `T` to fit `Eq`, but here `T` is `K`, which could be any type @ items.count(one)",
+            "a dict[str, list[T]] isn't a `Serializable`: it holds a list[T], and it holds `T`, and `T` could be any type @ pack.dumps({\"a\": [item]})",
+        ]
+    );
+    assert_eq!(
+        helps(&program),
+        [
+            "write `T: Eq` where `T` is declared",
+            "write `K: Eq` where `K` is declared",
+            "write `T: Serializable` where `T` is declared",
+        ]
     );
 }

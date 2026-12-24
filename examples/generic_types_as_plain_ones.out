@@ -1,0 +1,12 @@
+title = "a"
+pages = ["b", "c"]
+note = "d"
+
+Doc(title="a", pages=["b", "c"], note="d")
+title = 3
+pages = [3, 3]
+
+Amount(unit="m", size=0.75)
+Length(unit="s", size=20.0) Mark(unit="s", at=25.0)
+(Length(unit=1, size=2.0), Mark(unit=1, at=1.0))
+[Spot(held=[], count=4), Spot(held=[7], count=0)]

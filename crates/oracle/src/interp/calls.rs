@@ -1066,8 +1066,8 @@ impl Interp {
                 }
                 Value::List(Held::new(items))
             }
-            Type::Named(name) if self.program.types.contains_key(name.as_str()) => {
-                self.construct(name, None, Vec::new(), span)?
+            Type::Named(name) | Type::Generic(name, _) if self.program.types.contains_key(name.as_str()) => {
+                self.construct_as(name, None, Vec::new(), (Some(ty), span))?
             }
             other => return unsupported(format!("the zero of a {other:?} in an array")),
         })
@@ -1084,7 +1084,18 @@ impl Interp {
         span: Span,
     ) -> Run<Value> {
         let made_as = self.static_type(span);
-        let instance = match self.made_unruled(ty, case, given, made_as.as_ref())? {
+        self.construct_as(ty, case, given, (made_as.as_ref(), span))
+    }
+
+    /// [`construct`], where `made_as` is the type the checker has for what's made.
+    fn construct_as(
+        &mut self,
+        ty: &str,
+        case: Option<&str>,
+        given: Vec<ArgVal>,
+        (made_as, span): (Option<&Type>, Span),
+    ) -> Run<Value> {
+        let instance = match self.made_unruled(ty, case, given, made_as)? {
             Value::Instance(instance) => instance.into_inner(),
             other => return Ok(other),
         };

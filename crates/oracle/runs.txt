@@ -79,6 +79,7 @@ functions_more.fen
 functions_passed.fen
 functions_shown.fen
 functions_taken_out.fen
+generic_types_as_plain_ones.fen
 ids_of_anything.fen
 library_types_saved.fen
 game.fen

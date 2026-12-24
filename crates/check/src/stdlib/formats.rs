@@ -36,15 +36,18 @@ impl FnCx<'_> {
             ));
         } else if let Err(problem) = self.holds(&format, first, (call, None, false), &mut Vec::new()) {
             self.error(problem);
-        } else if format == "TOML" && none_outside_a_field(first, &self.checker.program) {
-            self.error(
-                Diagnostic::new("TOML has no None, so it can write one only as a field's value", call)
-                    .with_help("a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one"),
-            );
+        } else if format == "TOML" && none_outside_a_field(self, first) {
+            self.error(toml_none(call));
         } else if self.fits_bound(first, WRITES).is_ok() {
             self.checker
                 .native_formats
                 .insert((call.start, call.end), format!("{}.native_dumps", format.to_lowercase()));
+            // Whether it has a `None` where TOML can't write one is known once each call says what
+            // the type parameters in it are.
+            if format == "TOML" && self.report && first.has_params() {
+                let noted = (self.key.clone(), first.clone(), format, WRITES.to_owned());
+                self.checker.format_params.insert(noted);
+            }
         }
         Type::Str
     }
@@ -160,26 +163,12 @@ impl FnCx<'_> {
             .with_help("save what it's made from, and make it again from that"))
     }
 
-    /// The fields a format saves of a struct, or of every case of an enum, each with its case.
-    /// A field with `@skip` isn't saved, so it can be of a type the format can't hold.
-    fn fields_of(&self, name: &str) -> Vec<(Option<String>, String)> {
-        let Some(info) = self.checker.program.type_info(name) else { return Vec::new() };
-        let own = info
-            .def
-            .fields
-            .iter()
-            .filter(|field| !field.is_skipped())
-            .map(|field| (None, field.name.clone()));
-        let cases = info.def.cases.iter().flat_map(|case| {
-            let saved = case.fields.iter().filter(|field| !field.is_skipped());
-            saved.map(move |field| (Some(case.name.clone()), field.name.clone()))
-        });
-        own.chain(cases).collect()
-    }
-
+    /// Whether a TOML document can be a value of this type: a dict, or a struct written by its
+    /// fields, not one of the library's written in a shape of its own, as a `Deque` is.
     fn is_table(&self, ty: &Type) -> bool {
         matches!(ty, Type::Dict(..) | Type::Unknown)
             || self.checker.program.kind_of(ty) == Some(TypeKind::Struct)
+                && !ty.type_name().is_some_and(|name| self.has_shape(name))
     }
 
     /// Whether a type parameter is bounded by the interface a value is written or read through.
@@ -327,7 +316,7 @@ impl FnCx<'_> {
                 }
                 seen.push(key);
                 self.kept_private(format, name, (span, field, loading))?;
-                for (case, own) in self.fields_of(name) {
+                for (case, own) in crate::saving::saved_fields(&self.checker.program, name) {
                     let given = self.checker.program.type_args(ty);
                     let field_type = self.checker.field_type(name, case.as_deref(), &own).substitute(&given);
                     let named = match &case {
@@ -375,7 +364,16 @@ pub(crate) fn formats_at_calls(checker: &mut Checker) {
             let span = Span { start: at.0, end: at.1 };
             let mut cx = FnCx::new(checker, &call.caller, "", true);
             let loading = interface == READS;
-            if let Err(problem) = cx.holds(&format, &wanted, (span, None, loading), &mut Vec::new())
+            let mut saved = cx.holds(&format, &wanted, (span, None, loading), &mut Vec::new());
+            if saved.is_ok()
+                && format == "TOML"
+                && !loading
+                && cx.is_table(&wanted)
+                && none_outside_a_field(&mut cx, &wanted)
+            {
+                saved = Err(toml_none(span));
+            }
+            if let Err(problem) = saved
                 && refused.insert(at)
             {
                 let shown = fennec_syntax::without_kits(&function);
@@ -432,33 +430,43 @@ fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
 /// Whether a TOML document of `ty` would have to write a `None` anywhere but as a field's whole
 /// value, whose key is then left out, as `toml.loads` reads a missing key as `None`. TOML has no
 /// None to write in a list, a dict's value, a tuple or an optional of an optional.
-fn none_outside_a_field(ty: &Type, program: &crate::program::Program) -> bool {
+fn none_outside_a_field(cx: &mut FnCx<'_>, ty: &Type) -> bool {
     let mut seen = Vec::new();
     let mut pending = vec![ty.clone()];
     while let Some(ty) = pending.pop() {
         match &ty {
             Type::None | Type::Optional(_) => return true,
-            Type::Named(name) if !seen.contains(name) => {
-                seen.push(name.clone());
-                let Some(info) = program.type_info(name) else { continue };
-                let cases = info.def.cases.iter().flat_map(|case| case.fields.iter());
-                for field in info.def.fields.iter().chain(cases) {
-                    if field.is_skipped() {
-                        continue;
-                    }
-                    let written = field.ty.as_ref().and_then(|ty| program.resolve(ty).ok());
+            Type::Id(_) => {}
+            // What's given to a type is written where its fields hold it. Each set of type arguments
+            // is looked at once: a type that holds a bigger one of itself was refused already.
+            Type::Named(name) | Type::Generic(name, _)
+                if cx.checker.program.type_info(name).is_some() && !cx.has_shape(name) =>
+            {
+                if seen.contains(&ty) {
+                    continue;
+                }
+                seen.push(ty.clone());
+                let given = cx.checker.program.type_args(&ty);
+                for (case, field) in crate::saving::saved_fields(&cx.checker.program, name) {
                     // A field's own `None` is its key left out.
-                    pending.extend(written.map(|ty| match ty {
+                    let written = cx.checker.field_type(name, case.as_deref(), &field).substitute(&given);
+                    pending.push(match written {
                         Type::Optional(item) => *item,
                         other => other,
-                    }));
+                    });
                 }
             }
-            Type::Id(_) => {}
             other => pending.extend(other.children().into_iter().cloned()),
         }
     }
     false
+}
+
+/// That a TOML document would need a `None` where it has no way to write one.
+fn toml_none(at: Span) -> Diagnostic {
+    Diagnostic::new("TOML has no None, so it can write one only as a field's value", at).with_help(
+        "a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one",
+    )
 }
 
 /// `json.dumps(value)`, `toml.dumps(value)`, and `loads` called without a type.

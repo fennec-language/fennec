@@ -386,7 +386,7 @@ impl FnCx<'_> {
     /// definition is written to take one: `f32` for `def *(self, scale: f32)`. It reads only what's written, so
     /// it asks for no signature, which would note a call the operator's own check notes later.
     pub(crate) fn operator_takes_sized(&mut self, op: BinOp, left: &Type) -> Option<Type> {
-        let Type::Named(owner) = self.checker.settled(left) else { return None };
+        let (Type::Named(owner) | Type::Generic(owner, _)) = self.checker.settled(left) else { return None };
         let (_, entry) = self.checker.program.method(&owner, op.method_name()?)?;
         let written = entry.def.params.get(1)?.ty.as_ref()?;
         if !written.args.is_empty() || written.optional {

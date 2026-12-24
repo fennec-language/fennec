@@ -7,7 +7,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, StmtKind, TestDef};
+use fennec_syntax::{
+    Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, StmtKind, TestDef, TypeExpr,
+};
 
 use crate::effects::{self, Effects};
 use crate::function::{Binding, FnCx};
@@ -167,6 +169,12 @@ impl HoldsSpan for (u32, u32, String) {
     }
 }
 
+impl HoldsSpan for TypeExpr {
+    fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool {
+        hit(self.span) || self.args.holds_span(hit)
+    }
+}
+
 impl HoldsSpan for (String, Expr) {
     fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool {
         self.1.holds_span(hit)
@@ -269,6 +277,7 @@ tables! {
     kept_apart: BTreeSet<(String, Type, crate::copies::Apart)>,
     union_sources: BTreeMap<(u32, u32), crate::union_sources::Dispatch>,
     opened_apart: BTreeSet<(u32, u32)>,
+    put_first: crate::put_first::Found,
     launches: BTreeMap<(u32, u32), crate::launch::Launch>,
     routes: BTreeMap<(u32, u32), crate::routes::Route>,
     ref_matches: BTreeMap<(u32, u32), Vec<Option<Vec<String>>>>,
@@ -543,6 +552,9 @@ pub(crate) struct Checker {
     /// The `with`s that open several handles, by their values' span, which lowering nests one
     /// inside another, innermost last.
     pub(crate) opened_apart: BTreeSet<(u32, u32)>,
+    /// Each call to a dict's `setdefault` whose value is changed in the dict, which lowering writes
+    /// in ahead of its line.
+    pub(crate) put_first: crate::put_first::Found,
     /// Each `with launch(...)`, by the call's span, which lowering writes in as a source.
     pub(crate) launches: BTreeMap<(u32, u32), crate::launch::Launch>,
     /// What each test or bench can fail with, worked out from its body, by its span: two may share
@@ -725,6 +737,7 @@ impl Checker {
     }
 
     /// `new`, but not yet looking for library types used without their import.
+    #[expect(clippy::too_many_lines, reason = "one line for each of the checker's tables")]
     fn with_imports_unchecked(module: &Module) -> Self {
         let mut program = Self::program_of(module);
         Checker {
@@ -764,6 +777,7 @@ impl Checker {
             kept_apart: BTreeSet::new(),
             union_sources: BTreeMap::new(),
             opened_apart: BTreeSet::new(),
+            put_first: BTreeMap::new(),
             launches: BTreeMap::new(),
             test_errors: BTreeMap::new(),
             routes: BTreeMap::new(),
@@ -1336,6 +1350,7 @@ impl Checker {
             generic_calls,
             union_sources: self.union_sources,
             opened_apart: self.opened_apart,
+            put_first: self.put_first,
             launches,
             routes: self.routes,
             ref_matches: self.ref_matches,
@@ -1967,7 +1982,7 @@ impl Checker {
 
     /// Reports a `fails E` that doesn't name an error, or a body that can fail with an error
     /// other than `E`.
-    fn only_what_it_says(&mut self, def: &FnDef, fails: &fennec_syntax::TypeExpr, errors: &Type) {
+    fn only_what_it_says(&mut self, def: &FnDef, fails: &TypeExpr, errors: &Type) {
         let Ok(declared) = self.program.resolve(fails) else { return };
         // `fails ParseError | RangeError` was checked when it was resolved.
         if let Type::Errors(owns) = &declared {
@@ -2010,7 +2025,7 @@ impl Checker {
     }
 
     /// Reports a body of a function that says `fails A | B` that can fail some other way.
-    fn only_these(&mut self, def: &FnDef, fails: &fennec_syntax::TypeExpr, owns: &[String], errors: &Type) {
+    fn only_these(&mut self, def: &FnDef, fails: &TypeExpr, owns: &[String], errors: &Type) {
         let others: Vec<String> = match self.settled(errors) {
             Type::Named(name) => vec![name],
             Type::Errors(names) => names,
@@ -2495,7 +2510,7 @@ fn arrow_to_nothing(name: &str, arrow: Span, ret: Span) -> Diagnostic {
 /// The parameter whose type says a function gives back `None`, where what's meant gives nothing
 /// back, as `work` in `def shown(work: () -> None): work()`.
 fn given_as_none(def: &FnDef) -> Option<&str> {
-    let none = |ty: &fennec_syntax::TypeExpr| written(ty).ends_with("-> None");
+    let none = |ty: &TypeExpr| written(ty).ends_with("-> None");
     def.params.iter().find(|param| param.ty.as_ref().is_some_and(none)).map(|param| param.name.as_str())
 }
 

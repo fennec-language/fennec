@@ -1,0 +1,90 @@
+enum Move:
+    Left
+    Right
+
+struct Spot:
+    x: int
+    y: int
+
+def said(words: list[str]) -> str:
+    return match words:
+        case []: "nothing"
+        case ["go", way]: f"go {way}"
+        case ["take", thing, "from", place] if place != "here": f"take {thing} from {place}"
+        case ["take" | "get", *things]: f"take all of {things}"
+        case [_, _, "end"]: "ends"
+        case [first, *_, "last"]: f"{first} to last"
+        case [only]: f"only {only}"
+        case [first, *middle, last]: f"{first} .. {len(middle)} {middle} .. {last}"
+
+def total(numbers: list[int]) -> int:
+    return match numbers:
+        case []: 0
+        case [first, *rest]: first + total(rest)
+
+def moves(moves: list[Move]) -> str:
+    return match moves:
+        case []: "none"
+        case [.Left, *_]: "left first"
+        case [.Right, *_]: "right first"
+
+def spots(spots: list[Spot]) -> int:
+    match spots:
+        case [Spot(x, 0), Spot(0, y)]: return x * 100 + y
+        case [Spot(x, y), *others]: return x + y + len(others)
+        case _: return -1
+
+def either(value: str | list[str]) -> str:
+    return match value:
+        case []: "empty"
+        case [one, *_]: one
+        case "x": "an x"
+        case _: "text"
+
+def maybe(value: list[int?]?) -> str:
+    return match value:
+        case None: "none"
+        case [None, 2]: "none and 2"
+        case [some, None]: f"{some} and none"
+        case [*others]: f"{others}"
+        case _: "never"
+
+def nested(value: list[(str, list[bool])]) -> str:
+    return match value:
+        case [(name, [True, *rest])]: f"{name} {rest}"
+        case [(name, []), (_, [False])]: f"{name}!"
+        case _: "other"
+
+def bools(value: list[bool]) -> int:
+    return match value:
+        case []: 0
+        case [True]: 1
+        case [False]: 2
+        case [_, _, *_]: 3
+
+def main(stdout: Stdout):
+    for line in [
+        "",
+        "go north",
+        "take key from chest",
+        "take key from here",
+        "get a b",
+        "a b end",
+        "a b c last",
+        "hm",
+        "a b c d",
+    ]:
+        stdout.print(said(line.split()))
+    stdout.print(total([1, 2, 3, 4]))
+    stdout.print(moves([]), moves([.Right]), moves([.Left, .Right]))
+    stdout.print(spots([Spot(3, 0), Spot(0, 7)]), spots([Spot(3, 1)]), spots([]))
+    stdout.print(either("x"), either("y"), either(["q", "r"]), either(list[str]()))
+    stdout.print(maybe(None), maybe([None, 2]), maybe([3, None]), maybe([None, None]), maybe([1]))
+    stdout.print(nested([("a", [True, False])]), nested([("b", []), ("c", [False])]), nested([]))
+    stdout.print(bools([]), bools([True]), bools([False]), bools([True, True]))
+    mut items = [1, 2, 3]
+    match items:
+        case [a, *rest]:
+            items.append(a)
+            stdout.print(items, rest)
+        case _: pass

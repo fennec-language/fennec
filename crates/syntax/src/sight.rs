@@ -486,7 +486,10 @@ fn case_pattern(pattern: &mut Pattern, outside: &[InSight], inside: &mut Vec<InS
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => {
             bind(inside, name, Binder::Case, how);
         }
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 case_pattern(arg, outside, inside, how);
             }

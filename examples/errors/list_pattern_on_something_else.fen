@@ -1,0 +1,14 @@
+def pair(ends: (int, int)) -> int:
+    match ends:
+        case [low, high]: return high - low
+        case _: return 0
+
+def first(text: str) -> str:
+    match text:
+        case [letter, *_]: return letter
+        case _: return ""
+
+def main(args: Args, stdout: Stdout):
+    match args:
+        case ["go", way]: stdout.print(way)
+        case _: stdout.print(pair((1, 2)), first("ab"))

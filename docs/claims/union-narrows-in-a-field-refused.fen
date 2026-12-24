@@ -1,0 +1,21 @@
+# A field that `is` checked may hold another type after a line that gives it one, or a call that
+# might, and has to be checked again.
+struct Walker:
+    steps: int
+
+struct Rock:
+    weight: int
+
+struct Room:
+    thing: Walker | Rock
+
+    def clear(ref self):
+        self.thing = Rock(weight=1)
+
+def main(stdout: Stdout):
+    mut room = Room(thing=Walker(steps=3))
+    if room.thing is Walker:
+        stdout.print(room.thing.steps)
+        room.clear()
+        stdout.print(room.thing.steps)
+        # error: a Rock | Walker has no field `steps`

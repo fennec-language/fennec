@@ -1,0 +1,96 @@
+struct Store:
+    values: dict[str, list[int]]
+
+    def setdefault(ref self, key: str, first: list[int]) -> list[int]:
+        if key not in self.values:
+            self.values[key] = first
+        return self.values[key]
+
+struct Shelf:
+    parts: list[dict[str, list[int]]]
+
+    def [](self, at: int) -> dict[str, list[int]]:
+        return self.parts[at]
+
+    def []=(ref self, at: int, value: dict[str, list[int]]):
+        self.parts[at] = value
+
+error Bad:
+    at: int
+
+def risky(at: int) -> int fails Bad:
+    if at > 2: fail Bad(at)
+    return at
+
+def fill(ref out: dict[int, list[int]], at: int) fails Bad:
+    out.setdefault(risky(at)?, []).append(risky(at + 1)?)
+
+def take(ref out: dict[int, list[int]]) -> int?:
+    return out.setdefault(5, []).pop()
+
+def tidy(ref out: dict[str, dict[str, int]]):
+    _ = out.setdefault("a", {}).setdefault("n", 0)
+    out.setdefault("b", {})["n"] = len(out)
+
+def say(stdout: Stdout, word: str) -> str:
+    stdout.print("say", word)
+    return word
+
+def main(stdout: Stdout):
+    mut two: dict[str, dict[str, int]] = {}
+    tidy(ref two)
+    stdout.print(two)
+    two[say(stdout, "a")][say(stdout, "b")] = len(say(stdout, "ccc"))
+    two.setdefault(say(stdout, "q"), {})[say(stdout, "b")] = len(say(stdout, "ccc"))
+    two.setdefault(say(stdout, "q"), {})[say(stdout, "b")] += len(say(stdout, "ccc"))
+    stdout.print(two)
+    mut store = Store({})
+    _ = store.setdefault("a", [1])
+    stdout.print(store)
+    mut shelf = Shelf([{}, {}])
+    shelf[1].setdefault("k", []).append(3)
+    shelf[1].setdefault("k", []).append(4)
+    stdout.print(shelf)
+    mut out: dict[int, list[int]] = {}
+    for at in range(4):
+        fill(ref out, at) except bad:
+            stdout.print(bad)
+    stdout.print(out)
+    stdout.print(take(ref out), out)
+    out[5] = [1, 2]
+    stdout.print(take(ref out), out)
+    mut sized: dict[(int, str), list[(int, str)]] = {}
+    for at in range(3):
+        sized.setdefault((at % 2, "x"), []).append((at, "y"))
+    stdout.print(sized)
+    mut words: dict[str, int] = {}
+    mut lines: dict[int, dict[str, int]] = {}
+    for at, line in enumerate(["a b a", "b b"]):
+        for word in line.split(" "):
+            words[word] = words.setdefault(word, 0) + 1
+            lines.setdefault(at, {})[word] = words[word]
+    stdout.print(words, lines)
+    grown = [groups_of(at) for at in range(3)]
+    stdout.print(grown)
+    mut other = {"a": 1}
+    _ = other.setdefault("b", 2)
+    stdout.print(other)
+    mut maybe: dict[str, list[int]]? = None
+    maybe = {}
+    if maybe is not None:
+        maybe.setdefault("a", []).append(1)
+    stdout.print(maybe)
+    mut big = {"a": [1, 2, 3]}
+    before = big
+    big.setdefault("a", []).append(4)
+    big.setdefault("b", before["a"]).append(5)
+    stdout.print(big, before)
+    big.setdefault("a", [])[0] = 9
+    big.setdefault("a", [])[0] += 1
+    stdout.print(big)
+
+def groups_of(count: int) -> dict[int, list[int]]:
+    mut out: dict[int, list[int]] = {}
+    for at in range(count):
+        out.setdefault(at // 2, []).append(at)
+    return out

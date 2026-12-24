@@ -850,6 +850,11 @@ impl Finder<'_> {
                     self.pattern(arg, over.get(at), arm, rest);
                 }
             }
+            Pattern::List { items, .. } => {
+                for item in items {
+                    self.pattern(item, None, arm, rest);
+                }
+            }
             Pattern::Or(alternatives) => {
                 for (at, alternative) in alternatives.iter().enumerate() {
                     self.pattern(alternative, over, arm.filter(|_| at == 0), rest);

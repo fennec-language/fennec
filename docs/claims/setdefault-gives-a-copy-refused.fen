@@ -1,0 +1,11 @@
+# What `setdefault` gives is a copy but at the start of its line, so changing it elsewhere is refused.
+def grow(ref row: list[int]):
+    row.append(1)
+
+def main(stdout: Stdout):
+    mut groups = {"a": [1]}
+    stdout.print(groups.setdefault("a", []).pop())
+    # error: a value `setdefault` puts in can be changed only by a line that starts with it
+    grow(ref groups.setdefault("a", []))
+    # error: a value `setdefault` puts in can be changed only by a line that starts with it
+    stdout.print(groups)

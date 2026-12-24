@@ -179,6 +179,9 @@ impl Lowering<'_> {
         }
         match pattern {
             Pattern::Wildcard => {}
+            Pattern::List { items, rest } => {
+                return self.list_pattern((items, *rest), (value, ty), fail, span);
+            }
             // A `ref` name is written in before lowering, as a name the case binds whose value is
             // put back. One that isn't would be a copy whose changes are lost, so it isn't lowered.
             Pattern::RefBind(name) => {
@@ -226,6 +229,67 @@ impl Lowering<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `["go", way]`, testing how many items a list has and then each of them, or `[first, *more]`,
+    /// testing that it has enough, with those the other patterns leave in a list of their own. Over
+    /// a union, the list in it is tested for first.
+    fn list_pattern(
+        &mut self,
+        (items, rest): (&[Pattern], Option<usize>),
+        (value, ty): (&Operand, &Type),
+        fail: BlockId,
+        span: Span,
+    ) -> Lowered<()> {
+        if let Type::Union(members) = ty
+            && let Some((member, list)) =
+                members.iter().enumerate().find(|(_, member)| matches!(member, Type::List(_)))
+        {
+            let dest = self.temporary(Type::Bool);
+            self.emit(InstKind::IsMember { dest, value: value.clone(), member }, span);
+            self.branch_or(Operand::Local(dest), fail);
+            let held = self.temporary(list.clone());
+            self.emit(InstKind::GetMember { dest: held, value: value.clone(), member }, span);
+            return self.list_pattern((items, rest), (&Operand::Local(held), list), fail, span);
+        }
+        let Type::List(item_ty) = ty else { return Err(format!("it matches a list's items on {ty}")) };
+        let count = |many: usize| i64::try_from(many).map_err(|_| "a pattern has too many parts".to_owned());
+        let (needed, op) = match rest {
+            Some(_) => (items.len().saturating_sub(1), BinOp::GtEq),
+            None => (items.len(), BinOp::Eq),
+        };
+        if needed > 0 || rest.is_none() {
+            let length = self.made_by("list.len", vec![value.clone()], &Type::Int, span);
+            let enough = self.temporary(Type::Bool);
+            let (lhs, rhs) = (Operand::Local(length), Operand::Int(count(needed)?));
+            self.emit(InstKind::Binary { dest: enough, op, lhs, rhs }, span);
+            self.branch_or(Operand::Local(enough), fail);
+        }
+        for (at, item) in items.iter().enumerate() {
+            if rest == Some(at) || matches!(item, Pattern::Wildcard) {
+                continue;
+            }
+            // Those after the `*` count from the list's end.
+            let place = match rest {
+                Some(rest) if at > rest => -count(items.len() - at)?,
+                _ => count(at)?,
+            };
+            let dest = self.temporary((**item_ty).clone());
+            let index = Operand::Int(place);
+            self.emit(InstKind::GetIndex { dest, object: value.clone(), index }, span);
+            self.pattern(item, &Operand::Local(dest), item_ty, fail, span)?;
+        }
+        // The rest is copied out once every other pattern has matched.
+        let Some((at, item)) = rest.and_then(|at| Some((at, items.get(at)?))) else { return Ok(()) };
+        if matches!(item, Pattern::Wildcard) {
+            return Ok(());
+        }
+        let after = count(items.len() - at - 1)?;
+        let dest = self.temporary(ty.clone());
+        let start = Some(Operand::Int(count(at)?));
+        let end = (after > 0).then_some(Operand::Int(-after));
+        self.emit(InstKind::Slice { dest, object: value.clone(), start, end }, span);
+        self.pattern(item, &Operand::Local(dest), ty, fail, span)
     }
 
     /// Whether a type is the one a pattern calls `name`: `Circle`, or `Box` for the copy `Box[int]`.

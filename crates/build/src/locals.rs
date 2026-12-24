@@ -140,7 +140,10 @@ fn names_bound_in(expr: &mut Expr) -> Vec<&String> {
 fn pattern_names<'p>(pattern: &'p Pattern, found: &mut Vec<&'p String>) {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => found.push(name),
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 pattern_names(arg, found);
             }
@@ -152,7 +155,10 @@ fn pattern_names<'p>(pattern: &'p Pattern, found: &mut Vec<&'p String>) {
 fn pattern_binding(pattern: &mut Pattern, each: &mut dyn FnMut(&mut String)) {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => each(name),
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 pattern_binding(arg, each);
             }

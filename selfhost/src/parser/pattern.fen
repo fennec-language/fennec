@@ -92,6 +92,12 @@ extend Parser:
                         help=f"a built-in type is tested with `is`, as `if value is {name}:`",
                     )
                 case _: pass
+        if self.at_punct(","):
+            fail Diagnostic(
+                message="a `case`'s items go inside brackets",
+                span=self.span(),
+                help="write a list's in square ones, as `case [first, second]:`, and a tuple's in round ones, as `case (first, second):`",
+            )
         if self.at_keyword("as"):
             fail Diagnostic(
                 message="a `case` can't name the value it matches",
@@ -145,7 +151,7 @@ extend Parser:
                 self.pos -= 1
                 fail self.unexpected("a pattern")
 
-    ## A pattern that starts with punctuation: `.Case(...)`, a negative number, or a tuple.
+    ## A pattern that starts with punctuation: `.Case(...)`, a negative number, a tuple, or a list.
     def punct_pattern(ref self, text: str, span: Span) -> Pattern fails Diagnostic:
         if text == ".":
             name = self.name("an enum case")?
@@ -163,14 +169,38 @@ extend Parser:
                 if not self.eat_punct(","): break
             _ = self.expect_punct(")")?
             return .Tuple(items)
-        if text == "[":
+        if text == "[": return self.list_items()?
+        if text == "*":
             fail Diagnostic(
-                message="a `case` can't look at a list's items",
+                message="`*` in a `case` takes the rest of a list's items, so it goes inside `[...]`",
                 span=span,
-                help="ask with `if`, as `if len(words) == 2 and words[0] == \"go\":`",
+                help="write the list's items in square brackets, as `case [first, *rest]:`",
             )
         self.pos -= 1
         fail self.unexpected("a pattern")
+
+    ## What's inside `[...]` in a `case`: a pattern for each of a list's items, and at most one
+    ## `*name` or `*_` for those the others leave.
+    def list_items(ref self) -> Pattern fails Diagnostic:
+        mut items = list[Pattern]()
+        mut rest: int? = None
+        while not self.at_punct("]"):
+            star = self.span()
+            if self.eat_punct("*"):
+                if rest is not None:
+                    fail Diagnostic(
+                        message="a `case` takes the rest of a list's items once",
+                        span=star,
+                        help="keep one `*`, and write a name or `_` for each other item",
+                    )
+                rest = len(items)
+                name = self.name("a name or `_` after `*`")?
+                items.append(.Wildcard if name == "_" else .Bind(name))
+            else:
+                items.append(self.pattern()?)
+            if not self.eat_punct(","): break
+        _ = self.expect_punct("]")?
+        return .List(items, rest=rest)
 
     ## What a case's parentheses hold: patterns by position, as in `Point(a, b)`, or each
     ## after the name of the field it matches, as in `Point(x=a, y=_)`, but not both.

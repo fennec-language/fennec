@@ -1,0 +1,15 @@
+error: a value `setdefault` puts in can be changed only by a line that starts with it
+ --> examples/errors/setdefault_inside_a_line.fen:6:18
+  |
+6 |     stdout.print(groups.setdefault("a", []).pop())
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: change it on a line of its own, as `groups.setdefault(key, []).append(item)`, or put it in first, as `if key not in groups: groups[key] = []`, and change `groups[key]`
+
+error: a value `setdefault` puts in can be changed only by a line that starts with it
+ --> examples/errors/setdefault_inside_a_line.fen:7:14
+  |
+7 |     grow(ref groups.setdefault("a", []))
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: change it on a line of its own, as `groups.setdefault(key, []).append(item)`, or put it in first, as `if key not in groups: groups[key] = []`, and change `groups[key]`

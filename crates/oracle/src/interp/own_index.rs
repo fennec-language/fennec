@@ -5,10 +5,12 @@
 //! writes it back with `[]=` once the change is done: once for `shelf[0].x += 1.0`, and once for
 //! a call that changes it, like `shelf[0].shift(0.5)`.
 
-use fennec_syntax::{Expr, ExprKind, FnDef, Span, StmtKind};
+use fennec_check::Type;
+use fennec_syntax::{Arg, Expr, ExprKind, FnDef, Span, StmtKind};
 
 use super::calls::{ArgVal, Receiver};
 use super::expr::reads_only;
+use super::methods::changed_in_place;
 use super::{Binding, Flow, Interp, Place, Run, Step, unsupported};
 use crate::value::Value;
 
@@ -167,7 +169,30 @@ impl Interp {
                 let at = self.eval(index)?;
                 self.indexed_place(place, at, true, expr.span)
             }
+            ExprKind::Call { callee, args } => match &callee.kind {
+                ExprKind::Attr { object, name, optional: false } if name == "setdefault" => {
+                    self.put_first(object, args, expr.span)
+                }
+                _ => self.place_of(expr),
+            },
             _ => self.place_of(expr),
+        }
+    }
+
+    /// The place `groups.setdefault(key, [])` names in a line that changes it: the dict's value for
+    /// that key, put there now when there's none. `None` for another type's method of that name.
+    fn put_first(&mut self, dict: &'static Expr, args: &'static [Arg], span: Span) -> Run<Option<Place>> {
+        let [key, default] = args else { return Ok(None) };
+        if !matches!(self.program.type_at(dict.span), Some(Type::Dict(..))) {
+            return Ok(None);
+        }
+        let Some(place) = self.place_for_change(dict)? else { return Ok(None) };
+        let key = self.eval(&key.value)?;
+        let mut given = vec![key.clone(), self.eval(&default.value)?];
+        let put = |held: &mut Value| Ok(changed_in_place(held, "setdefault", &mut given, &[], span));
+        match self.change_place(&place, span, false, put)? {
+            Some(done) => done.map(|_| Some(place.then(Step::At(key)))),
+            None => unsupported("`setdefault` on what isn't a dict"),
         }
     }
 

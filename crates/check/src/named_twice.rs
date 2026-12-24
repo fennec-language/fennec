@@ -167,7 +167,7 @@ impl Found {
 fn bound<'p>(pattern: &'p Pattern, names: &mut Vec<&'p str>) {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => names.push(name),
-        Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) => {
+        Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) | Pattern::List { items: parts, .. } => {
             for part in parts {
                 bound(part, names);
             }

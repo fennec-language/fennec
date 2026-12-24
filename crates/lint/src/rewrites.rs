@@ -186,7 +186,10 @@ fn bound_by(pattern: &Pattern, found: &mut HashSet<String>) {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => {
             found.insert(name.clone());
         }
-        Pattern::Variant { args: items, .. } | Pattern::Tuple(items) | Pattern::Or(items) => {
+        Pattern::Variant { args: items, .. }
+        | Pattern::Tuple(items)
+        | Pattern::List { items, .. }
+        | Pattern::Or(items) => {
             for item in items {
                 bound_by(item, found);
             }

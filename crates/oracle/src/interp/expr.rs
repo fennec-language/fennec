@@ -985,6 +985,10 @@ impl Interp {
                 }
                 _ => Ok(false),
             },
+            Pattern::List { items: parts, rest } => match value {
+                Value::List(items) => self.fits_items((parts, *rest), items, bound),
+                _ => Ok(false),
+            },
             Pattern::Or(choices) => {
                 for choice in choices {
                     let mut tried = Vec::new();
@@ -999,6 +1003,34 @@ impl Interp {
                 self.fits_variant((name, args, fields), (value, at), bound)
             }
         }
+    }
+
+    /// Whether a list's items fit `["go", way]` or `[first, *more]`, `rest` being the place of the
+    /// one with the `*`, with the names it binds.
+    fn fits_items(
+        &mut self,
+        (parts, rest): (&'static [Pattern], Option<usize>),
+        items: &[Value],
+        bound: &mut Vec<Caught>,
+    ) -> Run<bool> {
+        let named = rest.map_or(parts.len(), |_| parts.len() - 1);
+        if items.len() < named || (rest.is_none() && items.len() > named) {
+            return Ok(false);
+        }
+        let mut left = items;
+        for (at, part) in parts.iter().enumerate() {
+            let taken = if rest == Some(at) { items.len() - named } else { 1 };
+            let (these, others) = left.split_at(taken);
+            left = others;
+            let fits = match these {
+                [one] if rest != Some(at) => self.fits(part, (one, None), bound)?,
+                several => self.fits(part, (&Value::List(several.to_vec().into()), None), bound)?,
+            };
+            if !fits {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether a value fits a case's or a type's pattern, `name(args)` with `fields` naming them,

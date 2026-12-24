@@ -46,7 +46,7 @@ examples/errors/bytes_in_quotes.fen	# an example of the syntax error "a string c
 examples/errors/case_field_without_a_name.fen	# an example of the syntax error "field `float` needs a type or a default", pinned in its .err
 examples/errors/case_given_a_name.fen	# an example of the syntax error "a `case` can't name the value it matches", pinned in its .err
 examples/errors/case_of_a_built_in_type.fen	# an example of the syntax error "`case int` doesn't test for a type", pinned in its .err
-examples/errors/case_of_a_lists_items.fen	# an example of the syntax error "a `case` can't look at a list's items", pinned in its .err
+examples/errors/case_of_a_lists_items.fen	# an example of the syntax error "a `case` takes the rest of a list's items once", pinned in its .err
 examples/errors/case_with_a_number.fen	# an example of the syntax error "expected the end of the line, found `=`", pinned in its .err
 examples/errors/case_with_a_type.fen	# an example of the syntax error "expected the end of the line, found `:`", pinned in its .err
 examples/errors/chain_on_next_line.fen	# an example of the syntax error "a chain of calls goes on to the next line only inside brackets", pinned in its .err

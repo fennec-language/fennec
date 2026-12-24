@@ -22,6 +22,19 @@ fn syntax_errors_say_what_was_expected_and_found() {
         ("def [x](self):", "expected a function name, found `[`"),
         ("struct Point", "expected `:`, found the end of the line"),
         ("x = 1 1", "expected the end of the line, found a number"),
+        ("match words:\n    case \"go\", way: pass", "a `case`'s items go inside brackets"),
+        ("match words:\n    case (first, second), third: pass", "a `case`'s items go inside brackets"),
+        (
+            "match words:\n    case *rest: pass",
+            "`*` in a `case` takes the rest of a list's items, so it goes inside `[...]`",
+        ),
+        (
+            "match words:\n    case (first, *rest): pass",
+            "`*` in a `case` takes the rest of a list's items, so it goes inside `[...]`",
+        ),
+        ("match words:\n    case [*_, word, *_]: pass", "a `case` takes the rest of a list's items once"),
+        ("match words:\n    case [*3]: pass", "expected a name or `_` after `*`, found a number"),
+        ("match words:\n    case [first: pass", "expected `]`, found `:`"),
         ("items[0], shown() = 1, 2", "this can't be assigned to"),
         ("items[0], (low, high) = 1, pair", "this can't be assigned to"),
     ];

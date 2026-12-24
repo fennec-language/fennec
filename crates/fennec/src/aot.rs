@@ -953,7 +953,7 @@ fn cut_keys(
 /// a type by its name and a method as `Type.method`, an extension's method as a type's own, and a
 /// function written inside one as `owner.inner`.
 fn defined_keys(module: &fennec_syntax::Module) -> std::collections::BTreeSet<String> {
-    use fennec_syntax::{Expr, ExprKind, FnDef, Item, Stmt, StmtKind};
+    use fennec_syntax::{FnDef, Item, Stmt, StmtKind, read};
     fn nested(def: &FnDef, owner: &str, keys: &mut std::collections::BTreeSet<String>) {
         let mut defs = Vec::new();
         collect_defs(&def.body, &mut defs);
@@ -963,41 +963,14 @@ fn defined_keys(module: &fennec_syntax::Module) -> std::collections::BTreeSet<St
             keys.insert(key);
         }
     }
-    /// The arms of a `match` written as a value, which can hold a `def` of their own.
-    fn arms<'a>(value: &'a Expr, defs: &mut Vec<&'a FnDef>) {
-        if let ExprKind::Match { arms, .. } = &value.kind {
-            for arm in arms {
-                collect_defs(&arm.body, defs);
-            }
-        }
-    }
+    /// Each `def` among the statements, at any depth but inside another one.
     fn collect_defs<'a>(body: &'a [Stmt], defs: &mut Vec<&'a FnDef>) {
         for stmt in body {
-            match &stmt.kind {
-                StmtKind::Def(def) => defs.push(def),
-                StmtKind::If { branches, otherwise } => {
-                    for (_, block) in branches {
-                        collect_defs(block, defs);
-                    }
-                    if let Some(block) = otherwise {
-                        collect_defs(block, defs);
-                    }
-                }
-                StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-                    collect_defs(body, defs);
-                }
-                StmtKind::OnFailure { cleanup, body, .. } => {
-                    collect_defs(cleanup, defs);
-                    collect_defs(body, defs);
-                }
-                StmtKind::Lend { value, otherwise, .. } => {
-                    arms(value, defs);
-                    collect_defs(otherwise, defs);
-                }
-                StmtKind::Expr(value) | StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) => {
-                    arms(value, defs);
-                }
-                _ => {}
+            if let StmtKind::Def(def) = &stmt.kind {
+                defs.push(def);
+            }
+            for block in read::blocks_under(stmt).into_iter().chain(read::line_cases(stmt)) {
+                collect_defs(block, defs);
             }
         }
     }

@@ -53,24 +53,11 @@ fn stmts(body: &mut Vec<Stmt>, cx: &mut Cx<'_>) {
 
 /// The blocks inside a statement, written in first.
 fn inner(each: &mut Stmt, cx: &mut Cx<'_>) {
-    match &mut each.kind {
-        StmtKind::If { branches, otherwise } => {
-            for (_, body) in branches {
-                stmts(body, cx);
-            }
-            if let Some(body) = otherwise {
-                stmts(body, cx);
-            }
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => {
-            stmts(body, cx);
-        }
-        StmtKind::Lend { otherwise, .. } => stmts(otherwise, cx),
-        StmtKind::Def(def) => function(def, cx),
-        _ => {}
+    for body in fennec_syntax::visit::blocks_under(each) {
+        stmts(body, cx);
+    }
+    if let StmtKind::Def(def) = &mut each.kind {
+        function(def, cx);
     }
     let mut arms = Vec::new();
     for value in crate::loops::exprs(each) {

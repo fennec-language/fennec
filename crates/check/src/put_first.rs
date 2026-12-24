@@ -168,19 +168,11 @@ fn stmts(body: &mut Vec<Stmt>, found: &Found) -> bool {
 /// Writes in those inside a statement's blocks, those written in its own line among them.
 fn inner(each: &mut Stmt, found: &Found) -> bool {
     let mut wrote = false;
-    match &mut each.kind {
-        StmtKind::If { branches, otherwise } => {
-            for body in branches.iter_mut().map(|(_, body)| body).chain(otherwise) {
-                wrote |= stmts(body, found);
-            }
-        }
-        StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::With { body, .. } => {
-            wrote |= stmts(body, found);
-        }
-        StmtKind::OnFailure { cleanup, body, .. } => wrote |= stmts(cleanup, found) | stmts(body, found),
-        StmtKind::Lend { otherwise, .. } => wrote |= stmts(otherwise, found),
-        StmtKind::Def(def) => wrote |= stmts(&mut def.body, found),
-        _ => {}
+    for body in fennec_syntax::visit::blocks_under(each) {
+        wrote |= stmts(body, found);
+    }
+    if let StmtKind::Def(def) = &mut each.kind {
+        wrote |= stmts(&mut def.body, found);
     }
     for value in fennec_syntax::visit::stmt_exprs(each) {
         fennec_syntax::visit::all_outer_cases(value, &mut |body| wrote |= stmts(body, found));

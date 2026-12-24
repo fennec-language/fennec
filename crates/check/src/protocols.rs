@@ -1,7 +1,7 @@
 //! The protocols a type joins by writing a method with a set name, like `def str`. A method
 //! with that name has to take what the protocol passes, or printing it would fail when it runs.
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Stmt, StmtKind, TypeExpr};
+use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Stmt, StmtKind, TypeExpr, read};
 
 use crate::checker::Checker;
 use crate::program::{Program, TypeKind};
@@ -287,23 +287,11 @@ fn is_live_problem(type_name: &str, method: &FnDef) -> Option<Diagnostic> {
 /// Every value a body returns, nested blocks included. A nested `def` returns on its own.
 fn returns_in<'b>(body: &'b [Stmt], returned: &mut Vec<&'b Expr>) {
     for stmt in body {
-        match &stmt.kind {
-            StmtKind::Return(Some(value)) => returned.push(value),
-            StmtKind::If { branches, otherwise } => {
-                for (_, block) in branches {
-                    returns_in(block, returned);
-                }
-                if let Some(block) = otherwise {
-                    returns_in(block, returned);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. }
-            | StmtKind::OnFailure { body, .. } => {
-                returns_in(body, returned);
-            }
-            _ => {}
+        if let StmtKind::Return(Some(value)) = &stmt.kind {
+            returned.push(value);
+        }
+        for block in read::blocks_under(stmt).into_iter().chain(read::line_cases(stmt)) {
+            returns_in(block, returned);
         }
     }
 }

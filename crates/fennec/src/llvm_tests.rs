@@ -11,7 +11,9 @@ use std::process::Command;
 
 use fennec_daemon::eprintln;
 use fennec_rt::{PROPERTY_CASES, TestOutcome, property_seed};
-use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Item, Module, Span, Stmt, StmtKind, TestDef, Trace};
+use fennec_syntax::{
+    Diagnostic, Expr, ExprKind, FnDef, Item, Module, Span, Stmt, StmtKind, TestDef, Trace, read,
+};
 
 use crate::test_inputs::{Inputs, PREFIX, marked, written};
 
@@ -154,23 +156,15 @@ fn as_function(name: String, test: &TestDef) -> FnDef {
 
 /// Whether statements say `fail` or give back a value, wherever they are among other statements.
 fn fails_or_gives_back(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match &stmt.kind {
-        StmtKind::Fail(_) | StmtKind::Return(Some(_)) => true,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().any(|(_, body)| fails_or_gives_back(body))
-                || otherwise.as_deref().is_some_and(fails_or_gives_back)
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => fails_or_gives_back(body),
-        _ => false,
+    body.iter().any(|stmt| {
+        matches!(stmt.kind, StmtKind::Fail(_) | StmtKind::Return(Some(_)))
+            || read::blocks_under(stmt).into_iter().chain(read::line_cases(stmt)).any(fails_or_gives_back)
     })
 }
 
 /// Whether a test's body can pass a failure up, which makes its function give back a result. The
-/// executable refuses a test function that gives back a value, so one missed here, like a `fail`
-/// in a `match`, means its tests fail as ones LLVM can't build.
+/// executable refuses a test function that gives back a value, so one missed here means its tests
+/// fail as ones LLVM can't build.
 fn passes_failures_up(test: &TestDef) -> bool {
     let mut found = fails_or_gives_back(&test.body);
     let mut body = test.body.clone();

@@ -22,7 +22,8 @@ use fennec_syntax::{Diagnostic, Span};
 use super::super::table::Table;
 use super::super::{State, attempt, guarded, heap, with};
 use super::{
-    CLOSED, Channel, DONE, Message, NEXT, Queue, Side, TIMED_OUT, Waited, channels, deadline, find, wait,
+    CLOSED, Channel, DONE, Found, Message, NEXT, Queue, Side, TIMED_OUT, Waited, channels, deadline, find,
+    wait,
 };
 
 /// Where each listener of a channel to `.Every` is up to.
@@ -31,6 +32,13 @@ pub(super) struct Listeners {
     /// The number of the oldest message kept: messages are numbered from 0 as they're sent.
     first: u64,
     by_number: HashMap<i64, Listener>,
+}
+
+impl Listeners {
+    /// Its channel is freed: none is listening any more, and what named them goes.
+    pub(super) fn forget_all(&mut self) {
+        self.by_number = HashMap::new();
+    }
 }
 
 struct Listener {
@@ -163,7 +171,7 @@ pub(super) fn listeners_of(channel: i64) -> (usize, usize) {
 /// program, which got it after: so a receive given one finds `ANY_LISTENING` set. Asked in line,
 /// so a receive with no listener anywhere, most of them, makes no call to find that out.
 #[inline]
-pub(super) fn listening(number: i64) -> Option<(Arc<Channel>, i64)> {
+pub(super) fn listening(number: i64) -> Option<(Found, i64)> {
     if !ANY_LISTENING.load(Ordering::Acquire) {
         return None;
     }
@@ -172,7 +180,7 @@ pub(super) fn listening(number: i64) -> Option<(Arc<Channel>, i64)> {
 
 /// [`listening`], once some channel to `.Every` has a listener.
 #[inline(never)]
-fn listener(number: i64) -> Option<(Arc<Channel>, i64)> {
+fn listener(number: i64) -> Option<(Found, i64)> {
     let channel = listening_to(|listening| listening.get(&number).copied())?;
     Some((find(channel)?, number))
 }
@@ -194,11 +202,13 @@ pub(super) fn push(
         Message::Words(words) => Message::SharedWords(Arc::new(words)),
         message => message,
     });
-    queue.messages.extend(message);
+    if let Some(message) = message {
+        queue.messages.push(message);
+    }
     if queue.messages.len() <= size {
         return None;
     }
-    let oldest = queue.messages.pop_front();
+    let oldest = queue.messages.pop();
     if let Some(every) = &mut queue.every {
         every.first += 1;
     }

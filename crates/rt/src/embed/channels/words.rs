@@ -14,11 +14,13 @@
 //!   the same whichever way a message goes, and a block two words name is copied once, with two
 //!   owners.
 
+use std::cell::Cell;
+
 use fennec_syntax::{Diagnostic, Span};
 
 use super::super::heap::{self, IMMORTAL};
 use super::super::{State, Tables, attempt, with};
-use super::{CLOSED, DONE, Message, Turn, find, next, replayed, send_on};
+use super::{CLOSED, DONE, Message, Ring, Turn, every, find, replayed, send_on};
 use crate::packed::Element;
 
 /// What `fennec_channel_receive_words` gives back when it ends with no message, as for a stop, and
@@ -138,18 +140,19 @@ impl Flat {
             state.heap.copied(block.len());
             blocks.push(Box::from(block));
         }
-        let mut places = Vec::new();
-        each_place(&plan_of(state, self.kind).parts, &self.words, &mut |place| places.push(place));
         let mut words = self.words.clone();
-        for place in places {
-            let Some(word) = words.get_mut(place) else { continue };
+        let named = Cell::from_mut(&mut *words).as_slice_of_cells();
+        each_place(&plan_of(state, self.kind).parts, named, &mut |word| {
             // A word that names none of them names a block every thread can read, which wasn't copied.
-            if let Some(copy) =
-                self.blocks.iter().position(|block| address_of(block) == *word).and_then(|at| blocks.get(at))
+            if let Some(copy) = self
+                .blocks
+                .iter()
+                .position(|block| address_of(block) == word.get())
+                .and_then(|at| blocks.get(at))
             {
-                *word = address_of(copy);
+                word.set(address_of(copy));
             }
-        }
+        });
         Flat { kind: self.kind, words, blocks }
     }
 }
@@ -239,25 +242,25 @@ fn parts_of(element: &Element, at: usize, parts: &mut Vec<Part>) {
     }
 }
 
-/// Calls `each` with the place in `words` of each word that names a block, as `parts` says.
-fn each_place(parts: &[Part], words: &[u64], each: &mut dyn FnMut(usize)) {
+/// Calls `each` with each word of `words` that names a block, as `parts` says.
+fn each_place<'w>(parts: &[Part], words: &'w [Cell<u64>], each: &mut impl FnMut(&'w Cell<u64>)) {
     for part in parts {
         match part {
             Part::Text(at) => {
-                if let Some(header) =
-                    words.get(*at..at + 3).and_then(|header| <[u64; 3]>::try_from(header).ok())
-                    && super::super::text::block_of(&header).is_some_and(|block| block != 0)
+                if let Some([first, second, third]) = words.get(*at..at + 3)
+                    && super::super::text::block_of(&[first.get(), second.get(), third.get()])
+                        .is_some_and(|block| block != 0)
                 {
-                    each(*at);
+                    each(first);
                 }
             }
             Part::Block(at) => {
-                if words.get(*at).is_some_and(|word| *word != 0) {
-                    each(*at);
+                if let Some(word) = words.get(*at).filter(|word| word.get() != 0) {
+                    each(word);
                 }
             }
             Part::Cases(at, cases) => {
-                let case = words.get(*at).and_then(|number| usize::try_from(*number).ok());
+                let case = words.get(*at).and_then(|number| usize::try_from(number.get()).ok());
                 let Some(fields) = case.and_then(|case| cases.get(case)) else {
                     heap::runtime_bug("a message's case isn't one its enum has");
                 };
@@ -274,29 +277,63 @@ fn each_place(parts: &[Part], words: &[u64], each: &mut dyn FnMut(usize)) {
 /// program as a bug in Fennec until then, as a kind that isn't flat or a width that isn't the
 /// kind's does.
 pub extern "C" fn channel_send_words(channel: i64, kind: i64, width: i64, done: i64, timeout_ns: i64) -> i64 {
-    // First, before anything can make way: another task on this thread may fill the buffer next.
-    let taken = with(|state| {
-        let kind = flat_kind(state, kind, width);
-        Some((kind, buffered(state, plan_of(state, kind).width)))
-    });
-    // With no runtime running there's nothing to send on.
-    let Some((kind, words)) = taken else { return CLOSED };
     if done != 0 {
         heap::runtime_bug("a message's owners were handed over at a send, which isn't built yet");
     }
-    // What this task printed comes before anything whoever takes this goes on to print.
-    super::super::write_kept_output();
-    let Some(channel) = find(channel) else { return CLOSED };
-    // In a replay, it waits its turn, and a send that didn't go through doesn't wait again.
-    let timeout_ns = match replayed(&channel, "send", timeout_ns < 0) {
-        Turn::Live => timeout_ns,
-        Turn::Goes => -1,
-        Turn::Gives(code) => return code,
+    // With no runtime running there's nothing to send on.
+    let Some(kind) = with(|state| Some(flat_kind(state, kind, width))) else { return CLOSED };
+    let Some(channel) = find(channel) else {
+        super::super::write_kept_output();
+        return CLOSED;
     };
-    let copied =
-        attempt(|state: &mut State| copied(state, kind, words).map(|flat| Some(Message::Words(flat))));
-    let Some(message) = copied else { return DONE };
+    let mut timeout_ns = timeout_ns;
+    if channel.replay.is_some() || super::super::keeps_output() {
+        // Either can make way, and another task on this thread may fill the buffer meanwhile.
+        let words = with(|state| Some(buffered(state, plan_of(state, kind).width)));
+        // What this task printed comes before anything whoever takes this goes on to print.
+        super::super::write_kept_output();
+        // In a replay, it waits its turn, and a send that didn't go through doesn't wait again.
+        timeout_ns = match replayed(&channel, "send", timeout_ns < 0) {
+            Turn::Live => timeout_ns,
+            Turn::Goes => -1,
+            Turn::Gives(code) => return code,
+        };
+        with(|state| words.map(|words| fill(state, &words)));
+    }
+    let mut blocks = Copies::default();
+    if !attempt(|state: &mut State| copied(state, kind, &mut blocks).map(|()| true)) {
+        return DONE;
+    }
+    if let Some(mut queue) = channel.room() {
+        // Written in its slot from the buffer, not into a message that's then moved there.
+        queue.messages.fill(|slot| {
+            with(|state| write(state, slot, kind, blocks));
+        });
+        channel.added(queue);
+        return DONE;
+    }
+    let mut message = Message::Word(0);
+    with(|state| write(state, &mut message, kind, blocks));
     send_on(&channel, message, timeout_ns)
+}
+
+/// Makes `slot` the message of kind `kind` whose words are in this thread's buffer, with the copies
+/// they name: over the message before it there, which had nothing left in it.
+#[inline]
+fn write(state: &State, slot: &mut Message, kind: usize, blocks: Copies) {
+    let width = plan_of(state, kind).width;
+    if let Message::Words(Flat { kind: sent, words: Words::InPlace { count, words }, blocks: copies }) = slot
+        && width <= WORDS_IN_PLACE
+    {
+        super::super::dicts::value_buffer_of(state, |buffer| {
+            for (word, cell) in words.iter_mut().zip(buffer) {
+                *word = cell.get();
+            }
+        });
+        (*sent, *count, *copies) = (kind, width, blocks);
+        return;
+    }
+    *slot = Message::Words(Flat { kind, words: buffered(state, width), blocks });
 }
 
 /// `fennec_channel_receive_words(channel, kind, width, timeout_ns)`: takes the next message, of
@@ -306,14 +343,63 @@ pub extern "C" fn channel_send_words(channel: i64, kind: i64, width: i64, done: 
 /// was sent as one word, or as another kind, stops the program as a bug in Fennec.
 pub extern "C" fn channel_receive_words(channel: i64, kind: i64, width: i64, timeout_ns: i64) -> i64 {
     let Some(kind) = with(|state| Some(flat_kind(state, kind, width))) else { return CLOSED };
-    match next(channel, timeout_ns) {
-        Ok(message) => {
-            taken_in(message, kind);
+    let got = match every::listening(channel) {
+        Some((channel, listener)) => every::next(&channel, listener, timeout_ns).map(|message| {
+            with(|state| {
+                let Message::SharedWords(kept) = message else { sent_as_a_word() };
+                let Flat { words, blocks, kind: sent } = kept.copied(state);
+                same_kind(sent, kind);
+                fill(state, &words);
+                blocks
+            })
+        }),
+        None => super::next_by(channel, timeout_ns, |messages| taken_out(messages, kind)),
+    };
+    match got {
+        Ok(blocks) => {
+            with(|state| state.heap.adopt_made(blocks));
             DONE
         }
         Err(DONE) => NO_MESSAGE,
         Err(code) => code,
     }
+}
+
+/// Takes the oldest message off a queue, its words into this thread's buffer, giving back the
+/// copies its words name: read where it is, not moved out first, as a send writes it there.
+#[inline]
+fn taken_out(messages: &mut Ring, kind: usize) -> Option<Copies> {
+    let Message::Words(oldest) = messages.oldest()? else { sent_as_a_word() };
+    same_kind(oldest.kind, kind);
+    with(|state| fill(state, &oldest.words));
+    let blocks = std::mem::take(&mut oldest.blocks);
+    messages.emptied();
+    Some(blocks)
+}
+
+/// A message sent as one word was asked for as words, which no program can do.
+#[cold]
+fn sent_as_a_word() -> ! {
+    heap::runtime_bug("a message sent as one word was received as words")
+}
+
+/// Stops the program if a message was sent as one kind and is received as another.
+fn same_kind(sent: usize, kind: usize) {
+    if sent != kind {
+        heap::runtime_bug("a message was received as a kind it wasn't sent as");
+    }
+}
+
+/// Puts a message's words into this thread's buffer.
+fn fill(state: &State, words: &[u64]) {
+    super::super::dicts::value_buffer_of(state, |buffer| {
+        let Some(cells) = buffer.get(..words.len()) else {
+            heap::runtime_bug("a message is wider than the buffer it's passed in");
+        };
+        for (cell, word) in cells.iter().zip(words) {
+            cell.set(*word);
+        }
+    });
 }
 
 /// The kind numbered `kind`, checked as flat and `width` words wide: anything else is a bug in the
@@ -350,101 +436,58 @@ fn buffered(state: &State, count: usize) -> Words {
             }
             return Some(Words::InPlace { count, words });
         }
-        buffer.get(..count).map(|words| Words::of(count, words.iter().map(std::cell::Cell::get)))
+        buffer.get(..count).map(|words| Words::of(count, words.iter().map(Cell::get)))
     })
     .unwrap_or_else(|| heap::runtime_bug("a message is wider than the buffer it's passed in"))
 }
 
-/// `words`, a message of kind `kind`, with each block they name copied, the word naming it pointed
-/// at its copy: a block two words name is copied once, with two owners. A block every thread can
-/// read, a string literal, isn't copied: it travels as its address. A block the sender can't find
-/// fails. Where the blocks are named, and which each copy was made of, are kept in this thread's
-/// own lists between sends, so a send makes only the copies and the list that holds them.
-///
-/// The lists are borrowed where they are, beside the heap and the kinds' plans: taken out and put
-/// back, they were dropped and moved at every send.
-fn copied(state: &mut State, kind: usize, mut words: Words) -> Result<Flat, Diagnostic> {
-    let State { message_plans, tables, message_lists: (places, made_of), heap: own, .. } = state;
+/// Copies each block named by the words in this thread's buffer, a message of kind `kind`, into
+/// `blocks`, and has each word name its copy: a block two words name is copied once, with two owners. A block every
+/// thread can read, a string literal, isn't copied: it travels as its address. A block the sender
+/// can't find fails. Which block each copy was made of is kept in this thread's own list between
+/// sends, so a send makes only the copies and the list that holds them.
+fn copied(state: &mut State, kind: usize, blocks: &mut Copies) -> Result<(), Diagnostic> {
+    let State { message_plans, tables, dict_value, message_copied: made_of, heap: own, .. } = state;
     let Some(Some(plan)) = plans_in(message_plans, tables).get(kind) else {
         heap::runtime_bug("a message's kind isn't a flat one the program described");
     };
-    places.clear();
+    let words = super::super::dicts::value_buffer_in(dict_value, tables);
     made_of.clear();
-    each_place(&plan.parts, &words, &mut |place| places.push(place));
-    let blocks = copies(own, places, &mut words, made_of)?;
-    Ok(Flat { kind, words, blocks })
-}
-
-/// The copies of the blocks the words at `places` in `words` name, each word pointed at its copy,
-/// with `made_of` the block each copy was made of, by its place in the copies.
-fn copies(
-    heap: &mut heap::Heap,
-    places: &[usize],
-    words: &mut [u64],
-    made_of: &mut Vec<u64>,
-) -> Result<Copies, Diagnostic> {
-    let mut blocks = Copies::default();
-    for place in places {
-        let Some(&address) = words.get(*place) else { continue };
+    let mut missing = None;
+    each_place(&plan.parts, words, &mut |word| {
+        let address = word.get();
         if let Some(which) = made_of.iter().position(|old| *old == address) {
-            if let Some(count) = blocks.get_mut(which).and_then(|block| block.first_mut()) {
-                *count += 1;
+            if let Some(block) = blocks.get_mut(which) {
+                if let Some(count) = block.first_mut() {
+                    *count += 1;
+                }
+                word.set(address_of(block));
             }
-            if let (Some(word), Some(block)) = (words.get_mut(*place), blocks.get(which)) {
-                *word = address_of(block);
-            }
-            continue;
+            return;
         }
-        let block = heap.block(address).ok_or_else(|| {
-            Diagnostic::new(
-                format!("internal error: block {address:#x} of a message isn't there"),
-                Span::default(),
-            )
-        })?;
+        let Some(block) = own.block(address) else {
+            missing = missing.or(Some(address));
+            return;
+        };
         if block.first().is_some_and(|count| *count >= IMMORTAL) && heap::shared_static(address) {
-            continue;
+            return;
         }
         let mut copy: Box<[u64]> = block.into();
         if let Some(count) = copy.first_mut() {
             *count = 1;
         }
-        heap.copied(copy.len());
-        if let Some(word) = words.get_mut(*place) {
-            *word = address_of(&copy);
-        }
+        own.copied(copy.len());
+        word.set(address_of(&copy));
         made_of.push(address);
         blocks.push(copy);
-    }
-    Ok(blocks)
-}
-
-/// Takes `message` in as the receiver's: its blocks into this thread's heap, marked as its own, and
-/// its words into the buffer.
-fn taken_in(message: Message, kind: usize) {
-    with(|state| {
-        let words = match message {
-            Message::Words(words) => words,
-            Message::SharedWords(kept) => kept.copied(state),
-            Message::Word(_) | Message::Block(..) | Message::Shared(..) => {
-                heap::runtime_bug("a message sent as one word was received as words")
-            }
-        };
-        if words.kind != kind {
-            heap::runtime_bug("a message was received as a kind it wasn't sent as");
-        }
-        let Flat { words, blocks, .. } = words;
-        state.heap.adopt_made(blocks);
-        let filled = super::super::dicts::value_buffer_of(state, |buffer| {
-            buffer.get(..words.len()).map(|cells| {
-                for (cell, word) in cells.iter().zip(words.iter()) {
-                    cell.set(*word);
-                }
-            })
-        });
-        if filled.is_none() {
-            heap::runtime_bug("a message is wider than the buffer it's passed in");
-        }
     });
+    match missing {
+        None => Ok(()),
+        Some(address) => Err(Diagnostic::new(
+            format!("internal error: block {address:#x} of a message isn't there"),
+            Span::default(),
+        )),
+    }
 }
 
 /// A block's address, as a word names it.

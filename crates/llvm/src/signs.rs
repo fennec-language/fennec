@@ -1158,6 +1158,38 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// What each operator's result is, from what its sides are: `up` and `more` are never negative,
+    /// and `any` may be. A proof too many leaves out a bounds check, or gives a division the wrong
+    /// answer.
+    #[test]
+    fn an_operators_result_is_proven_only_from_sides_that_allow_it() -> Result<(), String> {
+        let cases = [
+            ("up // more", true),
+            ("any // more", false),
+            ("up // any", false),
+            ("any // any", false),
+            ("up % more", true),
+            ("any % more", true),
+            ("up % any", false),
+            ("any % any", false),
+            ("up - 0", true),
+            ("any - 0", false),
+            ("up - 1", false),
+            ("up - more", false),
+            ("up + more", true),
+            ("any + more", false),
+            ("up * more", true),
+            ("up * any", false),
+        ];
+        for (sum, is_proven) in cases {
+            let source = format!(
+                "def f(xs: list[int], any: int) -> int:\n    up = len(xs)\n    more = up + 1\n    at = {sum}\n    return xs[at]\n\ndef main(stdout: Stdout):\n    stdout.print(f([1, 2, 3], any=-2), f([1, 2, 3], any=2))\n"
+            );
+            assert_eq!(into_proven(&source, "f", "xs")?, is_proven, "{sum}");
+        }
+        Ok(())
+    }
+
     /// What a loop makes negative on a later turn isn't proven from its first: a sign that flips
     /// each turn, and an index that starts at 0 and steps down. Proving from the first turn, before
     /// the loop's state settled, gave fannkuch's `sign * total` an unsigned check, and it stopped.

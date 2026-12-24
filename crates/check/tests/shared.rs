@@ -609,26 +609,28 @@ fn a_nested_function_is_refused_through_an_arrow_or_a_name_declared_again() {
 
 /// An optional function parameter is followed as a function parameter is, once it's narrowed:
 /// called inside a lock, what each caller passes for it is judged there, and `None` is nothing to
-/// judge. So is one a nested function captures and calls, narrowed first. It's written through an
-/// alias, as `(() -> nothing)?` can't be written yet (#2132).
+/// judge. So is one a nested function captures and calls, narrowed first. It's the same through an
+/// alias, `Job?`, as written out, `(() -> nothing)?` (#2132).
 #[test]
 fn an_optional_function_parameter_is_followed_once_narrowed() {
     let empty: [&str; 0] = [];
-    let guarded = |body: &str, passed: &str| {
+    let guarded = |work: &str, body: &str, passed: &str| {
         format!(
-            "{NAP}type Job = () -> nothing\n\ndef guarded(scores: shared Account, work: Job?):\n    \
+            "{NAP}type Job = () -> nothing\n\ndef guarded(scores: shared Account, work: {work}):\n    \
              if work is not None:\n{body}\n\
              def main(clock: Clock, stdout: Stdout):\n    shared scores = Account()\n    guarded(scores, {passed})\n"
         )
     };
     let in_the_lock = "        lock scores as held:\n            work()\n            _ = held\n";
-    assert_eq!(refused_in_a_lock(&guarded(in_the_lock, "() => nap(clock)")), WAITS);
-    assert_eq!(locking(&guarded(in_the_lock, "None")), empty);
-    assert_eq!(locking(&guarded(in_the_lock, "() => stdout.print(1)")), empty);
     let captured = "        def step():\n            work()\n        lock scores as held:\n            step()\n            \
                     _ = held\n";
-    assert_eq!(refused_in_a_lock(&guarded(captured, "() => nap(clock)")), WAITS);
-    assert_eq!(locking(&guarded(captured, "None")), empty);
+    for work in ["Job?", "(() -> nothing)?"] {
+        assert_eq!(refused_in_a_lock(&guarded(work, in_the_lock, "() => nap(clock)")), WAITS);
+        assert_eq!(locking(&guarded(work, in_the_lock, "None")), empty);
+        assert_eq!(locking(&guarded(work, in_the_lock, "() => stdout.print(1)")), empty);
+        assert_eq!(refused_in_a_lock(&guarded(work, captured, "() => nap(clock)")), WAITS);
+        assert_eq!(locking(&guarded(work, captured, "None")), empty);
+    }
 }
 
 /// The review of #2139: a function parameter read any way but a call, an argument
@@ -726,10 +728,9 @@ fn a_function_value_waits_inside_a_lock_however_it_is_held() {
     );
 }
 
-/// The third pass: a captured arrow function that hands a parameter on. (Its other program, an
-/// optional function parameter narrowed before the nested function, can't be written yet:
-/// `(() -> nothing)?` is an optional tuple. `captured_values` reads a parameter's declared type
-/// all the same, so narrowing never makes one followed.)
+/// The third pass: a captured arrow function that hands a parameter on. Its other program, an
+/// optional function parameter narrowed before the nested function, is in
+/// `an_optional_function_parameter_is_followed_once_narrowed`.
 #[test]
 fn a_nested_function_is_refused_through_an_arrow_handing_a_parameter_on() {
     // A captured arrow function that hands `work` on to one that calls it, the nested function

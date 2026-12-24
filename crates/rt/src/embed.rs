@@ -626,11 +626,15 @@ pub(in crate::embed) fn take_failure_of(own: &mut Temporaries) {
 /// nothing is, and a call to find that out cost `chat_server` about 40 instructions a message.
 #[inline]
 pub(crate) fn write_kept_output() {
-    let kept =
-        OUTPUT.with_borrow(|output| output.as_ref().is_some_and(|output| !output.0.borrow().is_empty()));
-    if kept {
+    if keeps_output() {
         write_kept_output_now();
     }
+}
+
+/// Whether this thread has printed something it keeps, not yet written.
+#[inline]
+fn keeps_output() -> bool {
+    OUTPUT.with_borrow(|output| output.as_ref().is_some_and(|output| !output.0.borrow().is_empty()))
 }
 
 /// Writes everything printed and queued, for a program about to end: what this thread has kept,
@@ -722,9 +726,9 @@ struct State {
     /// Where each kind's words name blocks when it's sent or taken as a message's words, worked
     /// out the first time a message is (see `channels::words`): `None` for a kind that isn't flat.
     message_plans: std::cell::OnceCell<Box<[Option<channels::MessagePlan>]>>,
-    /// The places of a message's words that name blocks, and the blocks copied for it, kept
-    /// between sends so a send doesn't make them again.
-    message_lists: (Vec<usize>, Vec<u64>),
+    /// The blocks copied for a message being sent, kept between sends so a send doesn't make the
+    /// list again.
+    message_copied: Vec<u64>,
 }
 
 thread_local! {
@@ -841,7 +845,7 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
         value_widths: std::cell::OnceCell::new(),
         numbered_dicts: std::cell::OnceCell::new(),
         message_plans: std::cell::OnceCell::new(),
-        message_lists: (Vec::new(), Vec::new()),
+        message_copied: Vec::new(),
     }));
 }
 

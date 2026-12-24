@@ -284,7 +284,10 @@ impl Pool {
         let mut began = Instant::now();
         loop {
             self.read_mail(at, &mut io);
-            io.run_ready();
+            if io.run_ready() {
+                // It looks for as long again after a task a message woke as after a job.
+                idle = 0;
+            }
             io.publish_live(false);
             for range in STARTING.take() {
                 io.start_range(range);

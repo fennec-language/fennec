@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Security: `html.render` checks a link whole, whichever part of it a value is.** `<a href="{scheme}://{host}">` let a `scheme` of `javascript` make a link that ran a script, as did a value inside a `javascript:` link of the template's, one after the first in an animation's `values`, and a refresh like `0 url=javascript:...`. Each is refused now.
 - **Two items swap places on one line,** as `items[0], items[1] = items[1], items[0]`. Items, fields and names go on the left together, as `self.x, self.y = self.y, 0`: every value is worked out first, then each goes in its own place, left to right. A place found by what the line has just set, as in `at, items[at] = 3, "x"`, is refused.
 - **Each of several values takes its type from where it goes,** as `x, y = y, 0` where `y` is a `float`, or `mood, door = .Calm, .Shut`.
 - **Security: a dependency is recorded as receiving everything it's handed,** in `kit.lock`. Four ways went unseen: an arrow function in a kit's constant, one that's a field's default, `held.items.setdefault("a", fs)` and `held.items.update(...)` on a dict in a kit's value, and any of them in a kit with no functions of its own. A check stops at each now.
@@ -21,7 +22,6 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A server answers `expect: 100-continue`,** which curl sends with an upload over 1 MB. It was passed over, so each of those waited a second before its body came.
 - **A server's 204 and 304 answers have no body,** as HTTP has it. One given a body sent it, and a client took it for the start of its next answer. A status that can't be an answer's, as 99 or 1000, is a 500.
 - **A string with a quote in it can go inside an f-string's `{}`,** as `f"{tag("a \"b\" c")}"`. Two `\"`s in one were taken for a mistake.
-- **Security: `html.render` checks a link whole, whichever part of it a value is.** `<a href="{scheme}://{host}">` let a `scheme` of `javascript` make a link that ran a script, as did a value inside a `javascript:` link of the template's, one after the first in an animation's `values`, and a refresh like `0 url=javascript:...`. Each is refused now.
 - **`unused-else` is a new lint,** for `names[0] else "none"` and `max(sizes) else 0`. The left side is never None: it stops the program when there's nothing there, so the `else` was never used, with nothing said.
 - **`seat is .Free` says what to write,** `seat == .Free`, or a `match` where the case holds something. It said that more than one enum has a case by that name, or that a value was missing.
 - **More of Python's and Rust's spellings are named in what's said,** `b"abc"`, `except return None`, `case .Moved(..)` and `type Pairs[T] = ...` among them, and a loop with two names over a list or a `Table` says to use `enumerate(names)` or `units.items()`. `whole ^ small` on an `int` and a `u8` says they don't mix, not that `^` works on ints.

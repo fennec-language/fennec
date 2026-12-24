@@ -95,7 +95,7 @@ fn receive(inbox: i64, timeout_ns: i64) -> (i64, i64) {
     }
     let words = with(|state| {
         super::super::super::dicts::value_buffer_of(state, |buffer| {
-            buffer.iter().take(2).map(std::cell::Cell::get).collect::<Vec<_>>()
+            buffer.iter().take(2).map(Cell::get).collect::<Vec<_>>()
         })
     });
     // The text it took is its own, and it's done with it.

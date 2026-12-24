@@ -308,7 +308,7 @@ fn a_channel_freed_while_a_task_and_a_thread_wait_on_it_wakes_both_as_closed() {
         finish();
         got
     });
-    until("asleep", || find(quiet).is_some_and(|found| found.queue().asleep.for_a_message == 1));
+    until("asleep", || find(quiet).is_some_and(|found| found.queue().asleep.for_a_message.untold == 1));
     let freed_at = Instant::now();
     channel_free(quiet);
     assert_eq!(thread.join().unwrap(), CLOSED, "the thread found it closed");
@@ -1013,7 +1013,7 @@ fn a_channel_freed_while_another_thread_keeps_it_is_closed_to_that_thread() {
 fn asleep(channel: i64) -> (usize, usize, i64) {
     let found = find(channel).unwrap();
     let queue = found.queue();
-    (queue.asleep.for_room, queue.asleep.for_a_message, found.told.load(Ordering::Relaxed))
+    (queue.asleep.for_room.untold, queue.asleep.for_a_message.untold, found.told.load(Ordering::Relaxed))
 }
 
 /// Waits until `channel` has `room` threads asleep for room and `message` for a message, however
@@ -1101,6 +1101,30 @@ fn many_threads_sending_through_a_channel_of_one_are_each_woken_for_room() {
     assert!(told > 0, "eight threads through room for one, and none ever slept");
     channel_free(channel);
     finish();
+}
+
+/// Threads asleep on a channel are told once to look again, however many messages cross before they
+/// get to. Each message told them until they were up, a system call every time.
+#[test]
+fn a_thread_asleep_is_told_once_until_it_sleeps_again() {
+    let mut sleepers = Sleepers::default();
+    assert!(!sleepers.tells(), "nobody's asleep");
+    let (first, second) = (sleepers.sleeps(), sleepers.sleeps());
+    assert!(!sleepers.told_since(first));
+    // One's time runs out untold, and the other is still counted.
+    sleepers.woke(second);
+    assert_eq!(sleepers.untold, 1);
+    assert!(sleepers.tells(), "the first message tells it");
+    assert!(sleepers.told_since(first));
+    assert!(!sleepers.tells(), "the next, before it's up, doesn't");
+    // Another falls asleep before the one told is up, which mustn't take back the other's count.
+    let third = sleepers.sleeps();
+    sleepers.woke(first);
+    assert_eq!(sleepers.untold, 1);
+    assert!(!sleepers.told_since(third));
+    assert!(sleepers.tells(), "the one that fell asleep since is told in its turn");
+    sleepers.woke(third);
+    assert_eq!(sleepers.untold, 0);
 }
 
 /// A thread asleep sending is woken at the first free slot, not once the channel has emptied

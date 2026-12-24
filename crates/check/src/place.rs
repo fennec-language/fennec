@@ -476,7 +476,8 @@ impl FnCx<'_> {
     /// a `None`, which may be an `int?` a check has shown holds nothing: the `None` inside, not
     /// the word `None` (#2830). A collection holds
     /// the items its declared type says, as `list[list[int]?]` given a comprehension making
-    /// `list[list[int]]`: narrower items would refuse the `None` it can still be given.
+    /// `list[list[int]]`: narrower items would refuse the `None` it can still be given. A tuple
+    /// holds what a name for each of its items would.
     fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
         if let Type::Optional(inner) = self.checker.settled(declared)
             && self.checker.settled(&inner).maybe_none()
@@ -493,6 +494,12 @@ impl FnCx<'_> {
         }
         let wanted = self.checker.settled(declared);
         let given = self.checker.settled(&ty);
+        if let (Type::Tuple(wanted), Type::Tuple(given)) = (wanted.without_none(), &given)
+            && wanted.len() == given.len()
+        {
+            let items = wanted.iter().zip(given).map(|(wanted, given)| self.held_as(wanted, given.clone()));
+            return Type::Tuple(items.collect());
+        }
         if holds_items(&wanted.without_none()) && holds_items(&given) && wanted.without_none() != given {
             return if matches!(wanted, Type::Optional(_)) {
                 wanted.without_none()

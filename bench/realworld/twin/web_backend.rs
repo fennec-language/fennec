@@ -116,7 +116,7 @@ fn equal(first: &str, second: &str) -> bool {
 
 fn random_hex(count: usize) -> String {
     let mut bytes = vec![0u8; count];
-    std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).expect("random bytes");
+    getrandom::fill(&mut bytes).expect("random bytes");
     hex(&bytes)
 }
 

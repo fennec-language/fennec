@@ -1223,6 +1223,8 @@ impl Interp {
         let mut state = self.sched_state()?;
         if let Some(actor) = state.actors.get_mut(me) {
             actor.cut_short.retain(|&task| task != number);
+            // Past the block it was stopped in, it goes on as before the stop.
+            actor.was_cut &= actor.told.is_some() || !actor.cut_short.is_empty();
         }
         let cut = fails.is_none()
             && state.actors.get(number).is_some_and(|task| task.told.is_some() && task.was_cut);
@@ -1537,7 +1539,7 @@ impl Interp {
                     return Ok(Value::Int(2));
                 }
                 // With no room, a stop cuts it short.
-                if cut_short(&mut state, (me, sender), number)? {
+                if cut_short(&mut state, (me, sender), number, timeout.is_positive())? {
                     return Err(stopped());
                 }
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
@@ -1617,7 +1619,7 @@ impl Interp {
                     thread_took_in(&mut state, receiver, me);
                     return Ok(taken);
                 }
-                if cut_short(&mut state, (me, receiver), channel)? {
+                if cut_short(&mut state, (me, receiver), channel, timeout.is_positive())? {
                     return Err(stopped());
                 }
                 if timeout == 0 {
@@ -1645,14 +1647,18 @@ const TWO_FAILED: &str = "two failures stopping the same tasks";
 /// `docs/language.md` says: a task it launched failed or crashed while it's in that task's block, or
 /// it's a task whose own block failed. What it's in comes after the stop, so it takes in what the
 /// one that stopped it had done. Not while anything else can still go on, which could end the wait
-/// first. Refused where something waiting with a time limit could.
-fn cut_short(state: &mut State, (me, who): (usize, usize), channel: i64) -> Run<bool> {
+/// first. Refused where something waiting with a time limit could, and for a wait `timed` itself in
+/// a cleanup after the stop, which may go on for a second.
+fn cut_short(state: &mut State, (me, who): (usize, usize), channel: i64, timed: bool) -> Run<bool> {
     let stops = state.stops(me);
     if stops.is_empty() || (0..state.actors.len()).any(|other| other != me && state.can_go(other)) {
         return Ok(false);
     }
     if stops.len() > 1 {
         return unsupported(TWO_FAILED);
+    }
+    if timed && state.actors.get(me).is_some_and(|actor| actor.was_cut) {
+        return unsupported("a wait with a time limit in a cleanup after a stop");
     }
     if state.others_could_go(&[me, who], Some(channel)) {
         return unsupported(CUT_BY_TIME);

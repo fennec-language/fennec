@@ -42,6 +42,9 @@ impl FnCx<'_> {
         self.needs_a_value("this `match` would look at", subject);
         let outer = std::mem::replace(&mut self.tail, wanted);
         self.track_place(subject);
+        if let Some(path) = crate::stmt::path(subject) {
+            self.track_union(&path, subject.span);
+        }
         let before = self.snapshot();
         let mut paths = Vec::new();
         let mut values = Vec::new();
@@ -265,7 +268,10 @@ impl FnCx<'_> {
                 if arm.pattern.holds_ref() {
                     self.error(
                         Diagnostic::new("`ref` names a field of the case it's in", arm.header()).with_help(
-                            "write it inside a case's parentheses, like `case .Button(ref clicks):`",
+                            ref_help(
+                                &arm.pattern,
+                                "write it inside a case's parentheses, like `case .Button(ref clicks):`",
+                            ),
                         ),
                     );
                 }
@@ -275,9 +281,10 @@ impl FnCx<'_> {
             if !args.iter().any(|arg| matches!(arg, Pattern::RefBind(_))) {
                 if arm.pattern.holds_ref() {
                     self.error(
-                        Diagnostic::new("`ref` names a field of the case it's in", arm.header()).with_help(
+                        Diagnostic::new("`ref` names a field of the case it's in", arm.header()).with_help(ref_help(
+                            &arm.pattern,
                             "write it right inside the case's parentheses, like `case .Button(ref clicks):`",
-                        ),
+                        )),
                     );
                 }
                 cases.push(None);
@@ -545,6 +552,11 @@ impl FnCx<'_> {
                     Type::Unknown => vec![Type::Unknown; patterns.len()],
                     other => {
                         let (message, help) = match other {
+                            Type::List(_) => (
+                                format!("this pattern is a tuple, but the value is {}", a(&other)),
+                                "write a list's items in square brackets, as `case [first, second]:`"
+                                    .to_owned(),
+                            ),
                             Type::Tuple(items) => (
                                 format!(
                                     "this pattern has {} parts, but the value has {}, so it can't match",
@@ -570,6 +582,7 @@ impl FnCx<'_> {
                     self.bind_pattern(pattern, item, span);
                 }
             }
+            Pattern::List { items, rest } => self.bind_items((items, *rest), &value, span),
             Pattern::Variant { name, dotted: false, args, .. } if name == "Ok" || name == "Err" => {
                 if !matches!(subject, Type::Result(..) | Type::Unknown) {
                     let message = format!("this is {}, not a result, so it has no `{name}` case", a(subject));
@@ -585,6 +598,36 @@ impl FnCx<'_> {
                     matches!(subject, Type::Result(..)) && !dotted && self.failure_side(name, &error);
                 self.bind_variant(pattern, if failure { &error } else { &value }, span);
             }
+        }
+    }
+
+    /// `["go", way]` or `[first, *more]`: each part bound to an item of the list, and the one with the
+    /// `*`, at `rest`, to a list of those the others leave. Over a `str | list[str]`, the list in it.
+    fn bind_items(&mut self, (items, rest): (&[Pattern], Option<usize>), value: &Type, span: Span) {
+        let list = listed(value).cloned();
+        let item = match &list {
+            Some(Type::List(item)) => item.as_ref().clone(),
+            _ => Type::Unknown,
+        };
+        if list.is_none() && value.is_known() {
+            let message = format!("this pattern is a list's items, but the value is {}", a(value));
+            let several = |members: &[Type]| members.iter().any(|member| matches!(member, Type::List(_)));
+            let help = match value.without_none() {
+                Type::Tuple(_) => "write a tuple's items in round brackets, as `case (first, second):`",
+                Type::Array(..) => "read an array's items by their places, as `cells[0]`",
+                Type::Named(name) if name == "Args" => {
+                    "make a list of the arguments first, as `match list(args):`"
+                }
+                Type::Union(members) if several(&members) => {
+                    "it can be more than one kind of list, which a `case` can't tell apart"
+                }
+                _ => "match it with one name, as `case value:`, or a value, as `case 3:`",
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
+        }
+        for (at, pattern) in items.iter().enumerate() {
+            let held = if rest == Some(at) { list.as_ref().unwrap_or(&Type::Unknown) } else { &item };
+            self.bind_pattern(pattern, held, span);
         }
     }
 
@@ -1002,6 +1045,7 @@ impl FnCx<'_> {
         let missing: Vec<String> = members
             .iter()
             .filter(|member| !covered.iter().any(|name| member_called(members, name) == Some(*member)))
+            .filter(|member| !matches!(member, Type::List(_)) || !self.covers(member, &unguarded))
             .map(ToString::to_string)
             .collect();
         if missing.is_empty() {
@@ -1037,6 +1081,7 @@ impl FnCx<'_> {
                 self.checker.program.type_info(&owner).is_some_and(|info| !info.def.cases.is_empty())
             }
             Type::Bool => held(true) && held(false),
+            list @ Type::List(_) => self.covers(&list, &unguarded),
             _ => false,
         }
     }
@@ -1294,8 +1339,69 @@ impl FnCx<'_> {
                 };
                 literal(true) && literal(false)
             }
+            Type::List(item) => self.covers_lists(item, patterns),
             _ => false,
         }
+    }
+
+    /// Whether `patterns` match every list of `item`s: one of each length, as `[]` and
+    /// `[first, *rest]` do between them.
+    fn covers_lists(&self, item: &Type, patterns: &[&Pattern]) -> bool {
+        let lists: Vec<(&[Pattern], Option<usize>)> = patterns
+            .iter()
+            .flat_map(|pattern| alternatives(pattern))
+            .filter_map(|pattern| match pattern {
+                Pattern::List { items, rest } => Some((items.as_slice(), *rest)),
+                _ => None,
+            })
+            .collect();
+        // Past the longest without a `*`, and once a `*` has something to take in every pattern
+        // that has one, a longer list is matched as this one is.
+        let fixed = lists.iter().filter(|(_, rest)| rest.is_none()).map(|(items, _)| items.len() + 1);
+        let before = lists.iter().filter_map(|(_, rest)| *rest).max().unwrap_or(0);
+        let after = lists.iter().filter_map(|(items, rest)| Some(items.len() - (*rest)? - 1)).max();
+        let longest = fixed.max().unwrap_or(0).max(before + after.unwrap_or(0));
+        (0..=longest).all(|length| {
+            let rows: Vec<Vec<&Pattern>> =
+                lists.iter().filter_map(|(items, rest)| of_length(items, *rest, length)).collect();
+            // One pattern takes them all, or several do that differ in one item, as `[True]` and
+            // `[False]` do.
+            rows.iter().any(|row| row.iter().all(|part| always_matches(part)))
+                || (0..length).any(|column| {
+                    let differing: Vec<&Pattern> = rows
+                        .iter()
+                        .filter(|row| {
+                            row.iter().enumerate().all(|(at, part)| at == column || always_matches(part))
+                        })
+                        .filter_map(|row| row.get(column).copied())
+                        .flat_map(alternatives)
+                        .collect();
+                    !differing.is_empty() && self.covers(item, &differing)
+                })
+        })
+    }
+}
+
+/// The pattern each item of a list of `length` is matched by, or nothing when the list has too many
+/// or too few for them.
+fn of_length(items: &[Pattern], rest: Option<usize>, length: usize) -> Option<Vec<&Pattern>> {
+    let Some(rest) = rest else { return (items.len() == length).then(|| items.iter().collect()) };
+    let taken = (length + 1).checked_sub(items.len())?;
+    let (before, after) = (items.get(..rest)?, items.get(rest + 1..)?);
+    Some(before.iter().chain(std::iter::repeat_n(&Pattern::Wildcard, taken)).chain(after).collect())
+}
+
+/// The list a pattern of a list's items matches in a value of type `ty`: the value itself, one that
+/// may be `None`, or the one list of a union.
+fn listed(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::List(_) => Some(ty),
+        Type::Optional(inner) => listed(inner),
+        Type::Union(members) => {
+            let mut lists = members.iter().filter(|member| matches!(member, Type::List(_)));
+            lists.next().filter(|_| lists.next().is_none())
+        }
+        _ => None,
     }
 }
 
@@ -1314,8 +1420,23 @@ fn always_matches(pattern: &Pattern) -> bool {
         Pattern::Wildcard | Pattern::Bind(_) | Pattern::RefBind(_) | Pattern::MutBind(_) => true,
         Pattern::Tuple(patterns) => patterns.iter().all(always_matches),
         Pattern::Or(patterns) => patterns.iter().any(always_matches),
-        Pattern::Literal(_) | Pattern::Variant { .. } => false,
+        Pattern::Literal(_) | Pattern::Variant { .. } | Pattern::List { .. } => false,
     }
+}
+
+/// What to do about a `ref` that names no field of its case: `otherwise`, or for an item of a list,
+/// how to change one.
+fn ref_help(pattern: &Pattern, otherwise: &'static str) -> &'static str {
+    fn in_list(pattern: &Pattern) -> bool {
+        match pattern {
+            Pattern::List { items, .. } => items.iter().any(Pattern::holds_ref),
+            Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) | Pattern::Or(parts) => {
+                parts.iter().any(in_list)
+            }
+            _ => false,
+        }
+    }
+    if in_list(pattern) { "change a list's item by its place, as `items[0] = value`" } else { otherwise }
 }
 
 /// The patterns a `case` tries: each alternative of `a | b`, or the one pattern.
@@ -1351,9 +1472,10 @@ fn place_root(expr: &Expr) -> Option<&str> {
 pub(crate) fn pattern_names(pattern: &Pattern) -> Vec<String> {
     match pattern {
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => vec![name.clone()],
-        Pattern::Variant { args: parts, .. } | Pattern::Tuple(parts) | Pattern::Or(parts) => {
-            parts.iter().flat_map(pattern_names).collect()
-        }
+        Pattern::Variant { args: parts, .. }
+        | Pattern::Tuple(parts)
+        | Pattern::List { items: parts, .. }
+        | Pattern::Or(parts) => parts.iter().flat_map(pattern_names).collect(),
         Pattern::Wildcard | Pattern::Literal(_) => Vec::new(),
     }
 }

@@ -398,6 +398,11 @@ impl Encode for Pattern {
             Pattern::Or(alternatives) => (5, alternatives).encode_tagged(to),
             Pattern::RefBind(name) => (6, name).encode_tagged(to),
             Pattern::MutBind(name) => (7, name).encode_tagged(to),
+            Pattern::List { items, rest } => {
+                to.tag(8);
+                items.encode(to);
+                rest.encode(to);
+            }
         }
     }
 }
@@ -418,6 +423,7 @@ impl Decode for Pattern {
             5 => Pattern::Or(Decode::decode(from)?),
             6 => Pattern::RefBind(Decode::decode(from)?),
             7 => Pattern::MutBind(Decode::decode(from)?),
+            8 => Pattern::List { items: Decode::decode(from)?, rest: Decode::decode(from)? },
             _ => return None,
         })
     }

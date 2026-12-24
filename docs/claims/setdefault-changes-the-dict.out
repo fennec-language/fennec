@@ -1,0 +1,5 @@
+{3: ["ant", "bee", "fly"], 4: ["wasp", "moth"]}
+{"mon": {"ann": 1, "bob": 2}, "tue": {"ann": 7}}
+1 {"ann": Bag(items=["rope"], weight=5)}
+{"a": {"b": [1, 2], "c": [3]}}
+["ant", "bee", "fly", "cat"] ["ant", "bee", "fly"]

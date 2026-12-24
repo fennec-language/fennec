@@ -1,0 +1,32 @@
+## Words grouped by their first letter, and counted by letter and length, each in one line.
+struct Walker:
+    steps: int
+
+struct Sign:
+    text: str
+
+struct Room:
+    name: str
+    thing: Walker | Sign
+
+def main(stdout: Stdout):
+    words = ["ash", "birch", "alder", "beech", "aspen", "cedar"]
+    mut groups: dict[str, list[str]] = {}
+    mut sizes: dict[str, dict[int, int]] = {}
+    for word in words:
+        letter = word[:1]
+        groups.setdefault(letter, []).append(word)
+        _ = sizes.setdefault(letter, {}).setdefault(len(word), 0)
+        sizes[letter][len(word)] += 1
+    for letter, group in groups.items():
+        stdout.print(letter, group, sizes[letter])
+
+    # A field's type is checked where it is, and changed there.
+    mut rooms = [Room("hall", Walker(steps=0)), Room("yard", Sign("keep out"))]
+    for ref room in rooms:
+        if room.thing is Walker:
+            room.thing.steps += 2
+            stdout.print(room.name, "walked", room.thing.steps)
+        else:
+            stdout.print(room.name, "says", room.thing.text)
+    stdout.print(rooms)

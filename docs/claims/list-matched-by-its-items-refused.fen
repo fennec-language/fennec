@@ -1,0 +1,15 @@
+# The cases of a `match` over a list have to take every length: `[first, *rest]` leaves the empty
+# list, and no number of cases with a fixed length takes them all.
+def first(words: list[str]) -> str:
+    match words:
+        case [word, *_]: return word
+    # error: this `match` doesn't handle
+
+def size(words: list[str]) -> str:
+    match words:
+        case []: return "none"
+        case [_]: return "one"
+    # error: this `match` doesn't handle
+
+def main(stdout: Stdout):
+    stdout.print(first(["a"]), size([]))

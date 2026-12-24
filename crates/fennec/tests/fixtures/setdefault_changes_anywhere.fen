@@ -1,0 +1,41 @@
+struct Pool:
+    slots: dict[str, list[int]]
+
+    def held(ref self, name: str) -> with list[int]:
+        self.slots.setdefault(name, []).append(0)
+        lend self.slots[name]
+        self.slots.setdefault(name, []).append(-1)
+
+def pairs(words: list[str]) -> Iterator[(str, int)]:
+    mut seen: dict[str, list[int]] = {}
+    for at, word in enumerate(words):
+        seen.setdefault(word, []).append(at)
+        yield (word, len(seen[word]))
+
+test "in a test":
+    mut found: dict[str, list[int]] = {}
+    found.setdefault("a", []).append(1)
+    assert found == {"a": [1]}
+
+def main(stdout: Stdout):
+    for word, count in pairs(["a", "b", "a"]):
+        stdout.print(word, count)
+    mut found: dict[str, list[int]] = {}
+    def note(word: str, ref into: dict[str, list[int]]):
+        into.setdefault(word, []).append(len(word))
+    note("abc", ref found)
+    note("abc", ref found)
+    stdout.print(found)
+    mut pool = Pool({})
+    with pool.held("x") as ref slot:
+        slot.append(5)
+    stdout.print(pool)
+    parts = parallel_groups(["x", "yy", "zz"])
+    stdout.print(parts)
+
+def parallel_groups(words: list[str]) -> list[dict[int, list[str]]]:
+    mut out = [dict[int, list[str]]() for _ in words]
+    for ref row in parallel(out):
+        for word in words:
+            row.setdefault(len(word), []).append(word)
+    return out

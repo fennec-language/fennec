@@ -4,6 +4,9 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`case ["go", way]:` matches a list by its items,** as in Python, with `*rest` or `*_` for those the others leave. `case []:` and `case [first, *rest]:` take every list between them.
+- **`if room.thing is Walker:` narrows a field,** as it does a name: `room.thing.step()` works inside, and after `if room.thing is Walker: return` it's what's left. A `match` over a field narrows it too, and a union's `with` source can be called on one.
+- **`groups.setdefault(key, []).append(item)` adds to the list in the dict,** where it was refused. So does any change on a line that starts with `setdefault`, as `rows.setdefault(day, {})[name] = 1`.
 - **A `parallel` loop can't read what it changes through a `ref` name for it,** as `for ref size in parallel(all):` with `world.sizes` read inside, where `all` is a `ref` to that. It stopped the build with an internal error.
 - **A generator that fails partway passes its failure up from wherever it's held:** `zip(names, (line.strip() for line in lines))` ended the loop there with nothing said, and `enumerate(readers[0])` stopped the build.
 - **`(None, 2) == pair` is right where `pair` is an `(int?, int)`:** two values that were both `(None, 2)` were said to differ, and so were lists of `None` beside a `list[int?]`, when one of them had its type worked out. And `kept: (int?, int) = pair` can be used where `pair` is a `(None, 2)`, and `kept: (int?, list[str?]) = (1, words)` where `words` is a `list[str]`: those stopped the build.

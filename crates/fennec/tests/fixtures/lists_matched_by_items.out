@@ -1,0 +1,17 @@
+nothing
+go north
+take key from chest
+take all of ["key", "from", "here"]
+take all of ["a", "b"]
+ends
+a to last
+only hm
+a .. 2 ["b", "c"] .. d
+10
+none right first left first
+307 4 -1
+an x text q empty
+none none and 2 3 and none None and none [1]
+a [False] b! other
+0 1 2 3
+[1, 2, 3, 1] [2, 3]

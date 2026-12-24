@@ -914,8 +914,10 @@ pub(crate) enum NarrowWay {
     /// Each item of a list of both, grown in a `for ref` loop, and grown again where `is` narrows
     /// it to a `Crate{id}`.
     ForRef,
-    /// Grown as a struct's field, which `is` doesn't narrow.
+    /// Grown as a struct's field, by the union's own `grow`.
     Field,
+    /// As `Is`, with the shape in a struct's field.
+    FieldIs,
     /// Narrowed, by `is` and by what it's given, and given by `ref` to a function taking the member.
     RefMember,
     /// Narrowed by `is` and given by `ref` to a function taking the union, which grows it and gives
@@ -927,7 +929,7 @@ pub(crate) enum NarrowWay {
 }
 
 /// Every `NarrowWay`.
-pub(crate) const NARROW_WAYS: [NarrowWay; 10] = [
+pub(crate) const NARROW_WAYS: [NarrowWay; 11] = [
     NarrowWay::Given,
     NarrowWay::Is,
     NarrowWay::Left,
@@ -935,6 +937,7 @@ pub(crate) const NARROW_WAYS: [NarrowWay; 10] = [
     NarrowWay::Matched,
     NarrowWay::ForRef,
     NarrowWay::Field,
+    NarrowWay::FieldIs,
     NarrowWay::RefMember,
     NarrowWay::RefUnion,
     NarrowWay::RefUnionGrown,

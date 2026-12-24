@@ -1,0 +1,23 @@
+error: this pattern is a list's items, but the value is a (int, int)
+ --> examples/errors/list_pattern_on_something_else.fen:3:9
+  |
+3 |         case [low, high]: return high - low
+  |         ^^^^^^^^^^^^^^^^^
+  |
+  = help: write a tuple's items in round brackets, as `case (first, second):`
+
+error: this pattern is a list's items, but the value is a str
+ --> examples/errors/list_pattern_on_something_else.fen:8:9
+  |
+8 |         case [letter, *_]: return letter
+  |         ^^^^^^^^^^^^^^^^^^
+  |
+  = help: match it with one name, as `case value:`, or a value, as `case 3:`
+
+error: this pattern is a list's items, but the value is an Args
+  --> examples/errors/list_pattern_on_something_else.fen:13:9
+   |
+13 |         case ["go", way]: stdout.print(way)
+   |         ^^^^^^^^^^^^^^^^^
+   |
+   = help: make a list of the arguments first, as `match list(args):`

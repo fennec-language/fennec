@@ -1,0 +1,35 @@
+error Nope:
+    why: str
+
+struct Transaction:
+    log: str
+
+struct Lite:
+    name: str
+
+    def transaction(self) -> with Transaction fails Nope:
+        lend Transaction(log=f"lite {self.name}") except:
+            pass
+
+struct Postgres:
+    host: str
+
+    def transaction(self) -> with Transaction fails Nope:
+        lend Transaction(log=f"pg {self.host}") except:
+            pass
+
+type Store = Lite | Postgres
+
+struct Holder:
+    db: Store
+
+struct App:
+    holder: Holder
+
+def used(app: App) -> str fails Nope:
+    with app.holder.db.transaction()? as tx:
+        return tx.log
+    return ""
+
+def main(stdout: Stdout) fails Nope:
+    stdout.print(used(App(Holder(Lite("a"))))?, used(App(Holder(Postgres("h"))))?)

@@ -215,6 +215,9 @@ The same goes for optional keys and set items. <!-- claim: same-goes-for-optiona
 
 A `match` takes every value of what it's over, or it's a compile error that says what's left: each case of an enum, an error or a union, both of a bool, and for a number, text, a tuple, an optional or a struct, a case that takes anything, as `case _:` or `case other:` does. <!-- claim: match-takes-every-value-what -->
 A case with `if` might not be taken, so it covers nothing. <!-- claim: case-with-if-might-not -->
+`case ["go", way]:` takes a list of just that many items, each fitting its own pattern, as in Python. <!-- claim: case-go-way-takes-list -->
+One `*rest` among them takes the items the others leave, in a list of its own, and `*_` leaves them without a name. <!-- claim: one-rest-among-them-takes -->
+So `case []:` and `case [first, *rest]:` take every list between them. <!-- claim: so-case-case-first-rest -->
 
 A generator is used once. <!-- claim: generator-used-once -->
 Passing it to a function that loops over it is its one use, and any use after that, on every way the code can go, is a compile error. <!-- claim: passing-function-loops-over-one -->
@@ -1021,10 +1024,11 @@ def report(shapes: list[Shape], stdout: Stdout):
 - A union mixes types that already exist, and an `enum` defines new cases. <!-- claim: union-mixes-types-already-exist -->
   Each value is held in place with its member's tag, never boxed. <!-- claim: each-value-held-in-place -->
 - `if x is Circle:` narrows `x` inside the block, and `match` handles each member, checked for exhaustiveness: a case naming a member, as `case Circle(radius=_):`, narrows the subject to it inside the case. <!-- claim: if-x-is-circle-narrows -->
+  A field is narrowed as a name is, so `if room.thing is Walker: room.thing.step()` works, until something on the way might have changed it. <!-- claim: field-narrowed-as-name-is -->
   After `if x is Circle: return`, `x` is what's left, the other members, and can be given where a union of just those goes. <!-- claim: after-if-x-is-circle -->
   A method every member has is the union's too, and runs the one of the type the value holds. <!-- claim: method-every-member-union-too -->
   A `with` source every member has is the union's too, and runs the source of the type the value holds: the `with` is built once for each member. <!-- claim: with-source-every-member-union -->
-  Called on a field holding the union, which `is` doesn't narrow, it's a compile error that says to name it first. <!-- claim: called-field-holding-union-which -->
+  Called on what `is` can't narrow, as the item of a list in `apps[0].store.opened()`, it's a compile error that says to name it first. <!-- claim: called-what-is-cant-narrow -->
 - `None` is never a member: `str | None` is an error whose fix writes `str?`, and an optional union is `(A | B)?`. <!-- claim: none-never-member-str-none -->
 - An optional of an optional, `T??`, forms only through generics, as `pop()` on a `list[int?]` gives, and never collapses into a `T?`: a `None` inside stays apart from nothing there. <!-- claim: optional-optional-t-forms-only -->
   Writing one by hand, anywhere a type goes, is a compile error that shows an enum naming each kind of nothing. <!-- claim: writing-one-hand-anywhere-type -->
@@ -1427,6 +1431,9 @@ user = found else return f"Nobody here is called {name}."
   A tuple kept under one name has its brackets, `point = (3, 4)`, since `point = 3, 4` is easy to write by mistake. <!-- claim: tuple-kept-under-one-name -->
 - `items * n` gives a new list of the items `n` times over, so `[0] * 100` is a hundred zeros. <!-- claim: items-n-gives-new-list -->
   Each is a copy of its own, so `[[0] * 3] * 2` is a grid whose rows change on their own. <!-- claim: each-copy-own-0-3 -->
+- `groups.setdefault(key, []).append(item)` adds to the list in the dict, as in Python, which puts the `[]` there first when the key is missing. <!-- claim: groups-setdefault-key-append-item -->
+  So a line that starts with `setdefault` changes the dict's own value, by a method, an item or a field of it. <!-- claim: so-line-starts-with-setdefault -->
+  Anywhere else `setdefault` gives a copy, as every call does, so changing what it gives there is a compile error. <!-- claim: anywhere-else-setdefault-gives-copy -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
   A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->

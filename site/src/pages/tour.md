@@ -450,6 +450,24 @@ def kind(shape: Shape) -> str:
 
 The leading dot marks an enum case, and it's required when the type is known. You only write the enum's name if the type isn't known where you write it.
 
+A list is matched by its items, and `*rest` takes the ones the others leave:
+
+<!-- runs as:
+def main(stdout: Stdout):
+    for line in ["go north", "take rope lamp", "", "sing"]:
+        stdout.print(told(line.split()))
+-->
+```fennec
+def told(words: list[str]) -> str:
+    match words:
+        case ["go", way]: return f"you go {way}"
+        case ["take", *things]: return f"you take {len(things)} things"
+        case []: return "say something"
+        case [word, *_]: return f"you can't {word}"
+```
+
+`case []:` and `case [word, *_]:` take every list between them, so nothing is left out.
+
 ## Unions
 
 A union mixes types that already exist, where an `enum` defines new cases. Each value is held in place with its member's tag, never boxed.
@@ -486,6 +504,7 @@ def report(shapes: list[Shape], stdout: Stdout):
 ```
 
 - `if x is Circle:` narrows `x` inside the block, and `match` handles each member, checked for exhaustiveness. A method every member has is the union's too.
+- A field is narrowed as a name is: `if room.thing is Walker: room.thing.step()`.
 - `None` is never a member: `str | None` is an error whose fix writes `str?`, and an optional union is `(A | B)?`.
 - Failures stay separate: a function that can fail returns `-> T fails E`, never `-> T | E`.
 
@@ -632,6 +651,7 @@ def main(stdout: Stdout):
 - Python's looping builtins come along: `sum`, `min`, `max`, `any`, `all`, `sorted`, `enumerate`, `zip`, `range`. `len(xs)` and `abs(x)` are builtins too, and other questions about one value are methods.
 - A `dict` keeps insertion order, so looping over it gives the same order every time.
 - `d.get(key)` returns an optional, and a fallback reads the way it does anywhere else: `d.get(key) else 0`.
+- Things are grouped in one line: `groups.setdefault(key, []).append(item)` puts the `[]` in when the key is missing, then adds to the list in the dict.
 - A struct works as a dict key with nothing to write. It hashes all its fields.
 - A loop can change items, but not how many there are. Adding and removing happen outside it.
 

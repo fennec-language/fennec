@@ -1,0 +1,110 @@
+enum Color:
+    Red
+    Blue
+
+struct Bag:
+    items = list[int]()
+
+    def put(ref self, item: int) -> int:
+        self.items.append(item)
+        return len(self.items)
+
+struct Index:
+    groups = dict[str, list[str]]()
+    bags = dict[int, Bag]()
+
+    def add(ref self, word: str):
+        self.groups.setdefault(word[:1], []).append(word)
+
+    def bag(ref self, at: int, item: int) -> int:
+        return self.bags.setdefault(at, Bag()).put(item)
+
+def group[K, V](pairs: list[(K, V)]) -> dict[K, list[V]]:
+    mut out: dict[K, list[V]] = {}
+    for key, value in pairs:
+        out.setdefault(key, []).append(value)
+    return out
+
+def key_of(stdout: Stdout, k: str) -> str:
+    stdout.print(f"key {k}")
+    return k
+
+def value_of(stdout: Stdout, value: int) -> int:
+    stdout.print(f"value {value}")
+    return value
+
+def fresh(stdout: Stdout) -> list[int]:
+    stdout.print("fresh")
+    return []
+
+def main(stdout: Stdout):
+    mut groups: dict[str, list[str]] = {}
+    for word in ["apple", "avocado", "bean", "beet", "cherry"]:
+        groups.setdefault(word[:1], []).append(word)
+    stdout.print(groups)
+    mut seen: dict[int, set[int]] = {}
+    seen.setdefault(1, set()).add(4)
+    seen.setdefault(1, set()).add(4)
+    seen.setdefault(2, set()).add(5)
+    stdout.print(seen)
+    mut nested: dict[str, dict[str, int]] = {}
+    nested.setdefault("a", {})["b"] = 3
+    nested.setdefault("a", {})["b"] += 4
+    nested.setdefault("c", {})["d"] = 1
+    stdout.print(nested)
+    mut deep: dict[str, dict[int, list[int]]] = {}
+    deep.setdefault("x", {}).setdefault(3, []).append(1)
+    deep.setdefault("x", {}).setdefault(3, []).append(2)
+    deep.setdefault("y", {}).setdefault(3, []).append(3)
+    stdout.print(deep)
+    mut index = Index()
+    index.add("one")
+    index.add("only")
+    index.add("two")
+    stdout.print(index)
+    stdout.print(index.bag(1, 2), index.bag(1, 3), index.bag(4, 5))
+    index.bags.setdefault(9, Bag()).items.append(3)
+    stdout.print(index.bags)
+    mut rows: list[dict[str, list[int]]] = [{}, {}]
+    for i in range(4):
+        rows[i % 2].setdefault("k", []).append(i)
+    stdout.print(rows)
+    stdout.print(group([("a", 1), ("b", 2), ("a", 3)]), group([(1.5 > 1, "x")]))
+    mut colors: dict[Color, list[int]] = {}
+    colors.setdefault(.Red, []).append(1)
+    colors.setdefault(.Blue, []).append(2)
+    colors.setdefault(.Red, []).append(3)
+    stdout.print(colors)
+    mut bytes_by: dict[u8, list[int]] = {}
+    bytes_by.setdefault(200, []).append(1)
+    stdout.print(bytes_by)
+    mut by: dict[int | str, list[int]] = {}
+    by.setdefault(1, []).append(1)
+    by.setdefault("a", []).append(2)
+    stdout.print(by)
+    mut named: dict[str, list[int]] = {}
+    named.setdefault("q", default=[7]).append(8)
+    named.setdefault("q", default=[7]).append(9)
+    stdout.print(named)
+    last = named.setdefault("q", []).pop()
+    stdout.print(last, named)
+    mut order: dict[str, list[int]] = {}
+    order.setdefault(key_of(stdout, "z"), fresh(stdout)).append(value_of(stdout, 5))
+    order.setdefault(key_of(stdout, "z"), fresh(stdout)).append(value_of(stdout, 6))
+    stdout.print(order)
+    match last:
+        case 9: order.setdefault("m", []).append(1)
+        case _: order.setdefault("n", []).append(1)
+    if last == 9:
+        order.setdefault("o", []).append(1)
+    stdout.print(order)
+    shared counts = dict[str, list[int]]()
+    lock ref counts:
+        counts.setdefault("a", []).append(1)
+        counts.setdefault("a", []).append(2)
+    stdout.print(counts)
+    order.setdefault("z", []).sort(reverse=True)
+    order.setdefault("z", []).clear()
+    stdout.print(order)
+    kept = order.setdefault("z", [])
+    stdout.print(kept, order.setdefault("new", [4]))

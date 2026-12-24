@@ -216,7 +216,10 @@ impl Renamer<'_> {
                     self.pattern(arg);
                 }
             }
-            Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+            Pattern::Variant { args, .. }
+            | Pattern::Tuple(args)
+            | Pattern::List { items: args, .. }
+            | Pattern::Or(args) => {
                 for arg in args {
                     self.pattern(arg);
                 }

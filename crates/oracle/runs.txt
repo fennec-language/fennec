@@ -27,6 +27,7 @@ collections.fen
 collections_equality.fen
 collections_more.fen
 columns.fen
+commands.fen
 comprehensions_native.fen
 constant_functions.fen
 constants_kept.fen
@@ -80,6 +81,7 @@ functions_passed.fen
 functions_shown.fen
 functions_taken_out.fen
 generic_types_as_plain_ones.fen
+group_words.fen
 ids_of_anything.fen
 library_types_saved.fen
 game.fen

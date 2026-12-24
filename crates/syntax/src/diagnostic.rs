@@ -68,7 +68,7 @@ pub enum Also {
     FirstUse,
     /// Where a name read too early is given its value.
     GivenValue,
-    /// Where a field path checked for `None` might have changed since.
+    /// Where a field path checked for `None`, or for its type, might have changed since.
     Changed,
 }
 

@@ -150,18 +150,10 @@ error: `Deque` takes 0 values
    |
    = help: write `Deque.of(items)` for one made from a list
 
-error: `append` changes it, so call it on something held in a mut name, like `items.append(...)`
-  --> examples/errors/python_spellings.fen:21:5
-   |
-21 |     groups.setdefault(3, []).append("fox")
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = help: `setdefault` gives a copy: put the value in first, as `if key not in groups: groups[key] = []`, then change it there, as `groups[key].append(item)`
-
 error: JSON can't hold a T
-  --> examples/errors/python_spellings.fen:24:12
+  --> examples/errors/python_spellings.fen:22:12
    |
-24 |     return json.dumps(value)
+22 |     return json.dumps(value)
    |            ^^^^^^^^^^^^^^^^^
    |
    = help: say what `T` can be, as `T: Serializable`

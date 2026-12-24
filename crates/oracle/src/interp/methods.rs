@@ -905,7 +905,7 @@ impl Interp {
 
 /// A method that changes a list, dict or set where it is, needing nothing but the value: what it
 /// gives back, or `None` for one that isn't.
-fn changed_in_place(
+pub(crate) fn changed_in_place(
     value: &mut Value,
     name: &str,
     args: &mut Vec<Value>,

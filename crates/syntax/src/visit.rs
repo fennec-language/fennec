@@ -244,7 +244,10 @@ fn bound_pattern<S: std::hash::BuildHasher>(pattern: &Pattern, bound: &mut HashS
         Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => {
             bound.insert(name.clone());
         }
-        Pattern::Variant { args: patterns, .. } | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+        Pattern::Variant { args: patterns, .. }
+        | Pattern::Tuple(patterns)
+        | Pattern::List { items: patterns, .. }
+        | Pattern::Or(patterns) => {
             for pattern in patterns {
                 bound_pattern(pattern, bound);
             }
@@ -946,7 +949,10 @@ fn expr(value: &mut Expr, change: &mut dyn FnMut(&mut Expr)) {
 fn pattern(pattern: &mut Pattern, change: &mut dyn FnMut(&mut Expr)) {
     match pattern {
         Pattern::Literal(value) => expr(value, change),
-        Pattern::Variant { args, .. } | Pattern::Tuple(args) | Pattern::Or(args) => {
+        Pattern::Variant { args, .. }
+        | Pattern::Tuple(args)
+        | Pattern::List { items: args, .. }
+        | Pattern::Or(args) => {
             for arg in args {
                 self::pattern(arg, change);
             }

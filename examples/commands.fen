@@ -1,0 +1,34 @@
+## A game's commands, read by their words: a `case` takes a list by its items.
+struct Player:
+    room: str
+    bag: list[str]
+
+    def told(ref self, line: str) -> str:
+        match line.lower().split():
+            case ["go", way] | ["walk", way]:
+                self.room = f"{way} room"
+                return f"you go {way}"
+            case ["take", *things] if len(things) > 0:
+                self.bag = self.bag + things
+                return f"you have {", ".join(self.bag)}"
+            case ["drop", thing] if thing in self.bag:
+                self.bag.discard(thing)
+                return f"you drop the {thing}"
+            case ["put", thing, "in", *_, place]: return f"the {thing} doesn't fit in the {place}"
+            case []: return "say something"
+            case [word, *rest]: return f"you can't {word} here ({len(rest)} more words)"
+
+def main(stdout: Stdout):
+    mut player = Player(room="start", bag=[])
+    lines = [
+        "go north",
+        "take lamp rope",
+        "drop lamp",
+        "put rope in the old chest",
+        "",
+        "sing",
+        "walk east",
+    ]
+    for line in lines:
+        stdout.print(player.told(line))
+    stdout.print(player)

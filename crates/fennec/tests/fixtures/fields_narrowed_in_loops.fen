@@ -1,0 +1,94 @@
+struct Walker:
+    steps = 0
+    seen = list[int]()
+
+    def step(ref self, by: int) -> int:
+        self.steps += by
+        self.seen.append(by)
+        return self.steps
+
+struct Tower:
+    height: int
+
+struct Pond:
+    depth: float
+
+type Thing = Walker | Tower | Pond
+
+struct Room:
+    name: str
+    thing: Thing
+    spare: Thing? = None
+
+struct House:
+    rooms: list[Room]
+    hall: Room
+
+    def go(ref self) -> str:
+        if self.hall.thing is Walker:
+            _ = self.hall.thing.step(5)
+            self.hall.thing.seen[0] = 9
+            return f"{self.hall.thing}"
+        return "none"
+
+def tall(tower: Tower) -> int:
+    return tower.height
+
+def some(thing: Tower | Pond) -> str:
+    return match thing:
+        case Tower(height): f"t{height}"
+        case Pond(depth): f"p{depth}"
+
+def kinds(room: Room) -> str:
+    if room.thing is Walker: return "w"
+    return some(room.thing)
+
+def matched(room: Room) -> str:
+    return match room.thing:
+        case Walker(): f"w{room.thing.steps}"
+        case Tower(): f"t{room.thing.height}"
+        case _: f"p{room.thing.depth}"
+
+def spare(room: Room) -> str:
+    if room.spare is not None and room.spare is Tower: return f"spare {room.spare.height}"
+    if room.spare is None: return "no spare"
+    return "spare"
+
+def poke(ref room: Room):
+    room.thing = Pond(0.5)
+
+def bump(ref walker: Walker):
+    walker.steps += 100
+
+def main(stdout: Stdout):
+    mut house = House([Room("a", Tower(4)), Room("b", Pond(2.5), Tower(1))], Room("hall", Walker()))
+    stdout.print(house.go())
+    for room in house.rooms:
+        stdout.print(kinds(room), matched(room), spare(room))
+    for ref room in house.rooms:
+        if room.thing is Tower:
+            room.thing.height += 1
+            room.thing = Walker(steps=room.thing.height)
+        else:
+            stdout.print("not a tower", room.name)
+    stdout.print(house.rooms)
+    if house.hall.thing is Walker:
+        bump(ref house.hall.thing)
+    stdout.print(house.hall.thing)
+    mut hall = house.hall
+    while hall.thing is Walker:
+        if hall.thing.step(50) > 200:
+            hall.thing = Tower(1)
+    stdout.print(hall)
+    if not (hall.thing is Tower): return
+    stdout.print(tall(hall.thing), hall.thing.height if hall.thing is Tower else 0)
+    towers = [room.thing.height for room in house.rooms if room.thing is Tower]
+    walkers = [room.thing.steps for room in house.rooms if room.thing is Walker]
+    stdout.print(towers, walkers)
+    if house.hall.thing is not Walker:
+        stdout.print("no")
+    elif house.hall.thing.steps > 3 and house.hall.thing is Walker:
+        stdout.print("yes", house.hall.thing.seen)
+    copy = house.hall.thing
+    if copy is Walker:
+        stdout.print(copy.steps)

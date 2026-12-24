@@ -1,0 +1,8 @@
+you go north
+you have lamp, rope
+you drop the lamp
+the rope doesn't fit in the chest
+say something
+you can't sing here (0 more words)
+you go east
+Player(room="east room", bag=["rope"])

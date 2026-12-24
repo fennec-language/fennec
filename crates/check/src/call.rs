@@ -1127,8 +1127,17 @@ impl FnCx<'_> {
         if let Some(missing) = members.iter().find(|member| !self.has_method(member, call.method)) {
             let message =
                 format!("{} has no method `{}`, so {} doesn't either", a(missing), call.method, a(&union));
+            let having = members.iter().find(|member| self.has_method(member, call.method));
+            if let Some((help, at)) =
+                having.and_then(|member| self.asked_again(call.object, &member.to_string()))
+            {
+                let problem = Diagnostic::new(message, call.object.span.to(call.span))
+                    .with_help(help)
+                    .also_at_the(fennec_syntax::Also::Changed, at);
+                return self.unusable(problem, call.args);
+            }
             let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
-            let help = match members.iter().find(|member| self.has_method(member, call.method)) {
+            let help = match having {
                 Some(other) => {
                     let narrowed = match (named, other) {
                         // `is` can't ask for one that takes types in brackets.
@@ -1209,11 +1218,13 @@ impl FnCx<'_> {
                 _ => None,
             })
             .collect();
-        if let (ExprKind::Name(path), Some(members)) = (&call.object.kind, types) {
+        // A name, or a field reached from one, as `holder.db`: what `is` narrows.
+        let path = path(call.object).filter(|path| !path.contains(['@', '[']));
+        if let (Some(path), Some(members)) = (&path, types) {
             return UnionSource::Dispatched(crate::union_sources::Dispatch { path: path.clone(), members });
         }
         // A member that's a generic type's, as `Box[int]`, isn't one `is` names.
-        let (message, help) = if let ExprKind::Name(held) = &call.object.kind {
+        let (message, help) = if let Some(held) = &path {
             (
                 format!(
                     "`{}` is a `with` source each type in {} has, and which one runs can't be chosen as the program runs yet",
@@ -1225,9 +1236,11 @@ impl FnCx<'_> {
                 ),
             )
         } else {
-            let written = fennec_syntax::dotted(call.object);
-            let last = written.as_deref().and_then(|path| path.rsplit('.').next()).unwrap_or("held");
-            let whole = written.as_deref().unwrap_or("...");
+            let last = match &call.object.kind {
+                ExprKind::Attr { name, .. } => name.as_str(),
+                _ => "held",
+            };
+            let whole = fennec_syntax::short_text(call.object).unwrap_or_else(|| "...".to_owned());
             (
                 format!(
                     "`{}` is a `with` source each type in {} has, called on what `is` can't narrow",

@@ -892,6 +892,26 @@ fn deep_nesting_checks_in_no_time() {
     }
 }
 
+/// Types that hold each other took the square of how many there are to check, or worse: 600 in a ring
+/// saved as JSON took 12 s with optimizations, and minutes without.
+#[test]
+fn many_types_that_hold_each_other_check_in_no_time() {
+    let many = 150;
+    let types: String = (0..many)
+        .map(|at| {
+            let (next, far) = ((at + 1) % many, (at * 5 + 2) % many);
+            format!("struct S{at}:\n    next: list[S{next}]\n    far: dict[str, S{far}]\n\n")
+        })
+        .collect();
+    let program = format!(
+        "from std import json\n\n{types}def main(stdout: Stdout):\n    \
+         stdout.print(json.dumps(S0(next=[], far={{}})))\n"
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(problems(&program), Vec::<String>::new());
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
 /// A function inside another sees what's above it, so one written below it "doesn't exist" there.
 #[test]
 fn a_function_inside_another_is_called_only_below_it() {

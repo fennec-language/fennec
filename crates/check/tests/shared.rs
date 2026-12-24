@@ -451,6 +451,21 @@ fn a_nested_function_calling_a_captured_value_takes_what_it_takes() {
     assert_eq!(locking(in_a_list), ["`later` waits on `Clock.sleep` while `held` is locked @ later()"]);
 }
 
+/// Whether a type holds a function value is kept once it's asked, and types that hold each other are
+/// looked inside together: looking in `Room` first finds none in `Door`, whose `Room` it's already in,
+/// and that isn't what a `Door` holds.
+#[test]
+fn a_function_value_is_found_through_types_that_hold_each_other() {
+    let program = "struct Room:\n    doors: list[Door]\n    work: () -> nothing\n\n\
+        struct Door:\n    rooms: list[Room]\n\ndef nap(clock: Clock):\n    clock.sleep(1s)\n\n\
+        def serve(stdout: Stdout, clock: Clock):\n    shared scores = Account()\n    \
+        room = Room(doors=[], work=() => nap(clock))\n    door = Door(rooms=[room])\n    \
+        def first():\n        stdout.print(len(room.doors))\n    \
+        def later():\n        for held in door.rooms:\n            held.work()\n    \
+        first()\n    lock scores as held:\n        later()\n        _ = held\n";
+    assert_eq!(locking(program), ["`later` waits on `Clock.sleep` while `held` is locked @ later()"]);
+}
+
 const NAP: &str = "def nap(clock: Clock):\n    clock.sleep(1s)\n\n";
 const RUN: &str = "def run(job: () -> nothing):\n    job()\n\n";
 const APPLY: &str = "def apply(scores: shared Account, job: () -> nothing):\n    lock scores as held:\n        job()\n        _ = held\n\n";

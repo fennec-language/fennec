@@ -5,7 +5,7 @@
 //! cycle are checked again until their errors stop growing.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, StmtKind, TestDef};
 
@@ -572,6 +572,9 @@ pub(crate) struct Checker {
     /// The standard library's types that save by their fields, and those that only load, worked out
     /// when first asked.
     library_saved: Option<(BTreeSet<String>, BTreeSet<String>)>,
+    /// Whether each type holds a function value, by its name, once one's asked about: see
+    /// [`Checker::holds_function_value`].
+    pub(crate) hold_functions: HashMap<String, bool>,
     /// Each constant's type, once worked out. `None` while its value is being checked.
     pub(crate) const_types: BTreeMap<String, Option<Type>>,
     /// The functions being checked, innermost last.
@@ -774,6 +777,7 @@ impl Checker {
             native_json_bodies: BTreeSet::new(),
             saved_types: BTreeSet::new(),
             library_saved: None,
+            hold_functions: HashMap::new(),
             const_types: BTreeMap::new(),
             checking: Vec::new(),
             revisit: BTreeSet::new(),

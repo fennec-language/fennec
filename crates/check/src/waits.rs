@@ -15,6 +15,7 @@ use fennec_syntax::{CompKind, Diagnostic, Expr, ExprKind, Span};
 
 use crate::checker::Checker;
 use crate::function::{FnCx, Origin};
+use crate::shared::Looked;
 use crate::types::Type;
 
 /// What a function waits on that calls a function value it can't follow: one held in a list or a
@@ -637,7 +638,7 @@ impl Checker {
             let own = || ty.method_owner().is_some_and(|name| checker.program.method(name, "str").is_some());
             if checker.program.is_shared(ty) { Some(true) } else { own().then_some(false) }
         };
-        let mut shared = self.type_holds(&ty, &shows, &mut Vec::new());
+        let mut shared = self.type_holds(&ty, &shows, &mut Looked::default());
         for child in self.held_in(&ty) {
             shared |= self.shown_inside(child, params);
         }

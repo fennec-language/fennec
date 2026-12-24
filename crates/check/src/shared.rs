@@ -4,6 +4,8 @@
 //! what it writes. Assigning a handle gives another name for the same cell. A `shared` value holds
 //! plain values and `Id`s, never itself, and none lives at the top of a file.
 
+use std::collections::{HashMap, HashSet};
+
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Span, Stmt, StmtKind, TypeDef, TypeExpr, WithName};
 
 use crate::checker::Checker;
@@ -19,9 +21,24 @@ struct Held {
     /// The type each `shared` value it reaches holds, by its name.
     shared: Vec<String>,
     /// Each type it reaches inside a `shared` value, by its name, with the first it's inside.
-    inside: Vec<(String, Type)>,
+    inside: HashMap<String, Type>,
     /// The types looked inside, and whether that was inside a `shared` value.
-    seen: Vec<(Type, bool)>,
+    seen: HashSet<(Type, bool)>,
+    /// Those an earlier look found nothing in.
+    empty: HashSet<(Type, bool)>,
+}
+
+/// The types [`Checker::type_holds`] has looked inside, each by its name: whether one holds what's
+/// looked for in its fields, whatever its arguments are. One still being looked inside counts as
+/// holding none, as it's the same type again.
+#[derive(Default)]
+pub(crate) struct Looked {
+    /// What each type holds.
+    names: HashMap<String, bool>,
+    /// Those of them this look found.
+    now: Vec<String>,
+    /// Whether it met a type that isn't worked out yet, which may turn out to hold some.
+    unsure: bool,
 }
 
 /// How deep a type's arguments nest before what's in them isn't looked for a cycle.
@@ -64,21 +81,39 @@ impl Program {
 impl Checker {
     /// Whether a value of this type holds a function value, an arrow function or a parameter's, in
     /// it or anything inside it: a list of them, an optional one, a struct's field.
-    pub(crate) fn holds_function_value(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
-        self.type_holds(ty, &|_, ty| matches!(ty, Type::Arrow(..)).then_some(true), seen)
+    ///
+    /// It's asked of every local a nested function reads, so each type is looked inside once.
+    pub(crate) fn holds_function_value(&mut self, ty: &Type) -> bool {
+        let mut looked = Looked { names: std::mem::take(&mut self.hold_functions), ..Looked::default() };
+        let function = |_: &Checker, ty: &Type| matches!(ty, Type::Arrow(..)).then_some(true);
+        let found = self.type_holds(ty, &function, &mut looked);
+        // One that holds itself was taken to hold none while it was looked inside, so where the look
+        // found some, only the types it found them in are known.
+        if found || looked.unsure {
+            for name in &looked.now {
+                if looked.names.get(name) == Some(&false) {
+                    looked.names.remove(name);
+                }
+            }
+        }
+        // A field's default can ask this too, while it's worked out.
+        looked.names.extend(std::mem::take(&mut self.hold_functions));
+        self.hold_functions = looked.names;
+        found
     }
 
     /// Whether a value of this type is or holds a `shared` value, as written, `shared T`, or as
     /// lowering declares one, in it or anything inside it.
-    pub(crate) fn shows_shared(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
-        self.type_holds(ty, &|checker, ty| checker.program.is_shared(ty).then_some(true), seen)
+    pub(crate) fn shows_shared(&mut self, ty: &Type) -> bool {
+        let shared = |checker: &Checker, ty: &Type| checker.program.is_shared(ty).then_some(true);
+        self.type_holds(ty, &shared, &mut Looked::default())
     }
 
     /// `holds_function_value`, or a function named as a value, whose type is its own.
     pub(crate) fn holds_a_function(&mut self, ty: &Type) -> bool {
         let function =
             |_: &Checker, ty: &Type| matches!(ty, Type::Arrow(..) | Type::Function(_)).then_some(true);
-        self.type_holds(ty, &function, &mut Vec::new())
+        self.type_holds(ty, &function, &mut Looked::default())
     }
 
     /// Whether a value of this type is or holds a `shared T`. A function that takes or gives back
@@ -88,7 +123,7 @@ impl Checker {
             Type::Arrow(..) => Some(false),
             _ => crate::lock::held(ty).map(|_| true),
         };
-        self.type_holds(ty, &shared, &mut Vec::new())
+        self.type_holds(ty, &shared, &mut Looked::default())
     }
 
     /// Whether a value of this type is or holds a channel's end.
@@ -96,45 +131,51 @@ impl Checker {
         let end = |checker: &Checker, ty: &Type| {
             (checker.handle_of(ty) == Some(Handle::ChannelEnd)).then_some(true)
         };
-        self.type_holds(ty, &end, &mut Vec::new())
+        self.type_holds(ty, &end, &mut Looked::default())
     }
 
     /// Whether a type is, or anything inside it is, what `found` says: a type it gives nothing for
-    /// is looked inside, its arguments and then its fields. `seen` holds the types looked inside, each
-    /// once: a type can hold itself, and one held in many places has nothing new there.
+    /// is looked inside, its arguments and then its fields. `looked` holds the types looked inside,
+    /// each once: a type can hold itself, and one held in many places has nothing new there.
     pub(crate) fn type_holds(
         &mut self,
         ty: &Type,
         found: &dyn Fn(&Checker, &Type) -> Option<bool>,
-        seen: &mut Vec<String>,
+        looked: &mut Looked,
     ) -> bool {
         let ty = self.settled(ty);
         if let Some(found) = found(self, &ty) {
             return found;
         }
-        if self.held_in(&ty).into_iter().any(|child| self.type_holds(child, found, seen)) {
+        if self.held_in(&ty).into_iter().any(|child| self.type_holds(child, found, looked)) {
             return true;
         }
+        looked.unsure |= matches!(ty, Type::Unknown | Type::Var(_));
         let (Type::Named(name) | Type::Generic(name, _)) = &ty else { return false };
-        if seen.contains(name) {
-            return false;
+        if let Some(holds) = looked.names.get(name) {
+            return *holds;
         }
         let Some(info) = self.program.type_info(name) else { return false };
         let def = info.def.clone();
-        seen.push(name.clone());
+        looked.names.insert(name.clone(), false);
+        looked.now.push(name.clone());
         let mut fields = def.fields.iter().map(|field| (None, field)).chain(
             def.cases
                 .iter()
                 .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field))),
         );
-        fields.any(|(case, field)| {
+        let holds = fields.any(|(case, field)| {
             let ty = self.field_type(name, case, &field.name);
-            self.type_holds(&ty, found, seen)
-        })
+            self.type_holds(&ty, found, looked)
+        });
+        if holds {
+            looked.names.insert(name.clone(), true);
+        }
+        holds
     }
 
-    /// The `shared` type a value of this type holds, in it or anything inside it. `seen` is as in
-    /// [`Self::type_holds`].
+    /// The `shared` type a value of this type holds, in it or anything inside it. `seen` holds
+    /// the types looked inside, each once.
     pub(crate) fn shared_inside(&mut self, ty: &Type, seen: &mut Vec<String>) -> Option<String> {
         if self.program.takes_lock(ty) {
             return ty.type_name().map(str::to_owned);
@@ -192,7 +233,7 @@ impl Checker {
     }
 
     /// The `shared` types a value of this type reaches through what it holds, at any depth,
-    /// including the type itself when it's `shared`. `seen` is as in [`Self::type_holds`].
+    /// including the type itself when it's `shared`. `seen` holds the types looked inside, each once.
     pub(crate) fn shared_reached(&mut self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
         for child in self.held_in(ty) {
             self.shared_reached(&child.clone(), seen, found);
@@ -285,6 +326,8 @@ impl Checker {
             .filter(|info| !info.def.shared && self.reports(info.prelude))
             .map(|info| info.def.clone())
             .collect();
+        // Most programs' types reach none, so each is looked inside once for all of them.
+        let mut empty = HashSet::new();
         for def in defs {
             let fields = def.fields.iter().map(|field| (None, field));
             let in_cases = def
@@ -293,8 +336,13 @@ impl Checker {
                 .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
             for (case, field) in fields.chain(in_cases) {
                 let ty = self.field_type(&def.name, case, &field.name);
-                let mut found = Held::default();
+                let mut found = Held { empty, ..Held::default() };
                 self.shared_held(&ty, None, &mut found);
+                empty = found.empty;
+                if found.shared.is_empty() && found.inside.is_empty() {
+                    empty.extend(found.seen);
+                    continue;
+                }
                 let name = fennec_syntax::rename::shown_type_name(&def.name);
                 let message = if found.shared.contains(&def.name) {
                     let first =
@@ -307,7 +355,7 @@ impl Checker {
                             "a `shared {name}` can hold itself, and `shared` values can't hold each other in a cycle"
                         ),
                     }
-                } else if let Some((_, through)) = found.inside.iter().find(|(held, _)| *held == def.name) {
+                } else if let Some(through) = found.inside.get(&def.name) {
                     // As a `shared list[Node]` in a `Node`, which holds every `Node` put in it.
                     format!(
                         "a `{through}` can hold itself, through a `{name}` in it, and `shared` values can't hold each other in a cycle"
@@ -341,17 +389,20 @@ impl Checker {
         }
         let (Type::Named(name) | Type::Generic(name, _)) = ty else { return };
         if let Some(inside) = inside
-            && !found.inside.iter().any(|(held, _)| held == name)
+            && !found.inside.contains_key(name)
         {
-            found.inside.push((name.clone(), inside.clone()));
+            found.inside.insert(name.clone(), inside.clone());
         }
         // A generic type that holds itself with a bigger type each time is refused where it's
         // declared, so what's past any real type's nesting isn't looked at.
         let seen = (ty.clone(), inside.is_some());
-        if ty.depth() > MOST_NESTED || ty.size() > MOST_WRITTEN || found.seen.contains(&seen) {
+        if ty.depth() > MOST_NESTED
+            || ty.size() > MOST_WRITTEN
+            || found.empty.contains(&seen)
+            || !found.seen.insert(seen)
+        {
             return;
         }
-        found.seen.push(seen);
         let Some(info) = self.program.type_info(name) else { return };
         let def = info.def.clone();
         let args = self.program.type_args(ty);
@@ -726,7 +777,7 @@ impl FnCx<'_> {
         self.note_shown(ty, at);
         let Some(held) = self.lock.clone() else { return false };
         let ty = self.checker.settled(ty);
-        if !self.checker.shows_shared(&ty, &mut Vec::new()) {
+        if !self.checker.shows_shared(&ty) {
             return false;
         }
         self.error(

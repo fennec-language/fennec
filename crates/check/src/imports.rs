@@ -81,10 +81,11 @@ impl Uses<'_> {
             return;
         }
         let defined_here = self.program.type_info(name).is_some_and(|info| !info.prelude);
-        if fennec_syntax::importable_type(name).is_none()
-            || defined_here
+        // `importable_type` reads through a module's source for the name, so what's quick comes first.
+        if defined_here
             || self.program.imported_by(span, |imports| imports.types.get(name)).is_some()
             || self.std_constant(name)
+            || fennec_syntax::importable_type(name).is_none()
             || !self.reported.insert(name.to_owned())
         {
             return;

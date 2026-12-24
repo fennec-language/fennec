@@ -2906,6 +2906,117 @@ fn growing_where_it_is_leaves_every_copy_alone() -> std::io::Result<()> {
     )
 }
 
+/// A list in a dict's value, in an optional, in a union's member, or two of those deep is changed
+/// where it is, as one in a name or a field is: the bytes copied are counted. Each change once took
+/// a second owner of the list, and copied all 2,000 of its items.
+#[test]
+fn a_value_in_a_dict_an_optional_or_a_union_changes_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let changes = [
+        "table[\"a\"].append(at)",
+        "table[\"a\"][at] += 1",
+        "table[\"a\"][0], table[\"a\"][1] = table[\"a\"][1], table[\"a\"][0]",
+        "table[key] += [at]",
+        "deep[\"a\"][key].append(at)",
+        "deep[\"a\"][\"b\"].insert(0, at)",
+        "_ = deep[\"a\"][\"b\"].pop()",
+        "boxes[\"a\"].items.append(at)",
+        "boxes[\"a\"].items[at] = 1",
+        "boxes[\"a\"].add(at)",
+        "_ = boxes[key].items.pop()",
+        "_ = boxes\n        boxes[\"a\"].items.append(at)",
+        "if maybe is not None: maybe.append(at)",
+        "if maybe is not None: maybe[at] += 1",
+        "if room.maybe is not None: room.maybe.append(at)",
+        "if room.box is not None: room.box.items[at] += 1",
+        "if room.box is not None: room.box.add(at)",
+        "if room.thing is Box: room.thing.items.append(at)",
+        "if thing is Box: thing.items.append(at)",
+        "if room.shelf is not None: room.shelf[key].append(at)",
+        "if room.shelf is not None: room.shelf[\"b\"][at] += 1",
+        "if room.boxes is not None: room.boxes[key].items.append(at)",
+        // What's worked out for the change reads the same place, or ends the block.
+        "table[\"a\"].append(len(table[\"a\"]))",
+        "table[key].append(table[key][0] + table[\"a\"][at])",
+        "table[key].insert(0, at if at > 3 else table[key][at])",
+        "_ = table[key].remove(table[key][3])",
+        "boxes[key].items.append(boxes[key].items.get(at) else 0)",
+        "boxes[key].items.insert(0, len(boxes[key].items))",
+        "boxes[key].add(at if at > 3 else 7)",
+        "deep[\"a\"][key].append(deep[\"a\"][key][at] if at > 3 else at)",
+        "if room.maybe is not None: room.maybe.append(room.maybe[0] if at > 3 else len(room.maybe))",
+        "for ref one in rooms:\n            if one.thing is Box: one.thing.items.append(at)",
+    ];
+    for (at, change) in changes.iter().enumerate() {
+        let source = CHANGED_WHERE_IT_IS.replace("CHANGE", change);
+        let said = counts_of(&format!("changed_where_it_is_{at}"), &source)?;
+        // One list is 16,000 bytes, and copying it each round would be 800,000.
+        assert!(count(&said, "copied_bytes").is_some_and(|bytes| bytes < 40_000), "{change}: {said}");
+    }
+    Ok(())
+}
+
+const CHANGED_WHERE_IT_IS: &str = r#"struct Box:
+    items: list[int]
+
+    def add(ref self, item: int):
+        self.items.append(item)
+
+struct Room:
+    maybe: list[int]?
+    box: Box?
+    thing: Box | int
+    shelf: dict[str, list[int]]? = None
+    boxes: dict[str, Box]? = None
+
+def many() -> list[int]:
+    return [n for n in range(2000)]
+
+def main(stdout: Stdout):
+    key = "b"
+    mut table = {"a": many(), "b": many()}
+    mut deep = {"a": {"b": many()}}
+    mut boxes = {"a": Box(many()), "b": Box(many())}
+    mut maybe: list[int]? = many()
+    mut thing: Box | int = Box(many())
+    mut room = Room(many(), Box(many()), Box(many()), {"b": many()}, {"b": Box(many())})
+    mut rooms = [Room(None, None, Box(many()))]
+    for at in range(50):
+        CHANGE
+    stdout.print(key, len(table), len(deep), len(boxes), maybe is None, thing is Box, room.box is None, len(rooms))
+"#;
+
+/// Changing a value where it is, in a dict, an optional or a union, never reaches a copy of it. When
+/// what's put there is refused or crashes on the way, the place is as it was before that change, and
+/// nothing is leaked.
+#[test]
+fn changing_a_value_where_it_is_leaves_every_copy_alone() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "values_changed_where_they_are",
+        include_str!("../fixtures/values_changed_where_they_are.fen"),
+        include_str!("../fixtures/values_changed_where_they_are.out"),
+    )
+}
+
+/// A change through a type's own `[]` calls it once, and its `[]=` once after. `grid[at][0] += 1` and
+/// `grid[at].pop()` called `[]` twice, which showed when it printed.
+#[test]
+fn a_change_through_a_types_own_index_reads_it_once() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_index_of_its_own_read_once",
+        include_str!("../fixtures/an_index_of_its_own_read_once.fen"),
+        include_str!("../fixtures/an_index_of_its_own_read_once.out"),
+    )
+}
+
 /// String keys held in a dict's entries as headers: every length from empty to past a header's
 /// 23 bytes, made from literals, slices, `+` and the runtime, so inline and block keys of the
 /// same text always meet as the same key.

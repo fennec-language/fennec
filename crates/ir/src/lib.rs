@@ -222,11 +222,16 @@ pub struct ChangedPlace {
     pub back: Vec<LocalId>,
 }
 
-/// One step from a local towards a place a call changes: only through structs and lists.
+/// One step from a local towards a place a call changes: only through structs, lists, and what an
+/// optional or a union was checked to hold.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub enum PlaceStep {
     Field(String),
     Item(Operand),
+    /// Into an optional that holds something.
+    Inside,
+    /// Into a union that holds a member of this name.
+    Member(String),
 }
 
 /// A `for` loop's count. It's set once before the loop, the limit is read once, and it's short

@@ -51,6 +51,20 @@ fn a_call_given_a_generator_works_out_its_arguments_left_to_right() -> std::io::
     )
 }
 
+/// A loop's body can change a name its generator reads in every way there is: a `for ref`, a case's
+/// `ref`, a method, a field, a `ref` argument, at any depth. The generator reads what the name was.
+#[test]
+fn a_loop_changes_what_its_generator_reads_without_it_seeing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "loops_changing_what_they_read",
+        include_str!("../fixtures/loops_changing_what_they_read.fen"),
+        include_str!("../fixtures/loops_changing_what_they_read.out"),
+    )
+}
+
 /// An assignment goes left to right: the place written is the one named before the value runs,
 /// and `+=` adds to what was there before it, whatever the value changes by `ref`.
 #[test]

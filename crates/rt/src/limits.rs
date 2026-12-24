@@ -1301,6 +1301,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// The same on Windows: links in, out, absolute and up, a folder, a missing file and folder, a
+    /// file taken for a folder, and a file's name in other letters.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_looked_up_in_one_call_on_windows_answers_as_the_walk_does() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        let base = scratch("one-call");
+        let (folder, outside) = (format!("{base}/box"), format!("{base}/outside"));
+        std::fs::create_dir_all(format!("{folder}/a/b")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(format!("{folder}/a/b/f.txt"), "in").unwrap();
+        std::fs::write(format!("{outside}/secret.txt"), "OUTSIDE").unwrap();
+        symlink_file("b\\f.txt", format!("{folder}/a/rel_in")).unwrap();
+        symlink_file("..\\..\\outside\\secret.txt", format!("{folder}/a/rel_out")).unwrap();
+        symlink_file(format!("{folder}/a/b/f.txt"), format!("{folder}/a/abs_in")).unwrap();
+        symlink_dir("..", format!("{folder}/a/up")).unwrap();
+        symlink_dir("..\\..\\outside", format!("{folder}/a/folder_out")).unwrap();
+        symlink_dir("b", format!("{folder}/a/folder_link")).unwrap();
+        let fs = fs_in(&folder);
+        for path in [
+            "a/b/f.txt",
+            "a\\b\\f.txt",
+            "A/B/F.TXT",
+            "a/rel_in",
+            "a/rel_out",
+            "a/abs_in",
+            "a/up/a/b/f.txt",
+            "a/folder_out/secret.txt",
+            "a/folder_link/f.txt",
+            "a/folder_link",
+            "a/b",
+            "a/none.txt",
+            "a/none/f.txt",
+            "a/b/f.txt/inside",
+            "a/b/f<g",
+        ] {
+            let at = Value::str(&format!("{folder}/{path}"));
+            for method in ["exists", "read_text", "read_bytes", "metadata"] {
+                let one_call = format!("{:?}", call(&fs, method, std::slice::from_ref(&at)));
+                crate::stdlib::fs::walk_only(true);
+                let walked = format!("{:?}", call(&fs, method, std::slice::from_ref(&at)));
+                crate::stdlib::fs::walk_only(false);
+                assert_eq!(one_call, walked, "`{method}` of `{path}`");
+                assert!(!one_call.contains("OUTSIDE"), "`{method}` of `{path}` reached outside");
+            }
+        }
+        // A file written through one call is read back through the walk, and the other way round.
+        for (writer, reader) in [(false, true), (true, false)] {
+            let at = Value::str(&format!("{folder}/a/b/written.txt"));
+            crate::stdlib::fs::walk_only(writer);
+            ok(call(&fs, "write_text", &[at.clone(), Value::str(&format!("{writer}"))]));
+            crate::stdlib::fs::walk_only(reader);
+            assert_eq!(ok(call(&fs, "read_text", &[at])), Value::str(&format!("{writer}")));
+            crate::stdlib::fs::walk_only(false);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// The race that the kernel's beneath flag alone loses (Fable 5.2's review of the one-call
     /// design, finding 1): another thread moves a folder holding a link to `..` out of a narrowed
     /// `Fs`'s folder, and back, while the `Fs` reads through that link. A path with a link on it is

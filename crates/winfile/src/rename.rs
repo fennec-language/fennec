@@ -1,6 +1,5 @@
 use std::ffi::OsStr;
 use std::fs::File;
-use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::{AsHandle, AsRawHandle as _};
 
 use windows_sys::Wdk::Storage::FileSystem::{
@@ -10,12 +9,11 @@ use windows_sys::Win32::Foundation::{GENERIC_WRITE, HANDLE, STATUS_SUCCESS};
 use windows_sys::Win32::Storage::FileSystem::DELETE;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
+use crate::{LONGEST, push_plain_name};
+
 /// How a file is opened to be written and then renamed by its handle: Windows counts a rename as
 /// taking the old name away, which needs `DELETE`.
 pub const ACCESS: u32 = GENERIC_WRITE | DELETE;
-
-/// The most a name can hold, in the 16-bit units Windows counts, on every file system it has.
-const LONGEST: usize = 255;
 
 /// Windows' `FILE_RENAME_INFORMATION`, with room for the longest name.
 #[repr(C)]
@@ -33,14 +31,21 @@ struct Renamed {
 /// Windows from before it, or a name that isn't one plain name.
 #[must_use]
 pub fn rename_into(file: &File, folder: &impl AsHandle, name: &OsStr) -> bool {
-    let mut renamed = Renamed {
+    let mut names = Vec::with_capacity(LONGEST);
+    if push_plain_name(name, &mut names).is_none() {
+        return false;
+    }
+    let mut room = [0; LONGEST];
+    for (unit, given) in room.iter_mut().zip(&names) {
+        *unit = *given;
+    }
+    let Ok(name_length) = u32::try_from(names.len() * size_of::<u16>()) else { return false };
+    let renamed = Renamed {
         flags: FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS,
         folder: folder.as_handle().as_raw_handle(),
-        name_length: 0,
-        name: [0; LONGEST],
+        name_length,
+        name: room,
     };
-    let Some(name_length) = plain_name(name, &mut renamed.name) else { return false };
-    renamed.name_length = name_length;
     let Ok(size) = u32::try_from(size_of::<Renamed>()) else { return false };
     let mut status = IO_STATUS_BLOCK::default();
     #[expect(
@@ -61,27 +66,6 @@ pub fn rename_into(file: &File, folder: &impl AsHandle, name: &OsStr) -> bool {
     done == STATUS_SUCCESS
 }
 
-/// Writes `name` into `room` and gives its length in bytes, if it's one plain name. This call takes
-/// a name as it's written, where a path's names are read first: `/` parts them, `:` starts a
-/// stream's name, and a `.` or a space at the end is dropped.
-fn plain_name(name: &OsStr, room: &mut [u16; LONGEST]) -> Option<u32> {
-    let mut length = 0;
-    let mut last = None;
-    for unit in name.encode_wide() {
-        if [0, u16::from(b'/'), u16::from(b'\\'), u16::from(b':')].contains(&unit) {
-            return None;
-        }
-        *room.get_mut(length)? = unit;
-        length += 1;
-        last = Some(unit);
-    }
-    let last = last?;
-    if last == u16::from(b'.') || last == u16::from(b' ') {
-        return None;
-    }
-    u32::try_from(length * size_of::<u16>()).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
@@ -92,14 +76,9 @@ mod tests {
 
     use fennec_temp::Temp;
 
-    use super::{ACCESS, LONGEST, rename_into};
-
-    /// `FILE_FLAG_BACKUP_SEMANTICS`, without which Windows opens no folder.
-    const FOLDERS_TOO: u32 = 0x0200_0000;
-
-    fn held(folder: &Path) -> std::io::Result<File> {
-        OpenOptions::new().read(true).custom_flags(FOLDERS_TOO).open(folder)
-    }
+    use super::{ACCESS, rename_into};
+    use crate::LONGEST;
+    use crate::tests::held;
 
     fn written(path: &Path, text: &str) -> std::io::Result<File> {
         let mut file = OpenOptions::new().write(true).create_new(true).access_mode(ACCESS).open(path)?;

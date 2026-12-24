@@ -1088,16 +1088,67 @@ mod one_call {
     }
 }
 
+/// The same on Windows, where cap-std's walk costs an open, a look and a close a folder. Windows
+/// itself refuses a lookup that meets a link, and `fennec-winfile` asks it nothing about a path
+/// that isn't plain names, or a folder on another machine. All but an answer it's sure of goes to
+/// the walk, so links and failures are said as they were.
+#[cfg(windows)]
+mod one_call {
+    use std::io;
+    use std::path::Path;
+
+    use fennec_winfile::{For, open_beneath};
+
+    #[cfg(test)]
+    thread_local! {
+        /// For tests: every call on this thread takes the walk, to compare its answers.
+        pub(in crate::stdlib::fs) static WALK_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// What a found file is, as `metadata` says it.
+    pub(super) struct Found {
+        pub(super) size: u64,
+        pub(super) is_file: bool,
+        pub(super) is_dir: bool,
+    }
+
+    /// `at` opened beneath `folder` to read, in one call, or `None` to take the walk.
+    pub(super) fn open(folder: &cap_std::fs::Dir, at: &Path) -> Option<io::Result<std::fs::File>> {
+        opened(folder, at, For::Reading)
+    }
+
+    /// The folder at `at` beneath `folder`, opened in one call, or `None` to take the walk.
+    pub(super) fn open_folder(folder: &cap_std::fs::Dir, at: &Path) -> Option<io::Result<cap_std::fs::Dir>> {
+        opened(folder, at, For::Working).map(|opened| opened.map(cap_std::fs::Dir::from_std_file))
+    }
+
+    /// What's at `at` beneath `folder`, looked at in one call, or `None` to take the walk.
+    pub(super) fn look(folder: &cap_std::fs::Dir, at: &Path) -> Option<io::Result<Found>> {
+        opened(folder, at, For::Looking).map(|opened| {
+            let found = opened?.metadata()?;
+            Ok(Found { size: found.len(), is_file: found.is_file(), is_dir: found.is_dir() })
+        })
+    }
+
+    fn opened(folder: &cap_std::fs::Dir, at: &Path, wanted: For) -> Option<io::Result<std::fs::File>> {
+        #[cfg(test)]
+        if WALK_ONLY.get() {
+            return None;
+        }
+        open_beneath(folder, at, wanted)
+    }
+}
+
 /// For tests: every narrowed `Fs` call on this thread takes cap-std's walk, or goes back to one call
 /// where it can.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 pub(crate) fn walk_only(only: bool) {
     one_call::WALK_ONLY.set(only);
 }
 
 /// Elsewhere, every call takes cap-std's walk: Linux's cap-std already opens beneath in one
-/// `openat2`, and Windows has no such call.
-#[cfg(not(target_os = "macos"))]
+/// `openat2`.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod one_call {
     use std::io;
     use std::path::Path;
@@ -1846,6 +1897,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         assert!(renamed, "Windows didn't rename it by its handle");
         assert_eq!((now.as_str(), left), ("new", 1));
+    }
+
+    /// On Windows, a plain path beneath a narrowed `Fs`'s folder is opened and looked at in one call.
+    /// The walk gives the same, only slower, so nothing else would show that it stopped.
+    #[cfg(windows)]
+    #[test]
+    fn a_plain_path_is_looked_up_in_one_call_on_windows() {
+        let folder = std::env::temp_dir().join(format!("fennec-one-call-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("a/b")).unwrap();
+        std::fs::write(folder.join("a/b/f.txt"), "four").unwrap();
+        let held = cap_std::fs::Dir::open_ambient_dir(&folder, cap_std::ambient_authority()).unwrap();
+        let read = super::one_call::open(&held, Path::new("a/b/f.txt")).map(|file| {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut file.unwrap(), &mut text).unwrap();
+            text
+        });
+        let inner = super::one_call::open_folder(&held, Path::new("a/b"));
+        let listed = inner.map(|inner| inner.unwrap().entries().unwrap().count());
+        let looked = ["a/b/f.txt", "a/b"].map(|path| {
+            super::one_call::look(&held, Path::new(path)).map(|found| {
+                let found = found.unwrap();
+                (found.is_file, found.is_dir, found.is_file.then_some(found.size))
+            })
+        });
+        drop(held);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!((read.as_deref(), listed), (Some("four"), Some(1)));
+        assert_eq!(looked, [Some((true, false, Some(4))), Some((false, true, None))]);
     }
 
     /// The system's failures that a caller may handle differently each have a case of their own,

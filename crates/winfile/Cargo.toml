@@ -1,6 +1,6 @@
 [package]
 name = "fennec-winfile"
-description = "Putting a written file in its place by the handles held on it and its folder, on Windows"
+description = "Opening and renaming files beneath a folder by the handle held on it, on Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ windows-sys.workspace = true
 fennec-temp.workspace = true
 
 [lints.rust]
-# Unsafe only for its one call into Windows, under one `expect`.
+# Unsafe only for its three calls into Windows, each under an `expect` of its own.
 unsafe_code = "deny"
 non_ascii_idents = "forbid"
 trivial_numeric_casts = "deny"

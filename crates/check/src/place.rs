@@ -350,6 +350,7 @@ impl FnCx<'_> {
 
     /// `place = value` and `place += value`, for a field or an item.
     fn assign_in_place(&mut self, target: &Expr, op: Option<BinOp>, value: &Expr) {
+        let mark = self.ended.len();
         let (current, changed) = self.changed_place(target, op.is_some());
         let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
         // `small += 1`: a number literal takes the size of what it changes.
@@ -375,7 +376,36 @@ impl FnCx<'_> {
             let current = self.checker.settled(&current);
             self.mismatched("this", &current, &ty, value.span);
         }
+        self.ended_on_the_way(target, op.is_some(), mark);
         self.given_in_place(target, changed, op, ty);
+    }
+
+    /// Refuses a place written through what a check showed, as `holder.shape.size` is where
+    /// `holder.shape` was checked to be a `Round`, when its index or what's given to it, worked out
+    /// since `mark`, may have put something else there: `holder.shape.size += holder.turn()`. The
+    /// place itself matters too when it's `read` first.
+    fn ended_on_the_way(&mut self, target: &Expr, read: bool, mark: usize) {
+        if self.ended.len() == mark {
+            return;
+        }
+        let mut place = if read { Some(target) } else { held_by(target) };
+        while let Some(at) = place {
+            let changed = crate::stmt::path(at).and_then(|path| Some((self.ended_at(&path, mark)?, path)));
+            if let Some((changed, path)) = changed {
+                self.error(
+                    Diagnostic::new(
+                        format!("`{path}` might have changed by the time this is assigned to"),
+                        at.span,
+                    )
+                    .with_help(format!(
+                        "what the note points at might have changed it: work that out on a line of its own first, as `given = ...`, and check `{path}` after it"
+                    ))
+                    .also_at_the(fennec_syntax::Also::Changed, changed),
+                );
+                return;
+            }
+            place = held_by(at);
+        }
     }
 
     /// What a field a check has shown isn't None holds there.
@@ -710,6 +740,7 @@ impl FnCx<'_> {
     /// `grid[at] = value` on a type with its own `def []=`. Returns the type of the value it
     /// takes.
     fn set_index(&mut self, object: &Expr, index: &Expr, given: Given<'_>) -> Type {
+        let mark = self.ended.len();
         let ty = self.expr(object);
         let Some(signature) = self.set_index_signature(&ty) else { return Type::Unknown };
         if let Some((key, _)) = ty.type_name().and_then(|name| self.checker.program.method(name, "[]=")) {
@@ -728,6 +759,7 @@ impl FnCx<'_> {
                 self.check_arg(param, &actual, span);
             }
         }
+        self.ended_on_the_way(object, true, mark);
         signature.params.get(2).map_or(Type::Unknown, |param| param.ty.clone())
     }
 
@@ -735,6 +767,14 @@ impl FnCx<'_> {
     fn set_index_signature(&mut self, ty: &Type) -> Option<Signature> {
         let (key, _) = self.checker.program.method(ty.type_name()?, "[]=")?;
         self.method_signature(ty, &key)
+    }
+}
+
+/// What a field or an item is read from.
+fn held_by(place: &Expr) -> Option<&Expr> {
+    match &place.kind {
+        ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => Some(object),
+        _ => None,
     }
 }
 

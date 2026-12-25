@@ -226,7 +226,7 @@ impl Lowering<'_> {
         let mut read = reads.finish(self, span).into_iter();
         let mut values: Vec<Operand> = match (object, after) {
             (Some(object), Some(root)) => {
-                vec![self.read_place_after(object, root, before, write_backs)?]
+                vec![self.read_place_after((object, false), root, before, write_backs)?]
             }
             _ => object.iter().filter_map(|_| read.next()).collect(),
         };
@@ -267,19 +267,19 @@ impl Lowering<'_> {
         (!matches!(ty, Type::Optional(_))).then_some(local)
     }
 
-    /// Reads a field changed in place once the arguments are worked out. If working them out
-    /// changed what it's reached from, it's read where it's written instead, before them, as
-    /// left to right says.
+    /// Reads a field changed in place, as `place` does, once the arguments are worked out. If
+    /// working them out changed what it's reached from, it's read where it's written instead,
+    /// before them, as left to right says.
     fn read_place_after(
         &mut self,
-        object: &Expr,
+        (object, takes_held): (&Expr, bool),
         root: LocalId,
         (block, at, changes): (BlockId, usize, usize),
         write_backs: &mut Vec<WriteBack>,
     ) -> Lowered<Operand> {
         let root_changed = self.changed.get(changes..).is_some_and(|since| since.contains(&root));
         let first = self.next_inst();
-        let place = self.place(object, false, write_backs)?;
+        let place = self.place(object, takes_held, write_backs)?;
         if root_changed {
             let current = self.current;
             let moved: Vec<Inst> = self
@@ -1195,7 +1195,7 @@ impl Lowering<'_> {
         let receiver = (key.as_str(), own, first, reads, changed_local);
         self.direct_args(receiver, &signature.params, args, (&mut values, write_backs), span)?;
         if let Some((object, root, before)) = later {
-            let value = self.read_place_after(object, root, before, write_backs)?;
+            let value = self.read_place_after((object, false), root, before, write_backs)?;
             if let Some(slot) = values.first_mut() {
                 *slot = Some(value);
             }
@@ -1260,19 +1260,19 @@ impl Lowering<'_> {
             };
             let param = at.and_then(|at| params.get(at));
             let param = param.ok_or_else(|| format!("an argument to `{key}` matches no parameter"))?;
+            let takes_held = matches!(param.ty, Type::Optional(_) | Type::Union(_));
             let after = (param.is_mut && !self.context.is_handle(&param.ty))
                 .then(|| self.read_after_arguments(&arg.value))
                 .flatten();
             if let Some(root) = after {
                 later.push((
                     slots.len(),
-                    &arg.value,
+                    (&arg.value, takes_held),
                     root,
                     (self.current, self.next_inst(), self.changed.len()),
                 ));
                 reads.add_place(Operand::None);
             } else if param.is_mut && !self.context.is_handle(&param.ty) {
-                let takes_held = matches!(param.ty, Type::Optional(_) | Type::Union(_));
                 let place = self.place(&arg.value, takes_held, write_backs)?;
                 reads.add_place(place);
             } else if is_what_changes(&arg.value, changed_local) {

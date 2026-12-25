@@ -4,6 +4,9 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **What a check shows ends where a call changes it, wherever on a line the call is.** After `if self.shape is Circle:`, `self.turn()` on a line of its own already ended what's known of `self.shape`. Now it does in the rest of the condition, as `if self.shape is Circle and self.turn():`, in an `if` inside, in `a if c else b`, in a comprehension and on the right of `self.shape.radius += self.turn()`. Those passed the check, and the program read a value that was gone.
+- **An argument can't change what its call changes through an interface's method either,** as in `bad.names.append(asked(ref bad))` where `asked` takes any `Source`. It was refused only where the function called was known by name.
+- **A field checked to be one type of its union can be given to a function that takes the whole union as `ref`,** as `if self.shape is Circle: swap(ref self.shape)`. It passed the check, then didn't build.
 - **`std.math` has `atan2`, `atan`, `asin`, `hypot`, `log2` and `log10`.** `math.atan2(to.y - at.y, to.x - at.x)` is the angle from one place to another. Each takes a `float` or an `f32`, as `Vec3`'s parts are, and so do `tan`, `exp`, `log`, `floor`, `ceil` and `round`, which took only a `float`.
 - **`floor`, `ceil` and `round` of an `int` build.** `math.floor(n)` passed the check, then the compiler couldn't build it.
 - **A file saved with Windows line endings reads the same as any other.** Text in `"""`s held a `\r` at each line's end, so a program printed something else when saved on Windows, and one with an empty line in such a text was refused as indented too little. `fennec fmt` writes `\n` there too.

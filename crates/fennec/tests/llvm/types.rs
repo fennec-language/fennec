@@ -2791,3 +2791,56 @@ fn an_enum_is_taken_whole_in_a_union() -> std::io::Result<()> {
         include_str!("../fixtures/an_enum_taken_whole_in_a_union.out"),
     )
 }
+
+/// A field checked to be one type of its union goes to a function that takes the whole union as
+/// `ref`, which can put another there. It passed the check, then didn't build. What's written in the
+/// same line and changes something else leaves what the check showed as it was.
+#[test]
+fn a_checked_field_is_given_where_another_type_can_be_put_in_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "checked_field_given",
+        r#"struct Round:
+    size = 1
+    names = ["a round's name"]
+
+struct Square:
+    sides = 4
+
+struct Holder:
+    shape: Round | Square = Round()
+    count = 0
+
+    def turn(ref self) -> int:
+        self.shape = Square()
+        return 1
+
+def swap(ref shape: Round | Square) -> int:
+    if shape is Round:
+        shape = Square()
+    else:
+        shape = Round()
+    return 1
+
+def add(ref count: int) -> int:
+    count += 1
+    return count
+
+def main(stdout: Stdout):
+    mut holder = Holder()
+    if holder.shape is Round and add(ref holder.count) > 0:
+        holder.shape.size += add(ref holder.count)
+        holder.shape.names[0] += str(add(ref holder.count))
+    stdout.print(holder)
+    if holder.shape is Round: _ = swap(ref holder.shape)
+    stdout.print(holder)
+    if holder.shape is Square: _ = swap(ref holder.shape)
+    if holder.shape is Round:
+        sizes = [holder.shape.size + add(ref holder.count) for _ in range(3)]
+        stdout.print(sizes, holder.turn(), holder)
+"#,
+        "Holder(shape=Round(size=3, names=[\"a round's name3\"]), count=3)\nHolder(shape=Square(sides=4), count=3)\n[5, 6, 7] 1 Holder(shape=Square(sides=4), count=6)\n",
+    )
+}

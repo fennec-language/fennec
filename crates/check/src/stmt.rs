@@ -4,7 +4,7 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, FnDef, Span, Stmt, StmtKind, TypeExpr, UnaryOp};
 
 use crate::effects;
-use crate::function::{Binding, FnCx, Origin};
+use crate::function::{Binding, FnCx, Origin, Snapshot};
 use crate::messages::unhandled;
 use crate::parallel::Rounds;
 use crate::types::{Type, article};
@@ -195,8 +195,8 @@ impl FnCx<'_> {
                     // `assert problem is not None` lets `problem.message` be read.
                     self.condition(cond, "assert");
                     self.track(cond);
-                    self.narrow(&not_none(cond, true));
-                    self.narrow_members(&members(cond, true));
+                    let shown = self.shown_by(cond, true);
+                    self.learn(&shown);
                 }
                 Flow::unit()
             }
@@ -499,33 +499,33 @@ impl FnCx<'_> {
         for (cond, _) in branches {
             self.track(cond);
         }
-        let before = self.snapshot();
-        let mut ruled_out = Vec::new();
-        let mut not_members = Vec::new();
+        let mut before = self.snapshot();
+        let mut ruled_out = Shown::default();
         let mut paths = Vec::new();
         let mut values = Vec::new();
         let mut written = Vec::new();
         let mut arms: Vec<Arm<'_>> = Vec::new();
+        let mut left = None;
         for (cond, body) in branches {
-            self.narrow(&ruled_out);
-            self.narrow_members(&not_members);
+            self.learn(&ruled_out);
+            let mark = self.ended.len();
             self.condition(cond, "if");
+            // What the condition changes holds in its own body and in all that's after it.
+            self.come_back(&before, mark);
+            before = self.snapshot();
+            ruled_out.forget(&self.ended_since(mark));
             let mut known = ruled_out.clone();
-            known.extend(not_none(cond, true));
-            let mut held = not_members.clone();
-            held.extend(members(cond, true));
-            arms.push((known, held, Some(body)));
-            ruled_out.extend(not_none(cond, false));
-            not_members.extend(members(cond, false));
-            self.restore(&before);
+            known.extend(self.shown_by(cond, true));
+            arms.push((before.clone(), known, Some(body)));
+            ruled_out.extend(self.shown_by(cond, false));
         }
-        arms.push((ruled_out, not_members, otherwise));
+        arms.push((before, ruled_out, otherwise));
         // With no `else`, what a branch ends on goes nowhere. Where a value is wanted, that there's
         // none is said once, of the whole `if`.
         let given = used && (otherwise.is_some() || self.tail.is_some());
-        for (known, held, body) in arms {
-            self.narrow(&known);
-            self.narrow_members(&held);
+        for (before, known, body) in arms {
+            self.restore(&before);
+            self.learn(&known);
             let flow = match body {
                 Some(body) => self.block(body, given),
                 None => Flow::unit(),
@@ -537,6 +537,10 @@ impl FnCx<'_> {
                 crate::expect::given_last(body.unwrap_or_default(), &mut last);
                 written.push(last);
             }
+            left = Some(before);
+        }
+        // Where every path leaves, what follows is checked as from before the last.
+        if let Some(before) = left {
             self.restore(&before);
         }
         self.merge(&paths);
@@ -563,8 +567,8 @@ impl FnCx<'_> {
         }
         self.track(cond);
         let before = self.snapshot();
-        self.narrow(&not_none(cond, true));
-        self.narrow_members(&members(cond, true));
+        let shown = self.shown_by(cond, true);
+        self.learn(&shown);
         self.loops += 1;
         self.block(body, false);
         self.loops -= 1;
@@ -1238,9 +1242,29 @@ pub(crate) fn not_none(cond: &Expr, when: bool) -> Vec<String> {
 /// A name, a member of its union by its written name, and whether the name holds that member.
 pub(crate) type Member = (String, String, bool);
 
-/// One way through an `if`: the names known not to be None there, what's known of the unions
-/// names hold, and its body, if it has one.
-type Arm<'s> = (Vec<String>, Vec<Member>, Option<&'s [Stmt]>);
+/// What a condition shows: the names that aren't None, and what's known of the unions names hold.
+#[derive(Clone, Default)]
+pub(crate) struct Shown {
+    pub(crate) not_none: Vec<String>,
+    pub(crate) members: Vec<Member>,
+}
+
+impl Shown {
+    pub(crate) fn extend(&mut self, other: Shown) {
+        self.not_none.extend(other.not_none);
+        self.members.extend(other.members);
+    }
+
+    /// Takes out what's shown of each of `ended`, which has changed since.
+    pub(crate) fn forget(&mut self, ended: &[String]) {
+        self.not_none.retain(|name| !ended.contains(name));
+        self.members.retain(|(name, ..)| !ended.contains(name));
+    }
+}
+
+/// One way through an `if`: what every name holds as it starts, what's shown there, and its body,
+/// if it has one.
+type Arm<'s> = (Snapshot, Shown, Option<&'s [Stmt]>);
 
 /// What a condition shows about which member of a union a name holds, when it's `true` or when
 /// it's `false`: `s is Circle` shows `s` holds a `Circle` when true and doesn't when false, and

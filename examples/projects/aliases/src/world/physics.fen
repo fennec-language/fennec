@@ -2,3 +2,13 @@
 
 def step(position: float, speed: float) -> float:
     return position + speed
+
+error Slipped:
+    Once
+    Twice(position: float)
+
+## A step on ice, which slips where there's nothing to hold on to.
+def step_on_ice(position: float) -> float fails Slipped:
+    if position == 1.0: fail .Once
+    if position > 1.0: fail .Twice(position)
+    return position + 1.0

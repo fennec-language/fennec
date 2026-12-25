@@ -298,12 +298,21 @@ impl FnCx<'_> {
     /// `seat is .Free`, refused: `==` asks that, and a `match` where the case holds something.
     fn is_case(&mut self, op: BinOp, (lhs, rhs, case): (&Expr, &Expr, &str), span: Span) -> Type {
         let asked = self.expr(lhs);
-        let holds = match self.checker.settled(&asked).without_none() {
-            Type::Named(owner) | Type::Generic(owner, _) => self.checker.program.type_info(&owner),
-            _ => None,
-        }
-        .and_then(|info| info.def.cases.iter().find(|known| known.name == case))
-        .is_some_and(|known| !known.fields.is_empty());
+        let asked = self.checker.settled(&asked).without_none();
+        let owners = match asked.clone() {
+            Type::Named(owner) | Type::Generic(owner, _) => vec![owner],
+            // Of several errors, the one the case is written with.
+            Type::Errors(owners) => match owner_written(rhs) {
+                Some(owner) => vec![owner.to_owned()],
+                None => owners,
+            },
+            _ => Vec::new(),
+        };
+        let holds = owners.iter().any(|owner| {
+            let mut cases =
+                self.checker.program.type_info(owner).into_iter().flat_map(|info| &info.def.cases);
+            cases.any(|known| known.name == case && !known.fields.is_empty())
+        });
         let written = |expr: &Expr| match &expr.kind {
             ExprKind::Variant(name) => format!(".{name}"),
             ExprKind::Call { .. } if self.case_written(expr).is_some() => {
@@ -314,7 +323,9 @@ impl FnCx<'_> {
         let whole = matches!(&rhs.kind, ExprKind::Call { args, .. }
             if !args.is_empty() && args.iter().all(|arg| self.is_written_out(&arg.value)));
         let help = if holds && !whole {
-            format!("ask with `match {}:` and `case .{case}{}:`", written(lhs), self.names_held(rhs))
+            // Several errors may each have a case of that name, so theirs is written with its type.
+            let owner = owner_written(rhs).filter(|_| matches!(asked, Type::Errors(_))).unwrap_or_default();
+            format!("ask with `match {}:` and `case {owner}.{case}{}:`", written(lhs), self.names_held(rhs))
         } else {
             let equal = if op == BinOp::Is { "==" } else { "!=" };
             format!("write `{} {equal} {}`", written(lhs), written(rhs))
@@ -979,6 +990,13 @@ impl FnCx<'_> {
         if divided(left) || divided(right) {
             return Diagnostic::new(message, span).with_help(
                 "`/` always gives a float, even between ints; `//` divides ints and gives an int",
+            );
+        }
+        // `count += 1.5` changes a place, which no `float(...)` goes round, and which stays an int.
+        if span == int_side {
+            return Diagnostic::new(message, span).with_help(
+                "what this changes is an int and stays one: make it a float where it starts, as `0.0` rather than \
+                 `0`, or give it an int, as `round(...)` does",
             );
         }
         let edits = vec![
@@ -2508,5 +2526,17 @@ fn names_shown(written: &Expr) -> String {
         }
         ExprKind::Name(name) => name.split(fennec_syntax::visit::HIDDEN).next().unwrap_or(name).to_owned(),
         _ => String::new(),
+    }
+}
+
+/// The type a case is written with: `Light` in `Light.On` or `Light.Dimmed(3)`.
+fn owner_written(case: &Expr) -> Option<&str> {
+    match &case.kind {
+        ExprKind::Attr { object, .. } => match &object.kind {
+            ExprKind::Name(owner) => Some(owner),
+            _ => None,
+        },
+        ExprKind::Call { callee, .. } => owner_written(callee),
+        _ => None,
     }
 }

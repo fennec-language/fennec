@@ -30,9 +30,39 @@ impl FnCx<'_> {
     /// handle, and a call, or it's told where `except` goes.
     pub(crate) fn what_except_follows(&mut self, ty: &Type, value: &Expr) {
         if !matches!(self.checker.settled(ty), Type::Result(..) | Type::Unknown) {
-            self.nothing_to_except(ty, value);
+            match self.fails_inside(value) {
+                Some(call) => self.error(
+                    Diagnostic::new("`except` goes right after the call it handles", value.span).with_help(format!(
+                        "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+                    )),
+                ),
+                None => self.nothing_to_except(ty, value),
+            }
         }
         self.not_after_a_call(value, ty);
+    }
+
+    /// The first call inside `value` whose failure nothing in it handles, as `cross(at)` in
+    /// `f"at {cross(at)}"`: what an `except` after the whole was written for.
+    fn fails_inside(&mut self, value: &Expr) -> Option<String> {
+        let mut left = fennec_syntax::read::children(value);
+        left.reverse();
+        while let Some(part) = left.pop() {
+            if matches!(part.kind, ExprKind::Else { .. }) {
+                continue;
+            }
+            if let ExprKind::Call { callee, .. } = &part.kind {
+                let ty = self.peek_type(part);
+                if matches!(self.checker.settled(&ty), Type::Result(..)) {
+                    return Some(match fennec_syntax::short_text(part) {
+                        Some(call) => format!("`{call}`"),
+                        None => format!("the call to `{}`", crate::loops::shown_place(callee)),
+                    });
+                }
+            }
+            left.extend(fennec_syntax::read::children(part).into_iter().rev());
+        }
+        None
     }
 
     /// `except` after what isn't a call, as `total + f() except why:`, which can fail: it goes

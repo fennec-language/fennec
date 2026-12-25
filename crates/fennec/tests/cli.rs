@@ -4073,6 +4073,99 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Two dependencies whose errors and enums have the same names and the same cases, in another order.
+/// A case written with its type is that type's, by the name the type has in the file: its own, one
+/// given with `as`, or its kit's.
+#[test]
+fn a_case_of_a_dependencys_error_is_written_with_the_name_it_has_here() {
+    let dir = scratch("shared_case_names").unwrap();
+    let kit = |cases: [&str; 2], kinds: [&str; 2], place: &str| {
+        format!(
+            "export error LoadError:\n    {}\n    {}\n\nexport enum Kind:\n    {}\n    {}\n\n\
+             export def load(path: str) -> str fails LoadError:\n    \
+             if path == \"{place} busy\": fail .Busy\n    \
+             if path == \"{place} missing\": fail .Missing(path)\n    return path\n",
+            cases[0], cases[1], kinds[0], kinds[1]
+        )
+    };
+    let (missing, rich) = ("Missing(path: str)", "Rich(size: int)");
+    let disk = kit(["Busy", missing], ["Plain", rich], "disk");
+    let wire = kit([missing, "Busy"], [rich, "Plain"], "net");
+    write_kit(&dir.join("disk"), "disk", "", &[("lib.fen", &disk)]).unwrap();
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", &wire)]).unwrap();
+    let main = r#"from disk import Kind, LoadError, load
+from wire import LoadError as NetError
+import wire
+
+error Lost:
+    why: str
+
+def both(path: str) -> str fails LoadError | NetError | Lost:
+    if path == "lost": fail Lost("nowhere to look")
+    return wire.load(load(path)?)?
+
+def told(path: str) -> str:
+    return both(path) except why:
+        case NetError.Busy: "the network is busy"
+        case NetError.Missing(where): f"no {where} on the network"
+        case LoadError.Missing(where): f"no {where} on the disk"
+        case LoadError.Busy: "the disk is busy"
+        case Lost(reason): reason
+
+def where(path: str) -> str:
+    return both(path) except why:
+        case wire.LoadError.Busy: "net"
+        case wire.LoadError.Missing("net missing"): "net"
+        case LoadError.Busy: "disk"
+        case _: f"{why}"
+
+def busy(path: str) -> bool:
+    _ = both(path) except why: return why == NetError.Busy or why == LoadError.Busy
+    return False
+
+def size(kind: Kind | wire.Kind) -> str:
+    if kind == wire.Kind.Rich(3): return "a net of three"
+    if kind is Kind:
+        return match kind:
+            case .Rich(size): f"a disk of {size}"
+            case .Plain: "a plain disk"
+    return "another net"
+
+def main(stdout: Stdout):
+    for path in ["fine", "disk busy", "net busy", "disk missing", "net missing", "lost"]:
+        stdout.print(f"{path}: {told(path)}, {where(path)}, {busy(path)}")
+    for kind in [Kind.Rich(2), Kind.Plain]:
+        stdout.print(size(kind))
+    for kind in [wire.Kind.Rich(3), wire.Kind.Plain]:
+        stdout.print(size(kind))
+"#;
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\ndisk = { path = \"../disk\" }\nwire = { path = \"../wire\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(
+        text(&ran.stdout),
+        "fine: fine, fine, False\n\
+         disk busy: the disk is busy, disk, True\n\
+         net busy: the network is busy, net, True\n\
+         disk missing: no disk missing on the disk, LoadError.Missing(path=\"disk missing\"), False\n\
+         net missing: no net missing on the network, net, False\n\
+         lost: nowhere to look, Lost(why=\"nowhere to look\"), False\n\
+         a disk of 2\na plain disk\na net of three\nanother net\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A `_` field is its file's: a kit's own file reaches it, and a program that depends on the kit
 /// reaches none of it, to read, set or build the type with one. The same as another file of the
 /// kit would be told.

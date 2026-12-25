@@ -1020,6 +1020,38 @@ fn an_arrow_function_or_comprehension_cant_leave_with_else() {
     }
 }
 
+/// `except` after a text, a call or a sum that holds the call that can fail names that call, and
+/// isn't told that nothing fails.
+#[test]
+fn except_round_a_call_that_can_fail_names_the_call() {
+    let program = |value: &str| {
+        format!(
+            "error Slipped:\n    Once\n\ndef cross(at: float) -> float fails Slipped:\n    \
+             if at == 1.0: fail .Once\n    return at\n\n\
+             def told(at: float) -> str:\n    return {value} except why: f\"{{why}}\"\n"
+        )
+    };
+    for (value, call) in [
+        ("f\"at {cross(at)}\"", "`cross(at)`"),
+        ("str(cross(1.0))", "`cross(1.0)`"),
+        ("[\"a\", str(cross(at))][0]", "`cross(at)`"),
+        ("str(cross(at * 2.0 + 1.0))", "the call to `cross`"),
+    ] {
+        let found = problems(&program(value));
+        assert!(
+            found[0].starts_with("`except` goes right after the call it handles @ "),
+            "{value}: {found:?}"
+        );
+        let help = format!(
+            "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+        );
+        assert_eq!(helps(&program(value))[0], help, "{value}");
+    }
+    // One in a function made there leaves nothing for the `except` after the list.
+    let found = problems(&program("str(len([() => cross(at)]))"));
+    assert!(found[0].starts_with("this can't fail, so `except` has nothing"), "{found:?}");
+}
+
 #[test]
 fn else_as_is_for_what_can_fail_and_its_block_leaves() {
     let found = problems(

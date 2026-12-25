@@ -203,7 +203,14 @@ impl Lowering<'_> {
         if !takes_all {
             return None;
         }
-        let through = if matches!(&callee.kind, ExprKind::Name(name) if name == "zip") { 2 } else { 1 };
+        let named =
+            |wanted: &[&str]| matches!(&callee.kind, ExprKind::Name(name) if wanted.contains(&name.as_str()));
+        let through = match args.iter().filter(|arg| arg.name.is_none()).count() {
+            _ if named(&["zip"]) => 2,
+            // `max(one, two)` compares the two, whatever a loop over one of them would go through.
+            2.. if named(&["max", "min"]) => return None,
+            _ => 1,
+        };
         let mut rewritten = args.to_vec();
         let mut any = false;
         for slot in rewritten.iter_mut().take(through) {

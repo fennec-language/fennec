@@ -1007,6 +1007,10 @@ impl FnCx<'_> {
             );
             return self.replace(args, span);
         }
+        if let Some(problem) = several_with_a_key(name, args, span) {
+            self.error(problem);
+            return Type::Unknown;
+        }
         // An arrow function passed as `key` receives the items of the first argument.
         let first = args
             .iter()
@@ -1673,6 +1677,23 @@ fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Sp
         .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
         .with_fix(Span { start: span.start, end: span.start }, "(")
         .with_fix(Span { start: key.end, end: default.start }, ") else ")
+}
+
+/// `max(low, high, key=...)`, which has a list to go through written instead: a `key=` is for what
+/// one value holds.
+fn several_with_a_key(name: &str, args: &[Arg], span: Span) -> Option<Diagnostic> {
+    let plain: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_none()).collect();
+    let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
+    if !matches!(name, "min" | "max") || !keyed || plain.len() < 2 {
+        return None;
+    }
+    let shown: Option<Vec<String>> = plain.iter().map(|arg| fennec_syntax::short_text(&arg.value)).collect();
+    let listed = shown.map_or_else(|| "[a, b]".to_owned(), |shown| format!("[{}]", shown.join(", ")));
+    let message = format!("`{name}` with a `key=` goes through one value, and this gives it {}", plain.len());
+    Some(
+        Diagnostic::new(message, span)
+            .with_help(format!("put them in a list, as `{name}({listed}, key=...)`")),
+    )
 }
 
 #[cfg(test)]

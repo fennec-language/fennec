@@ -51,6 +51,39 @@ fn optionals_are_checked_before_use() {
     assert_eq!(help, ["end it with `else` and a default, as `find(\"a\").name else \"\"`"]);
 }
 
+/// The change a missing field is given covers that field and nothing after it: with no brackets,
+/// `find("a").name else "" + "x"` passed the check and lost the "x".
+#[test]
+fn a_default_for_a_missing_field_goes_in_brackets_where_more_follows() {
+    let changed = |line: &str| {
+        let source = format!("{}\ndef f(ready: bool):\n    _ = {line}\n", crate::dedent(FIND));
+        let module = fennec_syntax::parse(&source).unwrap();
+        let mut problems = fennec_check::check(&module).unwrap_err();
+        assert_eq!(problems.len(), 1, "{line}: {problems:?}");
+        let mut edits = problems.remove(0).hint.unwrap().edits;
+        edits.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
+        let mut text = source;
+        for edit in edits {
+            text.replace_range(edit.span.start as usize..edit.span.end as usize, &edit.text);
+        }
+        let again = fennec_syntax::parse(&text).unwrap();
+        assert!(fennec_check::check(&again).is_ok(), "{text}");
+        text.trim_end().rsplit_once("_ = ").unwrap().1.to_owned()
+    };
+    for (written, wanted) in [
+        ("find(\"a\").name", "find(\"a\").name else \"\""),
+        ("[find(\"a\").name, \"b\"]", "[find(\"a\").name else \"\", \"b\"]"),
+        ("len(find(\"a\").name)", "len(find(\"a\").name else \"\")"),
+        ("find(\"a\").name + \"x\"", "(find(\"a\").name else \"\") + \"x\""),
+        ("\"x\" + find(\"a\").name", "\"x\" + (find(\"a\").name else \"\")"),
+        ("find(\"a\").name.upper() + \"x\"", "(find(\"a\").name else \"\").upper() + \"x\""),
+        ("find(\"a\").name if ready else \"b\"", "(find(\"a\").name else \"\") if ready else \"b\""),
+        ("[ch for ch in find(\"a\").name if ready]", "[ch for ch in (find(\"a\").name else \"\") if ready]"),
+    ] {
+        assert_eq!(changed(written), wanted);
+    }
+}
+
 #[test]
 fn leaving_early_when_none_narrows_the_rest() {
     let program = "

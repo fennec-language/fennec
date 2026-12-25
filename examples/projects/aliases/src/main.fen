@@ -5,6 +5,7 @@ from std.json import dumps as to_json
 from std.toml import loads as toml_loads
 
 from enemies import Enemy as Foe, describe, spawn as make_enemy
+from world.physics import Slipped as Slid
 import world.physics as motion
 
 struct Settings:
@@ -28,6 +29,18 @@ def fall(stdout: Stdout) fails Fell:
         stdout.print(position)
         fail Fell(height=3)
 
+## Its cases are written with the names the error has here, as `why` can be more than one error.
+def walked(position: float) -> str:
+    reached = cross(position) except why:
+        case Slid.Once: return "slipped"
+        case motion.Slipped.Twice(where): return f"slipped twice at {where}"
+        case Fell(height): return f"fell {height}"
+    return f"at {reached}"
+
+def cross(position: float) -> float fails Slid | Fell:
+    if position < 0.0: fail Fell(height=1)
+    return motion.step_on_ice(position)?
+
 def main(stdout: Stdout):
     settings = toml_loads[Settings]("speed = 2.5") except ParseError(): Settings(1.0)
     foes = [make_enemy("bat", .Flyer(3.0)), Foe("rat", .Walker)]
@@ -37,6 +50,8 @@ def main(stdout: Stdout):
     if first is not None:
         stdout.print(first.name, to_json([1, 2]), motion.step(1.0, speed=settings.speed))
     fall(stdout) except why: stdout.print(why)
+    for position in [-1.0, 0.5, 1.0, 1.5]:
+        stdout.print(walked(position))
 
 test "an alias stands for what it renames":
     assert make_enemy("cat", .Walker).name == "cat"

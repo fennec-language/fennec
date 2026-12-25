@@ -4,3 +4,7 @@ bat [1, 2] 3.5
 1.0
 stopped at 2.5 cat walks
 Fell(height=3)
+fell 1
+at 1.5
+slipped
+slipped twice at 1.5

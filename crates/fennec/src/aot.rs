@@ -207,8 +207,9 @@ pub(crate) fn build_kept(
     if fennec_build::cancelled() {
         return Err(ExitCode::FAILURE);
     }
+    let named = output.is_some();
     let output = output.map_or_else(|| default_output(path, &program), PathBuf::from);
-    if let Some(why) = no_place(path, &output) {
+    if let Some(why) = no_place(path, &output, named) {
         eprintln!("{why}");
         return Err(ExitCode::FAILURE);
     }
@@ -226,8 +227,10 @@ pub(crate) fn build_kept(
 }
 
 /// Why the program built from `path` can't go at `output`, when it can't: over the source it's
-/// built from, which would be lost, over any other, or where there's a folder.
-pub(crate) fn no_place(path: &str, output: &Path) -> Option<String> {
+/// built from, which would be lost, over any other, or where there's a folder. Unless `-o` named
+/// it, a file of the program's name that isn't a program is kept too, as somebody's `notes` is
+/// beside `notes.fen`.
+pub(crate) fn no_place(path: &str, output: &Path, named: bool) -> Option<String> {
     let shown = output.display();
     let source = output.extension().is_some_and(|end| end.eq_ignore_ascii_case("fen"))
         || (Path::new(path).is_file()
@@ -236,11 +239,26 @@ pub(crate) fn no_place(path: &str, output: &Path) -> Option<String> {
         format!("the program can't go at {shown}, which is for Fennec code")
     } else if output.is_dir() {
         format!("the program can't go at {shown}, which is a folder")
+    } else if !named && output.is_file() && !is_a_program(output) {
+        format!("the program can't go at {shown}, a file that isn't a program, so it would be lost")
     } else {
         return None;
     };
     let named = output.file_stem().map_or_else(|| "main".into(), |stem| stem.to_string_lossy());
     Some(format!("error: {why}\n  = help: name it something else with `-o`, as `-o {named}-program`"))
+}
+
+/// Whether a file starts as Linux's, macOS's and Windows's programs do. One that can't be read
+/// isn't known to be, so a build leaves it.
+fn is_a_program(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut start = [0; 4];
+    let read = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut start));
+    read.is_ok()
+        && (start == *b"\x7fELF"
+            || start == [0xcf, 0xfa, 0xed, 0xfe]
+            || start == [0xca, 0xfe, 0xba, 0xbe]
+            || start.starts_with(b"MZ"))
 }
 
 /// What a build says when a program has more files than there are slots for, so the spans of

@@ -12226,6 +12226,17 @@ fn a_build_never_puts_its_program_over_code_or_a_folder() -> std::io::Result<()>
     assert_eq!(std::fs::read_to_string(folder.join("one.fen"))?, program);
     assert_eq!(std::fs::read_to_string(folder.join("bare"))?, program);
     assert!(!folder.join("two.fen").exists());
+    // `one` is what the first build made, so it's made again. A file of that name that isn't a
+    // program was written over, whether the store had the program or not.
+    assert!(build(&["one.fen"])?.status.success());
+    std::fs::write(folder.join("one"), "what I noted\n")?;
+    let refused = build(&["one.fen"])?;
+    let said = "error: the program can't go at one, a file that isn't a program, so it would be lost\n  \
+                = help: name it something else with `-o`, as `-o one-program`\n";
+    assert_eq!((text(&refused.stderr), refused.status.code()), (said.to_owned(), Some(1)));
+    assert_eq!(std::fs::read_to_string(folder.join("one"))?, "what I noted\n");
+    assert!(build(&["one.fen", "-o", "one"])?.status.success());
+    assert!(std::fs::read(folder.join("one"))?.len() > 100);
     Ok(())
 }
 

@@ -747,11 +747,37 @@ fn record(log: &str, rest: &[&str], engine: run::Engine) -> ExitCode {
     let header =
         ["native".to_owned(), path.clone()].into_iter().chain(arguments.iter().cloned()).collect::<Vec<_>>();
     let log = std::path::PathBuf::from(log);
+    if !takes_a_recording(&log) {
+        let log = log.display();
+        eprintln!("error: the recording can't go at {log}, which holds something else, so it would be lost");
+        eprintln!(
+            "  = help: `--record` takes a new file's name first, as `fennec run --record run.log {path}`"
+        );
+        return ExitCode::FAILURE;
+    }
     if let Err(err) = fennec_rt::replay::start_log(&log, header.join("\0").as_bytes()) {
         eprintln!("error: couldn't start the recording at {}: {err}", log.display());
         return ExitCode::FAILURE;
     }
     big_stack(move || run::run_logged(&path, engine, &arguments, Some(&run::Logged::Recording(log))))
+}
+
+/// Whether a recording may be written at `log`: where there's no file, an empty one or another
+/// recording. `fennec run --record src/main.fen` means that program, and was given its file to
+/// write over.
+fn takes_a_recording(log: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    if log.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fen")) {
+        return false;
+    }
+    let mut start = Vec::new();
+    match std::fs::File::open(log) {
+        Ok(file) if log.is_file() => {
+            file.take(6).read_to_end(&mut start).is_ok() && (start.is_empty() || start == b"FENREP")
+        }
+        // What's wrong with the place is said when the recording starts.
+        _ => true,
+    }
 }
 
 /// `fennec replay log`: runs the program `fennec run --record` recorded into `log` again, with what

@@ -295,6 +295,7 @@ for at, ref score in enumerate(scores): ...
 ```
 
 - `enumerate` takes anything you can loop over and gives `(index, value)`. <!-- claim: enumerate-takes-anything-you-can -->
+  In a loop's own line it and `zip` ask for one item at a time, so `for at, job in enumerate(inbox)` runs its body as each message comes. <!-- claim: loops-own-line-it-zip -->
   `for i, ref x in enumerate(xs)` needs `xs` to have positions, `len` and `[]`, as `for ref` does. <!-- claim: for-i-ref-x-in -->
 - `for unit_id, ref unit in units.items()` changes each item of a `Table`, or each value of a dict, where it is, with its `Id` or key, which isn't `ref`. <!-- claim: for-unit-id-ref-unit -->
   The body can't change `units` itself. <!-- claim: body-cant-change-units-itself -->

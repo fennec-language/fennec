@@ -4,6 +4,10 @@ enum Kind:
     Walker
     Flyer(height: float)
 
+error Unfit:
+    Crowded(most: int)
+    Asleep
+
 struct Enemy:
     name: str
     kind: Kind

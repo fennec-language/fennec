@@ -201,6 +201,10 @@ pub(crate) struct FnCx<'c> {
     /// `enumerate` or `zip`, by span. Only there does a generator that can fail go into
     /// `enumerate` or `zip`, or a `? from` wrap what a generator fails with.
     pub(crate) looped_here: Vec<Span>,
+    /// Each argument of the `enumerate` or `zip` a `for` or a comprehension goes over, by span.
+    /// There, one of a type with an `iter` of its own gives its items as the loop asks for them,
+    /// as the type alone in the loop would.
+    pub(crate) gone_through: Vec<Span>,
     /// The arrow functions being checked, innermost last, by span: what each waits on and calls
     /// is kept for wherever it's called.
     pub(crate) arrows_open: Vec<(u32, u32)>,
@@ -314,6 +318,7 @@ impl<'c> FnCx<'c> {
             returned_errs: std::collections::HashMap::new(),
             kept_generators: 0,
             looped_here: Vec::new(),
+            gone_through: Vec::new(),
             arrows_open: Vec::new(),
             making: Vec::new(),
             task_arrow: None,

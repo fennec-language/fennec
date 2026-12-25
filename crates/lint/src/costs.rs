@@ -4,22 +4,18 @@
 //! never fail `fennec lint`, but whoever is looking at a hot path wants every one, with where it
 //! runs.
 
-use fennec_ir::{Cost, Finding, HotReach, Shared};
+use fennec_ir::{Cost, Finding, HotReach, Shared, is_copy_of, shown_name};
 use fennec_syntax::Diagnostic;
 
 use crate::Lint;
-
-/// A function's name as the program writes it: a copy the compiler makes of one, as for each
-/// type a generic is given, is named with what it's made for in `[]`, empty when it's nothing.
-fn key(name: &str) -> &str {
-    name.split_once('[').map_or(name, |(key, _)| key)
-}
 
 /// How often a finding runs, in words, when that's more than once a call.
 fn how_often(finding: &Finding) -> Option<String> {
     match (finding.loops, &finding.called_from_loop) {
         (0, None) => None,
-        (0, Some(caller)) => Some(format!("this runs each time `{}` calls it from a loop", key(caller))),
+        (0, Some(caller)) => {
+            Some(format!("this runs each time `{}` calls it from a loop", shown_name(caller)))
+        }
         (1, _) => Some("this runs on every pass of its loop".to_owned()),
         (loops, _) => Some(format!("this runs on every pass of {loops} nested loops")),
     }
@@ -53,14 +49,17 @@ pub(crate) fn copies_each_round(findings: &[Finding]) -> bool {
     findings.iter().any(|finding| finding.per_iteration() && matches!(finding.cost, Cost::Copy { .. }))
 }
 
+/// The function a problem is in, as its message says it: the `@hot` one keyed `root`, or one it calls.
+pub fn hot_function(function: &str, root: &str) -> String {
+    let shown = shown_name(root);
+    if is_copy_of(function, root) {
+        format!("`@hot` `{shown}`")
+    } else {
+        format!("`{}`, which `@hot` `{shown}` calls", shown_name(function))
+    }
+}
+
 pub(crate) fn hot(findings: &[Finding], reach: &HotReach) -> Vec<Diagnostic> {
-    let whose = |function: &str, root: &str| {
-        if key(function) == root {
-            format!("`@hot` `{root}`")
-        } else {
-            format!("`{}`, which `@hot` `{root}` calls", key(function))
-        }
-    };
     let mut problems: Vec<Diagnostic> = findings
         .iter()
         .filter_map(|finding| {
@@ -73,14 +72,15 @@ pub(crate) fn hot(findings: &[Finding], reach: &HotReach) -> Vec<Diagnostic> {
                     "a `@hot` function and what it calls may not copy: stop holding `{value}` elsewhere while this changes it, or take `@hot` off"
                 ),
             };
-            let message = format!("{} in {}", finding.message(), whose(&finding.function, root));
+            let message = format!("{} in {}", finding.message(), hot_function(&finding.function, root));
             Some(Diagnostic::new(message, finding.span).with_help(help))
         })
         .collect();
     for (span, callee, root) in &reach.unlowered {
         let message = format!(
-            "`@hot` `{root}` calls `{}`, which can't be shown not to allocate or copy, since it isn't built natively yet",
-            key(callee)
+            "`@hot` `{}` calls `{}`, which can't be shown not to allocate or copy, since it isn't built natively yet",
+            shown_name(root),
+            shown_name(callee)
         );
         problems.push(Diagnostic::new(message, *span).with_help("take `@hot` off until it is"));
     }
@@ -97,7 +97,9 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
         Shared::Caller => ("the caller still holds it".to_owned(), None),
     };
     let when = match &finding.called_from_loop {
-        Some(caller) if finding.loops == 0 => format!("each time a loop in `{}` gets here", key(caller)),
+        Some(caller) if finding.loops == 0 => {
+            format!("each time a loop in `{}` gets here", shown_name(caller))
+        }
         _ => "each time round the loop".to_owned(),
     };
     let message = format!("`{value}` is copied {when}, since {because}");

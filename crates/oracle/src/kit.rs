@@ -562,11 +562,12 @@ impl<'k> Scope<'k> {
     fn qualified(&self, name: &mut String) {
         let replaced = match name.rsplit_once('.') {
             Some((module, member)) if self.modules.contains_key(module) => Some(member.to_owned()),
-            // `NetError.Refused` in a `case`, by the name its type has where it's declared.
-            Some((owner, case)) => {
-                let mut owner = owner.to_owned();
-                self.qualified(&mut owner);
-                Some(format!("{owner}.{case}"))
+            // An error's case under `except`, `Shut.Stuck` or `physics.Shut.Stuck`: its type's name is
+            // replaced as it is alone.
+            Some((ty, case)) => {
+                let mut named = ty.to_owned();
+                self.qualified(&mut named);
+                (named != ty).then(|| format!("{named}.{case}"))
             }
             None => self.renamed.get(name.as_str()).cloned(),
         };

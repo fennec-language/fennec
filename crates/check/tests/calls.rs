@@ -1053,6 +1053,30 @@ fn writing_the_type_a_literal_default_gives_is_an_error() {
     assert_eq!(problems(text), ["`limit` takes its type from its default, so `: int` isn't needed @ int"]);
 }
 
+/// The advice for an empty `[]` or `{}` can be followed: another name for a type isn't called, and
+/// neither is an optional or a union.
+#[test]
+fn an_empty_default_is_told_a_type_that_can_be_called() {
+    let given = [
+        ("list[str]", "[]", "`held = list[str]()`, which says its type"),
+        ("dict[str, int]", "{}", "`held = dict[str, int]()`, which says its type"),
+        ("set[int]", "{}", "`held = set[int]()`, which says its type"),
+        ("Names", "[]", "`held = list[str]()`, which says its type"),
+        ("list[str]?", "[]", "`held: list[str]? = list[str]()`"),
+        ("Names?", "[]", "`held: Names? = list[str]()`"),
+        ("Maybe", "[]", "`held: Maybe = list[str]()`"),
+        ("list[str] | int", "[]", "`held: list[str] | int = list[str]()`"),
+    ];
+    let types = "type Names = list[str]\ntype Maybe = list[str]?\n\n";
+    for (ty, empty, advice) in given {
+        let text = format!("{types}struct Holder:\n    held: {ty} = {empty}\n");
+        assert_eq!(helps(&text).last(), Some(&format!("write {advice}")), "{ty}");
+        let written = advice.split('`').nth(1).unwrap();
+        let followed = format!("{types}struct Holder:\n    {written}\n");
+        assert_eq!(problems(&followed), Vec::<String>::new(), "{ty}");
+    }
+}
+
 #[test]
 fn a_default_that_isnt_a_literal_needs_its_type() {
     let text = "def scan(items=[], nothing=None) -> int:\n    return 1\n";

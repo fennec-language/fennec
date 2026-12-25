@@ -1,0 +1,33 @@
+# A type's own operators come before the ones an `extend` adds for other types on the right,
+# wherever each is written: in an `extend` above the type, or in a file that imports it.
+extend Turn:
+    def *(self, point: Point) -> Point:
+        return Point(
+            self.right * point.right + self.down * point.down,
+            down=self.right * point.down - self.down * point.right,
+        )
+
+struct Point:
+    right: int
+    down: int
+
+struct Turn:
+    right: int
+    down: int
+
+    def *(self, other: Turn) -> Turn:
+        return Turn(
+            self.right * other.right - self.down * other.down,
+            down=self.right * other.down + self.down * other.right,
+        )
+
+extend Turn:
+    def *(self, times: int) -> Turn:
+        mut turned = Turn(1, down=0)
+        for _ in range(times):
+            turned = turned * self
+        return turned
+
+def main(stdout: Stdout):
+    quarter = Turn(0, down=1)
+    stdout.print(quarter * quarter, quarter * Point(3, down=4), quarter * 4)

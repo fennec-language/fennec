@@ -203,6 +203,8 @@ fn except_drops_no_failure_without_a_word() {
     let dropped = "`why` isn't used on this way out, so it drops the failure";
     assert_eq!(body("x = load(n) except why:\n        return 0"), [dropped]);
     assert_eq!(body("x = load(n) except why:\n        _ = why\n        return 0"), [dropped]);
+    let as_text = "x = load(n) except why:\n        _ = str(why)\n        return 0";
+    assert_eq!(body(as_text), [dropped]);
     assert_eq!(
         body(
             "x = load(n) except why:\n        if n > 1:\n            return 0\n        return len(why.notes())"
@@ -225,6 +227,8 @@ fn except_drops_no_failure_without_a_word() {
     for used in [
         "x = load(n) except why:\n        return len(why.notes())",
         "x = load(n) except why:\n        fail Other(why=f\"{why}\")",
+        // What a call was given went somewhere, whatever becomes of what it gives back.
+        "x = load(n) except why:\n        _ = plain(len(why.notes()))\n        return 0",
         "x = load(n) except why:\n        fail Other(why=\"lost\")",
         "x = load(n) except why:\n        case .Empty:\n            0\n        case .Long(size):\n            size",
         "x = load(n) except why:\n        case .Empty:\n            0\n        case _:\n            fail Other(why=f\"{why}\")",

@@ -1056,6 +1056,32 @@ pub(crate) fn literal_type(default: &fennec_syntax::Expr, program: &Program) -> 
     }
 }
 
+/// The type an empty `[]` or `{}` starts, to write before `()`: the `list[str]` in a `list[str]?`,
+/// in a `list[str] | int`, or behind another name for it, as `Names` in `type Names = list[str]`,
+/// which isn't called. `None` where it can't be told.
+fn started_empty(ty: &TypeExpr, resolved: &Type, square: bool) -> Option<TypeExpr> {
+    let fits = |ty: &&Type| match ty {
+        Type::List(_) | Type::Array(..) | Type::Table(_) => square,
+        Type::Dict(..) | Type::Set(_) => !square,
+        _ => false,
+    };
+    let held = match resolved {
+        Type::Optional(held) => held,
+        all => all,
+    };
+    let started = match held {
+        Type::Union(members) => {
+            let mut fitting = members.iter().filter(fits);
+            fitting.next().filter(|_| fitting.next().is_none())?
+        }
+        one => Some(one).filter(fits)?,
+    };
+    let told = started.written(ty.span)?;
+    // As it's written, where it is.
+    let here = std::iter::once(ty).chain(&ty.args).find(|part| part.name == told.name);
+    Some(here.map_or(told, |part| TypeExpr { optional: false, ..part.clone() }))
+}
+
 /// What's wrong with how a field's or a parameter's written type and default go together:
 /// writing the type its default already gives, or an empty `[]` or `{}` where the default has to
 /// say its type, like `list[str]()`. `name_end` is where the name ends, for the fix.
@@ -1082,8 +1108,14 @@ pub(crate) fn default_problem(
     // A `list[shared T]()` can't be written, since `shared T` is a type and not a value, so
     // `= []` is how one starts empty.
     if empty && !holds_shared(ty) {
-        let made = format!("{}()", written(ty));
+        let started = started_empty(ty, resolved, matches!(default.kind, ExprKind::List(_)));
+        let made = format!("{}()", written(started.as_ref().unwrap_or(ty)));
         let message = format!("`{name}`'s default is written as `{made}`");
+        // One that may also be `None`, or something else, still says so.
+        if matches!(resolved, Type::Optional(_) | Type::Union(_)) {
+            let help = format!("write `{name}: {} = {made}`", written(ty));
+            return Some(Diagnostic::new(message, default.span).with_help(help).with_fix(default.span, made));
+        }
         let help = format!("write `{name} = {made}`, which says its type");
         let whole = Span { start: name_end, end: default.span.end };
         return Some(

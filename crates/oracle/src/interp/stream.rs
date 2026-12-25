@@ -416,7 +416,12 @@ impl Interp {
     pub(crate) fn source_of(&mut self, value: Value, span: Span) -> Run<Source> {
         match value {
             Value::Stream(stream) => Ok(Source::Of(stream, Some(span))),
-            other => Ok(Source::Items(self.all_items(other, span)?.into_iter())),
+            other => Ok(match self.items_of(other, span)? {
+                Items::List(items) => Source::Items(items),
+                // Its `iter` made it, for this alone, so it's started already.
+                Items::Stream(stream) => Source::Of(stream, None),
+                Items::Channel(_) => return unsupported("`enumerate` or `zip` over an inbox"),
+            }),
         }
     }
 

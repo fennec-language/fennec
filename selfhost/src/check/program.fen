@@ -506,7 +506,11 @@ def unknown_type(name: str, span: Span) -> Diagnostic:
     # `csv.Problem`, where the module has no such type.
     dot = name.rfind(".")
     if dot is not None:
-        help = f"check the spelling: `{name[:dot]}` has no type of that name"
+        module = name[:dot]
+        # The Rust checker says which types a module of the standard library has, which isn't kept here.
+        help = f"check the spelling: `{module}` has no type of that name"
+        if name.endswith("Error"):
+            help = f"`{module}` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with"
     return Diagnostic(message=f"`{name}` isn't a type", span=span, help=help)
 
 ## An extension of a type that isn't one of the program's own.

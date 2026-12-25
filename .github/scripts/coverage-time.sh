@@ -40,9 +40,11 @@ trap 'rm -rf "$work"' EXIT
 } | tee -a "$summary"
 
 # Each test binary, `SECONDS<TAB>NAME`, NAME being its package's name and its source, as
-# `fennec tests/main.rs`, the slowest first. The last runs until Cargo's last line.
+# `fennec tests/main.rs`, the slowest first. The last runs until Cargo's last line. CI has Cargo
+# color its lines, and the codes that do it are taken out first.
 awk '
-  { at = $1; line = $0; sub(/^[0-9]+ /, "", line) }
+  BEGIN { color = sprintf("%c", 27) "\\[[0-9;]*m" }
+  { gsub(color, ""); at = $1; line = $0; sub(/^[0-9]+ /, "", line) }
   line ~ /^ *Running / {
     if (name != "") print at - started "\t" name
     started = at

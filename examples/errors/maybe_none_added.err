@@ -4,4 +4,4 @@ error: this might be None
 4 |     total += waiting.pop()
   |              ^^^^^^^^^^^^^
   |
-  = help: check with `if x is None:` first, or give a default with `else`
+  = help: give a default, as `waiting.pop() else ...`, or give it a name and check that with `is not None`

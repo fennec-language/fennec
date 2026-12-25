@@ -20,6 +20,9 @@ pub(crate) enum Member {
     Missing,
 }
 
+/// What a `t"..."` whose values have no one type is told, before their types.
+const TEMPLATE_MIXES: &str = "this t-string mixes";
+
 impl FnCx<'_> {
     /// An expression's type, recorded for the typed tree.
     pub(crate) fn expr(&mut self, expr: &Expr) -> Type {
@@ -149,6 +152,9 @@ impl FnCx<'_> {
             self.error(refused);
             return Type::Bool;
         }
+        if op == BinOp::Is && self.names_what_it_holds(lhs, rhs, false) {
+            return Type::Bool;
+        }
         // `work is None` reads only whether there's a function, so it calls none.
         let tested = match (&lhs.kind, &rhs.kind) {
             (ExprKind::Name(_), ExprKind::None) => Some(lhs.span),
@@ -195,6 +201,62 @@ impl FnCx<'_> {
         Some(Diagnostic::new(message, rhs.span).with_help(help))
     }
 
+    /// `queue.pop() is item`, or `is (first, last)` or `is Pos(x, y)`, written to give what's there a
+    /// name, which `is` doesn't: says what does, and whether it was that. The names go on holding
+    /// something, so that what reads them below isn't refused too.
+    pub(crate) fn names_what_it_holds(&mut self, lhs: &Expr, rhs: &Expr, in_while: bool) -> bool {
+        let mut names = Vec::new();
+        if !names_given(rhs, &mut names) {
+            return false;
+        }
+        names.retain(|(name, _)| self.lookup(name).is_none());
+        let value = fennec_syntax::short_text(lhs).unwrap_or_else(|| "...".to_owned());
+        // `spots.pop() is spot` names one of `spots`, where `maybe is mayb` is a slip.
+        let one_of_them = |like: &str| {
+            path(lhs).is_none()
+                && value.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == like)
+        };
+        let slip = |(name, at): &(String, Span)| {
+            let dropped = name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN));
+            !dropped
+                && (unknown_name(name, *at).help.is_some()
+                    || self.similar_name(name).is_some_and(|like| !one_of_them(&like)))
+        };
+        if names.is_empty() || names.iter().any(slip) {
+            return false;
+        }
+        let asked = self.peek_type(lhs);
+        let may_be_none = matches!(self.checker.settled(&asked), Type::Optional(_));
+        let by_type = matches!(rhs.kind, ExprKind::Call { .. });
+        if !may_be_none && !by_type {
+            return false;
+        }
+        self.expr(lhs);
+        let given = match &rhs.kind {
+            ExprKind::Tuple(items) => items.iter().map(names_shown).collect::<Vec<_>>().join(", "),
+            _ => names_shown(rhs),
+        };
+        let help = if by_type {
+            format!("ask with `match {value}:` and `case {given}:`")
+        } else if in_while {
+            format!("write `while True:`, with `{given} = {value} else break` as its first line")
+        } else if matches!(rhs.kind, ExprKind::Name(_)) && path(lhs).is_some() {
+            format!("ask `{value} is not None`, and read `{value}` itself after it")
+        } else if matches!(rhs.kind, ExprKind::Name(_)) {
+            format!("write `{given} = {value}` on a line above, and ask `{given} is not None`")
+        } else {
+            format!(
+                "write `found = {value}` on a line above, ask `found is not None`, and then `{given} = found`"
+            )
+        };
+        let message = "`is` asks whether something is None, or which type it is, and gives nothing a name";
+        self.error(Diagnostic::new(message, rhs.span).with_help(help));
+        for (name, at) in names {
+            self.declare(&name, Type::Unknown, true, at);
+        }
+        true
+    }
+
     /// The enum's case `expr` names, as `.Free`, `Seat.Free` or `.Taken(by)` do.
     fn case_written(&self, expr: &Expr) -> Option<String> {
         match &expr.kind {
@@ -206,6 +268,15 @@ impl FnCx<'_> {
             }
             ExprKind::Call { callee, .. } => self.case_written(callee),
             _ => None,
+        }
+    }
+
+    /// Whether `value` is one written out or a name in sight, which `==` can compare a case with, and
+    /// not a new name for what the case holds.
+    fn is_written_out(&self, value: &Expr) -> bool {
+        match &value.kind {
+            ExprKind::Name(name) => self.lookup(name).is_some(),
+            _ => fennec_syntax::short_text(value).is_some(),
         }
     }
 
@@ -230,18 +301,34 @@ impl FnCx<'_> {
     /// `seat is .Free`, refused: `==` asks that, and a `match` where the case holds something.
     fn is_case(&mut self, op: BinOp, (lhs, rhs, case): (&Expr, &Expr, &str), span: Span) -> Type {
         let asked = self.expr(lhs);
-        let holds = match self.checker.settled(&asked).without_none() {
-            Type::Named(owner) | Type::Generic(owner, _) => self.checker.program.type_info(&owner),
-            _ => None,
-        }
-        .and_then(|info| info.def.cases.iter().find(|known| known.name == case))
-        .is_some_and(|known| !known.fields.is_empty());
+        let asked = self.checker.settled(&asked).without_none();
+        let owners = match asked.clone() {
+            Type::Named(owner) | Type::Generic(owner, _) => vec![owner],
+            // Of several errors, the one the case is written with.
+            Type::Errors(owners) => match owner_written(rhs) {
+                Some(owner) => vec![owner.to_owned()],
+                None => owners,
+            },
+            _ => Vec::new(),
+        };
+        let holds = owners.iter().any(|owner| {
+            let mut cases =
+                self.checker.program.type_info(owner).into_iter().flat_map(|info| &info.def.cases);
+            cases.any(|known| known.name == case && !known.fields.is_empty())
+        });
         let written = |expr: &Expr| match &expr.kind {
             ExprKind::Variant(name) => format!(".{name}"),
+            ExprKind::Call { .. } if self.case_written(expr).is_some() => {
+                fennec_syntax::short_text(expr).unwrap_or_else(|| format!(".{case}(...)"))
+            }
             _ => fennec_syntax::short_text(expr).unwrap_or_else(|| "value".to_owned()),
         };
-        let help = if holds {
-            format!("ask with `match {}:` and `case .{case}{}:`", written(lhs), self.names_held(rhs))
+        let whole = matches!(&rhs.kind, ExprKind::Call { args, .. }
+            if !args.is_empty() && args.iter().all(|arg| self.is_written_out(&arg.value)));
+        let help = if holds && !whole {
+            // Several errors may each have a case of that name, so theirs is written with its type.
+            let owner = owner_written(rhs).filter(|_| matches!(asked, Type::Errors(_))).unwrap_or_default();
+            format!("ask with `match {}:` and `case {owner}.{case}{}:`", written(lhs), self.names_held(rhs))
         } else {
             let equal = if op == BinOp::Is { "==" } else { "!=" };
             format!("write `{} {equal} {}`", written(lhs), written(rhs))
@@ -325,7 +412,9 @@ impl FnCx<'_> {
                 Type::Str
             }
             ExprKind::List(items) => {
-                Type::list(self.join_items(items, span, Hole::EmptyList, "this list mixes"))
+                let in_a_template = self.template_values.contains(&(span.start, span.end));
+                let what = if in_a_template { TEMPLATE_MIXES } else { "this list mixes" };
+                Type::list(self.join_items(items, span, Hole::EmptyList, what))
             }
             ExprKind::Set(items) => {
                 Type::Set(Box::new(self.join_items(items, span, Hole::EmptySet, "this set mixes")))
@@ -454,6 +543,7 @@ impl FnCx<'_> {
     fn union_of_items(&self, types: &[Type], what: &str) -> Option<String> {
         let (named, before) = match what {
             "this list mixes" => ("items", "list["),
+            TEMPLATE_MIXES => ("query", "Template["),
             "this set mixes" => ("items", "set["),
             "this dict's values mix" => ("row", "dict[str, "),
             _ => return None,
@@ -908,6 +998,13 @@ impl FnCx<'_> {
                 "`/` always gives a float, even between ints; `//` divides ints and gives an int",
             );
         }
+        // `count += 1.5` changes a place, which no `float(...)` goes round, and which stays an int.
+        if span == int_side {
+            return Diagnostic::new(message, span).with_help(
+                "what this changes is an int and stays one: make it a float where it starts, as `0.0` rather than \
+                 `0`, or give it an int, as `round(...)` does",
+            );
+        }
         let edits = vec![
             Edit { span: Span { start: int_side.start, end: int_side.start }, text: "float(".to_owned() },
             Edit { span: Span { start: int_side.end, end: int_side.end }, text: ")".to_owned() },
@@ -989,7 +1086,7 @@ impl FnCx<'_> {
         match op {
             BinOp::Eq | BinOp::NotEq => return self.equal_sides(op, (&left, &right), (span, spans)),
             BinOp::In | BinOp::NotIn => {
-                self.contains(&left, &right, span);
+                self.contains((&left, spans.0), (&right, spans.1), span);
                 return Type::Bool;
             }
             BinOp::Is | BinOp::IsNot | BinOp::And | BinOp::Or => return Type::Bool,
@@ -1204,7 +1301,8 @@ impl FnCx<'_> {
     }
 
     /// `x in items`: `x` has to be the kind of thing `items` holds.
-    fn contains(&mut self, item: &Type, collection: &Type, span: Span) {
+    fn contains(&mut self, item: (&Type, Span), collection: (&Type, Span), span: Span) {
+        let ((item, item_at), (collection, collection_at)) = (item, collection);
         // A type's own `def in`, which `item in value` calls, as `def <` is called for `<`.
         if let Some(name) = collection.type_name()
             && let Some((key, _)) = self.checker.program.method(name, "in")
@@ -1220,6 +1318,14 @@ impl FnCx<'_> {
             Type::Str => Type::Str,
             Type::Bytes => Type::Int,
             Type::Unknown | Type::Var(_) => return,
+            Type::Optional(_) => {
+                self.error(might_be_none(collection_at));
+                return;
+            }
+            Type::Result(..) => {
+                self.error(unhandled_result(collection_at));
+                return;
+            }
             other => {
                 let message = format!("`in` looks inside a collection, but this is {}", a(other));
                 let help =
@@ -1236,6 +1342,11 @@ impl FnCx<'_> {
         if !self.checker.fits(&held, item) {
             if matches!(item, Type::Result(..)) {
                 self.error(unhandled_result(span));
+                return;
+            }
+            // `str(maybe)` would look for the text "None".
+            if matches!(item, Type::Optional(given) if self.checker.fits(&held, given)) {
+                self.error(might_be_none(item_at));
                 return;
             }
             let message = format!("can't look for {} in {}", a(item), a(collection));
@@ -1495,8 +1606,13 @@ impl FnCx<'_> {
             Type::Optional(held) if let Type::Result(inner, _) = held.as_ref() => inner,
             _ => return ty,
         };
-        if !self.else_chain.contains(&(step.start, step.end)) {
+        let step = (step.start, step.end);
+        if !self.else_chain.contains(&step) {
             return ty;
+        }
+        // An `except` is told where it goes, by `what_except_follows`.
+        if self.except_chain.contains(&step) {
+            return inner.as_ref().clone();
         }
         self.error(crate::messages::else_through_failure(object));
         Type::or_none(inner.as_ref().clone())
@@ -1772,6 +1888,24 @@ impl FnCx<'_> {
         Type::Unknown
     }
 
+    /// What a comprehension makes each time, going where `goes` says. One that can fail with
+    /// nothing after it is told so there: a `list[result of int]` that doesn't fit where the whole
+    /// goes says nothing of the `?` it needs.
+    fn comprehended(&mut self, item: &Expr, goes: Option<&Type>) -> Type {
+        let ty = self.expr_where(item, goes);
+        match self.checker.settled(&ty) {
+            Type::Result(held, _)
+                if !matches!(item.kind, ExprKind::Name(_))
+                    && crate::gone::written_by_hand(item.span)
+                    && !item.span.in_prelude() =>
+            {
+                self.error(crate::messages::unhandled(item, Some(&ty)));
+                *held
+            }
+            _ => ty,
+        }
+    }
+
     /// A comprehension's element and, for a dict, value types. `parts` are the element,
     /// the value for a dict, and the condition.
     fn comprehension(
@@ -1783,7 +1917,10 @@ impl FnCx<'_> {
         kept: bool,
     ) -> (Type, Type) {
         let (elem, value, cond) = parts;
+        let gone_before = self.gone_through.len();
+        self.gone_through.extend(crate::stmt::paired_args(iter));
         let iter_ty = self.expr(iter);
+        self.gone_through.truncate(gone_before);
         let item = self.item_type(&iter_ty, iter.span);
         let before = self.snapshot();
         // One kept for later runs after this line, so it can't change what's around it.
@@ -1800,8 +1937,8 @@ impl FnCx<'_> {
             self.narrow(&not_none(cond, true));
             self.narrow_members(&crate::stmt::members(cond, true));
         }
-        let elem = self.expr_where(elem, goes.0);
-        let value = value.map_or(Type::Unit, |value| self.expr_where(value, goes.1));
+        let elem = self.comprehended(elem, goes.0);
+        let value = value.map_or(Type::Unit, |value| self.comprehended(value, goes.1));
         self.value_functions -= 1;
         self.pop();
         self.restore(&before);
@@ -1830,20 +1967,30 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of what's before an `else` or an `except`, whose chain knows that it is.
+    fn before_a_default(&mut self, value: &Expr, except: bool) -> Type {
+        let mut steps = Vec::new();
+        else_steps(value, &mut steps);
+        self.else_chain.extend(steps.iter().copied());
+        if except {
+            self.except_chain.extend(steps.iter().copied());
+        }
+        let ty = self.with_failure_taken(value);
+        for step in &steps {
+            self.else_chain.remove(step);
+            self.except_chain.remove(step);
+        }
+        ty
+    }
+
     /// `value else default`: what's inside the value, or the default, or nothing more if the default
     /// leaves.
     fn else_value(&mut self, value: &Expr, default: &Expr, except: bool, span: Span) -> Type {
         if except {
             self.except_rules(value, default);
         }
-        let mut steps = Vec::new();
-        else_steps(value, &mut steps);
-        self.else_chain.extend(steps.iter().copied());
         let (value_expr, written) = (value, value.span);
-        let value = self.expr(value);
-        for step in &steps {
-            self.else_chain.remove(step);
-        }
+        let value = self.before_a_default(value, except);
         // On `T? fails E`, `?` handles the failure and `else` the `None`: a plain `else` would
         // handle both, so only `except why:` takes the failure, giving a `T?`.
         if let Type::Result(inner, _) = self.checker.settled(&value)
@@ -2159,10 +2306,19 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of a value with a `?`, an `else` or an `except` of its own.
+    fn with_failure_taken(&mut self, value: &Expr) -> Type {
+        let at = (value.span.start, value.span.end);
+        self.failure_taken.insert(at);
+        let ty = self.expr(value);
+        self.failure_taken.remove(&at);
+        ty
+    }
+
     /// `value?`: the value inside a result, passing its error up.
     fn try_value(&mut self, value: &Expr, context: Option<&Expr>, span: Span) -> Type {
         // Inside an arrow function, what's passed up is the arrow's failure.
-        let ty = self.expr(value);
+        let ty = self.with_failure_taken(value);
         let inner = match &ty {
             Type::Result(inner, error) => {
                 if context.is_none() {
@@ -2178,7 +2334,7 @@ impl FnCx<'_> {
             Type::Unknown => Type::Unknown,
             other => {
                 let help = if other.maybe_none() {
-                    "`?` passes failures up, not None: take it off and end the chain with `else` and a default, or check with `if x is None:`"
+                    "`?` passes failures up, not None: take it off and end the chain with `else` and a default, or check with `is not None` first"
                 } else {
                     "take the `?` off: only something that can fail gives a result to pass up"
                 };
@@ -2393,5 +2549,49 @@ pub(crate) fn named_first(held: &Expr, member: &str) -> String {
     match member.split_once('[') {
         Some((owner, _)) => format!("{first}ask with `match {asked}:` and `case {owner}():`"),
         None => format!("{first}ask `if {asked} is {member}:`"),
+    }
+}
+
+/// Puts each name that `written` would give a value, if it were a `case`, in `names`, and says
+/// whether it could be one: a name, or a tuple or a type's fields made of them.
+fn names_given(written: &Expr, names: &mut Vec<(String, Span)>) -> bool {
+    match &written.kind {
+        // `shape is Cirlce` is a type's name, misspelled.
+        ExprKind::Name(name) if !name.starts_with(char::is_uppercase) => {
+            names.push((name.clone(), written.span));
+            true
+        }
+        ExprKind::Tuple(items) => items.iter().all(|item| names_given(item, names)),
+        ExprKind::Call { callee, args } => {
+            let of_a_type =
+                matches!(&callee.kind, ExprKind::Name(name) if name.starts_with(char::is_uppercase));
+            of_a_type && args.iter().all(|arg| names_given(&arg.value, names))
+        }
+        _ => false,
+    }
+}
+
+/// What `names_given` takes, as a program writes it.
+fn names_shown(written: &Expr) -> String {
+    let listed = |items: Vec<&Expr>| items.into_iter().map(names_shown).collect::<Vec<_>>().join(", ");
+    match &written.kind {
+        ExprKind::Tuple(items) => format!("({})", listed(items.iter().collect())),
+        ExprKind::Call { callee, args } => {
+            format!("{}({})", names_shown(callee), listed(args.iter().map(|arg| &arg.value).collect()))
+        }
+        ExprKind::Name(name) => name.split(fennec_syntax::visit::HIDDEN).next().unwrap_or(name).to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// The type a case is written with: `Light` in `Light.On` or `Light.Dimmed(3)`.
+fn owner_written(case: &Expr) -> Option<&str> {
+    match &case.kind {
+        ExprKind::Attr { object, .. } => match &object.kind {
+            ExprKind::Name(owner) => Some(owner),
+            _ => None,
+        },
+        ExprKind::Call { callee, .. } => owner_written(callee),
+        _ => None,
     }
 }

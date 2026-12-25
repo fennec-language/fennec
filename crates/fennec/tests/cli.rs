@@ -4073,6 +4073,132 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What a load says of a type from another kit names the type with its kit, not the kit alone.
+#[test]
+fn a_failed_load_names_another_kits_type() {
+    let dir = scratch("load_names_kits").unwrap();
+    let wire = "export struct Reply:\n    size: int\n\nexport struct Sent[T]:\n    what: T\n";
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", wire)]).unwrap();
+    let main = "import wire\nfrom std import json, toml\n\ndef main(stdout: Stdout):\n    \
+                _ = json.loads[wire.Reply](\"[]\") except why: stdout.print(f\"{why}\")\n    \
+                _ = json.loads[wire.Sent[wire.Reply]](\"3\") except why: stdout.print(f\"{why}\")\n    \
+                _ = toml.loads[wire.Sent[wire.Reply]](\"what = 3\") except why: stdout.print(f\"{why}\")\n";
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\nwire = { path = \"../wire\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(
+        text(&ran.stdout),
+        "the text should be a wire.Reply, but it's a list\n\
+         the text should be a wire.Sent, but it's an int\n\
+         `what` should be a wire.Reply, but it's an int\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Two dependencies whose errors and enums have the same names and the same cases, in another order.
+/// A case written with its type is that type's, by the name the type has in the file: its own, one
+/// given with `as`, or its kit's.
+#[test]
+fn a_case_of_a_dependencys_error_is_written_with_the_name_it_has_here() {
+    let dir = scratch("shared_case_names").unwrap();
+    let kit = |cases: [&str; 2], kinds: [&str; 2], place: &str| {
+        format!(
+            "export error LoadError:\n    {}\n    {}\n\nexport enum Kind:\n    {}\n    {}\n\n\
+             export def load(path: str) -> str fails LoadError:\n    \
+             if path == \"{place} busy\": fail .Busy\n    \
+             if path == \"{place} missing\": fail .Missing(path)\n    return path\n",
+            cases[0], cases[1], kinds[0], kinds[1]
+        )
+    };
+    let (missing, rich) = ("Missing(path: str)", "Rich(size: int)");
+    let disk = kit(["Busy", missing], ["Plain", rich], "disk");
+    let wire = kit([missing, "Busy"], [rich, "Plain"], "net");
+    write_kit(&dir.join("disk"), "disk", "", &[("lib.fen", &disk)]).unwrap();
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", &wire)]).unwrap();
+    let main = r#"from disk import Kind, LoadError, load
+from wire import LoadError as NetError
+import wire
+
+error Lost:
+    why: str
+
+def both(path: str) -> str fails LoadError | NetError | Lost:
+    if path == "lost": fail Lost("nowhere to look")
+    return wire.load(load(path)?)?
+
+def told(path: str) -> str:
+    return both(path) except why:
+        case NetError.Busy: "the network is busy"
+        case NetError.Missing(where): f"no {where} on the network"
+        case LoadError.Missing(where): f"no {where} on the disk"
+        case LoadError.Busy: "the disk is busy"
+        case Lost(reason): reason
+
+def where(path: str) -> str:
+    return both(path) except why:
+        case wire.LoadError.Busy: "net"
+        case wire.LoadError.Missing("net missing"): "net"
+        case LoadError.Busy: "disk"
+        case _: f"{why}"
+
+def busy(path: str) -> bool:
+    _ = both(path) except why: return why == NetError.Busy or why == LoadError.Busy
+    return False
+
+def size(kind: Kind | wire.Kind) -> str:
+    if kind == wire.Kind.Rich(3): return "a net of three"
+    if kind is Kind:
+        return match kind:
+            case .Rich(size): f"a disk of {size}"
+            case .Plain: "a plain disk"
+    return "another net"
+
+def main(stdout: Stdout):
+    for path in ["fine", "disk busy", "net busy", "disk missing", "net missing", "lost"]:
+        stdout.print(f"{path}: {told(path)}, {where(path)}, {busy(path)}")
+    for kind in [Kind.Rich(2), Kind.Plain]:
+        stdout.print(size(kind))
+    for kind in [wire.Kind.Rich(3), wire.Kind.Plain]:
+        stdout.print(size(kind))
+"#;
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\ndisk = { path = \"../disk\" }\nwire = { path = \"../wire\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(
+        text(&ran.stdout),
+        "fine: fine, fine, False\n\
+         disk busy: the disk is busy, disk, True\n\
+         net busy: the network is busy, net, True\n\
+         disk missing: no disk missing on the disk, LoadError.Missing(path=\"disk missing\"), False\n\
+         net missing: no net missing on the network, net, False\n\
+         lost: nowhere to look, Lost(why=\"nowhere to look\"), False\n\
+         a disk of 2\na plain disk\na net of three\nanother net\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A `_` field is its file's: a kit's own file reaches it, and a program that depends on the kit
 /// reaches none of it, to read, set or build the type with one. The same as another file of the
 /// kit would be told.
@@ -6199,6 +6325,41 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     assert_eq!(stored.len(), 1);
     assert_eq!(std::fs::read_to_string(stored[0].path().join("src/lib.fen")).unwrap(), library);
     assert_eq!(std::fs::read_to_string(kit.join("src/main.fen")).unwrap(), main);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A mistake in a kit named by `path` is told what to write there, as in the program's own files: it
+/// has no pin to move. `fennec fix` still changes nothing in it.
+#[test]
+fn a_mistake_in_a_kit_next_door_says_how_to_fix_it() {
+    let dir = scratch("path_kit_help").unwrap();
+    let wire = "error Lost:\n    why: str\n\ndef checked(count: int) -> int fails Lost:\n    \
+                if count == 0: fail Lost(\"none\")\n    return count\n\n\
+                export def sent(count: int) -> int:\n    return checked(count)?\n\n\
+                export def named(words: list[str]) -> str:\n    return words.jion(\", \")\n";
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", wire)]).unwrap();
+    let main =
+        "import wire\n\ndef main(stdout: Stdout):\n    stdout.print(wire.sent(1), wire.named([\"a\"]))\n";
+    let app = dir.join("app");
+    write_kit(&app, "app", "[dependencies]\nwire = { path = \"../wire\" }\n", &[("main.fen", main)]).unwrap();
+    let fennec = |command: &str| {
+        crate::executables::fennec_command()
+            .arg(command)
+            .current_dir(&app)
+            .env("FENNEC_HOME", dir.join("home"))
+            .output()
+            .unwrap()
+    };
+    let checked = fennec("check");
+    let said = text(&checked.stderr);
+    assert!(!checked.status.success());
+    // Its names are said as its own files write them, without the kit.
+    assert!(said.contains("`sent` can fail with Lost, so its signature says `fails Lost`"), "{said}");
+    assert!(said.contains("`fennec fix` in that kit's own folder makes this change"), "{said}");
+    assert!(said.contains("`list[str]`'s methods are"), "{said}");
+    assert!(!said.contains("Move its pin"), "{said}");
+    assert!(!fennec("fix").status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("wire/src/lib.fen")).unwrap(), wire);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -10727,6 +10888,45 @@ fn a_hot_function_keeps_no_checks() {
         "{}",
         text(&output.stderr)
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `@hot` is checked on the function it's written on, whatever its name: on `def []`, which was let
+/// through, and on the second of an operator's definitions, where the first was held to it. A type
+/// that shares its name with one of the library's is named as it's written.
+#[test]
+fn a_hot_operator_is_the_one_checked() {
+    let dir = scratch("hot-operators").unwrap();
+    let program = dir.join("hot.fen");
+    let source = "struct Grid:\n    cells: list[int]\n\n    \
+                  @on-index\n    def [](self, at: int) -> int:\n        return self.cells[at]\n\n    \
+                  @on-grid\n    def *(self, other: Grid) -> int:\n        return self.cells[0] * other.cells[1]\n\n    \
+                  @on-int\n    def *(self, times: int) -> list[int]:\n        return [cell * times for cell in self.cells]\n\n\
+                  def main(stdout: Stdout):\n    grid = Grid([1, 2])\n    stdout.print(grid[1], grid * grid, grid * 3)\n";
+    let only = |hot: &str| {
+        let marked = source.replace(&format!("@{hot}\n"), "@hot\n");
+        ["index", "grid", "int"]
+            .iter()
+            .fold(marked, |text, off| text.replace(&format!("@on-{off}\n    "), ""))
+    };
+    for (hot, whose, lines) in [
+        ("on-index", "in `@hot` `Grid.[]`", &[6][..]),
+        ("on-grid", "in `@hot` `Grid.*`", &[9][..]),
+        ("on-int", "in `@hot` `Grid.*`", &[12][..]),
+    ] {
+        std::fs::write(&program, only(hot)).unwrap();
+        let output = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+        let printed = text(&output.stderr);
+        assert!(printed.contains(whose), "{hot}: {printed}");
+        let told: std::collections::BTreeSet<usize> = printed
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("--> ")?.split(':').nth_back(1)?.parse().ok())
+            .collect();
+        assert_eq!(told.into_iter().collect::<Vec<_>>(), lines, "{hot}: {printed}");
+    }
+    std::fs::write(&program, only("none")).unwrap();
+    let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(text(&output.stdout), "2 2 [3, 6]\n", "{}", text(&output.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

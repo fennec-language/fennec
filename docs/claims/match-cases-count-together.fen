@@ -1,0 +1,46 @@
+# The cases of a `match` count together, however deep they go: a pair of bools, an enum that may
+# be missing, a case inside a case and a union in a tuple, with no `case _:`.
+enum Light:
+    Red
+    Green
+
+enum Item:
+    Potion(heals: int)
+    Key
+
+enum Event:
+    Took(who: str, item: Item)
+    Slept
+
+struct Circle:
+    radius: int
+
+def pair(both: (bool, bool)) -> str:
+    return match both:
+        case (True, _): "first"
+        case (False, True): "second"
+        case (False, False): "neither"
+
+def light(seen: Light?) -> str:
+    return match seen:
+        case None: "off"
+        case .Red: "red"
+        case .Green: "green"
+
+def told(event: Event) -> str:
+    return match event:
+        case .Took(who, .Potion(heals)): f"{who} heals {heals}"
+        case .Took(who, .Key): f"{who} finds a key"
+        case .Slept: "asleep"
+
+def held(what: (Circle | Light, bool)) -> str:
+    return match what:
+        case (Circle(radius), True): f"round, {radius}"
+        case (Light(), True): "a light"
+        case (_, False): "nothing"
+
+def main(stdout: Stdout):
+    stdout.print(pair((True, False)), pair((False, True)), pair((False, False)))
+    stdout.print(light(None), light(.Red), light(.Green))
+    stdout.print(told(.Took("Ash", .Potion(5))), told(.Took("Ash", .Key)), told(.Slept))
+    stdout.print(held((Circle(2), True)), held((Light.Red, True)), held((Circle(3), False)))

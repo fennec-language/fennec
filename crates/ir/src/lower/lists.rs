@@ -1326,18 +1326,17 @@ impl Lowering<'_> {
     where
         F: FnOnce(&mut Self) -> Lowered<()>,
     {
-        let found = self.resolve(&format!("{name}.iter"), &[Some(Type::Named(name.to_owned()))], None);
-        let Some((function, found)) = found else {
+        let Some((function, returns)) = self.own_iter(name) else {
             return Err(format!("it has a `for` loop over {name}"));
         };
-        if let Type::Iterator(item, _) = &found.returns {
-            let generated = self.temporary(found.returns.clone());
+        if let Type::Iterator(item, _) = &returns {
+            let generated = self.temporary(returns.clone());
             let kind = InstKind::Call { dest: Some(generated), function, args: vec![value] };
             self.emit(kind, span);
             let source = (Operand::Local(generated), (**item).clone());
             return self.through_generator(names, source, (None, None), (span, at), body);
         }
-        let Type::List(item) = found.returns else {
+        let Type::List(item) = returns else {
             return Err(format!("it has a `for` loop over {name}"));
         };
         let items = self.temporary(Type::List(item.clone()));

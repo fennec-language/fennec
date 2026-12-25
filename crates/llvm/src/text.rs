@@ -531,7 +531,8 @@ impl Emit<'_, '_, '_> {
                 (_, Kind::Gen) if !case.name.starts_with("Iterator[") => self.function_text(),
                 // A generator member shows the type it's of, which names its case.
                 (_, Kind::Gen) => {
-                    let text = self.literal(&format!("<{}>", case.name));
+                    let shown = fennec_syntax::rename::printed_type(&case.name);
+                    let text = self.literal(&format!("<{shown}>"));
                     self.retain(&text);
                     text
                 }
@@ -818,7 +819,7 @@ impl Emit<'_, '_, '_> {
             ty = held;
         }
         match ty {
-            Type::Iterator(..) => Some(format!("<{ty}>")),
+            Type::Iterator(..) => Some(format!("<{}>", fennec_syntax::rename::printed_type(&ty.to_string()))),
             Type::Arrow(..) => Some("<function>".to_owned()),
             _ => None,
         }
@@ -1940,8 +1941,9 @@ tagged:
                 self.line(&format!("{byte} = zext i1 {held} to i8"));
                 self.line(&format!("{handle} = call i64 @fennec_bool(i8 {byte})"));
             }
-            // The checker has shown a `match` on an enum takes every case, so nothing's shown.
-            Kind::Enum(_) => {
+            // The checker has shown a `match` takes every value, so nothing's shown: what these are
+            // made of was told apart, as an enum's cases or the parts of a tuple are.
+            _ => {
                 self.declare("declare void @fennec_no_case(i64, i64) #1");
                 let (from, to) = self.place_in_source(span);
                 self.line(&format!("call void @fennec_no_case(i64 {from}, i64 {to})"));
@@ -1950,7 +1952,6 @@ tagged:
                 self.line(&failed);
                 return Ok(());
             }
-            other => return Err(format!("it matches on a {other}, which the compiler can't build yet")),
         }
         self.declare("declare void @fennec_no_match(i64, i64, i64) #1");
         let (from, to) = self.place_in_source(span);

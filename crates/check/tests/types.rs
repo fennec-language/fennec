@@ -75,6 +75,67 @@ fn truthiness_hints_say_what_to_write() {
     );
 }
 
+/// A `bool?` isn't tested with `is not None`, which is true for one that's False. The default goes
+/// in brackets where what's round it would take it.
+#[test]
+fn a_bool_that_might_be_none_is_told_to_give_a_default() {
+    let program = r"
+        def seen(at: int) -> bool?:
+            return at > 2 if at > 1 else None
+        def main(stdout: Stdout):
+            ready = seen(1)
+            if ready: stdout.print(1)
+            while seen(2): stdout.print(2)
+            stdout.print(not ready, ready and True)
+            stdout.print([at for at in [1, 2] if seen(at)])
+            assert seen(3)
+    ";
+    let told = |code: &str| format!("it might be None: give a default, as `{code}`");
+    assert_eq!(
+        helps(program),
+        [
+            told("ready else False"),
+            told("seen(2) else False"),
+            told("(ready else False)"),
+            told("(ready else False)"),
+            told("(seen(at) else False)"),
+            told("seen(3) else False"),
+        ]
+    );
+}
+
+/// What might be None is told that, where it's called, copied with a field changed, or an item in a
+/// list that goes where one without goes.
+#[test]
+fn a_function_a_struct_or_an_item_that_might_be_none_is_told_so() {
+    let program = r"
+        struct Box:
+            size: int
+        def twice(n: int) -> int:
+            return n * 2
+        def worker(at: int) -> ((int) -> int)?:
+            return twice if at > 1 else None
+        def box(at: int) -> Box?:
+            return Box(size=at) if at > 1 else None
+        def main(stdout: Stdout):
+            work = worker(1)
+            stdout.print(work(3), worker(1)(3), copy(box(1), size=3))
+            stdout.print([1].index(1)(3))
+            sizes: list[int] = [1, None]
+            stdout.print(sizes)
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "check it first, as `if work is not None:`, or give a default, as `(work else ...)`",
+            "give a default, as `(worker(1) else ...)`, or give it a name and check that with `is not None`",
+            "give a default, as `box(1) else ...`, or give it a name and check that with `is not None`",
+            "only a function can be called: take the `(...)` off to use the value as it is",
+            "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`",
+        ]
+    );
+}
+
 /// `not` of something that can fail: one that gives a bool says to deal with the failure first,
 /// and one that gives anything else is no bool to begin with.
 #[test]
@@ -125,7 +186,7 @@ fn ints_and_floats_do_not_mix() {
         [
             "can't mix int and float in `+` @ count + 2.5",
             "can't mix int and float in `*` @ 2.5 * count",
-            "can't mix int and float in `+` @ total",
+            "can't mix int and float in `+` @ total += 1.5",
         ]
     );
     let program = "
@@ -1425,6 +1486,39 @@ fn is_with_a_case_says_what_asks_it() {
     assert!(helps[3].ends_with("ask with `match seat:` and `case .Taken:`"), "{helps:?}");
 }
 
+/// Of several errors, the case to write is the one asked with, by its type, since another may have
+/// one of that name: `==` was given for a case that holds something, which it can't be written with.
+#[test]
+fn is_with_one_errors_case_names_the_error() {
+    let program = "
+        error DiskError:
+            Busy
+            Lost(path: str)
+
+        error NetError:
+            Lost(path: str, code: int)
+            Busy
+
+        def load(path: str) -> str fails DiskError | NetError:
+            if path == '': fail DiskError.Busy
+            fail NetError.Lost(path, 4)
+
+        def main(stdout: Stdout):
+            text = load('a') except why:
+                stdout.print(why, why is NetError.Lost, why is DiskError.Lost(where), why is NetError.Busy)
+                return
+            stdout.print(text)
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "ask with `match why:` and `case NetError.Lost:`",
+            "ask with `match why:` and `case DiskError.Lost(where):`",
+            "write `why == NetError.Busy`",
+        ]
+    );
+}
+
 /// The names in `seat is .Taken(by)` go into the `case` to write, and what reads them isn't
 /// refused as well.
 #[test]
@@ -1443,6 +1537,33 @@ fn a_case_asked_with_is_keeps_its_names() {
         ["`is` asks which type something is, and `Taken` is a case @ seat is .Taken(by, row)"]
     );
     assert_eq!(helps(program), ["ask with `match seat:` and `case .Taken(by, row):`"]);
+    // Written with values, it asks what `==` does, of whatever's asked, and keeps the values.
+    let program = "
+        enum Seat:
+            Free
+            Taken(by: str, row: int)
+
+        def next_to(seats: list[Seat], row: int) -> bool:
+            return seats[0] is .Taken('Fox', 3) or seats[1] is not .Taken('Fox', row)
+    ";
+    assert_eq!(
+        helps(program),
+        ["write `seats[0] == .Taken(\"Fox\", 3)`", "write `seats[1] != .Taken(\"Fox\", row)`"]
+    );
+}
+
+/// `csv.Problem` is told the types its module has, and an error's name what finds the right one.
+#[test]
+fn a_type_a_module_doesnt_have_is_told_the_ones_it_has() {
+    let help = |ty: &str| helps(&format!("from std import json, time\n\ndef take(given: {ty}):\n    pass\n"));
+    assert_eq!(help("time.Moment"), ["`time`'s types are `Clock`, `Duration`, `Instant` and `Time`"]);
+    let fails = "from std import json, time\n\ndef take(text: str) -> int fails json.JsonError:\n    return json.loads[int](text)?\n";
+    assert_eq!(
+        helps(fails),
+        [
+            "`json` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with"
+        ]
+    );
 }
 
 /// What a comprehension's `if` or a `case`'s guard shows of a union was forgotten, though an
@@ -1500,6 +1621,75 @@ fn is_between_two_values_points_at_equals() {
         helps("def same(a: int, b: int) -> bool: return a is not b\n"),
         ["compare two values with `!=`"]
     );
+}
+
+/// `while queue.pop() is item:` was told only that `item` doesn't exist, once for each place that
+/// reads it, and `is (_, item)` that `_` can't be read. Each says what gives a value a name.
+#[test]
+fn is_with_new_names_says_what_gives_them() {
+    let program = "
+        struct Pos:
+            x: int
+            y: int
+
+        def run(ref all: list[(int, Pos)], ref spots: list[Pos], maybe: Pos?):
+            while all.pop() is (_, there):
+                _ = there.x
+            while spots.pop() is spot:
+                _ = spot.x
+            if all.pop() is (_, first):
+                _ = first.x
+            if spots.pop() is one:
+                _ = one.x
+            if spots.pop() is Pos(_, y):
+                _ = y
+            if maybe is given:
+                _ = given.x
+            if maybe is mayb:
+                pass
+    ";
+    let named = "`is` asks whether something is None, or which type it is, and gives nothing a name @";
+    let asked = ["(_, there)", "spot", "(_, first)", "one", "Pos(_, y)", "given"];
+    let mut expected: Vec<String> = asked.iter().map(|written| format!("{named} {written}")).collect();
+    expected.push("`mayb` doesn't exist @ mayb".to_owned());
+    assert_eq!(problems(program), expected);
+    assert_eq!(
+        helps(program),
+        [
+            "write `while True:`, with `_, there = all.pop() else break` as its first line",
+            "write `while True:`, with `spot = spots.pop() else break` as its first line",
+            "write `found = all.pop()` on a line above, ask `found is not None`, and then `_, first = found`",
+            "write `one = spots.pop()` on a line above, and ask `one is not None`",
+            "ask with `match spots.pop():` and `case Pos(_, y):`",
+            "ask `maybe is not None`, and read `maybe` itself after it",
+            "did you mean `maybe`?",
+        ]
+    );
+    let advised = "
+        struct Pos:
+            x: int
+            y: int
+
+        def run(ref all: list[(int, Pos)], ref spots: list[Pos], maybe: Pos?) -> int:
+            mut total = 0
+            while True:
+                _, there = all.pop() else break
+                total += there.x
+            found = all.pop()
+            if found is not None:
+                _, first = found
+                total += first.x
+            one = spots.pop()
+            if one is not None:
+                total += one.x
+            match spots.pop():
+                case Pos(_, y): total += y
+                case _: pass
+            if maybe is not None:
+                total += maybe.x
+            return total
+    ";
+    assert_eq!(problems(advised), Vec::<String>::new());
 }
 
 /// A call that gives back nothing leaves nothing for a list to hold, an argument to be or `==` to
@@ -1575,4 +1765,35 @@ fn a_type_negated_is_told_to_have_a_method() {
 fn nothing_thrown_away_is_told_to_go() {
     let program = "def main():\n    _ = None\n";
     assert_eq!(helps(program), ["take this line out: it throws away a value with nothing in it"]);
+}
+
+/// `int("12")`, as Python reads text, is one mistake wherever its value goes: not also something
+/// that can fail with nothing to handle it.
+#[test]
+fn text_given_to_int_is_one_mistake_wherever_it_goes() {
+    let never =
+        "`int(...)` converts a number, and never fails: text is read with `int.parse(text)`, which can @ ";
+    for line in [
+        "total = int(text) + 1\n            stdout.print(total)",
+        "stdout.print(twice(int(text)), -int(text))",
+        "for at in range(int(text)): stdout.print(at)",
+        "if int(text) > 3: stdout.print(\"more\")",
+        "stdout.print([int(text)], f\"{int(text)}\")",
+        "stdout.print(int(text)? + 1)",
+        "count = int(text) except why:\n                stdout.print(why)\n                return\n            stdout.print(twice(count))",
+    ] {
+        let program = format!(
+            "
+        def twice(count: int) -> int:
+            return count * 2
+
+        def main(stdout: Stdout):
+            text = \"12\"
+            {line}
+    "
+        );
+        let found = problems(&program);
+        assert_eq!(found.len(), line.matches("int(text)").count(), "{line}: {found:?}");
+        assert!(found.iter().all(|said| *said == format!("{never}text")), "{line}: {found:?}");
+    }
 }

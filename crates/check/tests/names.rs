@@ -1165,6 +1165,15 @@ fn a_functions_type_that_gives_nothing_says_how_its_written() {
     let value = "`work` gives back `None`, which is a value: the type of a function that gives nothing back is `() -> nothing`";
     assert_eq!(helps(&program("() -> None")), [value, how]);
     assert_eq!(helps(&program("()")), [how, how]);
+    // One a field holds too, called on the last line: `-> None` on the `def` would only be refused.
+    let field = "
+        struct Game:
+            tell: (int) -> None
+
+            def say(self, count: int):
+                self.tell(count)
+    ";
+    assert_eq!(helps(field), [value.replace("work", "self.tell")]);
     assert_eq!(helps(&program("() -> void")).len(), 1);
     let none: [&str; 0] = [];
     assert_eq!(helps(&program("() -> nothing")), none);

@@ -1,0 +1,40 @@
+# Generators whose parameters and names are words the compiler has for its own, copied into loops
+# that leave early and into what adds up or looks through their items.
+def steps(stop: bool) -> Iterator[int]:
+    yield 1
+    yield 2
+    if stop:
+        yield 3
+    yield 4
+
+def upto(stop: int) -> Iterator[int]:
+    for at in range(stop):
+        yield at
+
+def around(item: str) -> Iterator[int]:
+    yield len(item)
+    yield len(item) * 2
+
+def halves(item: int) -> Iterator[int]:
+    mut decided = item
+    while decided > 0:
+        yield decided
+        decided = decided // 2
+
+def main(stdout: Stdout):
+    for step in steps(True):
+        if step > 3: break
+        stdout.print(step)
+    for step in steps(False):
+        if step == 2: continue
+        stdout.print(step)
+    stdout.print(any(step == 3 for step in steps(True)), all(step != 3 for step in steps(False)))
+    for at in upto(5):
+        if at == 2: break
+        stdout.print(at)
+    stdout.print(any(at == 1 for at in upto(2)), all(at < 1 for at in upto(2)), sum(upto(4)))
+    stdout.print(any(size == 6 for size in around("abc")), sum(around("abc")), sum(halves(10)))
+    stdout.print(any(half == 5 for half in halves(10)), min(halves(10)), 1 in list(halves(10)))
+    for at, half in enumerate(halves(40)):
+        if at == 3: break
+        stdout.print(at, half)

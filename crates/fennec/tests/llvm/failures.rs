@@ -3560,6 +3560,44 @@ def main(stdout: Stdout):
     return
 "#;
 
+/// A failure in a function whose parameters take several lines, in a type's own `[]`, or in a
+/// generator, whose rounds are run where it's looped over, names it.
+#[test]
+fn a_failure_names_the_function_however_it_is_written() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let program = |last: &str| {
+        format!(
+            "struct Pile:\n    items: list[int]\n\n    def [](self, at: int) -> int:\n        return self.items[at]\n\n\
+             def at_last(\n    items: list[int],\n    past: int,\n) -> int:\n    return items[len(items) + past]\n\n\
+             def steps(items: list[int]) -> Iterator[int]:\n    for at in range(9):\n        yield items[at]\n\n\
+             def main(stdout: Stdout):\n    items = [1, 2]\n{last}"
+        )
+    };
+    for (last, chain) in [
+        (
+            "    stdout.print(Pile(items)[5])\n",
+            "= in `Pile.[]`\n= called from `main` at <dir>/named_in_chain.fen:19:18\n",
+        ),
+        (
+            "    stdout.print(at_last(items, 0))\n",
+            "= in `at_last`\n= called from `main` at <dir>/named_in_chain.fen:19:18\n",
+        ),
+        ("    for step in steps(items):\n        stdout.print(step)\n", "= in `steps`\n"),
+    ] {
+        let (_, said, code) = both_built_unpinned("named_in_chain", &program(last), &[])?;
+        assert_eq!(code, Some(1));
+        let found: String = said
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("= "))
+            .fold(String::new(), |all, line| all + line + "\n");
+        assert_eq!(found, chain, "{said}");
+    }
+    Ok(())
+}
+
 /// A failure says its call chain under it: the function it failed in, then each call it left on
 /// its way out, as it does in a dev build and with `--release`. An error raised with `fail` is said
 /// where it was raised, each `?` it passed up through in the chain. A runaway recursion's chain
@@ -5125,4 +5163,20 @@ fn a_task_fails_with_what_its_call_is_given_too() -> std::io::Result<()> {
     let wanted =
         format!("gave 0\nworked 0\n{message}\nworked 0\ngave 1\n{other}{message}\n{other}{}", lost.repeat(3));
     prints_holding_nothing("task_fails_either_way", TASK_FAILS_EITHER_WAY, &wanted)
+}
+
+/// `case NetError.Busy:` takes the network's `Busy`, where the disk's error has a `Busy` too. The
+/// name of the type was dropped before the build, so the first error with a `Busy` was asked about,
+/// and the network's went to `case _:`: a silent wrong answer. One that names what its case holds
+/// didn't build.
+#[test]
+fn errors_whose_cases_share_names_are_told_apart() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "errors_whose_cases_share_names",
+        include_str!("../fixtures/errors_whose_cases_share_names.fen"),
+        include_str!("../fixtures/errors_whose_cases_share_names.out"),
+    )
 }

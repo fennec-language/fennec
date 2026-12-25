@@ -1,0 +1,16 @@
+["rue", "vex", "ash"]
+Unit(name="ash", health=9) rue
+3 Unit(name="all+ash+vex+rue", health=17)
+0 ash
+1 vex
+2 rue
+a ash
+b vex
+c rue
+a ash
+b vex
+c rue
+[(0, "ash"), (1, "vex"), (4, "rue")]
+[1, 4, 4, 9] [9, 4, 4, 1] [1, 4, 9, 4] {4, 9, 1}
+18 9 1 [(4, "w"), (9, "x"), (4, "y"), (1, "z")]
+True True [(0, 4), (1, 9), (2, 4), (3, 1)]

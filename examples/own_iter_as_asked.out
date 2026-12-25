@@ -1,0 +1,31 @@
+made 3
+0 3
+made 2
+1 2
+made 3
+3 three
+made 2
+2 two
+made 1
+made 3
+three 3
+made 2
+two 2
+made 3
+made 2
+made 1
+done
+[0, 2, 2]
+nothing made yet
+made 3
+0
+made 2
+2
+made 1
+2
+done
+made 3
+made 2
+made 1
+done
+[(0, 3), (1, 2), (2, 1)]

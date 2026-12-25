@@ -138,7 +138,7 @@ impl Lowering<'_> {
         for (target, (part, ty)) in targets.iter().zip(parts) {
             let ExprKind::Name(name) = &target.kind else {
                 let place = self.place_of(target)?;
-                let wanted = self.steps_type(&place)?;
+                let wanted = self.written_type(&place)?;
                 let part = self.coerce(part, &wanted, span)?;
                 self.store(place.local, &place.steps, part, target.span)?;
                 continue;
@@ -290,9 +290,9 @@ impl Lowering<'_> {
             return self.generator_expression(expr, (parts.elem, parts.cond), (names, iter));
         }
         // What collects a generator written in place has the generator's span, and what collects
-        // a type with an `iter` of its own has the span of that type's value.
+        // a `Table` or a type with an `iter` of its own has the span of that value.
         let ty = match self.ty(expr)? {
-            Type::Iterator(item, _) => Type::List(item),
+            Type::Iterator(item, _) | Type::Table(item) => Type::List(item),
             ty => self.own_iter_items(&ty).map_or(ty, |item| Type::List(Box::new(item))),
         };
         let dest = self.temporary(ty);

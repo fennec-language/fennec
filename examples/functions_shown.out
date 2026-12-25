@@ -7,4 +7,5 @@ printed [<function>, 3]
 printed <function>
 Sources(numbers=<Iterator[int]>, words=<Iterator[str]>, colors=[<Iterator[list[Color]]>])
 <Iterator[int]> <Iterator[float]>
+[<Iterator[Deque]>, 3] <Iterator[Deque]> [<Iterator[(Deque, Color)]>]
 10

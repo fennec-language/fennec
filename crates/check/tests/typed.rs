@@ -5,7 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use fennec_check::{Checked, Type};
-use fennec_syntax::{BinOp, Expr, ExprKind, FStrPart, FnDef, Item, Module, Pattern, Span, Stmt, StmtKind};
+use fennec_syntax::{
+    BinOp, Diagnostic, Expr, ExprKind, FStrPart, FnDef, Item, Module, Pattern, Span, Stmt, StmtKind,
+};
 
 use crate::{dedent, list, named, optional};
 
@@ -29,8 +31,16 @@ fn examples() -> Vec<(String, String)> {
 
 /// A program's syntax tree and what checking it works out, or its problems.
 fn checked(source: &str) -> Result<(Module, Checked), Vec<String>> {
+    checked_by(source, fennec_check::check_typed)
+}
+
+/// `checked`, by one of the checker's ways in.
+fn checked_by(
+    source: &str,
+    check: fn(&Module) -> Result<Checked, Vec<Diagnostic>>,
+) -> Result<(Module, Checked), Vec<String>> {
     let module = fennec_syntax::parse(source).map_err(|problem| vec![problem.message])?;
-    let checked = fennec_check::check_typed(&module)
+    let checked = check(&module)
         .map_err(|problems| problems.into_iter().map(|problem| problem.message).collect::<Vec<_>>())?;
     Ok((module, checked))
 }
@@ -44,22 +54,12 @@ fn text(source: &str, span: Span) -> &str {
 /// tree, and the field defaults and rules of every type.
 fn bodies(module: &Module) -> Vec<(String, Vec<Stmt>, Vec<Expr>)> {
     let mut found = Vec::new();
+    for (key, def) in fennec_check::keyed_functions(&module.items) {
+        nested(&key, &def.body, &mut found);
+    }
     for item in &module.items {
         match item {
-            Item::Function(def) => nested(&def.name, &def.body, &mut found),
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
-                // Keyed as the checker keys them: a second operator taking another type on its
-                // right has a key of its own.
-                let mut first: Vec<(String, &FnDef)> = Vec::new();
-                for method in &def.methods {
-                    let plain = format!("{}.{}", def.name, method.name);
-                    let earlier = first.iter().find(|(key, _)| *key == plain).map(|(_, method)| *method);
-                    let key = fennec_check::method_key(&def.name, method, earlier);
-                    if earlier.is_none() {
-                        first.push((plain, method));
-                    }
-                    nested(&key, &method.body, &mut found);
-                }
                 let fields = def.fields.iter().flat_map(|field| field.default.iter().chain(&field.rule));
                 found.push((format!("fields of {}", def.name), Vec::new(), fields.cloned().collect()));
             }
@@ -283,7 +283,7 @@ fn a_sized_types_own_function_is_fully_typed() {
 
 /// Every expression and declared name in `source`, which checks, has a known type.
 fn assert_fully_typed(file: &str, source: &str) {
-    let checked = checked(source);
+    let checked = checked_by(source, fennec_check::check_typed_reached);
     assert!(checked.is_ok(), "{file} doesn't check: {checked:?}");
     let Ok((module, checked)) = checked else { return };
     for (name, signature) in checked.signatures.iter() {
@@ -292,11 +292,12 @@ fn assert_fully_typed(file: &str, source: &str) {
             assert!(ty.is_known(), "{file}: `{name}` has {ty:?} in its signature");
         }
     }
+    // The library's own code is looked at whole by `the_standard_library_is_fully_typed`.
     for (key, body) in checked.types.iter() {
-        for (span, ty) in body.exprs() {
+        for (span, ty) in body.exprs().filter(|(span, _)| !span.in_prelude()) {
             assert!(ty.is_known(), "{file}, {key}: `{}` is {ty:?}", text(source, span));
         }
-        for (_, name, ty) in body.names() {
+        for (_, name, ty) in body.names().filter(|(span, ..)| !span.in_prelude()) {
             assert!(ty.is_known(), "{file}, {key}: `{name}` is {ty:?}");
         }
     }

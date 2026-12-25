@@ -51,6 +51,7 @@ else_block.fen
 else_leaves.fen
 ends_of_nested_lists.fen
 entropy.fen
+enum_data_misread.fen
 enum_methods.fen
 enum_names_shown.fen
 enum_values.fen
@@ -154,6 +155,9 @@ nested_functions_native.fen
 nested_functions_that_change.fen
 notes_added.fen
 nothing_given_back.fen
+operator_extended_first.fen
+own_iter_as_asked.fen
+table_in_builtins.fen
 value_that_can_fail.fen
 numbers.fen
 object_receivers.fen

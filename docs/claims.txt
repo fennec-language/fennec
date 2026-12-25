@@ -62,6 +62,8 @@ nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen
 same-goes-for-optional-keys | refused | docs/claims/optional-in-dict-or-set-refused.fen
 match-takes-every-value-what | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
+cases-count-together-however-deep | refused | docs/claims/match-cases-count-together-refused.fen docs/claims/match-cases-count-together.fen
+number-text-cant-listed-out | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-with-if-might-not | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-go-way-takes-list | runs | docs/claims/list-matched-by-its-items.fen
 one-rest-among-them-takes | runs | docs/claims/list-matched-by-its-items.fen
@@ -79,6 +81,7 @@ take-copy-give-back-list | explains | read
 one-silent-mistake-remains-changing | runs | docs/claims/silent-mistake.fen
 rule-gets-added-for-only | explains | read
 enumerate-takes-anything-you-can | runs | docs/claims/loops.fen
+loops-own-line-it-zip | runs | crates/fennec/tests/llvm/tasks.rs::enumerate_and_zip_over_an_inbox_take_a_message_at_a_time
 for-i-ref-x-in | refused | docs/claims/loops-refused.fen docs/claims/loops.fen
 for-unit-id-ref-unit | runs | docs/claims/loops.fen
 body-cant-change-units-itself | refused | docs/claims/loops-changes-refused.fen

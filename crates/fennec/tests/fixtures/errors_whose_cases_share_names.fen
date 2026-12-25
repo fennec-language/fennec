@@ -1,0 +1,61 @@
+error DiskError:
+    Busy
+    NotFound(path: str)
+    Full
+
+error NetError:
+    Refused
+    NotFound(path: str)
+    Busy
+
+error Lost:
+    path: str
+
+def load(path: str) -> str fails DiskError | NetError | Lost:
+    match path:
+        case "disk full": fail DiskError.Full
+        case "disk busy": fail DiskError.Busy
+        case "disk lost": fail DiskError.NotFound(path)
+        case "net refused": fail NetError.Refused
+        case "net busy": fail NetError.Busy
+        case "net lost": fail NetError.NotFound(path)
+        case "lost": fail Lost(path)
+        case _: return path
+
+def each(path: str) -> str:
+    return load(path) except why:
+        case NetError.Busy: "1 the network is busy"
+        case NetError.NotFound(path=found): f"1 not on the network: {found}"
+        case DiskError.NotFound(found): f"1 not on the disk: {found}"
+        case DiskError.Busy: "1 the disk is busy"
+        case DiskError.Full | NetError.Refused: "1 no"
+        case Lost(path=found): f"1 {found}"
+
+def some(path: str) -> str:
+    return load(path) except why:
+        case NetError.NotFound("net lost") | NetError.Busy: "2 the network"
+        case Lost(): "2 lost"
+        case _: f"2 {why}"
+
+def either(path: str) -> str:
+    return load(path) except why:
+        case DiskError.NotFound(found) | NetError.NotFound(found): f"3 {found}"
+        case NetError.Busy if len(path) > 3: "3 busy network"
+        case _: f"3 {why}"
+
+def later(path: str) -> str:
+    held = load(path) except why:
+        case _:
+            kept = why
+            return match kept:
+                case NetError.Busy: "4 network"
+                case NetError.NotFound(_): "4 not there"
+                case _: f"4 {kept}"
+    return held
+
+def main(stdout: Stdout):
+    for path in [
+        "fine", "disk full", "disk busy", "disk lost", "net refused", "net busy", "net lost",
+        "lost",
+    ]:
+        stdout.print(f"{path}: {each(path)}, {some(path)}, {either(path)}, {later(path)}")

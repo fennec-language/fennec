@@ -21,6 +21,12 @@ fn hidden(what: &str, span: Span) -> String {
     format!("\0{what}{}", span.start)
 }
 
+/// The hidden name for one of the program's own in a stage: apart from every name fusing or lowering
+/// makes for itself, as a generator's parameter `stop` is from the `stop` that ends its loop.
+fn hidden_own(name: &str, span: Span) -> String {
+    format!("\0{name} {}", span.start)
+}
+
 /// A span covering nothing, for what fusing writes itself: the checker has no type for it, so
 /// nothing reads the type of what's written at the same place by mistake.
 fn written_here(span: Span) -> Span {
@@ -88,28 +94,41 @@ fn hoist_sources(
     generators: &dyn Fn(&str) -> bool,
     out: &mut Vec<Stmt>,
 ) {
-    let hoist = |value: &mut Expr, out: &mut Vec<Stmt>| {
-        if is_stage(value, generators) {
-            hoist_sources(value, steady, generators, out);
-            return;
-        }
-        let stays = simply_read(value, steady);
-        if !stays && !is_constant(value) {
-            let span = value.span;
-            let name = hidden("source", span);
-            let worked_out = std::mem::replace(value, name_at(&name, span));
-            out.push(binding(&name, worked_out, false));
-        }
-    };
     match &mut stage.kind {
-        ExprKind::Comprehension { iter, .. } => hoist(iter, out),
+        ExprKind::Comprehension { iter, .. } => hoist(iter, steady, generators, out),
         ExprKind::Call { args, .. } => {
             for arg in args {
-                hoist(&mut arg.value, out);
+                hoist(&mut arg.value, steady, generators, out);
             }
         }
         _ => {}
     }
+}
+
+/// `hoist_sources`, of one thing a stage works out.
+fn hoist(
+    value: &mut Expr,
+    steady: &dyn Fn(&str) -> bool,
+    generators: &dyn Fn(&str) -> bool,
+    out: &mut Vec<Stmt>,
+) {
+    // `enumerate` and `zip` stay with the loop they're in, which says how they ask for their items:
+    // one at a time, of a type with an `iter` of its own. What they're given is worked out now.
+    if is_stage(value, generators) || is_paired(value) {
+        hoist_sources(value, steady, generators, out);
+        return;
+    }
+    if !simply_read(value, steady) && !is_constant(value) {
+        let span = value.span;
+        let name = hidden("source", span);
+        let worked_out = std::mem::replace(value, name_at(&name, span));
+        out.push(binding(&name, worked_out, false));
+    }
+}
+
+/// Whether this is an `enumerate` or a `zip`.
+fn is_paired(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Call { callee, .. } if is_name(callee, "enumerate") || is_name(callee, "zip"))
 }
 
 /// Whether working this out later gives the same as now, at no cost: a name that keeps its
@@ -259,7 +278,7 @@ fn fused_expression(
     if rebinds(&elem, inner) || cond.as_ref().is_some_and(|cond| rebinds(cond, inner)) {
         return None;
     }
-    let fresh: Vec<String> = inner.iter().map(|name| hidden(name, span)).collect();
+    let fresh: Vec<String> = inner.iter().map(|name| hidden_own(name, span)).collect();
     let renamed: Vec<(String, String)> = inner.iter().cloned().zip(fresh.iter().cloned()).collect();
     rename_in(&mut elem, &renamed);
     if let Some(cond) = &mut cond {
@@ -436,7 +455,7 @@ fn bind_params(
     around: &Surroundings<'_>,
 ) -> Option<Bound> {
     let generators = |name: &str| (around.generator)(name).is_some();
-    let renamed = locals.iter().map(|name| (name.clone(), hidden(name, span))).collect::<Vec<_>>();
+    let renamed = locals.iter().map(|name| (name.clone(), hidden_own(name, span))).collect::<Vec<_>>();
     let (mut stmts, mut stages) = (Vec::new(), Vec::new());
     for (param, arg) in def.params.iter().zip(args) {
         if param.is_mut || arg.is_mut || arg.name.is_some() {

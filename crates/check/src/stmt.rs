@@ -385,7 +385,7 @@ impl FnCx<'_> {
     }
 
     fn fail(&mut self, error: &Expr) {
-        if self.error_after_a_dot(error) {
+        if self.error_after_a_dot(error) || self.case_of_nothing_named(error) {
             return;
         }
         // A leading-dot case here is a case of the error the function says it fails with.
@@ -407,6 +407,41 @@ impl FnCx<'_> {
                 .with_help("declare error types with `error`, like `error NotFound:`"),
             );
         }
+    }
+
+    /// Refuses `fail .NotFound(path)` in a function that says no `fails`, which is what a case after
+    /// a dot is of. Looked for as a case, it would be one of an enum's, the standard library's too.
+    fn case_of_nothing_named(&mut self, error: &Expr) -> bool {
+        if self.fails.is_some() {
+            return false;
+        }
+        let (named, args) = match &error.kind {
+            ExprKind::Call { callee, args } => (&**callee, args.as_slice()),
+            _ => (error, [].as_slice()),
+        };
+        let ExprKind::Variant(case) = &named.kind else { return false };
+        let having = self.checker.program.errors_with_case(case, named.span);
+        let after = if args.is_empty() { "" } else { "(...)" };
+        let help = match having.as_slice() {
+            [] => format!("name the error it's a case of, as `fail SaveError.{case}{after}`"),
+            [one] if self.name == "main" || self.name == "test" => {
+                format!("name it, as `fail {one}.{case}{after}`")
+            }
+            [one] => format!(
+                "write `fails {one}` after the return type of `{}`, or name it here, as `fail {one}.{case}{after}`",
+                self.name
+            ),
+            several => {
+                let all: Vec<String> =
+                    several.iter().map(|one| format!("`fail {one}.{case}{after}`")).collect();
+                format!("name the one it's of: {}", all.join(" or "))
+            }
+        };
+        let message =
+            format!("`.{case}` is a case of what the function `fails` with, and this one doesn't say");
+        let diagnostic = Diagnostic::new(message, named.span).with_help(help);
+        self.unusable(diagnostic, args);
+        true
     }
 
     /// Refuses `fail .Bad(why)` where `Bad` is an error and not a case of what the function fails
@@ -498,7 +533,11 @@ impl FnCx<'_> {
     fn while_stmt(&mut self, cond: &Expr, body: &[Stmt]) -> Flow {
         self.forget_changed_in(body);
         self.forget_changed_by(cond);
-        self.condition(cond, "while");
+        let named = matches!(&cond.kind, ExprKind::Binary { op: BinOp::Is, lhs, rhs }
+            if self.names_what_it_holds(lhs, rhs, true));
+        if !named {
+            self.condition(cond, "while");
+        }
         self.track(cond);
         let before = self.snapshot();
         self.narrow(&not_none(cond, true));
@@ -567,6 +606,8 @@ impl FnCx<'_> {
         }
         let looped_before = self.looped_here.len();
         self.looped_here.extend(looped_here(iter));
+        let gone_before = self.gone_through.len();
+        self.gone_through.extend(paired_args(iter));
         let outer = crate::parallel::called_as_outer(iter);
         let parallel = self.parallel_over(iter);
         if outer && parallel.is_some() {
@@ -607,6 +648,7 @@ impl FnCx<'_> {
             self.item_type(&iter_ty, iter.span)
         };
         self.looped_here.truncate(looped_before);
+        self.gone_through.truncate(gone_before);
         // Asked before the loop's names are there: one can be the name of what's looped over.
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.forget_changed_in(body);
@@ -772,6 +814,12 @@ impl FnCx<'_> {
             _ => None,
         };
         let Some(items) = positions else {
+            // What isn't known is told below: `for word, ref item in words.items:` forgets the `()`.
+            let over = self.peek_type(iter);
+            if self.checker.settled(&over) == Type::Unknown {
+                let a_place = !matches!(iter.kind, ExprKind::Call { .. });
+                return self.for_stmt(&[at.to_owned(), item.to_owned()], a_place, iter, body, span);
+            }
             self.error(
                 Diagnostic::new("`ref` with two names is for `enumerate(items)` or a dict's or `Table`'s `.items()`", iter.span)
                     .with_help("write `for at, ref item in enumerate(items):`, `for key, ref value in d.items():`, or `for ref item in items:`"),
@@ -811,7 +859,10 @@ impl FnCx<'_> {
         span: Span,
     ) {
         if let [_, _] = names
-            && !matches!(self.checker.settled(item), Type::Tuple(_) | Type::Unknown | Type::Var(_))
+            && !matches!(
+                self.checker.settled(item),
+                Type::Tuple(_) | Type::Unknown | Type::Var(_) | Type::Optional(_)
+            )
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
@@ -849,7 +900,16 @@ impl FnCx<'_> {
             self.declare_as(name, item.clone(), is_mut, Origin::Loop, at);
             return;
         }
-        let parts = self.unpack(item, names.len(), span);
+        let parts = if self.checker.settled(item).maybe_none() {
+            self.error(
+                Diagnostic::new("each item here might be None, which has no parts", span).with_help(
+                    "give the item one name, check it with `is not None`, and take its parts then",
+                ),
+            );
+            vec![Type::Unknown; names.len()]
+        } else {
+            self.unpack(item, names.len(), span)
+        };
         for (name, ty) in names.iter().zip(parts) {
             self.declare_as(name, ty, is_mut, Origin::Loop, at);
         }
@@ -864,6 +924,8 @@ impl FnCx<'_> {
                 span,
             )),
             Type::Unknown => {}
+            held if held.maybe_none() => self.error(crate::messages::might_be_none(span)),
+            Type::Result(..) => self.error(crate::messages::unhandled_result(span)),
             Type::Var(_) => {
                 let parts: Vec<Type> =
                     (0..count).map(|at| self.checker.fresh(span, crate::infer::Hole::Unpacked(at))).collect();
@@ -876,7 +938,10 @@ impl FnCx<'_> {
                 let problem = Diagnostic::new(message, span);
                 self.error(match other {
                     Type::List(_) | Type::Array(..) => {
-                        problem.with_help("take its items one at a time, as `first = items[0]`")
+                        let taken = if count == 2 { "first, second" } else { "first, second, *rest" };
+                        problem.with_help(format!(
+                            "a list can hold any number, so say what to do with the others: `match items:` and `case [{taken}]:`, or `first = items[0]`"
+                        ))
                     }
                     Type::Named(_) | Type::Generic(..) => {
                         problem.with_help("read its fields by name, as `spot.x`")
@@ -1360,11 +1425,15 @@ pub(crate) fn items_loop(key: Option<&str>, value: Option<&str>, held: &Expr) ->
 /// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
 /// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
-    let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
+    if matches!(iter.kind, ExprKind::Try { .. }) { vec![iter.span] } else { paired_args(iter) }
+}
+
+/// Each argument of the `enumerate` or `zip` that `iter` is, by span.
+pub(crate) fn paired_args(iter: &Expr) -> Vec<Span> {
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
             args.iter().map(|arg| arg.value.span).collect()
         }
-        _ => wrapped(iter).into_iter().collect(),
+        _ => Vec::new(),
     }
 }

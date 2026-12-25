@@ -33,7 +33,7 @@ impl<'m> Types<'m> {
         let checked = self.checked.get_or_init(|| {
             #[cfg(test)]
             self.checks.set(self.checks.get() + 1);
-            fennec_check::check_typed(self.module).ok()
+            fennec_check::check_typed_reached(self.module).ok()
         });
         let checked = checked.as_ref()?;
         Some(

@@ -1014,7 +1014,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A remembered file read while it's written again is the old text or the new, whole.
+    /// A remembered file read while it's written again is the old text or the new, whole. Windows
+    /// can refuse a read at the moment one file takes another's place: a build told that asks for
+    /// what the file would have said, so here it's no read.
     #[test]
     fn a_remembered_file_is_never_read_half_written() {
         let dir = std::env::temp_dir().join(format!("fennec-remember-{}", std::process::id()));
@@ -1032,7 +1034,10 @@ mod tests {
         });
         let mut reads = 0;
         while !writing.is_finished() {
-            let read = std::fs::read_to_string(&at).unwrap();
+            let read = match std::fs::read_to_string(&at) {
+                Err(why) if cfg!(windows) && why.kind() == std::io::ErrorKind::PermissionDenied => continue,
+                read => read.unwrap(),
+            };
             assert!(read == short || read == long, "read {} bytes of neither", read.len());
             reads += 1;
         }

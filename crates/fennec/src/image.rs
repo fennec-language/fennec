@@ -62,7 +62,7 @@ pub(crate) fn program(path: &str, cache: &Cache, image: fennec_blake3::Hash) -> 
         manifest: None,
         embedded: Vec::new(),
         kit_src: None,
-        dependency_files: std::collections::HashSet::new(),
+        dependency_files: std::collections::HashMap::new(),
     };
     Some(program)
 }

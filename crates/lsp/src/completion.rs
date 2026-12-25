@@ -574,7 +574,7 @@ pub(crate) fn object<'a>(known: &Known<'a>, at: u32) -> Option<Object<'a>> {
     }
     let ty = match known.checked {
         Some(checked) => typed::expr(checked, &function, object),
-        None => fennec_check::check_typed(known.module)
+        None => fennec_check::check_typed_reached(known.module)
             .ok()
             .and_then(|checked| typed::expr(&checked, &function, object)),
     };

@@ -93,6 +93,9 @@ impl FnCx<'_> {
     pub(crate) fn call(&mut self, callee: &Expr, args: &[Arg], span: Span) -> Type {
         self.closure_locks_again(callee);
         self.note_generator_worked_out_here(callee, args);
+        if let Some(values) = template_values(callee, args) {
+            self.template_values.insert((values.span.start, values.span.end));
+        }
         self.no_password_in_imported_url(callee, args);
         match &callee.kind {
             ExprKind::Attr { object, name, .. } if self.is_built_in_function(object, name) => {
@@ -155,15 +158,7 @@ impl FnCx<'_> {
                 self.ignore_args(args);
                 Type::Unknown
             }
-            other => {
-                let message = format!("{} can't be called", a(&other));
-                let help = match &other {
-                    // `work: ()`, for a function that takes and gives back nothing.
-                    Type::Tuple(items) if items.is_empty() => crate::messages::NOTHING_HELP,
-                    _ => "only a function can be called: take the `(...)` off to use the value as it is",
-                };
-                self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
-            }
+            other => self.not_a_function(&other, callee, args),
         };
         // A nested function can put what it reads into a place it's given with `ref`.
         for arg in args.iter().filter(|arg| arg.is_mut) {
@@ -421,6 +416,15 @@ impl FnCx<'_> {
     /// given can't be told, which isn't its own mistake.
     pub(crate) fn ignore_args(&mut self, args: &[Arg]) {
         for arg in args {
+            // Whether what's in a `t"..."` goes together is for what would have taken it.
+            if let ExprKind::Call { callee, args } = &arg.value.kind
+                && let Some(ExprKind::List(values)) = template_values(callee, args).map(|list| &list.kind)
+            {
+                for value in values {
+                    self.expr(value);
+                }
+                continue;
+            }
             let takes = match &arg.value.kind {
                 ExprKind::Name(name)
                     if self.lookup(name).is_none() && self.checker.program.is_type_name(name) =>
@@ -529,8 +533,42 @@ impl FnCx<'_> {
         }
     }
 
+    /// Reports a call that gives more by place than there are parameters, where the first ones
+    /// aren't what the parameters take: `hurt(9, ref one, 1)` for `hurt(ref stats, damage)`. The one
+    /// too many isn't the last, so each after it would be told that it's of another's type.
+    fn one_too_many(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) -> bool {
+        let placed: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_none()).collect();
+        if placed.len() <= params.len()
+            || params.iter().any(|param| !self.checker.settled(&param.ty).is_known())
+        {
+            return false;
+        }
+        let misplaced = placed.iter().zip(params).any(|(arg, param)| {
+            if matches!(arg.value.kind, ExprKind::Lambda { .. }) {
+                return !self.takes_function(&param.ty);
+            }
+            let ty = self.peek_type(&arg.value);
+            ty.is_known() && !self.checker.fits(&param.ty, &ty)
+        });
+        if misplaced {
+            let count = params.len();
+            let names: Vec<String> = params.iter().map(|param| format!("`{}`", param.name)).collect();
+            let takes = if names.is_empty() { "no arguments".to_owned() } else { names.join(", ") };
+            let message = format!(
+                "`{function}` takes {count} argument{}, but this gives it {}",
+                if count == 1 { "" } else { "s" },
+                args.len()
+            );
+            self.error(Diagnostic::new(message, span).with_help(format!("`{function}` takes {takes}")));
+        }
+        misplaced
+    }
+
     /// `bind_args`, all but what's lent.
     fn bind_args_to(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
+        if self.one_too_many(function, params, args, span) {
+            return self.ignore_args(args);
+        }
         let mut given = vec![false; params.len()];
         let mut unmatched_args = false;
         // The arguments so far, each with its parameter and its type.
@@ -593,12 +631,14 @@ impl FnCx<'_> {
                 *slot = true;
             }
             self.check_mut_arg(function, param, arg, params);
-            self.check_arg(param, &ty, arg.value.span);
             if param.is_mut && arg.is_mut {
+                self.check_ref_arg(param, &ty, &arg.value);
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
                 let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
+            } else {
+                self.check_arg(param, &ty, arg.value.span);
             }
         }
         // An argument with a misspelled name is most likely the missing one.
@@ -793,6 +833,51 @@ impl FnCx<'_> {
             let said = if unnamed(param) { param.name.clone() } else { format!("`{}`", param.name) };
             self.mismatched(&said, &expected, actual, span);
         }
+    }
+
+    /// A call of `callee`, a value of type `ty`, which isn't a function, or might be None.
+    fn not_a_function(&mut self, ty: &Type, callee: &Expr, args: &[Arg]) -> Type {
+        if matches!(ty, Type::Optional(held) if matches!(**held, Type::Function(_) | Type::Arrow(..))) {
+            return self.unusable(crate::messages::might_be_none(callee.span), args);
+        }
+        let help = match ty {
+            // `work: ()`, for a function that takes and gives back nothing.
+            Type::Tuple(items) if items.is_empty() => crate::messages::NOTHING_HELP,
+            _ => "only a function can be called: take the `(...)` off to use the value as it is",
+        };
+        let message = format!("{} can't be called", a(ty));
+        self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
+    }
+
+    /// `check_arg`, for what's passed with `ref`: a place that's changed where it is, which a
+    /// conversion or an `else` would make a new value of, and `ref float(speed)` can't be passed.
+    fn check_ref_arg(&mut self, param: &ParamType, actual: &Type, place: &Expr) {
+        let said = self.checker.diagnostics.len();
+        self.check_arg(param, actual, place.span);
+        let expected = self.checker.settled(&param.ty);
+        let actual = self.checker.settled(actual);
+        let same_kind =
+            matches!((&expected, &actual), (Type::Generic(one, _), Type::Generic(other, _)) if one == other);
+        if same_kind {
+            return;
+        }
+        let Some(found) = self.checker.diagnostics.get_mut(said) else { return };
+        found.hint = None;
+        found.fixes.clear();
+        found.help = if actual.maybe_none() && !expected.maybe_none() {
+            crate::messages::missing_place(place, place.span).help
+        } else if matches!(actual, Type::Result(..)) {
+            Some("handle the failure where the value is made, with `?` or `except why:`, so that what's passed with `ref` is the value alone".to_owned())
+        } else {
+            let wanted = a(&expected);
+            let named = match &place.kind {
+                ExprKind::Name(name) => format!("make `{name}` {wanted} where it's declared, or "),
+                _ => String::new(),
+            };
+            Some(format!(
+                "`ref` changes a value where it is, so it can't be converted on the way: {named}pass a name that holds {wanted}"
+            ))
+        };
     }
 
     /// An operator defined by a value's type, like `def +` or `def []`, called with one
@@ -1071,11 +1156,17 @@ impl FnCx<'_> {
             }
             Type::Optional(inner) if optional => Type::or_none(self.method_on(call, inner, false)),
             ty if ty.maybe_none() => {
-                let problem = self.changed_since_checked(object, object.span);
-                self.unusable(
-                    problem.unwrap_or_else(|| crate::messages::missing_place(object, object.span)),
-                    args,
-                )
+                // `len(x)` calls `x`'s own, but an `else` after it doesn't cover `x`, as it does
+                // after `x.len()`.
+                let given = span.start < object.span.start;
+                let problem = self.changed_since_checked(object, object.span).unwrap_or_else(|| {
+                    if given {
+                        crate::messages::might_be_none(object.span)
+                    } else {
+                        crate::messages::missing_place(object, object.span)
+                    }
+                });
+                self.unusable(problem, args)
             }
             Type::Result(value, _) if method == "expect" => {
                 self.expect_reason(args, span);
@@ -1145,6 +1236,11 @@ impl FnCx<'_> {
                 return self.unusable(problem, call.args);
             }
             let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
+            // Only a type of the program's own can be given a method.
+            let own = missing
+                .type_name()
+                .and_then(|name| self.checker.program.type_info(name))
+                .is_some_and(|info| !info.prelude);
             let help = match having {
                 Some(other) => {
                     let narrowed = match (named, other) {
@@ -1155,9 +1251,14 @@ impl FnCx<'_> {
                         (Some(named), _) => format!("narrow it first, as `if {named} is {other}:`"),
                         (None, _) => crate::expr::named_first(call.object, &other.to_string()),
                     };
-                    format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                    if own {
+                        format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                    } else {
+                        narrowed
+                    }
                 }
-                None => format!("give {} a `def {}(self)`", a(missing), call.method),
+                None if own => format!("give {} a `def {}(self)`", a(missing), call.method),
+                None => "ask which of them it is first, then call a method that one has".to_owned(),
             };
             return self.unusable(
                 Diagnostic::new(message, call.object.span.to(call.span)).with_help(help),
@@ -2265,6 +2366,16 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// The list a `t"..."` holds its values in, in the call the parser writes one as: an argument that
+/// has no source of its own, so its callee stands where the whole string does.
+fn template_values<'a>(callee: &Expr, args: &'a [Arg]) -> Option<&'a Expr> {
+    let named = |name: &str| args.iter().find(|arg| arg.name.as_deref() == Some(name)).map(|arg| &arg.value);
+    let values = named("values").filter(|_| named("format_specs").is_some())?;
+    (matches!(&callee.kind, ExprKind::Name(name) if name == "Template")
+        && values.span.start == callee.span.start)
+        .then_some(values)
 }
 
 /// An argument given by place for a parameter with a default, which is passed by name: said with

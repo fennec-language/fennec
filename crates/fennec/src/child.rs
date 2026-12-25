@@ -151,7 +151,7 @@ impl Sent {
             }),
             embedded: Vec::new(),
             kit_src: self.kit_src.map(|(src, shown)| (src.into(), shown)),
-            dependency_files: std::collections::HashSet::new(),
+            dependency_files: std::collections::HashMap::new(),
         }
     }
 }

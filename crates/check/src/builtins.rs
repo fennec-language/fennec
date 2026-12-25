@@ -858,7 +858,7 @@ impl FnCx<'_> {
             if name == "modify" {
                 self.changer = Some((arg.value.span.start, arg.value.span.end));
             }
-            let ty = self.arg_as(arg, receives, goes);
+            let ty = self.called_as(name, arg, receives, goes);
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {
                     let message = format!("`{name}` doesn't take `key`");
@@ -874,7 +874,7 @@ impl FnCx<'_> {
                     }
                 }
                 Some("body") if named.contains(&"body") => {
-                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes) {
+                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes | Type::Unknown) {
                         self.error(
                             mismatch("what's sent", &Type::Bytes, &ty, arg.value.span)
                                 .with_help("a request sends `bytes`, or a `str` as its UTF-8 bytes"),
@@ -883,7 +883,7 @@ impl FnCx<'_> {
                 }
                 Some("json") if named.contains(&"json") => self.json_body(&ty, arg.value.span),
                 Some("input") if named.contains(&"input") => {
-                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes) {
+                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes | Type::Unknown) {
                         self.error(
                             mismatch("what the program reads", &Type::Str, &ty, arg.value.span)
                                 .with_help("`input=` is what the program reads from its standard input, as a `str` or `bytes`"),
@@ -1007,6 +1007,10 @@ impl FnCx<'_> {
             );
             return self.replace(args, span);
         }
+        if let Some(problem) = several_with_a_key(name, args, span) {
+            self.error(problem);
+            return Type::Unknown;
+        }
         // An arrow function passed as `key` receives the items of the first argument.
         let first = args
             .iter()
@@ -1056,8 +1060,8 @@ impl FnCx<'_> {
             [_] => args.iter().find(|arg| arg.name.is_none()).map(|arg| &arg.value),
             _ => None,
         };
-        if matches!(name, "min" | "max") && !keyed {
-            self.needs_order(name, &result, holder, span);
+        if matches!(name, "min" | "max") && !keyed && !self.needs_order(name, &result, holder, span) {
+            return Type::Unknown;
         }
         if name == "sorted"
             && !keyed
@@ -1137,7 +1141,8 @@ impl FnCx<'_> {
     /// order. `holder` is what holds them, when one argument or the list does, for the help.
     ///
     /// An item that might be None has none, but what it holds might: the help leaves the Nones out.
-    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) {
+    /// Whether they have one.
+    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) -> bool {
         let item = self.checker.settled(item);
         if let Type::Optional(inner) = &item
             && self.fits_bound(inner, "Ordered").is_ok()
@@ -1148,10 +1153,13 @@ impl FnCx<'_> {
                     let place = crate::loops::place_text(holder);
                     format!("leave the Nones out first, as `[item for item in {place} if item is not None]`")
                 }
-                None => "check with `if x is None:` first, or give a default with `else`".to_owned(),
+                None => {
+                    "give each that might be None a default with `else`, or check it with `is not None` first"
+                        .to_owned()
+                }
             };
             self.error(Diagnostic::new(message, span).with_help(help));
-            return;
+            return false;
         }
         let item = match item {
             Type::Optional(inner) => *inner,
@@ -1164,7 +1172,9 @@ impl FnCx<'_> {
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             self.error(Diagnostic::new(message, span).with_help(fix));
+            return false;
         }
+        true
     }
 
     /// Has the standard library's functions that order by a type's own `<` checked, for what's
@@ -1182,6 +1192,27 @@ impl FnCx<'_> {
         for key in wanted.iter().chain(keys) {
             self.checker.signature(key);
         }
+    }
+
+    /// The type of a builtin's argument. A function it calls with each item is refused where it can
+    /// fail and is passed by its name, as in `sorted(names, key=rank)`: the call has no place for a
+    /// `?`, as an arrow's body has none.
+    fn called_as(&mut self, name: &str, arg: &Arg, receives: &[Type], goes: Option<&Type>) -> Type {
+        let reported = self.reported;
+        let ty = self.arg_as(arg, receives, goes);
+        let called = arg.name.as_deref() == Some("key") || !receives.is_empty();
+        if called
+            && self.reported == reported
+            && let Type::Arrow(_, returns) = self.checker.with_function_types(&ty)
+            && matches!(self.checker.settled(&returns), Type::Result(..))
+        {
+            let shown = crate::loops::shown_place(&arg.value);
+            let message = format!("`{shown}` can fail, but `{name}` takes a function that can't");
+            self.error(Diagnostic::new(message, arg.value.span).with_help(
+                "pass one that handles the failure inside it with `except`, or write a loop, which can use `?`",
+            ));
+        }
+        ty
     }
 
     /// `key=` says what `min`, `max`, `sorted` and a list's `sort` compare with `<`, so what it
@@ -1324,10 +1355,22 @@ impl FnCx<'_> {
                 );
                 let named =
                     Span { start: span.start, end: span.start + u32::try_from(name.len()).unwrap_or(0) };
-                let help = format!("write `{plain}.parse(...)`, keeping the `?` or `except` after it");
+                // With nothing after it that takes a failure, it's a number to what goes on: that it
+                // can fail too would be said beside "never fails".
+                let taken = self.failure_taken.contains(&(span.start, span.end));
+                let help = if taken {
+                    format!("write `{plain}.parse(...)`, keeping the `?` or `except` after it")
+                } else {
+                    format!(
+                        "write `{plain}.parse(...)?` to pass its failure up, or give it a line of its own with `except`"
+                    )
+                };
                 self.error(
                     Diagnostic::new(message, at).with_help(help).with_fix(named, format!("{plain}.parse")),
                 );
+                if !taken {
+                    return number;
+                }
             }
             return Type::result(number, Type::named("InvalidValue"));
         }
@@ -1420,6 +1463,23 @@ impl FnCx<'_> {
         found
     }
 
+    /// Whether `enumerate` or `zip` asks this argument for its items one at a time, so what they
+    /// give is a generator: it's one itself, or in a loop's own `enumerate` or `zip`, its type has
+    /// an `iter` that is. An `Inbox` gives its messages so, and collecting them first would wait
+    /// for every sender to be done.
+    fn gives_as_asked(&mut self, ty: &Type, at: Span) -> bool {
+        let ty = self.checker.settled(ty);
+        match &ty {
+            Type::Iterator(..) => true,
+            Type::Named(name) | Type::Generic(name, _) if self.gone_through.contains(&at) => {
+                let Some((key, _)) = self.checker.program.method(name, "iter") else { return false };
+                let gives = self.method_signature(&ty, &key).map(|signature| signature.returns);
+                matches!(gives, Some(Type::Iterator(_, failure)) if failure.is_none())
+            }
+            _ => false,
+        }
+    }
+
     /// The builtins that work on the items of a collection.
     fn collection_builtin(&mut self, name: &str, plain: &[(Type, Span)], span: Span) -> Type {
         let types: Vec<Type> = plain.iter().map(|(ty, _)| ty.clone()).collect();
@@ -1464,7 +1524,7 @@ impl FnCx<'_> {
             "enumerate" | "zip" if self.failing_unlooped(name, plain) => Type::Unknown,
             "enumerate" => {
                 let pairs = Type::Tuple(vec![Type::Int, items(self)]);
-                if plain.iter().any(|(ty, _)| matches!(ty, Type::Iterator(..))) {
+                if plain.iter().any(|(ty, at)| self.gives_as_asked(ty, *at)) {
                     Type::iterator(pairs)
                 } else {
                     Type::list(pairs)
@@ -1474,7 +1534,7 @@ impl FnCx<'_> {
                 let first = items(self);
                 let second = plain.get(1).map_or(Type::Unknown, |(ty, at)| self.item_type(ty, *at));
                 let pairs = Type::Tuple(vec![first, second]);
-                if plain.iter().any(|(ty, _)| matches!(ty, Type::Iterator(..))) {
+                if plain.iter().any(|(ty, at)| self.gives_as_asked(ty, *at)) {
                     Type::iterator(pairs)
                 } else {
                     Type::list(pairs)
@@ -1523,9 +1583,15 @@ impl FnCx<'_> {
             );
             return Type::Unknown;
         };
-        let ty = self.arg_value(copied, &[]);
+        let mut ty = self.arg_value(copied, &[]);
         if args.iter().any(|arg| arg.is_mut) {
             self.error(needless_mut("copy", span));
+        }
+        if let Type::Optional(held) = &ty
+            && held.type_name().is_some()
+        {
+            self.error(crate::messages::might_be_none(copied.value.span));
+            ty = (**held).clone();
         }
         let Some(type_name) = ty.type_name() else {
             for arg in changes {
@@ -1534,7 +1600,7 @@ impl FnCx<'_> {
             if ty.is_known() {
                 let message = format!("`copy` with fields copies a struct, but this is {}", a(&ty));
                 let help = "write the new value itself, as `count = 5`: `copy` with fields is for structs, as `copy(point, x=1)`";
-                self.error(Diagnostic::new(message, span).with_help(help));
+                self.error(Diagnostic::new(message, copied.value.span).with_help(help));
             }
             return ty;
         };
@@ -1649,6 +1715,23 @@ fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Sp
         .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
         .with_fix(Span { start: span.start, end: span.start }, "(")
         .with_fix(Span { start: key.end, end: default.start }, ") else ")
+}
+
+/// `max(low, high, key=...)`, which has a list to go through written instead: a `key=` is for what
+/// one value holds.
+fn several_with_a_key(name: &str, args: &[Arg], span: Span) -> Option<Diagnostic> {
+    let plain: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_none()).collect();
+    let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
+    if !matches!(name, "min" | "max") || !keyed || plain.len() < 2 {
+        return None;
+    }
+    let shown: Option<Vec<String>> = plain.iter().map(|arg| fennec_syntax::short_text(&arg.value)).collect();
+    let listed = shown.map_or_else(|| "[a, b]".to_owned(), |shown| format!("[{}]", shown.join(", ")));
+    let message = format!("`{name}` with a `key=` goes through one value, and this gives it {}", plain.len());
+    Some(
+        Diagnostic::new(message, span)
+            .with_help(format!("put them in a list, as `{name}({listed}, key=...)`")),
+    )
 }
 
 #[cfg(test)]

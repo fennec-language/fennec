@@ -40,6 +40,9 @@ struct File {
     hash: std::sync::OnceLock<fennec_blake3::Hash>,
 }
 
+/// What starts and ends a text of several lines.
+const TEXT_OF_LINES: &str = "\"\"\"";
+
 impl Sources {
     pub fn new() -> Self {
         Sources::default()
@@ -137,13 +140,14 @@ impl Sources {
 
     /// A failure's call chain, to go under it: the function it failed in, then each call it left
     /// on its way out, innermost first, with the file, line and column of each. Nothing when it
-    /// left no call. Calls in the standard library's code are said to be there.
+    /// left no call, but for one in a generator, whose rounds are run where it's looped over: that
+    /// names the generator. Calls in the standard library's code are said to be there.
     ///
     /// Its lines go under the failure's own, as its `= help:` does: as wide as its gutter, so
     /// under line 10 and up each `=` is under the `|` above it, and after the gutter's blank line
     /// when the failure has no help or note of its own to follow (fennec#3001).
     pub fn render_trace(&self, failure: &Diagnostic, trace: &Trace) -> String {
-        if trace.is_empty() {
+        if trace.is_empty() && self.function_at(failure.span).is_none_or(|name| name == "main") {
             return String::new();
         }
         let (pad, mut rendered) = self.chain_start(failure);
@@ -157,7 +161,10 @@ impl Sources {
     /// that one, and only `fennec test` needs this.
     pub fn render_test_trace(&self, failure: &Diagnostic, trace: &Trace, test: &str) -> String {
         let (pad, mut rendered) = self.chain_start(failure);
-        if !trace.is_empty() {
+        // One that failed in the test's own code names it below, as it's called here.
+        let in_a_function =
+            || self.function_at(failure.span).is_some_and(|name| !name.starts_with("test \""));
+        if !trace.is_empty() || in_a_function() {
             self.write_chain(&mut rendered, &pad, failure.span, trace);
         }
         let test = format!("`test \"{test}\"`");
@@ -243,24 +250,29 @@ impl Sources {
         let before = file.text.get(..at)?;
         let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
         let here = file.text.get(line_start..)?;
-        let mut indent = here.len() - here.trim_start().len();
+        // Whether a line starts inside a text of several lines, whose own lines say nothing here.
+        let mut in_text = file.text.get(..line_start)?.matches(TEXT_OF_LINES).count() % 2 == 1;
+        let mut indent = if in_text { usize::MAX } else { here.len() - here.trim_start().len() };
         let words = |text: &str| -> Option<String> {
             let name: String = text.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
             (!name.is_empty()).then_some(name)
         };
+        // What a `def` is called: a word, or an operator, as in `def *(self, other: Turn)`.
+        let called = |line: &str| -> Option<String> {
+            let rest = line.strip_prefix("def ")?;
+            words(rest).or_else(|| rest.split_once('(').map(|(operator, _)| operator.trim().to_owned()))
+        };
         // A failure at a `def`'s own line, like a function's whole span, is in that function.
-        let mut function = here
-            .trim_start()
-            .strip_prefix("export ")
-            .unwrap_or(here.trim_start())
-            .strip_prefix("def ")
-            .and_then(words);
+        let mut function = called(here.trim_start().strip_prefix("export ").unwrap_or(here.trim_start()));
         if function.is_some() {
             indent = here.len() - here.trim_start().len();
         }
         for line in before.get(..line_start)?.lines().rev() {
             let written = line.trim_start();
-            if written.is_empty() || written.starts_with('#') {
+            in_text ^= line.matches(TEXT_OF_LINES).count() % 2 == 1;
+            // A closing bracket ends what a line above it opened, as `) -> int:` does a `def` that
+            // takes several lines, so it's that line that counts.
+            if in_text || written.is_empty() || written.starts_with(['#', ')', ']', '}']) {
                 continue;
             }
             let this = line.len() - written.len();
@@ -276,7 +288,7 @@ impl Sources {
                 return Some(format!("test {test}"));
             }
             match &function {
-                None => function = written.strip_prefix("def ").and_then(words),
+                None => function = called(written),
                 Some(name) => {
                     let owner = ["struct ", "extend ", "enum ", "error ", "shared struct "]
                         .iter()
@@ -599,6 +611,58 @@ mod tests {
         // A span in a packed file is found in it.
         let found = sources.file_at(Span { start: packed + 1, end: packed + 1 }).map(|(path, _, _)| path);
         assert_eq!(found, Some("over.fen"));
+    }
+
+    /// A call chain names the function a failure is in by the lines above it, so for each line of
+    /// every example's functions that has to be the one the parser puts it in: an operator, one
+    /// whose parameters take several lines, and one with a text of several lines above the failure.
+    #[test]
+    fn a_line_is_in_the_function_the_parser_puts_it_in() {
+        use crate::Item;
+        let given = "struct Turn:\n    right: int\n\n    def *(\n        self,\n        other: Turn,\n    ) -> Turn:\n        \
+                     text = \"\"\"\nnone\ndef no():\n\"\"\"\n        return other\n\n    def [](self, at: int) -> int:\n        \
+                     return at\n\ndef main(\n    stdout: Stdout,\n):\n    stdout.print(1)\n";
+        let mut programs = vec![given.to_owned()];
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for entry in std::fs::read_dir(examples).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "fen") {
+                programs.push(std::fs::read_to_string(path).unwrap());
+            }
+        }
+        let mut lines = 0;
+        for program in programs {
+            let mut sources = Sources::new();
+            let base = sources.add("a.fen", &*program);
+            let Ok(module) = crate::parse_at(&program, base) else { continue };
+            for item in &module.items {
+                let (owner, defs) = match item {
+                    Item::Function(def) => (None, std::slice::from_ref(def)),
+                    Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
+                        (Some(&def.name), &def.methods[..])
+                    }
+                    Item::Extend(extension) => (Some(&extension.name), &extension.methods[..]),
+                    _ => continue,
+                };
+                for def in defs {
+                    // `def [](ref self, ...)`, which gives a place, is written as `[]` too.
+                    let def_name =
+                        def.name.strip_suffix("mut").filter(|name| *name == "[]").unwrap_or(&def.name);
+                    let name =
+                        owner.map_or_else(|| def_name.to_owned(), |owner| format!("{owner}.{def_name}"));
+                    for stmt in &def.body {
+                        lines += 1;
+                        let found = sources.function_at(stmt.span);
+                        let nested = matches!(&stmt.kind, crate::StmtKind::Def(_));
+                        assert!(
+                            nested || found.as_deref() == Some(&*name),
+                            "{found:?}, not {name}, in\n{program}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(lines > 3000, "only {lines} lines");
     }
 
     /// Rendering against a program's files finds each line from an index of where lines start,

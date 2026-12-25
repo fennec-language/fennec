@@ -574,23 +574,20 @@ JSON_MOST_DEEP = 500
 def no_reason() -> ParseError:
     return ParseError(reason="", line=0, column=0)
 
+## `name` after "a" or "an", as it's said: "an int", "an Hour", "a Unit", "a one.Item".
 def article(name: str) -> str:
     # Said "eff thirty-two".
     if name == "f32": return "an f32"
-    first = text_byte(name, 0)
-    if (
-        first == 97
-        or first == 101
-        or first == 105
-        or first == 111
-        or first == 117
-        or first == 65
-        or first == 69
-        or first == 73
-        or first == 79
-        or first == 85
-    ):
-        return f"an {name}"
+    if name == "u64": return "a u64"
+    said = name.lower()
+    for start in ["unin", "unim", "hour", "honest", "honor", "honour", "heir"]:
+        if said.startswith(start): return f"an {name}"
+    for start in [
+        "uni", "use", "usa", "usu", "uti", "uri", "url", "utf", "udp", "uuid", "eu", "one", "once",
+    ]:
+        if said.startswith(start): return f"a {name}"
+    for start in ["a", "e", "i", "o", "u"]:
+        if said.startswith(start): return f"an {name}"
     return f"a {name}"
 
 def powers() -> list[float]:
@@ -1601,12 +1598,7 @@ struct JsonReader:
         return ParseError(reason=f"{self._where()} should be a [key, value] pair", line=0, column=0)
 
     def record(ref self, name: str) fails ParseError:
-        if self._space() != 123:
-            mut wanted = name
-            at = name.find(".")
-            if at is not None:
-                wanted = name[:at]
-            fail self._misfit(wanted)
+        if self._space() != 123: fail self._misfit(name)
         if self._explain:
             mut rare = self._take()
             rare.starts.append(self._at)
@@ -1986,8 +1978,12 @@ struct JsonReader:
         if self._space() != 58: fail no_reason()
         self._at += 1
         if self._space() != 123:
-            self._at = start
-            fail self._misfit(name)
+            if at < 0 or not self._explain: fail self._no_case(name, key)
+            fail ParseError(
+                reason=f"""{self._where()} has "{key}", which should be an object, but it's {self._found()}""",
+                line=0,
+                column=0,
+            )
         if at < 0: fail self._no_case(name, key)
         case_name, has_data = cases[at]
         if not has_data:

@@ -57,40 +57,52 @@ const MISSING_FAILS: &str = "so its signature says `fails";
 const MISSING_RETURN: &str = "a `def` gives its value with `return`";
 
 /// A program as `fennec fix` leaves it, with the types its `def`s give back, how they fail, and
-/// the `return` before each value, written in. Most tests are about something else, so their
-/// programs leave them out.
-fn with_return_types(source: String) -> String {
+/// the `return` before each value, written in, and what checking that finds. Most tests are about
+/// something else, so their programs leave them out.
+fn with_return_types(source: String) -> (String, Found) {
     let mut source = source;
+    let mut found = found_in(&source);
     for _ in 0..4 {
-        let Ok(module) = fennec_syntax::parse(&source) else { return source };
-        let Err(diagnostics) = fennec_check::check(&module) else { return source };
+        let Ok(Err(diagnostics)) = &found else { break };
         let missing: Vec<fennec_syntax::Diagnostic> = diagnostics
-            .into_iter()
+            .iter()
             .filter(|diagnostic| {
                 diagnostic.message.ends_with(MISSING_RETURN_TYPE)
                     || diagnostic.message.contains(MISSING_FAILS)
                     || diagnostic.message == MISSING_RETURN
             })
+            .cloned()
             .collect();
-        match fennec_syntax::apply_fixes(&source, 0, &missing) {
-            Some(fixed) => source = fixed,
-            None => return source,
-        }
+        let Some(fixed) = fennec_syntax::apply_fixes(&source, 0, &missing) else { break };
+        found = found_in(&fixed);
+        source = fixed;
     }
-    source
+    (source, found)
+}
+
+/// What checking a program found, or why it doesn't parse.
+type Found = Result<Result<Signatures, Vec<fennec_syntax::Diagnostic>>, fennec_syntax::Diagnostic>;
+
+fn found_in(source: &str) -> Found {
+    Ok(fennec_check::check(&fennec_syntax::parse(source)?))
 }
 
 /// Checks a program, returning its signatures or every problem as `message @ code`. The
 /// return types its `def`s give back are written in first.
 fn check(text: &str) -> Result<Signatures, Vec<String>> {
-    check_as_written(&with_return_types(dedent(text)))
+    let (source, found) = with_return_types(dedent(text));
+    as_problems(&source, found)
 }
 
 /// Checks a program exactly as it's written.
 fn check_as_written(source: &str) -> Result<Signatures, Vec<String>> {
-    let module =
-        fennec_syntax::parse(source).map_err(|diagnostic| vec![format!("parse: {}", diagnostic.message)])?;
-    fennec_check::check(&module).map_err(|diagnostics| {
+    as_problems(source, found_in(source))
+}
+
+/// What was found in a program, each problem as `message @ code`.
+fn as_problems(source: &str, found: Found) -> Result<Signatures, Vec<String>> {
+    let found = found.map_err(|diagnostic| vec![format!("parse: {}", diagnostic.message)])?;
+    found.map_err(|diagnostics| {
         diagnostics
             .iter()
             .map(|diagnostic| {
@@ -114,11 +126,10 @@ fn problems(text: &str) -> Vec<String> {
 
 /// The help on each problem.
 fn helps(text: &str) -> Vec<String> {
-    let source = with_return_types(dedent(text));
-    let Ok(module) = fennec_syntax::parse(&source) else { return vec!["parse error".to_owned()] };
-    match fennec_check::check(&module) {
-        Ok(_) => Vec::new(),
-        Err(diagnostics) => {
+    match with_return_types(dedent(text)).1 {
+        Err(_) => vec!["parse error".to_owned()],
+        Ok(Ok(_)) => Vec::new(),
+        Ok(Err(diagnostics)) => {
             // A fix to make by hand is shown as `change: ...` where there's no help.
             let help = |diagnostic: fennec_syntax::Diagnostic| match (diagnostic.help, diagnostic.hint) {
                 (Some(help), _) => help,

@@ -1,0 +1,37 @@
+# Loading an enum's case whose data isn't there as fields says so, naming the case, in JSON and in
+# TOML, and one that isn't a case of the enum is told that first.
+from std import json, toml
+
+enum Mood:
+    Calm
+    Angry(at: int, why: str)
+
+struct Unit:
+    mood: Mood
+
+def main(stdout: Stdout):
+    for text in [
+        "{\"Angry\": 3}",
+        "{\"Calm\": null}",
+        "{\"Angry\": [3, \"noise\"]}",
+        "{\"Bored\": 3}",
+        "{}",
+        "[]",
+        "{\"Calm\": {}}",
+    ]:
+        mood = json.loads[Mood](text) except why:
+            stdout.print(f"{why}")
+            continue
+        stdout.print(mood)
+    for text in [
+        "mood = { Angry = 3 }",
+        "mood = { Bored = [1] }",
+        "mood = {}",
+        "mood = { Calm = {} }",
+    ]:
+        unit = toml.loads[Unit](text) except why:
+            stdout.print(f"{why}")
+            continue
+        stdout.print(unit)
+    # What a name is said to be goes by how it's said: "a Unit", as "a you".
+    _ = json.loads[Unit]("[]") except why: stdout.print(f"{why}")

@@ -4,4 +4,4 @@ error: `csv.CsvError` isn't a type
 3 | def names(text: str) -> list[str] fails csv.CsvError:
   |                                         ^^^^^^^^^^^^
   |
-  = help: check the spelling: `csv` has no type of that name
+  = help: `csv` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with

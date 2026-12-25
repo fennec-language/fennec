@@ -35,6 +35,13 @@ fn methods_of_built_in_values_give_back_their_types() {
         help("n < 2.5 + 1.0"),
         ["make the int a float with `float(...)`: `int(...)` on the float would drop what's after its point"]
     );
+    // What `+=` changes stays an int, and no `float(...)` can go round it.
+    let changed = "what this changes is an int and stays one: make it a float where it starts, as `0.0` rather than `0`, \
+                   or give it an int, as `round(...)` does";
+    assert_eq!(
+        helps("def main():\n    mut n = 1\n    n += 1.5\n    mut rows = [1]\n    rows[0] *= 2.5\n"),
+        [changed; 2]
+    );
     plus_one(setup, "pool.modify(id, n => n)", "can't use `+` on a bool and an int");
     plus_one(setup, "stdout.write('a')", "can't use `+` on nothing and an int");
 }
@@ -80,6 +87,32 @@ fn arrow_functions_receive_the_items() {
             "can't use `+` on a str and an int @ c + 1",
             "can't use `+` on an int and a str @ k + \"a\"",
             "can't loop over an int @ 5",
+        ]
+    );
+}
+
+/// `max(low, high, key=...)` is told to be a list's: over texts and lists it passed the check, and
+/// then didn't build, and over numbers it said nothing of `max`.
+#[test]
+fn a_key_goes_with_one_value_to_go_through() {
+    let program = "
+        def main(stdout: Stdout):
+            low, high = 1, 2
+            stdout.print(max(low, high, key=n => -n), min('aaa', 'bb', key=word => len(word)))
+            stdout.print(max([low, high], key=n => -n), max(low, high))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`max` with a `key=` goes through one value, and this gives it 2 @ max(low, high, key=n => -n)",
+            "`min` with a `key=` goes through one value, and this gives it 2 @ min(\"aaa\", \"bb\", key=word => len(word))",
+        ]
+    );
+    assert_eq!(
+        helps(program),
+        [
+            "put them in a list, as `max([low, high], key=...)`",
+            "put them in a list, as `min([\"aaa\", \"bb\"], key=...)`",
         ]
     );
 }
@@ -586,4 +619,63 @@ fn a_value_that_isnt_a_number_is_told_what_to_do_with_it() {
         assert!(found.first().is_some_and(|first| first.starts_with(message)), "{line}: {found:?}");
         assert_eq!(helps(&program).first().map(String::as_str), Some(help), "{line}");
     }
+}
+
+/// Each was told to check `x`, whatever the value is called. An `else` goes where it covers the value:
+/// `len(find(1)) else 0` doesn't.
+#[test]
+fn a_value_that_might_be_none_is_told_what_to_write_with_its_own_code() {
+    let setup = "struct Box:\n    size: int?\n    tags: list[str]?\n\n\
+        def find(at: int) -> str?: None if at == 1 else 'b'\n\n\
+        def rows(at: int) -> list[str]?: None if at == 1 else ['b']\n\n\
+        def show(text: str): pass\n\n\
+        def main(stdout: Stdout):\n    box = Box(None, None)\n    maybe = find(1)\n    at = box.size\n";
+    let checked = |path: &str, default: &str| {
+        format!("check it first, as `if {path} is not None:`, or give a default, as `{default}`")
+    };
+    let given = |default: &str| {
+        format!("give a default, as `{default}`, or give it a name and check that with `is not None`")
+    };
+    for (line, help) in [
+        ("stdout.print('a' + maybe)", checked("maybe", "(maybe else ...)")),
+        ("stdout.print(maybe > 'a')", checked("maybe", "(maybe else ...)")),
+        ("stdout.print(-box.size)", checked("box.size", "(box.size else ...)")),
+        ("stdout.print(box.tags[0])", checked("box.tags", "(box.tags else ...)")),
+        ("stdout.print(find(1)[0])", given("(find(1) else ...)")),
+        ("stdout.print(find(1) + 'a')", given("(find(1) else ...)")),
+        ("show(maybe)", checked("maybe", "maybe else ...")),
+        ("show(find(1))", given("find(1) else ...")),
+        ("for tag in box.tags: stdout.print(tag)", checked("box.tags", "box.tags else ...")),
+        ("stdout.print(len(maybe))", checked("maybe", "maybe else ...")),
+        ("stdout.print(len(find(1)))", given("find(1) else ...")),
+        ("stdout.print('a' in rows(1))", given("(rows(1) else ...)")),
+        ("stdout.print(maybe in ['a'])", checked("maybe", "(maybe else ...)")),
+        ("first, second = rows(1)", given("rows(1) else ...")),
+        ("stdout.print(['a'][at])", checked("at", "at else ...")),
+        (
+            "stdout.print(find(1).upper())",
+            "end the chain with `else` and a default, or give `find(1)` a name and check that with `is not None`"
+                .to_owned(),
+        ),
+    ] {
+        let program = format!("{setup}    {line}\n");
+        assert_eq!(helps(&program), [help], "{line}");
+    }
+}
+
+/// A loop's names take each item apart, and there's no one default for the items.
+#[test]
+fn an_item_that_might_be_none_has_no_parts_for_a_loops_names() {
+    let program = "
+        def pairs() -> list[(int, str)?]: [None, (1, 'a')]
+
+        def main(stdout: Stdout):
+            for low, high in pairs():
+                stdout.print(low, high)
+    ";
+    assert_eq!(problems(program), ["each item here might be None, which has no parts @ pairs()"]);
+    assert_eq!(
+        helps(program),
+        ["give the item one name, check it with `is not None`, and take its parts then"]
+    );
 }

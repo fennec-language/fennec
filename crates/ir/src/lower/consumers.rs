@@ -105,6 +105,7 @@ impl Lowering<'_> {
         let parts = match written(value) {
             Some(parts) => parts,
             None if self.gives_items(value)
+                || self.is_a_table(value)
                 || (name == "sum" && (self.adds_its_own_way(value) || self.is_a_view(value))) =>
             {
                 Written { elem: &read, names: &names, iter: value, cond: None }
@@ -168,12 +169,22 @@ impl Lowering<'_> {
         }
     }
 
+    fn is_a_table(&self, value: &Expr) -> bool {
+        matches!(self.type_at(value.span), Some(Type::Table(_)))
+    }
+
     /// What a type's own `iter` gives, when it has one that's a generator.
     pub(super) fn own_iter_items(&self, ty: &Type) -> Option<Type> {
         let Type::Named(name) = ty else { return None };
-        let (_, found) = self.resolve(&format!("{name}.iter"), &[Some(ty.clone())], None)?;
-        let Type::Iterator(item, _) = found.returns else { return None };
+        let (_, Type::Iterator(item, _)) = self.own_iter(name)? else { return None };
         Some(*item)
+    }
+
+    /// A type's own `iter`, when it has one, by the name to call it by, and what it gives.
+    pub(super) fn own_iter(&self, name: &str) -> Option<(String, Type)> {
+        let given = [Some(Type::Named(name.to_owned()))];
+        let (function, found) = self.resolve(&format!("{name}.iter"), &given, None)?;
+        Some((function, found.returns))
     }
 
     /// The arguments for what uses every item of a generator and works on a list: the
@@ -203,11 +214,21 @@ impl Lowering<'_> {
         if !takes_all {
             return None;
         }
-        let through = if matches!(&callee.kind, ExprKind::Name(name) if name == "zip") { 2 } else { 1 };
+        let named =
+            |wanted: &[&str]| matches!(&callee.kind, ExprKind::Name(name) if wanted.contains(&name.as_str()));
+        let through = match args.iter().filter(|arg| arg.name.is_none()).count() {
+            _ if named(&["zip"]) => 2,
+            // `max(one, two)` compares the two, whatever a loop over one of them would go through.
+            2.. if named(&["max", "min"]) => return None,
+            _ => 1,
+        };
         let mut rewritten = args.to_vec();
         let mut any = false;
         for slot in rewritten.iter_mut().take(through) {
-            if !slot.is_mut && self.gives_items(&slot.value) {
+            // A `Table` gives its items in slots, which nothing but a loop goes through.
+            let in_slots = self.is_a_table(&slot.value)
+                && !matches!(&callee.kind, ExprKind::Name(name) if name == "parallel");
+            if !slot.is_mut && (in_slots || self.gives_items(&slot.value)) {
                 slot.value = collected(&slot.value);
                 any = true;
             }

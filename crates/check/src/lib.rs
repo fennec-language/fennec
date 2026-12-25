@@ -20,6 +20,7 @@
 mod annotations;
 mod builtins;
 mod call;
+mod cases_left;
 mod checker;
 mod codec;
 mod constants;
@@ -33,7 +34,7 @@ mod expect;
 mod expr;
 mod extend;
 mod old_forms;
-pub use extend::method_key;
+pub use extend::keyed_functions;
 pub use shapes::SavedAs;
 mod fields;
 mod function;
@@ -61,6 +62,7 @@ mod lock_lowering;
 mod loops;
 mod lost;
 mod messages;
+mod misfits;
 mod moved;
 mod named;
 mod named_last;
@@ -165,7 +167,7 @@ pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32, starts_with_a_vowel_sound};
 
 /// What the checker refused in `module`, each with the fix it knows for it, if any. Every command
 /// that shows or makes fixes gets them here, so `fennec check --json`, a run, a build, `fennec fix`
@@ -191,22 +193,44 @@ pub fn with_fixes(
     diagnostics
 }
 
-/// Checks a parsed module. Returns the signature of every function and method, or every
-/// problem found, in source order.
+/// Checks a parsed module, as a run and a build do: its own code, every type's fields, and the
+/// standard library's functions it reaches. Returns the signature of each of those functions and
+/// methods, or every problem found, in source order.
+///
+/// `check_with_library` checks all of the library's functions too, which is ten times the work and
+/// says nothing more about the module.
+///
+/// # Errors
+///
+/// Every problem found, in source order.
 pub fn check(module: &Module) -> Result<Signatures, Vec<Diagnostic>> {
     check_typed_refusing(module).map(Checked::into_signatures)
 }
 
-/// `check_typed`, refusing all `check` refuses: a definition named after a builtin, and the forms
-/// of before 2026-11-11, besides what checking finds. A language server shows this, so an editor
-/// says what `fennec check` says.
+/// `check`, with the type of every expression and name in what it checks. A language server shows
+/// this, so an editor says what `fennec check` says.
 ///
 /// # Errors
 ///
 /// Every problem found, in source order.
 pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
+    checked_refusing(module, checker::Scope::Building)
+}
+
+/// `check_typed_refusing`, of every function of the standard library too, reached or not.
+///
+/// # Errors
+///
+/// Every problem found, in source order.
+pub fn check_with_library(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
+    checked_refusing(module, checker::Scope::Everything)
+}
+
+/// Checks a module as it's written, refusing besides what checking finds a definition named after a
+/// builtin, and the forms of before 2026-11-11.
+fn checked_refusing(module: &Module, scope: checker::Scope) -> Result<Checked, Vec<Diagnostic>> {
     refuse_reserved(module)?;
-    let checked = check_typed(module)?;
+    let checked = checked_typed_in(module, scope)?;
     refuse_old_forms(module, &checked)?;
     Ok(checked)
 }
@@ -290,7 +314,7 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
     }
     let mut checker = checker::Checker::new(&renamed);
     checker.again = again;
-    checker.run(scope).map_err(|problems| as_written(problems, &names))
+    checker.run(scope).map_err(|problems| as_written(problems, &names, &renamed))
 }
 
 /// What checking the standard library would find were it a program's own code: everything a
@@ -358,7 +382,12 @@ fn declared_name(item: &Item) -> Option<&str> {
 }
 
 /// Problems with the program's own types named as they're written.
-fn as_written(mut problems: Vec<Diagnostic>, names: &BTreeMap<String, String>) -> Vec<Diagnostic> {
+fn as_written(
+    mut problems: Vec<Diagnostic>,
+    names: &BTreeMap<String, String>,
+    module: &Module,
+) -> Vec<Diagnostic> {
+    messages::with_nones_named(&mut problems, module);
     for problem in &mut problems {
         for (written, checked) in names {
             problem.message = problem.message.replace(checked, written);
@@ -521,8 +550,9 @@ fn checked_and_resolved_in(
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    let checked = checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked =
+        checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 
@@ -766,8 +796,8 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     refuse_reserved(module)?;
     let checked = checker::Checker::new(module)
         .run(checker::Scope::Building)
-        .map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        .map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // Resolving writes in what the check found, as a default left out of a call, which checking
     // the module again types as what's written there: the first check's types are only those of
     // a module it left as it was.
@@ -987,8 +1017,8 @@ pub fn check_to_build_keeping(
     {
         return Err(vec![kept_check_differs(&part)]);
     }
-    let checked = found.map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked = found.map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // The rounds only read the first check, and hand it back for the next build to carry over from.
     let checked_module = (carriable > 0 && !compare).then(|| module.clone());
     let seen = module.clone();
@@ -1036,8 +1066,8 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked =
-        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 
@@ -1587,33 +1617,9 @@ fn std_rewritten_out(module: &mut Module) {
 
 /// Each of the standard library's functions and methods, by the key the checker gives it.
 fn library_functions() -> Vec<(String, fennec_syntax::FnDef)> {
-    let mut found = Vec::new();
-    for module in fennec_syntax::prelude_modules().unwrap_or_default() {
-        let mut first: BTreeMap<String, &fennec_syntax::FnDef> = BTreeMap::new();
-        for item in &module.items {
-            match item {
-                Item::Function(def) => found.push((def.name.clone(), def.clone())),
-                Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
-                    for method in &def.methods {
-                        let plain = format!("{}.{}", def.name, method.name);
-                        let key = method_key(&def.name, method, first.get(&plain).copied());
-                        first.entry(plain).or_insert(method);
-                        found.push((key, method.clone()));
-                    }
-                }
-                Item::Extend(extension) => {
-                    for method in &extension.methods {
-                        let plain = format!("{}.{}", extension.name, method.name);
-                        let key = method_key(&extension.name, method, first.get(&plain).copied());
-                        first.entry(plain).or_insert(method);
-                        found.push((key, method.clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    found
+    let modules = fennec_syntax::prelude_modules().unwrap_or_default();
+    let keyed = modules.iter().flat_map(|module| keyed_functions(&module.items));
+    keyed.map(|(key, def)| (key, def.clone())).collect()
 }
 
 /// One round of writing in what the check found, saying whether anything was written that needs
@@ -1655,7 +1661,6 @@ fn whole_defaults(module: &mut Module, checked: &Checked) {
 fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
     named::put_in_order(module, &checked.named_patterns);
-    unqualified_cases(module, &checked.signatures);
     if !checked.cases.is_empty()
         || !checked.float_sums.is_empty()
         || !checked.whole_floats.is_empty()
@@ -1872,45 +1877,6 @@ fn sources_found(checked: &Checked) -> BTreeMap<(u32, u32), lend_lowering::Sourc
         });
     }
     named
-}
-
-/// Each `Type.Case` in a `case`, as `case Err(SqlError.Failed(reason)):` is written on a result that
-/// fails with a union, made `Case`, as what runs reads it: the check found which type it's from.
-fn unqualified_cases(module: &mut Module, signatures: &Signatures) {
-    fn unqualified(pattern: &mut fennec_syntax::Pattern, signatures: &Signatures) {
-        use fennec_syntax::Pattern;
-        match pattern {
-            Pattern::Variant { name, args, .. } => {
-                if let Some((owner, case)) = name.rsplit_once('.')
-                    && signatures
-                        .enumeration(owner)
-                        .is_some_and(|found| found.cases.iter().any(|(known, _)| known == case))
-                {
-                    *name = case.to_owned();
-                }
-                for arg in args.iter_mut() {
-                    unqualified(arg, signatures);
-                }
-            }
-            Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
-                for item in items.iter_mut() {
-                    unqualified(item, signatures);
-                }
-            }
-            Pattern::Wildcard
-            | Pattern::Bind(_)
-            | Pattern::RefBind(_)
-            | Pattern::MutBind(_)
-            | Pattern::Literal(_) => {}
-        }
-    }
-    fennec_syntax::visit::exprs_mut(module, &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &mut expr.kind {
-            for arm in arms.iter_mut() {
-                unqualified(&mut arm.pattern, signatures);
-            }
-        }
-    });
 }
 
 /// What a program rewritten by lowering doesn't check for: the compiler's mistake, not the

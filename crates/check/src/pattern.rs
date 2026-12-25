@@ -1,5 +1,5 @@
-//! `match`: the names each `case` binds, its guard, and whether the cases cover every case
-//! of an enum. A guarded case never counts toward covering one.
+//! `match`: the names each `case` binds, its guard, and what the cases leave out, which
+//! `cases_left` works out. A guarded case never counts toward covering one.
 //! Matching a result looks through `Ok`: `case Ok(x)` and `case x` bind the value, and
 //! `case Err(e)` or `case NotFound(path)` the error.
 
@@ -1000,7 +1000,7 @@ impl FnCx<'_> {
         Some(found.fields.iter().map(|field| field.name.clone()).collect())
     }
 
-    fn field_names(&self, owner: &str, case: Option<&str>) -> Vec<String> {
+    pub(crate) fn field_names(&self, owner: &str, case: Option<&str>) -> Vec<String> {
         self.checker
             .program
             .type_info(owner)
@@ -1017,7 +1017,7 @@ impl FnCx<'_> {
             .unwrap_or_default()
     }
 
-    fn case_fields(&mut self, owner: &str, case: Option<&str>) -> Vec<Type> {
+    pub(crate) fn case_fields(&mut self, owner: &str, case: Option<&str>) -> Vec<Type> {
         let names = self.field_names(owner, case);
         names.iter().map(|field| self.checker.field_type(owner, case, field)).collect()
     }
@@ -1030,24 +1030,11 @@ impl FnCx<'_> {
             .filter(|arm| arm.guard.is_none())
             .flat_map(|arm| alternatives(&arm.pattern))
             .collect();
-        if unguarded.iter().any(|pattern| matches!(pattern, Pattern::Wildcard | Pattern::Bind(_))) {
-            return;
-        }
-        let covered: Vec<&str> = unguarded
-            .iter()
-            .filter_map(|pattern| match pattern {
-                Pattern::Variant { name, args, dotted: false, .. } if args.iter().all(always_matches) => {
-                    Some(name.as_str())
-                }
-                _ => None,
-            })
-            .collect();
-        let missing: Vec<String> = members
-            .iter()
-            .filter(|member| !covered.iter().any(|name| member_called(members, name) == Some(*member)))
-            .filter(|member| !matches!(member, Type::List(_)) || !self.covers(member, &unguarded))
-            .map(ToString::to_string)
-            .collect();
+        let union = Type::Union(members.to_vec());
+        let missing = self.cases_left(&union, &unguarded).unwrap_or_else(|| {
+            let left = members.iter().filter(|member| !self.covers(member, &unguarded));
+            left.map(ToString::to_string).collect()
+        });
         if missing.is_empty() {
             return;
         }
@@ -1058,9 +1045,8 @@ impl FnCx<'_> {
         );
     }
 
-    /// Whether a `match` takes every value of what it's over: it has a case that always matches,
-    /// or it's over what [`Self::check_cases`] holds to a case for each, refused when one's
-    /// missing, or over a `bool` with a case for each.
+    /// Whether a `match` takes every value of what it's over. Over what a call that can fail gives,
+    /// [`Self::check_result_cases`] sees to it.
     fn takes_every_case(&mut self, subject: &Type, arms: &[MatchArm]) -> bool {
         let unguarded: Vec<&Pattern> = arms
             .iter()
@@ -1070,19 +1056,9 @@ impl FnCx<'_> {
         if unguarded.iter().any(|pattern| always_matches(pattern)) {
             return true;
         }
-        let held = |wanted: bool| {
-            unguarded.iter().any(
-                |pattern| matches!(pattern, Pattern::Literal(Expr { kind: ExprKind::Bool(value), .. }) if *value == wanted),
-            )
-        };
         match self.checker.settled(subject) {
-            Type::Result(..) | Type::Union(_) | Type::Errors(_) => true,
-            Type::Named(owner) | Type::Generic(owner, _) => {
-                self.checker.program.type_info(&owner).is_some_and(|info| !info.def.cases.is_empty())
-            }
-            Type::Bool => held(true) && held(false),
-            list @ Type::List(_) => self.covers(&list, &unguarded),
-            _ => false,
+            Type::Result(..) => true,
+            settled => self.covers(&settled, &unguarded),
         }
     }
 
@@ -1119,64 +1095,52 @@ impl FnCx<'_> {
         let (Type::Named(owner) | Type::Generic(owner, _)) = subject else {
             return self.check_whole(subject, arms, span);
         };
-        let Some(info) = self.checker.program.type_info(owner).filter(|info| !info.def.cases.is_empty())
-        else {
+        if self.checker.program.type_info(owner).is_none_or(|info| info.def.cases.is_empty()) {
             return self.check_whole(subject, arms, span);
-        };
+        }
         // A guarded case might not be taken, so it covers nothing.
         let unguarded: Vec<&Pattern> = arms
             .iter()
             .filter(|arm| arm.guard.is_none())
             .flat_map(|arm| alternatives(&arm.pattern))
             .collect();
-        if unguarded.iter().any(|pattern| matches!(pattern, Pattern::Wildcard | Pattern::Bind(_))) {
-            return;
-        }
-        let covered: Vec<&str> = unguarded
-            .iter()
-            .filter_map(|pattern| match pattern {
-                // `case Light.Red:` handles `Red`: it's refused for how it's written, by
-                // `note_undotted_case`, and that's its one mistake.
-                Pattern::Variant { name, args, .. } if args.iter().all(always_matches) => {
-                    Some(name.rsplit_once('.').map_or(name.as_str(), |(_, case)| case))
-                }
-                _ => None,
-            })
-            .collect();
-        let missing: Vec<&str> = info
-            .def
-            .cases
-            .iter()
-            .map(|case| case.name.as_str())
-            .filter(|case| !covered.contains(case))
-            .collect();
-        if missing.is_empty() {
-            return;
-        }
-        let named: Vec<String> = missing.iter().map(|case| format!("`{owner}.{case}`")).collect();
-        let cases: Vec<String> = missing.iter().map(|case| format!("`case .{case}:`")).collect();
-        let help = format!("add {}, or `case _:` for everything else", cases.join(" and "));
-        if let Some(problem) = self.unhandled(&named.join(" or "), span, &help) {
+        let (named, help) = match self.cases_left(subject, &unguarded) {
+            Some(missing) if missing.is_empty() => return,
+            Some(missing) => {
+                let named: Vec<String> = missing.iter().map(|case| format!("`{owner}{case}`")).collect();
+                let cases: Vec<String> = missing.iter().map(|case| format!("`case {case}:`")).collect();
+                let help = format!("add {}, or `case _:` for everything else", cases.join(" and "));
+                (named.join(" or "), help)
+            }
+            // Cases over so many parts at once that it can't be told what they leave out.
+            None => {
+                (format!("every {subject}"), "add `case _:` for the values the cases leave out".to_owned())
+            }
+        };
+        if let Some(problem) = self.unhandled(&named, span, &help) {
             self.error(problem);
         }
     }
 
-    /// A `match` over what has no cases to list, as a bool, a number, text, a tuple, an optional or
-    /// a struct, takes every value: a bool has a case for `True` and one for `False`, and anything
-    /// else a case that matches whatever it's given, as `case _:` or `case other:` does. One that
-    /// doesn't would stop the program at a value no case takes (fennec#2831).
+    /// A `match` over what has no cases of its own, as a bool, a number, text, a tuple, an optional or
+    /// a struct, takes every value: what it's made of is told apart, as `case (True, _):` and
+    /// `case (False, _):` do between them, or a case matches whatever it's given, as `case _:` or
+    /// `case other:` does. One that doesn't would stop the program at a value no case takes
+    /// (fennec#2831).
     fn check_whole(&mut self, subject: &Type, arms: &[MatchArm], span: Span) {
         if !subject.is_known() || self.takes_every_case(subject, arms) {
             return;
         }
-        // A struct's or an error's case whose fields all match anything takes every value of it,
-        // and so does one naming a type parameter, as `except E():` does.
-        let is_struct = matches!(subject, Type::Named(_) | Type::Generic(..) | Type::Param(_));
-        let whole_struct =
-            arms.iter().filter(|arm| arm.guard.is_none()).flat_map(|arm| alternatives(&arm.pattern)).any(
-                |pattern| matches!(pattern, Pattern::Variant { args, .. } if args.iter().all(always_matches)),
-            );
-        if is_struct && whole_struct {
+        let unguarded: Vec<&Pattern> = arms
+            .iter()
+            .filter(|arm| arm.guard.is_none())
+            .flat_map(|arm| alternatives(&arm.pattern))
+            .collect();
+        // A case naming a type parameter, as `except E():` does, takes every value of it.
+        let whole = |pattern: &&Pattern| matches!(pattern, Pattern::Variant { args, .. } if args.iter().all(always_matches));
+        if matches!(subject, Type::Named(_) | Type::Generic(..) | Type::Param(_))
+            && unguarded.iter().any(whole)
+        {
             return;
         }
         let guarded = if arms.iter().any(|arm| arm.guard.is_some()) {
@@ -1184,25 +1148,19 @@ impl FnCx<'_> {
         } else {
             ""
         };
-        let (missing, help) = if *subject == Type::Bool {
-            let has = |wanted: bool| {
-                arms.iter().filter(|arm| arm.guard.is_none()).flat_map(|arm| alternatives(&arm.pattern)).any(
-                    |pattern| matches!(pattern, Pattern::Literal(Expr { kind: ExprKind::Bool(value), .. }) if *value == wanted),
+        let (missing, help) = match self.cases_left(subject, &unguarded) {
+            Some(left) => {
+                let named: Vec<String> = left.iter().map(|case| format!("`{case}`")).collect();
+                let cases: Vec<String> = left.iter().map(|case| format!("`case {case}:`")).collect();
+                (
+                    named.join(" or "),
+                    format!("add {}, or `case _:` for everything else{guarded}", cases.join(" and ")),
                 )
-            };
-            let left: &[&str] = match (has(true), has(false)) {
-                (true, _) => &["False"],
-                (_, true) => &["True"],
-                _ => &["True", "False"],
-            };
-            let named: Vec<String> = left.iter().map(|value| format!("`{value}`")).collect();
-            let cases: Vec<String> = left.iter().map(|value| format!("`case {value}:`")).collect();
-            (
-                named.join(" or "),
-                format!("add {}, or `case _:` for everything else{guarded}", cases.join(" and ")),
-            )
-        } else {
-            (format!("every {subject}"), format!("add `case _:` for the values the cases leave out{guarded}"))
+            }
+            None => (
+                format!("every {subject}"),
+                format!("add `case _:` for the values the cases leave out{guarded}"),
+            ),
         };
         if let Some(problem) = self.unhandled(&missing, span, &help) {
             self.error(problem);
@@ -1289,102 +1247,11 @@ impl FnCx<'_> {
                     .is_some_and(|info| info.def.cases.iter().any(|case| case.name == name))
             })
     }
-
-    /// Whether a type is a struct, a generic one's copies included.
-    fn is_struct(&self, ty: &Type) -> bool {
-        let info = ty.type_name().and_then(|name| self.checker.program.type_info(name));
-        info.is_some_and(|info| info.kind == TypeKind::Struct)
-    }
-
-    /// Whether `patterns` match every value of type `ty`: one that matches anything, every case
-    /// of an enum, every type of a union, or the one type of a struct or error.
-    fn covers(&self, ty: &Type, patterns: &[&Pattern]) -> bool {
-        if patterns.iter().any(|pattern| always_matches(pattern)) {
-            return true;
-        }
-        let whole: Vec<&str> = patterns
-            .iter()
-            .filter_map(|pattern| match pattern {
-                Pattern::Variant { name, args, .. } if args.iter().all(always_matches) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
-        match ty {
-            Type::Unknown => true,
-            Type::Errors(names) => names.iter().all(|name| {
-                whole.contains(&name.as_str()) || self.covers(&Type::Named(name.clone()), patterns)
-            }),
-            Type::Union(members) => members.iter().all(|member| {
-                whole.iter().any(|name| member_called(members, name) == Some(member))
-                    || (!self.is_struct(member) && self.covers(member, patterns))
-            }),
-            Type::Named(owner) | Type::Generic(owner, _) => match self.checker.program.type_info(owner) {
-                // A case is named on its own, `.Stuck`, or with its type, `Shut.Stuck`.
-                Some(info) if !info.def.cases.is_empty() => info.def.cases.iter().all(|case| {
-                    whole.iter().any(|written| {
-                        let (owner_written, case_written) = written.rsplit_once('.').unwrap_or(("", written));
-                        case_written == case.name
-                            && (owner_written.is_empty()
-                                || owner_written == owner.as_str()
-                                || owner_written == fennec_syntax::rename::shown_type_name(owner))
-                    })
-                }),
-                _ => whole.contains(&owner.as_str()),
-            },
-            Type::Bool => {
-                let literal = |value: bool| {
-                    patterns.iter().any(|pattern| {
-                        matches!(pattern, Pattern::Literal(expr) if expr.kind == ExprKind::Bool(value))
-                    })
-                };
-                literal(true) && literal(false)
-            }
-            Type::List(item) => self.covers_lists(item, patterns),
-            _ => false,
-        }
-    }
-
-    /// Whether `patterns` match every list of `item`s: one of each length, as `[]` and
-    /// `[first, *rest]` do between them.
-    fn covers_lists(&self, item: &Type, patterns: &[&Pattern]) -> bool {
-        let lists: Vec<(&[Pattern], Option<usize>)> = patterns
-            .iter()
-            .flat_map(|pattern| alternatives(pattern))
-            .filter_map(|pattern| match pattern {
-                Pattern::List { items, rest } => Some((items.as_slice(), *rest)),
-                _ => None,
-            })
-            .collect();
-        // Past the longest without a `*`, and once a `*` has something to take in every pattern
-        // that has one, a longer list is matched as this one is.
-        let fixed = lists.iter().filter(|(_, rest)| rest.is_none()).map(|(items, _)| items.len() + 1);
-        let before = lists.iter().filter_map(|(_, rest)| *rest).max().unwrap_or(0);
-        let after = lists.iter().filter_map(|(items, rest)| Some(items.len() - (*rest)? - 1)).max();
-        let longest = fixed.max().unwrap_or(0).max(before + after.unwrap_or(0));
-        (0..=longest).all(|length| {
-            let rows: Vec<Vec<&Pattern>> =
-                lists.iter().filter_map(|(items, rest)| of_length(items, *rest, length)).collect();
-            // One pattern takes them all, or several do that differ in one item, as `[True]` and
-            // `[False]` do.
-            rows.iter().any(|row| row.iter().all(|part| always_matches(part)))
-                || (0..length).any(|column| {
-                    let differing: Vec<&Pattern> = rows
-                        .iter()
-                        .filter(|row| {
-                            row.iter().enumerate().all(|(at, part)| at == column || always_matches(part))
-                        })
-                        .filter_map(|row| row.get(column).copied())
-                        .flat_map(alternatives)
-                        .collect();
-                    !differing.is_empty() && self.covers(item, &differing)
-                })
-        })
-    }
 }
 
 /// The pattern each item of a list of `length` is matched by, or nothing when the list has too many
 /// or too few for them.
-fn of_length(items: &[Pattern], rest: Option<usize>, length: usize) -> Option<Vec<&Pattern>> {
+pub(crate) fn of_length(items: &[Pattern], rest: Option<usize>, length: usize) -> Option<Vec<&Pattern>> {
     let Some(rest) = rest else { return (items.len() == length).then(|| items.iter().collect()) };
     let taken = (length + 1).checked_sub(items.len())?;
     let (before, after) = (items.get(..rest)?, items.get(rest + 1..)?);
@@ -1408,14 +1275,14 @@ fn listed(ty: &Type) -> Option<&Type> {
 /// The member of a union that a `case` names: `Circle`, or `Box` for a `Box[int]`, a generic type
 /// being named without its arguments. With a `Box[str]` in the union too, `Box` could be either, so
 /// it's neither.
-fn member_called<'m>(members: &'m [Type], name: &str) -> Option<&'m Type> {
+pub(crate) fn member_called<'m>(members: &'m [Type], name: &str) -> Option<&'m Type> {
     let mut called = members.iter().filter(|member| member.type_name() == Some(name));
     let one = called.next().filter(|_| called.next().is_none());
     one.or_else(|| members.iter().find(|member| member.to_string() == name))
 }
 
 /// Whether a pattern matches anything, so a case using it covers every value of that case.
-fn always_matches(pattern: &Pattern) -> bool {
+pub(crate) fn always_matches(pattern: &Pattern) -> bool {
     match pattern {
         Pattern::Wildcard | Pattern::Bind(_) | Pattern::RefBind(_) | Pattern::MutBind(_) => true,
         Pattern::Tuple(patterns) => patterns.iter().all(always_matches),
@@ -1440,7 +1307,7 @@ fn ref_help(pattern: &Pattern, otherwise: &'static str) -> &'static str {
 }
 
 /// The patterns a `case` tries: each alternative of `a | b`, or the one pattern.
-fn alternatives(pattern: &Pattern) -> Vec<&Pattern> {
+pub(crate) fn alternatives(pattern: &Pattern) -> Vec<&Pattern> {
     match pattern {
         Pattern::Or(patterns) => patterns.iter().flat_map(alternatives).collect(),
         other => vec![other],

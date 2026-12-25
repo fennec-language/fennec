@@ -591,6 +591,34 @@ fn except_handles_the_failure_of_its_call() {
 
 /// A key a dict doesn't have stops the program with what compiled code says, wherever it's read,
 /// popped or changed in place, naming the key as it shows inside a collection.
+/// `else` is for what's missing: a failure that a `?` passes up on the way to it isn't, and leaves.
+#[test]
+fn a_failure_inside_what_an_else_ends_leaves() {
+    prints(
+        "
+        error Bad:
+            why: str
+
+        def check(at: int) -> int fails Bad:
+            if at == 2:
+                fail Bad('two')
+            return at
+
+        def found(at: int) -> int fails Bad:
+            nums = [7, 8, 9]
+            return nums.get(check(at)?) else 4
+
+        def main(stdout: Stdout):
+            for at in [1, 5, 2]:
+                got = found(at) except why:
+                    stdout.print(why)
+                    continue
+                stdout.print(got)
+        ",
+        "8\n4\nBad(why=\"two\")\n",
+    );
+}
+
 #[test]
 fn a_missing_key_says_the_dict_has_no_key() {
     for (body, said_first) in [

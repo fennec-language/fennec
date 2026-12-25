@@ -540,6 +540,25 @@ impl Program {
         if seen.is_empty() { self.enums_with_case(case, span) } else { seen }
     }
 
+    /// The errors with a case of this name that code at `span` can name, in name order: the
+    /// program's own, and the standard library's where it's imported.
+    pub(crate) fn errors_with_case(&self, case: &str, span: Span) -> Vec<String> {
+        self.types
+            .values()
+            .filter(|info| {
+                info.kind == TypeKind::Error && info.def.cases.iter().any(|known| known.name == case)
+            })
+            .map(|info| (info.prelude, &info.def.name))
+            .filter(|(prelude, name)| {
+                !prelude
+                    || self
+                        .imported_by(span, |imports| imports.types.contains(name.as_str()).then_some(()))
+                        .is_some()
+            })
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
     fn cases_enums(&self, case: &str, span: Span) -> impl Iterator<Item = &TypeInfo> {
         let in_std = crate::place(&self.files, span.copied_from(&self.copied)) == crate::Place::Std;
         self.types
@@ -969,6 +988,25 @@ const OTHER_TYPES: &[(&[&str], &str)] = &[
     (&["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
 ];
 
+/// What to write for a type called `name` that `module` doesn't have: its own types, or for an
+/// error, as `csv.CsvError` is in Python, what finds the one a call fails with.
+fn no_such_type(module: &str, name: &str) -> String {
+    if name.ends_with("Error") {
+        return format!(
+            "`{module}` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with"
+        );
+    }
+    let own = module.rsplit('.').next().and_then(fennec_syntax::std_module).map(fennec_syntax::std_exports);
+    let is_type = |name: &&str| name.starts_with(char::is_uppercase) && name.contains(char::is_lowercase);
+    let types: Vec<String> =
+        own.unwrap_or_default().iter().filter(|name| is_type(name)).map(|name| format!("`{name}`")).collect();
+    match types.as_slice() {
+        [] => format!("check the spelling: `{module}` has no type of that name"),
+        [only] => format!("`{module}`'s one type is {only}"),
+        [others @ .., last] => format!("`{module}`'s types are {} and {last}", others.join(", ")),
+    }
+}
+
 pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     let diagnostic = Diagnostic::new(format!("`{name}` isn't a type"), span);
     if let Some((_, help)) = OTHER_TYPES.iter().find(|(names, _)| names.contains(&name)) {
@@ -984,8 +1022,8 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
         ),
         // `csv.Problem`, where the module has no such type.
         _ if name.contains('.') => {
-            let (module, _) = name.rsplit_once('.').unwrap_or_default();
-            diagnostic.with_help(format!("check the spelling: `{module}` has no type of that name"))
+            let (module, last) = name.rsplit_once('.').unwrap_or_default();
+            diagnostic.with_help(no_such_type(module, last))
         }
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }
@@ -1037,6 +1075,32 @@ pub(crate) fn literal_type(default: &fennec_syntax::Expr, program: &Program) -> 
     }
 }
 
+/// The type an empty `[]` or `{}` starts, to write before `()`: the `list[str]` in a `list[str]?`,
+/// in a `list[str] | int`, or behind another name for it, as `Names` in `type Names = list[str]`,
+/// which isn't called. `None` where it can't be told.
+fn started_empty(ty: &TypeExpr, resolved: &Type, square: bool) -> Option<TypeExpr> {
+    let fits = |ty: &&Type| match ty {
+        Type::List(_) | Type::Array(..) | Type::Table(_) => square,
+        Type::Dict(..) | Type::Set(_) => !square,
+        _ => false,
+    };
+    let held = match resolved {
+        Type::Optional(held) => held,
+        all => all,
+    };
+    let started = match held {
+        Type::Union(members) => {
+            let mut fitting = members.iter().filter(fits);
+            fitting.next().filter(|_| fitting.next().is_none())?
+        }
+        one => Some(one).filter(fits)?,
+    };
+    let told = started.written(ty.span)?;
+    // As it's written, where it is.
+    let here = std::iter::once(ty).chain(&ty.args).find(|part| part.name == told.name);
+    Some(here.map_or(told, |part| TypeExpr { optional: false, ..part.clone() }))
+}
+
 /// What's wrong with how a field's or a parameter's written type and default go together:
 /// writing the type its default already gives, or an empty `[]` or `{}` where the default has to
 /// say its type, like `list[str]()`. `name_end` is where the name ends, for the fix.
@@ -1063,8 +1127,14 @@ pub(crate) fn default_problem(
     // A `list[shared T]()` can't be written, since `shared T` is a type and not a value, so
     // `= []` is how one starts empty.
     if empty && !holds_shared(ty) {
-        let made = format!("{}()", written(ty));
+        let started = started_empty(ty, resolved, matches!(default.kind, ExprKind::List(_)));
+        let made = format!("{}()", written(started.as_ref().unwrap_or(ty)));
         let message = format!("`{name}`'s default is written as `{made}`");
+        // One that may also be `None`, or something else, still says so.
+        if matches!(resolved, Type::Optional(_) | Type::Union(_)) {
+            let help = format!("write `{name}: {} = {made}`", written(ty));
+            return Some(Diagnostic::new(message, default.span).with_help(help).with_fix(default.span, made));
+        }
         let help = format!("write `{name} = {made}`, which says its type");
         let whole = Span { start: name_end, end: default.span.end };
         return Some(

@@ -203,6 +203,8 @@ fn except_drops_no_failure_without_a_word() {
     let dropped = "`why` isn't used on this way out, so it drops the failure";
     assert_eq!(body("x = load(n) except why:\n        return 0"), [dropped]);
     assert_eq!(body("x = load(n) except why:\n        _ = why\n        return 0"), [dropped]);
+    let as_text = "x = load(n) except why:\n        _ = str(why)\n        return 0";
+    assert_eq!(body(as_text), [dropped]);
     assert_eq!(
         body(
             "x = load(n) except why:\n        if n > 1:\n            return 0\n        return len(why.notes())"
@@ -225,6 +227,8 @@ fn except_drops_no_failure_without_a_word() {
     for used in [
         "x = load(n) except why:\n        return len(why.notes())",
         "x = load(n) except why:\n        fail Other(why=f\"{why}\")",
+        // What a call was given went somewhere, whatever becomes of what it gives back.
+        "x = load(n) except why:\n        _ = plain(len(why.notes()))\n        return 0",
         "x = load(n) except why:\n        fail Other(why=\"lost\")",
         "x = load(n) except why:\n        case .Empty:\n            0\n        case .Long(size):\n            size",
         "x = load(n) except why:\n        case .Empty:\n            0\n        case _:\n            fail Other(why=f\"{why}\")",
@@ -939,6 +943,28 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
         assert_eq!(found.iter().filter(|one| one.starts_with(said)).count(), 1, "{body}: {found:?}");
         assert_eq!(found.len(), 1, "{body}: {found:?}");
     }
+    // Nor one passed by its name, which got through and then didn't build.
+    let named = "error Bad:\n    why: str\n\nstruct Rule:\n    checks: (int) -> bool fails Bad\n\ndef rank(item: int) -> int fails Bad:\n    if item == 2:\n        fail Bad(why='two')\n    return item\n\n";
+    for (line, shown) in [
+        (
+            "stdout.print(sorted(items, key=rank))",
+            "`rank` can fail, but `sorted` takes a function that can't @ rank",
+        ),
+        (
+            "stdout.print(max(items, key=rank))",
+            "`rank` can fail, but `max` takes a function that can't @ rank",
+        ),
+        ("items.sort(key=rank)", "`rank` can fail, but `sort` takes a function that can't @ rank"),
+        (
+            "items.remove_where(rule.checks)",
+            "`rule.checks` can fail, but `remove_where` takes a function that can't @ rule.checks",
+        ),
+    ] {
+        let source = format!(
+            "{named}def main(stdout: Stdout):\n    mut items = [1, 2]\n    rule = Rule((item) => item > 1)\n    {line}\n    sure = rule.checks(1) except Bad(): False\n    stdout.print(items, sure)\n"
+        );
+        assert_eq!(problems(&source), [shown], "{line}");
+    }
     // The failure is the arrow's, not one more way the function around it fails.
     let around = "def around() -> list[str]:\n    return sorted(['1'], key=text => int.parse(text)?)\n";
     let found = problems(around);
@@ -996,6 +1022,38 @@ fn an_arrow_function_or_comprehension_cant_leave_with_else() {
         let found = crate::in_main(body);
         assert!(found.iter().any(|one| one.starts_with(said)), "{body}: {found:?}");
     }
+}
+
+/// `except` after a text, a call or a sum that holds the call that can fail names that call, and
+/// isn't told that nothing fails.
+#[test]
+fn except_round_a_call_that_can_fail_names_the_call() {
+    let program = |value: &str| {
+        format!(
+            "error Slipped:\n    Once\n\ndef cross(at: float) -> float fails Slipped:\n    \
+             if at == 1.0: fail .Once\n    return at\n\n\
+             def told(at: float) -> str:\n    return {value} except why: f\"{{why}}\"\n"
+        )
+    };
+    for (value, call) in [
+        ("f\"at {cross(at)}\"", "`cross(at)`"),
+        ("str(cross(1.0))", "`cross(1.0)`"),
+        ("[\"a\", str(cross(at))][0]", "`cross(at)`"),
+        ("str(cross(at * 2.0 + 1.0))", "the call to `cross`"),
+    ] {
+        let found = problems(&program(value));
+        assert!(
+            found[0].starts_with("`except` goes right after the call it handles @ "),
+            "{value}: {found:?}"
+        );
+        let help = format!(
+            "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+        );
+        assert_eq!(helps(&program(value))[0], help, "{value}");
+    }
+    // One in a function made there leaves nothing for the `except` after the list.
+    let found = problems(&program("str(len([() => cross(at)]))"));
+    assert!(found[0].starts_with("this can't fail, so `except` has nothing"), "{found:?}");
 }
 
 #[test]
@@ -1527,4 +1585,325 @@ fn a_failure_of_several_errors_is_told_apart_by_a_match() {
         helps(program),
         ["ask with a `match` and `case Bad():`, or put the `case` right under `except why:`"]
     );
+}
+
+/// A `?` left out inside a comprehension, or on what's looked in or unpacked, is asked for there,
+/// where a `list[result of int]` in the wrong place was all that was said.
+#[test]
+fn a_forgotten_question_mark_is_asked_for_where_it_goes() {
+    for (line, at) in [
+        ("stdout.print(total([amount(text) for text in texts]))", "amount(text)"),
+        ("stdout.print(sum(amount(text) for text in texts))", "amount(text)"),
+        ("stdout.print(max([amount(text) for text in texts]))", "amount(text)"),
+        ("stdout.print(\", \".join([name(text) for text in texts]))", "name(text)"),
+        (
+            "held: dict[str, int] = {text: amount(text) for text in texts}\n    stdout.print(held)",
+            "amount(text)",
+        ),
+        ("held: set[int] = {amount(text) for text in texts}\n    stdout.print(held)", "amount(text)"),
+    ] {
+        let program = failing_calls(line);
+        assert_eq!(problems(&program), [format!("this can fail, but nothing handles it @ {at}")], "{line}");
+    }
+    for (line, at) in [
+        ("stdout.print(\"a\" in names())", "names()"),
+        ("low, high = pair()\n    stdout.print(low, high)", "pair()"),
+    ] {
+        let program = failing_calls(line);
+        let said = [format!("this is the result of something that can fail @ {at}")];
+        assert_eq!(problems(&program), said, "{line}");
+    }
+}
+
+fn failing_calls(line: &str) -> String {
+    format!(
+        "
+def amount(text: str) -> int fails InvalidValue:
+    return int.parse(text)?
+
+def name(text: str) -> str fails InvalidValue:
+    return f\"{{amount(text)?}}\"
+
+def names() -> list[str] fails InvalidValue:
+    return [name(\"1\")?]
+
+def pair() -> (int, int) fails InvalidValue:
+    return amount(\"1\")?, 2
+
+def total(counts: list[int]) -> int:
+    return sum(counts)
+
+def main(stdout: Stdout):
+    texts = [\"1\", \"2\"]
+    {line}
+"
+    )
+}
+
+/// `fail .NotFound(path)` takes the case from the function's `fails`. With none it was looked for
+/// among the enums, which said that none has it, or found one of the standard library's own.
+#[test]
+fn a_case_to_fail_with_needs_a_fails_to_be_of() {
+    let program = |signature: &str, line: &str| {
+        format!(
+            "
+error LoadError:
+    NotFound(path: str)
+    Closed
+
+error SendError:
+    Closed
+
+def load(path: str){signature}:
+    if path == \"\": {line}
+    return 1
+"
+        )
+    };
+    let said = |case: &str| {
+        format!("`.{case}` is a case of what the function `fails` with, and this one doesn't say @ .{case}")
+    };
+    let not_found = program(" -> int", "fail .NotFound(path)");
+    assert_eq!(problems(&not_found), [said("NotFound")]);
+    assert_eq!(
+        helps(&not_found),
+        [
+            "write `fails LoadError` after the return type of `load`, or name it here, as `fail LoadError.NotFound(...)`"
+        ]
+    );
+    let closed = program(" -> int", "fail .Closed");
+    assert_eq!(problems(&closed), [said("Closed")]);
+    assert_eq!(helps(&closed), ["name the one it's of: `fail LoadError.Closed` or `fail SendError.Closed`"]);
+    // `BodyRead`, in the standard library's own code, has a `Refused`.
+    let refused = program(" -> int", "fail .Refused(path, 3)");
+    assert_eq!(problems(&refused), [said("Refused")]);
+    assert_eq!(helps(&refused), ["name the error it's a case of, as `fail SaveError.Refused(...)`"]);
+    assert_eq!(problems(&program(" -> int fails LoadError", "fail .NotFound(path)")), Vec::<String>::new());
+}
+
+/// One mistake is told once, not again by what it leads to, nor in the compiler's own names.
+#[test]
+fn a_mistake_is_told_once_in_the_programs_words() {
+    for (program, said) in [
+        ("def main(stdout: Screen):\n    pass\n", "`Screen` isn't a type @ Screen"),
+        (
+            "def limit(size: int, low: int?) -> int:\n    return max(low, size)\n",
+            "`max` compares its items with `<`, but an item might be None @ max(low, size)",
+        ),
+        (
+            "def shout(words: dict[str, str]):\n    mut held = words\n    for word, ref item in held.items:\n        item += \"!\"\n",
+            "a dict has no field `items` @ held.items",
+        ),
+        (
+            "from std import json\n\nstruct Seat:\n    name: str? = 7\n\ndef saved(seat: Seat) -> str:\n    return json.dumps(seat)\n",
+            "`name` should be a str?, but this is an int @ 7",
+        ),
+        (
+            "struct Units:\n    _items: list[int]\n\n    def [](ref self, i: int):\n        return self._items[i]\n\ndef main():\n    mut units = Units(_items=[1])\n    units[0] = 2\n",
+            "`[]` gives back an int, so its return type has to be written @ def [](ref self, i: int)",
+        ),
+    ] {
+        assert_eq!(crate::problems_as_written(program), [said], "{program}");
+    }
+}
+
+/// An `except` handles what the last call before it fails with. An earlier one in the chain that can
+/// fail too is told so once, and not of an `else` nobody wrote.
+#[test]
+fn an_except_after_a_chain_that_fails_on_the_way_is_told_once() {
+    for (line, call) in [
+        ("opened().send(5) except why: stdout.print(why)", "`opened()`"),
+        ("size = opened().size() except Stuck(): 0\n    stdout.print(size)", "`opened()`"),
+        ("size = opened().next().size() except Stuck(): 0\n    stdout.print(size)", "`opened()`"),
+        ("size = opened().count except Stuck(): 0\n    stdout.print(size)", "`opened()`"),
+    ] {
+        let program = format!(
+            "
+error Stuck:
+    why: str
+
+struct Box:
+    count: int
+
+    def send(self, more: int) fails Stuck:
+        if more > self.count: fail Stuck(\"full\")
+
+    def size(self) -> int:
+        return self.count
+
+    def next(self) -> Box fails Stuck:
+        if self.count == 0: fail Stuck(\"last\")
+        return self
+
+def opened() -> Box fails Stuck:
+    return Box(count=1).next()?
+
+def main(stdout: Stdout):
+    {line}
+"
+        );
+        let found = crate::problems_as_written(&program);
+        assert_eq!(found.len(), 1, "{line}: {found:?}");
+        assert!(
+            found[0].starts_with("`except` goes right after the call it handles @ "),
+            "{line}: {found:?}"
+        );
+        let help = format!(
+            "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+        );
+        assert_eq!(helps(&program), [help], "{line}");
+    }
+}
+
+/// `1 + risky() except why:`: the call in it is what can fail, so it's told to go on a line of its
+/// own, and not to add a `?`, after which the `except` would have nothing to handle.
+#[test]
+fn an_except_after_an_operator_says_which_call_it_handles() {
+    let program = |line: &str| {
+        format!(
+            "
+def risky(at: int) -> int fails InvalidValue:
+    if at == 0: fail InvalidValue(\"zero\")
+    return at
+
+def main(stdout: Stdout) fails InvalidValue:
+    {line}
+    stdout.print(total)
+"
+        )
+    };
+    for (line, call) in [
+        ("total = 1 + risky(1) except InvalidValue(): return", "risky(1)"),
+        ("total = -risky(2) except InvalidValue(): return", "risky(2)"),
+        ("total = risky(3)? + 2 * risky(4) except InvalidValue(): return", "risky(4)"),
+    ] {
+        let help = format!(
+            "`{call}` in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+        );
+        assert_eq!(helps(&program(line)), [help], "{line}");
+    }
+}
+
+/// What's passed with `ref` is changed where it is, so no advice to convert it, or to give a
+/// default, could be followed: either makes a new value.
+#[test]
+fn what_is_passed_with_ref_is_never_told_to_be_converted() {
+    let program = r#"
+struct Box:
+    size: int?
+
+def grow(ref size: float):
+    size += 1
+
+def more(ref size: int):
+    size += 1
+
+def add(ref sizes: list[int]):
+    sizes.append(1)
+
+def main(stdout: Stdout):
+    mut speed = 3
+    grow(ref speed)
+    mut box = Box(size=1)
+    more(ref box.size)
+    mut every: list[int?] = [None]
+    more(ref every[0])
+    add(ref every)
+    mut words = ["one"]
+    more(ref words[0])
+    stdout.print(speed, box, every, words)
+"#;
+    let in_place = "`ref` changes a value where it is, so it can't be converted on the way: ";
+    assert_eq!(
+        helps(program),
+        [
+            format!("{in_place}make `speed` a float where it's declared, or pass a name that holds a float"),
+            "check it first, as `if box.size is not None:`".to_owned(),
+            "give it a name, as `ref found = every[0]`, and check that with `if found is not None:`"
+                .to_owned(),
+            format!(
+                "{in_place}make `every` a list[int] where it's declared, or pass a name that holds a list[int]"
+            ),
+            format!("{in_place}pass a name that holds an int"),
+        ]
+    );
+    // Neither can a `?` after it, nor a generic type made to hold another type.
+    let program = r#"
+from std.collections import Deque
+
+def made() -> int fails InvalidValue:
+    return int.parse("1")?
+
+def more(ref size: int):
+    size += 1
+
+def refill(ref counts: Deque[int]):
+    counts.append(1)
+
+def main(stdout: Stdout):
+    mut got = made()
+    more(ref got)
+    mut words = Deque[str]()
+    refill(ref words)
+    stdout.print(words)
+"#;
+    assert_eq!(
+        helps(program),
+        [
+            "handle the failure where the value is made, with `?` or `except why:`, so that what's passed with `ref` is the value alone",
+            "a generic type's arguments have to be the same on both sides, since a `shared` value or a channel's end is one value, read and written through every name for it: make both a Deque[int], or both a Deque[str]",
+        ]
+    );
+}
+
+/// What a program is sent and what a request sends are text or bytes, and what's neither is told
+/// what each is for.
+#[test]
+fn what_a_program_reads_and_a_request_sends_is_text_or_bytes() {
+    let program = |given: &str| {
+        format!(
+            "
+def main(process: Process, net: Net, stdout: Stdout):
+    ran = process.run(\"cat\", [], input={given}) except why: return stdout.print(why)
+    sent = net.post(\"http://localhost\", body={given}) except why: return stdout.print(why)
+    stdout.print(ran, sent)
+"
+        )
+    };
+    for fine in ["\"text\"", "\"text\".encode()"] {
+        assert_eq!(problems(&program(fine)), [""; 0], "{fine}");
+    }
+    assert_eq!(
+        helps(&program("3")),
+        [
+            "`input=` is what the program reads from its standard input, as a `str` or `bytes`",
+            "a request sends `bytes`, or a `str` as its UTF-8 bytes",
+        ]
+    );
+    // A misspelt name is told once.
+    assert_eq!(problems(&program("texxt")).len(), 2);
+}
+
+/// The values of a `t"..."` that have no one type are said to be a t-string's, not a list's, and
+/// only where something could take them.
+#[test]
+fn a_template_that_mixes_types_is_said_to_be_one() {
+    let program = |line: &str| format!("def main(stdout: Stdout):\n    name = \"ann\"\n    {line}\n");
+    let mixed = program("both = t\"{1} and {name}\"\n    stdout.print(len(both.values))");
+    let found = problems(&mixed);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("this t-string mixes an int and a str @ "), "{found:?}");
+    assert_eq!(
+        helps(&mixed),
+        [
+            "a value has one type: say each one it may hold, as `query: Template[int | str] = ...`, or convert one side, as `str(count)`"
+        ]
+    );
+    let said = program("both: Template[int | str] = t\"{1} and {name}\"\n    stdout.print(len(both.values))");
+    assert_eq!(problems(&said), Vec::<String>::new());
+    let missing = problems(&program("stdout.prnt(t\"{1} and {name}\")"));
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].starts_with("`Stdout` has no method `prnt`"), "{missing:?}");
+    let inside = problems(&program("stdout.prnt(t\"{1} and {nme}\")"));
+    assert_eq!(inside.len(), 2, "{inside:?}");
 }

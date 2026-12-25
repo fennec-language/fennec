@@ -5,7 +5,7 @@
 //! cycle are checked again until their errors stop growing.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fennec_syntax::{
     Diagnostic, Expr, ExprKind, FnDef, Generic, Module, Span, Stmt, StmtKind, TestDef, TypeExpr,
@@ -1050,8 +1050,10 @@ impl Checker {
         if self.in_library() || self.diagnostics.is_empty() {
             self.body_rules(scope);
         }
+        self.none_of_a_slot();
         // After the body rules, which find a failure read as a plain value, so it has its fix too.
         self.pass_failures_up();
+        self.say_what_misfits_take();
         // A generic that comes back to itself with a bigger type each time can't be built.
         if self.in_library() || self.diagnostics.is_empty() {
             let growing = crate::copies::growing(&self);
@@ -1085,7 +1087,15 @@ impl Checker {
             diagnostics.retain(|problem| !problem.span.in_prelude());
         }
         diagnostics.sort_by(|a, b| (a.span.start, &a.message).cmp(&(b.span.start, &b.message)));
-        diagnostics.dedup();
+        // The same thing said twice of one place is said once, with the fix either has.
+        diagnostics.dedup_by(|again, said| {
+            let same = (again.span, &again.message, &again.help, &again.elsewhere)
+                == (said.span, &said.message, &said.help, &said.elsewhere);
+            if same && said.fixes.is_empty() {
+                said.fixes = std::mem::take(&mut again.fixes);
+            }
+            same
+        });
         (Err(diagnostics), moved)
     }
 
@@ -1728,7 +1738,11 @@ impl Checker {
             let fixable = self.can_write(&value, def.span);
             let ends_on = self.ends_on_value(key, &def.body, &value) && !effects.yields;
             // An operator's method needs one too, and this says the one it gives back.
-            let shape = shape_said(&def.name);
+            // The `ref` form of `def []` has its own words for that.
+            let shape = match def.name.as_str() {
+                "[]mut" => "'s `ref` form of `def []` takes".to_owned(),
+                name => shape_said(name),
+            };
             self.diagnostics.retain(|said| said.span != def.span || !said.message.contains(&shape));
             self.diagnostics.push(missing_return_type(&def, &value, (effects.yields, ends_on), fixable));
         }
@@ -1917,6 +1931,19 @@ impl Checker {
                 diagnostic.fixes.push(edit);
             }
         }
+    }
+
+    /// Drops what's said of the code written in for saving a type, whose names no program has, where
+    /// the program's own code is told of the same place: `x: str? = 7` is copied into it.
+    fn none_of_a_slot(&mut self) {
+        let of_a_slot = |said: &Diagnostic| said.message.contains(crate::slots::SLOT);
+        let told: HashSet<(u32, u32)> = self
+            .diagnostics
+            .iter()
+            .filter(|said| !of_a_slot(said))
+            .map(|said| (said.span.start, said.span.end))
+            .collect();
+        self.diagnostics.retain(|said| !of_a_slot(said) || !told.contains(&(said.span.start, said.span.end)));
     }
 
     /// The functions `pass_failures_up` leaves to `fennec fix`'s next round, once another change
@@ -2518,10 +2545,21 @@ fn arrow_to_nothing(name: &str, arrow: Span, ret: Span) -> Diagnostic {
 }
 
 /// The parameter whose type says a function gives back `None`, where what's meant gives nothing
-/// back, as `work` in `def shown(work: () -> None): work()`.
-fn given_as_none(def: &FnDef) -> Option<&str> {
+/// back, as `work` in `def shown(work: () -> None): work()`, or a field called on the last line.
+fn given_as_none(def: &FnDef) -> Option<String> {
     let none = |ty: &TypeExpr| written(ty).ends_with("-> None");
-    def.params.iter().find(|param| param.ty.as_ref().is_some_and(none)).map(|param| param.name.as_str())
+    let param = def.params.iter().find(|param| param.ty.as_ref().is_some_and(none));
+    param.map(|param| param.name.clone()).or_else(|| match &def.body.last()?.kind {
+        StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. }) => {
+            fennec_syntax::short_text(callee).filter(|_| matches!(callee.kind, ExprKind::Attr { .. }))
+        }
+        _ => None,
+    })
+}
+
+/// A method's name as it's written: the `ref` form of `def []` is kept as `[]mut`.
+fn shown_method(name: &str) -> &str {
+    if name == "[]mut" { "[]" } else { name }
 }
 
 /// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type and
@@ -2543,7 +2581,8 @@ fn missing_return_type(
             }
         })
         .collect();
-    let signature = format!("def {}({})", def.name, params.join(", "));
+    let name = shown_method(&def.name);
+    let signature = format!("def {name}({})", params.join(", "));
     let (what, written) = match value {
         Type::Iterator(item, _) if generator => {
             (format!("yields {}", a(item)), item.source().map(|item| format!(" -> Iterator[{item}]")))
@@ -2562,7 +2601,7 @@ fn missing_return_type(
         }
         value => (format!("gives back {}", a(value)), value.source().map(|value| format!(" -> {value}"))),
     };
-    let message = format!("`{}` {what}, so its return type has to be written", def.name);
+    let message = format!("`{name}` {what}, so its return type has to be written");
     if let (Type::None, Some(param)) = (value, given_as_none(def)) {
         return Diagnostic::new(message, def.span).with_help(format!(
             "`{param}` gives back `None`, which is a value: the type of a function that gives nothing back is `() -> nothing`"

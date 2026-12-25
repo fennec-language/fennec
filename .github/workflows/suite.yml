@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-14]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     # A build from nothing takes 10 minutes more on Windows.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 45 }}

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Why the game server and the graph program are slow on a Mac: times by variant, then samples of where they are.
 set -e
+cargo --version # alone, so one process installs the toolchain
 cargo build --release --locked -p fennec -p fennec-runtime &
 RUSTFLAGS="-C target-cpu=native" cargo build --release --locked --manifest-path bench/realworld/twin/Cargo.toml --target-dir target/twin & wait %1; wait %2
 cargo rustc --release --locked -p fennec-runtime --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1

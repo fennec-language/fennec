@@ -113,7 +113,6 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("math", &["tau"], "write `2.0 * math.PI`"),
     ("math", &["isnan"], "write `x.is_nan()`"),
     ("math", &["isclose"], "write `abs(a - b) < 0.000001`, with how close is close enough"),
-    ("math", &["hypot"], "write `math.sqrt(x * x + y * y)`"),
     (
         "re",
         &["compile"],

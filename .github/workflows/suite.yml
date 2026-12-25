@@ -70,7 +70,7 @@ jobs:
       - name: Trial
         env:
           KERNELS: ${{ inputs.kernels }}
-        run: bash trial/lsr.sh
+        run: bash trial/big.sh
 
   report:
     name: Report and keep the history

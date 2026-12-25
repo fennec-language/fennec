@@ -12,6 +12,9 @@
     reason = "exporting the runtime's functions under fixed names, calling the system to end the process, giving mimalloc its error handler and first memory, and keeping glibc's allocator to one arena"
 )]
 
+#[cfg(not(feature = "sanitize"))]
+mod allocator;
+
 use fennec_rt::embed::guarded::rollback;
 use fennec_rt::embed::{
     aot, bytes, capabilities, channels, checks, cleanup, conn_calls, dicts, eval, guarded, heap, io, lists,
@@ -247,7 +250,7 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
 /// for an address sanitizer to watch.
 #[cfg(not(feature = "sanitize"))]
 #[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOCATOR: allocator::Spread = allocator::Spread;
 
 #[cfg(not(feature = "sanitize"))]
 unsafe extern "C" {

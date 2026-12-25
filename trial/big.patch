@@ -1,0 +1,31 @@
+--- a/crates/runtime/src/lib.rs
++++ b/crates/runtime/src/lib.rs
+@@ -651,6 +651,8 @@
+ /// anything is allocated.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn fennec_aot_start() {
++    unsafe extern "C" { fn getenv(name: *const std::ffi::c_char) -> *const std::ffi::c_char; fn atoi(name: *const std::ffi::c_char) -> i32; }
++    unsafe { let big = getenv(c"FN_BIG".as_ptr()); if !big.is_null() { allocator::BIG.store(usize::try_from(atoi(big)).unwrap_or(0) << 10, std::sync::atomic::Ordering::Relaxed); } }
+     #[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+     start_in_small_pages();
+ }
+--- a/crates/runtime/src/allocator.rs
++++ b/crates/runtime/src/allocator.rs
+@@ -19,7 +19,7 @@
+ 
+ /// How big a block is before where it starts matters: smaller ones lie several to a page, or are
+ /// done with before a wait at each adds up.
+-const BIG: usize = 64 << 10;
++pub(crate) static BIG: AtomicUsize = AtomicUsize::new(64 << 10);
+ 
+ /// The size of the pages a processor tells addresses apart by, whatever size the system's are.
+ const PAGE: usize = 4 << 10;
+@@ -48,7 +48,7 @@
+ 
+     #[inline]
+     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+-        if layout.size() >= BIG && layout.align() <= 64 {
++        if layout.size() >= BIG.load(Relaxed) && layout.align() <= 64 {
+             let into = NEXT.fetch_add(STEP, Relaxed) % PAGE;
+             // SAFETY: a page is a power of two, as mimalloc needs. Starting a multiple of 64 bytes
+             // into one, the block is aligned as asked for.

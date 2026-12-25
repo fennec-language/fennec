@@ -1,0 +1,31 @@
+# Sorting a list where it lies by pairs and lists: `sort(key=...)` whose keys are compared part by part.
+
+struct Unit:
+    name: str
+    at: (int, int)
+    tags: list[str]
+
+def main(stdout: Stdout):
+    mut units = [Unit(name=f"unit {n}", at=(n % 3, -n % 4), tags=[str(n)]) for n in range(12)]
+    units.sort(key=(unit) => unit.at)
+    stdout.print([unit.name for unit in units])
+    units.sort(key=(unit) => (unit.at[1], unit.name), reverse=True)
+    stdout.print([unit.name for unit in units])
+    units.sort(key=(unit) => unit.tags)
+    stdout.print([unit.name for unit in units])
+    mut pairs = [(n % 3, f"pair {n}") for n in range(8)]
+    pairs.sort()
+    stdout.print(pairs)
+    pairs.sort(key=(pair) => (pair[1], pair[0]))
+    stdout.print(pairs)
+    mut held = [3, 1, 2, 3, 1]
+    held.sort(key=(x) => (held.count(x), x))
+    stdout.print(held)
+    held.sort(key=(x) => held.index(x) else 0)
+    stdout.print(held)
+    mut flags = [True, False, True]
+    flags.sort()
+    stdout.print(flags)
+    mut empty = list[(int, int)]()
+    empty.sort(key=(x) => x)
+    stdout.print(empty)

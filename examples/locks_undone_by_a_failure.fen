@@ -1,0 +1,63 @@
+# A `lock ref` that changes fields, texts and dicts and then fails, so that each is put back.
+
+struct Spot:
+    x: int
+    y: float
+
+struct Pos:
+    at: Spot
+    far: Spot?
+    name: str
+
+struct Room:
+    pos: Pos
+    title: str
+    counts: dict[str, int]
+    flags: dict[str, Spot]
+
+error Low:
+    by: int
+
+error High:
+    by: int
+
+def check(n: int) -> int fails Low | High:
+    if n < 0: fail Low(by=n)
+    if n > 9: fail High(by=n)
+    return n
+
+def wider(n: int) -> int fails Low | High:
+    return check(n) except why:
+        fail why.with_note("in wider")
+
+def change(room: shared Room, n: int) -> int fails Low | High:
+    lock ref room:
+        room.pos.at.x += n
+        room.pos.at.y = 2.5
+        room.title += f" and {n}"
+        room.pos.name += "!"
+        room.counts["a"] = (room.counts.get("a") else 0) + n
+        room.flags["f"] = Spot(x=n, y=0.5)
+        _ = check(n)?
+        room.pos.far = Spot(x=n, y=1.0)
+        room.title += "."
+    return n
+
+def main(stdout: Stdout):
+    shared room = Room(
+        pos=Pos(at=Spot(x=1, y=1.0), far=None, name="hall"),
+        title="a room with a long title here",
+        counts={},
+        flags={},
+    )
+    for n in [3, -2, 12, 4]:
+        got = change(room, n) except why:
+            stdout.print(why)
+            0
+        stdout.print(got)
+        lock room:
+            stdout.print(room.pos, room.title, room.counts, room.flags)
+    deep = wider(-4) except why:
+        stdout.print(f"{why}")
+        1
+    stdout.print(deep)

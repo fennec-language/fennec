@@ -220,7 +220,7 @@ fn in_type(near: &Near<'_>, expected: &str) -> Habit {
         (_, "<") | ("list" | "set" | "dict" | "tuple", "(") if after_one => {
             ("what a type holds goes in `[` and `]`", "write it as `list[int]`, or `dict[str, int]`")
         }
-        (_, "->") if after_one && expected != "the end of the line" => {
+        (before, "->") if is_type(before) || after_one && expected != "the end of the line" => {
             ("what a function takes has brackets around it in a type", "write `(int) -> str`")
         }
         _ => return None,

@@ -1,0 +1,48 @@
+the unit with number 0 ["the tag of number 0", "b"] the room for the number 0
+103
+["the tag of number 1", "b"] the tag of number 1 ["something else than the tag of number 1, and longer than it", "b"]
+40
+the unit with number 0 ["the tag of number 0", "b"] the room for the number 0!
+26
+2
+the unit with number 1 ["the tag of number 1", "b"] 0
+Unit(name="the unit with number 1", tags=["the tag of number 1", "b"], at=(1, 1)) the unit with number 1 Unit(name="the unit with number 2", tags=["the tag of number 2", "b"], at=(2, 2))
+a new unit in the place of number 3 a new unit in the place of number 3 odd
+the unit with number 1 the unit with number 1 the unit with number 1 which is even
+22 24 60
+given odd and written over 4
+4
+the unit with number 1 which is even [Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3)), Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3))] the room for the number 0
+the unit with number 0 ["the tag of number 0", "b"] the room for the number 1
+103
+["the tag of number 1", "b"] the tag of number 1 ["something else than the tag of number 1, and longer than it", "b"]
+40
+the unit with number 0 ["the tag of number 0", "b"] the room for the number 1!
+26
+2
+the unit with number 1 ["the tag of number 1", "b"] 0
+Unit(name="the unit with number 1", tags=["the tag of number 1", "b"], at=(1, 1)) the unit with number 1 Unit(name="the unit with number 2", tags=["the tag of number 2", "b"], at=(2, 2))
+a new unit in the place of number 3 a new unit in the place of number 3 odd
+the unit with number 1 the unit with number 1 the unit with number 1 which is even
+the unit with number 2 the unit with number 2 the unit with number 2 which is even
+22 24 84
+given odd and written over 4
+4
+the unit with number 1 which is even [Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3)), Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3))] the room for the number 0
+the unit with number 0 ["the tag of number 0", "b"] the room for the number 2
+103
+["the tag of number 1", "b"] the tag of number 1 ["something else than the tag of number 1, and longer than it", "b"]
+40
+the unit with number 0 ["the tag of number 0", "b"] changed in place for the number 2
+26
+2
+the unit with number 1 ["the tag of number 1", "b"] 0
+Unit(name="the unit with number 1", tags=["the tag of number 1", "b"], at=(1, 1)) the unit with number 1 Unit(name="the unit with number 2", tags=["the tag of number 2", "b"], at=(2, 2))
+a new unit in the place of number 3 a new unit in the place of number 3 odd
+the unit with number 1 the unit with number 1 the unit with number 1 which is even
+the unit with number 2 the unit with number 2 the unit with number 2 which is even
+the unit with number 3 the unit with number 3 the unit with number 3 which is even
+22 24 108
+given odd and written over 4
+4
+the unit with number 1 which is even [Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3)), Unit(name="odd", tags=["tag 3 that is new here"], at=(3, 3))] the room for the number 0

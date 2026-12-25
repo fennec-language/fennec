@@ -163,21 +163,42 @@ extend Parser:
             help=f"take an item out of a list, or a key out of a dict, with `_ = {held}.pop({at})`",
         )
 
-    ## What `del names[at]` takes out of, and where, as they're written, when it's a name and a
-    ## name, a number or a string with nothing to escape.
+    ## What `del grid[row][at]` takes out of, and where, as they're written: names, fields and
+    ## indexes, where each index is a name, a number or a string with nothing to escape.
     def deleted(self) -> (str, str)?:
         mut held = ""
         match self.peek_at(1):
             case .Name(word): held = word
             case _: return None
-        if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
-        match self.peek_at(3):
-            case .Name(name): return held, name
-            case .Int(value): return held, str(value)
+        mut last: str? = None
+        mut next = 2
+        while True:
+            if self.peek_at(next) == .Punct("("): return None
+            if self.peek_at(next) == .Punct("."):
+                match self.peek_at(next + 1):
+                    case .Name(field): held = f"{place_before(held, last)}.{field}"
+                    case _: return None
+                last = None
+                next += 2
+            elif self.peek_at(next) == .Punct("["):
+                if self.peek_at(next + 2) != .Punct("]"): return None
+                at = self.plain_index(next + 1) else return None
+                held = place_before(held, last)
+                last = at
+                next += 3
+            else:
+                at = last else return None
+                return held, at
+
+    ## An index as it's written, when it's a name, a number or a string with nothing to escape.
+    def plain_index(self, at: int) -> str?:
+        match self.peek_at(at):
+            case .Name(name): return name
+            case .Int(value): return str(value)
             case .Str(text):
                 for mark in ["\"", "\\", "\n", "{", "}"]:
                     if mark in text: return None
-                return held, f"\"{text}\""
+                return f"\"{text}\""
             case _: return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
@@ -674,6 +695,10 @@ def raise_help(raised: str?) -> str:
     name = written[:at]
     text = written[at + 1:]
     return f"Fennec has no exceptions: `fail {name}(why={text}` returns an error, where `{name}` is declared as `error {name}:` with a field `why: str`"
+
+## `held`, or its item at `last`, where a step after it says it isn't the last.
+def place_before(held: str, last: str?) -> str:
+    return held if last is None else f"{held}[{last}]"
 
 def python_only(word: str, after: str?, span: Span) -> Diagnostic:
     name = after else "Point"

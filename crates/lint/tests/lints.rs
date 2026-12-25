@@ -1036,6 +1036,38 @@ fn a_name_a_function_binds_itself_isnt_flagged() {
 }
 
 #[test]
+fn a_case_that_leaves_nothing_for_one_below_it_goes_last() {
+    let source = |cases: &str| {
+        let cases = cases.replace('\n', ": g()\n        case ");
+        format!("def f(shape: Shape):\n    match shape:\n        case {cases}: g()\n")
+    };
+    for cases in [
+        "_\n.Flat",
+        "shape_now\n.Flat",
+        ".Flat\n.Flat\n_",
+        ".Round(_)\n.Round(3)\n_",
+        ".Round(size)\n.Round(3) | .Flat\n.Round(4)\n_",
+        "3\n4 | 3\n3\n_",
+        "(_, \"a\")\n(1, \"a\")\n_",
+        "LIMIT\nLIMIT\n_",
+    ] {
+        assert_eq!(rules(&source(cases)), ["unreachable"], "{cases}");
+    }
+    for cases in [
+        ".Flat\n_",
+        "_ if ready()\n.Flat\n_",
+        ".Round(3)\n.Round(_)\n_",
+        ".Round(3)\n.Round(4)\n_",
+        "LIMIT\nOTHER\n_",
+        "1\n\"1\"\n_",
+        "Dog(3)\n.Dog(3)\n_",
+        "(1, _)\n(_, 1)\n_",
+    ] {
+        assert_eq!(rules(&source(cases)), NONE, "{cases}");
+    }
+}
+
+#[test]
 fn code_after_leaving_a_block_cant_run() {
     let source = "def f(a: int) -> int:\n    return a\n    return a + 1\n";
     assert!(rules(source).contains(&"unreachable"));

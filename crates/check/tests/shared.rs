@@ -6,6 +6,22 @@ use crate::{helps, problems};
 const ACCOUNT: &str =
     "struct Account:\n    total = 0\n\n    def add(ref self, amount: int):\n        self.total += amount\n\n";
 
+/// A second `shared` of a name is refused as a second `mut` is, whatever the first one is.
+#[test]
+fn a_shared_value_needs_a_name_of_its_own() {
+    for (before, params) in [("    seen = 1\n", ""), ("    shared seen = 1\n", ""), ("", ", seen: int")] {
+        let body = format!("{before}    shared seen = 2\n    lock seen: stdout.print(seen)\n");
+        let program = format!(
+            "def show(stdout: Stdout{params}):\n{body}\ndef main(stdout: Stdout):\n    show(stdout{})\n",
+            if params.is_empty() { "" } else { ", 1" }
+        );
+        assert_eq!(problems(&program), ["`seen` already exists @ seen"], "{program}");
+        assert_eq!(helps(&program), ["give the `shared` value a name of its own"]);
+    }
+    let constant = "LIMIT = 3\n\ndef main(stdout: Stdout):\n    shared LIMIT = 2\n    stdout.print(LIMIT)\n";
+    assert_eq!(problems(constant), ["`LIMIT` is a constant, so it can't change @ LIMIT"]);
+}
+
 /// A `shared Name:` declaration and a `with` on its values are refused, and their fix writes in
 /// what's mechanical: `struct`, `shared` on each type and new name, and `lock`.
 #[test]
@@ -915,6 +931,58 @@ fn a_shared_value_is_reached_only_in_a_lock() {
     assert_eq!(
         in_main("    shared again = scores\n"),
         ["this is a shared Scores already, so `shared` here has nothing to do @ scores"]
+    );
+}
+
+/// A `shared` value found by an index or a key is said as the program writes it, whether it's read
+/// or changed, with a `lock` that gives it a name.
+#[test]
+fn a_shared_value_in_a_list_is_said_as_its_written() {
+    let main = |body: &str| {
+        format!(
+            "struct Score:\n    n: int\n    all: list[int]\n\ndef main(stdout: Stdout):\n    \
+             shared one = Score(n=1, all=[1])\n    mut scores = [one, one]\n    \
+             mut held = {{\"a\": one}}\n    {body}\n    _ = (scores, held)\n"
+        )
+    };
+    let says = |place: &str| {
+        let said = format!("`{place}` is `shared`, so it's reached inside a `lock`");
+        let help = format!(
+            "write `lock {place} as current:` around this to read it, or `lock {place} as ref current:` to change it"
+        );
+        (said, help)
+    };
+    for (place, line) in [
+        ("scores[1]", "scores[1].n += 1"),
+        ("scores[1]", "scores[1].n = 1"),
+        ("scores[1]", "scores[1].all[0] = 1"),
+        ("scores[1]", "scores[1].all.append(1)"),
+        ("scores[1]", "stdout.print(scores[1].n)"),
+        ("held[\"a\"]", "held[\"a\"].n += 1"),
+        ("held[...]", "held[\"a long key, too long to show\" + \"b\" * 9].n += 1"),
+    ] {
+        let (said, help) = says(place);
+        let program = main(line);
+        assert!(problems(&program)[0].starts_with(&said), "{line}: {:?}", problems(&program));
+        assert_eq!(helps(&program)[0], help, "{line}");
+    }
+    assert_eq!(
+        helps(&main("with scores[0] as c:\n        pass"))[0],
+        "write `lock` in place of `with`: `lock scores[0] as ref c:`"
+    );
+}
+
+/// The other messages about a place show it as it's written too, with its index.
+#[test]
+fn a_place_in_a_list_is_said_as_its_written() {
+    let looped = "def main(stdout: Stdout):\n    mut lists = {\"a\": [1]}\n    key = \"a\"\n    \
+                  for n in lists[key]: lists[key] += [n]\n    stdout.print(lists)\n";
+    assert_eq!(problems(looped), ["you can't change `lists[key]` while looping over it @ lists[key]"]);
+    let called = "struct Out:\n    run: ((int) -> int)?\n\ndef main(stdout: Stdout):\n    \
+                  outs = [Out(run=None)]\n    stdout.print(outs[0].run(3))\n";
+    assert_eq!(
+        helps(called),
+        ["give it a name, as `found = outs[0].run`, and check that with `if found is not None:`"]
     );
 }
 

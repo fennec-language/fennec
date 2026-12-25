@@ -1,0 +1,7 @@
+error: `rooms["hall"]` is `shared`, so it's reached inside a `lock`
+ --> examples/errors/shared_item_outside_lock.fen:7:5
+  |
+7 |     rooms["hall"].people += 1
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write `lock rooms["hall"] as current:` around this to read it, or `lock rooms["hall"] as ref current:` to change it

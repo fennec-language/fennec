@@ -117,7 +117,9 @@ impl FnCx<'_> {
         }
         match root(expr) {
             None => {
-                self.error(Diagnostic::new(what, expr.span));
+                self.error(Diagnostic::new(what, expr.span).with_help(
+                    "nothing would hold the change: give it a name first, as `mut held = ...`, and change that",
+                ));
                 None
             }
             Some(name) => {
@@ -430,6 +432,13 @@ impl FnCx<'_> {
                     && let Some(problem) = self.changed_since_checked(object, target.span)
                 {
                     self.error(problem);
+                    return Type::Unknown;
+                }
+                if self.checker.settled(&ty).maybe_none() {
+                    self.error(crate::messages::missing_place(object, target.span));
+                    return Type::Unknown;
+                }
+                if self.outside_lock(object, &ty, target.span) {
                     return Type::Unknown;
                 }
                 self.field_of(&ty, name, false, target.span)

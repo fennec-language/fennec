@@ -1,0 +1,9 @@
+struct Room:
+    people: int
+
+def main(stdout: Stdout):
+    shared hall = Room(people=0)
+    rooms = {"hall": hall}
+    rooms["hall"].people += 1
+    lock hall:
+        stdout.print(hall.people)

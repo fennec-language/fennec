@@ -299,8 +299,8 @@ fn a_function_in_a_field_is_called_as_a_method_is() {
     assert_eq!(
         problems(program),
         [
-            "`argument 1` should be an int, but this is a str @ \"three\"",
-            "`this function` is missing its `argument 1` argument @ button.on_click()",
+            "argument 1 should be an int, but this is a str @ \"three\"",
+            "this function is missing its argument 1 @ button.on_click()",
             "the function in `on_hover` might be None @ button.on_hover(1)",
             "`label` is a field of a Button, and a str can't be called @ button.label(1)",
             "this can fail, but nothing handles it @ button.check(1)",

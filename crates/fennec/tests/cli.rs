@@ -10504,6 +10504,23 @@ fn a_loop_changing_a_dict_in_a_struct_stays_small() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A hint says a name a block uses again as it's written, not by the name that tells it apart.
+#[test]
+fn a_hint_says_a_name_used_again_as_its_written() {
+    let dir = scratch("copy-of-a-name-used-again").unwrap();
+    let program = dir.join("loop.fen");
+    std::fs::write(
+        &program,
+        "def main(stdout: Stdout):\n    seen = [[1, 2]]\n    for seen in seen:\n        for _ in range(3):\n            \
+         mut kept = seen\n            kept.append(len(seen))\n            stdout.print(kept)\n",
+    )
+    .unwrap();
+    let linted = fennec(&["lint", "--hints", program.to_str().unwrap()], "").unwrap();
+    let said = "`kept` is copied each time round the loop, since `seen` still holds it";
+    assert!(text(&linted.stdout).contains(said), "{}", text(&linted.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A copy made each time round a loop is a hint, which names where the other holder is used
 /// again: every copy is a snapshot, as the program says, so it checks and runs. In a `@hot`
 /// function it's a compile error.

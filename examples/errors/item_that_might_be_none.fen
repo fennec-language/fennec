@@ -1,0 +1,9 @@
+struct Unit:
+    name: str
+    orders: list[str]?
+
+def main(stdout: Stdout):
+    mut units = [Unit(name="Ana", orders=["wait"])]
+    if units[0].orders is not None:
+        units[0].orders.append("go")
+    stdout.print(units[0].name)

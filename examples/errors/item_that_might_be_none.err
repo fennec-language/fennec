@@ -1,0 +1,7 @@
+error: this might be None
+ --> examples/errors/item_that_might_be_none.fen:8:9
+  |
+8 |         units[0].orders.append("go")
+  |         ^^^^^^^^^^^^^^^
+  |
+  = help: give it a name, as `ref found = units[0].orders`, and check that with `if found is not None:`

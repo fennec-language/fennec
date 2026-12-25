@@ -1134,14 +1134,14 @@ fn a_place_isnt_found_by_what_its_line_sets_first() {
     };
     for (line, target, set) in [
         ("at, xs[at] = 1, 2", "xs[at]", "at"),
-        ("at, xs[at + 1] = 1, 2", "xs[...]", "at"),
+        ("at, xs[at + 1] = 1, 2", "xs[at + 1]", "at"),
         ("at, xs[same(at)] = 1, 2", "xs[same(at)]", "at"),
         ("at, nodes[at].at = 1, 2", "nodes[at].at", "at"),
         ("at, nodes[0].items[at] = 1, 2", "nodes[0].items[at]", "at"),
         ("xs[0], xs[xs[0]] = xs[xs[0]], xs[0]", "xs[xs[0]]", "xs[0]"),
         ("xs[at], ys[xs[at]] = 1, 2", "ys[xs[at]]", "xs[at]"),
         ("xs, xs[0] = [1, 2], 3", "xs[0]", "xs"),
-        ("xs, ys[len(xs) - 1] = [1, 2], 3", "ys[...]", "xs"),
+        ("xs, ys[len(xs) - 1] = [1, 2], 3", "ys[len(xs) - 1]", "xs"),
         ("nodes[0], nodes[0].at = node, 3", "nodes[0].at", "nodes[0]"),
         ("node.at, node.items[node.at] = 1, 2", "node.items[node.at]", "node.at"),
         ("node.at, node.items[node.last()] = 1, 2", "node.items[node.last()]", "node.at"),

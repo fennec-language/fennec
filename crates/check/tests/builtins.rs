@@ -528,3 +528,62 @@ fn a_key_has_to_be_a_function() {
         ]
     );
 }
+
+/// Each of these was told to turn it into a number, or nothing at all.
+#[test]
+fn a_value_that_isnt_a_number_is_told_what_to_do_with_it() {
+    let setup = "struct Node:\n    n: int\n\ndef make() -> Node: Node(1)\n\n\
+        def count(to: int) -> Iterator[int]:\n    for n in range(to): yield n\n\n\
+        def change(ref n: int):\n    n += 1\n\n\
+        def main(stdout: Stdout):\n    pair = (1, 2)\n    ages = {'Ann': 3}\n    seen = {1, 2}\n    names = ['Ann']\n";
+    let nothing_holds =
+        "nothing would hold the change: give it a name first, as `mut held = ...`, and change that";
+    for (line, message, help) in [
+        (
+            "stdout.print(pair + 1)",
+            "can't use `+` on a tuple and an int",
+            "work on a tuple's parts, each with a name of its own, as `x, y = pair`",
+        ),
+        (
+            "stdout.print(count(3) + 1)",
+            "can't use `+` on an Iterator and an int",
+            "go through its items with `for`, or make a list of them first, as `list(items)`",
+        ),
+        (
+            "stdout.print(ages + ages)",
+            "can't use `+` on a dict and a dict",
+            "put one's items in the other, as `left.update(right)`",
+        ),
+        (
+            "stdout.print(ages * 2)",
+            "can't use `*` on a dict and an int",
+            "work on its items one at a time, in a `for`",
+        ),
+        (
+            "stdout.print(seen + 1)",
+            "can't use `+` on a set and an int",
+            "work on its items one at a time, in a `for`",
+        ),
+        (
+            "stdout.print(names + 'Bo')",
+            "can't use `+` on a list and a str",
+            "put one more item in with `items.append(item)`, or join lists, as `items + [item]`",
+        ),
+        (
+            "stdout.print(len(count(3)))",
+            "an Iterator has no method `len`",
+            "its items are made as they're asked for: make a list of them first, as `len(list(items))`",
+        ),
+        ("make().n = 3", "this can't be assigned to", nothing_holds),
+        (
+            "change(ref make().n)",
+            "only a name, or a field or item of one, can be passed with `ref`",
+            nothing_holds,
+        ),
+    ] {
+        let program = format!("{setup}    {line}\n");
+        let found = problems(&program);
+        assert!(found.first().is_some_and(|first| first.starts_with(message)), "{line}: {found:?}");
+        assert_eq!(helps(&program).first().map(String::as_str), Some(help), "{line}");
+    }
+}

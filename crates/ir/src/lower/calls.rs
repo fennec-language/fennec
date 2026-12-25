@@ -169,7 +169,7 @@ impl Lowering<'_> {
             && after.is_none()
         {
             if changes {
-                let place = self.place(object, (false, false), write_backs, span)?;
+                let place = self.place(object, false, write_backs)?;
                 reads.add_place(place);
             } else {
                 let value = self.expr(object)?;
@@ -224,7 +224,7 @@ impl Lowering<'_> {
         let mut read = reads.finish(self, span).into_iter();
         let mut values: Vec<Operand> = match (object, after) {
             (Some(object), Some(root)) => {
-                vec![self.read_place_after(object, root, before, write_backs, span)?]
+                vec![self.read_place_after(object, root, before, write_backs)?]
             }
             _ => object.iter().filter_map(|_| read.next()).collect(),
         };
@@ -274,11 +274,10 @@ impl Lowering<'_> {
         root: LocalId,
         (block, at, changes): (BlockId, usize, usize),
         write_backs: &mut Vec<WriteBack>,
-        span: Span,
     ) -> Lowered<Operand> {
         let root_changed = self.changed.get(changes..).is_some_and(|since| since.contains(&root));
         let first = self.next_inst();
-        let place = self.place(object, (false, false), write_backs, span)?;
+        let place = self.place(object, false, write_backs)?;
         if root_changed {
             let current = self.current;
             let moved: Vec<Inst> = self
@@ -354,11 +353,8 @@ impl Lowering<'_> {
             // One the method changes goes back where it's held: a list's item, or a dict's value.
             let mut write_backs = Vec::new();
             let changed = members.iter().any(|member| self.member_changes(callee, object, member));
-            let value = if changed {
-                self.place(object, (true, false), &mut write_backs, span)?
-            } else {
-                self.expr(object)?
-            };
+            let value =
+                if changed { self.place(object, false, &mut write_backs)? } else { self.expr(object)? };
             self.scopes.push(std::collections::HashMap::new());
             match (value, self.scopes.last_mut()) {
                 (Operand::Local(place), Some(scope)) if changed => {
@@ -771,7 +767,8 @@ impl Lowering<'_> {
     }
 
     /// Writes back what a call changed, saying which of those places can be taken out for it.
-    pub(super) fn write_back(&mut self, write_backs: Vec<WriteBack>, span: Span) -> Lowered<()> {
+    pub(super) fn write_back(&mut self, mut write_backs: Vec<WriteBack>, span: Span) -> Lowered<()> {
+        self.places_as_read(&mut write_backs, span);
         for (place, held, read) in write_backs {
             self.put_back(&place, held, read, span)?;
             self.check_rules(place.local, &place.steps, span)?;
@@ -796,7 +793,7 @@ impl Lowering<'_> {
         let (true, Some(through)) = (narrowed, through) else { return Ok(false) };
         let (reached, rest) = steps.split_at(through);
         let mut write_backs = Vec::new();
-        let place = Place { local, steps: reached.to_vec() };
+        let place = Place::new(local, reached.to_vec());
         let Operand::Local(holder) = self.changeable(place, &mut write_backs, span)? else {
             return Ok(false);
         };
@@ -824,7 +821,7 @@ impl Lowering<'_> {
             Some(steps) => Some((0, steps)),
             None if reuses => (1..place.steps.len()).find_map(|at| {
                 let local = *way.get(at - 1)?;
-                let rest = Place { local, steps: place.steps.get(at..)?.to_vec() };
+                let rest = Place::new(local, place.steps.get(at..)?.to_vec());
                 Some((at, self.plain_steps(&rest)?))
             }),
             None => None,
@@ -868,7 +865,7 @@ impl Lowering<'_> {
                 start.checked_sub(1).and_then(|at| way.locals.get(at)).copied().unwrap_or(place.local);
             let steps_to = |end: usize| {
                 let steps = place.steps.get(start..end)?.to_vec();
-                self.plain_steps(&Place { local, steps })
+                self.plain_steps(&Place::new(local, steps))
             };
             let last = (start + 1..=before).rev().find_map(|end| Some((end, steps_to(end)?)));
             let Some((end, steps)) = last else {
@@ -1177,8 +1174,6 @@ impl Lowering<'_> {
         }
         let mut values: Vec<Option<Operand>> = vec![None; given];
         let mut lock = None;
-        // An index may be one of the arguments changed, and the place stays where it was.
-        let index_changes = args.iter().any(|arg| arg.is_mut);
         let mut later = None;
         // What it's called on is read first, then its arguments, left to right: if one of them
         // changes the local it was read from, it's read as it was.
@@ -1191,14 +1186,14 @@ impl Lowering<'_> {
                 changed_local = self.lookup(name).map(|_| name.as_str());
             }
             let held = (&mut reads, &mut *write_backs);
-            let (after, locks) = self.read_receiver(object, (changed, index_changes), held, span)?;
+            let (after, locks) = self.read_receiver(object, changed, held)?;
             later = after.map(|(root, before)| (object, root, before));
             lock = locks;
         }
         let receiver = (key.as_str(), own, first, reads, changed_local);
         self.direct_args(receiver, &signature.params, args, (&mut values, write_backs), span)?;
         if let Some((object, root, before)) = later {
-            let value = self.read_place_after(object, root, before, write_backs, span)?;
+            let value = self.read_place_after(object, root, before, write_backs)?;
             if let Some(slot) = values.first_mut() {
                 *slot = Some(value);
             }
@@ -1216,9 +1211,8 @@ impl Lowering<'_> {
     fn read_receiver(
         &mut self,
         object: &Expr,
-        (changed, index_changes): (bool, bool),
+        changed: bool,
         (reads, write_backs): (&mut super::order::Reads, &mut Vec<WriteBack>),
-        span: Span,
     ) -> Lowered<(Option<ReadLater>, Option<Lock>)> {
         let handle = self.object_type(object).is_some_and(|ty| self.context.is_handle(&ty));
         // A field changed in place is read after the arguments when that's the same, as for a
@@ -1228,7 +1222,7 @@ impl Lowering<'_> {
             return Ok((Some((root, (self.current, self.next_inst(), self.changed.len()))), None));
         }
         if changed && !handle {
-            let place = self.place(object, (index_changes, false), write_backs, span)?;
+            let place = self.place(object, false, write_backs)?;
             reads.add_place(place);
             return Ok((None, None));
         }
@@ -1253,8 +1247,6 @@ impl Lowering<'_> {
         (values, write_backs): (&mut [Option<Operand>], &mut Vec<WriteBack>),
         span: Span,
     ) -> Lowered<()> {
-        // An index may be one of the arguments changed, and the place stays where it was.
-        let index_changes = args.iter().any(|arg| arg.is_mut);
         // Arguments run in the order they're written, and each lands in its parameter.
         let mut slots: Vec<Option<usize>> = (0..reads.len()).map(Some).collect();
         // Fields changed in place, read once the rest are worked out, with where each was written.
@@ -1279,7 +1271,7 @@ impl Lowering<'_> {
                 reads.add_place(Operand::None);
             } else if param.is_mut && !self.context.is_handle(&param.ty) {
                 let takes_held = matches!(param.ty, Type::Optional(_) | Type::Union(_));
-                let place = self.place(&arg.value, (index_changes, takes_held), write_backs, span)?;
+                let place = self.place(&arg.value, takes_held, write_backs)?;
                 reads.add_place(place);
             } else if is_what_changes(&arg.value, changed_local) {
                 // `numbers.extend(numbers)`: what's given is the local the method changes, so it's
@@ -1302,7 +1294,7 @@ impl Lowering<'_> {
         }
         let mut read = reads.finish(self, span);
         for (written_at, value, root, before) in later {
-            let place = self.read_place_after(value, root, before, write_backs, span)?;
+            let place = self.read_place_after(value, root, before, write_backs)?;
             if let Some(slot) = read.get_mut(written_at) {
                 *slot = place;
             }
@@ -1319,16 +1311,9 @@ impl Lowering<'_> {
     /// that's written back after the call. So is a name known not to be `None`, which goes
     /// back as an optional, and a union known to hold one member, which goes back as the union,
     /// unless what it's given to takes it as it's held, an optional or a union, and can change
-    /// what it holds. When an index may change, the place's indexes are held apart from the names
-    /// they came from.
-    fn place(
-        &mut self,
-        expr: &Expr,
-        (index_changes, takes_held): (bool, bool),
-        write_backs: &mut Vec<WriteBack>,
-        span: Span,
-    ) -> Lowered<Operand> {
-        let place = if index_changes { self.held_place(expr, span)? } else { self.place_of(expr)? };
+    /// what it holds.
+    fn place(&mut self, expr: &Expr, takes_held: bool, write_backs: &mut Vec<WriteBack>) -> Lowered<Operand> {
+        let place = self.place_of(expr)?;
         self.note_changed_place(place.local);
         let held = self.steps_type(&place)?;
         let read = self.type_at(expr.span).filter(|read| *read != held);
@@ -1377,8 +1362,37 @@ impl Lowering<'_> {
         Ok(Operand::Local(held))
     }
 
+    /// Has each place a call changes be the one its indexes named where they were read, whatever has
+    /// changed them since. A place that was read by one reads by the copy of it too, so a backend
+    /// sees the same place on the way in and on the way back.
+    pub(super) fn places_as_read(&mut self, write_backs: &mut [WriteBack], span: Span) {
+        let mut every = Vec::new();
+        for (place, _, way) in write_backs.iter_mut().rev() {
+            let copied = self.indexes_as_read(place, span);
+            let read = way.as_ref().map(|way| way.locals.as_slice()).unwrap_or_default();
+            for copy in &copied {
+                let insts =
+                    self.blocks.get_mut(copy.block.0).and_then(|block| block.insts.get_mut(copy.at..));
+                for inst in insts.into_iter().flatten() {
+                    if let InstKind::GetIndex { dest, index, .. } = &mut inst.kind
+                        && read.contains(dest)
+                        && *index == copy.was
+                    {
+                        *index = copy.held.clone();
+                    }
+                }
+            }
+            every.extend(copied);
+        }
+        // Each copy moved what came after it along by one.
+        for way in write_backs.iter_mut().filter_map(|(_, _, way)| way.as_mut()) {
+            let before = every.iter().filter(|copy| copy.block == way.block && copy.at <= way.next);
+            way.next += before.count();
+        }
+    }
+
     /// Where the next instruction goes in the block being lowered.
-    fn next_inst(&self) -> usize {
+    pub(super) fn next_inst(&self) -> usize {
         self.blocks.get(self.current.0).map_or(0, |block| block.insts.len())
     }
 
@@ -1393,6 +1407,7 @@ impl Lowering<'_> {
         write_backs: &mut [WriteBack],
         span: Span,
     ) -> Lowered<()> {
+        self.places_as_read(write_backs, span);
         let ways: HashSet<LocalId> = write_backs
             .iter()
             .filter_map(|(_, _, read)| read.as_ref())

@@ -529,7 +529,7 @@ impl FnCx<'_> {
         at: Span,
     ) -> Flow {
         let ty = self.with_value(value);
-        self.with_on_shared(&ty, value.span, at, names);
+        self.with_on_shared(&ty, value, at, names);
         let (items, types) = match (&value.kind, ty) {
             (ExprKind::Tuple(items), Type::Tuple(types)) if names.len() != 1 => {
                 (items.iter().collect(), types)
@@ -540,10 +540,10 @@ impl FnCx<'_> {
         for item in &items {
             self.launch_takes_a_try(item);
         }
-        for (item, ty) in items.iter().zip(&types) {
-            let shared = self.checker.program.takes_lock(ty);
-            if shared && names.is_empty() {
-                let written = fennec_syntax::dotted(item).unwrap_or_else(|| "it".to_owned());
+        for (item, ty) in items.iter().zip(&types).filter(|_| names.is_empty()) {
+            self.takes_a_source("", item, ty);
+            if self.checker.program.takes_lock(ty) {
+                let written = crate::loops::shown_place(item);
                 self.error(
                     Diagnostic::new(format!("this `with` locks {}, so it needs a name for it", a(ty)), item.span)
                         .with_help(format!(
@@ -673,26 +673,27 @@ impl FnCx<'_> {
         body: &[Stmt],
     ) {
         let lends = crate::lend::lent(&ty).is_some();
-        // A source that can fail, as `launch(...)` with no `?`, lends through its result.
-        let lends_through = match self.checker.settled(&ty) {
-            Type::Result(value, _) => crate::lend::lent(&value).is_some(),
-            _ => false,
-        };
-        // A `shared` value given to a `with` is refused as one already: it's reached with `lock`.
-        let shared = self.checker.program.is_shared(&self.checker.settled(&ty));
-        if !lends
-            && !lends_through
-            && !shared
-            && origin != Origin::Locked
-            && self.checker.settled(&ty).is_known()
-        {
-            let settled = self.checker.settled(&ty);
-            self.error(crate::messages::with_takes_a_source((&held.name, value), &settled));
+        if origin != Origin::Locked {
+            self.takes_a_source(&held.name, value, &ty);
         }
         let ty = self.lent_to(ty, body);
         self.declare_as(&held.name, ty.clone(), held.is_mut || lends, origin, held.span);
         if lends {
             self.note_with_lent(&held.name, &ty);
+        }
+    }
+
+    /// Refuses a `with` over `value`, of type `ty`, where it isn't a source: it lends nothing for a
+    /// block. `name` is what the block calls it, or nothing where it has no name.
+    fn takes_a_source(&mut self, name: &str, value: &Expr, ty: &Type) {
+        let settled = self.checker.settled(ty);
+        let lends = |ty: &Type| crate::lend::lent(ty).is_some();
+        // A source that can fail, as `launch(...)` with no `?`, lends through its result.
+        let lends = lends(&settled) || matches!(&settled, Type::Result(value, _) if lends(value));
+        // A `shared` value given to a `with` is refused as one already: it's reached with `lock`.
+        let locks = self.checker.program.is_shared(&settled) || self.checker.program.takes_lock(&settled);
+        if !lends && !locks && settled.is_known() {
+            self.error(crate::messages::with_takes_a_source((name, value), &settled));
         }
     }
 
@@ -954,6 +955,13 @@ impl FnCx<'_> {
             ExprKind::Attr { object, name, .. } => {
                 let owner = self.declared_type_of(object)?;
                 Some(self.checker.field_type(owner.type_name()?, None, name))
+            }
+            ExprKind::Index { object, .. } => {
+                let held = self.declared_type_of(object)?;
+                match self.checker.settled(&held) {
+                    Type::List(item) | Type::Dict(_, item) => Some(*item),
+                    _ => None,
+                }
             }
             _ => None,
         }

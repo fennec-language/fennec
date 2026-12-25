@@ -1,0 +1,9 @@
+a.b.c.ab c
+3 1 2 1 2 0 1 2 [6, 4] [3, 1, 2]
+[104, 112, 123]
+ana bo ana1 bo2 {"ana": 4, "bo": 4}
+2
+[7, 8]
+19
+ashkit["a!", "b!", "c"]
+fox1 [Unit(name="ash", health=4), Unit(name="kit", health=4)] [3, 2]

@@ -147,10 +147,10 @@ fn a_change_through_it_is_followed_as_one_to_the_dict_is() {
         problems(&with_shown(program)),
         [
             "you can't change `out` while looping over it @ out.setdefault(key, [])",
-            "you can't change `it` while looping over it @ out.setdefault(\"a\", [])",
-            "`piles[...]` overlaps `piles[...]`, which this method changes @ piles[\"a\"]",
-            "`rooms[...].pile` overlaps `rooms[...].pile`, which this method changes @ rooms[\"a\"].pile",
-            "`rooms[...].piles[0]` overlaps `rooms[...].piles[0]`, which this method changes @ rooms[\"b\"].piles[0]",
+            "you can't change `out[\"a\"]` while looping over it @ out.setdefault(\"a\", [])",
+            "`piles[\"a\"]` overlaps `piles[...]`, which this method changes @ piles[\"a\"]",
+            "`rooms[\"a\"].pile` overlaps `rooms[...].pile`, which this method changes @ rooms[\"a\"].pile",
+            "`rooms[\"b\"].piles[0]` overlaps `rooms[...].piles[0]`, which this method changes @ rooms[\"b\"].piles[0]",
         ]
     );
     // A change to a copy nothing reads after.

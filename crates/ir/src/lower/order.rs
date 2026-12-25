@@ -43,7 +43,7 @@ impl Reads {
         let mut values = Vec::with_capacity(self.0.len());
         // Last first, so a copy put in leaves where the earlier ones were read as it was.
         for read in self.0.into_iter().rev() {
-            values.push(lowering.as_read(read, span));
+            values.push(lowering.kept_as_read(&read.value, (read.block, read.at, read.changes), span));
         }
         values.reverse();
         values
@@ -87,17 +87,24 @@ impl Lowering<'_> {
         }
     }
 
-    fn as_read(&mut self, read: Read, span: Span) -> Operand {
-        let Operand::Local(local) = read.value else { return read.value };
-        if !self.changed.get(read.changes..).is_some_and(|since| since.contains(&local)) {
-            return read.value;
+    /// What an operand was where it was read, `from` which block, instruction and count of changes:
+    /// a copy put in there, if it's a local that has changed since.
+    pub(super) fn kept_as_read(
+        &mut self,
+        value: &Operand,
+        (from, at, changes): (BlockId, usize, usize),
+        span: Span,
+    ) -> Operand {
+        let Operand::Local(local) = value else { return value.clone() };
+        if !self.changed.get(changes..).is_some_and(|since| since.contains(local)) {
+            return value.clone();
         }
         let ty = self.locals.get(local.0).map(|held| held.ty.clone());
-        let Some(ty) = ty else { return read.value };
+        let Some(ty) = ty else { return value.clone() };
         let dest = self.temporary(ty);
-        let copy = InstKind::Copy { dest, value: read.value };
-        if let Some(block) = self.blocks.get_mut(read.block.0) {
-            let at = read.at.min(block.insts.len());
+        let copy = InstKind::Copy { dest, value: value.clone() };
+        if let Some(block) = self.blocks.get_mut(from.0) {
+            let at = at.min(block.insts.len());
             block.insts.insert(at, Inst::at(copy, span));
         }
         Operand::Local(dest)

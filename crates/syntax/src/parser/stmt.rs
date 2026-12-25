@@ -187,21 +187,33 @@ impl Parser {
         }
     }
 
-    /// What `del names[at]` takes out of, and where, as they're written, when it's a name and a
-    /// name, a number or a string with nothing to escape.
+    /// What `del grid[row][at]` takes out of, and where, as they're written: names, fields and
+    /// indexes, where each index is a name, a number or a string with nothing to escape.
     fn deleted(&self) -> Option<(String, String)> {
-        let (Tok::Name(held), Tok::P(Punct::LBracket), Tok::P(Punct::RBracket)) =
-            (self.peek_at(1), self.peek_at(2), self.peek_at(4))
-        else {
-            return None;
-        };
-        let at = match self.peek_at(3) {
-            Tok::Name(name) => name.clone(),
-            Tok::Int(number) => number.to_string(),
-            Tok::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => format!("\"{text}\""),
-            _ => return None,
-        };
-        Some((held.clone(), at))
+        let Tok::Name(name) = self.peek_at(1) else { return None };
+        let (mut held, mut last, mut next) = (name.clone(), None, 2);
+        loop {
+            match (self.peek_at(next), self.peek_at(next + 1), self.peek_at(next + 2)) {
+                (Tok::P(Punct::Dot), Tok::Name(field), _) => {
+                    held = format!("{}.{field}", place_before(held, last.take()));
+                    next += 2;
+                }
+                (Tok::P(Punct::LBracket), at, Tok::P(Punct::RBracket)) => {
+                    let at = match at {
+                        Tok::Name(name) => name.clone(),
+                        Tok::Int(number) => number.to_string(),
+                        Tok::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => {
+                            format!("\"{text}\"")
+                        }
+                        _ => return None,
+                    };
+                    held = place_before(held, last.replace(at));
+                    next += 3;
+                }
+                (Tok::P(Punct::Dot | Punct::LBracket | Punct::LParen), ..) => return None,
+                _ => return Some((held, last?)),
+            }
+        }
     }
 
     /// The name after a Python-only word, as `Point` in `class Point:`.
@@ -719,6 +731,14 @@ impl Parser {
         matches!(self.peek(), Tok::Kw(Kw::Ref | Kw::Mut))
             || matches!(self.peek(), Tok::Name(_))
                 && matches!(self.peek_at(1), Tok::P(Punct::Comma | Punct::Colon | Punct::RParen))
+    }
+}
+
+/// `held`, or its item at `last`, where a step after it says it isn't the last.
+fn place_before(held: String, last: Option<String>) -> String {
+    match last {
+        Some(at) => format!("{held}[{at}]"),
+        None => held,
     }
 }
 

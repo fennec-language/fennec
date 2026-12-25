@@ -607,6 +607,8 @@ impl FnCx<'_> {
             self.item_type(&iter_ty, iter.span)
         };
         self.looped_here.truncate(looped_before);
+        // Asked before the loop's names are there: one can be the name of what's looped over.
+        let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);
@@ -625,7 +627,6 @@ impl FnCx<'_> {
         };
         self.bind_looped(names, (iter, &item), is_mut, span);
         self.lent_loop(is_mut, iter);
-        let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.ref_loops.push((names.to_vec(), written));
         self.loop_body(body);
         self.ref_loops.pop();
@@ -814,7 +815,7 @@ impl FnCx<'_> {
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
-            let place = fennec_syntax::short_text(iter).unwrap_or_else(|| crate::loops::place_text(iter));
+            let place = crate::loops::shown_place(iter);
             let names_text = names.join(", ");
             let told = match (&over, over.type_name()) {
                 (Type::Dict(..), _) | (_, Some("SortedMap")) => Some((

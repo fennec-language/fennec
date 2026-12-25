@@ -298,3 +298,18 @@ def add(run: (size: int) -> int):
 spot = Point(x: 3, y: 4)
     an argument is given by name with `=`
     write `area(width=3)`
+struct Point:
+    a type can't be declared inside a function
+    move `struct Point:` out of the function, to the left edge of the file
+enum Shape:
+    a type can't be declared inside a function
+    move `enum Shape:` out of the function, to the left edge of the file
+error Missing:
+    a type can't be declared inside a function
+    move `error Missing:` out of the function, to the left edge of the file
+async load(path)
+    Fennec doesn't have `async`
+    take it out: a call waits where it's written, and `launch` runs work beside it
+show(ready ? 1 : 2)
+    Fennec doesn't have `? :`
+    write `left if ready else right`

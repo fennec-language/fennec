@@ -284,6 +284,10 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
         fennec_syntax::rename::rename_types(&mut renamed, &names);
     }
     hide_interface_params(&mut renamed);
+    // What lowering wrote in has names of its own, which nothing has to tell apart again.
+    if !again {
+        fennec_syntax::reused::reused_apart(&mut renamed);
+    }
     let mut checker = checker::Checker::new(&renamed);
     checker.again = again;
     checker.run(scope).map_err(|problems| as_written(problems, &names))
@@ -365,17 +369,23 @@ fn as_written(mut problems: Vec<Diagnostic>, names: &BTreeMap<String, String>) -
         }
         problem.message = without_hidden(&problem.message);
         problem.help = problem.help.take().map(|help| without_hidden(&help));
+        for fix in problem.fixes.iter_mut().chain(problem.hint.iter_mut().flat_map(|hint| &mut hint.edits)) {
+            fix.text = without_hidden(&fix.text);
+        }
+        if let Some(hint) = &mut problem.hint {
+            hint.says = without_hidden(&hint.says);
+        }
     }
     problems
 }
 
-/// Text with each hidden type parameter shown as the interface it stands for: `Shape'1` as
-/// `Shape`.
+/// Text with each hidden type parameter shown as the interface it stands for, `Shape'1` as
+/// `Shape`, and each name used again (`fennec_syntax::reused`) as it was written.
 fn without_hidden(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let after_word = shown.chars().last().is_some_and(char::is_alphanumeric);
+        let after_word = shown.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_');
         if c == '\'' && after_word && chars.peek().is_some_and(char::is_ascii_digit) {
             while chars.peek().is_some_and(char::is_ascii_digit) {
                 chars.next();
@@ -429,6 +439,7 @@ fn own_types_apart(module: &mut Module) -> BTreeMap<String, String> {
     let names = own_type_names(module);
     fennec_syntax::rename::rename_types(module, &names);
     hide_interface_params(module);
+    fennec_syntax::reused::reused_apart(module);
     names
 }
 
@@ -1905,8 +1916,10 @@ fn unqualified_cases(module: &mut Module, signatures: &Signatures) {
 /// What a program rewritten by lowering doesn't check for: the compiler's mistake, not the
 /// program's, said as one, where the text is when it's in a copy written in (`copied`).
 fn not_checked_again(problem: &Diagnostic, copied: &[fennec_syntax::Copied]) -> Diagnostic {
-    let message =
-        format!("internal error: once rewritten for running, this doesn't check: {}", problem.message);
+    let message = format!(
+        "internal error: once rewritten for running, this doesn't check: {}",
+        without_hidden(&problem.message)
+    );
     Diagnostic::new(message, problem.span.copied_from(copied))
         .with_help("this is a mistake in the compiler, not in the program: please report it with the program")
 }

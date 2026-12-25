@@ -64,8 +64,7 @@ pub(crate) fn resolve(
             bound: HashSet::new(),
             modules: HashMap::new(),
             std_modules: HashSet::new(),
-            locals: HashSet::new(),
-            collecting: false,
+            locals: Locals::default(),
             errors: &mut *errors,
         };
         for item in &file.module.items {
@@ -133,8 +132,37 @@ fn name_with_prefix(item: &mut Item, prefix: &str) {
     *name = format!("{prefix}{name}");
 }
 
-/// Walks one file, checking the names it uses. Each function is walked twice: once to
-/// collect the names it binds itself, and once to check the rest.
+/// The names in sight of the code being walked that the function there binds itself, innermost
+/// last, and how many times each is there.
+#[derive(Default)]
+struct Locals {
+    names: Vec<String>,
+    counts: HashMap<String, usize>,
+}
+
+impl Locals {
+    fn bind(&mut self, name: &str) {
+        self.names.push(name.to_owned());
+        *self.counts.entry(name.to_owned()).or_default() += 1;
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.counts.get(name).is_some_and(|&count| count > 0)
+    }
+
+    /// Takes the names bound since there were `kept` out of sight.
+    fn leave(&mut self, kept: usize) {
+        for name in self.names.drain(kept..) {
+            if let Some(count) = self.counts.get_mut(&name) {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+/// Walks one file, checking the names it uses, each as what's in sight where it's written, as the
+/// checker reads it (`fennec_syntax::sight`): a comprehension's names end with it, a block's with
+/// the block, and a name means an import until it's given a value.
 struct Resolver<'a> {
     /// The other files' names, through what notes what's read of them.
     kit: Looking<'a>,
@@ -151,9 +179,7 @@ struct Resolver<'a> {
     /// Standard library modules imported whole, by the name they're used under, like
     /// `std.json` or `json`. The checker resolves their names.
     std_modules: HashSet<String>,
-    /// The names the function being walked binds anywhere in it.
-    locals: HashSet<String>,
-    collecting: bool,
+    locals: Locals,
     errors: &'a mut Vec<Diagnostic>,
 }
 
@@ -229,28 +255,35 @@ impl Resolver<'_> {
 
     fn item(&mut self, item: &mut Item) {
         match item {
-            Item::Function(def) => self.function(def, &[]),
+            Item::Function(def) => self.def(def),
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
-                let params = def.generics.iter().map(|generic| generic.name.clone());
-                let fields: Vec<String> =
-                    def.fields.iter().map(|field| field.name.clone()).chain(params).collect();
-                self.locals = fields.iter().cloned().collect();
-                self.bounds(&mut def.generics);
-                for field in
-                    def.fields.iter_mut().chain(def.cases.iter_mut().flat_map(|case| case.fields.iter_mut()))
-                {
-                    self.optional_ty(field.ty.as_mut());
-                    for expr in field.default.iter_mut().chain(field.rule.iter_mut()) {
-                        self.expr(expr);
+                let params: Vec<String> = def.generics.iter().map(|generic| generic.name.clone()).collect();
+                // A field's rule reads the type's fields by name. Nothing else does: a method reads
+                // them through `self`.
+                let fields: Vec<String> = def.fields.iter().map(|field| field.name.clone()).collect();
+                self.inside(&params, |this| {
+                    this.bounds(&mut def.generics);
+                    for field in def
+                        .fields
+                        .iter_mut()
+                        .chain(def.cases.iter_mut().flat_map(|case| case.fields.iter_mut()))
+                    {
+                        this.optional_ty(field.ty.as_mut());
+                        if let Some(default) = &mut field.default {
+                            this.expr(default);
+                        }
+                        if let Some(rule) = &mut field.rule {
+                            this.inside(&fields, |this| this.expr(rule));
+                        }
                     }
-                }
-                for method in &mut def.methods {
-                    self.function(method, &fields);
-                }
+                    for method in &mut def.methods {
+                        this.def(method);
+                    }
+                });
             }
             Item::Interface(interface) => {
                 for method in &mut interface.methods {
-                    self.function(method, &[]);
+                    self.def(method);
                 }
             }
             // The type has to be one this file can see, like any other name it uses, and one its
@@ -260,77 +293,63 @@ impl Resolver<'_> {
                 self.own_kits_type(&extension.name, extension.span);
                 let params: Vec<String> =
                     extension.generics.iter().map(|generic| generic.name.clone()).collect();
-                self.locals = params.iter().cloned().collect();
-                self.bounds(&mut extension.generics);
-                for method in &mut extension.methods {
-                    self.function(method, &params);
-                }
+                self.inside(&params, |this| {
+                    this.bounds(&mut extension.generics);
+                    for method in &mut extension.methods {
+                        this.def(method);
+                    }
+                });
             }
             Item::TypeAlias { ty, .. } => self.ty(ty),
             Item::Const { ty, value, .. } => {
-                for collecting in [true, false] {
-                    self.start(collecting, &[]);
-                    self.optional_ty(ty.as_mut());
-                    self.expr(value);
-                }
+                self.optional_ty(ty.as_mut());
+                self.expr(value);
             }
             Item::Test(test) => {
-                for collecting in [true, false] {
-                    self.start(collecting, &[]);
-                    for input in &mut test.inputs {
-                        self.bind(&input.name);
-                        self.optional_ty(input.ty.as_mut());
-                    }
-                    self.stmts(&mut test.body);
+                for input in &mut test.inputs {
+                    self.optional_ty(input.ty.as_mut());
                 }
+                let inputs: Vec<String> = test.inputs.iter().map(|input| input.name.clone()).collect();
+                self.inside(&inputs, |this| this.stmts(&mut test.body));
             }
             Item::Import(_) | Item::Stmt(_) => {}
         }
     }
 
-    fn function(&mut self, def: &mut FnDef, fields: &[String]) {
-        for collecting in [true, false] {
-            self.start(collecting, fields);
-            self.def(def);
+    /// Walks what sees `names` too, which are out of sight after it.
+    fn inside<N: AsRef<str>>(&mut self, names: &[N], walk: impl FnOnce(&mut Self)) {
+        let kept = self.locals.names.len();
+        for name in names {
+            self.locals.bind(name.as_ref());
         }
-    }
-
-    fn start(&mut self, collecting: bool, fields: &[String]) {
-        self.collecting = collecting;
-        if collecting {
-            self.locals = fields.iter().cloned().collect();
-        }
+        walk(self);
+        self.locals.leave(kept);
     }
 
     fn def(&mut self, def: &mut FnDef) {
-        for generic in &def.generics {
-            self.bind(&generic.name);
-        }
-        if !self.collecting {
-            self.bounds(&mut def.generics);
-        }
-        for param in &mut def.params {
-            self.bind(&param.name);
-            self.optional_ty(param.ty.as_mut());
-            if let Some(default) = &mut param.default {
-                self.expr(default);
+        let generics: Vec<String> = def.generics.iter().map(|generic| generic.name.clone()).collect();
+        self.inside(&generics, |this| {
+            this.bounds(&mut def.generics);
+            for param in &mut def.params {
+                this.optional_ty(param.ty.as_mut());
+                if let Some(default) = &mut param.default {
+                    this.expr(default);
+                }
             }
-        }
-        self.optional_ty(def.ret.as_mut());
-        self.optional_ty(def.fails.as_mut());
-        self.stmts(&mut def.body);
+            this.optional_ty(def.ret.as_mut());
+            this.optional_ty(def.fails.as_mut());
+            let params: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
+            this.inside(&params, |this| this.stmts(&mut def.body));
+        });
     }
 
-    fn bind(&mut self, name: &str) {
-        if self.collecting {
-            self.locals.insert(name.to_owned());
-        }
-    }
-
+    /// A block: the names it gives end with it.
     fn stmts(&mut self, stmts: &mut [Stmt]) {
-        for stmt in stmts {
-            self.stmt(stmt);
-        }
+        self.inside::<&str>(&[], |this| {
+            for stmt in stmts {
+                this.stmt(stmt);
+            }
+        });
     }
 
     fn stmt(&mut self, stmt: &mut Stmt) {
@@ -347,11 +366,14 @@ impl Resolver<'_> {
                     self.expr(value);
                 }
             }
-            StmtKind::Assign { target, value, ty, .. } => {
+            StmtKind::Assign { target, value, ty, op, .. } => {
                 self.optional_ty(ty.as_mut());
-                self.bind_target(target);
-                self.expr(target);
+                // The value is worked out first, so in `total = total(items)` it's the import's.
                 self.expr(value);
+                if op.is_none() {
+                    self.bind_target(target);
+                }
+                self.expr(target);
             }
             StmtKind::If { branches, otherwise } => {
                 for (cond, body) in branches {
@@ -367,26 +389,20 @@ impl Resolver<'_> {
                 self.stmts(body);
             }
             StmtKind::For { names, iter, body, .. } => {
-                for name in names.iter() {
-                    self.bind(name);
-                }
                 self.expr(iter);
-                self.stmts(body);
+                self.inside(names, |this| this.stmts(body));
             }
             StmtKind::OnFailure { name, cleanup, body } => {
-                self.bind(name);
-                self.stmts(cleanup);
+                self.inside(std::slice::from_ref(name), |this| this.stmts(cleanup));
                 self.stmts(body);
             }
             StmtKind::With { value, names, body, .. } => {
-                for held in names {
-                    self.bind(&held.name);
-                }
                 self.expr(value);
-                self.stmts(body);
+                let names: Vec<&str> = names.iter().map(|held| held.name.as_str()).collect();
+                self.inside(&names, |this| this.stmts(body));
             }
             StmtKind::Def(def) => {
-                self.bind(&def.name);
+                self.locals.bind(&def.name);
                 self.def(def);
             }
             StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
@@ -396,7 +412,7 @@ impl Resolver<'_> {
     /// Binds the names an assignment declares: `name = ...` and `a, b = ...`.
     fn bind_target(&mut self, target: &Expr) {
         match &target.kind {
-            ExprKind::Name(name) => self.bind(name),
+            ExprKind::Name(name) => self.locals.bind(name),
             ExprKind::Tuple(items) => {
                 for item in items {
                     self.bind_target(item);
@@ -407,7 +423,7 @@ impl Resolver<'_> {
     }
 
     fn expr(&mut self, expr: &mut Expr) {
-        if !self.collecting && (self.member(expr) || self.named_case(expr)) {
+        if self.member(expr) || self.named_case(expr) {
             return;
         }
         let span = expr.span;
@@ -433,17 +449,14 @@ impl Resolver<'_> {
                 self.exprs(items.iter_mut());
             }
             ExprKind::Dict(pairs) => self.exprs(pairs.iter_mut().flat_map(|(key, value)| [key, value])),
+            // What it goes over is worked out before its names are bound.
             ExprKind::Comprehension { elem, value, names, iter, cond, .. } => {
-                for name in names.iter() {
-                    self.bind(name);
-                }
-                self.exprs(
-                    [elem, iter]
-                        .into_iter()
-                        .map(AsMut::as_mut)
-                        .chain(value.as_deref_mut())
-                        .chain(cond.as_deref_mut()),
-                );
+                self.expr(iter);
+                self.inside(names, |this| {
+                    this.exprs(
+                        std::iter::once(elem.as_mut()).chain(value.as_deref_mut()).chain(cond.as_deref_mut()),
+                    );
+                });
             }
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs: first, rhs: second, .. }
@@ -467,21 +480,19 @@ impl Resolver<'_> {
                     [object.as_mut()].into_iter().chain(start.as_deref_mut()).chain(end.as_deref_mut()),
                 );
             }
-            ExprKind::Lambda { params, body } => {
-                for param in params.iter() {
-                    self.bind(param);
-                }
-                self.expr(body);
-            }
+            ExprKind::Lambda { params, body } => self.inside(params, |this| this.expr(body)),
             ExprKind::Match { subject, arms } => {
                 self.expr(subject);
                 for arm in arms {
                     let header = arm.header();
-                    self.pattern(&mut arm.pattern, header);
-                    if let Some(guard) = &mut arm.guard {
-                        self.expr(guard);
-                    }
-                    self.stmts(&mut arm.body);
+                    let mut names = Vec::new();
+                    self.pattern(&mut arm.pattern, header, &mut names);
+                    self.inside(&names, |this| {
+                        if let Some(guard) = &mut arm.guard {
+                            this.expr(guard);
+                        }
+                        this.stmts(&mut arm.body);
+                    });
                 }
             }
         }
@@ -524,61 +535,59 @@ impl Resolver<'_> {
         }
     }
 
-    fn pattern(&mut self, pattern: &mut Pattern, span: Span) {
+    /// What a case names from outside it, and in `names`, the names it binds for its guard and body.
+    fn pattern(&mut self, pattern: &mut Pattern, span: Span, names: &mut Vec<String>) {
         match pattern {
             Pattern::Wildcard => {}
-            Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => self.bind(name),
+            Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => names.push(name.clone()),
             Pattern::Literal(expr) => self.expr(expr),
             Pattern::Variant { name, dotted, args, .. } => {
                 if !*dotted {
                     self.qualified(name, span);
                 }
                 for arg in args {
-                    self.pattern(arg, span);
+                    self.pattern(arg, span, names);
                 }
             }
             Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
                 for item in items {
-                    self.pattern(item, span);
+                    self.pattern(item, span, names);
                 }
             }
         }
     }
 
-    /// Checks a name the file uses: it must be its own, imported, or not the kit's at all.
-    /// The name a use stands for when it's an import's `as` name, so the merged module uses
-    /// the name it's defined under. A name the function binds itself hides the import.
-    fn original(&mut self, used: &str, span: Span) -> Option<String> {
-        if self.collecting || self.locals.contains(used) {
+    /// The name a use stands for when it's an import's `as` name, or one a dependency defines, so
+    /// the merged module uses the name it's defined under. A name in sight that the function binds
+    /// itself hides the import.
+    fn original(&mut self, used: &str) -> Option<String> {
+        if self.locals.contains(used) {
             return None;
         }
-        let Some(original) = self.renamed.get(used).cloned() else {
-            return self.kit.defines(self.file, used).then(|| self.kit.merged(self.file, used));
-        };
-        if self.locals.contains(&original) {
-            self.errors.push(
-                Diagnostic::new(format!("`{used}` stands for `{original}`, which a name here hides"), span)
-                    .with_help(format!("rename the `{original}` here")),
-            );
-        }
-        Some(original)
+        self.renamed
+            .get(used)
+            .cloned()
+            .or_else(|| self.kit.defines(self.file, used).then(|| self.kit.merged(self.file, used)))
+    }
+
+    /// A top-level name of the merged module, written where something in sight may name it too: in
+    /// `added(items)` under `for total in rows:`, where `added` stands for `total`.
+    fn past_locals(&self, merged: String) -> String {
+        if self.locals.contains(&merged) { fennec_syntax::sight::as_outer(&merged) } else { merged }
     }
 
     /// A name read in an expression, given back its original spelling when it has one.
     fn name_in_place(&mut self, name: &mut String, span: Span) {
         let used = name.clone();
         self.name(&used, span);
-        if let Some(original) = self.original(&used, span) {
-            *name = original;
+        if let Some(original) = self.original(&used) {
+            *name = self.past_locals(original);
         }
     }
 
     /// Refuses extending `name`, as the merged module calls it, when another kit declares it: an
     /// extension there would change what that kit's own code does with its type, as `==` or `len`.
     fn own_kits_type(&mut self, name: &str, span: Span) {
-        if self.collecting {
-            return;
-        }
         let Some(owner) = self.kit.owner(name) else { return };
         if !self.kit.apart(self.file, owner) {
             return;
@@ -595,11 +604,9 @@ impl Resolver<'_> {
         );
     }
 
+    /// Checks a name the file uses: it must be its own, imported, or not the kit's at all.
     fn name(&mut self, name: &str, span: Span) {
-        if self.collecting
-            || self.locals.contains(name)
-            || self.kit.defines(self.file, name)
-            || self.imported.contains_key(name)
+        if self.locals.contains(name) || self.kit.defines(self.file, name) || self.imported.contains_key(name)
         {
             return;
         }
@@ -652,7 +659,7 @@ impl Resolver<'_> {
             return false;
         };
         if self.kit.provides(self.file, owner, name) {
-            expr.kind = ExprKind::Name(self.kit.merged(owner, name));
+            expr.kind = ExprKind::Name(self.past_locals(self.kit.merged(owner, name)));
         } else {
             let problem = self.missing(&module, name, owner, expr.span);
             self.errors.push(problem);
@@ -698,13 +705,10 @@ impl Resolver<'_> {
 
     /// Checks a type or case name, rewriting `physics.Body` to `Body`.
     fn qualified(&mut self, name: &mut String, span: Span) {
-        if self.collecting {
-            return;
-        }
         let Some((module, member)) = name.rsplit_once('.') else {
             let used = name.clone();
             self.name(&used, span);
-            if let Some(original) = self.original(&used, span) {
+            if let Some(original) = self.original(&used) {
                 *name = original;
             }
             return;
@@ -718,7 +722,7 @@ impl Resolver<'_> {
             && !self.modules.contains_key(module)
             && (self.bound.contains(module) || self.kit.defines(self.file, module))
         {
-            if let Some(original) = self.original(module, span) {
+            if let Some(original) = self.original(module) {
                 *name = format!("{original}.{member}");
             }
             return;

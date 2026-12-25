@@ -409,19 +409,27 @@ fn as_written(
 }
 
 /// Text with each hidden type parameter shown as the interface it stands for, `Shape'1` as
-/// `Shape`, and each name used again (`fennec_syntax::reused`) as it was written.
+/// `Shape`, each name used again (`fennec_syntax::reused`) as it was written, and one that means a
+/// top-level name past a local's (`fennec_syntax::sight::outer`) as that name.
 fn without_hidden(text: &str) -> String {
+    let outer = fennec_syntax::sight::as_outer("");
     let mut shown = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let after_word = shown.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_');
-        if c == '\'' && after_word && chars.peek().is_some_and(char::is_ascii_digit) {
-            while chars.peek().is_some_and(char::is_ascii_digit) {
-                chars.next();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if shown.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            if let Some(after) = rest.strip_prefix(outer.as_str()) {
+                rest = after;
+                continue;
             }
-            continue;
+            if let Some(made) =
+                rest.strip_prefix('\'').filter(|made| made.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                rest = made.trim_start_matches(|c: char| c.is_ascii_digit());
+                continue;
+            }
         }
         shown.push(c);
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
     }
     shown
 }

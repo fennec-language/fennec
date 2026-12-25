@@ -686,6 +686,8 @@ impl Loops<'_, '_> {
             Type::Union(members) => {
                 return members.iter().flat_map(|member| self.changes_by(member, method)).collect();
             }
+            // One that isn't None there, as a check showed: the call is written on what it holds.
+            Type::Optional(held) => return self.changes_by(held, method),
             Type::Param(_) => {
                 let changes = |def: &FnDef| {
                     def.name == method
@@ -722,7 +724,7 @@ impl Loops<'_, '_> {
     fn type_under(&self, ty: &Type, steps: &[Step]) -> Option<Type> {
         let mut ty = ty.clone();
         for step in steps {
-            ty = match (ty, step) {
+            ty = match (ty.without_none(), step) {
                 (Type::List(item) | Type::Array(item, _) | Type::Dict(_, item) | Type::Table(item), None) => {
                     *item
                 }

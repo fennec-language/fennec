@@ -295,6 +295,36 @@ fn a_loop_cant_change_what_it_goes_over() {
     );
 }
 
+/// A type's own `[]=` changes what it writes to, so an item given through it changes the field a
+/// loop goes over, though one is reached by an index and the other by a name.
+#[test]
+fn an_item_given_through_a_types_own_index_changes_what_a_loop_goes_over() {
+    let shelf = "struct Shelf:
+    items: list[int]
+    given = 0
+
+    def [](self, at: int) -> int:
+        return self.items[at]
+
+    def []=(ref self, at: int, value: int):
+        self.items.append(at + value)
+        self.given += 1
+
+def grown(ref shelf: Shelf):
+    shelf[0] = 5
+";
+    for change in ["shelf[0] = 5", "grown(ref shelf)"] {
+        let body = format!(
+            "mut shelf = Shelf([1, 2])\nfor ref item in shelf.items:\n    item += 1\n    {change}\nstdout.print(shelf)\n"
+        );
+        let said = if change.starts_with("grown") { "shelf" } else { "shelf[0]" };
+        assert_eq!(
+            in_main_after(shelf, &body),
+            [format!("you can't change `shelf.items` while looping over it @ {said}")]
+        );
+    }
+}
+
 /// A function that gives its `ref` parameter a new value changes the place it's given, as one that
 /// appends to it does. It wasn't seen to, and the loop read items changed under it.
 #[test]
@@ -611,15 +641,35 @@ def twice[S: Source](ref source: S) -> str: return asked(ref source) + asked(ref
 def inside[S: Source](ref desk: Desk[S]) -> str: return desk.held.word()
 def any_word(ref source: Book | Bad) -> str: return source.word()
 def first_word[S: Source](ref sources: list[S]) -> str: return sources[0].word()
+def paired[S: Source](ref pair: (S, int)) -> str: return pair[0].word()
+
+def maybe_word[S: Source](ref source: S?) -> str:
+    if source is not None: return source.word()
+    return \"\"
+
+struct Shop[S: Source]:
+    desk: Desk[S]?
+
+    def word(ref self) -> str:
+        if self.desk is not None: return self.desk.held.word()
+        return \"\"
+
+def shopped[S: Source](ref shop: Shop[S]) -> str:
+    if shop.desk is not None: return shop.desk.held.word()
+    return \"\"
 ";
 
 /// What an interface's method changes is what the method of the type given there does, however
 /// many functions it's handed on through, and a union's is what any of its members' does.
 #[test]
 fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
-    let start = "mut book = Book()\nmut bad = Bad()\nmut desk = Desk(Book())\nmut worse = Desk(Bad())\nmut any: Book | Bad = Bad()\nmut books = [Book()]\nmut bads = [Bad()]\n";
+    let start = "mut book = Book()\nmut bad = Bad()\nmut desk = Desk(Book())\nmut worse = Desk(Bad())\nmut any: Book | Bad = Bad()\nmut books = [Book()]\nmut bads = [Bad()]\n\
+                 mut maybe: Bad? = Bad()\nmut some: Book? = Book()\nmut pair = (Bad(), 1)\n\
+                 mut shop = Shop(Desk(Book()))\nmut shut = Shop(Desk(Bad()))\n";
     let told = |call: &str| {
-        let body = format!("{start}{call}\nstdout.print(book, bad, desk, worse, any, books, bads)\n");
+        let body = format!(
+            "{start}{call}\nstdout.print(book, bad, desk, worse, any, books, bads, maybe, some, pair, shop, shut)\n"
+        );
         in_main_after(SOURCES, &body)
     };
     for (call, changed, at) in [
@@ -629,6 +679,17 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         ("worse.held.names.append(inside(ref worse))", "worse.held.names", "inside(ref worse)"),
         ("bads[0].names.append(first_word(ref bads))", "bads[...].names", "first_word(ref bads)"),
         ("if any is Bad: any.names.append(any_word(ref any))", "any.names", "any_word(ref any)"),
+        (
+            "if maybe is not None: maybe.names.append(maybe_word(ref maybe))",
+            "maybe.names",
+            "maybe_word(ref maybe)",
+        ),
+        ("pair[0].names.append(paired(ref pair))", "pair[...].names", "paired(ref pair)"),
+        (
+            "if shut.desk is not None: shut.desk.held.names.append(shopped(ref shut))",
+            "shut.desk.held.names",
+            "shopped(ref shut)",
+        ),
     ] {
         let said = format!("this changes `{changed}`, which the call it's passed to changes too @ {at}");
         assert_eq!(told(call), [said], "{call}");
@@ -641,6 +702,8 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         "desk.held.names.append(inside(ref desk))",
         "worse.log.append(worse.work())",
         "books[0].names.append(first_word(ref books))",
+        "if some is not None: some.names.append(maybe_word(ref some))",
+        "if shop.desk is not None: shop.desk.held.names.append(shopped(ref shop))",
     ] {
         assert_eq!(told(call), empty, "{call}");
     }

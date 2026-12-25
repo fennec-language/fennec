@@ -55,6 +55,13 @@ pub extern "C" fn image(word: i64) {
 /// address its stack may grow to. Prints what it printed, and the failure if it failed.
 /// Gives back the process's exit code.
 pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
+    #[cfg(unix)]
+    if let Err(why) = hold_standard_files() {
+        return report(
+            b"",
+            &format!("error: couldn't open /dev/null in place of a closed standard file: {why}\n"),
+        );
+    }
     // A test build's `FENNEC_FAULTS` that can't be read stops the run before any of it, so a test
     // never runs believing it put a failure in. A runtime that ships has none to read.
     if let Err(why) = crate::stdlib::faults::checked() {
@@ -93,6 +100,27 @@ pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
         Ok(Err(_)) => report(b"", "error: the program stopped unexpectedly\n"),
         Err(err) => report(b"", &format!("error: couldn't start the program's thread: {err}\n")),
     }
+}
+
+/// Opens `/dev/null` in place of standard input, output and error where the program was started with
+/// one closed, as by `program >&-`. The system gives the next file opened the lowest number that's
+/// free, so the first file the program wrote would be standard output too, and what it prints would
+/// go in among the file's own text. Rust does this before its own `main`, which a compiled
+/// executable doesn't have.
+#[cfg(unix)]
+fn hold_standard_files() -> std::io::Result<()> {
+    use std::os::fd::{AsFd, IntoRawFd};
+    let closed = |file: &dyn AsFd| rustix::io::fcntl_getfd(file.as_fd()).is_err();
+    let (input, output, error) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
+    for file in [&input as &dyn AsFd, &output, &error] {
+        if closed(file) {
+            // The lowest number that's free is this one's: those before it are open by now. It
+            // stays open, and a program this one runs gets it too.
+            let null = rustix::fs::open("/dev/null", rustix::fs::OFlags::RDWR, rustix::fs::Mode::empty())?;
+            let _ = null.into_raw_fd();
+        }
+    }
+    Ok(())
 }
 
 /// Starts the program's thread on the core this one is on. Linux would put it on an idle core, and

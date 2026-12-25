@@ -384,12 +384,6 @@ impl Launcher {
         self.woke.load(Ordering::Relaxed)
     }
 
-    /// How many waits its code is in, each to be woken by a failure: for tests.
-    #[cfg(test)]
-    pub(in crate::embed) fn waits_begun(&self) -> usize {
-        self.waking.lock().unwrap_or_else(PoisonError::into_inner).len()
-    }
-
     /// A task it launched failed or crashed, as `ended` says of a task under it: for tests.
     #[cfg(test)]
     pub(in crate::embed) fn task_failed(self: &Arc<Launcher>) {

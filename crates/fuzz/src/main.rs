@@ -181,8 +181,13 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let mut progress = supervise::Progress::create(progress)?;
     let planted = planted(target);
     Ok(on_big_stack(move || {
+        let mut growth = supervise::Growth::new(supervise::MOST_KILOBYTES / 2);
         for number in first..end {
             progress.note(number, targets::tally());
+            // What it keeps from each input isn't this one's: another worker goes on from here.
+            if number > first && growth.is_past() {
+                return Ok(());
+            }
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;
             if planted && number == 1 {
                 return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));

@@ -132,6 +132,33 @@ pub(crate) fn kilobytes(id: u32) -> Option<u64> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// How far a worker has grown, from what it keeps of every input it's run: the interpreter keeps
+/// each program it reads for as long as the process lives. On 2026-12-25 a worker held 4 GB after 692
+/// random programs, and the one it was on was reported as using too much memory.
+pub(crate) struct Growth {
+    /// The most it may hold before another worker takes its place.
+    most_kilobytes: u64,
+    /// When it was last asked what it holds, which takes a few milliseconds.
+    asked: Instant,
+    /// How long it is from one asking to the next.
+    apart: Duration,
+}
+
+impl Growth {
+    pub(crate) fn new(most_kilobytes: u64) -> Self {
+        Growth { most_kilobytes, asked: Instant::now(), apart: Duration::from_secs(5) }
+    }
+
+    /// Whether this process holds more than it may, asked every few seconds.
+    pub(crate) fn is_past(&mut self) -> bool {
+        if self.asked.elapsed() < self.apart {
+            return false;
+        }
+        self.asked = Instant::now();
+        kilobytes(std::process::id()).is_some_and(|held| held > self.most_kilobytes)
+    }
+}
+
 /// The descriptors a process holds open, each as its number and what it is, where that can be
 /// asked: from `/proc` on Linux and from `lsof` on macOS.
 pub(crate) fn descriptors(id: u32) -> Option<Vec<String>> {
@@ -616,7 +643,12 @@ impl Run<'_> {
             outcome.tally += tally_noted(&progress);
             let Some(failure) = failure else {
                 outcome.inputs = reached;
-                break;
+                // A worker that ended early, having grown (`Growth`), is followed by another.
+                if reached == next {
+                    break;
+                }
+                next = reached;
+                continue;
             };
             outcome.inputs = reached + 1;
             outcome.note(failure, reached, said_in(&said, heard.from(Some(reached))));
@@ -680,8 +712,19 @@ impl Heard {
 #[cfg(test)]
 mod tests {
     use super::{
-        Duration, Failure, Heard, MOST_SAID, Outcome, Progress, SAID_KEPT, cpu_time_in, said_in, tree_use,
+        Duration, Failure, Growth, Heard, Instant, MOST_SAID, Outcome, Progress, SAID_KEPT, cpu_time_in,
+        said_in, tree_use,
     };
+
+    /// A worker that's grown past what it may hold says so, once it's time to ask again. Where a
+    /// process can't be asked what it holds, as on Windows, it never does.
+    #[test]
+    fn a_worker_that_has_grown_is_past_what_it_may_hold() {
+        let growth = |most_kilobytes, apart| Growth { most_kilobytes, asked: Instant::now(), apart };
+        assert_eq!(growth(1, Duration::ZERO).is_past(), cfg!(unix));
+        assert!(!growth(u64::MAX, Duration::ZERO).is_past());
+        assert!(!growth(1, Duration::from_secs(600)).is_past(), "not asked yet");
+    }
 
     /// An input that waits on something forever, using no CPU time, is stopped as stuck while its
     /// run still has time: half the run, at most. At `STUCK` times `WAITING_TIMES`, 300 s, the run's
@@ -699,7 +742,7 @@ mod tests {
             .spawn()
             .unwrap();
         let seconds = 2;
-        let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+        let deadline = Instant::now() + Duration::from_secs(seconds);
         let limits = (super::STUCK, super::waiting_in(super::STUCK, Some(seconds)));
         let failure = super::watch_as(
             &mut child,

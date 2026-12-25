@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A program started with its output closed keeps it out of its files.** Under `program >&-`, or a service manager that closes standard output, what it printed went into the first file it created, in among the file's own text. Standard error and input did the same.
 - **Programs run a little faster where small functions can fail or read a field that holds a list, text or bytes,** as parsers do: `std.pack` reads and writes about 10% faster.
 - **`enumerate` and `zip` in a loop ask an inbox, a `Deque` or a type with its own `iter` for one item at a time,** as they do a generator. `for at, job in enumerate(inbox):` waited for the channel to close before its first round, so a loop meant to answer each message, or to `break` at one, waited forever.
 - **A `Table` can be given to whatever takes a list's items:** `sorted(units, key=...)`, `max(units, key=...)`, `min`, `sum`, `list`, `set`, `reversed`, `enumerate` and `zip`. Each passed the check, then stopped the build.

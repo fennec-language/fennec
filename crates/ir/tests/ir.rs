@@ -1408,8 +1408,46 @@ def called(tally: shared Tally, at: int):
     _4 = _3.rows
     _5 = _4[_1]
     _6 = call seen(_1)
-    builtin list.append(ref _5, _6)
-    _2.value.rows[_1] = _5
+    _7 = _2.value
+    _8 = _7.rows
+    _9 = _8[_1]
+    builtin list.append(ref _9, _6)
+    _2.value.rows[_1] = _9
+    unlock _2
+    return
+"
+    );
+}
+
+#[test]
+fn a_place_in_a_lock_goes_by_what_its_index_was() {
+    let source = "struct Tally:
+    rows = dict[int, list[str]]()
+
+def moved(ref at: int) -> str:
+    at += 1
+    return f\"{at}!\"
+
+def moving(tally: shared Tally, ref at: int):
+    lock tally as ref held:
+        held.rows[at].append(moved(ref at))
+";
+    // What's added moves the index on, so both ways go by a copy of what it was.
+    let function = printed(source, "moving").unwrap();
+    assert_eq!(
+        function.split_once("bb0:\n").unwrap().1,
+        "    _2 = _0
+    lock _2 to write
+    _7 = _1
+    _3 = _2.value
+    _4 = _3.rows
+    _5 = _4[_7]
+    _6 = call moved(_1)
+    _8 = _2.value
+    _9 = _8.rows
+    _10 = _9[_7]
+    builtin list.append(ref _10, _6)
+    _2.value.rows[_7] = _10
     unlock _2
     return
 "

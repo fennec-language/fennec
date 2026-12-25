@@ -30,9 +30,11 @@ pub(super) type WriteBack = (Place, LocalId, Option<WayIn>);
 pub(super) struct WayIn {
     locals: Vec<LocalId>,
     block: BlockId,
-    /// Where the next instruction went in the block, and how many blocks there were.
+    /// Where the next instruction went in the block, how many blocks there were, and how many
+    /// changes had been noted.
     next: usize,
     blocks: usize,
+    changes: usize,
 }
 
 /// A `shared` handle whose lock a call takes, and whether it takes it to write.
@@ -1357,7 +1359,8 @@ impl Lowering<'_> {
         let locals = self.read_way(place.local, &place.steps, span)?;
         let held = locals.last().copied().ok_or("a place with no steps")?;
         let (block, next, blocks) = (self.current, self.next_inst(), self.blocks.len());
-        let way = (from == block).then_some(WayIn { locals, block, next, blocks });
+        let changes = self.changed.len();
+        let way = (from == block).then_some(WayIn { locals, block, next, blocks, changes });
         write_backs.push((place, held, way));
         Ok(Operand::Local(held))
     }
@@ -1432,7 +1435,13 @@ impl Lowering<'_> {
                 *value = Operand::Local(again);
             }
             *held = again;
-            *way = WayIn { locals, block: self.current, next: self.next_inst(), blocks: self.blocks.len() };
+            *way = WayIn {
+                locals,
+                block: self.current,
+                next: self.next_inst(),
+                blocks: self.blocks.len(),
+                changes: self.changed.len(),
+            };
         }
         Ok(())
     }
@@ -1479,32 +1488,12 @@ impl Lowering<'_> {
     }
 
     /// Whether every step on the way to a place still holds what was read there, so the way back
-    /// can go through the same locals: nothing since could have changed what they were read from. A
-    /// call given that is taken to change it. No other task can: a place is only changed through a
-    /// `shared` value while its lock is held here, and reaching it another way then ends the program.
+    /// can go through the same locals: nothing since has changed what it's reached from. Its indexes
+    /// are what they were, as `places_as_read` has them. No other task can change it: a place is only
+    /// changed through a `shared` value while its lock is held here, and reaching it another way then
+    /// ends the program.
     fn still_holds(&self, place: &Place, way: &WayIn) -> bool {
-        let on_the_way = way.locals.split_last().map_or(&[][..], |(_, before)| before);
-        let indexes = place.steps.iter().filter_map(|step| match step {
-            Step::Index(Operand::Local(index)) => Some(*index),
-            _ => None,
-        });
-        let steady: HashSet<LocalId> =
-            indexes.chain(on_the_way.iter().copied()).chain([place.local]).collect();
-        let read_in = self.blocks.get(way.block.0).and_then(|block| block.insts.get(way.next..));
-        let since = self.blocks.get(way.blocks..).unwrap_or_default().iter().flat_map(|block| &block.insts);
-        let changes = |inst: &Inst| {
-            let given: &[Operand] = match &inst.kind {
-                InstKind::Call { args, .. } => args,
-                InstKind::Builtin { args, changes: true, .. } => args.get(..1).unwrap_or_default(),
-                InstKind::SetField { object, .. } | InstKind::SetIndex { object, .. } => {
-                    return steady.contains(object);
-                }
-                _ => &[],
-            };
-            inst.kind.dest().is_some_and(|dest| steady.contains(&dest))
-                || given.iter().any(|arg| matches!(arg, Operand::Local(local) if steady.contains(local)))
-        };
-        read_in.is_some_and(|read_in| !read_in.iter().chain(since).any(changes))
+        self.changed.get(way.changes..).is_some_and(|since| !since.contains(&place.local))
     }
 
     /// The locals written since an instruction in the block being lowered, if it's only reads of

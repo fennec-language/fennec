@@ -913,8 +913,23 @@ impl<'c> FnCx<'c> {
     /// Says a value doesn't fit where it goes, with what a function by name takes and gives back
     /// rather than only that it's a function.
     pub(crate) fn mismatched(&mut self, what: &str, expected: &Type, actual: &Type, span: Span) {
+        if self.holds_refused_items(actual) {
+            return;
+        }
         let actual = self.checker.with_function_types(actual);
         self.error(crate::messages::mismatch(what, expected, &actual, span));
+    }
+
+    /// Whether this is a list, set or dict of items that were refused, as `[1, "a"]` says it mixes
+    /// an int and a str: what it holds isn't known, so that it doesn't fit says nothing more.
+    pub(crate) fn holds_refused_items(&self, ty: &Type) -> bool {
+        let refused = |ty: &Type| self.checker.settled(ty) == Type::Unknown;
+        self.reported > 0
+            && match self.checker.settled(ty) {
+                Type::List(item) | Type::Set(item) => refused(&item),
+                Type::Dict(key, value) => refused(&key) || refused(&value),
+                _ => false,
+            }
     }
 
     /// An expression's type, without reporting anything about it. What's inside it may be looked at
@@ -1557,8 +1572,9 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    /// Where paths meet: each name holds what it held on any of them, and a source has lent only
-    /// if it did on every one.
+    /// Where paths meet: each name holds what it held on any of them, as one given that would, and a
+    /// source has lent only if it did on every one. A `(str | int)?` that's `None` on one path and a
+    /// `str` on the other is still a `(str | int)?`, not a `str?`.
     pub(crate) fn merge(&mut self, paths: &[Snapshot]) {
         let Some((first, rest)) = paths.split_first() else { return };
         let bindings = self.scopes.iter_mut().flat_map(|scope| scope.bindings.iter_mut());
@@ -1567,7 +1583,10 @@ impl<'c> FnCx<'c> {
             for other in rest.iter().filter_map(|path| path.types.get(at)) {
                 if *merged != *other {
                     let joined = self.checker.join(&merged, other);
-                    merged = Cow::Owned(joined.unwrap_or_else(|| binding.declared.clone()));
+                    merged = Cow::Owned(match joined {
+                        Some(joined) => self.checker.held_as(&binding.declared, joined),
+                        None => binding.declared.clone(),
+                    });
                 }
             }
             if binding.ty != *merged {

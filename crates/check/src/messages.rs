@@ -790,10 +790,53 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         (Type::Generic(wanted, held), given) if wanted == "Secret" && held.first() == Some(given) => {
             diagnostic.with_help("make a `Secret` of it, as `Secret.of(text)`")
         }
+        (wanted, given) if let Some(help) = member_said_first(wanted, given) => diagnostic.with_help(help),
         _ => match another_collection(expected, actual).or_else(|| another_kind(expected, actual)) {
             Some(help) => diagnostic.with_help(help),
             None => diagnostic,
         },
+    }
+}
+
+/// What to do with a list, set or dict of narrower items given where a union with a wider one goes,
+/// as a `list[int]` where a `bool | list[int | str]` goes: only what's one of a union's types goes
+/// there, but a name declared with the wider type takes it.
+pub(crate) fn member_said_first(expected: &Type, actual: &Type) -> Option<String> {
+    let Type::Union(members) = expected.without_none() else { return None };
+    let (name, same): (_, fn(&Type) -> bool) = match actual {
+        Type::List(_) => ("items", |ty| matches!(ty, Type::List(_))),
+        Type::Set(_) => ("seen", |ty| matches!(ty, Type::Set(_))),
+        Type::Dict(..) => ("rows", |ty| matches!(ty, Type::Dict(..))),
+        _ => return None,
+    };
+    let mut alike = members.iter().filter(|member| same(member));
+    let (Some(member), None) = (alike.next(), alike.next()) else { return None };
+    let fits = match (member, actual) {
+        (Type::List(wanted), Type::List(given)) | (Type::Set(wanted), Type::Set(given)) => {
+            widens(wanted, given)
+        }
+        (Type::Dict(key, wanted), Type::Dict(held, given)) => widens(key, held) && widens(wanted, given),
+        _ => false,
+    };
+    fits.then(|| {
+        format!(
+            "what goes where a union does is one of its types: give this a name with that type first, as \
+             `{name}: {member} = ...`, and give that name here"
+        )
+    })
+}
+
+/// Whether a value of type `given` goes where `wanted` does by being one of its types or by being
+/// there at all, or isn't known yet.
+fn widens(wanted: &Type, given: &Type) -> bool {
+    match wanted {
+        _ if wanted == given || !given.is_known() => true,
+        Type::Optional(inner) => *given == Type::None || widens(inner, given),
+        Type::Union(members) => match given {
+            Type::Union(others) => others.iter().all(|other| members.contains(other)),
+            given => members.contains(given),
+        },
+        _ => false,
     }
 }
 

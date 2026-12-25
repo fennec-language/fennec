@@ -1,0 +1,177 @@
+# Items of a list given back to that same list, a dict's to other keys of it, and fields set from themselves or
+# from another value's, where taking one out to change it instead of holding it would free it twice.
+
+from std.collections import Table
+
+enum Case:
+    One(items: list[str])
+    Two(name: str, at: int)
+    Nil
+
+struct Inner:
+    values: list[int]
+    tag: str
+
+struct Held:
+    name: str
+    inner: Inner
+    spare: list[str]?
+    case: Case
+    case_words: list[str]
+
+def held(tag: str) -> Held:
+    return Held(
+        name=f"held {tag} by a name",
+        inner=Inner(values=[len(tag), 7], tag=f"tag {tag}"),
+        spare=[f"spare {tag}"],
+        case=.One([f"one {tag}"]),
+        case_words=[tag],
+    )
+
+def within[T](ref items: list[T], turns: int):
+    for turn in range(turns):
+        items.append(items[0])
+        items[-1] = items[turn % 2]
+        items[0] = items[-1]
+        items.insert(1, items[-1])
+        items.extend([items[1], items[0]])
+        items[1] = items[1]
+        _ = items.pop(0)
+
+def by_key[T](ref items: dict[str, T], keys: list[str]):
+    for at, key in enumerate(keys):
+        last = keys[at - 1]
+        if key in items and last in items:
+            items[key] = items[last]
+            items[last] = items[key]
+            items[f"{key}{last}"] = items[key]
+            items[key] = items[key]
+
+def fields(ref one: Held, other: Held, turns: int):
+    for turn in range(turns):
+        one.inner = one.inner
+        one.inner.values.append(turn)
+        one.name = one.inner.tag if turn % 2 == 0 else other.name
+        one.inner.tag = one.name
+        one.spare = one.spare if turn < 2 else other.spare
+        one.case = other.case if turn == 1 else one.case
+        one.inner = Inner(values=one.inner.values, tag=one.inner.tag + "!")
+
+def seen(items: list[Case], limit: int) -> int:
+    mut total = 0
+    mut kept = items
+    for at, one in enumerate(items):
+        match one:
+            case .One(names) if len(names) < limit:
+                kept[at] = kept[0]
+                total += len(names)
+            case .Two(name, count):
+                kept.append(kept[at])
+                total += len(name) + count
+            case _: kept[0] = kept[-1]
+    return total + len(kept)
+
+def lent(ref items: list[str]) -> with list[str]:
+    lend items
+
+def swapped_with_itself(turn: int, stdout: Stdout):
+    mut inner = Inner(values=[1, turn], tag="kept")
+    mut two: array[list[str], 2] = [[f"name {turn}"], ["other", "names"]]
+    two, inner = two, inner
+    for name in two[0]:
+        stdout.print(name)
+    two[0], two[1] = two[1], two[0]
+    for name in two[0]:
+        stdout.print(name)
+    stdout.print(inner, two)
+
+def first_of[T](ref given: list[T], value: T) -> T?:
+    old = given[0]
+    if len(given) > 5:
+        given[0] = value
+    return old
+
+def gone_over(turn: int, stdout: Stdout):
+    values = [1, turn]
+    mut inner = Inner(values=values, tag="gone over")
+    stdout.print(values)
+    mut two: array[list[str], 2] = [[f"name {turn}"], ["other"]]
+    if turn % 2 == 0:
+        _ = first_of(ref two[1], f"w{turn}")
+    two, inner = two, inner
+    for name in two[0]:
+        stdout.print(name)
+    stdout.print(inner, two)
+
+def left_early(ref case_now: Case, turn: int, stdout: Stdout) -> int:
+    mut words = ["w1", f"w{turn}"]
+    mut many = [held("early")]
+    if turn > 1: return len(words)
+    with lent(ref many[0].case_words) as ref lent_now:
+        match case_now:
+            case .One(ref names):
+                for ref name in words:
+                    if turn > 0: continue
+                    name += "!"
+                names.append(words[0])
+            case .Two(ref name, _): name += "?"
+            case .Nil: lent_now.append("nil")
+    stdout.print(words, many)
+    return len(many)
+
+def main(stdout: Stdout):
+    for turn in range(3):
+        swapped_with_itself(turn, stdout)
+        gone_over(turn, stdout)
+        mut now: Case = .Two("two", turn)
+        if turn == 0:
+            now = .One([f"one {turn}"])
+        stdout.print(left_early(ref now, turn, stdout), now)
+    mut names = ["the first of the names", "the second of the names"]
+    within(ref names, 3)
+    stdout.print(names)
+    mut rows = [[1, 2], [3]]
+    within(ref rows, 2)
+    rows[0].append(9)
+    stdout.print(rows)
+    mut cases: list[Case] = [.One(["a", "b"]), .Two("two", 2), .Nil]
+    within(ref cases, 2)
+    stdout.print(cases, seen(cases, 3))
+    mut maybe: list[list[int]?] = [[1], None]
+    within(ref maybe, 2)
+    stdout.print(maybe)
+    mut mixed: list[int | str | list[int]] = [f"text {len(rows)}", [4, 5], 6]
+    within(ref mixed, 2)
+    stdout.print(mixed)
+    mut pairs = [("a pair", [1]), ("another", [2, 3])]
+    within(ref pairs, 2)
+    stdout.print(pairs)
+    mut many = [held("a"), held("bb")]
+    within(ref many, 1)
+    for ref one in many:
+        fields(ref one, held("other"), 3)
+        one.inner = one.inner
+    fields(ref many[0], many[1], 3)
+    stdout.print(many)
+    mut found = {"a": held("in a"), "b": held("in b")}
+    for _, ref one in found.items():
+        one.inner = one.inner
+        cases.append(cases[0])
+        fields(ref one, held("found"), 2)
+    by_key(ref found, ["a", "b", "a"])
+    mut shelf = Table[Held]()
+    _ = shelf.add(held("on a shelf"))
+    _ = shelf.add(held("beside it"))
+    for ref one in shelf:
+        one.spare = found["a"].spare
+        for at, name in enumerate(names):
+            one.inner.values.append(at + len(name))
+    for ref one in shelf:
+        one.case = many[0].case
+        one.inner = many[-1].inner
+    stdout.print([one for one in shelf])
+    stdout.print(found)
+    mut lists = {"x": ["text x"], "y": ["text y", "z"]}
+    by_key(ref lists, ["x", "y", "none", "x"])
+    lists["x"].append("more")
+    stdout.print(lists)

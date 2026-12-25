@@ -563,8 +563,9 @@ impl Lowering<'_> {
 
     /// A tuple read item by item as the tuple the checker narrowed it to, each item narrowed as a
     /// value is: an optional item it knows holds something read out of it, a union item it knows
-    /// is one member read as that member, as `(int, Circle)` from `(int, Shape)`, and a tuple
-    /// item the same way. The rest are as they are.
+    /// is one member read as that member, as `(int, Circle)` from `(int, Shape)`, a union item it
+    /// knows is one of some of them remade as that union, since the tuple's type says what each
+    /// item is held as, and a tuple item the same way. The rest are as they are.
     fn tuple_narrowed(
         &mut self,
         value: &Operand,
@@ -580,7 +581,10 @@ impl Lowering<'_> {
                 wanted if held == wanted => item,
                 // One known to hold nothing is the `None` a `(None, int)` is made of.
                 Type::None => self.coerce(item, wanted, span)?,
-                wanted => self.narrowed_as(item, (held, wanted.clone()), span)?,
+                wanted => {
+                    let item = self.narrowed_as(item, (held, wanted.clone()), span)?;
+                    if matches!(wanted, Type::Union(_)) { self.coerce(item, wanted, span)? } else { item }
+                }
             });
         }
         let dest = self.temporary(Type::Tuple(wanted.to_vec()));

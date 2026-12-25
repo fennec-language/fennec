@@ -303,18 +303,7 @@ fn linked_unwinding(executable: &Path) -> BTreeMap<u64, u32> {
         .output()
         .unwrap();
     let printed = String::from_utf8_lossy(&said.stdout);
-    let mut found = BTreeMap::new();
-    for line in printed.lines() {
-        let Some(rest) = line.split("function offset=0x").nth(1) else { continue };
-        let Some((offset, rest)) = rest.split_once(',') else { continue };
-        let Some(encoding) = rest.split("]=0x").nth(1) else { continue };
-        let (Ok(offset), Ok(encoding)) =
-            (u64::from_str_radix(offset, 16), u32::from_str_radix(encoding.trim(), 16))
-        else {
-            continue;
-        };
-        found.insert(0x1_0000_0000 + offset, encoding);
-    }
+    let found = printed_unwinding(&printed);
     assert!(
         said.status.success() && !found.is_empty(),
         "no unwind entries in {}: llvm-objdump ended with {} and said:\n{printed}{}",
@@ -323,6 +312,36 @@ fn linked_unwinding(executable: &Path) -> BTreeMap<u64, u32> {
         String::from_utf8_lossy(&said.stderr)
     );
     found
+}
+
+/// The unwind entries `llvm-objdump` printed. The linker writes each page of its table in the form
+/// that takes less room: with each entry's encoding in it, printed `encoding=0x…`, or with a place
+/// in a list of encodings, printed `encoding[3]=0x…`.
+fn printed_unwinding(printed: &str) -> BTreeMap<u64, u32> {
+    let mut found = BTreeMap::new();
+    for line in printed.lines() {
+        let Some((_, entry)) = line.split_once("function offset=0x") else { continue };
+        // A line without one says where a page is.
+        let Some((offset, encoding)) = entry.split_once(", encoding") else { continue };
+        let Some((_, encoding)) = encoding.split_once("=0x") else { continue };
+        let offset = u64::from_str_radix(offset, 16).unwrap();
+        let encoding = u32::from_str_radix(encoding.trim(), 16).unwrap();
+        found.insert(0x1_0000_0000 + offset, encoding);
+    }
+    found
+}
+
+#[test]
+fn unwind_entries_are_read_in_both_forms_the_linker_writes() {
+    let printed = "  Top level indices: (count = 2)
+    [0]: function offset=0x00000418, 2nd level page offset=0x00000230, LSDA offset=0x00000230
+  Second level indices:
+    Second level index[0]: offset in section=0x00000230, base function offset=0x00000418
+      [0]: function offset=0x00000418, encoding[3]=0x04000001
+      [1]: function offset=0x0000042c, encoding=0x03003e68
+";
+    let read = printed_unwinding(printed);
+    assert_eq!(read, BTreeMap::from([(0x1_0000_0418, 0x0400_0001), (0x1_0000_042c, 0x0300_3e68)]));
 }
 
 /// How much of a program was compared.

@@ -1,0 +1,43 @@
+diff --git a/crates/runtime/src/lib.rs b/crates/runtime/src/lib.rs
+index 2ed7e5dc1..903d95fcb 100644
+--- a/crates/runtime/src/lib.rs
++++ b/crates/runtime/src/lib.rs
+@@ -247,7 +247,28 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
+ /// for an address sanitizer to watch.
+ #[cfg(not(feature = "sanitize"))]
+ #[global_allocator]
+-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
++static ALLOCATOR: Spread = Spread;
++
++struct Spread;
++static SPREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++unsafe extern "C" { fn mi_zalloc_aligned_at(size: usize, alignment: usize, offset: usize) -> *mut u8; }
++unsafe impl std::alloc::GlobalAlloc for Spread {
++    #[inline]
++    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 { unsafe { mimalloc::MiMalloc.alloc(layout) } }
++    #[inline]
++    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
++        if layout.size() >= 16 << 10 && SPREAD.load(std::sync::atomic::Ordering::Relaxed) {
++            let at = NEXT.fetch_add(17 * 64, std::sync::atomic::Ordering::Relaxed) & 4095;
++            return unsafe { mi_zalloc_aligned_at(layout.size(), 4096, 4096 - at) };
++        }
++        unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) }
++    }
++    #[inline]
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) { unsafe { mimalloc::MiMalloc.dealloc(ptr, layout) } }
++    #[inline]
++    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new: usize) -> *mut u8 { unsafe { mimalloc::MiMalloc.realloc(ptr, layout, new) } }
++}
+ 
+ #[cfg(not(feature = "sanitize"))]
+ unsafe extern "C" {
+@@ -648,6 +669,8 @@ export! {
+ /// anything is allocated.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn fennec_aot_start() {
++    unsafe extern "C" { fn getenv(name: *const std::ffi::c_char) -> *const std::ffi::c_char; }
++    if !unsafe { getenv(c"FN_SPREAD".as_ptr()) }.is_null() { SPREAD.store(true, std::sync::atomic::Ordering::Relaxed); }
+     #[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+     start_in_small_pages();
+ }

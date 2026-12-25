@@ -1455,7 +1455,11 @@ impl Lowering<'_> {
     fn read_meanwhile(&self, place: &Place, held: LocalId, (way, ways): (&WayIn, &HashSet<LocalId>)) -> bool {
         let read_in = self.blocks.get(way.block.0).and_then(|block| block.insts.get(way.next..));
         let since = self.blocks.get(way.blocks..).unwrap_or_default().iter().flat_map(|block| &block.insts);
-        let mut meanwhile = way.block != self.current;
+        // In a lock's body the way starts at its handle, and a backend takes what's changed out
+        // only right where it's read: a failure between would have to put it back.
+        let locked = self.locked_already(&Operand::Local(place.local));
+        let mut meanwhile =
+            way.block != self.current || (locked && read_in.is_some_and(|read| !read.is_empty()));
         for inst in read_in.unwrap_or_default().iter().chain(since) {
             let reads = crate::costs::inst_reads(&inst.kind);
             if reads.contains(&held) {
@@ -1477,11 +1481,12 @@ impl Lowering<'_> {
     /// Whether every step on the way to a place still holds what was read there, so the way back
     /// can go through the same locals: nothing since could have changed what they were read from. A
     /// call given that is taken to change it, and one can change what's in a `shared` value whatever
-    /// it's given.
+    /// it's given, unless its lock is held here: reaching it another way then ends the program.
     fn still_holds(&self, place: &Place, way: &WayIn) -> bool {
         let mut ty = self.local_type(place.local);
-        for step in &place.steps {
-            if self.context.is_handle(&ty) {
+        let locked = self.locked_already(&Operand::Local(place.local));
+        for (at, step) in place.steps.iter().enumerate() {
+            if self.context.is_handle(&ty) && !(at == 0 && locked) {
                 return false;
             }
             let Ok(held) = self.step_type(&ty, step) else { return false };

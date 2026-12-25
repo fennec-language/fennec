@@ -918,8 +918,13 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// `assert cond`. One that compares two values says what they were when it fails.
+    /// `assert cond`. One that compares two values says what they were when it fails, and one of two
+    /// joined with `and` which it was that didn't hold.
     pub(super) fn assert(&mut self, cond: &Expr) -> Lowered<()> {
+        if let Some((first, second)) = cond.both_asserted() {
+            self.assert(first)?;
+            return self.assert(second);
+        }
         let span = cond.span;
         if let Some((value, pattern)) = cond.asserted_failure() {
             return self.assert_fails(value, pattern, span);

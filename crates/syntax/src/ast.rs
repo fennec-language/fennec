@@ -976,6 +976,15 @@ impl Expr {
         }
     }
 
+    /// The two sides of `assert low < 2 and high < 10`, each asserted on its own, so a failure says
+    /// which one didn't hold and what it compared. `1 < count < 5` is two as well, unless what's in
+    /// its middle has to be worked out just once.
+    #[must_use]
+    pub fn both_asserted(&self) -> Option<(&Expr, &Expr)> {
+        let ExprKind::Binary { op: BinOp::And, lhs, rhs } = &self.kind else { return None };
+        self.chained_middle().is_none().then_some((lhs, rhs))
+    }
+
     /// What `assert value fails Pattern` checks, when this is what one parsed to: a `match` with one
     /// case and nothing in it.
     pub fn asserted_failure(&self) -> Option<(&Expr, &Pattern)> {

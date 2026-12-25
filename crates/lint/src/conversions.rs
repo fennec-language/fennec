@@ -152,7 +152,8 @@ pub(crate) fn of(module: &Module, sources: &Sources, types: &Types<'_>) -> Vec<L
         let same = types.get(&(value.span.start, value.span.end)).is_some_and(|ty| gives(&name, ty));
         let in_fstring = name == "str" && shown.contains(&(call.start, call.end));
         let message = if same {
-            format!("this is a {name} already")
+            let article = if fennec_check::starts_with_a_vowel_sound(&name) { "an" } else { "a" };
+            format!("this is {article} {name} already")
         } else if in_fstring {
             "an f-string shows any value as `str` does".to_owned()
         } else {

@@ -263,6 +263,21 @@ impl Sources {
             let rest = line.strip_prefix("def ")?;
             words(rest).or_else(|| rest.split_once('(').map(|(operator, _)| operator.trim().to_owned()))
         };
+        // A test's body is named as the test, as `test "its name"`, whatever it's given and wherever
+        // its body starts.
+        let tested = |line: &str| -> Option<String> {
+            let name = line.strip_prefix("test \"")?;
+            let mut escaped = false;
+            let end = name.find(|c| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            })?;
+            Some(format!("test \"{}\"", name.get(..end)?))
+        };
+        if let Some(test) = tested(here) {
+            return Some(test);
+        }
         // A failure at a `def`'s own line, like a function's whole span, is in that function.
         let mut function = called(here.trim_start().strip_prefix("export ").unwrap_or(here.trim_start()));
         if function.is_some() {
@@ -282,11 +297,10 @@ impl Sources {
             }
             indent = this;
             let written = written.strip_prefix("export ").unwrap_or(written);
-            // A test's body is named as the test, as `test "its name"`.
             if function.is_none()
-                && let Some(test) = written.strip_prefix("test ").and_then(|rest| rest.strip_suffix(':'))
+                && let Some(test) = tested(written)
             {
-                return Some(format!("test {test}"));
+                return Some(test);
             }
             match &function {
                 None => function = called(written),

@@ -118,7 +118,8 @@ def main(env: Env, stdout: Stdout):
     )?;
     let new = dir.join("new.log");
     let over = dir.join("over.log");
-    std::fs::write(&over, "anyone could read this")?;
+    // An earlier recording: only one of those, or an empty file, may be written over.
+    std::fs::write(&over, "FENREP, which anyone could read")?;
     std::fs::set_permissions(&over, std::fs::Permissions::from_mode(0o644))?;
     for log in [&new, &over] {
         let recorded = outcome(

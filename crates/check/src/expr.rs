@@ -2180,6 +2180,33 @@ impl FnCx<'_> {
         self.error(Diagnostic::new(message, value.span).with_help(help));
     }
 
+    /// Reports `find(name) else 0 == 5`, whose default is `0 == 5`, where what it's compared with was
+    /// meant to follow the whole.
+    fn default_takes_the_rest(
+        &mut self,
+        (value, default): (&Expr, &Expr),
+        sides: &[Type; 2],
+        span: Span,
+    ) -> bool {
+        let ExprKind::Binary { op, lhs, rhs } = &default.kind else { return false };
+        let [given, default_gives] = sides;
+        let compares = *default_gives == Type::Bool && !matches!(op, BinOp::And | BinOp::Or);
+        let known = self.checker.settled(given).is_known();
+        if !compares || !known || self.checker.join_all(sides).is_some() {
+            return false;
+        }
+        let text = |expr: &Expr| fennec_syntax::short_text(expr).unwrap_or_else(|| "...".to_owned());
+        let help = format!(
+            "all that follows `else` is its default: put brackets round the rest, as `({} else {}) {} {}`",
+            text(value),
+            text(lhs),
+            op.symbol(),
+            text(rhs)
+        );
+        self.error(Diagnostic::new("this `else` gives the answer of a comparison", span).with_help(help));
+        true
+    }
+
     /// What an `else` or `except` gives: what's inside the value on its left and what's given in its
     /// place, which have to fit together.
     fn else_sides(
@@ -2192,6 +2219,9 @@ impl FnCx<'_> {
         let what =
             if except { "the call and this `except` give" } else { "the two sides of this `else` give" };
         self.whole_items(&[value, default], &mut sides);
+        if self.default_takes_the_rest((value, default), &sides, span) {
+            return Type::Bool;
+        }
         // A block's last line is a value of its own, inside what's written here.
         let items = if default.else_block().is_none() { vec![value, default] } else { Vec::new() };
         self.join_written(&items, &sides, span, what)

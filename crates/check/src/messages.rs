@@ -143,6 +143,7 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
         match &expr.kind {
             ExprKind::Binary { lhs, rhs, .. } => in_brackets.extend([lhs.span, rhs.span]),
             ExprKind::Unary { expr: held, .. }
+            | ExprKind::Call { callee: held, .. }
             | ExprKind::Try { value: held, .. }
             | ExprKind::Attr { object: held, .. }
             | ExprKind::Index { object: held, .. }
@@ -365,6 +366,10 @@ pub(crate) fn not_bool(
     if keyword == "assert" && matches!(ty, Type::Tuple(_)) {
         return said.with_help("an `assert` takes one thing and no message: write `assert count == 3`, which shows the values in it when it fails");
     }
+    // `if ready is not None:` is true for a `ready` that's False.
+    if matches!(ty, Type::Optional(held) if **held == Type::Bool) {
+        return maybe_bool(said, cond);
+    }
     // Said with what's tested, as `len(items) > 0`, with the change that writes it.
     // `if None:` has nothing to test, so it's told both ways to write one.
     let written = fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, ExprKind::None));
@@ -392,6 +397,29 @@ pub(crate) fn not_bool(
         }
         None => said.with_help(format!("Fennec has no truthiness: write `{test}`")),
     }
+}
+
+/// `said`, that `cond` is no bool, for one that's a bool or None: the default that makes it one.
+/// Under a `not` it's in brackets, and `with_nones_named` puts them in the other places.
+fn maybe_bool(said: Diagnostic, cond: &fennec_syntax::Expr) -> Diagnostic {
+    let Some(shown) = fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, ExprKind::Cond { .. }))
+    else {
+        return said.with_help("it might be None: give a default with `else`, as `(... else False)`");
+    };
+    let default = format!("{shown} else False");
+    let whole = said.span == cond.span;
+    let written = if whole { default } else { format!("({default})") };
+    let said = said.with_help(format!("it might be None: give a default, as `{written}`"));
+    let end = Span { start: cond.span.end, end: cond.span.end };
+    let mut edits = vec![fennec_syntax::Edit { span: end, text: " else False".to_owned() }];
+    if !whole {
+        let start = Span { start: cond.span.start, end: cond.span.start };
+        edits = vec![
+            fennec_syntax::Edit { span: start, text: "(".to_owned() },
+            fennec_syntax::Edit { span: end, text: " else False)".to_owned() },
+        ];
+    }
+    said.with_hint_edits(format!("write `{written}`"), edits)
 }
 
 /// How Fennec formats text, for Python's `%` and `.format()`.
@@ -634,6 +662,11 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                     fennec_syntax::Edit { span: Span { start: span.end, end: span.end }, text: ")".to_owned() },
                 ],
             ),
+        (Type::List(wanted), Type::List(given)) if given.maybe_none() && !wanted.maybe_none() => {
+            diagnostic.with_help(
+                "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`",
+            )
+        }
         (Type::List(wanted), Type::List(given)) if **wanted == Type::Int && matches!(**given, Type::Sized(_)) => {
             diagnostic.with_help("make each an int, as `[int(each) for each in items]`")
         }

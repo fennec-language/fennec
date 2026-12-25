@@ -1755,6 +1755,135 @@ def main(stdout: Stdout):
     }
 }
 
+/// `1 + risky() except why:`: the call in it is what can fail, so it's told to go on a line of its
+/// own, and not to add a `?`, after which the `except` would have nothing to handle.
+#[test]
+fn an_except_after_an_operator_says_which_call_it_handles() {
+    let program = |line: &str| {
+        format!(
+            "
+def risky(at: int) -> int fails InvalidValue:
+    if at == 0: fail InvalidValue(\"zero\")
+    return at
+
+def main(stdout: Stdout) fails InvalidValue:
+    {line}
+    stdout.print(total)
+"
+        )
+    };
+    for (line, call) in [
+        ("total = 1 + risky(1) except InvalidValue(): return", "risky(1)"),
+        ("total = -risky(2) except InvalidValue(): return", "risky(2)"),
+        ("total = risky(3)? + 2 * risky(4) except InvalidValue(): return", "risky(4)"),
+    ] {
+        let help = format!(
+            "`{call}` in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+        );
+        assert_eq!(helps(&program(line)), [help], "{line}");
+    }
+}
+
+/// What's passed with `ref` is changed where it is, so no advice to convert it, or to give a
+/// default, could be followed: either makes a new value.
+#[test]
+fn what_is_passed_with_ref_is_never_told_to_be_converted() {
+    let program = r#"
+struct Box:
+    size: int?
+
+def grow(ref size: float):
+    size += 1
+
+def more(ref size: int):
+    size += 1
+
+def add(ref sizes: list[int]):
+    sizes.append(1)
+
+def main(stdout: Stdout):
+    mut speed = 3
+    grow(ref speed)
+    mut box = Box(size=1)
+    more(ref box.size)
+    mut every: list[int?] = [None]
+    more(ref every[0])
+    add(ref every)
+    mut words = ["one"]
+    more(ref words[0])
+    stdout.print(speed, box, every, words)
+"#;
+    let in_place = "`ref` changes a value where it is, so it can't be converted on the way: ";
+    assert_eq!(
+        helps(program),
+        [
+            format!("{in_place}make `speed` a float where it's declared, or pass a name that holds a float"),
+            "check it first, as `if box.size is not None:`".to_owned(),
+            "give it a name, as `ref found = every[0]`, and check that with `if found is not None:`"
+                .to_owned(),
+            format!(
+                "{in_place}make `every` a list[int] where it's declared, or pass a name that holds a list[int]"
+            ),
+            format!("{in_place}pass a name that holds an int"),
+        ]
+    );
+    // Neither can a `?` after it, nor a generic type made to hold another type.
+    let program = r#"
+from std.collections import Deque
+
+def made() -> int fails InvalidValue:
+    return int.parse("1")?
+
+def more(ref size: int):
+    size += 1
+
+def refill(ref counts: Deque[int]):
+    counts.append(1)
+
+def main(stdout: Stdout):
+    mut got = made()
+    more(ref got)
+    mut words = Deque[str]()
+    refill(ref words)
+    stdout.print(words)
+"#;
+    assert_eq!(
+        helps(program),
+        [
+            "handle the failure where the value is made, with `?` or `except why:`, so that what's passed with `ref` is the value alone",
+            "a generic type's arguments have to be the same on both sides, since a `shared` value or a channel's end is one value, read and written through every name for it: make both a Deque[int], or both a Deque[str]",
+        ]
+    );
+}
+
+/// What a program is sent and what a request sends are text or bytes, and what's neither is told
+/// what each is for.
+#[test]
+fn what_a_program_reads_and_a_request_sends_is_text_or_bytes() {
+    let program = |given: &str| {
+        format!(
+            "
+def main(process: Process, net: Net, stdout: Stdout):
+    ran = process.run(\"cat\", [], input={given}) except why: return stdout.print(why)
+    sent = net.post(\"http://localhost\", body={given}) except why: return stdout.print(why)
+    stdout.print(ran, sent)
+"
+        )
+    };
+    for fine in ["\"text\"", "\"text\".encode()"] {
+        assert_eq!(problems(&program(fine)), [""; 0], "{fine}");
+    }
+    assert_eq!(
+        helps(&program("3")),
+        [
+            "`input=` is what the program reads from its standard input, as a `str` or `bytes`",
+            "a request sends `bytes`, or a `str` as its UTF-8 bytes",
+        ]
+    );
+    // A misspelt name is told once.
+    assert_eq!(problems(&program("texxt")).len(), 2);
+}
+
 /// The values of a `t"..."` that have no one type are said to be a t-string's, not a list's, and
 /// only where something could take them.
 #[test]

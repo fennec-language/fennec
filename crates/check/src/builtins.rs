@@ -1583,9 +1583,15 @@ impl FnCx<'_> {
             );
             return Type::Unknown;
         };
-        let ty = self.arg_value(copied, &[]);
+        let mut ty = self.arg_value(copied, &[]);
         if args.iter().any(|arg| arg.is_mut) {
             self.error(needless_mut("copy", span));
+        }
+        if let Type::Optional(held) = &ty
+            && held.type_name().is_some()
+        {
+            self.error(crate::messages::might_be_none(copied.value.span));
+            ty = (**held).clone();
         }
         let Some(type_name) = ty.type_name() else {
             for arg in changes {
@@ -1594,7 +1600,7 @@ impl FnCx<'_> {
             if ty.is_known() {
                 let message = format!("`copy` with fields copies a struct, but this is {}", a(&ty));
                 let help = "write the new value itself, as `count = 5`: `copy` with fields is for structs, as `copy(point, x=1)`";
-                self.error(Diagnostic::new(message, span).with_help(help));
+                self.error(Diagnostic::new(message, copied.value.span).with_help(help));
             }
             return ty;
         };

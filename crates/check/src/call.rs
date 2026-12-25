@@ -158,15 +158,7 @@ impl FnCx<'_> {
                 self.ignore_args(args);
                 Type::Unknown
             }
-            other => {
-                let message = format!("{} can't be called", a(&other));
-                let help = match &other {
-                    // `work: ()`, for a function that takes and gives back nothing.
-                    Type::Tuple(items) if items.is_empty() => crate::messages::NOTHING_HELP,
-                    _ => "only a function can be called: take the `(...)` off to use the value as it is",
-                };
-                self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
-            }
+            other => self.not_a_function(&other, callee, args),
         };
         // A nested function can put what it reads into a place it's given with `ref`.
         for arg in args.iter().filter(|arg| arg.is_mut) {
@@ -639,12 +631,14 @@ impl FnCx<'_> {
                 *slot = true;
             }
             self.check_mut_arg(function, param, arg, params);
-            self.check_arg(param, &ty, arg.value.span);
             if param.is_mut && arg.is_mut {
+                self.check_ref_arg(param, &ty, &arg.value);
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
                 let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
+            } else {
+                self.check_arg(param, &ty, arg.value.span);
             }
         }
         // An argument with a misspelled name is most likely the missing one.
@@ -839,6 +833,51 @@ impl FnCx<'_> {
             let said = if unnamed(param) { param.name.clone() } else { format!("`{}`", param.name) };
             self.mismatched(&said, &expected, actual, span);
         }
+    }
+
+    /// A call of `callee`, a value of type `ty`, which isn't a function, or might be None.
+    fn not_a_function(&mut self, ty: &Type, callee: &Expr, args: &[Arg]) -> Type {
+        if matches!(ty, Type::Optional(held) if matches!(**held, Type::Function(_) | Type::Arrow(..))) {
+            return self.unusable(crate::messages::might_be_none(callee.span), args);
+        }
+        let help = match ty {
+            // `work: ()`, for a function that takes and gives back nothing.
+            Type::Tuple(items) if items.is_empty() => crate::messages::NOTHING_HELP,
+            _ => "only a function can be called: take the `(...)` off to use the value as it is",
+        };
+        let message = format!("{} can't be called", a(ty));
+        self.unusable(Diagnostic::new(message, callee.span).with_help(help), args)
+    }
+
+    /// `check_arg`, for what's passed with `ref`: a place that's changed where it is, which a
+    /// conversion or an `else` would make a new value of, and `ref float(speed)` can't be passed.
+    fn check_ref_arg(&mut self, param: &ParamType, actual: &Type, place: &Expr) {
+        let said = self.checker.diagnostics.len();
+        self.check_arg(param, actual, place.span);
+        let expected = self.checker.settled(&param.ty);
+        let actual = self.checker.settled(actual);
+        let same_kind =
+            matches!((&expected, &actual), (Type::Generic(one, _), Type::Generic(other, _)) if one == other);
+        if same_kind {
+            return;
+        }
+        let Some(found) = self.checker.diagnostics.get_mut(said) else { return };
+        found.hint = None;
+        found.fixes.clear();
+        found.help = if actual.maybe_none() && !expected.maybe_none() {
+            crate::messages::missing_place(place, place.span).help
+        } else if matches!(actual, Type::Result(..)) {
+            Some("handle the failure where the value is made, with `?` or `except why:`, so that what's passed with `ref` is the value alone".to_owned())
+        } else {
+            let wanted = a(&expected);
+            let named = match &place.kind {
+                ExprKind::Name(name) => format!("make `{name}` {wanted} where it's declared, or "),
+                _ => String::new(),
+            };
+            Some(format!(
+                "`ref` changes a value where it is, so it can't be converted on the way: {named}pass a name that holds {wanted}"
+            ))
+        };
     }
 
     /// An operator defined by a value's type, like `def +` or `def []`, called with one
@@ -1197,6 +1236,11 @@ impl FnCx<'_> {
                 return self.unusable(problem, call.args);
             }
             let named = crate::stmt::followed(call.object).and(fennec_syntax::dotted(call.object));
+            // Only a type of the program's own can be given a method.
+            let own = missing
+                .type_name()
+                .and_then(|name| self.checker.program.type_info(name))
+                .is_some_and(|info| !info.prelude);
             let help = match having {
                 Some(other) => {
                     let narrowed = match (named, other) {
@@ -1207,9 +1251,14 @@ impl FnCx<'_> {
                         (Some(named), _) => format!("narrow it first, as `if {named} is {other}:`"),
                         (None, _) => crate::expr::named_first(call.object, &other.to_string()),
                     };
-                    format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                    if own {
+                        format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)
+                    } else {
+                        narrowed
+                    }
                 }
-                None => format!("give {} a `def {}(self)`", a(missing), call.method),
+                None if own => format!("give {} a `def {}(self)`", a(missing), call.method),
+                None => "ask which of them it is first, then call a method that one has".to_owned(),
             };
             return self.unusable(
                 Diagnostic::new(message, call.object.span.to(call.span)).with_help(help),

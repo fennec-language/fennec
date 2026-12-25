@@ -37,6 +37,20 @@ impl FnCx<'_> {
         if let Some(call) = self.fails_on_the_way(value) {
             return self.error(misplaced(call));
         }
+        // `1 + f() except why:`: the sum was told that `f()` can fail and to add a `?`, which would
+        // leave the `except` with nothing to handle.
+        let told = |said: &Diagnostic| {
+            crate::messages::unhandled_failure(said)
+                && value.span.start <= said.span.start
+                && said.span.end <= value.span.end
+        };
+        if matches!(value.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. })
+            && self.checker.diagnostics.iter().any(told)
+            && let Some(call) = self.fails_inside(value)
+        {
+            self.checker.diagnostics.retain(|said| !told(said));
+            return self.error(misplaced(call));
+        }
         if !matches!(self.checker.settled(ty), Type::Result(..) | Type::Unknown) {
             match self.fails_inside(value) {
                 Some(call) => self.error(misplaced(call)),
@@ -80,6 +94,11 @@ impl FnCx<'_> {
         left.reverse();
         while let Some(part) = left.pop() {
             if matches!(part.kind, ExprKind::Else { .. }) {
+                continue;
+            }
+            // Its `?` handles the call's own failure, and none of what it's given.
+            if let ExprKind::Try { value: handled, .. } = &part.kind {
+                left.extend(fennec_syntax::read::children(handled).into_iter().rev());
                 continue;
             }
             if let Some(call) = self.failing_call(part) {

@@ -40,6 +40,12 @@ What changes for programs between releases, newest first. A line goes in with th
 - **A `t"..."` whose values have two types is said to be a t-string,** with the type to write, `Template[int | str]`. It was called a list.
 - **A call with one argument too many is told how many it takes,** wherever the extra one is. `hurt(9, ref one, 1)` was told about the type and the `ref` of each argument after the `9`.
 - **One mistake gets one error in more places:** a type of `main`'s that doesn't exist, a default of the wrong type in a struct that's saved, `max` over what might be `None`, and `for key, ref value in held.items:` without its `()`.
+- **A value of a union met where only one of its types goes is told which one, and how to ask for it,** as "only an int goes here: ask `if found is int:`". For an `int | str` it was told to define `def <`, to convert one side, or to give `int` a method, none of which can be done.
+- **A function given without its `()` is told to be called,** as "`total` is a function: call it, as `total()`", wherever what it gives was meant. `"a" + name` was told to write `f"a{name}"`, which is refused too.
+- **`if ready:` on a `bool?` is told to give a default,** as `ready else False`. It was told to write `ready is not None`, which is true for a `ready` that's `False`.
+- **What's passed with `ref` isn't told to convert it or to give a default,** as `float(speed)`, which can't be passed with `ref`. It's told where its type is made.
+- **`1 + risky() except why:` is told that the `except` goes right after `risky()`.** It was told to add a `?`, after which the `except` has nothing to handle.
+- **A mistake in `total += name` is shown over the whole line,** and not over `total` alone.
 - **`case NetError.Busy:` is taken where another error has a `Busy` too.** In an `except` over a call that fails with `DiskError | NetError`, only the first of them with a `Busy` was looked for, so the other's went to `case _:`, or to no case at all. `case NetError.NotFound(path):` didn't build where both have a `NotFound`.
 - **A generator's own `stop` or `item` keeps its value in a loop that ends early.** `for step in steps(True):` with a `break` in it, where `steps` takes a `stop: bool`, read whether the loop had ended instead, so items were left out, and `any(at == 1 for at in upto(2))` didn't build where `upto` takes a `stop: int`.
 - **`case Mood():` takes any `Mood`, alone, in a union, a tuple or a list.** The check let it through, and then it didn't build.

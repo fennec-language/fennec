@@ -1053,6 +1053,7 @@ impl Checker {
         self.none_of_a_slot();
         // After the body rules, which find a failure read as a plain value, so it has its fix too.
         self.pass_failures_up();
+        self.say_what_misfits_take();
         // A generic that comes back to itself with a bigger type each time can't be built.
         if self.in_library() || self.diagnostics.is_empty() {
             let growing = crate::copies::growing(&self);

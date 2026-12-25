@@ -334,3 +334,150 @@ fn what_is_cant_ask_says_to_match() {
         ]
     );
 }
+
+/// A value of a union met where one of its types goes is told which one, and how to ask for it,
+/// and not to convert it, to define an operator for the union, or to give `int` a method.
+#[test]
+fn a_union_where_one_of_its_types_goes_is_told_how_to_ask_for_it() {
+    let program = |line: &str| {
+        format!(
+            "
+struct Box:
+    size: int
+
+def find(at: int) -> int | str:
+    if at > 1: return at
+    return \"none\"
+
+def names(at: int) -> list[str] | int:
+    if at > 1: return [\"ann\"]
+    return at
+
+def ready(at: int) -> bool | str:
+    if at > 1: return at > 2
+    return \"no\"
+
+def box(at: int) -> Box | int:
+    if at > 1: return Box(size=at)
+    return at
+
+def pair(at: int) -> (int, int) | int:
+    if at > 1: return (at, at)
+    return at
+
+def twice(count: int) -> int:
+    return count * 2
+
+def main(stdout: Stdout):
+    found = find(1)
+    texts = [\"a\", \"b\"]
+    {line}
+    stdout.print(found, texts)
+"
+        )
+    };
+    let int = "only an int goes here: ask `if found is int:`";
+    let list = "only a list[str] goes here: give it a name first, as `held = names(1)`, then ask with `match held:` and `case list():`";
+    let bool =
+        "only a bool goes here: give it a name first, as `held = ready(1)`, then ask `if held is bool:`";
+    for (line, help) in [
+        ("stdout.print(twice(found))", int),
+        ("stdout.print(found + 1, -found)", int),
+        ("stdout.print(found < 3)", int),
+        ("stdout.print(texts[found])", int),
+        ("stdout.print(1 | found)", int),
+        ("stdout.print(float(found))", int),
+        ("mut sum = 1\n    sum += found\n    stdout.print(sum)", int),
+        ("count: int = found\n    stdout.print(count)", int),
+        ("stdout.print(found + 1.5)", int),
+        ("stdout.print(found in texts)", "only a str goes here: ask `if found is str:`"),
+        ("stdout.print(found + find(2))", "it's one of these at a time: ask `if found is int:`"),
+        ("for text in names(1): stdout.print(text)", list),
+        ("stdout.print(names(1)[0])", list),
+        ("stdout.print(\"a\" in names(1))", list),
+        ("if ready(1): stdout.print(1)", bool),
+        ("stdout.print(not ready(1))", bool),
+        (
+            "stdout.print(copy(box(1), size=3))",
+            "only a Box goes here: give it a name first, as `held = box(1)`, then ask `if held is Box:`",
+        ),
+        ("stdout.print(found.upper())", "narrow it first, as `if found is str:`"),
+        ("stdout.print(found.missing())", "ask which of them it is first, then call a method that one has"),
+        // What takes a union as it is keeps its own change.
+        ("stdout.print(\"a\" + found)", "write it as an f-string: `f\"a{found}\"`"),
+        // None of a union's types goes there, so asking which it is says nothing.
+        ("stdout.print({\"a\": 1}[box(1)])", "look it up by a str"),
+    ] {
+        let mut said = helps(&program(line));
+        said.dedup();
+        assert_eq!(said, [help], "{line}");
+    }
+}
+
+/// A function given where what it gives goes is told to be called, with the change that does it
+/// when it takes nothing.
+#[test]
+fn a_function_that_was_not_called_is_told_to_be() {
+    let program = |line: &str| {
+        format!(
+            "
+struct Box:
+    size: int
+
+def total() -> int:
+    return 1
+
+def names() -> list[str]:
+    return [\"ann\"]
+
+def ready(late=False) -> bool:
+    return late
+
+def box() -> Box:
+    return Box(size=1)
+
+def twice(count: int) -> int:
+    return count * 2
+
+def run(work: (int) -> int) -> int:
+    return work(1)
+
+def main(stdout: Stdout):
+    texts = [\"a\", \"b\"]
+    {line}
+    stdout.print(texts)
+"
+        )
+    };
+    let called = |name: &str| format!("`{name}` is a function: call it, as `{name}()`");
+    for (line, name) in [
+        ("stdout.print(total + 1)", "total"),
+        ("stdout.print(\"a\" + total)", "total"),
+        ("stdout.print(total < 3)", "total"),
+        ("stdout.print(-total)", "total"),
+        ("stdout.print(twice(total))", "total"),
+        ("stdout.print(texts[total])", "total"),
+        ("stdout.print(float(total))", "total"),
+        ("stdout.print(names[0])", "names"),
+        ("stdout.print(len(names))", "names"),
+        ("stdout.print(\"a\" in names)", "names"),
+        ("stdout.print(\", \".join(names))", "names"),
+        ("for name in names: stdout.print(name)", "names"),
+        ("stdout.print(box.size)", "box"),
+        ("if ready: stdout.print(1)", "ready"),
+        ("while not ready: stdout.print(1)", "ready"),
+        ("mut sum = 1\n    sum += total\n    stdout.print(sum)", "total"),
+        ("stdout.print(max(total, 2))", "total"),
+        ("stdout.print(total if texts == [] else 2)", "total"),
+    ] {
+        assert_eq!(helps(&program(line)), [called(name)], "{line}");
+    }
+    // The name holds what its type says after that, so what reads it is told nothing more.
+    assert_eq!(helps(&program("count: int = total\n    stdout.print(count, count + 1)")), [called("total")]);
+    assert_eq!(
+        helps(&program("stdout.print(twice + 1)")),
+        ["`twice` is a function: call it, as `twice(count)`"]
+    );
+    // A function where one of another shape goes isn't one to call.
+    assert_eq!(helps(&program("stdout.print(run(total))")), [""]);
+}

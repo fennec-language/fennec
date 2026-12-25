@@ -75,6 +75,67 @@ fn truthiness_hints_say_what_to_write() {
     );
 }
 
+/// A `bool?` isn't tested with `is not None`, which is true for one that's False. The default goes
+/// in brackets where what's round it would take it.
+#[test]
+fn a_bool_that_might_be_none_is_told_to_give_a_default() {
+    let program = r"
+        def seen(at: int) -> bool?:
+            return at > 2 if at > 1 else None
+        def main(stdout: Stdout):
+            ready = seen(1)
+            if ready: stdout.print(1)
+            while seen(2): stdout.print(2)
+            stdout.print(not ready, ready and True)
+            stdout.print([at for at in [1, 2] if seen(at)])
+            assert seen(3)
+    ";
+    let told = |code: &str| format!("it might be None: give a default, as `{code}`");
+    assert_eq!(
+        helps(program),
+        [
+            told("ready else False"),
+            told("seen(2) else False"),
+            told("(ready else False)"),
+            told("(ready else False)"),
+            told("(seen(at) else False)"),
+            told("seen(3) else False"),
+        ]
+    );
+}
+
+/// What might be None is told that, where it's called, copied with a field changed, or an item in a
+/// list that goes where one without goes.
+#[test]
+fn a_function_a_struct_or_an_item_that_might_be_none_is_told_so() {
+    let program = r"
+        struct Box:
+            size: int
+        def twice(n: int) -> int:
+            return n * 2
+        def worker(at: int) -> ((int) -> int)?:
+            return twice if at > 1 else None
+        def box(at: int) -> Box?:
+            return Box(size=at) if at > 1 else None
+        def main(stdout: Stdout):
+            work = worker(1)
+            stdout.print(work(3), worker(1)(3), copy(box(1), size=3))
+            stdout.print([1].index(1)(3))
+            sizes: list[int] = [1, None]
+            stdout.print(sizes)
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "check it first, as `if work is not None:`, or give a default, as `(work else ...)`",
+            "give a default, as `(worker(1) else ...)`, or give it a name and check that with `is not None`",
+            "give a default, as `box(1) else ...`, or give it a name and check that with `is not None`",
+            "only a function can be called: take the `(...)` off to use the value as it is",
+            "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`",
+        ]
+    );
+}
+
 /// `not` of something that can fail: one that gives a bool says to deal with the failure first,
 /// and one that gives anything else is no bool to begin with.
 #[test]
@@ -125,7 +186,7 @@ fn ints_and_floats_do_not_mix() {
         [
             "can't mix int and float in `+` @ count + 2.5",
             "can't mix int and float in `*` @ 2.5 * count",
-            "can't mix int and float in `+` @ total",
+            "can't mix int and float in `+` @ total += 1.5",
         ]
     );
     let program = "

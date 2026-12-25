@@ -20,12 +20,33 @@ fn the_allocator_reserves_its_arenas_64_mib_at_a_time() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether this process runs the test `name` alone. If not, one that does is started, and the test
+/// passes if it does there: beside other tests, whose blocks lie among its own, a test that
+/// measures how close its blocks lie measures theirs too.
+#[cfg(not(feature = "sanitize"))]
+fn alone(name: &str) -> std::io::Result<bool> {
+    const ALONE: &str = "FENNEC_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return Ok(true);
+    }
+    let run = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", name, "--test-threads=1"])
+        .env(ALONE, "1")
+        .output()?;
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && said.contains("1 passed"), "{said}");
+    Ok(false)
+}
+
 /// Blocks of 100 to 550 KB take the room they need, as `.cargo/config.toml` builds mimalloc to
 /// give them: ten of ten sizes lie within 8 MB. Otherwise each size has a 4 MB page of its own, so
 /// a list growing past them all, once, holds ten.
 #[test]
 #[cfg(not(feature = "sanitize"))]
 fn blocks_of_many_sizes_lie_close_together() {
+    if !alone("blocks_of_many_sizes_lie_close_together").unwrap() {
+        return;
+    }
     let blocks: Vec<Vec<u8>> = (1..=10).map(|size| Vec::with_capacity(50_000 + size * 50_000)).collect();
     let addresses = || blocks.iter().map(|block| block.as_ptr().addr());
     let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());
@@ -58,6 +79,9 @@ fn big_blocks_start_at_different_places_in_a_page() {
 #[test]
 #[cfg(not(feature = "sanitize"))]
 fn small_blocks_are_not_spread() {
+    if !alone("small_blocks_are_not_spread").unwrap() {
+        return;
+    }
     let blocks: Vec<Vec<u64>> = (0..1000).map(|_| vec![0; 8]).collect();
     let addresses = || blocks.iter().map(|block| block.as_ptr().addr());
     let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());

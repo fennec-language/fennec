@@ -302,8 +302,9 @@ fn linked_unwinding(executable: &Path) -> BTreeMap<u64, u32> {
         .arg(executable)
         .output()
         .unwrap();
+    let printed = String::from_utf8_lossy(&said.stdout);
     let mut found = BTreeMap::new();
-    for line in String::from_utf8_lossy(&said.stdout).lines() {
+    for line in printed.lines() {
         let Some(rest) = line.split("function offset=0x").nth(1) else { continue };
         let Some((offset, rest)) = rest.split_once(',') else { continue };
         let Some(encoding) = rest.split("]=0x").nth(1) else { continue };
@@ -314,6 +315,13 @@ fn linked_unwinding(executable: &Path) -> BTreeMap<u64, u32> {
         };
         found.insert(0x1_0000_0000 + offset, encoding);
     }
+    assert!(
+        said.status.success() && !found.is_empty(),
+        "no unwind entries in {}: llvm-objdump ended with {} and said:\n{printed}{}",
+        executable.display(),
+        said.status,
+        String::from_utf8_lossy(&said.stderr)
+    );
     found
 }
 
@@ -665,6 +673,7 @@ fn compare(program: &str, scratch: &Path, tally: &mut Tally) {
         tally.sections += 1;
     }
     let linked_unwind = linked_unwinding(&executable);
+    assert!(!unwind.is_empty(), "{program}: the loader linked no unwind entries");
     for entry in &unwind {
         let Some(theirs) = linked_unwind.get(&entry.function) else { continue };
         // A function described in DWARF has its entry's place in `__eh_frame` in the low bits,

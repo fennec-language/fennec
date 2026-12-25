@@ -499,6 +499,28 @@ fn build(
     state.heap.fresh_with_room(words, &header, items)
 }
 
+/// A block owned once holding the items of `list` at the places `kept`, each held once more, with
+/// room for at least `room`. `kind` is the kind of item and its number. The items go straight from
+/// the one block to the other: gathered on the way, a long list's took as long again, and as much
+/// memory.
+fn copy_of(
+    state: &mut State,
+    list: u64,
+    (element, at): (&Element, usize),
+    kept: std::ops::Range<usize>,
+    room: usize,
+) -> Option<Box<[u64]>> {
+    let stride = element.words();
+    let mut copy = build(state, at, stride, (&[], 0), room.max(kept.len()));
+    let from = items(state.heap.block(list)?, stride).get(kept.start * stride..kept.end * stride)?;
+    let into = copy.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + from.len())?;
+    into.copy_from_slice(from);
+    retain_items(state, element, into);
+    // Counted by the places: items of no words are still items (#2911).
+    *copy.get_mut(2)? = u64::try_from(kept.len()).ok()?;
+    Some(copy)
+}
+
 /// A block owned once holding `count` items that are all zero, for the caller to fill.
 fn build_zeroed(state: &mut State, at: usize, stride: usize, count: usize) -> Box<[u64]> {
     let room = count.max(MIN_ROOM);
@@ -614,14 +636,12 @@ fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i6
     let wanted = if count + more > room { grown_room(count, more) } else { room }.max(least);
     let address = if shared {
         let element = element_of(state, block)?;
-        let kept = items(block, stride).to_vec();
         // An empty list shared, as the empty constant a list can start as is, is made anew with
         // the room wanted: there's nothing to copy, so no copy is counted.
-        if !kept.is_empty() {
-            state.heap.copied(kept.len());
+        if count * stride > 0 {
+            state.heap.copied(count * stride);
         }
-        retain_items(state, &element, &kept);
-        let grown = build(state, at, stride, (&kept, count), wanted);
+        let grown = copy_of(state, address, (element.as_ref(), at), 0..count, wanted)?;
         release(state, address);
         u64::try_from(state.heap.insert(grown)).ok()?
     } else if wanted > room {
@@ -894,9 +914,7 @@ fn copied_for_sorting(state: &mut State, list: i64) -> Option<(u64, usize, usize
     let at = usize::try_from(shape_word(block)?.checked_sub(first)?).ok()?;
     // Counted by the block: items of no words, as structs with no fields, are still items (#2911).
     let (stride, count) = (element.words(), count_of(block));
-    let words = items(block, stride).to_vec();
-    retain_items(state, &element, &words);
-    let block = build(state, at, stride, (&words, count), 0);
+    let block = copy_of(state, list, (element.as_ref(), at), 0..count, 0)?;
     let copy = state.heap.insert(block);
     let copy = u64::try_from(copy).ok()?;
     let start = state.heap.block(copy)?.get(LIST_HEADER_WORDS..)?.as_ptr().addr();
@@ -1431,7 +1449,6 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
         else {
             return 0;
         };
-        let stride = element.words();
         // Counted by the block: items of no words are still items (#2911).
         let length = i64::try_from(count_of(block)).unwrap_or(0);
         let place = |at: i64, missing: i64| {
@@ -1441,28 +1458,10 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
             (if at < 0 { at + length } else { at }).clamp(0, length)
         };
         let (begin, stop) = (place(from, 0), place(to, length));
-        let offset = |at: i64| usize::try_from(at).unwrap_or(0) * stride;
-        let kept = offset(begin)..offset(stop.max(begin));
-        let taken = usize::try_from(stop.max(begin) - begin).unwrap_or(0);
-        // The new block is made first and the items copied into it from the list's own block,
-        // with nothing made to hold them on the way.
-        let mut block = build(state, usize::try_from(number).unwrap_or(0), stride, (&[], 0), taken);
-        let Some(source) = state.heap.block(address) else { return 0 };
-        let found = items(source, stride).get(kept.clone());
-        let from = found.unwrap_or_default();
-        let Some(into) = block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + from.len()) else { return 0 };
-        into.copy_from_slice(from);
-        // The count and the owners are of what was copied: were the list's block ever shorter than
-        // the range asked for, the slice would count items it never had.
-        let copied = from.len();
-        if let Some(count) = block.get_mut(2) {
-            *count = u64::try_from(if found.is_some() { taken } else { 0 }).unwrap_or(0);
-        }
-        retain_items(
-            state,
-            &element,
-            block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS + copied).unwrap_or_default(),
-        );
+        let item = |at: i64| usize::try_from(at).unwrap_or(0);
+        let kept = item(begin)..item(stop.max(begin));
+        let Ok(number) = usize::try_from(number) else { return 0 };
+        let Some(block) = copy_of(state, address, (element.as_ref(), number), kept, 0) else { return 0 };
         state.heap.insert(block)
     })
 }

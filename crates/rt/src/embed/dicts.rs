@@ -181,6 +181,11 @@ impl Word {
     fn plain_word(self) -> bool {
         !matches!(self, Word::Str | Word::Plain(_) | Word::Block(_) | Word::InPlace(_))
     }
+
+    /// Whether a key or value of this kind can hold a block.
+    fn may_own(self) -> bool {
+        self == Word::Text || !self.plain_word()
+    }
 }
 
 const KEYS: [Word; 8] =
@@ -760,6 +765,13 @@ fn slots_for(live: usize, room: usize) -> Option<usize> {
     (holds >= room.max(live) || holds > live).then_some(slots)
 }
 
+/// How many keys a dict holding `live` that's to hold more is given room for. A full one's slots go
+/// up four times, not twice: twice, with more moves and a fuller table, took 3 to 7% longer in
+/// `dicts`, `struct_keys` and `pathfind`, and seldom held less.
+fn grown_room(live: usize) -> usize {
+    2 * (live + 1)
+}
+
 /// A dict's new block, not filled in yet, with room for at least `room` keys and all `live`.
 fn with_room(state: &mut State, width: usize, live: usize, room: usize) -> (Box<[u64]>, usize) {
     let Some(slots) = slots_for(live, room) else { super::heap::too_big() };
@@ -804,7 +816,7 @@ fn place_entries(
 /// old block gone, as they've all moved.
 fn grown(state: &mut State, at: u64, shape: u64, width: usize) -> Option<u64> {
     let live = usize::try_from(*state.heap.block(at)?.get(2)?).ok()?;
-    let (mut new, new_slots) = with_room(state, width, live, 2 * (live + 1));
+    let (mut new, new_slots) = with_room(state, width, live, grown_room(live));
     let block = state.heap.block(at)?;
     let slots = usize::try_from(*block.get(4)?).ok()? + 1;
     let used = usize::try_from(*block.get(3)?).ok()?;
@@ -1377,18 +1389,7 @@ fn set_words(state: &mut State, dict: i64, key: &[u64], value: u64) -> Option<i6
     let used = usize::try_from(*block.get(3)?).ok()?;
     let shared = !state.heap.is_alone(at, block);
     if shared {
-        let (shape, live) = (shape_word(block)?, entries(block, layout.width()));
-        // An empty dict shared, as the empty constant a dict can start as is, is made anew: there's
-        // nothing to copy, so no copy is counted.
-        if !live.is_empty() {
-            state.heap.copied(live.len());
-        }
-        for entry in live.chunks_exact(layout.width()) {
-            retain_entry(state, layout, entry);
-        }
-        release(state, at);
-        let copy = build(state, (shape, how), layout.width(), &live, 2 * (live.len() / layout.width() + 1));
-        at = u64::try_from(state.heap.insert(copy)).ok()?;
+        at = copy_of(state, at, layout, 1)?;
     } else if used >= capacity(slots) {
         let shape = shape_word(block)?;
         at = grown(state, at, shape, layout.width())?;
@@ -1460,18 +1461,7 @@ fn ready_for(
     let used = usize::try_from(*block.get(3)?).ok()?;
     let shared = !state.heap.is_alone(at, block);
     if shared {
-        let (shape, live) = (shape_word(block)?, entries(block, layout.width()));
-        // An empty dict shared, as the empty constant a dict can start as is, is made anew: there's
-        // nothing to copy, so no copy is counted.
-        if !live.is_empty() {
-            state.heap.copied(live.len());
-        }
-        for entry in live.chunks_exact(layout.width()) {
-            retain_entry(state, layout, entry);
-        }
-        release(state, at);
-        let copy = build(state, (shape, how), layout.width(), &live, 2 * (live.len() / layout.width() + 1));
-        at = u64::try_from(state.heap.insert(copy)).ok()?;
+        at = copy_of(state, at, layout, 1)?;
     } else if used >= capacity(slots) {
         let shape = shape_word(block)?;
         at = grown(state, at, shape, layout.width())?;
@@ -1643,16 +1633,44 @@ fn unshared(state: &mut State, at: u64) -> Option<u64> {
         return Some(at);
     }
     let layout = layout(state, block)?;
-    let (shape, live, how) = (shape_word(block)?, entries(block, layout.width()), Hashing::of(block));
-    // An empty dict shared is made anew, with no copy counted, as in `set_words`.
-    if !live.is_empty() {
-        state.heap.copied(live.len());
+    copy_of(state, at, layout, 0)
+}
+
+/// A copy of a shared dict for one owner to change, taking over the owner `at` had, with room for
+/// `more` keys, one or none.
+///
+/// A dict with that room is copied as its words lie, its slots with its entries: finding each key's
+/// slot again took ten times as long. One that's full, or that has had most of its keys taken out,
+/// is made anew at the size that fits it.
+#[inline(never)]
+fn copy_of(state: &mut State, at: u64, layout: Layout, more: usize) -> Option<u64> {
+    let (block, width) = (state.heap.block(at)?, layout.width());
+    let (shape, how, used) = (shape_word(block)?, Hashing::of(block), entries_used(block));
+    let live = usize::try_from(*block.get(2)?).ok()?;
+    let room = capacity(usize::try_from(*block.get(4)?).ok()? + 1);
+    let copy = if used + more <= room && live >= room / 4 {
+        let (size, taken) = (block.len(), entries_at(block) + used * width);
+        // Past the entries used it may hold anything, as a list's room does: an entry added there is
+        // written whole, and nothing reads one before.
+        let mut copy = state.heap.fresh_with_room(size, &[], &[]);
+        copy.get_mut(..taken)?.copy_from_slice(state.heap.block(at)?.get(..taken)?);
+        copy.get_mut(..2)?.copy_from_slice(&[1, shape]);
+        copy
+    } else {
+        let kept = entries(block, width);
+        build(state, (shape, how), width, &kept, if more == 0 { live } else { grown_room(live) })
+    };
+    // An empty dict shared, as the empty constant a dict can start as is, has nothing to copy, so no
+    // copy is counted.
+    if live > 0 {
+        state.heap.copied(live * width);
     }
-    for entry in live.chunks_exact(layout.width()) {
-        retain_entry(state, layout, entry);
+    if layout.key.may_own() || layout.value.may_own() {
+        for entry in entries_in_place(&copy, width) {
+            retain_entry(state, layout, entry);
+        }
     }
     release(state, at);
-    let copy = build(state, (shape, how), layout.width(), &live, live.len() / layout.width());
     u64::try_from(state.heap.insert(copy)).ok()
 }
 

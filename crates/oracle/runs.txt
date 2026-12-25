@@ -87,6 +87,7 @@ functions_taken_out.fen
 generic_types_as_plain_ones.fen
 group_words.fen
 ids_of_anything.fen
+indexes_worked_out.fen
 library_types_saved.fen
 game.fen
 game_math.fen
@@ -141,6 +142,7 @@ lock_swap.fen
 lock_reads_a_ref.fen
 lock_text_put_back.fen
 locks.fen
+locks_undone_by_a_failure.fen
 loop_flags.fen
 loops.fen
 match_all_leave.fen
@@ -158,6 +160,7 @@ nothing_given_back.fen
 operator_extended_first.fen
 own_iter_as_asked.fen
 table_in_builtins.fen
+tables_of_every_kind.fen
 value_that_can_fail.fen
 numbers.fen
 object_receivers.fen
@@ -217,6 +220,7 @@ shared_shown_inside.fen
 shared_type_not_imported.fen
 signals.fen
 sized_numbers.fen
+sort_by_pairs.fen
 sorted_native.fen
 sources.fen
 std_base64.fen
@@ -290,6 +294,7 @@ types_more.fen
 unions.fen
 value_from_a_with.fen
 values.fen
+values_that_go_nowhere.fen
 vectors.fen
 what_a_check_leaves.fen
 where_rules.fen

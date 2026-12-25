@@ -1,0 +1,99 @@
+# A `Table` of texts, of lists and of structs, a `shared` value handed out of a lock, and a big array's copy.
+
+from std.collections import Id, Table
+
+struct Note:
+    text: str
+    marks: list[int]
+    said: Note?
+
+struct Room:
+    owner: (shared Box)?
+    count: int
+
+struct Box:
+    held: list[str]
+
+struct Hook:
+    name: str
+    run: (int) -> int
+
+struct Shelf:
+    texts: Table[str]
+    lists: Table[list[int]]
+    notes: Table[Note]
+
+def give(room: shared Room) -> (shared Box)?:
+    lock room:
+        return room.owner
+
+def shown(ref shelf: Shelf, ids: list[Id[Note]]) -> int:
+    mut total = 0
+    for at, ref note in shelf.notes.items():
+        note.marks.append(len(note.text))
+        total += len(note.marks)
+        if at in ids:
+            note.said = Note(text="said", marks=[1], said=None)
+    return total
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(texts=Table[str](), lists=Table[list[int]](), notes=Table[Note]())
+    long = shelf.texts.add("the first text that is long")
+    short = shelf.texts.add("second")
+    counts = shelf.lists.add([1, 2, 3])
+    single = shelf.lists.add([4])
+    plain = shelf.notes.add(Note(text="a note", marks=[], said=None))
+    marked = shelf.notes.add(
+        Note(text="another note", marks=[5], said=Note(text="x", marks=[], said=None)),
+    )
+    before = shelf
+    shelf.lists[counts].append(9)
+    stdout.print(shown(ref shelf, [marked]), shelf.notes[plain], shelf.notes[marked])
+    stdout.print(
+        [text for _, text in shelf.texts.items()],
+        [held for _, held in shelf.lists.items()],
+    )
+    _ = shelf.texts.remove(long)
+    _ = shelf.lists.remove(single)
+    _ = shelf.notes.remove(plain)
+    stdout.print(
+        shelf.texts.remove(short),
+        shelf.texts.remove(short),
+        shelf.lists.remove(counts),
+        shelf.notes.remove(marked),
+    )
+    stdout.print(len(before.texts), before.lists.values(), before.notes.values())
+
+    shared box = Box(held=["in", "the box"])
+    shared room = Room(owner=box, count=1)
+    shared none = Room(owner=None, count=2)
+    got = give(room)
+    stdout.print(got is None, give(none) is None)
+    if got is not None:
+        lock ref got:
+            got.held.append("more")
+    lock box:
+        stdout.print(box.held)
+    task_got = tasks(room, none)
+    stdout.print(task_got)
+
+    three = ("one", "two", "three")
+    for word in reversed(three):
+        stdout.print(word)
+    stdout.print(reversed(([1], [2, 3])))
+
+    mut big = array[int, 5000]()
+    big[4999] = 7
+    same = big
+    big[0] = 1
+    stdout.print(big == same, sum(big), sum(same))
+    hook = Hook(name="add", run=(x) => x + 1)
+    stdout.print(hook.name, hook.run(3))
+
+def tasks(room: shared Room, none: shared Room) -> int:
+    mut found = 0
+    for got in [give(one) for one in parallel([room, none, room])]:
+        if got is not None:
+            lock got:
+                found += len(got.held)
+    return found

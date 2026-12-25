@@ -1,0 +1,12 @@
+3
+Pos(at=Spot(x=4, y=2.5), far=Spot(x=3, y=1.0), name="hall!") a room with a long title here and 3. {"a": 3} {"f": Spot(x=3, y=0.5)}
+Low(by=-2)
+0
+Pos(at=Spot(x=4, y=2.5), far=Spot(x=3, y=1.0), name="hall!") a room with a long title here and 3. {"a": 3} {"f": Spot(x=3, y=0.5)}
+High(by=12)
+0
+Pos(at=Spot(x=4, y=2.5), far=Spot(x=3, y=1.0), name="hall!") a room with a long title here and 3. {"a": 3} {"f": Spot(x=3, y=0.5)}
+4
+Pos(at=Spot(x=8, y=2.5), far=Spot(x=4, y=1.0), name="hall!!") a room with a long title here and 3. and 4. {"a": 7} {"f": Spot(x=4, y=0.5)}
+Low(by=-4)
+1

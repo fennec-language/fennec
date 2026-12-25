@@ -1,0 +1,18 @@
+[[2, 3], [4]] ["b"]
+[Spot(x=1, y=1.0)]
+5
+0 True
+1.0471976 3 12.0 12.0 0.75 0.25
+{True, False} 9 0.5
+[Tree(name="oak", kids=[Tree(name="acorn", kids=[Tree(name="elm", kids=[Tree(name="seed", kids=[], next=None)], next=None)], next=None)], next=None), Tree(name="elm", kids=[Tree(name="seed", kids=[], next=None)], next=Tree(name="oak", kids=[Tree(name="acorn", kids=[Tree(name="elm", kids=[Tree(name="seed", kids=[], next=None)], next=None)], next=None)], next=None))]
+[Tree(name="oak", kids=[], next=None), Tree(name="elm", kids=[], next=None)]
+1 2
+Pair(left="the seat at number 1", right=[1]) None 5
+the name of number 4 here None
+{(0, 0): Pair(left="the seat at number 0", right=[0]), (3, 6): Pair(left="the seat at number 3", right=[3]), (4, 8): Pair(left="the seat at number 4", right=[4]), (5, 10): Pair(left="the seat at number 5", right=[5])} {(0, 0): "the name of number 0 here", (1, 1): "the name of number 1 here", (2, 2): "the name of number 2 here", (5, 5): "the name of number 5 here"}
+2 4 6
+9e+18 2 4.5e+18
+Bad(why="stopped at a number that is 3", at=3)
+no word for the number 2, it isn't there 2
+[] []
+[Pair(left="item number 0 of many", right=[0, 1]), Pair(left="item number 1 of many", right=[1, 2])] ["a word for the number 0", "a word for the number 1"]

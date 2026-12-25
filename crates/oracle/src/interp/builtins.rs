@@ -291,7 +291,14 @@ impl Interp {
                     None => given.take_named("ndigits").map(|arg| self.arg_as_value(arg)).transpose()?,
                 };
                 match (value, places) {
+                    (whole @ Value::Int(_), None) => Ok(whole),
+                    (Value::Int(n), Some(Value::Int(places))) => {
+                        Ok(Value::Float(round_places(text::int_as_float(n), places)))
+                    }
                     (Value::Float(x), None) => float_to_int(x.round_ties_even(), span).map(Value::Int),
+                    (Value::F32(x), None) => {
+                        float_to_int(f64::from(x).round_ties_even(), span).map(Value::Int)
+                    }
                     (Value::Float(x), Some(Value::Int(places))) => Ok(Value::Float(round_places(x, places))),
                     _ => unsupported("`round` of something that isn't a float"),
                 }

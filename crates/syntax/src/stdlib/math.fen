@@ -19,7 +19,7 @@ from std import math
 @intrinsic
 export def sqrt(number: float) -> float
 
-## The largest `int` at or below `number`.
+## The largest `int` at or below `number`, a `float` or an `f32`.
 ##
 ## ```fennec
 ## from std import math
@@ -29,7 +29,7 @@ export def sqrt(number: float) -> float
 @intrinsic
 export def floor(number: float) -> int
 
-## The smallest `int` at or above `number`.
+## The smallest `int` at or above `number`, a `float` or an `f32`.
 ##
 ## ```fennec
 ## from std import math
@@ -59,7 +59,7 @@ export def sin(radians: float) -> float
 @intrinsic
 export def cos(radians: float) -> float
 
-## The tangent of an angle in radians.
+## The tangent of an angle in radians. An `f32` gives an `f32`.
 ##
 ## ```fennec
 ## from std import math
@@ -68,6 +68,16 @@ export def cos(radians: float) -> float
 ## ```
 @intrinsic
 export def tan(radians: float) -> float
+
+## The angle in radians, from `-PI / 2` to `PI / 2`, whose sine is `sine`. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.asin(0.0) == 0.0
+## ```
+@intrinsic
+export def asin(sine: float) -> float
 
 ## The angle in radians, from 0 to `PI`, whose cosine is `cosine`. An `f32` gives an `f32`.
 ##
@@ -79,7 +89,42 @@ export def tan(radians: float) -> float
 @intrinsic
 export def acos(cosine: float) -> float
 
-## e to the power `power`.
+## The angle in radians, from `-PI / 2` to `PI / 2`, whose tangent is `tangent`. An `f32` gives an
+## `f32`. For the angle to a point, `atan2` takes every direction.
+##
+## ```fennec
+## from std import math
+##
+## assert math.atan(0.0) == 0.0
+## ```
+@intrinsic
+export def atan(tangent: float) -> float
+
+## The angle in radians, from `-PI` to `PI`, from the x axis to the point (`x`, `y`), so the way from
+## one place to another: `math.atan2(to.y - at.y, to.x - at.x)`. It takes `y` first, as in every
+## language. Two `f32`s give an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.atan2(1.0, 0.0) == math.PI / 2.0
+## assert math.atan2(0.0, -1.0) == math.PI
+## ```
+@intrinsic
+export def atan2(y: float, x: float) -> float
+
+## The length of the longest side of a right triangle whose other two are `x` and `y`, so how far the
+## point (`x`, `y`) is from (0, 0). Two `f32`s give an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.hypot(3.0, 4.0) == 5.0
+## ```
+@intrinsic
+export def hypot(x: float, y: float) -> float
+
+## e to the power `power`. An `f32` gives an `f32`.
 ##
 ## ```fennec
 ## from std import math
@@ -89,7 +134,8 @@ export def acos(cosine: float) -> float
 @intrinsic
 export def exp(power: float) -> float
 
-## The natural logarithm of `number`: the power e is raised to, to make it.
+## The natural logarithm of `number`: the power e is raised to, to make it. An `f32`
+## gives an `f32`.
 ##
 ## ```fennec
 ## from std import math
@@ -98,6 +144,28 @@ export def exp(power: float) -> float
 ## ```
 @intrinsic
 export def log(number: float) -> float
+
+## The logarithm of `number` in base 2: the power 2 is raised to, to make it. An `f32` gives an
+## `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.log2(8.0) == 3.0
+## ```
+@intrinsic
+export def log2(number: float) -> float
+
+## The logarithm of `number` in base 10: the power 10 is raised to, to make it. An `f32` gives an
+## `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.log10(1000.0) == 3.0
+## ```
+@intrinsic
+export def log10(number: float) -> float
 
 ## Infinity, bigger than every other float: `-INFINITY` is smaller than all of them.
 ##

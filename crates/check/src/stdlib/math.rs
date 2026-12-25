@@ -13,13 +13,19 @@ pub(crate) const MODULE: Module = Module {
     construct: no_checks,
 };
 
-const FUNCTIONS: [Function; 9] = [
+const FUNCTIONS: [Function; 15] = [
     takes("math.acos", (1, 1)),
+    takes("math.asin", (1, 1)),
+    takes("math.atan", (1, 1)),
+    takes("math.atan2", (2, 2)),
     takes("math.ceil", (1, 1)),
     takes("math.cos", (1, 1)),
     takes("math.exp", (1, 1)),
     takes("math.floor", (1, 1)),
+    takes("math.hypot", (2, 2)),
     takes("math.log", (1, 1)),
+    takes("math.log10", (1, 1)),
+    takes("math.log2", (1, 1)),
     takes("math.sin", (1, 1)),
     takes("math.sqrt", (1, 1)),
     takes("math.tan", (1, 1)),

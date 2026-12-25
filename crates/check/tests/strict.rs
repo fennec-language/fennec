@@ -253,10 +253,11 @@ fn builtins_check_what_they_are_given() {
         ]
     );
     // An f32 or a u8 is a number: it was told to pass one.
-    for (made, call, ty) in [("f32(1.5)", "round", "an f32"), ("u8(3)", "round", "a u8")] {
+    for (made, call, ty) in [("f32(1.5)", "round(small, 1)", "an f32"), ("u8(3)", "round(small)", "a u8")] {
+        let to_places = if made.starts_with("f32") { " to places" } else { "" };
         assert_eq!(
-            in_main(&format!("small = {made}\nstdout.print({call}(small))")),
-            [format!("`{call}` takes a float or an int, but this is {ty} @ {call}(small)")]
+            in_main(&format!("small = {made}\nstdout.print({call})")),
+            [format!("`round`{to_places} takes a float or an int, but this is {ty} @ {call}")]
         );
     }
     assert_eq!(

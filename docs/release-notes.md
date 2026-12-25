@@ -4,6 +4,8 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`std.math` has `atan2`, `atan`, `asin`, `hypot`, `log2` and `log10`.** `math.atan2(to.y - at.y, to.x - at.x)` is the angle from one place to another. Each takes a `float` or an `f32`, as `Vec3`'s parts are, and so do `tan`, `exp`, `log`, `floor`, `ceil` and `round`, which took only a `float`.
+- **`floor`, `ceil` and `round` of an `int` build.** `math.floor(n)` passed the check, then the compiler couldn't build it.
 - **A file saved with Windows line endings reads the same as any other.** Text in `"""`s held a `\r` at each line's end, so a program printed something else when saved on Windows, and one with an empty line in such a text was refused as indented too little. `fennec fmt` writes `\n` there too.
 - **`std.base64` and `std.url` are three to eight times faster on long text,** and take less than half the memory: `encode`, `decode`, `quote`, `unquote` and a query's reading and writing.
 - **`url.parse` takes only an IPv6 address in brackets.** It took anything made of hex digits, `:` and `.`, as `http://[10.:]/`.

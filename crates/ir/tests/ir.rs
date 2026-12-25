@@ -3690,3 +3690,23 @@ fn a_block_ending_in_a_try_gives_its_value_past_a_cleanup() {
                    if got > 1: noted(got)?\n        stdout.print(count)";
     assert_eq!(lowered(&program(nothing)).err(), None);
 }
+
+/// A list in a list is read once and added to, whatever its own argument reads of what holds it: the
+/// backend takes it out only when it's changed. So is one in a field of a dict's item.
+#[test]
+fn a_list_its_own_argument_reads_past_is_read_once() -> Result<(), String> {
+    let of = |line: &str| {
+        printed(
+            &format!(
+                "struct Row:\n    items: list[int]\n\nstruct Shelf:\n    rows: list[list[int]]\n    \
+                 named: dict[str, Row]\n\ndef go(ref shelf: Shelf, at: int, key: str):\n    {line}\n"
+            ),
+            "go",
+        )
+    };
+    let item = of("shelf.rows[at].append(len(shelf.rows))")?;
+    assert!(item.contains("_4 = _3[_1]") && item.contains("list.append(ref _4, "), "{item}");
+    let field = of("shelf.named[key].items.append(len(shelf.named))")?;
+    assert!(field.contains("_5 = _4.items") && field.contains("list.append(ref _5, "), "{field}");
+    Ok(())
+}

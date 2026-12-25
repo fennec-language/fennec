@@ -118,7 +118,8 @@ def main(env: Env, stdout: Stdout):
     )?;
     let new = dir.join("new.log");
     let over = dir.join("over.log");
-    std::fs::write(&over, "anyone could read this")?;
+    // An earlier recording: only one of those, or an empty file, may be written over.
+    std::fs::write(&over, "FENREP, which anyone could read")?;
     std::fs::set_permissions(&over, std::fs::Permissions::from_mode(0o644))?;
     for log in [&new, &over] {
         let recorded = outcome(
@@ -3151,5 +3152,39 @@ fn every_example_that_ends_replays_exactly_as_it_ran() -> std::io::Result<()> {
         differences.join("\n")
     );
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// `fennec run --record src/main.fen`, with no name for the recording, wrote it over the program.
+#[test]
+fn a_recording_never_goes_over_code_or_another_file() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("record-over")?;
+    let program = "def main(stdout: Stdout):\n    stdout.print(1)\n";
+    std::fs::write(dir.join("game.fen"), program)?;
+    std::fs::write(dir.join("notes"), "mine\n")?;
+    let record = |log: &str| {
+        fennec_command()
+            .args(["run", "--no-test", "--record", log, "game.fen"])
+            .current_dir(&*dir)
+            .output_within()
+    };
+    for log in ["game.fen", "new.fen", "notes"] {
+        let refused = record(log)?;
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{said}");
+        assert!(said.contains(&format!("the recording can't go at {log}")), "{said}");
+        assert!(said.contains("as `fennec run --record run.log game.fen`"), "{said}");
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("game.fen"))?, program);
+    assert_eq!(std::fs::read_to_string(dir.join("notes"))?, "mine\n");
+    // An empty file and an earlier recording are written over.
+    std::fs::write(dir.join("run.log"), "")?;
+    for _ in 0..2 {
+        let recorded = record("run.log")?;
+        assert!(recorded.status.success(), "{}", String::from_utf8_lossy(&recorded.stderr));
+    }
     Ok(())
 }

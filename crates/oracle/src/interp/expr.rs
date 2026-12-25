@@ -866,8 +866,20 @@ impl Interp {
 
     // Matching.
 
-    /// Runs the first arm whose pattern fits and whose guard holds, giving its block's value.
-    /// `place` is where the subject is, for a case with `ref`.
+    /// `assert cond`. It stops at what's asserted, not at `assert`, as the compiled program does, and
+    /// at the side that didn't hold of two joined with `and`.
+    /// Rests on: unpromised assertion-stops-at-condition.
+    pub(crate) fn assert(&mut self, cond: &'static Expr) -> Result<(), Flow> {
+        if let Some((value, pattern)) = cond.asserted_failure() {
+            return self.assert_fails(value, pattern, cond.span);
+        }
+        if let Some((first, second)) = cond.both_asserted() {
+            self.assert(first)?;
+            return self.assert(second);
+        }
+        if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", cond.span) }
+    }
+
     /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
     /// matches. One that gives a value, or fails with something else, stops the program as the
     /// compiled program does, at the asserted expression.
@@ -889,6 +901,8 @@ impl Interp {
         }
     }
 
+    /// Runs the first arm whose pattern fits and whose guard holds, giving its block's value.
+    /// `place` is where the subject is, for a case with `ref`.
     pub(crate) fn match_value(
         &mut self,
         subject: &Value,

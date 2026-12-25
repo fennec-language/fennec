@@ -1,5 +1,7 @@
 error: this assertion failed
-  --> <dir>/assert_24.fen:31:12
+  --> <dir>/assert_24.fen:31:23
    |
 31 |     assert 1 == 1 and 1 == 2
-   |            ^^^^^^^^^^^^^^^^^
+   |                       ^^^^^^
+   |
+   = help: the left side is 1 and the right side is 2

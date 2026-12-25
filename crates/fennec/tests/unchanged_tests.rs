@@ -597,6 +597,60 @@ fn failing_tests_say_why_through_llvm_and_run_once() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A call from a test is said to be from it when the test takes one line, is given a capability or
+/// is tried with many values. Of one line, it was said to be from the program's top level.
+#[test]
+fn a_failure_names_the_test_it_was_called_from_however_the_test_is_written() {
+    if !llvm_here() {
+        return;
+    }
+    let dir = scratch("llvm-called-from").unwrap();
+    let text = "def three(count: int):\n    assert count == 3\n\n\
+                test \"one line: \\\"4\\\"\": three(4)\n\n\
+                test \"given\" (stdout: Stdout):\n    stdout.print(1)\n    three(5)\n\n\
+                test \"tried\" for count: int: three(count)\n";
+    std::fs::write(dir.join("game.fen"), text).unwrap();
+    let ran = run_tests(&dir, &["--all"]).unwrap();
+    let said = String::from_utf8_lossy(&ran.stderr);
+    for test in ["one line: \\\"4\\\"", "given", "tried"] {
+        assert!(said.contains(&format!("= called from `test \"{test}\"` at ")), "{test}: {said}");
+    }
+    assert!(!said.contains("top level"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An `assert` of two things joined with `and`, or a chain, stops at the one that didn't hold and
+/// says what it compared. It showed the whole line and neither value.
+#[test]
+fn an_assert_of_two_things_says_which_one_failed() {
+    if !llvm_here() {
+        return;
+    }
+    let dir = scratch("llvm-both-asserted").unwrap();
+    let text = "def next(ref count: int) -> int:\n    count += 1\n    return count\n\n\
+                test \"and\":\n    low, high = 3, 9\n    assert low < 5 and high < 8\n\n\
+                test \"chain\":\n    low = 3\n    assert 1 < low < 2\n\n\
+                test \"once\":\n    mut count = 1\n    assert 1 < next(ref count) < 5 < count\n";
+    std::fs::write(dir.join("game.fen"), text).unwrap();
+    let ran = run_tests(&dir, &["--all"]).unwrap();
+    let said = String::from_utf8_lossy(&ran.stderr);
+    for (line, marks, values) in [
+        ("    assert low < 5 and high < 8", "                       ^^^^^^^^", "9 and the right side is 8"),
+        ("    assert 1 < low < 2", "               ^^^^^^^", "3 and the right side is 2"),
+        // What's called in a chain's middle is still called once.
+        (
+            "    assert 1 < next(ref count) < 5 < count",
+            "                                 ^^^^^^^^^",
+            "5 and the right side is 2",
+        ),
+    ] {
+        let shown = said.split("this assertion failed").find(|part| part.contains(line)).unwrap_or_default();
+        assert!(shown.contains(&format!("| {marks}\n")), "{line}: {said}");
+        assert!(shown.contains(&format!("the left side is {values}\n")), "{line}: {said}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A property test that fails through LLVM makes what it failed for as simple as it can, and
 /// says what was pinned: ints, words, lists, bools, two inputs at once, and a
 /// test with capabilities, which gets new fakes for each attempt.

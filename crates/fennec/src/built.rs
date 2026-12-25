@@ -125,8 +125,9 @@ fn stored(cache: &Cache, key: &str, path: &str, output: Option<&str>) -> bool {
         return false;
     };
     let Ok(total) = total.parse() else { return false };
+    let asked = output.is_some();
     let output = output.map_or_else(|| PathBuf::from(named), PathBuf::from);
-    if crate::aot::no_place(path, &output).is_some()
+    if crate::aot::no_place(path, &output, asked).is_some()
         || crate::aot::stored_executable(cache, root, &output).is_none()
     {
         return false;

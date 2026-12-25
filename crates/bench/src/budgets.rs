@@ -526,7 +526,7 @@ impl Kit {
             let _ =
                 write!(text, "def kept_{number}(count: int) -> int:\n    return int(count) + {number}\n\n");
         }
-        let found = |said: &str| said.lines().filter(|line| line.contains("this is a int already")).count();
+        let found = |said: &str| said.lines().filter(|line| line.contains("this is an int already")).count();
         let expected =
             Expected { at_least: CONVERTED_FUNCTIONS, what: "needless conversions", count: &found };
         let budget = (MANY_CONVERSIONS, MOST_MANY_CONVERSIONS_INSTRUCTIONS);

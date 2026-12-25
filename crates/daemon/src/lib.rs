@@ -167,17 +167,16 @@ pub fn one_stream() -> bool {
     (out.dev(), out.ino()) == (err.dev(), err.ino())
 }
 
-/// Whether `path` is named, as `own_temp_in` names it, for a process that's running: one this
-/// user can't signal is running too.
+/// Whether the process `path` is named for, as `own_temp_in` names it, is running: one this user
+/// can't signal is running too. `None` for a path named for no process, as a kept program's is.
 #[cfg(unix)]
-fn named_for_a_running_process(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
-    let Some(id) = name.rsplit('-').nth(2).and_then(|id| id.parse::<i32>().ok()) else { return false };
-    let Some(pid) = rustix::process::Pid::from_raw(id) else { return false };
-    match rustix::process::test_kill_process(pid) {
+fn running_process_named(path: &Path) -> Option<bool> {
+    let id = path.file_name()?.to_str()?.rsplit('-').nth(2)?.parse::<i32>().ok()?;
+    let pid = rustix::process::Pid::from_raw(id)?;
+    Some(match rustix::process::test_kill_process(pid) {
         Ok(()) => true,
         Err(err) => err != rustix::io::Errno::SRCH,
-    }
+    })
 }
 
 /// A path in `work`, Fennec's folder for scratch work, for a command's own: `fennec-<what>-` and
@@ -196,11 +195,18 @@ pub fn own_temp_in(work: &Path, what: &str) -> PathBuf {
     work.join(format!("fennec-{what}-{}-{at:x}-{count}", std::process::id()))
 }
 
-/// How old what an earlier `fennec run` built has to be before a run sweeps it up: far longer than
+/// How old a program kept for every run of it has to be before a run sweeps it up: far longer than
 /// a run takes from building its program to starting it, so another run's is never taken from it
 /// in between. One still running can go: on Unix a running program keeps its file until it ends.
 #[cfg(unix)]
 const SWEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// How old it has to be once the process it's named for has ended, which nothing starts again. Runs
+/// in a loop, or many tests at once, each left a program of about 8 MB for the whole of
+/// `SWEPT_AFTER`: 1,400 runs in a minute and a half held 12 GB. It isn't gone at once because a home
+/// shared with another container holds runs whose processes can't be seen from here.
+#[cfg(unix)]
+const ENDED_SWEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long after one sweep the next waits: a sweep looks at every file beside the program, which
 /// costs each run about 50 thousand instructions a file, and an agent running a program in a loop,
@@ -261,13 +267,18 @@ pub fn sweep_old_runs(executable: &Path) {
         if !ours {
             continue;
         }
+        let kept_for = match running_process_named(&path) {
+            Some(true) => None,
+            Some(false) => Some(ENDED_SWEPT_AFTER),
+            None => Some(SWEPT_AFTER),
+        };
         let aged = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > SWEPT_AFTER);
-        if aged && path != executable && !named_for_a_running_process(&path) {
+            .is_some_and(|age| kept_for.is_some_and(|kept_for| age > kept_for));
+        if aged && path != executable {
             old.push(path);
         } else if entry.file_type().is_ok_and(|kind| kind.is_symlink())
             && let Some(target) =
@@ -646,6 +657,40 @@ mod tests {
         super::sweep_old_runs(&work.join("fennec-run-9-z-0"));
         assert!(running.exists(), "a running program's file went");
         assert!(!ended.exists(), "an ended one's stayed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A program whose run ended a minute ago goes: runs in a loop left 12 GB in a minute and a half,
+    /// all of it kept for ten. One that ended just now stays, and so does a program kept for every
+    /// run of it, which is named for no process.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_runs_program_goes_long_before_a_kept_one() {
+        let dir = fennec_temp::Temp::at(
+            std::env::temp_dir().join(format!("fennec-sweeps-ended-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let program = |name: &str, seconds: u64| {
+            let path = work.join(name);
+            std::fs::write(&path, b"a program").unwrap();
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+            std::fs::File::open(&path).unwrap().set_modified(at).unwrap();
+            path
+        };
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let a_minute_ago = program(&format!("fennec-run-{gone}-a-0"), 60);
+        let just_now = program(&format!("fennec-run-{gone}-b-0"), 1);
+        let running = program(&format!("fennec-run-{}-c-0", std::process::id()), 60);
+        let kept = program("fennec-run-kept-aaaa", 60);
+        super::sweep_old_runs(&work.join("fennec-run-9-z-0"));
+        assert!(!a_minute_ago.exists(), "a program whose run ended a minute ago stayed");
+        assert!(just_now.exists(), "one whose run ended just now went");
+        assert!(running.exists(), "a running one went");
+        assert!(kept.exists(), "one kept for every run went");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

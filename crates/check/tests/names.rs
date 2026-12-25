@@ -1361,3 +1361,25 @@ fn a_case_missing_its_field_is_told_that_alone() {
     let program = "enum Shape:\n    Dot\n    Round(size: float)\n\ndef go(shape: Shape) -> bool:\n    return shape == Shape.Round\n";
     assert_eq!(problems(program), ["`Shape.Round` needs a value for `size` @ Shape.Round"]);
 }
+
+/// `find(name) else 0 == 5` has `0 == 5` for its default, which nobody means. It was told to convert
+/// one of the two sides.
+#[test]
+fn a_comparison_after_an_else_is_told_to_go_round_it() {
+    let program = |line: &str| {
+        format!(
+            "def find(name: str) -> int?:\n    return len(name)\n\ndef go(name: str, ready: bool?) -> bool:\n    return {line}\n"
+        )
+    };
+    let said = program("find(name) else 0 == 5");
+    assert_eq!(problems(&said), ["this `else` gives the answer of a comparison @ find(name) else 0 == 5"]);
+    assert_eq!(
+        helps(&said),
+        [
+            "all that follows `else` is its default: put brackets round the rest, as `(find(name) else 0) == 5`"
+        ]
+    );
+    for fine in ["(find(name) else 0) == 5", "ready else len(name) == 5"] {
+        assert_eq!(problems(&program(fine)), Vec::<String>::new(), "{fine}");
+    }
+}

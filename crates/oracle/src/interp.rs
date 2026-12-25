@@ -986,14 +986,7 @@ impl Interp {
                 let value = self.eval(value)?;
                 self.yield_value(value)
             }
-            StmtKind::Assert(cond) => {
-                if let Some((value, pattern)) = cond.asserted_failure() {
-                    return self.assert_fails(value, pattern, cond.span);
-                }
-                // It stops at what's asserted, not at `assert`, as the compiled program does.
-                // Rests on: unpromised assertion-stops-at-condition.
-                if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", cond.span) }
-            }
+            StmtKind::Assert(cond) => self.assert(cond),
             StmtKind::With { value, names, body, lock: true } => {
                 self.lock(value, names, body, false).map(drop)
             }

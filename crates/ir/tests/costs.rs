@@ -1,6 +1,6 @@
 //! What may copy or allocate, found from lowered programs.
 
-use fennec_ir::{Cost, Finding, Shared, costs, lower};
+use fennec_ir::{Cost, Finding, Shared, costs, is_copy_of, lower, shown_name};
 
 fn found(source: &str) -> Result<Vec<Finding>, String> {
     let mut module = fennec_syntax::parse(source).map_err(|problem| problem.message)?;
@@ -312,4 +312,14 @@ fn a_walk_round_a_loop_settles_however_far_its_paths_go() {
         settled_copies(TREE_ROUND).unwrap(),
         ["`other` is copied here, since the caller still holds it"]
     );
+}
+
+/// An operator's name can hold the bracket that a copy's types start with.
+#[test]
+fn a_copy_is_shown_by_the_name_the_program_writes() {
+    let shown = ["total", "total[int]", "Grid.[]", "Grid.[][int]", "Grid.[][list[int]]", "Mat4.*@float"];
+    let written = ["total", "total", "Grid.[]", "Grid.[]", "Grid.[]", "Mat4.*"];
+    assert_eq!(shown.map(shown_name), written);
+    assert!(is_copy_of("Grid.[][int]", "Grid.[]") && is_copy_of("total", "total"));
+    assert!(!is_copy_of("totals[int]", "total") && !is_copy_of("Grid.[]", "Grid.[][int]"));
 }

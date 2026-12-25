@@ -126,7 +126,7 @@ impl Sources {
     }
 
     /// Where a span starts: its file's path, its line and column (from 1), and that line's
-    /// text.
+    /// text, without its ending, `\n` or `\r\n`.
     pub fn locate(&self, span: Span) -> Option<(&str, usize, usize, &str)> {
         let file = self.file(span)?;
         let start = usize::try_from(span.start.saturating_sub(file.base)).ok()?.min(file.text.len());
@@ -135,7 +135,8 @@ impl Sources {
         let line_end = file.text.get(start..)?.find('\n').map_or(file.text.len(), |at| start + at);
         let column = file.text.get(line_start..start)?.chars().count() + 1;
         let line = before.matches('\n').count() + 1;
-        Some((file.path.as_str(), line, column, file.text.get(line_start..line_end)?))
+        let text = file.text.get(line_start..line_end)?.trim_end_matches('\r');
+        Some((file.path.as_str(), line, column, text))
     }
 
     /// A failure's call chain, to go under it: the function it failed in, then each call it left
@@ -532,6 +533,20 @@ mod tests {
         // Read back, and cut short, it's the same.
         assert_eq!(Trace::decode(&trace.encode()).map(|read| read.encode()), Some(trace.encode()));
         assert_eq!(trace.until(|_| false).encode(), trace.encode());
+    }
+
+    /// A line that ends in `\r\n` is shown without the `\r`, which a terminal would act on, and a
+    /// test's expected output wouldn't have.
+    #[test]
+    fn a_line_with_a_windows_ending_is_shown_as_any_other() {
+        let shown = |text: &str| {
+            let mut sources = Sources::new();
+            sources.add("a.fen", text);
+            // All of the first line, and on to the next.
+            let both = Span { start: 0, end: u32::try_from(text.len()).unwrap() };
+            (sources.render(&Diagnostic::new("no", both)), sources.locate(both).map(|at| at.3.to_owned()))
+        };
+        assert_eq!(shown("one\r\ntwo\r\n"), shown("one\ntwo\n"));
     }
 
     /// Finding a span's file by halving finds the one reading every file from the last finds: at

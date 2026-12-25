@@ -717,6 +717,7 @@ failure-quotes-text-past-40 | runs | docs/claims/number-parse-of-any-length.fen
 string-written-in-one-line | runs | docs/claims/strings-in-triple-quotes.fen
 f-t-r-go-before | runs | docs/claims/strings-in-triple-quotes.fen
 between-newlines-kept | runs | docs/claims/strings-in-triple-quotes.fen
+windows-line-endings-read-same | outside | crates/syntax/src/lexer.rs::a_file_with_windows_line_endings_reads_the_same
 newline-right-after-opening-dropped | runs | docs/claims/strings-in-triple-quotes.fen
 when-closing-line-own-spaces | runs | docs/claims/strings-in-triple-quotes.fen
 newline-before-closing-line-kept | runs | docs/claims/strings-in-triple-quotes.fen

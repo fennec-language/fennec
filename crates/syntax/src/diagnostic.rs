@@ -235,8 +235,11 @@ impl Diagnostic {
         }
         let start = usize::try_from(self.span.start).unwrap_or(0).min(source.len());
         let (line_number, line_start) = line_of(start);
-        let line_end =
-            source.get(start..).and_then(|rest| rest.find('\n')).map_or(source.len(), |at| start + at);
+        // Up to the line's ending, `\n` or `\r\n`.
+        let line_end = source
+            .get(start..)
+            .and_then(|rest| rest.split('\n').next())
+            .map_or(start, |rest| start + rest.trim_end_matches('\r').len());
         // A character that changes the direction text is shown in is shown as U+FFFD, so the line
         // is printed as it reads and the carets stay under what they point at.
         let line: String = source

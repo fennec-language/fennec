@@ -461,6 +461,12 @@ struct Lexer:
         if at < len(self.chars): return self.chars[at]
         return ""
 
+    ## How many characters the line ending at `at` takes: 2 for a `\r\n`, 1 for a `\n`, and 0 where no
+    ## line ends.
+    def line_ending(self, at: int) -> int:
+        if self.char_at(at) == "\r" and self.char_at(at + 1) == "\n": return 2
+        return 1 if self.char_at(at) == "\n" else 0
+
     ## Where the closing `"""` of the string starting at `start` is: a backslash escapes what follows
     ## it, but not in a raw one.
     def triple_end(self, start: int, kind: str) -> int fails Diagnostic:
@@ -487,7 +493,7 @@ struct Lexer:
     def triple(ref self, start: int, kind: str) fails Diagnostic:
         content = self.pos + len(kind) + 3
         end = self.triple_end(start, kind)?
-        first = content + 1 if self.char_at(content) == "\n" else content
+        first = content + self.line_ending(content)
         indent, body_end = self.closing_indent(content, end=end)
         self.pos = first
         formatted = kind == "f" or kind == "t"
@@ -501,7 +507,7 @@ struct Lexer:
                 mut spaces = 0
                 while self.pos + spaces < body_end and self.char_at(self.pos + spaces) == " ":
                     spaces += 1
-                if self.char_at(self.pos + spaces) == "\n":
+                if self.line_ending(self.pos + spaces) > 0:
                     self.pos += spaces if spaces < indent else indent
                 elif spaces < indent:
                     fail self.under_indented(self.pos + spaces, indent=indent)
@@ -509,11 +515,12 @@ struct Lexer:
                     self.pos += indent
                 continue
             character = self.peek(0)
-            if character == "\n":
+            ending = self.line_ending(self.pos)
+            if ending > 0:
                 text += "\n"
-                self.pos += 1
+                self.pos += ending
                 line_start = True
-            elif character == "\\" and kind != "r" and self.peek(1) == "\n":
+            elif character == "\\" and kind != "r" and self.line_ending(self.pos + 1) > 0:
                 fail Diagnostic(
                     message="a `\\` can't end a line in a string",
                     span=self.span(self.pos),
@@ -660,7 +667,7 @@ struct Lexer:
         at = self.pos
         self.pos += 1
         c = self.peek(0)
-        if c == "" or c == "\n": fail self.unterminated(start)
+        if c == "" or self.line_ending(self.pos) > 0: fail self.unterminated(start)
         if c == "x" or c == "u" or c == "U": return self.code_escape(c, at)?
         replacement = match c:
             case "n": "\n"

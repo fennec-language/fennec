@@ -1755,6 +1755,7 @@ greeting = f"""
 - A string is written in `"` on one line, or in `"""` across lines. <!-- claim: string-written-in-one-line -->
   `f`, `t` and `r` go before either: `f"""` is an f-string, `t"""` a template and `r"""` a raw string, each across lines. <!-- claim: f-t-r-go-before -->
 - Between `"""`s, newlines are kept. <!-- claim: between-newlines-kept -->
+  A file saved with `\r\n` at its lines' ends, as some editors on Windows do, reads the same as one with `\n`: each is a `\n` in the text. <!-- claim: windows-line-endings-read-same -->
   A newline right after the opening `"""` is dropped, so the text can start on the next line. <!-- claim: newline-right-after-opening-dropped -->
 - When the closing `"""` is on a line of its own, the spaces before it are taken off the front of every line, so the text can be indented with the code around it. <!-- claim: when-closing-line-own-spaces -->
   The newline before that closing line is kept, so the text ends with one. <!-- claim: newline-before-closing-line-kept -->
@@ -1771,7 +1772,7 @@ greeting = f"""
   A character before the side fills the rest in place of spaces, as `{title:-^20}` does, and a `0` before the width fills with zeros after a number's sign, as `{day:02}` does. <!-- claim: character-before-side-fills-rest -->
   Text already as wide is left whole, and the rest of the format goes after the width: `{price:>8.2f}`. <!-- claim: text-already-as-wide-left -->
 - A `"""` that's never closed is a compile error naming the line it opened on, which may be far above where the file ends. <!-- claim: never-closed-compile-error-naming -->
-- `fennec fmt` keeps what's between `"""`s byte for byte, and `fennec lint` and the language server read it as one string. <!-- claim: fennec-fmt-keeps-what-between -->
+- `fennec fmt` keeps what's between `"""`s byte for byte, each line ending written `\n`, and `fennec lint` and the language server read it as one string. <!-- claim: fennec-fmt-keeps-what-between -->
 
 ## Templates
 

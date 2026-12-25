@@ -450,9 +450,14 @@ fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
         .enumerate()
         .map(|(at, code)| (format!("habit_{at}"), format!("def main():\n    {code}\n")))
         .collect();
+    // The lexer's cases again, as an editor on Windows saves them.
+    let windows: Vec<(String, String)> = LEX_CASES
+        .iter()
+        .map(|(name, source)| (format!("lex_windows_{name}"), source.replace('\n', "\r\n")))
+        .collect();
     let generated = fennec_syntax::prelude_files()
         .map(|(name, source)| (format!("prelude_{name}"), source))
-        .chain(habits.iter().map(|(name, source)| (name.clone(), source.as_str())))
+        .chain(habits.iter().chain(&windows).map(|(name, source)| (name.clone(), source.as_str())))
         .chain(LEX_CASES.iter().map(|(name, source)| (format!("lex_{name}"), *source)))
         .chain(PARSE_CASES.iter().map(|(name, source)| (format!("parse_{name}"), *source)))
         .chain(CHECK_CASES.iter().map(|(name, source)| (format!("check_{name}"), *source)));

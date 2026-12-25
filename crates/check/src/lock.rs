@@ -22,6 +22,20 @@ pub(crate) fn held(ty: &Type) -> Option<&Type> {
     }
 }
 
+/// What a use of `object`, a `shared` value, outside a `lock` is told, with how to `lock` it.
+pub(crate) fn reached(object: &Expr) -> (String, String) {
+    let written = crate::loops::shown_place(object);
+    let message = format!("`{written}` is `shared`, so it's reached inside a `lock`");
+    let help = if matches!(object.kind, ExprKind::Name(_)) {
+        format!("write `lock {written}:` around this to read it, or `lock ref {written}:` to change it")
+    } else {
+        format!(
+            "write `lock {written} as current:` around this to read it, or `lock {written} as ref current:` to change it"
+        )
+    };
+    (message, help)
+}
+
 /// Whether a `with` is a `lock` lowering wrote in, by the names it gives what it holds. One in a
 /// `with` source's body is hidden where the source is written in, once for each source it's inside,
 /// as `lines__lock__lend3`, and is a `lock` still.
@@ -157,7 +171,9 @@ impl FnCx<'_> {
         ));
         self.push(false);
         for (held, ty) in names.iter().zip(inner) {
-            self.declare_as(&held.name, ty, held.is_mut, Origin::Locked, held.span);
+            // One that isn't `shared` is told so, and not that it can't be changed too.
+            let changes = held.is_mut || ty == Type::Unknown;
+            self.declare_as(&held.name, ty, changes, Origin::Locked, held.span);
         }
         let flow = self.stmts(body, used);
         if used && !flow.exits {
@@ -195,7 +211,8 @@ impl FnCx<'_> {
     }
 
     /// Reports a `with` on a `shared` value, which is reached with `lock`, with the fix that says so.
-    pub(crate) fn with_on_shared(&mut self, ty: &Type, value: &Expr, at: Span, names: &[WithName]) {
+    /// Returns whether it was one.
+    pub(crate) fn with_on_shared(&mut self, ty: &Type, value: &Expr, at: Span, names: &[WithName]) -> bool {
         // Lowering writes each `lock` in as a `with` on a `shared` declaration, naming what it
         // holds `{name}__lock`, which a check of what it wrote takes as written.
         let first = !self.checker.again && !lowered(names);
@@ -223,6 +240,7 @@ impl FnCx<'_> {
                     .with_fix(keyword, "lock"),
             );
         }
+        shared
     }
 
     /// Reports reaching into a `shared` value outside a `lock`, through a field or a method.
@@ -231,15 +249,7 @@ impl FnCx<'_> {
         if held(ty).is_none() {
             return false;
         }
-        let written = crate::loops::shown_place(object);
-        let message = format!("`{written}` is `shared`, so it's reached inside a `lock`");
-        let help = if matches!(object.kind, ExprKind::Name(_)) {
-            format!("write `lock {written}:` around this to read it, or `lock ref {written}:` to change it")
-        } else {
-            format!(
-                "write `lock {written} as current:` around this to read it, or `lock {written} as ref current:` to change it"
-            )
-        };
+        let (message, help) = reached(object);
         self.error(Diagnostic::new(message, span).with_help(help));
         true
     }

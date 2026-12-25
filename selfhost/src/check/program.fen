@@ -158,13 +158,7 @@ struct Program:
         for generic in extension.generics:
             for bound in generic.bounds:
                 if not self.is_interface(bound.name):
-                    self.problems.append(
-                        Diagnostic(
-                            message=f"`{bound.name}` isn't an interface",
-                            span=bound.span,
-                            help="a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`",
-                        ),
-                    )
+                    self.problems.append(not_an_interface(bound.name, bound.span))
         for method in extension.methods:
             self.add_method(name, method, prelude, extension.generics)
 
@@ -496,8 +490,25 @@ OTHER_TYPES = [
     (["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
 ]
 
+## A type parameter bound to what isn't an interface, as in `T: Enemy` or `T: int | float`.
+def not_an_interface(bound: str, span: Span) -> Diagnostic:
+    if bound == "|":
+        return Diagnostic(
+            message="a union isn't an interface, so no type parameter is bound to one",
+            span=span,
+            help="say what its values do instead: `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`",
+        )
+    return Diagnostic(
+        message=f"`{bound}` isn't an interface",
+        span=span,
+        help="a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`",
+    )
+
 def unknown_type(name: str, span: Span) -> Diagnostic:
     mut help = f"declare it, like `struct {name}:`, or check the spelling"
+    # One capital letter is how a type parameter is written.
+    if len(name) == 1 and name >= "A" and name <= "Z":
+        help = f"a type parameter is declared in brackets after the name, as `def first[{name}](...)` or `struct Pile[{name}]:`"
     for names, here in OTHER_TYPES:
         if name in names:
             help = here
@@ -518,7 +529,7 @@ def not_own(name: str, why: str, extension: Extension) -> Diagnostic:
     return Diagnostic(
         message=f"`{name}` {why}, so it can't be extended",
         span=extension.span,
-        help=f"an extension adds methods to one of this kit's own types; write a function that takes a `{name}` instead",
+        help=f"an extension adds methods to one of this kit's own types; write a function with a parameter of type `{name}` instead",
     )
 
 ## The type an operator method takes on its right, as written, if it's an operator.

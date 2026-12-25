@@ -55,6 +55,23 @@ pub(crate) fn unknown_name(name: &str, span: Span) -> Diagnostic {
             "write `math.{}`, after `from std import math`",
             name.to_uppercase()
         )),
+        "TypeVar" => diagnostic.with_help(
+            "a type parameter is declared in brackets where it's used, as `def first[T](items: list[T]) -> T:`",
+        ),
+        "spawn" | "Thread" | "ThreadPoolExecutor" | "create_task" | "gather" => diagnostic.with_help(
+            "work runs beside other work in `with launch(() => work(...))?:`, or a round for each item in `for item in parallel(items):`",
+        ),
+        "raises" | "assert_raises" => diagnostic
+            .with_help("a test asks what a call fails with: write `assert f() fails Missing()`"),
+        "read_file" | "readFile" | "write_file" | "writeFile" => diagnostic.with_help(
+            "files are reached through `fs: Fs` in `main`'s parameters, as `fs.read_text(path)?` and `fs.write_text(path, text)?`",
+        ),
+        "Mutex" | "RwLock" | "Lock" | "RLock" | "Arc" | "Rc" | "Atomic" => diagnostic.with_help(
+            "a value several tasks change is made with `shared count = 0`, and changed under `lock ref count:`",
+        ),
+        "lock" => diagnostic
+            .with_help("write `lock count:` to read it, or `lock ref count:` to change it, with what uses it under that"),
+        "shared" => diagnostic.with_help("write `shared count = 0`, on a line of its own"),
         "embed" => diagnostic.with_help("`embed` is now `embed_file`: `fennec fix` makes this change").with_fix(span, "embed_file"),
         _ => match crate::builtins::modules_with(name).as_slice() {
             [] => diagnostic,
@@ -295,6 +312,21 @@ pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
 /// Whether a problem tells of a failure nothing handles, in any of its forms.
 pub(crate) fn unhandled_failure(diagnostic: &Diagnostic) -> bool {
     diagnostic.kind() == Some(&Kind::UnhandledFailure)
+}
+
+/// A function's name as a type's is written: `ReadAll` for `read_all`.
+pub(crate) fn as_type_name(name: &str) -> String {
+    let capital = |word: &str| {
+        let mut letters = word.chars();
+        letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
+    };
+    name.split('_').map(capital).collect()
+}
+
+/// A type's own name where a value goes.
+pub(crate) fn type_as_value(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(format!("`{name}` is a type, not a value"), span)
+        .with_help(format!("make one with `{name}(...)`"))
 }
 
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
@@ -628,6 +660,21 @@ pub(crate) fn empty_dict_where_a_set_goes(wanted: &Type, span: Span) -> Diagnost
         .with_fix(span, made)
 }
 
+/// How to turn a list of one type into a list of another, item by item.
+fn each_item_help(wanted: &Type, given: &Type) -> Option<&'static str> {
+    Some(match (wanted, given) {
+        _ if given.maybe_none() && !wanted.maybe_none() => {
+            "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`"
+        }
+        (Type::Int, Type::Sized(_)) => "make each an int, as `[int(each) for each in items]`",
+        (Type::Str, Type::Int | Type::Float | Type::Bool) => {
+            "make each text, as `[str(each) for each in items]`"
+        }
+        (Type::Float, Type::Int) => "make each a float, as `[float(each) for each in items]`",
+        _ => return None,
+    })
+}
+
 pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
     if empty_dict_for_a_set(expected, actual) {
         return empty_dict_where_a_set_goes(expected, span);
@@ -647,6 +694,9 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);
     match (expected, actual) {
         (expected, _) if expected.has_literal() => diagnostic.with_help(LITERAL_HELP),
+        (Type::Generic(wanted, _), Type::Str) if wanted == "Template" => diagnostic.with_help(
+            "write `t` before its quotes, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text",
+        ),
         (Type::Generic(wanted, _), Type::Generic(given, _)) if wanted == given => diagnostic.with_help(format!(
             "a generic type's arguments have to be the same on both sides, since a `shared` value or a channel's \
              end is one value, read and written through every name for it: make both {}, or both {}",
@@ -662,13 +712,8 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                     fennec_syntax::Edit { span: Span { start: span.end, end: span.end }, text: ")".to_owned() },
                 ],
             ),
-        (Type::List(wanted), Type::List(given)) if given.maybe_none() && !wanted.maybe_none() => {
-            diagnostic.with_help(
-                "an item in it might be None: give each a default with `else`, or leave those out, as `[item for item in items if item is not None]`",
-            )
-        }
-        (Type::List(wanted), Type::List(given)) if **wanted == Type::Int && matches!(**given, Type::Sized(_)) => {
-            diagnostic.with_help("make each an int, as `[int(each) for each in items]`")
+        (Type::List(wanted), Type::List(given)) if let Some(help) = each_item_help(wanted, given) => {
+            diagnostic.with_help(help)
         }
         (Type::Int, Type::Float) => {
             diagnostic.with_help("convert it with int(...), round(...) or math.floor(...)")
@@ -702,8 +747,8 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
                 "a plain value never becomes `shared` by itself: make the shared one on a line of its own, as \
                  `shared scores = ...`, and give that name here",
             ),
-        (_, Type::Generic(given, _)) if given == crate::lock::SHARED => {
-            diagnostic.with_help("read what it holds in a `lock`, as `lock scores:` with `scores.best` under it")
+        (Type::Generic(wanted, held), given) if wanted == "Secret" && held.first() == Some(given) => {
+            diagnostic.with_help("make a `Secret` of it, as `Secret.of(text)`")
         }
         _ => match another_collection(expected, actual) {
             Some(help) => diagnostic.with_help(help),

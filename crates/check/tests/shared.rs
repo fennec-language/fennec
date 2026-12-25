@@ -2086,3 +2086,168 @@ fn a_generator_isnt_sent_on_a_channel_yet() {
     );
     assert_eq!(problems(&passed("[3]")), Vec::<String>::new());
 }
+
+/// `line` in a `main` with `shared` values of every kind.
+fn over_shared(line: &str) -> String {
+    format!(
+        "
+struct Box:
+    size: int
+
+enum Shape:
+    Dot
+    Line(length: int)
+
+struct World:
+    best: shared int
+
+def twice(count: int) -> int:
+    return count * 2
+
+def main(stdout: Stdout):
+    shared count = 1
+    shared ready = True
+    shared names = [\"ann\"]
+    shared word = \"ann\"
+    shared half = 0.5
+    shared pair = (1, 2)
+    shared box = Box(size=2)
+    shared shape = Shape.Dot
+    world = World(best=count)
+    texts = [\"a\", \"b\"]
+    {line}
+    stdout.print(ready, names, word, half, pair, box, shape, world, texts)
+"
+    )
+}
+
+/// Every place that takes a value says what it says for any other that doesn't go there, as "convert
+/// one side" or "define `def iter(self)`", which a `shared` value can't do: it's told to be locked.
+#[test]
+fn a_shared_value_where_what_it_holds_goes_is_told_to_be_locked() {
+    let lock = |name: &str| {
+        format!("write `lock {name}:` around this to read it, or `lock ref {name}:` to change it")
+    };
+    for (line, name) in [
+        ("stdout.print(count + 1)", "count"),
+        ("stdout.print(1 + count)", "count"),
+        ("stdout.print(1 | count)", "count"),
+        ("stdout.print(-count)", "count"),
+        ("stdout.print(count < 3)", "count"),
+        ("stdout.print(max(count, 2))", "count"),
+        ("stdout.print(count if True else 2)", "count"),
+        ("stdout.print(twice(count))", "count"),
+        ("stdout.print(Box(size=count))", "count"),
+        ("stdout.print(texts[count])", "count"),
+        ("stdout.print(float(count))", "count"),
+        ("stdout.print(range(count))", "count"),
+        ("stdout.print(count is int)", "count"),
+        ("total: int = count\n    stdout.print(total)", "count"),
+        ("mut total = 1\n    total += count\n    stdout.print(total)", "count"),
+        ("sizes: list[int] = [count for text in texts]\n    stdout.print(sizes)", "count"),
+        ("stdout.print(sorted(texts, key=text => count))", "count"),
+        ("match count:\n        case 1: stdout.print(1)\n        case _: stdout.print(2)", "count"),
+        ("stdout.print(round(half))", "half"),
+        ("if ready: stdout.print(1)", "ready"),
+        ("stdout.print(not ready)", "ready"),
+        ("while ready: stdout.print(1)", "ready"),
+        ("for name in names: stdout.print(name)", "names"),
+        ("stdout.print(names[0])", "names"),
+        ("stdout.print(sorted(names))", "names"),
+        ("stdout.print(\"ann\" in names)", "names"),
+        ("stdout.print(\", \".join(names))", "names"),
+        ("match names:\n        case [name]: stdout.print(name)\n        case _: stdout.print(2)", "names"),
+        ("stdout.print(word in texts)", "word"),
+        ("first, second = pair\n    stdout.print(first, second)", "pair"),
+        ("stdout.print(copy(box, size=3))", "box"),
+        ("match box:\n        case Box(size): stdout.print(size)", "box"),
+        (
+            "match shape:\n        case .Line(length): stdout.print(length)\n        case _: stdout.print(2)",
+            "shape",
+        ),
+    ] {
+        assert_eq!(helps(&over_shared(line)), [lock(name)], "{line}");
+    }
+}
+
+/// A field that's `shared` is named whole, and a case that looks inside one names it first. Taken
+/// whole, a `shared` value needs no lock, and neither does showing it.
+#[test]
+fn a_shared_field_is_told_to_be_locked_and_one_taken_whole_isnt() {
+    assert_eq!(
+        helps(&over_shared("stdout.print(world.best + 1)")),
+        [
+            "write `lock world.best as current:` around this to read it, or `lock world.best as ref current:` to change it"
+        ]
+    );
+    assert_eq!(
+        helps(&over_shared(
+            "match world:\n        case World(best=1): stdout.print(1)\n        case _: stdout.print(2)"
+        )),
+        ["give it a name here, as `held`, and write `lock held:` in the case"]
+    );
+    for line in [
+        "match count:\n        case held: stdout.print(held)",
+        "match world:\n        case World(best): stdout.print(best)",
+        "stdout.print(f\"{count}\", str(word))",
+    ] {
+        assert_eq!(helps(&over_shared(line)), Vec::<String>::new(), "{line}");
+    }
+}
+
+/// A mistake round a task or a `lock` is told once, with what to write.
+#[test]
+fn a_mistake_round_a_task_or_a_lock_says_what_to_write() {
+    let program = |line: &str| {
+        format!(
+            "
+struct Totals:
+    count: int
+
+def work(size: int) -> int:
+    return size * 2
+
+def main(stdout: Stdout):
+    shared totals = Totals(count=0)
+    mut plain = 0
+    {line}
+    stdout.print(totals, plain, work(1))
+"
+        )
+    };
+    let start = "work runs beside other work in `with launch(() => work(...))?:`, or a round for each item in `for item in parallel(items):`";
+    let hold =
+        "a value several tasks change is made with `shared count = 0`, and changed under `lock ref count:`";
+    for (line, help) in [
+        ("plain = spawn(work, 1)", start),
+        ("both = Mutex(plain)", hold),
+        (
+            "lock(totals)",
+            "write `lock count:` to read it, or `lock ref count:` to change it, with what uses it under that",
+        ),
+        ("both = shared(1)", "write `shared count = 0`, on a line of its own"),
+        (
+            "with launch(work): plain = 1",
+            "write the call, as `with launch(() => work(...))?:`, or `(inbox) => work(inbox, ...)` for a task with an inbox",
+        ),
+        (
+            "lock plain:\n        plain += 1",
+            "make it with `shared name = ...`, or use `with` for what's lent, like a file",
+        ),
+        (
+            "with totals as ref held:\n        held.count += 1",
+            "write `lock` in place of `with`: `lock totals as ref held:`",
+        ),
+        (
+            "lock totals:\n        totals.count += 1",
+            "it's locked to read: write `ref totals` where it's locked, to change it",
+        ),
+        ("totals = Totals(count=1)", "write `lock ref totals:` around this"),
+    ] {
+        assert_eq!(helps(&program(line)), [help], "{line}");
+    }
+    assert_eq!(
+        problems(&program("with launch(work(1)): plain = 1")),
+        ["`launch` takes an arrow: the call you'd write anyway @ work(1)"]
+    );
+}

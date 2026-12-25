@@ -103,7 +103,8 @@ pub struct FnDef {
     pub generics: Vec<Generic>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
-    /// Where `->` is, when the return type is written, so a fix can remove it.
+    /// Where `->` is, when the return type is written, so a fix can remove it. With a `fails` and
+    /// no return type, the empty place before `fails`, where a fix can put one.
     pub arrow: Option<Span>,
     /// The error it says it can fail with: `LoadError` in `-> float fails LoadError`.
     pub fails: Option<TypeExpr>,

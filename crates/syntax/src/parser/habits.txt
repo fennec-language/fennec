@@ -313,3 +313,69 @@ async load(path)
 show(ready ? 1 : 2)
     Fennec doesn't have `? :`
     write `left if ready else right`
+def first<T>(items: list[T]) -> T:
+    type parameters go in `[` and `]`
+    write `def first[T]`
+def first[T extends Ordered](item: T) -> T:
+    a type parameter says what it has to be after a `:`
+    write `[T: Ordered]`, with the interface it fits
+def first[T](item: T) -> T where T: Ordered:
+    a type parameter says what it has to be where it's declared
+    write it in the brackets after the name, as `def total[T: Ordered](items: list[T])`
+impl Named for Cat:
+    Fennec doesn't have `impl`
+    a type's methods go under its fields in its `struct`: to add some elsewhere, write `extend Cat:`
+shared mut count = 0
+    a `shared` name takes no `mut`: what it holds is changed inside a `lock`
+    write `shared count = 0`, and change it under `lock ref count:`
+mut shared count = 0
+    a `shared` name takes no `mut`: what it holds is changed inside a `lock`
+    write `shared count = 0`, and change it under `lock ref count:`
+yield from items
+    Fennec doesn't have `yield from`
+    write `for item in items: yield item`
+got = risky(1) finally: close()
+    Fennec doesn't have `finally`
+    what a `with` opens is closed where its block ends, however it ends: write `with open_box() as box:`
+if let .Line(length) = shape: pass
+    Fennec doesn't have `if let`
+    write a `match` with a `case` for it, or `found = find(1) else return` for a value that may be None
+match count:\n    case 1..5: pass
+    a `case` has no range
+    name the value and ask with `if`, as `case count if 1 <= count < 5:`
+match count:\n    case 1 or 2: pass
+    a `case` for several values has `|` between them
+    write `case 1 | 2:`
+match count:\n    case more when more > 2: pass
+    Fennec doesn't have `when`
+    write `if`, as `case count if count > 2:`
+match held:\n    case {"a": x}: pass
+    a `case` can't look inside a dict
+    ask the dict for what it holds, as `found = scores.get("ann")`, and `match` that
+match count:\n    case 1: pass\n    else: pass
+    a `match`'s last case takes what the others leave
+    write `case _:`
+match count:\n    case 1: pass\n    default: pass
+    a `match`'s last case takes what the others leave
+    write `case _:`
+match count:\n    1 => pass
+    each line here starts with `case`
+    write `case 1:`, with what it does after the `:`, or under it
+^struct Boss extends Cat:\n    name: str
+    a type isn't made from another
+    end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field
+^struct Boss implements Named:\n    name: str
+    a type isn't made from another
+    end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field
+^struct Boss: Named\n    name: str
+    a type isn't made from another
+    end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field
+^test adds:\n    assert 1 + 1 == 2
+    a test's name is text
+    write `test "adds":`
+^from .helpers import go
+    an import has no `.` before its module
+    write `from helpers import ...`: a file beside this one is imported by its name
+^from std.math import *
+    an import names each thing it brings in
+    write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`

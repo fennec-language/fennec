@@ -3,7 +3,7 @@
 ## to mean something, and every type parameter's bounds have to be interfaces.
 
 from ast import Expr, ExprKind, Field, FnDef, Generic, Module, Stmt, StmtKind, TypeExpr
-from check.program import FnEntry, Program, TypeKind, built_in_types, unknown_type
+from check.program import FnEntry, Program, TypeKind, built_in_types, not_an_interface, unknown_type
 from span import Diagnostic
 
 ## Checks a module against the standard library's modules. Returns every problem found,
@@ -73,13 +73,7 @@ struct Checker:
         for generic in generics:
             for bound in generic.bounds:
                 if not self.program.is_interface(bound.name):
-                    self.diagnostics.append(
-                        Diagnostic(
-                            message=f"`{bound.name}` isn't an interface",
-                            span=bound.span,
-                            help="a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`",
-                        ),
-                    )
+                    self.diagnostics.append(not_an_interface(bound.name, bound.span))
 
     ## A function's return type, and every type written in its body. A function defined
     ## inside another sees that one's type parameters, and has its return type checked but

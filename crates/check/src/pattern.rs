@@ -38,7 +38,7 @@ impl FnCx<'_> {
         wanted: Option<Type>,
     ) -> Type {
         self.whole_union(subject, arms);
-        let ty = self.expr(subject);
+        let ty = self.matched(subject, arms);
         self.needs_a_value("this `match` would look at", subject);
         let outer = std::mem::replace(&mut self.tail, wanted);
         self.track_place(subject);
@@ -518,12 +518,37 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of what a `match` is over, unknown where its cases look inside a `shared` value,
+    /// having said that it's reached inside a `lock`.
+    fn matched(&mut self, subject: &Expr, arms: &[MatchArm]) -> Type {
+        let ty = self.expr(subject);
+        let settled = self.checker.settled(&ty);
+        let inside = arms.iter().any(|arm| looks_inside(&arm.pattern));
+        if inside && self.outside_lock(subject, &settled, subject.span) { Type::Unknown } else { ty }
+    }
+
+    /// Reports a part of a case that looks inside a `shared` value of what's matched, as `best=1` in
+    /// `World(best=1)` does.
+    fn inside_shared(&mut self, pattern: &Pattern, value: &Type, span: Span) -> bool {
+        let shared = crate::lock::held(&value.without_none()).is_some();
+        if !shared || matches!(pattern, Pattern::Or(_)) || !looks_inside(pattern) {
+            return false;
+        }
+        let message = "this case looks inside a `shared` value, which is reached inside a `lock`";
+        let help = "give it a name here, as `held`, and write `lock held:` in the case";
+        self.error(Diagnostic::new(message, span).with_help(help));
+        true
+    }
+
     fn bind_pattern(&mut self, pattern: &Pattern, subject: &Type, span: Span) {
         let subject = &self.checker.settled(subject);
         let (value, error) = match subject {
             Type::Result(value, error) => (value.as_ref().clone(), error.as_ref().clone()),
             other => (other.clone(), Type::Unknown),
         };
+        if self.inside_shared(pattern, &value, span) {
+            return self.bind_pattern(pattern, &Type::Unknown, span);
+        }
         match pattern {
             Pattern::Wildcard => {}
             Pattern::Literal(literal) => {
@@ -1364,4 +1389,14 @@ fn one_line_case(subject: &Expr, arm: &MatchArm) -> Option<Span> {
     let ExprKind::Name(name) = &subject.kind else { return None };
     let hidden = name.contains(fennec_syntax::visit::HIDDEN) && subject.span.start < arm.span.start;
     hidden.then_some(Span { start: subject.span.start, end: arm.span.start })
+}
+
+/// Whether a case asks what its value holds, where a name, a `_` or a `None` takes it whole.
+fn looks_inside(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Wildcard | Pattern::Bind(_) | Pattern::RefBind(_) | Pattern::MutBind(_) => false,
+        Pattern::Literal(literal) => !matches!(literal.kind, ExprKind::None),
+        Pattern::Or(alternatives) => alternatives.iter().any(looks_inside),
+        Pattern::Variant { .. } | Pattern::Tuple(_) | Pattern::List { .. } => true,
+    }
 }

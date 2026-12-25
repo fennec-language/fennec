@@ -78,6 +78,7 @@ impl FnCx<'_> {
             ExprKind::Name(name) => self.name(name, span),
             ExprKind::Variant(name) => self.dotted_case(name, span, &[], span),
             ExprKind::Unary { op, expr: inner } => self.unary(*op, inner, span),
+            ExprKind::Binary { op: BinOp::And, lhs, rhs } if self.types_in_angles(lhs, rhs) => Type::Unknown,
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
                 let left = self.expr(lhs);
                 if *op == BinOp::Or && self.default_with_or((&left, lhs), rhs) {
@@ -571,6 +572,13 @@ impl FnCx<'_> {
         if let Some(problem) = self.newcomer_name(name, span) {
             return problem;
         }
+        if self.generics.iter().any(|generic| generic.name == name) {
+            return Diagnostic::new(
+                format!("`{name}` could be any type, so nothing here can make one"),
+                span,
+            )
+            .with_help(format!("take one, or a function that makes one, as `make: () -> {name}`"));
+        }
         let mut problem = unknown_name(name, span);
         // One a std module written in Fennec exports, imported to be used.
         if problem.help.is_none()
@@ -611,10 +619,30 @@ impl FnCx<'_> {
         )))
     }
 
+    /// A field or a method of the type whose method this is, named without its `self.`.
+    fn of_self(&self, name: &str, span: Span) -> Option<Diagnostic> {
+        self.lookup("self")?;
+        let owner = self.checker.program.functions.get(&self.key)?.owner.as_deref()?;
+        let is_field =
+            self.checker.program.type_info(owner)?.def.fields.iter().any(|field| field.name == name);
+        let is_method =
+            || self.checker.program.method(owner, name).is_some_and(|(_, found)| found.def.takes_self());
+        if !is_field && !is_method() {
+            return None;
+        }
+        let what = if is_field { "field" } else { "method" };
+        let start = Span { start: span.start, end: span.start };
+        Some(
+            unknown_name(name, span)
+                .with_help(format!("a {what} of `self`'s is written with it: `self.{name}`"))
+                .with_fix(start, "self."),
+        )
+    }
+
     /// A name read above the line that gives it its value, or after the block one was given it in,
     /// or one a Python programmer reaches for that Fennec spells another way: what to write instead.
     fn newcomer_name(&self, name: &str, span: Span) -> Option<Diagnostic> {
-        if let Some(problem) = self.written_below(name, span) {
+        if let Some(problem) = self.written_below(name, span).or_else(|| self.of_self(name, span)) {
             return Some(problem);
         }
         if let Some((_, at)) = self.assigned.iter().find(|(given, at)| given == name && at.start > span.start)
@@ -649,7 +677,8 @@ impl FnCx<'_> {
                     )));
                 };
                 return Some(Diagnostic::new(format!("`{function}` has no `self`"), span).with_help(format!(
-                    "write `self` first among its parameters, as `def {function}(self, ...)`, to call it on a `{owner}`"
+                    "write `self` first among its parameters, as `def {function}(self, ...)`, to call it on {}",
+                    crate::types::a_named(&owner)
                 )));
             }
             "open" => {
@@ -840,8 +869,7 @@ impl FnCx<'_> {
         } else if modules.contains_key(&format!("std.{name}")) {
             fennec_syntax::short_module(name, span)
         } else if self.checker.program.is_type_name(name) {
-            Diagnostic::new(format!("`{name}` is a type, not a value"), span)
-                .with_help(format!("make one with `{name}(...)`"))
+            crate::messages::type_as_value(name, span)
         } else if builtins::is_builtin(name) || self.checker.program.imported(name, span).is_some() {
             Diagnostic::new(format!("`{name}` can only be called"), span)
                 .with_help(format!("call it, like `{name}(...)`, or pass an arrow function that calls it"))
@@ -1161,6 +1189,25 @@ impl FnCx<'_> {
         }
     }
 
+    /// Reports `first<int>(items)`, which reads as `first < int and int > (items)`: types go in square
+    /// brackets.
+    fn types_in_angles(&mut self, lhs: &Expr, rhs: &Expr) -> bool {
+        let ExprKind::Binary { op: BinOp::Lt, lhs: called, rhs: given } = &lhs.kind else { return false };
+        let ExprKind::Binary { op: BinOp::Gt, lhs: again, rhs: args } = &rhs.kind else { return false };
+        let (ExprKind::Name(name), ExprKind::Name(ty)) = (&called.kind, &given.kind) else { return false };
+        let is_type = matches!(ty.as_str(), "int" | "float" | "bool" | "str" | "bytes")
+            || self.as_type_name(given).is_some();
+        if again.span != given.span || !is_type || self.lookup(name).is_some() {
+            return false;
+        }
+        let span = Span { start: called.span.start, end: args.span.end };
+        self.error(
+            Diagnostic::new("a call's types go in square brackets", span)
+                .with_help(format!("write `{name}[{ty}](...)`")),
+        );
+        true
+    }
+
     /// What to write for an operator on a value of a declared type, which has the operators its
     /// methods give it: `value * (1.0 / by)` for a `Vec2` over a number, or a `def -` of its own.
     fn own_operator_help(&self, op: BinOp, left: &Type, right: &Type) -> Option<String> {
@@ -1179,6 +1226,11 @@ impl FnCx<'_> {
                 "the one on the left says what `{0}` does: put {1} first, as `value {0} by`",
                 op.symbol(),
                 article(&right.kind())
+            ));
+        }
+        if let (Type::Param(name), Some(method), true) = (left, op.method_name(), left == right) {
+            return Some(format!(
+                "write `{name}: Number`, with an `interface Number:` that has a `def {method}(self, other: Self) -> Self`"
             ));
         }
         let info = declared(left)?;
@@ -1776,6 +1828,10 @@ impl FnCx<'_> {
                     "only {which} {has} `.{name}`: read it where it's known to be one, after an `is` check or in a `match` case for it"
                 ),
             }
+        } else if let Type::Param(param) = ty {
+            format!(
+                "`{param}` could be any type, and not all have fields: write the type it has to be in its place, or have an interface ask for a method that gives it"
+            )
         } else {
             let holds = matches!(ty, Type::Str | Type::LiteralStr) || ty.is_collection();
             match name {
@@ -1807,12 +1863,20 @@ impl FnCx<'_> {
             );
             return self.checker.signature(&key).map_or(Type::Unknown, |signature| signature.returns);
         }
-        let diagnostic = Diagnostic::new(format!("`{type_name}` has nothing called `{name}`"), span);
-        let takes_args = self.checker.program.method(type_name, name).is_some();
-        self.error(if takes_args {
-            diagnostic.with_help(format!("call it with its arguments, like `{type_name}.{name}(...)`"))
+        let message = format!("`{type_name}` has nothing called `{name}`");
+        let info = self.checker.program.type_info(type_name);
+        let is_field = info.is_some_and(|info| info.def.fields.iter().any(|field| field.name == name));
+        let help = if self.checker.program.method(type_name, name).is_some() {
+            Some(format!("call it with its arguments, like `{type_name}.{name}(...)`"))
+        } else if is_field {
+            Some(format!("each `{type_name}` has its own: read it from one, as `value.{name}`"))
         } else {
-            diagnostic
+            self.type_has(type_name, name)
+        };
+        let problem = Diagnostic::new(message, span);
+        self.error(match help {
+            Some(help) => problem.with_help(help),
+            None => problem,
         });
         Type::Unknown
     }

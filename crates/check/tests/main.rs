@@ -50,6 +50,9 @@ fn dedent(text: &str) -> String {
 /// The message of the problem a `def` that gives back a value without writing its type has.
 const MISSING_RETURN_TYPE: &str = "so its return type has to be written";
 
+/// The message of the problem a `main` whose last line gives back a value has.
+const UNUSED_LAST: &str = "the last line of `main` gives back a value that nothing uses";
+
 /// The message of the problem a `def` that can fail without saying `fails` has.
 const MISSING_FAILS: &str = "so its signature says `fails";
 
@@ -69,7 +72,7 @@ fn with_return_types(source: String) -> (String, Found) {
             .filter(|diagnostic| {
                 diagnostic.message.ends_with(MISSING_RETURN_TYPE)
                     || diagnostic.message.contains(MISSING_FAILS)
-                    || diagnostic.message == MISSING_RETURN
+                    || [MISSING_RETURN, UNUSED_LAST].contains(&diagnostic.message.as_str())
             })
             .cloned()
             .collect();

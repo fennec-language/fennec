@@ -766,6 +766,12 @@ pub(crate) fn article(name: &str) -> String {
     if starts_with_a_vowel_sound(name) { format!("an {name}") } else { format!("a {name}") }
 }
 
+/// "a `Box`" or "an `Enemy`": a type's name as the program writes it, with the right article.
+pub(crate) fn a_named(name: &str) -> String {
+    let article = if article(name).starts_with("an ") { "an" } else { "a" };
+    format!("{article} `{name}`")
+}
+
 /// Whether a name is said starting with a vowel, which takes "an": by its first letter, but for
 /// the cheap common cases where the sound differs. `Unit`, `Union`, `User`, `Url` and `UdpSocket`
 /// start with "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes

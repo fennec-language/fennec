@@ -34,7 +34,7 @@ extend Parser:
             goes_on=can_go_on(self.peek()),
         )
         if self.line_starts(1):
-            message, help = at_line_start(near) else return None
+            message, help = at_line_start(near, expected) else return None
             return Diagnostic(message=message, span=self.span(), help=help)
         if is_text(self.peek()) and self.pos > 0 and is_text(self.tokens[self.pos - 1].tok):
             return Diagnostic(
@@ -42,15 +42,17 @@ extend Parser:
                 span=self.span(),
                 help="write `+` between them",
             )
-        found = self.number_or_quoted_type(expected) else in_type(near, expected) else mark(
+        found = self.number_or_quoted_type(expected) else in_type(near, expected) else made(
             near,
             expected,
-        )
+        ) else in_case(near, expected) else mark(near, expected)
         if found is not None: return Diagnostic(message=found[0], span=self.span(), help=found[1])
         if not near.goes_on or expected != "the end of the line": return None
         # `mut` and a type may come between: `let mut count`, `final int count`.
         between_them = near.here == "mut" or (is_type(near.here) and is_word(near.next))
-        named = near.next if between_them else near.here
+        mut named = near.next if between_them else near.here
+        if near.before == "impl" and near.next == "for":
+            named = written_token(self.peek_at(2))
         message, help = declared(near, named) else word(near, named) else between(
             near,
         ) else return None
@@ -80,7 +82,9 @@ extend Parser:
         mut at = self.pos
         while at > 0 and self.tokens[at - 1].tok not in [.Newline, .Indent, .Dedent]:
             at -= 1
-        return written_token(self.tokens[at].tok)
+        word = written_token(self.tokens[at].tok)
+        if word != "if" or at + 1 >= len(self.tokens): return word
+        return "if let" if written_token(self.tokens[at + 1].tok) == "let" else word
 
     ## Whether a line ends just before the token `back - 1` before this one.
     def line_starts(self, back: int) -> bool:
@@ -124,8 +128,15 @@ def no(word: str) -> str:
     return f"Fennec doesn't have `{word}`"
 
 ## A line that starts with what no line can.
-def at_line_start(near: Near) -> (str, str)?:
+def at_line_start(near: Near, expected: str) -> (str, str)?:
     here = near.here
+    if expected == "`case`":
+        if here in ["else", "default", "otherwise", "_"]:
+            return "a `match`'s last case takes what the others leave", "write `case _:`"
+        return (
+            "each line here starts with `case`",
+            "write `case 1:`, with what it does after the `:`, or under it",
+        )
     if here == "/" and near.next == "*": return no("/*"), "start each line of a comment with `#`"
     if here == "//" or here == "/": return "a comment starts with `#`", "write `# what it says`"
     if here == "+" and near.next == "+": return no("++"), "write `count += 1`"
@@ -203,6 +214,92 @@ def in_type(near: Near, expected: str) -> (str, str)?:
         return "what a function takes has brackets around it in a type", "write `(int) -> str`"
     return None
 
+## What a `case` says, or what comes after a value, as another language writes it.
+def in_case(near: Near, expected: str) -> (str, str)?:
+    here = near.here
+    if here == "{" and expected == "a pattern":
+        return (
+            "a `case` can't look inside a dict",
+            "ask the dict for what it holds, as `found = scores.get(\"ann\")`, and `match` that",
+        )
+    if near.line == "case" and expected == "`:`":
+        if here == ".":
+            return (
+                "a `case` has no range",
+                "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
+            )
+        if here == "or":
+            return "a `case` for several values has `|` between them", "write `case 1 | 2:`"
+        if here == "when": return no("when"), "write `if`, as `case count if count > 2:`"
+    if here == "=" and near.line == "if let":
+        return (
+            no("if let"),
+            "write a `match` with a `case` for it, or `found = find(1) else return` for a value that may be None",
+        )
+    if here == "from" and near.before == "yield":
+        return no("yield from"), "write `for item in items: yield item`"
+    if here == "finally":
+        return (
+            no("finally"),
+            "what a `with` opens is closed where its block ends, however it ends: write `with open_box() as box:`",
+        )
+    return None
+
+## What a function's or a type's own line says of its type parameters, and what a `shared` name or a
+## `lock` is made with, as another language does.
+def made(near: Near, expected: str) -> (str, str)?:
+    earlier, before, here = near.earlier, near.before, near.here
+    if earlier in ["def", "struct", "enum", "error", "interface"] and here == "<":
+        named = near.next if near.next != "" else "T"
+        return "type parameters go in `[` and `]`", f"write `{earlier} {before}[{named}]`"
+    if here in ["extends", "implements", "super"] and expected == "`]`":
+        return (
+            "a type parameter says what it has to be after a `:`",
+            f"write `[{before}: Ordered]`, with the interface it fits",
+        )
+    named_after = (
+        before == ":" and expected == "an indented block" and is_word(here) and near.next == ""
+    )
+    if (here in ["extends", "implements"] and expected == "`:`") or named_after:
+        return (
+            "a type isn't made from another",
+            "end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field",
+        )
+    if before == "test" and near.starts and near.goes_on and here != "":
+        return "a test's name is text", f"write `test \"{here}\":`"
+    if before == "from" and here == "." and near.starts:
+        named = near.next if near.next != "" else "name"
+        return (
+            "an import has no `.` before its module",
+            f"write `from {named} import ...`: a file beside this one is imported by its name",
+        )
+    if before == "import" and here == "*":
+        return (
+            "an import names each thing it brings in",
+            "write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`",
+        )
+    if here == "where" and expected == "`:`" and near.line == "def":
+        return (
+            "a type parameter says what it has to be where it's declared",
+            "write it in the brackets after the name, as `def total[T: Ordered](items: list[T])`",
+        )
+    if (before == "shared" and here == "mut") or (earlier == "mut" and before == "shared"):
+        return (
+            "a `shared` name takes no `mut`: what it holds is changed inside a `lock`",
+            "write `shared count = 0`, and change it under `lock ref count:`",
+        )
+    if before == "shared" and near.goes_on:
+        return (
+            "a `shared` value is made on a line of its own",
+            "write `shared scores = Scores()`, then use `scores` here",
+        )
+    if earlier == "with" and before == "lock" and near.goes_on:
+        return (
+            "a `lock` has no `with` before it",
+            "write `lock scores:` to read, or `lock ref scores:` to change it",
+        )
+    return None
+
 ## A mark other languages have, where the parser stopped inside it.
 def mark(near: Near, expected: str) -> (str, str)?:
     line_ends = expected == "the end of the line"
@@ -272,16 +369,6 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if here == "=" and expected == "`:`" and near.line in ["if", "elif", "while", "match"]:
         return "`=` gives a name its value, and `==` compares", "write `==`, as `if count == 3:`"
     if here == "of" and expected == "`in`": return no("of"), "write `for x in items:`"
-    if before == "shared" and near.goes_on:
-        return (
-            "a `shared` value is made on a line of its own",
-            "write `shared scores = Scores()`, then use `scores` here",
-        )
-    if earlier == "with" and before == "lock" and near.goes_on:
-        return (
-            "a `lock` has no `with` before it",
-            "write `lock scores:` to read, or `lock ref scores:` to change it",
-        )
     if before == "for" and here == "(":
         return (
             "a loop's names have no brackets around them",

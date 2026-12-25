@@ -1,6 +1,6 @@
 //! Unknown names, with hints for habits from other languages, and where names exist.
 
-use crate::{helps, in_main, problems};
+use crate::{helps, in_main, problems, problems_as_written};
 
 #[test]
 fn unknown_names_are_reported_where_they_are_used() {
@@ -1177,4 +1177,68 @@ fn a_functions_type_that_gives_nothing_says_how_its_written() {
     assert_eq!(helps(&program("() -> void")).len(), 1);
     let none: [&str; 0] = [];
     assert_eq!(helps(&program("() -> nothing")), none);
+}
+
+/// What someone who knows Python, Java or C# writes first in a method, in `main` and to read
+/// JSON. A field named without its `self` was told to be given a value, and `fennec fix` made the
+/// last line of `main` the program's exit code.
+#[test]
+fn a_mistake_from_another_language_says_what_to_write() {
+    let cat = "struct Cat:\n    name: str\n\n    def loud(self) -> str:\n        return self.name.upper()\n";
+    let main = "def main(stdout: Stdout):\n    stdout.print(Cat(\"a\").loud())\n";
+    let field = "a field of `self`'s is written with it: `self.name`";
+    let method = "a method of `self`'s is written with it: `self.loud`";
+    for (body, help) in [
+        ("def low(self) -> str:\n        return name.lower()", vec![field]),
+        ("def low(self) -> str:\n        return f\"{name}!\"", vec![field]),
+        ("def twice(self) -> str:\n        return loud() + loud()", vec![method, method]),
+    ] {
+        assert_eq!(helps(&format!("{cat}\n    {body}\n\n{main}")), help, "{body}");
+    }
+    // With no `self` in hand there's none to write.
+    let made = format!("{cat}\n    def made() -> Cat:\n        return Cat(name)\n\n{main}");
+    assert_eq!(helps(&made), ["give it a value first, as `name = ...`, or check the spelling"]);
+
+    let last = "the last line of `main` gives back a value that nothing uses @ len([1])";
+    assert_eq!(problems_as_written("def main():\n    len([1])\n"), [last]);
+    assert_eq!(problems_as_written("def main():\n    _ = len([1])\n"), Vec::<String>::new());
+
+    let job = "from std import json\nfrom std.json import loads\n\nstruct Job:\n    id: int\n\n";
+    for (read, help) in [
+        ("json.loads(Job, text)", "write `json.loads[Job](text)`"),
+        ("json.loads(list[Job], \"[]\")", "write `json.loads[list[Job]](\"[]\")`"),
+        ("loads(Job, text)", "write `json.loads[Job](text)`"),
+    ] {
+        let program = format!("{job}def read(text: str) -> Job fails ParseError:\n    return {read}?\n");
+        assert_eq!(helps(&program), [help], "{read}");
+    }
+    let written = format!(
+        "{job}def saved(job: Job) fails IoError:\n    mut path = \"a.json\"\n    json.dump(job, ref path)?\n"
+    );
+    assert_eq!(
+        helps(&written),
+        ["pass a type that has it, as one of your own with `def write(ref self, data: bytes) fails IoError`"]
+    );
+
+    let query = "from std.sqlite import open\nfrom std.sql import SqlError\n\ndef made(fs: Fs) fails IoError | SqlError:\n    with open(fs, \"a.db\")? as db:\n        db.execute(\"drop table notes\")?\n";
+    assert_eq!(
+        helps(query),
+        [
+            "write `t` before its quotes, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text"
+        ]
+    );
+    let find = "def find(n: int) -> int fails InvalidValue:\n    if n > 1:\n        return InvalidValue(\"many\")\n    return n\n";
+    assert_eq!(
+        helps(find),
+        ["write `fail` where `return` is: a failure goes out by `fail`, as `fail Missing()`"]
+    );
+    for (body, help) in [
+        ("stdout.print(\",\".join([1, 2]))", "make each text, as `[str(each) for each in items]`"),
+        (
+            "assert raises(int.parse(\"a\"))",
+            "a test asks what a call fails with: write `assert f() fails Missing()`",
+        ),
+    ] {
+        assert_eq!(helps(&format!("def main(stdout: Stdout):\n    {body}\n")), [help], "{body}");
+    }
 }

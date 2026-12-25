@@ -591,8 +591,10 @@ impl Parser {
         if self.eat(&Tok::Newline) && self.eat(&Tok::Indent) {
             Ok(())
         } else {
-            Err(Diagnostic::new("expected an indented block", self.span())
-                .with_help("indent the body 4 spaces more than the line ending in `:`"))
+            Err(self.habit("an indented block").unwrap_or_else(|| {
+                Diagnostic::new("expected an indented block", self.span())
+                    .with_help("indent the body 4 spaces more than the line ending in `:`")
+            }))
         }
     }
 
@@ -1129,7 +1131,9 @@ impl Parser {
             Some(self.type_expr()?)
         };
         // `fails` is a word only here, after the parameters and any return type.
+        let before = self.prev_span().end;
         let fails = if self.at_fails() { Some(self.fails_type()?) } else { None };
+        let arrow = arrow.or_else(|| fails.is_some().then_some(Span { start: before, end: before }));
         Ok(FnDef {
             name,
             generics,

@@ -219,7 +219,7 @@ fn named_constructors_and_methods_exist() {
         [
             "`Enemy.zero` is a function: call it, as `Enemy.zero()` @ Enemy.zero",
             "`Enemy` has no method `explode` @ a.explode()",
-            "`heal` needs a `Enemy` to call it on @ Enemy.heal(1)",
+            "`heal` needs an `Enemy` to call it on @ Enemy.heal(1)",
             "`Enemy` has nothing called `at` @ Enemy.at",
             "`heal` is missing its `amount` argument @ a.heal()",
             "`heal` takes 1 argument @ 2",
@@ -467,7 +467,7 @@ fn builtins_take_the_right_arguments() {
             "`reverse` should be a bool, but this is an int @ 1",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
-            "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),
+            "`range`'s argument should be an int, but this is a str @ \"a\"",
             "an int has no method `len` @ len(5)",
             "`zip` takes 2 arguments, but this gives it 1 @ zip([1])",
             "`any` needs bools, but got an int @ any([1])",

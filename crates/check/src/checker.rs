@@ -1431,11 +1431,7 @@ impl Checker {
             .iter()
             .flat_map(|generic| &generic.bounds)
             .filter(|bound| !self.program.is_interface(&bound.name))
-            .map(|bound| {
-                Diagnostic::new(format!("`{}` isn't an interface", bound.name), bound.span).with_help(
-                    "a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`",
-                )
-            })
+            .map(|bound| crate::program::not_an_interface(&bound.name, bound.span))
             .collect()
     }
 
@@ -1732,8 +1728,9 @@ impl Checker {
         };
         // A value that isn't fully known has been reported already. So has a last line that
         // passes a failure up with no `?`: with the `?` it's told to have, it gives nothing.
-        let said_unmarked =
-            body.unmarked_tail && matches!(&value, Type::Result(held, _) if **held == Type::Unit);
+        // `main`'s has nobody to give it to.
+        let said_unmarked = body.unmarked_tail
+            && matches!(&value, Type::Result(held, _) if **held == Type::Unit || def.name == "main");
         if def.ret.is_none() && gives_back && value.is_known() && !prelude && !said_unmarked {
             let fixable = self.can_write(&value, def.span);
             let ends_on = self.ends_on_value(key, &def.body, &value) && !effects.yields;
@@ -2055,7 +2052,8 @@ impl Checker {
                 fails.span,
             )
             .with_help(format!(
-                "handle {others} where it happens, fail with a `{own}` in its place, or {added}"
+                "handle {others} where it happens, fail with {} in its place, or {added}",
+                crate::types::a_named(own)
             )),
         );
     }
@@ -2562,6 +2560,35 @@ fn shown_method(name: &str) -> &str {
     if name == "[]mut" { "[]" } else { name }
 }
 
+/// A `main` whose last line gives a value: `main`'s is the program's exit code, so it's dropped
+/// unless a `return` says it's meant.
+fn main_ends_on_a_value(def: &FnDef) -> Diagnostic {
+    let mut lines = Vec::new();
+    last_lines(&def.body, &mut lines);
+    let start = lines.first().map_or(def.span, |line| line.span);
+    let problem = Diagnostic::new("the last line of `main` gives back a value that nothing uses", start)
+        .with_help(
+            "drop it with `_ = ` before it; to end the program with it as its exit code, write `-> int` and `return`",
+        );
+    lines.iter().fold(problem, |problem, line| {
+        problem.with_fix(Span { start: line.span.start, end: line.span.start }, "_ = ")
+    })
+}
+
+/// The line a body ends on, or each block's where the last line holds blocks, as a `match` does.
+fn last_lines<'b>(body: &'b [Stmt], found: &mut Vec<&'b Stmt>) {
+    let Some(last) = body.last() else { return };
+    let before = found.len();
+    for block in
+        fennec_syntax::read::blocks_under(last).into_iter().chain(fennec_syntax::read::line_cases(last))
+    {
+        last_lines(block, found);
+    }
+    if found.len() == before {
+        found.push(last);
+    }
+}
+
 /// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type and
 /// a `return` before a last line that is that value.
 fn missing_return_type(
@@ -2594,6 +2621,7 @@ fn missing_return_type(
                 other => other.source(),
             };
             let written = failure.and_then(|failure| match held.as_ref() {
+                held if def.fails.is_some() => held.source().map(|held| format!(" -> {held}")),
                 Type::Unit => Some(format!(" fails {failure}")),
                 held => held.source().map(|held| format!(" -> {held} fails {failure}")),
             });
@@ -2607,15 +2635,27 @@ fn missing_return_type(
             "`{param}` gives back `None`, which is a value: the type of a function that gives nothing back is `() -> nothing`"
         ));
     }
+    let mut returned = Vec::new();
+    crate::protocols::returns_in(&def.body, &mut returned);
+    // Nothing says `return`, so it may be a last line that only happens to give something.
+    let by_chance = returned.is_empty() && !generator;
+    if by_chance && def.name == "main" {
+        return main_ends_on_a_value(def);
+    }
     let Some(written) = written.filter(|_| fixable) else {
         return Diagnostic::new(message, def.span).with_help(format!(
             "write the type it gives back after the parameters: `{signature} -> <type>:`"
         ));
     };
-    let end = Span { start: def.span.end, end: def.span.end };
-    let fixed = Diagnostic::new(message, def.span)
-        .with_help(format!("write it after the parameters: `{signature}{written}:`"))
-        .with_fix(end, written);
+    // Before the `fails` it has: `def read() fails IoError -> str:` doesn't parse.
+    let end = def.span.end;
+    let place = def.arrow.filter(|_| def.ret.is_none()).unwrap_or(Span { start: end, end });
+    let fails = def.fails.as_ref().map_or(String::new(), |fails| format!(" fails {}", self::written(fails)));
+    let mut help = format!("write it after the parameters: `{signature}{written}{fails}:`");
+    if by_chance {
+        help.push_str(", or drop what its last line gives with `_ = ` before it");
+    }
+    let fixed = Diagnostic::new(message, def.span).with_help(help).with_fix(place, written);
     // A `def` gives its value with `return`, so a last line that's the value it ends on gets one
     // too, or the fix would only lead to that error.
     match def.body.last() {

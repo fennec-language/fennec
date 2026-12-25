@@ -3,3 +3,5 @@ error: `Light` has nothing called `Blue`
   |
 6 |     stdout.print(Light.Blue)
   |                  ^^^^^^^^^^
+  |
+  = help: write one of `Light.Red`, `Light.Green`

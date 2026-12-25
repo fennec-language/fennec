@@ -90,7 +90,12 @@ fn the_help_says_what_to_write() {
         .into_iter()
         .filter_map(|diagnostic| diagnostic.help)
         .collect();
-    assert_eq!(help, ["write it after the parameters: `def pair(n: int) -> (int, str):`"]);
+    assert_eq!(
+        help,
+        [
+            "write it after the parameters: `def pair(n: int) -> (int, str):`, or drop what its last line gives with `_ = ` before it"
+        ]
+    );
 }
 
 /// A return type is written in only where its file can name every type in it. In a program of two
@@ -824,4 +829,41 @@ fn a_generator_can_end_in_a_call() {
         );
         assert_eq!(problems_as_written(&source), Vec::<String>::new(), "{source}");
     }
+}
+
+/// A last line that happens to give something is told how to be dropped too, and in `main`, whose
+/// value is the program's exit code, that alone. The type went after a `fails`, where the file no
+/// longer parsed.
+#[test]
+fn a_last_line_that_gives_a_value_by_chance_is_told_how_to_drop_it() {
+    let program = "def found(n: int) fails InvalidValue:\n    return n\n";
+    assert_eq!(
+        helps_as_written(program),
+        ["write it after the parameters: `def found(n: int) -> int fails InvalidValue:`"]
+    );
+    assert_eq!(fixed(program), program.replace(" fails", " -> int fails"));
+
+    let program = "def counted(items: list[int]):\n    len(items)\n";
+    let help = "write it after the parameters: `def counted(items: list[int]) -> int:`, or drop what its last line gives with `_ = ` before it";
+    assert_eq!(helps_as_written(program), [help]);
+
+    let said = "the last line of `main` gives back a value that nothing uses @ len([1])";
+    for block in [
+        "len([1])",
+        "shared n = 1\n    lock n:\n        len([1])",
+        "match 1:\n        case 1: len([1])\n        case _:\n            len([1])",
+    ] {
+        let program = format!("def main():\n    {block}\n");
+        assert_eq!(problems_as_written(&program), [said], "{block}");
+        let fixed = fixed(&program);
+        assert_eq!(fixed, program.replace("len(", "_ = len("));
+        assert_eq!(problems_as_written(&fixed), Vec::<String>::new(), "{fixed}");
+    }
+}
+
+/// The help on each problem of a program exactly as it's written.
+fn helps_as_written(source: &str) -> Vec<String> {
+    let Ok(module) = fennec_syntax::parse(source) else { return vec!["parse error".to_owned()] };
+    let found = fennec_check::check(&module).err().unwrap_or_default();
+    found.into_iter().map(|problem| problem.help.unwrap_or_default()).collect()
 }

@@ -116,6 +116,39 @@ fn a_launch_needs_its_question_mark_everywhere() {
     );
 }
 
+/// So does any other source that can fail. With no name, or one nothing read, it was let through:
+/// `main` then passed the failure up with nothing said, and another function stopped the compiler.
+#[test]
+fn a_source_that_can_fail_needs_its_question_mark_everywhere() {
+    let program = |inside: &str, written: &str| {
+        format!(
+            "error Bad:\n    Other\n\ndef opened(limit: int) -> with int fails Bad:\n    if limit > 5:\n        \
+             fail .Other\n    lend limit\n\ndef sure() -> with int:\n    lend 1\n\n{inside}:\n    {written}\n"
+        )
+    };
+    let refused = "this can fail, but nothing handles it @ opened(9)";
+    let help = "pass the failure up with `?`, as `with opened(9)?`, from a function that says `fails Bad`";
+    for inside in
+        ["def main()", "def main() fails Bad", "def tried()", "def tried() fails Bad", "test \"tried\""]
+    {
+        for written in [
+            "with opened(9):\n        pass",
+            "with opened(9) as _:\n        pass",
+            "with opened(9) as held:\n        _ = held + 1",
+            "with sure(), opened(9):\n        pass",
+            "with sure() as one, opened(9) as two:\n        _ = one + two",
+        ] {
+            let unmarked = program(inside, written);
+            assert_eq!(problems(&unmarked), [refused], "{inside} {written}");
+            assert_eq!(crate::helps(&unmarked), [help], "{inside} {written}");
+            if inside != "def tried()" {
+                let marked = program(inside, &written.replace("(9)", "(9)?"));
+                assert_eq!(problems(&marked), Vec::<String>::new(), "{inside} {written}");
+            }
+        }
+    }
+}
+
 /// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where
 /// the task takes no inbox there's nothing to name, and it's refused at the name (#3118). It was
 /// allowed, and a problem was said only where the name was read, by which `answer` was taken for

@@ -535,15 +535,18 @@ impl FnCx<'_> {
         if self.with_on_shared(&ty, value, at, names) {
             ty = Type::Unknown;
         }
-        let (items, types) = match (&value.kind, ty) {
+        let (items, mut types) = match (&value.kind, ty) {
             (ExprKind::Tuple(items), Type::Tuple(types)) if names.len() != 1 => {
                 (items.iter().collect(), types)
             }
             (_, ty) => (vec![value], vec![ty]),
         };
         self.several_held(value, &items, &types);
-        for item in &items {
+        for (item, ty) in items.iter().zip(&mut types) {
             self.launch_takes_a_try(item);
+            if let Some(opened) = self.opened_without_a_try(item, ty) {
+                *ty = opened;
+            }
         }
         for (item, ty) in items.iter().zip(&types).filter(|_| names.is_empty()) {
             self.takes_a_source("", item, ty);
@@ -656,6 +659,22 @@ impl FnCx<'_> {
                 .with_help(help)
                 .with_fix(end, "?"),
         );
+    }
+
+    /// Refuses a source that can fail with no `?` after it, as `with fs.open(path) as file:`, and
+    /// gives the type it would have with one. An `except` can't go after a `with`'s source, so `?`
+    /// is the only way on. `launch` is told in its own words.
+    fn opened_without_a_try(&mut self, item: &Expr, ty: &Type) -> Option<Type> {
+        let settled = self.checker.settled(ty);
+        let Type::Result(opened, error) = &settled else { return None };
+        crate::lend::lent(opened)?;
+        let launched = matches!(&item.kind, ExprKind::Call { callee, .. }
+            if matches!(&callee.kind, ExprKind::Name(name) if name == "launch"));
+        if launched || !crate::gone::written_by_hand(item.span) {
+            return None;
+        }
+        self.error(crate::messages::unhandled_source(item, error));
+        Some(opened.as_ref().clone())
     }
 
     /// The names a `with` gives what it opens, each for its own value.

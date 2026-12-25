@@ -3,7 +3,7 @@ struct Big:
     size: int
 
 def checked(size: int) -> int fails Big:
-    # error: `fails` names an error, but `Big` is a Big
+    # error: `fails` names an error, but `Big` is a struct
     if size < 0: fail "too small"
     # error: `fail` needs an error, but this is a str
     return size

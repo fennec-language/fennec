@@ -117,9 +117,16 @@ impl Found {
                         }
                     }
                     StmtKind::With { names, lock, .. } => {
-                        let block = if *lock { "lock" } else { "with" };
+                        let (block, help) = if *lock {
+                            (
+                                "lock",
+                                "a `lock` takes each value once: take one of them out, or give it its own name",
+                            )
+                        } else {
+                            ("with", "give each its own name")
+                        };
                         let names = names.iter().map(|name| (name.name.as_str(), name.span));
-                        self.look(names, &format!("this `{block}` has two names"), "give each its own name");
+                        self.look(names, &format!("this `{block}` has two names"), help);
                     }
                     _ => {}
                 }

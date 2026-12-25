@@ -412,14 +412,20 @@ impl FnCx<'_> {
                     format!("`fail` needs an error, but this is {}", article(&ty.kind())),
                     error.span,
                 )
-                .with_help(self.what_to_fail_with()),
+                .with_help(self.what_to_fail_with(&ty)),
             );
         }
     }
 
     /// What a `fail` of something that's no error should be given: the one the function `fails` with.
-    fn what_to_fail_with(&self) -> String {
+    fn what_to_fail_with(&self, given: &Type) -> String {
         let says = self.fails.as_ref().and_then(Type::type_name);
+        // A struct where the function says no error, or says that very struct, is meant as one.
+        if says.is_none_or(|says| given.type_name() == Some(says))
+            && let Some((_, help)) = self.checker.program.no_error_yet(given)
+        {
+            return help;
+        }
         let Some(info) = says.and_then(|name| self.checker.program.type_info(name)) else {
             return "declare error types with `error`, like `error NotFound:`".to_owned();
         };

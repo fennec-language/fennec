@@ -514,6 +514,19 @@ impl Program {
         }
     }
 
+    /// What a type of the program's own is that's no error, and how to make it one, for a `fail` or
+    /// a `fails` given it.
+    pub(crate) fn no_error_yet(&self, ty: &Type) -> Option<(&'static str, String)> {
+        let Type::Named(name) = ty else { return None };
+        let info = self.type_info(name).filter(|info| !info.prelude && !info.def.shared)?;
+        let word = match info.kind {
+            TypeKind::Struct => "struct",
+            TypeKind::Enum => "enum",
+            TypeKind::Error => return None,
+        };
+        Some((word, format!("a failure is an `error`: write `error {name}:`, not `{word} {name}:`")))
+    }
+
     /// A method of a type, by its key in the signature table.
     pub(crate) fn method(&self, type_name: &str, method: &str) -> Option<(String, &FnEntry)> {
         let key = format!("{type_name}.{method}");

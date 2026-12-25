@@ -16,7 +16,7 @@ use crate::function::{Binding, FnCx};
 use crate::infer::Slot;
 use crate::program::{FnEntry, Program, TypeKind, written, written_ret};
 use crate::protocols::shape_said;
-use crate::types::{Type, a};
+use crate::types::{Type, a, article};
 use crate::{Body, Checked, ParamType, Signature, Signatures, Types};
 
 enum State {
@@ -2067,18 +2067,18 @@ impl Checker {
         }
         if !self.is_error_type(&declared) {
             if declared.is_known() {
-                self.diagnostics.push(
-                    Diagnostic::new(
-                        format!("`fails` names an error, but `{}` is {}", written(fails), a(&declared)),
-                        fails.span,
-                    )
-                    .with_help(match &declared {
-                        Type::Tuple(only) if only.iter().all(|one| self.is_error_type(one)) => {
-                            "take out the brackets, and write `|` between several, as `fails LoadError | SaveError`"
-                        }
-                        _ => "declare the ways it can fail with `error`, like `error LoadError:`",
-                    }),
-                );
+                let own = self.program.no_error_yet(&declared);
+                let is = own.as_ref().map_or_else(|| a(&declared), |(word, _)| article(word));
+                let help = match (own, &declared) {
+                    (Some((_, help)), _) => help,
+                    (None, Type::Tuple(only)) if only.iter().all(|one| self.is_error_type(one)) => {
+                        "take out the brackets, and write `|` between several, as `fails LoadError | SaveError`"
+                            .to_owned()
+                    }
+                    _ => "declare the ways it can fail with `error`, like `error LoadError:`".to_owned(),
+                };
+                let what = format!("`fails` names an error, but `{}` is {is}", written(fails));
+                self.diagnostics.push(Diagnostic::new(what, fails.span).with_help(help));
             }
             return;
         }

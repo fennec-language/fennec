@@ -397,6 +397,19 @@ impl Emit<'_, '_, '_> {
         !self.saving.is_empty() || self.module.reads.under_locks(self.function.name.as_str())
     }
 
+    /// Whether the local's list had its one check when the local got it, and no change here needs
+    /// another. A list the log may have marked, set a time or two, is asked about at each instead:
+    /// that check would copy all of it.
+    pub(crate) fn once_checked(&self, local: LocalId) -> bool {
+        self.known.alone_once_checked(local) && !(self.asks_the_log() && self.known.set_a_few_times(local))
+    }
+
+    /// Whether an item set in the local's list asks the log first: the list was handed in to
+    /// change, or came out of something that was, so it may be one the log marked.
+    pub(crate) fn sets_ask_the_log(&self, local: LocalId) -> bool {
+        self.asks_the_log() && (self.is_mut_param(local) || self.known.set_a_few_times(local))
+    }
+
     /// Whether a crash gives back `handle`'s lock with nothing to put back: it's a read lock.
     pub(crate) fn read_lock_given_back(&self, handle: &Operand) -> bool {
         !self.saves_changes(handle)

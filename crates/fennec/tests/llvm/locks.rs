@@ -955,6 +955,309 @@ fn a_write_under_a_lock_costs_the_same_however_much_the_lock_holds() -> std::io:
     Ok(())
 }
 
+/// A lock that changes many items costs the same for each, however many: every one set in a loop, by
+/// `for ref` too, two swapped, an append to each of many rows and to each of a dict's lists, all
+/// kept or all put back by a failure. Each change once looked back through all those before it, so
+/// 200,000 took minutes, far past the time a program here is given.
+#[test]
+fn a_lock_changing_many_items_costs_the_same_for_each() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "error Late:
+    pass
+
+struct Room:
+    sizes: list[int]
+    names: list[str]
+    rows: list[list[int]]
+    held: dict[int, list[int]]
+
+def change(room: shared Room, count: int, late: bool) fails Late:
+    lock ref room:
+        for at in range(count): room.sizes[at] = at
+        for ref each in room.sizes: each += 1
+        for at in range(count - 1):
+            room.sizes[at], room.sizes[at + 1] = room.sizes[at + 1], room.sizes[at]
+        for at in range(count): room.names[at] += \"!\"
+        for more in range(3):
+            for at in range(count): room.rows[at].append(more)
+        for at in range(count): room.held[at].append(at)
+        if late: fail Late()
+
+def main(stdout: Stdout):
+    count = 200000
+    for late in [True, False]:
+        shared room = Room(
+            sizes=[0] * count,
+            names=[\"a\"] * count,
+            rows=[[at] for at in range(count)],
+            held={at: [1] for at in range(count)},
+        )
+        change(room, count, late) except Late():
+            stdout.print(\"late\")
+        lock room:
+            stdout.print(sum(room.sizes), room.sizes[0], room.sizes[count - 1])
+            stdout.print(\"\".join(room.names).count(\"!\"), sum(len(row) for row in room.rows))
+            stdout.print(room.rows[7], sum(len(each) for _, each in room.held.items()))
+";
+    let expected = "late\n0 0 0\n0 200000\n[7] 200000\n\
+        20000100000 2 1\n200000 800000\n[7, 0, 1, 2] 400000\n";
+    let dir = folder("lock_many_items")?;
+    let program = dir.join("lock_many_items.fen");
+    std::fs::write(&program, source)?;
+    prints_with_nothing_left(&dir, &program, expected, &["1"])
+}
+
+/// A function handed a locked list as `ref`, which sets an item or two, changes it where it is, and
+/// so does one handed a list inside one, a lock of two values, and a line that sets an item two
+/// lists down: nothing is copied, however long the lists are, whether the lock ends or fails. Each
+/// once copied the whole list for the one item, every time the lock was taken.
+///
+/// A list of numbers that a lock sets many items of is copied once, and set freely from there.
+#[test]
+fn a_function_handed_a_locked_list_changes_it_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let shared = "error Late:
+    pass
+
+struct Point:
+    x: int
+
+struct Room:
+    sizes: list[int]
+    names: list[str]
+    points: list[Point]
+    rows: list[list[int]]
+
+def room() -> Room:
+    return Room(sizes=[0] * 20000, names=[\"a\"] * 20000, points=[Point(x=0)] * 20000, rows=[[0] * 20000])
+";
+    let few = "
+def start(ref sizes: list[int], at: int):
+    sizes[at] = at
+    sizes[-1] += 1
+
+def swap(ref sizes: list[int]):
+    sizes[0], sizes[1] = sizes[1], sizes[0]
+
+def name(ref names: list[str], at: int):
+    names[at] = \"b\"
+
+def move(ref points: list[Point], at: int):
+    points[at].x += 1
+
+def deepen(ref rows: list[list[int]]):
+    rows[0][3] += 1
+
+def change(left: shared Room, right: shared Room, at: int) fails Late:
+    lock ref left:
+        start(ref left.sizes, at)
+        swap(ref left.sizes)
+        name(ref left.names, at)
+        left.rows[0][0] += 1
+    lock ref left, ref right:
+        move(ref left.points, at)
+        move(ref right.points, at)
+        deepen(ref left.rows)
+        start(ref left.rows[0], 5)
+        if at % 2 == 1: fail Late()
+
+def main(stdout: Stdout):
+    shared left = room()
+    shared right = room()
+    mut late = 0
+    for at in range(100): change(left, right, at) except Late(): late += 1
+    lock left, right:
+        stdout.print(late, sum(left.sizes), left.sizes[-1], left.names.count(\"b\"), left.rows[0][:6])
+        stdout.print(sum(each.x for each in left.points), right.points[4].x, right.points[5].x)
+";
+    let many = "
+def put(ref sizes: list[int], at: int):
+    sizes[at] = at
+
+def main(stdout: Stdout):
+    shared left = room()
+    lock ref left:
+        for at in range(100000): left.sizes[at % 20000] += 1
+        for at in range(100000): put(ref left.sizes, at % 20000)
+    lock left: stdout.print(sum(left.sizes))
+";
+    let expected_few = "50 5050 100 100 [100, 0, 0, 50, 0, 5]\n50 1 0\n";
+    for (name, program, expected, copied) in
+        [("few", few, expected_few, "copies 0 copied_bytes 0 "), ("many", many, "199990000\n", "copies 1 ")]
+    {
+        let dir = folder(&format!("lock_handed_{name}"))?;
+        let source = dir.join("handed.fen");
+        std::fs::write(&source, format!("{shared}{program}"))?;
+        let (source, executable) = (source.to_string_lossy().into_owned(), dir.join("handed"));
+        let output = executable.to_string_lossy().into_owned();
+        for how in [&["build"][..], &["build", "--release"][..]] {
+            let built = fennec(&[how, &[source.as_str(), "-o", &output]].concat(), &dir)?;
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
+            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "{name} {how:?}: {said}");
+            let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default();
+            assert!(counts.starts_with(copied) && counts.ends_with(" live 0"), "{name} {how:?}: {counts}");
+        }
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+/// A lock that puts something in a list, changes or replaces it there, then fails, puts the list
+/// back and lets go of what it put in: a list or a struct appended, inserted, extended by or set, and
+/// one in a dict's list. Each was never freed.
+#[test]
+fn what_a_failed_lock_put_in_a_list_and_changed_there_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "error Late:
+    pass
+
+struct Row:
+    cells: list[int]
+    name: str
+
+struct Room:
+    rows: list[list[int]]
+    named: list[Row]
+    held: dict[int, list[list[int]]]
+
+def change(room: shared Room, way: int) fails Late:
+    lock ref room:
+        match way:
+            case 0:
+                room.rows.append([1, way])
+                room.rows[2] = [5]
+            case 1:
+                room.rows.append([1, way])
+                room.rows[2].append(4)
+            case 2:
+                room.rows.insert(0, [1, way])
+                room.rows[0][1] += 1
+                room.rows[0] = room.rows[1]
+            case 3:
+                room.rows.extend([[1, way], [2]])
+                room.rows[2], room.rows[3] = room.rows[3], room.rows[2]
+                room.rows[3].append(1)
+            case 4:
+                room.named.append(Row(cells=[way], name=f\"new {way}\"))
+                room.named[1].cells.append(2)
+                room.named[1].name += \"!\"
+                room.named[1] = room.named[0]
+            case 5:
+                room.held[0].append([1, way])
+                room.held[0][1][0] = 7
+                room.held[0][1] = [3]
+            case 6:
+                room.rows[0] = [1, way]
+                room.rows[0].append(3)
+                last = room.rows.pop() else []
+                room.rows[0] = last
+            case _:
+                for at in range(40):
+                    room.rows.append([at])
+                    room.rows[at + 1][0] += 1
+                    room.rows[at + 2] = room.rows[at]
+        fail Late()
+
+def main(stdout: Stdout):
+    shared room = Room(rows=[[1], [2]], named=[Row(cells=[1], name=\"one\")], held={0: [[1]]})
+    for way in range(8):
+        change(room, way) except Late(): pass
+        lock room: stdout.print(way, room.rows, room.named, room.held)
+";
+    let lines: Vec<String> =
+        (0..8).map(|way| format!("{way} [[1], [2]] [Row(cells=[1], name=\"one\")] {{0: [[1]]}}\n")).collect();
+    let expected = lines.concat();
+    let dir = folder("lock_failed_puts")?;
+    let program = dir.join("lock_failed_puts.fen");
+    std::fs::write(&program, source)?;
+    prints_with_nothing_left(&dir, &program, &expected, &["1"])
+}
+
+/// A lock of two values that fails puts both back, whichever was changed and however: a list in a
+/// dict, in a list or in a struct, added to, copied by a sort or by a function that swaps its items
+/// in a loop, and replaced, in every order of the three. A list in a dict stayed as the copy was:
+/// its place was saved in both locks' logs, and the later save went back last.
+#[test]
+fn a_lock_of_two_values_that_fails_puts_both_back() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "error Late:
+    pass
+
+struct Row:
+    cells: list[int]
+
+struct Room:
+    held: dict[str, list[int]]
+    rows: list[list[int]]
+    named: dict[int, Row]
+
+    def step(ref self, way: int):
+        match way % 6:
+            case 0:
+                self.held[\"a\"].append(way)
+                self.rows[1].append(way)
+                self.named[0].cells.append(way)
+            case 1:
+                self.held[\"a\"].sort()
+                self.rows[1].sort()
+                self.named[0].cells.sort()
+            case 2:
+                self.held[\"a\"] = [way]
+                self.rows[1] = [way]
+                self.named[0] = Row(cells=[way])
+            case 3:
+                swap(ref self.held[\"a\"])
+                swap(ref self.rows[1])
+                swap(ref self.named[0].cells)
+            case 4:
+                self.held[\"a\"][0] += way
+                self.rows[1][0] += way
+                self.named[0].cells[0] += way
+            case _:
+                self.held[f\"new {way}\"] = [way]
+                _ = self.rows.pop(0)
+                self.rows.append([way, way])
+                self.named[way] = Row(cells=[])
+
+def swap(ref items: list[int]):
+    for _ in range(5): items[0], items[-1] = items[-1], items[0]
+
+def change(left: shared Room, right: shared Room, way: int) fails Late:
+    lock ref left, ref right:
+        for at in range(4):
+            if way % 3 != 1: left.step(way // 6 ** at)
+            if way % 3 != 2: right.step(way // 6 ** at + at)
+        fail Late()
+
+def room() -> Room:
+    return Room(held={\"a\": [3, 1]}, rows=[[4], [6, 5]], named={0: Row(cells=[9, 8])})
+
+def main(stdout: Stdout):
+    mut wrong = 0
+    for way in range(1296):
+        shared left = room()
+        shared right = room()
+        change(left, right, way) except Late(): pass
+        lock left, right:
+            if left != room() or right != room(): wrong += 1
+    stdout.print(\"wrong\", wrong)
+";
+    let dir = folder("lock_two_put_back")?;
+    let program = dir.join("lock_two_put_back.fen");
+    std::fs::write(&program, source)?;
+    prints_with_nothing_left(&dir, &program, "wrong 0\n", &["1"])
+}
+
 /// Under a lock, a `ref self` method appends to a list held in a value, 300 times and 3,000: in a
 /// dict's value, in a list's item, and in a bag the two share at first. Through a list's item
 /// nothing is copied, through a dict's value or a shared bag one copy is made, whichever the

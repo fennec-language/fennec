@@ -115,16 +115,17 @@ impl FnCx<'_> {
     }
 
     /// `==` on a `Secret` compares in constant time, which works for text and bytes: a secret of
-    /// anything else is refused there rather than compared some way that could leak timing.
-    pub(crate) fn secrets_compared(&mut self, left: &Type, at: Span) {
+    /// anything else is refused there rather than compared some way that could leak timing. Whether
+    /// it can be compared, which anything but a secret can as far as this goes.
+    pub(crate) fn secrets_compared(&mut self, left: &Type, at: Span) -> bool {
         let ty = self.checker.settled(left);
         if ty.type_name() != Some(SECRET) {
-            return;
+            return true;
         }
-        let Some(inside) = ty.type_args().into_iter().next() else { return };
+        let Some(inside) = ty.type_args().into_iter().next() else { return true };
         let held = self.checker.settled(&inside);
         if matches!(held, Type::Str | Type::Bytes | Type::Unknown | Type::Var(_) | Type::Param(_)) {
-            return;
+            return true;
         }
         let message = format!(
             "`==` compares secrets in constant time, which it can do for text or bytes, not {}",
@@ -132,6 +133,7 @@ impl FnCx<'_> {
         );
         let fix = "hold it as text or bytes, or compare what `expose_secret()` gives";
         self.error(Diagnostic::new(message, at).with_help(fix));
+        false
     }
 
     /// Where a `Secret` is in a value of this type, as a path from it, or "" when it's one itself.

@@ -41,7 +41,7 @@ pub(crate) fn clean(quiet: bool) -> ExitCode {
     let cap = Cache::cap();
     match cache.cleanup(cap) {
         Ok(cleanup) => {
-            fennec_build::sweep_work(&home, fennec_build::WORK_KEPT);
+            let swept = fennec_build::sweep_work(&home, fennec_build::WORK_KEPT);
             if !quiet {
                 if cleanup.skipped {
                     println!("🦊 another cleanup of the cache is running");
@@ -53,6 +53,17 @@ pub(crate) fn clean(quiet: bool) -> ExitCode {
                         megabytes(cleanup.size),
                         megabytes(cap)
                     );
+                    // A build may be about to read what was just used, so that stays over the cap.
+                    if cleanup.size > cap {
+                        println!(
+                            "   the rest goes once nothing has used it for {} minutes",
+                            fennec_build::KEPT_RECENT.as_secs() / 60
+                        );
+                    }
+                }
+                if swept > 0 {
+                    let things = if swept == 1 { "file or folder" } else { "files and folders" };
+                    println!("🦊 work: removed {swept} {things} that earlier commands left");
                 }
             }
             ExitCode::SUCCESS

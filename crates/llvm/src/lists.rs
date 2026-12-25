@@ -821,7 +821,7 @@ impl Emit<'_, '_, '_> {
                             self.alone_at(&at, "fennec_list_unshare")
                         }
                         // A list handed in to change may be one a lock's log marked.
-                        (true, true) if self.asks_the_log() && self.is_mut_param(root) => {
+                        (true, true) if self.sets_ask_the_log(root) => {
                             let (index, _) = self.operand(index_operand)?;
                             self.item_to_set(&at, &index)
                         }
@@ -2276,9 +2276,8 @@ impl Emit<'_, '_, '_> {
             .cloned();
         let index_operand = index;
         let (index, _) = self.operand(index)?;
-        let handed = |emit: &Self, home: LocalId| emit.asks_the_log() && emit.is_mut_param(home);
         let list = match &taken {
-            Some((home, path)) if over_loop && path.is_empty() && !handed(self, *home) => {
+            Some((home, path)) if over_loop && path.is_empty() && !self.sets_ask_the_log(*home) => {
                 self.unshared(*home)
             }
             Some((home, path)) => {
@@ -2327,7 +2326,7 @@ impl Emit<'_, '_, '_> {
     /// one owner, so nothing here says it has one after. One checked once already, on the way in,
     /// was made alone then, a marked one copied, so it isn't asked about again.
     pub(crate) fn popped_from(&mut self, local: LocalId) -> String {
-        if self.known.alone_once_checked(local) {
+        if self.once_checked(local) {
             let (list, slot) = (self.temp(), self.slot(local));
             self.line(&format!("{list} = load ptr, ptr {slot}"));
             let span = self.here_span();
@@ -2408,7 +2407,7 @@ impl Emit<'_, '_, '_> {
     /// The local's list, ready to change. One nothing else here comes to hold was checked
     /// when the local got it, which leaves LLVM free to see through the writes.
     pub(crate) fn unshared(&mut self, local: LocalId) -> String {
-        if self.known.alone_once_checked(local) {
+        if self.once_checked(local) {
             let (list, slot) = (self.temp(), self.slot(local));
             self.line(&format!("{list} = load ptr, ptr {slot}"));
             let span = self.here_span();
@@ -2453,7 +2452,7 @@ impl Emit<'_, '_, '_> {
     /// first, one the log marked where it is, the item noted as it was. Making a marked list alone
     /// copies every item of it for the one that changes.
     fn list_for_item_at(&mut self, object: LocalId, path: &[String], index: &str) -> Result<String, String> {
-        if !self.asks_the_log() || (path.is_empty() && !self.is_mut_param(object)) {
+        if !self.asks_the_log() || (path.is_empty() && !self.sets_ask_the_log(object)) {
             return self.alone_list(object, path);
         }
         let place = if path.is_empty() { self.slot(object) } else { self.list_place(object, path)? };
@@ -2784,7 +2783,7 @@ impl Emit<'_, '_, '_> {
         let at = if let Some(at) = from_here {
             at
         } else {
-            let handed = path.is_empty() && self.asks_the_log() && self.is_mut_param(object);
+            let handed = path.is_empty() && self.sets_ask_the_log(object);
             let list = if path.is_empty() && !handed {
                 self.unshared(object)
             } else if self.asks_the_log() {
@@ -3185,7 +3184,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{room_at} = getelementptr inbounds i8, ptr {list}, i64 {LIST_ROOM}"));
         self.line(&format!("{room} = load i64, ptr {room_at}{HEADER_ACCESS}"));
         self.line(&format!("{fits} = icmp ult i64 {length}, {room}"));
-        if self.known.alone_once_checked(*local) {
+        if self.once_checked(*local) {
             let span = self.here_span();
             self.proof_alone(&list, "list made alone once still alone", span);
             self.line(&format!("{ready} = and i1 {fits}, true"));

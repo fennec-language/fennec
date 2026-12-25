@@ -871,14 +871,11 @@ impl Lowering<'_> {
         self.fails.push(def.fails.clone());
         let params: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
         self.binds.push(fennec_syntax::sight::bound_in(&def.body, &params));
-        if def.ret.is_some() {
+        // A generator gives back no last value: the last line of a `with` ending one is only run, and
+        // the `with` needs no ending that says it always leaves.
+        if def.ret.is_some() && !fennec_syntax::fuse::has_yield(&def.body) {
             self.tail_returned(&mut def.body);
-            // A source and a generator give back no last value, so a `with` ending one needs no
-            // ending that says it always leaves.
-            let source = def.ret.as_ref().is_some_and(|ret| ret.name == crate::lend::WITH);
-            if !source && !fennec_syntax::fuse::has_yield(&def.body) {
-                tail_withs(&def.body, &mut self.tails);
-            }
+            tail_withs(&def.body, &mut self.tails);
         }
         self.tail_cases(&def.body);
         self.stmts(&mut def.body);

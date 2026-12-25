@@ -85,6 +85,7 @@ functions_passed.fen
 functions_shown.fen
 functions_taken_out.fen
 generic_types_as_plain_ones.fen
+given_to_their_own_list.fen
 group_words.fen
 ids_of_anything.fen
 indexes_worked_out.fen
@@ -100,6 +101,7 @@ generic_cases_shown.fen
 generic_methods.fen
 generic_pairs_saved.fen
 graph.fen
+held_as_declared.fen
 held_twice.fen
 hello.fen
 http_expect.fen
@@ -307,4 +309,5 @@ with_left_from_a_loop.fen
 with_returning_none.fen
 with_several.fen
 word_counts.fen
+worked_out_from_itself.fen
 write_it_there.fen

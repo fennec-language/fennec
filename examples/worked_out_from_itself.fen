@@ -1,0 +1,106 @@
+# Lists and texts worked out from what they hold, as `items = [twice(x) for x in items]` and `text = text + other`,
+# read by another name meanwhile, or failing partway: they change all at once, or not at all.
+
+error Bad:
+    at: int
+
+struct Box:
+    items: list[int]
+    names: list[str]
+
+def small(x: int) -> int fails Bad:
+    if x > 3: fail Bad(at=x)
+    return x * 10
+
+def or_else(x: int) -> int:
+    return small(x) except Bad(): -1
+
+def named(name: str) -> str fails Bad:
+    if name == "stop": fail Bad(at=len(name))
+    return name + "!"
+
+def scaled(ref box: Box) fails Bad:
+    box.items = [small(x)? for x in box.items]
+
+def renamed(ref box: Box) fails Bad:
+    box.names = [named(name)? for name in box.names]
+
+def plain(ref items: list[int]) fails Bad:
+    items = [small(x)? for x in items]
+
+def with_default(ref box: Box):
+    box.items = [or_else(x) for x in box.items]
+
+def reads_itself(ref box: Box):
+    box.items = [x + len(box.items) + box.items[0] for x in box.items]
+
+def failing_partway(stdout: Stdout):
+    for last in [3, 4]:
+        mut box = Box(items=[1, 2, last, 3], names=["a", "stop" if last == 4 else "b", "c"])
+        scaled(ref box) except why: stdout.print(why)
+        renamed(ref box) except why: stdout.print(why)
+        stdout.print(box)
+        mut items = [1, 2, last]
+        plain(ref items) except why: stdout.print(why)
+        stdout.print(items)
+        with_default(ref box)
+        stdout.print(box.items)
+        reads_itself(ref box)
+        stdout.print(box.items)
+        shared held = Box(items=[1, last, 2], names=["stop"])
+        lock ref held:
+            held.items = [or_else(x) for x in held.items]
+        lock held:
+            stdout.print(held.items)
+
+struct Row:
+    items: list[int]
+    other: list[int]
+
+struct Hall:
+    boxes: list[Row]
+    most: int
+
+def by_another_name(stdout: Stdout):
+    mut hall = Hall(boxes=[Row(items=[1, 2, 3], other=[4]), Row(items=[7, 8], other=[])], most=2)
+    ref box = hall.boxes[0]
+    box.items = [x + hall.boxes[0].items[0] for x in box.items]
+    stdout.print(box)
+    for ref one in hall.boxes:
+        one.items = [x + len(one.items) + one.items[0] for x in one.items]
+        one.items = [x * 2 + len(one.other) for x in one.items]
+    stdout.print(hall)
+    ref items = hall.boxes[1].items
+    items = [x + hall.boxes[1].items[0] for x in items]
+    items = [x + items[-1] for x in items]
+    stdout.print(hall)
+    stdout.print(hall)
+    stdout.print(hall.most)
+
+struct Note:
+    text: str
+    items: list[str]
+
+def shown(box: Note) -> str:
+    return f"<{box.text}>"
+
+def text_by_another_name(stdout: Stdout):
+    mut box = Note(text="start", items=["one"])
+    ref text = box.text
+    text = text + "," + box.text
+    stdout.print(text)
+    text += "-" + box.text + "." + box.text
+    stdout.print(text)
+    text = f"{text}!{box.text}?{box.text}"
+    stdout.print(text)
+    text = text + ";" + shown(box) + shown(box)
+    stdout.print(text)
+    ref item = box.items[0]
+    item = item + "," + box.items[0]
+    item += "/" + box.items[0] + box.items[-1]
+    stdout.print(item, box)
+
+def main(stdout: Stdout):
+    failing_partway(stdout)
+    by_another_name(stdout)
+    text_by_another_name(stdout)

@@ -4,6 +4,7 @@
 use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Span, TypeExpr};
 
 use crate::Signature;
+use crate::checker::Checker;
 use crate::function::{Binding, FnCx, Origin};
 use crate::types::{Type, a};
 
@@ -436,7 +437,7 @@ impl FnCx<'_> {
         }
         self.track_place(target);
         if let (Some(path), Some(declared)) = (crate::stmt::path(target), self.declared_in_place(target)) {
-            let held = self.held_as(&declared, ty);
+            let held = self.checker.held_as(&declared, ty);
             self.holds_now(&path, held, target.span);
         }
     }
@@ -523,7 +524,7 @@ impl FnCx<'_> {
         let ty = match declared {
             Type::Unknown => Type::Unknown,
             _ if !fits => declared.clone(),
-            _ => self.held_as(&declared, ty.clone()),
+            _ => self.checker.held_as(&declared, ty.clone()),
         };
         let binding = Binding {
             name: name.to_owned(),
@@ -541,61 +542,6 @@ impl FnCx<'_> {
         };
         self.declare_with(binding, at);
         self.record(at, &self.checker.settled(&ty));
-    }
-
-    /// What a name declared as `declared` holds once it's given a value of type `ty`: that type,
-    /// which can be narrower, as `int` for an `int?` given `5`, except for a function. One whose
-    /// type differs from a function type it's given where, as one giving back `str` where
-    /// `(int) -> str?` goes, is made to give back what that says, so the name holds that type:
-    /// what it holds can't be read back as the narrower function. An optional of an optional,
-    /// `int??`, given an `int?` that might be `None` holds an `int??` (#2465): read as the `int?`
-    /// it was given, the `None` inside would be the `None` of the name itself. So does one given
-    /// a `None`, which may be an `int?` a check has shown holds nothing: the `None` inside, not
-    /// the word `None` (#2830). A collection holds
-    /// the items its declared type says, as `list[list[int]?]` given a comprehension making
-    /// `list[list[int]]`: narrower items would refuse the `None` it can still be given. A tuple
-    /// holds what a name for each of its items would.
-    fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
-        if let Type::Optional(inner) = self.checker.settled(declared)
-            && self.checker.settled(&inner).maybe_none()
-            && matches!(self.checker.settled(&ty), Type::Optional(_) | Type::None)
-        {
-            return declared.clone();
-        }
-        // An `(int | str)?` given an `int?` might hold nothing still, so nothing's known of it.
-        if let Type::Optional(inner) = self.checker.settled(declared)
-            && matches!(self.checker.settled(&inner), Type::Union(_))
-            && matches!(self.checker.settled(&ty), Type::Optional(_))
-        {
-            return declared.clone();
-        }
-        let wanted = self.checker.settled(declared);
-        let given = self.checker.settled(&ty);
-        if let (Type::Tuple(wanted), Type::Tuple(given)) = (wanted.without_none(), &given)
-            && wanted.len() == given.len()
-        {
-            let items = wanted.iter().zip(given).map(|(wanted, given)| self.held_as(wanted, given.clone()));
-            return Type::Tuple(items.collect());
-        }
-        if holds_items(&wanted.without_none()) && holds_items(&given) && wanted.without_none() != given {
-            return if matches!(wanted, Type::Optional(_)) {
-                wanted.without_none()
-            } else {
-                declared.clone()
-            };
-        }
-        let Type::Arrow(..) = self.checker.settled(declared) else { return ty };
-        let given = match self.checker.settled(&ty) {
-            Type::Function(key) => match self.checker.signature(&key) {
-                Some(signature) => {
-                    let params = signature.params.iter().map(|param| param.ty.clone()).collect();
-                    Type::Arrow(params, Box::new(signature.returns))
-                }
-                None => return ty,
-            },
-            other => other,
-        };
-        if self.checker.settled(&given) == self.checker.settled(declared) { ty } else { declared.clone() }
     }
 
     /// Gives a name a value of type `ty`, through an operator, as `total += count` does, with where
@@ -659,8 +605,12 @@ impl FnCx<'_> {
                 self.error(crate::messages::unhandled_result(span));
                 return;
             }
+            if self.holds_refused_items(&ty) {
+                return;
+            }
             let declared = self.checker.settled(&declared);
             let ty = self.checker.with_function_types(&ty);
+            let first = crate::messages::member_said_first(&declared, &ty);
             self.error(
                 Diagnostic::new(
                     format!("`{name}` holds {}, so it can't be given {}", a(&declared), a(&ty)),
@@ -668,13 +618,15 @@ impl FnCx<'_> {
                 )
                 .with_help(if matches!(declared, Type::LiteralStr) {
                     crate::messages::LITERAL_HELP.to_owned()
+                } else if let Some(first) = first {
+                    first
                 } else {
                     format!("a name keeps one type: use a new name for {}", a(&ty))
                 }),
             );
             return;
         }
-        let ty = self.held_as(&declared, ty);
+        let ty = self.checker.held_as(&declared, ty);
         self.holds_now(name, ty, span);
     }
 
@@ -783,6 +735,65 @@ fn held_by(place: &Expr) -> Option<&Expr> {
 enum Given<'g> {
     Value(&'g Expr),
     Part(&'g Type, Span),
+}
+
+impl Checker {
+    /// What a name declared as `declared` holds once it's given a value of type `ty`: that type,
+    /// which can be narrower, as `int` for an `int?` given `5`, except for a function. One whose
+    /// type differs from a function type it's given where, as one giving back `str` where
+    /// `(int) -> str?` goes, is made to give back what that says, so the name holds that type:
+    /// what it holds can't be read back as the narrower function. An optional of an optional,
+    /// `int??`, given an `int?` that might be `None` holds an `int??` (#2465): read as the `int?`
+    /// it was given, the `None` inside would be the `None` of the name itself. So does one given
+    /// a `None`, which may be an `int?` a check has shown holds nothing: the `None` inside, not
+    /// the word `None` (#2830). A collection holds
+    /// the items its declared type says, as `list[list[int]?]` given a comprehension making
+    /// `list[list[int]]`: narrower items would refuse the `None` it can still be given. A tuple
+    /// holds what a name for each of its items would.
+    pub(crate) fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
+        if let Type::Optional(inner) = self.settled(declared)
+            && self.settled(&inner).maybe_none()
+            && matches!(self.settled(&ty), Type::Optional(_) | Type::None)
+        {
+            return declared.clone();
+        }
+        // An `(int | str)?` given an `int?` might hold nothing still, so nothing's known of it. Nor is
+        // it of a `list[int?]?` given a `list[int]?`, or an `(int, str?)?` given an `(int, str)?`.
+        if let Type::Optional(inner) = self.settled(declared)
+            && let Type::Optional(given) = self.settled(&ty)
+            && !matches!(*given, Type::LiteralStr)
+            && self.settled(&inner) != self.settled(&given)
+        {
+            return declared.clone();
+        }
+        let wanted = self.settled(declared);
+        let given = self.settled(&ty);
+        if let (Type::Tuple(wanted), Type::Tuple(given)) = (wanted.without_none(), &given)
+            && wanted.len() == given.len()
+        {
+            let items = wanted.iter().zip(given).map(|(wanted, given)| self.held_as(wanted, given.clone()));
+            return Type::Tuple(items.collect());
+        }
+        if holds_items(&wanted.without_none()) && holds_items(&given) && wanted.without_none() != given {
+            return if matches!(wanted, Type::Optional(_)) {
+                wanted.without_none()
+            } else {
+                declared.clone()
+            };
+        }
+        let Type::Arrow(..) = self.settled(declared) else { return ty };
+        let given = match self.settled(&ty) {
+            Type::Function(key) => match self.signature(&key) {
+                Some(signature) => {
+                    let params = signature.params.iter().map(|param| param.ty.clone()).collect();
+                    Type::Arrow(params, Box::new(signature.returns))
+                }
+                None => return ty,
+            },
+            other => other,
+        };
+        if self.settled(&given) == self.settled(declared) { ty } else { declared.clone() }
+    }
 }
 
 /// A type whose items can be changed in place: a list, buffer, array, set or dict, or a generic

@@ -51,6 +51,9 @@ pub(crate) struct Analysis {
     /// here: a marked list never reads as having one owner, so each change there asks, and none is
     /// let off asking by an earlier one (see `lists::MARKED` in the runtime).
     maybe_marked: HashSet<usize>,
+    /// Those, and the ones whose items are set here too, each a time or two and never round a loop
+    /// (see `find_maybe_marked`).
+    set_a_few_times: HashSet<usize>,
     /// Locals given to a call's `mut` parameter, which writes them with no write here to see.
     given_mut: HashSet<usize>,
     /// Locals whose one read can run again without their one write running first: in a loop
@@ -197,6 +200,7 @@ impl Analysis {
             shared,
             changed,
             maybe_marked,
+            set_a_few_times,
             given_mut,
             read_again,
             borrowed,
@@ -251,6 +255,7 @@ impl Analysis {
         hash_set(shared, state);
         hash_set(changed, state);
         hash_set(maybe_marked, state);
+        hash_set(set_a_few_times, state);
         hash_set(given_mut, state);
         hash_set(read_again, state);
         hash_set(borrowed, state);
@@ -688,6 +693,11 @@ fn count_uses(
 /// of any of them, when every change here to the list is an append, an extend or a pop, which the
 /// log notes and leaves in place. A list changed any other way here is better copied once on the way
 /// in, as it is when its first check copies a marked one, than asked about at every change.
+///
+/// Items set where no loop comes round to set more are noted too, in a function that asks a lock's
+/// log: copying the list for them made a lock that called one to set a single item cost as much as
+/// the list is long. A local a loop's body makes anew each time round is one of these when it's set
+/// in the block that makes it.
 fn find_maybe_marked(function: &Function, known: &mut Analysis) {
     let mut maybe: HashSet<usize> = function.mut_params.iter().copied().collect();
     maybe.extend(function.places.iter().map(|place| place.value.0));
@@ -707,6 +717,24 @@ fn find_maybe_marked(function: &Function, known: &mut Analysis) {
             }
         }
     }
+    let looped = blocks_in_loops(function);
+    let mut few = maybe.clone();
+    for (_, block) in function.blocks.iter().enumerate().filter(|(at, _)| looped.contains(at)) {
+        let mut made = HashSet::new();
+        for inst in &block.insts {
+            match &inst.kind {
+                InstKind::SetIndex { object, .. } if !made.contains(&object.0) => {
+                    few.remove(&object.0);
+                }
+                InstKind::GetField { dest, .. }
+                | InstKind::GetIndex { dest, .. }
+                | InstKind::Copy { dest, .. } => {
+                    made.insert(dest.0);
+                }
+                _ => {}
+            }
+        }
+    }
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
         match &inst.kind {
             InstKind::Builtin { name, args, changes, .. } if *changes || name == "list.append" => {
@@ -714,6 +742,7 @@ fn find_maybe_marked(function: &Function, known: &mut Analysis) {
                     || (name == "list.pop" && args.len() == 1);
                 if !noted && let Some(Operand::Local(list)) = args.first() {
                     maybe.remove(&list.0);
+                    few.remove(&list.0);
                 }
             }
             InstKind::SetIndex { object, .. } => {
@@ -723,6 +752,7 @@ fn find_maybe_marked(function: &Function, known: &mut Analysis) {
         }
     }
     known.maybe_marked = maybe;
+    known.set_a_few_times = few;
 }
 
 fn analyze(
@@ -4755,6 +4785,7 @@ impl Analysis {
             shared: HashSet::new(),
             changed: HashSet::new(),
             maybe_marked: HashSet::new(),
+            set_a_few_times: HashSet::new(),
             given_mut: HashSet::new(),
             read_again: HashSet::new(),
             borrowed: HashSet::new(),
@@ -4896,6 +4927,12 @@ impl Analysis {
         self.changed.contains(&local.0)
             && !self.shared.contains(&local.0)
             && !self.maybe_marked.contains(&local.0)
+    }
+
+    /// Whether a list that may be one a lock's log marked is changed only in ways the log notes,
+    /// each a time or two.
+    pub(crate) fn set_a_few_times(&self, local: LocalId) -> bool {
+        self.set_a_few_times.contains(&local.0)
     }
 
     /// What a local borrows from, if it's borrowing.
@@ -7092,6 +7129,7 @@ fennec_syntax::codec_fields!(Analysis {
     shared,
     changed,
     maybe_marked,
+    set_a_few_times,
     given_mut,
     read_again,
     borrowed,

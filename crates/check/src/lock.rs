@@ -134,6 +134,9 @@ impl FnCx<'_> {
                     Type::Optional(inner) if held(inner).is_some() => {
                         "it may be `None`, so check that first, as `if name is not None:`"
                     }
+                    Type::Tuple(parts) if parts.iter().any(|part| held(part).is_some()) => {
+                        "it holds `shared` values, so give each a name first, as `first, second = pair`, and `lock` those"
+                    }
                     _ => "make it with `shared name = ...`, or use `with` for what's lent, like a file",
                 };
                 self.error(Diagnostic::new(message, item.span).with_help(help));
@@ -204,7 +207,11 @@ impl FnCx<'_> {
         if shared {
             let keyword = Span { start: at.start, end: at.start + 4 };
             let example = match (&value.kind, names) {
-                (ExprKind::Tuple(_), _) => "lock scores as ref current:".to_owned(),
+                (ExprKind::Tuple(items), names) => {
+                    let places: Vec<String> = items.iter().map(crate::loops::shown_place).collect();
+                    let held: Vec<String> = names.iter().map(|held| format!("ref {}", held.name)).collect();
+                    format!("lock {} as {}:", places.join(", "), held.join(", "))
+                }
                 (_, [held]) => {
                     format!("lock {} as ref {}:", crate::loops::shown_place(value), held.name)
                 }

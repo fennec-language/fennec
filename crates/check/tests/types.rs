@@ -1425,6 +1425,39 @@ fn is_with_a_case_says_what_asks_it() {
     assert!(helps[3].ends_with("ask with `match seat:` and `case .Taken:`"), "{helps:?}");
 }
 
+/// Of several errors, the case to write is the one asked with, by its type, since another may have
+/// one of that name: `==` was given for a case that holds something, which it can't be written with.
+#[test]
+fn is_with_one_errors_case_names_the_error() {
+    let program = "
+        error DiskError:
+            Busy
+            Lost(path: str)
+
+        error NetError:
+            Lost(path: str, code: int)
+            Busy
+
+        def load(path: str) -> str fails DiskError | NetError:
+            if path == '': fail DiskError.Busy
+            fail NetError.Lost(path, 4)
+
+        def main(stdout: Stdout):
+            text = load('a') except why:
+                stdout.print(why, why is NetError.Lost, why is DiskError.Lost(where), why is NetError.Busy)
+                return
+            stdout.print(text)
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "ask with `match why:` and `case NetError.Lost:`",
+            "ask with `match why:` and `case DiskError.Lost(where):`",
+            "write `why == NetError.Busy`",
+        ]
+    );
+}
+
 /// The names in `seat is .Taken(by)` go into the `case` to write, and what reads them isn't
 /// refused as well.
 #[test]

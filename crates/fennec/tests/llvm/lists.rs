@@ -689,6 +689,32 @@ fn max_and_min_order_lists_as_less_than_does() -> std::io::Result<()> {
     Ok(())
 }
 
+/// `max(low, high)` of a type with an `iter` of its own compares the two. The first was gone through
+/// as a list, and the build stopped: "it calls `min` on a list and a struct".
+#[test]
+fn max_and_min_compare_values_that_have_an_iter() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"struct Deck:
+    cards: list[int]
+
+    def <(self, other: Deck) -> bool:
+        return sum(self.cards) < sum(other.cards)
+
+    def iter(self) -> Iterator[int]:
+        for card in self.cards: yield card
+
+def main(stdout: Stdout):
+    low = Deck([9, 1])
+    high = Deck([4, 4, 4])
+    stdout.print(min(low, high).cards, max(low, high).cards, min(high, low, Deck([2])).cards)
+    stdout.print(min(low), max(high), max([low, high]).cards, [deck.cards for deck in sorted([high, low])])
+";
+    let wanted = "[9, 1] [4, 4, 4] [2]\n1 4 [4, 4, 4] [[9, 1], [4, 4, 4]]\n";
+    prints_holding_nothing("max_of_decks", source, wanted)
+}
+
 /// `max` and `min` of bytes, several given and a list of them, order them as `<` does, byte by
 /// byte and then by length. Each checked, and stopped the build: "it calls `max` on a Bytes,
 /// which the compiler can't build yet".

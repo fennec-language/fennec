@@ -48,6 +48,32 @@ fn a_shared_declaration_and_a_with_on_it_are_refused_with_a_fix() {
     assert_eq!(problems(&fixed), empty);
 }
 
+/// What to write is said with the program's own names, for several values and for one that may be
+/// missing, or holds `shared` values itself.
+#[test]
+fn a_lock_and_a_with_say_what_to_write_with_the_programs_names() {
+    let program = "
+        def main(stdout: Stdout):
+            shared left = 1
+            shared right = 2
+            with left, right as one, ref two: stdout.print(one, two)
+
+        def each(pair: (shared int, shared int), maybe: (shared int)?, count: int?, stdout: Stdout):
+            lock pair as both: stdout.print(both)
+            lock maybe as held: stdout.print(held)
+            lock count as held: stdout.print(held)
+    ";
+    assert_eq!(
+        helps(program),
+        [
+            "write `lock` in place of `with`: `lock left, right as ref one, ref two:`",
+            "it holds `shared` values, so give each a name first, as `first, second = pair`, and `lock` those",
+            "it may be `None`, so check that first, as `if name is not None:`",
+            "make it with `shared name = ...`, or use `with` for what's lent, like a file",
+        ]
+    );
+}
+
 #[test]
 fn any_name_for_a_shared_value_locks_the_same_one() {
     let text = format!(

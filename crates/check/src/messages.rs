@@ -132,11 +132,12 @@ pub(crate) fn might_be_none(span: Span) -> Diagnostic {
 pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_syntax::Module) {
     let general =
         |problem: &Diagnostic| matches!(problem.help.as_deref(), Some(CHECK_FOR_NONE | END_THE_CHAIN));
-    let mut found: Vec<&mut Diagnostic> = problems.iter_mut().filter(|problem| general(problem)).collect();
+    let mut found: Vec<&mut Diagnostic> =
+        problems.iter_mut().filter(|problem| general(problem) || adds_an_else(problem)).collect();
     if found.is_empty() {
         return;
     }
-    // What an operator, an index or a `?` takes needs brackets round an `else`.
+    // What an operator, an index, a `?` or an `if` takes needs brackets round an `else`.
     let mut in_brackets: Vec<Span> = Vec::new();
     fennec_syntax::visit::exprs_mut(&mut module.clone(), &mut |expr| {
         match &expr.kind {
@@ -146,7 +147,19 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
             | ExprKind::Attr { object: held, .. }
             | ExprKind::Index { object: held, .. }
             | ExprKind::Slice { object: held, .. } => in_brackets.push(held.span),
+            ExprKind::Cond { then, cond, otherwise } => {
+                in_brackets.extend([then.span, cond.span, otherwise.span]);
+            }
+            ExprKind::Comprehension { iter, cond, .. } => {
+                in_brackets.push(iter.span);
+                in_brackets.extend(cond.as_ref().map(|cond| cond.span));
+            }
             _ => {}
+        }
+        if in_brackets.contains(&expr.span) {
+            for problem in found.iter_mut().filter(|problem| problem.span == expr.span) {
+                bracket_the_else(problem, expr);
+            }
         }
         for problem in found.iter_mut().filter(|problem| problem.span == expr.span && general(problem)) {
             let Some(shown) = fennec_syntax::short_text(expr) else { continue };
@@ -171,6 +184,29 @@ pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_synt
             });
         }
     });
+}
+
+/// Whether the change a problem gives is `missing_field`'s, an ` else ""` after its value.
+fn adds_an_else(problem: &Diagnostic) -> bool {
+    problem.hint.as_ref().is_some_and(|hint| {
+        matches!(hint.edits.as_slice(), [edit] if edit.text.starts_with(" else ") && edit.span.start == problem.span.end)
+    })
+}
+
+/// `missing_field`'s ` else ""`, in brackets with its value, `(find("a").name else "") + "x"`: with
+/// none, it takes all that's after it as what's given instead.
+fn bracket_the_else(problem: &mut Diagnostic, value: &fennec_syntax::Expr) {
+    if !adds_an_else(problem) {
+        return;
+    }
+    let (Some(hint), Some(shown)) = (&mut problem.hint, fennec_syntax::short_text(value)) else { return };
+    let Some(edit) = hint.edits.first_mut() else { return };
+    let (plain, bracketed) = (format!("{shown}{}", edit.text), format!("({shown}{})", edit.text));
+    edit.text.push(')');
+    let start = value.span.start;
+    hint.edits.insert(0, fennec_syntax::Edit { span: Span { start, end: start }, text: "(".to_owned() });
+    hint.says = format!("write `{bracketed}`");
+    problem.help = problem.help.take().map(|help| help.replacen(&plain, &bracketed, 1));
 }
 
 /// A `yield` inside a `with launch` block. A task's failure is caught where its block ends, on

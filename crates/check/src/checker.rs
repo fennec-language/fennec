@@ -2072,7 +2072,12 @@ impl Checker {
                         format!("`fails` names an error, but `{}` is {}", written(fails), a(&declared)),
                         fails.span,
                     )
-                    .with_help("declare the ways it can fail with `error`, like `error LoadError:`"),
+                    .with_help(match &declared {
+                        Type::Tuple(only) if only.iter().all(|one| self.is_error_type(one)) => {
+                            "take out the brackets, and write `|` between several, as `fails LoadError | SaveError`"
+                        }
+                        _ => "declare the ways it can fail with `error`, like `error LoadError:`",
+                    }),
                 );
             }
             return;

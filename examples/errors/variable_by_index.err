@@ -1,0 +1,7 @@
+error: `Env` can't be indexed
+ --> examples/errors/variable_by_index.fen:2:18
+  |
+2 |     stdout.print(env["HOME"])
+  |                  ^^^^^^^^^^^
+  |
+  = help: read a variable with `env.get("HOME")`, which gives `None` where it isn't set

@@ -53,6 +53,11 @@ impl Parser {
         let value = self.or_expr()?;
         if self.eat_kw(Kw::If) {
             let cond = self.or_expr()?;
+            // Which items a comprehension takes, before its `for`.
+            if self.at_kw(Kw::For) {
+                return Err(Diagnostic::new("a comprehension's `if` goes after its `for`", self.span())
+                    .with_help("write `[x for x in items if x > 1]`"));
+            }
             if !self.eat_kw(Kw::Else) {
                 return Err(Diagnostic::new("a conditional expression needs `else`", self.span())
                     .with_help("write `a if condition else b`"));

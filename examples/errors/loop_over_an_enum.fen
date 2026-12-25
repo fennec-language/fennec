@@ -1,0 +1,9 @@
+enum Season:
+    Spring
+    Summer
+    Autumn
+    Winter
+
+def main(stdout: Stdout):
+    for season in Season:
+        stdout.print(season)

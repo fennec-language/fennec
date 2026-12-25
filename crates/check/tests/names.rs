@@ -1242,3 +1242,122 @@ fn a_mistake_from_another_language_says_what_to_write() {
         assert_eq!(helps(&format!("def main(stdout: Stdout):\n    {body}\n")), [help], "{body}");
     }
 }
+
+/// What a mistake with time, bytes, a set, a tuple, a bool or one of std's types is told to write.
+/// `env["HOME"]` and `for line in stdin:` were told to define a method on a type of std's, and
+/// `wait.seconds` to call `seconds()`, which makes a `Duration`.
+#[test]
+fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
+    let unit = "write its unit after the number, as `2s` or `500ms`, or for one worked out `1s * count`";
+    let bool_added = "a bool isn't a number: write `int(ready)`, which is 1 or 0";
+    let seeds = "make a generator from it, as `mut rng = Random(entropy.seed())`, after `from std.random import Random`";
+    for (body, help) in [
+        ("clock.sleep(1)", unit),
+        ("stdout.print(1s + 5)", unit),
+        ("stdout.print((clock.now() - clock.now()).seconds)", "use `as_seconds()`"),
+        (
+            "stdout.print(env[\"HOME\"])",
+            "read a variable with `env.get(\"HOME\")`, which gives `None` where it isn't set",
+        ),
+        ("for line in stdin: stdout.print(line)", "loop over `stdin.lines()`"),
+        ("stdout.print(entropy.randint(1, 6))", seeds),
+        ("stdout.print(job[\"id\"])", "read a field as `job.id`"),
+        ("stdout.print(job[0])", "define `def [](self, index: ...)` to index it"),
+        (
+            "a, b = (1, 2, 3)\n    stdout.print(a, b)",
+            "give each a name, and `_` to one that isn't used, as `x, y, _ = place`",
+        ),
+        ("a, b, c = (1, 2)\n    stdout.print(a, b, c)", "take out the names it has no value for"),
+        ("mut held = {1}\n    held.append(2)\n    stdout.print(held)", "use `add`"),
+        ("stdout.print(True + 1, 2)", bool_added),
+        (
+            "stdout.print(sum([True]))",
+            "count the ones that are true, as `sum(1 for each in answers if each)`",
+        ),
+        (
+            "stdout.print(made())",
+            "write the type in brackets after the name, as `loaded[int](...)`, or pass values that show it",
+        ),
+        ("stdout.print(take(\"a\"))", "make bytes of the text, as `text.encode()`"),
+        ("stdout.print(told(\"a\".encode()))", "read the bytes as text, as `data.decode()?`"),
+        (
+            "stdout.print(json.dumps(Held(() => 1)))",
+            "write `@skip` above the field and give it a default, to leave it out",
+        ),
+    ] {
+        let program = format!(
+            "from std import json\n\nstruct Job:\n    id: int\n\nstruct Held:\n    work: () -> int\n\n\
+             def made[T]() -> list[T]:\n    return list[T]()\n\ndef take(data: bytes) -> int:\n    return len(data)\n\n\
+             def told(text: str) -> int:\n    return len(text)\n\n\
+             def main(stdout: Stdout, clock: Clock, env: Env, stdin: Stdin, entropy: Entropy):\n    \
+             job = Job(1)\n    {body}\n    _ = job\n"
+        );
+        assert!(helps(&program).iter().any(|said| said == help), "{body}: {:?}", helps(&program));
+    }
+}
+
+/// A type with cases where a value goes, a field of one, and a type or an error in the wrong form,
+/// each told what to write. `len(Shape)` and `for each in Shape:` were told to call `Shape(...)`,
+/// `shape.r` was shown a `case .Circle(radius):` the enum doesn't have, and `(int)`, a tuple of one
+/// thing, was called "a (int,)" and left there.
+#[test]
+fn a_mistake_with_a_type_that_has_cases_names_its_cases() {
+    let one_of = "a value is one of its cases, as `Shape.Dot`: to go through several, write them in a list";
+    let lost =
+        "a value is one of its cases, as `Lost.Gone(...)`: to go through several, write them in a list";
+    let types = "enum Shape:\n    Dot\n    Round(size: float, edge: int)\n\nenum Side:\n    Left\n    Right\n\n\
+                 error Lost:\n    Gone(name: str)\n    Shut\n\nerror Late:\n    by: int\n\n";
+    for (rest, help) in [
+        ("def go() -> int:\n    return len(Shape)\n", one_of),
+        ("def go():\n    for each in Shape: pass\n", one_of),
+        ("def go() fails Lost:\n    fail Lost\n", lost),
+        (
+            "def go(shape: Shape) -> int:\n    return shape.edge\n",
+            "get them with `match`, like `case .Round(size, edge):`",
+        ),
+        ("def go(shape: Shape) -> str:\n    return shape.name\n", "write `str(value)` for the case as text"),
+        (
+            "def go(side: Side) -> int:\n    return side.value\n",
+            "its cases hold nothing: `match` it, or write a method that gives what each stands for",
+        ),
+        (
+            "def go() fails Lost:\n    fail \"gone\"\n",
+            "give it a case of what the function `fails` with, as `fail .Gone(...)`",
+        ),
+        (
+            "def go() fails Late:\n    fail \"late\"\n",
+            "give it what the function `fails` with, as `fail Late(...)`",
+        ),
+        ("def go():\n    fail \"late\"\n", "declare error types with `error`, like `error NotFound:`"),
+        (
+            "def go() fails (Lost):\n    fail .Shut\n",
+            "take out the brackets, and write `|` between several, as `fails LoadError | SaveError`",
+        ),
+        (
+            "def go(size: (int)):\n    _ = size\n\ndef on():\n    go(3)\n",
+            "`(int)` is a tuple of one thing: take out the brackets, as `int`",
+        ),
+        (
+            "def go(rows: list[list[int]]) -> int:\n    return rows[0, 1]\n",
+            "index one at a time, as `rows[0][1]`",
+        ),
+        (
+            "Names = list[str]\n",
+            "call it to make one, as `list[str]()`, or name the type, as `type Held = list[str]`",
+        ),
+        (
+            "Names = 3\n\ndef go(names: Names):\n    _ = names\n",
+            "it's a constant: a type gets a name as `type Names = list[int]` does",
+        ),
+    ] {
+        assert_eq!(helps(&format!("{types}{rest}")), [help], "{rest}");
+    }
+}
+
+/// `shape == Shape.Round`, with no value for its field, was told that and, of the same words, that
+/// `.Round` is how to write it.
+#[test]
+fn a_case_missing_its_field_is_told_that_alone() {
+    let program = "enum Shape:\n    Dot\n    Round(size: float)\n\ndef go(shape: Shape) -> bool:\n    return shape == Shape.Round\n";
+    assert_eq!(problems(program), ["`Shape.Round` needs a value for `size` @ Shape.Round"]);
+}

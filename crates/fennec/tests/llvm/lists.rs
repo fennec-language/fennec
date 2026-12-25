@@ -2812,3 +2812,29 @@ fn whats_written_out_inside_others_takes_its_type_from_where_it_goes() -> std::i
                   [[[1, 2]], [[3, 4]]] [[Box(item=1)], [Box(item=Dot(at=3))]] 8\n";
     prints_holding_nothing("written_inside_others", WRITTEN_INSIDE_OTHERS, wanted)
 }
+
+/// A `range` made into a list is as long as it's asked for: one past ten million items stopped the
+/// program. One with more than an int counts is more than there's memory for.
+#[test]
+fn a_range_of_any_length_makes_a_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "long_ranges",
+        "def main(stdout: Stdout):\n    up = list(range(10_000_001))\n    down = list(range(20_000_002, 0, -2))\n    \
+         stdout.print(len(up), up[-1], len(down), down[-1])\n",
+    )?;
+    assert_eq!(printed, "10000001 10000000 10000001 2\n");
+    let dir = folder("endless_range")?;
+    let program = dir.join("endless.fen");
+    std::fs::write(
+        &program,
+        "def main(stdout: Stdout):\n    stdout.print(len(list(range(-9_223_372_036_854_775_807, 9_223_372_036_854_775_807))))\n",
+    )?;
+    let ran = fennec(&["run", "--no-test", &program.to_string_lossy()], &dir)?;
+    std::fs::remove_dir_all(&dir)?;
+    let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+    assert!(!ran.status.success() && said.contains("this is too big to make"), "{said}");
+    Ok(())
+}

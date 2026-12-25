@@ -2307,3 +2307,31 @@ fn a_text_built_up_moves_only_as_it_doubles() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// `count`, `rfind` and `string.wrap` take time in proportion to the text. Each copied what was
+/// left of it after every part found, or line cut, so a text of a few megabytes took hours.
+#[test]
+fn counting_and_wrapping_a_long_text_takes_time_in_proportion_to_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "long_text_counted",
+        r#"from std import string
+
+def main(stdout: Stdout):
+    long = "a" * 3_000_000
+    stdout.print(long.count("a"), long.count("aa"), long.rfind("a"), long.rfind("b"))
+    lines = string.wrap("é" * 1_000_000, 10)
+    stdout.print(len(lines), lines[0], len(lines[-1]))
+    stdout.print("aaa".count("aa"), "aaa".rfind("aa"), "été".count("é"), "été".rfind("é"), "日本".rfind(""))
+    stdout.print(string.wrap("ab cdefghi j", 3), string.wrap("abcdef", 3))
+"#,
+    )?;
+    assert_eq!(
+        printed,
+        "3000000 1500000 2999999 None\n100000 éééééééééé 10\n1 1 2 2 2\n\
+         [\"ab\", \"cde\", \"fgh\", \"i j\"] [\"abc\", \"def\"]\n"
+    );
+    Ok(())
+}

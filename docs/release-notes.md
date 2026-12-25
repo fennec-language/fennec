@@ -5,6 +5,10 @@ What changes for programs between releases, newest first. A line goes in with th
 ## Next release
 
 - **A file saved with Windows line endings reads the same as any other.** Text in `"""`s held a `\r` at each line's end, so a program printed something else when saved on Windows, and one with an empty line in such a text was refused as indented too little. `fennec fmt` writes `\n` there too.
+- **`list(range(n))` has no limit of its own.** Past 10,000,000 items it stopped the program.
+- **`count`, `rfind` and `wrap` take time in proportion to the text.** `text.count(",")` and `text.rfind(",")`, and `wrap` in `std.string` over one very long word, took four times as long for twice the text.
+- **A function called many times builds quickly without `--release`.** One of twenty lines, called 100 times from one function, took 16 seconds and now takes under one.
+- **A hint about a copy says what's copied in your own words.** Inside a generator it could show a name only the compiler uses.
 - **A program started with its output closed keeps it out of its files.** Under `program >&-`, or a service manager that closes standard output, what it printed went into the first file it created, in among the file's own text. Standard error and input did the same.
 - **Programs run a little faster where small functions can fail or read a field that holds a list, text or bytes,** as parsers do: `std.pack` reads and writes about 10% faster.
 - **`enumerate` and `zip` in a loop ask an inbox, a `Deque` or a type with its own `iter` for one item at a time,** as they do a generator. `for at, job in enumerate(inbox):` waited for the channel to close before its first round, so a loop meant to answer each message, or to `break` at one, waited forever.

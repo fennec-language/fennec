@@ -232,6 +232,10 @@ const ALWAYS_INLINE: usize = 16;
 const COPIED: usize = 64;
 /// How many calls deep what's copied may call other small functions.
 const COPY_DEPTH: usize = 2;
+/// How many instructions a copy may come to in a unit, over every place it's called, and still be
+/// inlined at each whatever it costs. Past it LLVM weighs each call, as in a release. A function
+/// of 60 instructions called 100 times took 16 seconds to build in dev, all of it inlined.
+const COPIED_IN_ALL: usize = 512;
 /// Below this many, a recursive function gets one level of itself inlined.
 const SELF_INLINED: usize = 24;
 
@@ -814,12 +818,6 @@ fn unit<'p>(
     module.defined.insert(&function.name);
     // Small functions come along, with the small functions they call, to be inlined and thrown
     // away.
-    let made = |function: &'p Function| {
-        function.blocks.iter().flat_map(|block| &block.insts).filter_map(|inst| match &inst.kind {
-            InstKind::MakeClosure { function, .. } => Some(function.as_str()),
-            _ => None,
-        })
-    };
     let mut copies: Vec<&Function> = Vec::new();
     let mut waiting: Vec<&str> = callees(function).chain(made(function)).collect();
     while let Some(name) = waiting.pop() {
@@ -852,17 +850,15 @@ fn unit<'p>(
         let how = Definition { linkage: "internal ", name: &inlined, always_inline: true, self_target: None };
         module.define(function, &how)?;
     }
-    let mut seen = HashSet::new();
+    let everywhere = inlined_everywhere(function, &copies);
     for copy in copies {
-        if seen.insert(&copy.name) {
-            let how = Definition {
-                linkage: "available_externally ",
-                name: &symbol(&copy.name),
-                always_inline: true,
-                self_target: None,
-            };
-            module.define(copy, &how)?;
-        }
+        let how = Definition {
+            linkage: "available_externally ",
+            name: &symbol(&copy.name),
+            always_inline: everywhere.contains(copy.name.as_str()),
+            self_target: None,
+        };
+        module.define(copy, &how)?;
     }
     let mut out = String::from(header);
     for line in &module.declares {
@@ -873,6 +869,53 @@ fn unit<'p>(
     out.extend(module.helpers.values().map(String::as_str));
     out += attributes;
     Ok((out, module.share))
+}
+
+/// The functions a function's closures run.
+fn made(function: &Function) -> impl Iterator<Item = &str> {
+    function.blocks.iter().flat_map(|block| &block.insts).filter_map(|inst| match &inst.kind {
+        InstKind::MakeClosure { function, .. } => Some(function.as_str()),
+        _ => None,
+    })
+}
+
+/// Which of a unit's copies are inlined wherever they're called: those that come to no more than
+/// [`COPIED_IN_ALL`] instructions over all the places they'd go, in `function` itself and in the
+/// copies inlined there. No copy calls itself, however far round, so each caller is settled first.
+fn inlined_everywhere<'p>(function: &'p Function, copies: &[&'p Function]) -> HashSet<&'p str> {
+    let sites = |caller: &'p Function, name: &str| {
+        callees(caller).chain(made(caller)).filter(|called| *called == name).count()
+    };
+    // How many times each copy's body is written once the ones that call it are inlined.
+    let mut times: HashMap<&'p str, usize> = HashMap::new();
+    let mut left: Vec<&'p Function> = copies.to_vec();
+    let mut everywhere = HashSet::new();
+    while !left.is_empty() {
+        let settled = |copy: &&'p Function| left.iter().all(|caller| sites(caller, &copy.name) == 0);
+        let (now, later): (Vec<_>, Vec<_>) = left.iter().copied().partition(settled);
+        if now.is_empty() {
+            break;
+        }
+        for copy in now {
+            let from_copies: usize = copies
+                .iter()
+                .map(|caller| {
+                    let written = times.get(caller.name.as_str()).copied().unwrap_or(0);
+                    sites(caller, &copy.name).saturating_mul(written)
+                })
+                .fold(0, usize::saturating_add);
+            let written = sites(function, &copy.name).saturating_add(from_copies);
+            if written.saturating_mul(size(copy)) <= COPIED_IN_ALL {
+                everywhere.insert(copy.name.as_str());
+                times.insert(&copy.name, written);
+            } else {
+                // It stays one function, which the ones it calls go into once.
+                times.insert(&copy.name, 1);
+            }
+        }
+        left = later;
+    }
+    everywhere
 }
 
 impl<'p> Module<'_, 'p> {
@@ -6826,6 +6869,32 @@ def main(stdout: Stdout):
                       def main(stdout: Stdout) fails ParseError:\n    stdout.print(forward(3)?, more(2)?)\n";
         assert_eq!(attributes_of(source, "forward")?, "#2");
         assert_eq!(attributes_of(source, "more")?, "#0");
+        Ok(())
+    }
+
+    /// A small function is inlined wherever a function calls it, until its copies come to too much:
+    /// one called 100 times took 16 seconds to build. What it calls then goes into it just once.
+    #[test]
+    fn a_small_function_called_many_times_is_left_to_llvm() -> Result<(), String> {
+        let small = "def inner(n: int) -> int:\n    if n > 3: return n * 7 % 5\n    return n + 1\n\n\
+                     def outer(n: int) -> int:\n    if n % 2 == 0: return inner(n)\n    if n % 3 == 0: return inner(n + 1) * 3\n    return n * n - 4\n\n";
+        for (calls, outer, inner) in [(2, "#2", "#2"), (100, "#0", "#2")] {
+            let lines = "    total += outer(total)\n".repeat(calls);
+            let source = format!(
+                "{small}def main(stdout: Stdout):\n    mut total = 1\n{lines}    stdout.print(total)\n"
+            );
+            let main = text_of(&source, "main")?;
+            for (name, wanted) in [("outer", outer), ("inner", inner)] {
+                let copy = main
+                    .lines()
+                    .find(|line| {
+                        line.starts_with("define available_externally")
+                            && line.contains(&format!("@\"f_{name}\"("))
+                    })
+                    .ok_or_else(|| format!("no copy of `{name}` in {main}"))?;
+                assert!(copy.contains(&format!(" {wanted} {{")), "{calls} calls: {copy}");
+            }
+        }
         Ok(())
     }
 

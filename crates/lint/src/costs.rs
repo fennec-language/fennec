@@ -4,7 +4,7 @@
 //! never fail `fennec lint`, but whoever is looking at a hot path wants every one, with where it
 //! runs.
 
-use fennec_ir::{Cost, Finding, HotReach, Shared, is_copy_of, shown_name};
+use fennec_ir::{Cost, Finding, HotReach, Shared, is_copy_of, shown_name, shown_value};
 use fennec_syntax::Diagnostic;
 
 use crate::Lint;
@@ -90,9 +90,11 @@ pub(crate) fn hot(findings: &[Finding], reach: &HotReach) -> Vec<Diagnostic> {
 fn problem(finding: &Finding) -> Option<Diagnostic> {
     let Cost::Copy { value, why } = &finding.cost else { return None };
     let (because, later) = match why {
-        Shared::HeldBy { name, later } => (format!("`{name}` still holds it and is used again"), *later),
+        Shared::HeldBy { name, later } => {
+            (format!("{} still holds it and is used again", shown_value(name)), *later)
+        }
         Shared::PutInto { container, later } => {
-            (format!("it was put into `{container}`, which is used again"), *later)
+            (format!("it was put into {}, which is used again", shown_value(container)), *later)
         }
         Shared::Caller => ("the caller still holds it".to_owned(), None),
     };
@@ -102,8 +104,9 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
         }
         _ => "each time round the loop".to_owned(),
     };
-    let message = format!("`{value}` is copied {when}, since {because}");
-    let help = format!("to change it where it is, stop holding `{value}` elsewhere before this changes it");
+    let value = shown_value(value);
+    let message = format!("{value} is copied {when}, since {because}");
+    let help = format!("to change it where it is, stop holding {value} elsewhere before this changes it");
     let diagnostic = Diagnostic::new(message, finding.span).with_help(help);
     Some(match later {
         Some(later) => diagnostic.also_at(later),

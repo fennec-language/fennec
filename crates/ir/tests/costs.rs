@@ -323,3 +323,15 @@ fn a_copy_is_shown_by_the_name_the_program_writes() {
     assert!(is_copy_of("Grid.[][int]", "Grid.[]") && is_copy_of("total", "total"));
     assert!(!is_copy_of("totals[int]", "total") && !is_copy_of("Grid.[]", "Grid.[][int]"));
 }
+
+/// What a generator in brackets goes over has a name only the compiler gives, so a copy it keeps
+/// is said in words.
+#[test]
+fn a_copy_a_generator_holds_is_said_in_words() {
+    let source = "def times(items: Iterator[int], by: int) -> Iterator[int]:\n    for item in items:\n        \
+                  yield item * by\n\n\
+                  def main(stdout: Stdout):\n    mut more = [1, 2, 3]\n    \
+                  for n in times((n for n in more), more.pop() else 9):\n        stdout.print(n)\n";
+    let said = copies(source).unwrap();
+    assert_eq!(said, ["`more` is copied here, since a generator still holds it and is used again"]);
+}

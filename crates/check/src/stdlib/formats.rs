@@ -257,7 +257,7 @@ impl FnCx<'_> {
         (span, field, loading): (Span, Option<&str>, bool),
         seen: &mut Vec<String>,
     ) -> Result<(), Diagnostic> {
-        let cannot = |what: &Type| Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
+        let cannot = |what: &Type| cannot_hold(format, field, what, span);
         if let Some(refused) = self.never_held(format, ty, (span, field)) {
             return Err(refused);
         }
@@ -441,6 +441,17 @@ fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     match field {
         Some(field) => format!("{format} can't hold `{field}`, which is {what}"),
         None => format!("{format} can't hold {what}"),
+    }
+}
+
+/// The error that a format can't hold a value of type `what`. A function in a field can be left out.
+fn cannot_hold(format: &str, field: Option<&str>, what: &Type, span: Span) -> Diagnostic {
+    let said = Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
+    match (what, field) {
+        (Type::Function(_) | Type::Arrow(..), Some(_)) => {
+            said.with_help("write `@skip` above the field and give it a default, to leave it out")
+        }
+        _ => said,
     }
 }
 

@@ -576,7 +576,13 @@ fn asked_or_misused(words: &[&str]) -> Option<ExitCode> {
         if word.starts_with('-') && *word != "-" {
             if !command.options.contains(word) {
                 let nearest = nearest(word, command.options.iter().copied());
-                let hint = nearest.map(|option| format!(": did you mean `{option}`?")).unwrap_or_default();
+                let hint = match nearest {
+                    Some(option) => format!(": did you mean `{option}`?"),
+                    None if command.name == "run" && *word == "--release" => {
+                        ": `fennec build --release` makes an optimized program".to_owned()
+                    }
+                    None => String::new(),
+                };
                 eprintln!("error: `fennec {}` has no option `{word}`{hint}\n", command.name);
                 eprintln!("{}", command_usage(command));
                 return Some(ExitCode::from(2));
@@ -636,6 +642,17 @@ fn unknown_command(name: &str) -> ExitCode {
         COMMANDS.iter().map(|command| command.name).chain(["help", "version"]).filter(|known| *known != name);
     let hint = nearest(name, names).map(|command| format!(": did you mean `{command}`?")).unwrap_or_default();
     eprintln!("error: `{name}` isn't a command{hint}");
+    match name {
+        "add" | "install" | "remove" | "uninstall" => {
+            eprintln!(
+                "a kit's dependencies are listed in its kit.toml, under `[dependencies]`: `fennec update` pins them"
+            );
+        }
+        _ if std::path::Path::new(name).extension().is_some_and(|ext| ext == "fen") => {
+            eprintln!("`fennec run {name}` runs it");
+        }
+        _ => {}
+    }
     eprintln!("`fennec --help` lists them");
     ExitCode::from(2)
 }

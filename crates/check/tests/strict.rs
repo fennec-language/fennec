@@ -605,6 +605,7 @@ fn a_format_can_start_with_a_width() {
             "Fennec has no format `x` @ n",
             "a format is an optional width, as `<12`, `>8` or `02`, then `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{name:<12}`, `{x:>8.2f}` or `{n:,}`",
         ),
+        ("n:.1%", "Fennec has no format `.1%` @ n", "a percent is worked out, as `{share * 100:.1f}%`"),
     ] {
         assert_eq!(wrong(spec), [said, help], "{spec}");
     }

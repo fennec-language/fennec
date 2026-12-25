@@ -258,13 +258,30 @@ def made(near: Near, expected: str) -> (str, str)?:
             f"write `[{before}: Ordered]`, with the interface it fits",
         )
     named_after = (
-        before == ":" and expected == "an indented block" and is_word(here) and near.next == ""
+        before == ":"
+        and expected == "an indented block"
+        and near.line != "enum"
+        and is_word(here)
+        and near.next == ""
     )
     if (here in ["extends", "implements"] and expected == "`:`") or named_after:
         return (
             "a type isn't made from another",
             "end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field",
         )
+    if before == ":" and expected == "an indented block" and near.line == "enum" and is_word(here):
+        return (
+            "each case of an enum goes on a line of its own",
+            f"put `{here}` under the `enum` line, 4 spaces further in, and each other case under that",
+        )
+    if earlier == "fails" and here == "," and near.line == "def":
+        other = near.next if near.next != "" else "SaveError"
+        return (
+            "the errors a function can fail with have `|` between them",
+            f"write `fails {before} | {other}`",
+        )
+    if near.line == "test" and before == ":" and here == "" and expected == "a type":
+        return "a test has a name, which is text", "write `test \"adds up\":`"
     if before == "test" and near.starts and near.goes_on and here != "":
         return "a test's name is text", f"write `test \"{here}\":`"
     if before == "from" and here == "." and near.starts:
@@ -368,6 +385,8 @@ def mark(near: Near, expected: str) -> (str, str)?:
         )
     if here == "=" and expected == "`:`" and near.line in ["if", "elif", "while", "match"]:
         return "`=` gives a name its value, and `==` compares", "write `==`, as `if count == 3:`"
+    if here == "=" and near.line == "assert":
+        return "`=` gives a name its value, and `==` compares", "write `==`, as `assert count == 3`"
     if here == "of" and expected == "`in`": return no("of"), "write `for x in items:`"
     if before == "for" and here == "(":
         return (
@@ -415,6 +434,11 @@ def declared(near: Near, after: str) -> (str, str)?:
             return (
                 no(word),
                 "take it out: `export` before a top-level name shows it to other kits, and a field or method whose name starts with `_` is private to its file",
+            )
+        case "alias" | "typedef":
+            return (
+                no(word),
+                "write `type`, as `type Names = list[str]`, at the left edge of the file",
             )
         case "namespace" | "package" | "module":
             return no(word), "take it out: a file's own name is what others import it by"

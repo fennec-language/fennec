@@ -191,6 +191,8 @@ fn no_plus(item: &Type, span: Span) -> Diagnostic {
             Diagnostic::new(format!("`sum` adds with `+`, but {written} has no `def +`"), span)
                 .with_help(format!("add `def +(self, other: {item}) -> {item}` to {written}"))
         }
+        Type::Bool => Diagnostic::new("`sum` adds with `+`, but `bool` has no `+`", span)
+            .with_help("count the ones that are true, as `sum(1 for each in answers if each)`"),
         _ => Diagnostic::new(format!("`sum` adds with `+`, but {written} has no `+`"), span),
     }
 }

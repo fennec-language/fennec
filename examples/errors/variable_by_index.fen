@@ -1,0 +1,2 @@
+def main(stdout: Stdout, env: Env):
+    stdout.print(env["HOME"])

@@ -119,6 +119,13 @@ extend Parser:
         value = self.or_expr()?
         if self.eat_keyword("if"):
             cond = self.or_expr()?
+            # Which items a comprehension takes, before its `for`.
+            if self.at_keyword("for"):
+                fail Diagnostic(
+                    message="a comprehension's `if` goes after its `for`",
+                    span=self.span(),
+                    help="write `[x for x in items if x > 1]`",
+                )
             if not self.eat_keyword("else"):
                 fail Diagnostic(
                     message="a conditional expression needs `else`",

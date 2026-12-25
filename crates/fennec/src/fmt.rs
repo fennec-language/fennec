@@ -21,6 +21,11 @@ pub(crate) fn fmt(args: &[&str]) -> ExitCode {
     if paths.is_empty() {
         paths.push(kit.as_deref().and_then(Path::to_str).unwrap_or("."));
     }
+    if let Some(path) = paths.iter().find(|path| Path::new(path).is_file() && !may_be_fennec(Path::new(path)))
+    {
+        eprintln!("error: `{path}` isn't a Fennec file, which ends in `.fen`, so nothing was formatted");
+        return ExitCode::FAILURE;
+    }
     let mut files = Vec::new();
     for path in &paths {
         if let Err(err) = collect(Path::new(path), true, &mut files) {
@@ -93,10 +98,16 @@ fn kit_root(dir: &Path) -> Option<PathBuf> {
     Some((0..levels).map(|_| "..").collect())
 }
 
-/// Adds `path` if it's a file, or the `.fen` files under it if it's a folder, sorted.
+/// Whether a file is one a command may write over: a `.fen` file, or one whose name has no ending.
+/// Another may parse all the same, as a `setup.cfg` of `size = 3` lines does.
+fn may_be_fennec(path: &Path) -> bool {
+    path.extension().is_none_or(|ext| ext.eq_ignore_ascii_case("fen"))
+}
+
+/// Adds `path` if it's a Fennec file, or the `.fen` files under it if it's a folder, sorted.
 pub(crate) fn collect(path: &Path, named: bool, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if !path.is_dir() {
-        if named || path.extension().is_some_and(|ext| ext == "fen") {
+        if named && may_be_fennec(path) || path.extension().is_some_and(|ext| ext == "fen") {
             files.push(path.to_path_buf());
         }
         return Ok(());

@@ -17,6 +17,25 @@ impl FnCx<'_> {
         built_in || self.as_type_name(named).is_some()
     }
 
+    /// What to write for an index on a type with no `def []`: `job["id"]` reads a field, and one of
+    /// std's types can't be given the method.
+    fn not_indexed_help(&self, ty: &Type, name: &str, (object, index): (&Expr, &Expr)) -> String {
+        let info = self.checker.program.type_info(name);
+        if let ExprKind::Str(field) = &index.kind
+            && info.is_some_and(|info| info.def.fields.iter().any(|has| has.name == *field))
+        {
+            let place = fennec_syntax::short_text(object).unwrap_or_default();
+            return format!("read a field as `{place}.{field}`");
+        }
+        if let Some(help) = crate::habits::std_type_help(ty, "[]") {
+            return help.to_owned();
+        }
+        match self.methods_like(ty, "[]").filter(|_| info.is_some_and(|info| info.prelude)) {
+            Some(has) => has,
+            None => "define `def [](self, index: ...)` to index it".to_owned(),
+        }
+    }
+
     /// Reports `Box[int]` or `Box[0]` where a value goes: a type, with the call that makes one.
     fn indexed_type(&mut self, type_name: &str, object: &Expr, index: &Expr, span: Span) {
         let info = self.checker.program.type_info(type_name);
@@ -27,13 +46,30 @@ impl FnCx<'_> {
             Diagnostic::new(format!("`{type_name}[...]` is a type, not a value"), span)
                 .with_help(format!("call it to make one, like `{type_name}[{given}](...)`"))
         } else {
-            crate::messages::type_as_value(type_name, object.span)
+            self.checker.program.type_as_value(type_name, object.span)
         });
     }
 
-    pub(crate) fn index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
+    /// Reports a type with brackets where a value goes, as in `Names = list[str]`, if `object` is one.
+    fn indexes_a_type(&mut self, object: &Expr, index: &Expr, span: Span) -> bool {
         if let Some(type_name) = self.as_type_name(object) {
             self.indexed_type(type_name, object, index, span);
+            return true;
+        }
+        let ExprKind::Name(name) = &object.kind else { return false };
+        if !matches!(name.as_str(), "list" | "dict" | "set") || self.lookup(name).is_some() {
+            return false;
+        }
+        let held = fennec_syntax::short_text(index).unwrap_or_else(|| "int".to_owned());
+        self
+            .error(Diagnostic::new(format!("`{name}[...]` is a type, not a value"), span).with_help(format!(
+            "call it to make one, as `{name}[{held}]()`, or name the type, as `type Held = {name}[{held}]`"
+        )));
+        true
+    }
+
+    pub(crate) fn index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
+        if self.indexes_a_type(object, index, span) {
             return Type::Unknown;
         }
         let ty = self.expr(object);
@@ -49,6 +85,11 @@ impl FnCx<'_> {
             }
             ty if ty.maybe_none() => {
                 self.error(might_be_none(object.span));
+                Type::Unknown
+            }
+            // `rows[0, 1]` means an item of an item, whose type isn't this one's.
+            Type::List(_) | Type::Array(..) if matches!(at, Type::Tuple(_)) => {
+                self.key_fits(&Type::Int, &at, index.span);
                 Type::Unknown
             }
             Type::List(item) => {
@@ -91,10 +132,8 @@ impl FnCx<'_> {
                     self.mut_place(object, &what);
                     return self.call_operator(&ty, &key, &at, index.span);
                 }
-                self.error(
-                    Diagnostic::new(format!("`{name}` can't be indexed"), span)
-                        .with_help("define `def [](self, index: ...)` to index it"),
-                );
+                let help = self.not_indexed_help(&ty, name, (object, index));
+                self.error(Diagnostic::new(format!("`{name}` can't be indexed"), span).with_help(help));
                 Type::Unknown
             }
             other => {
@@ -252,6 +291,7 @@ fn convert_help(expected: &Type, actual: &Type) -> String {
         (Type::Str, Type::Int | Type::Float | Type::Sized(_)) => {
             "turn it into text, as `table[str(key)]`".to_string()
         }
+        (Type::Int, Type::Tuple(_)) => "index one at a time, as `rows[0][1]`".to_string(),
         (Type::Int, _) => "write an int, as `items[0]`".to_string(),
         (other, _) => format!("look it up by {}", a(other)),
     }

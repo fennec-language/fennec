@@ -79,7 +79,11 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
     ("Counter", &["count", "get"], "write `counts[item]`, which is 0 for one it hasn't seen"),
     ("Log", &["log", "print", "trace"], "use `debug`, `info`, `warn` or `error`"),
     ("Log", &["exception", "critical", "fatal"], "use `error`"),
-    ("Duration", &["total_seconds"], "use `as_seconds()`"),
+    ("Duration", &["total_seconds", "seconds", "secs"], "use `as_seconds()`"),
+    ("Duration", &["millis", "milliseconds", "ms"], "use `as_millis()`"),
+    ("Env", &["[]"], "read a variable with `env.get(\"HOME\")`, which gives `None` where it isn't set"),
+    ("Stdin", &["iter"], "loop over `stdin.lines()`"),
+    ("Entropy", &["randint", "random", "choice", "shuffle", "uniform", "range"], ENTROPY_SEEDS),
     ("Time", &["strftime"], "use `format`, as `moment.format(\"%Y-%m-%d\")`"),
     ("Time", &["isoformat"], "use `iso()`"),
     ("File", &["readlines", "readline"], "loop over `file.lines()`"),
@@ -108,6 +112,10 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
     ("Clock", &["today", "utcnow", "timestamp"], "use `time()`"),
     ("Clock", &["monotonic", "elapsed"], "use `now()`, and take one from another for the time between"),
 ];
+
+/// `Entropy` gives bytes, and `Random` everything a game asks for.
+const ENTROPY_SEEDS: &str =
+    "make a generator from it, as `mut rng = Random(entropy.seed())`, after `from std.random import Random`";
 
 /// `method_help`, for a type std declares.
 pub(crate) fn std_type_help(ty: &Type, method: &str) -> Option<&'static str> {

@@ -1751,7 +1751,7 @@ impl FnCx<'_> {
         };
         // A value has a length, not its type.
         if let Some(type_name) = self.as_type_name(&arg.value) {
-            self.error(crate::messages::type_as_value(type_name, arg.value.span));
+            self.error(self.checker.program.type_as_value(type_name, arg.value.span));
             return if name == "len" { Type::Int } else { Type::Unknown };
         }
         self.checker.method_calls.insert((span.start, span.end));

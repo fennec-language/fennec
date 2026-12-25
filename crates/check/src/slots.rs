@@ -9,6 +9,9 @@ use fennec_syntax::{Expr, ExprKind, FnDef, TypeExpr};
 
 use crate::types::Type;
 
+/// How each slot's name ends.
+pub(crate) const SLOT: &str = "__slot";
+
 /// Puts each slot's type in, wherever a slot is in `def`: in its signature as a written type, and
 /// in its code, as in `Sender[Message__slot](...)`, as the expression that names that type. `None`
 /// when a type has no written form there.

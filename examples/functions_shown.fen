@@ -7,6 +7,10 @@ error Refused:
 struct Color:
     red: int
 
+## Named like one in the standard library, and shown as it's written.
+struct Deque:
+    size: int
+
 struct Job:
     run: (int) -> int
     backup: (() -> str)?
@@ -55,6 +59,8 @@ def main(stdout: Stdout) fails Refused:
     sources = Sources(numbers=each(1), words=each("a"), colors=[each([Color(1)])])
     stdout.print(shown(sources))
     stdout.print(shown(sources.numbers), shown((float(k) for k in range(2))))
+    decks: list[int | Iterator[Deque]] = [each(Deque(2)), 3]
+    stdout.print(shown(decks), shown(each(Deque(1))), shown([each((Deque(1), Color(1)))]))
 
     # The function still runs, however it was shown.
     denied(3) except .Denied(run):

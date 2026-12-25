@@ -141,13 +141,14 @@ impl Sources {
 
     /// A failure's call chain, to go under it: the function it failed in, then each call it left
     /// on its way out, innermost first, with the file, line and column of each. Nothing when it
-    /// left no call. Calls in the standard library's code are said to be there.
+    /// left no call, but for one in a generator, whose rounds are run where it's looped over: that
+    /// names the generator. Calls in the standard library's code are said to be there.
     ///
     /// Its lines go under the failure's own, as its `= help:` does: as wide as its gutter, so
     /// under line 10 and up each `=` is under the `|` above it, and after the gutter's blank line
     /// when the failure has no help or note of its own to follow (fennec#3001).
     pub fn render_trace(&self, failure: &Diagnostic, trace: &Trace) -> String {
-        if trace.is_empty() {
+        if trace.is_empty() && self.function_at(failure.span).is_none_or(|name| name == "main") {
             return String::new();
         }
         let (pad, mut rendered) = self.chain_start(failure);
@@ -161,7 +162,10 @@ impl Sources {
     /// that one, and only `fennec test` needs this.
     pub fn render_test_trace(&self, failure: &Diagnostic, trace: &Trace, test: &str) -> String {
         let (pad, mut rendered) = self.chain_start(failure);
-        if !trace.is_empty() {
+        // One that failed in the test's own code names it below, as it's called here.
+        let in_a_function =
+            || self.function_at(failure.span).is_some_and(|name| !name.starts_with("test \""));
+        if !trace.is_empty() || in_a_function() {
             self.write_chain(&mut rendered, &pad, failure.span, trace);
         }
         let test = format!("`test \"{test}\"`");

@@ -1227,3 +1227,25 @@ fn one_collection_where_another_goes_says_how_to_make_it() {
     }
     assert_eq!(help("list[int]", "names"), [""]);
 }
+
+/// A call with one argument too many, near its start, is told how many it takes, and not that each
+/// after it has the next one's type.
+#[test]
+fn one_argument_too_many_is_told_once_wherever_it_is() {
+    let program = |line: &str| {
+        format!(
+            "struct Stats:\n    health: int\n\ndef hurt(ref stats: Stats, damage: int):\n    \
+             stats.health -= damage\n\ndef main():\n    mut one = Stats(health=3)\n    {line}\n"
+        )
+    };
+    let count = "`hurt` takes 2 arguments, but this gives it 3 @ hurt";
+    assert_eq!(problems(&program("hurt(9, ref one, 1)")), [format!("{count}(9, ref one, 1)")]);
+    assert_eq!(problems(&program("hurt(ref one, \"a\", 1)")), [format!("{count}(ref one, \"a\", 1)")]);
+    // Where the first ones fit, it's the last.
+    assert_eq!(problems(&program("hurt(ref one, 1, 9)")), ["`hurt` takes 2 arguments @ 9"]);
+    // What's wrong inside one is said still.
+    assert_eq!(
+        problems(&program("hurt(\"a\", ref one, nope)")),
+        [format!("{count}(\"a\", ref one, nope)"), "`nope` doesn't exist @ nope".to_owned()]
+    );
+}

@@ -29,17 +29,62 @@ impl FnCx<'_> {
     /// What `except` follows, of type `ty`: something that can fail, or it's told it has nothing to
     /// handle, and a call, or it's told where `except` goes.
     pub(crate) fn what_except_follows(&mut self, ty: &Type, value: &Expr) {
+        let misplaced = |call: String| {
+            Diagnostic::new("`except` goes right after the call it handles", value.span).with_help(format!(
+                "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
+            ))
+        };
+        if let Some(call) = self.fails_on_the_way(value) {
+            return self.error(misplaced(call));
+        }
+        // `1 + f() except why:`: the sum was told that `f()` can fail and to add a `?`, which would
+        // leave the `except` with nothing to handle.
+        let told = |said: &Diagnostic| {
+            crate::messages::unhandled_failure(said)
+                && value.span.start <= said.span.start
+                && said.span.end <= value.span.end
+        };
+        if matches!(value.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. })
+            && self.checker.diagnostics.iter().any(told)
+            && let Some(call) = self.fails_inside(value)
+        {
+            self.checker.diagnostics.retain(|said| !told(said));
+            return self.error(misplaced(call));
+        }
         if !matches!(self.checker.settled(ty), Type::Result(..) | Type::Unknown) {
             match self.fails_inside(value) {
-                Some(call) => self.error(
-                    Diagnostic::new("`except` goes right after the call it handles", value.span).with_help(format!(
-                        "{call} in this can fail: give it a line of its own, as `got = f() except why:`, and use `got` here"
-                    )),
-                ),
+                Some(call) => self.error(misplaced(call)),
                 None => self.nothing_to_except(ty, value),
             }
         }
         self.not_after_a_call(value, ty);
+    }
+
+    /// The first call that can fail in the chain `value` is the last step of, as `open_box()` in
+    /// `open_box().send(5)`, whose own failure is another.
+    fn fails_on_the_way(&mut self, value: &Expr) -> Option<String> {
+        let mut at = value;
+        let mut found = None;
+        loop {
+            at = match &at.kind {
+                ExprKind::Call { callee, .. } => callee,
+                ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => {
+                    found = self.failing_call(object).or(found);
+                    object
+                }
+                _ => return found,
+            };
+        }
+    }
+
+    /// A call that can fail, as a message says it.
+    fn failing_call(&mut self, call: &Expr) -> Option<String> {
+        let ExprKind::Call { callee, .. } = &call.kind else { return None };
+        let ty = self.peek_type(call);
+        matches!(self.checker.settled(&ty), Type::Result(..)).then(|| match fennec_syntax::short_text(call) {
+            Some(call) => format!("`{call}`"),
+            None => format!("the call to `{}`", crate::loops::shown_place(callee)),
+        })
     }
 
     /// The first call inside `value` whose failure nothing in it handles, as `cross(at)` in
@@ -51,14 +96,13 @@ impl FnCx<'_> {
             if matches!(part.kind, ExprKind::Else { .. }) {
                 continue;
             }
-            if let ExprKind::Call { callee, .. } = &part.kind {
-                let ty = self.peek_type(part);
-                if matches!(self.checker.settled(&ty), Type::Result(..)) {
-                    return Some(match fennec_syntax::short_text(part) {
-                        Some(call) => format!("`{call}`"),
-                        None => format!("the call to `{}`", crate::loops::shown_place(callee)),
-                    });
-                }
+            // Its `?` handles the call's own failure, and none of what it's given.
+            if let ExprKind::Try { value: handled, .. } = &part.kind {
+                left.extend(fennec_syntax::read::children(handled).into_iter().rev());
+                continue;
+            }
+            if let Some(call) = self.failing_call(part) {
+                return Some(call);
             }
             left.extend(fennec_syntax::read::children(part).into_iter().rev());
         }

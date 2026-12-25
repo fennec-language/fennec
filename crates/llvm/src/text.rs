@@ -531,7 +531,8 @@ impl Emit<'_, '_, '_> {
                 (_, Kind::Gen) if !case.name.starts_with("Iterator[") => self.function_text(),
                 // A generator member shows the type it's of, which names its case.
                 (_, Kind::Gen) => {
-                    let text = self.literal(&format!("<{}>", case.name));
+                    let shown = fennec_syntax::rename::printed_type(&case.name);
+                    let text = self.literal(&format!("<{shown}>"));
                     self.retain(&text);
                     text
                 }
@@ -818,7 +819,7 @@ impl Emit<'_, '_, '_> {
             ty = held;
         }
         match ty {
-            Type::Iterator(..) => Some(format!("<{ty}>")),
+            Type::Iterator(..) => Some(format!("<{}>", fennec_syntax::rename::printed_type(&ty.to_string()))),
             Type::Arrow(..) => Some("<function>".to_owned()),
             _ => None,
         }

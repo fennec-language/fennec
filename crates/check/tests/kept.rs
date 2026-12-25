@@ -293,7 +293,7 @@ fn a_test_calling_a_changed_function_is_checked_again() {
                   def double(n: int) -> int:\n    return n * 2\n";
     let after = before.replace("-> int:\n    return n * 2", "-> str:\n    return \"ab\"");
     let (_, problems) = edited(before, &after);
-    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert_eq!(problems.len(), 1, "{problems:?}");
 }
 
 /// A `with` source whose body changed is written in where it's used as it is now: its callers keep

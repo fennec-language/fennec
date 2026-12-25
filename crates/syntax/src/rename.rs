@@ -20,6 +20,13 @@ pub fn printed_type_name(name: &str) -> &str {
     shown_type_name(declared.rsplit(KIT_MARK).next().unwrap_or(declared))
 }
 
+/// A whole type's text as a running program prints it, each name in it as `printed_type_name` gives
+/// it: `Iterator[list[Note]]` for one of a kit's `Note`s.
+#[must_use]
+pub fn printed_type(written: &str) -> String {
+    crate::without_kits(&shown_key(written))
+}
+
 /// A function's key as it's shown: `Grid.iter` for the method of a program's own `Grid`.
 pub fn shown_key(key: &str) -> String {
     key.replace(RENAMED, "")

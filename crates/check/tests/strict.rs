@@ -254,7 +254,7 @@ fn builtins_check_what_they_are_given() {
     );
     assert_eq!(
         in_main("stdout.print(copy(1, n=2))"),
-        ["`copy` with fields copies a struct, but this is an int @ copy(1, n=2)"]
+        ["`copy` with fields copies a struct, but this is an int @ 1"]
     );
 }
 

@@ -5,6 +5,7 @@ error: a task crashed: this assertion failed
    |                ^^^^^^^^^^^^^^^^^^
    |
    = help: the left side is 202 and the right side is 1
+   = in `add`
   = in a task launched at <dir>/shared_type_parameter.fen:28:17
 error: a task crashed: this assertion failed
   --> <dir>/shared_type_parameter.fen:20:16
@@ -13,4 +14,5 @@ error: a task crashed: this assertion failed
    |                ^^^^^^^^^^^^^^^^^^
    |
    = help: the left side is 202 and the right side is 1
+   = in `add`
   = in a task launched at <dir>/shared_type_parameter.fen:28:17

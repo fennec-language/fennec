@@ -162,7 +162,7 @@ struct Writes:
     );
     assert_eq!(
         crate::in_main_after(types, "mut g = Grid(cells=[1])\ng[0] += 1.5"),
-        ["can't mix int and float in `+` @ g[0]"]
+        ["can't mix int and float in `+` @ g[0] += 1.5"]
     );
     assert_eq!(crate::in_main_after(types, "g = Grid(cells=[1])\ng[0] += 1"), ["`g` isn't mut @ g[0]"]);
     assert_eq!(

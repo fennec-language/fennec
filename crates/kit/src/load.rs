@@ -8,7 +8,7 @@ use std::sync::Arc;
 use fennec_syntax::{Diagnostic, Import, Item, Module, Sources, Span};
 
 use crate::kept::{FileKey, KeptFile, KeptLoad, Used};
-use crate::{Embedded, Entry, Manifest, Overlay, Problems, Program, embed, scope};
+use crate::{Embedded, Entry, FromKit, Manifest, Overlay, Problems, Program, embed, scope};
 
 /// A parsed file of a program.
 pub(crate) struct File {
@@ -69,6 +69,8 @@ struct Place {
     root: Option<PathBuf>,
     /// The kits its `kit.toml` names, which are the only ones it can import.
     uses: HashSet<String>,
+    /// Whether it's from git, at the commit `kit.lock` pins it to.
+    pinned: bool,
 }
 
 impl Place {
@@ -459,6 +461,7 @@ fn dependencies(root: &Path, manifest: &Manifest) -> Result<Dependencies, Proble
                 root: Some(kit.folder),
                 uses: kit.uses.into_iter().collect(),
                 name: kit.name.clone(),
+                pinned: kit.pin.is_some(),
             };
             (kit.name, Rc::new(place))
         })
@@ -672,7 +675,14 @@ impl<'a> Loader<'a> {
             overlay,
             keeping: Keeping::default(),
             parses_kept: 0,
-            own: Rc::new(Place { name: String::new(), src, shown_src, root, uses: dependencies.uses }),
+            own: Rc::new(Place {
+                name: String::new(),
+                src,
+                shown_src,
+                root,
+                uses: dependencies.uses,
+                pinned: false,
+            }),
             kits: dependencies.kits,
             holds: dependencies.holds,
             doc_examples: false,
@@ -1032,8 +1042,12 @@ impl<'a> Loader<'a> {
             return Err(Problems { sources: self.sources, diagnostics: self.errors, unplaced: Vec::new() });
         }
         let kept = resolved.filter(|_| self.keeping.keep).map(|resolved| self.kept_for_next(resolved));
-        let dependency_files =
-            self.files.iter().filter(|file| !file.prefix.is_empty()).map(|file| file.shown.clone()).collect();
+        let from = |file: &File| {
+            let kit = file.prefix.strip_suffix(fennec_syntax::KIT_MARK)?;
+            let pinned = self.kits.get(kit).is_some_and(|place| place.pinned);
+            Some((file.shown.clone(), FromKit { kit: kit.to_owned(), pinned }))
+        };
+        let dependency_files = self.files.iter().filter_map(from).collect();
         name_tests_apart(&mut self.files, &self.sources);
         // A dependency's tests are its own to run.
         let items = self

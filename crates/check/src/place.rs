@@ -174,6 +174,22 @@ impl FnCx<'_> {
         ))
     }
 
+    /// What `target += value` makes, for either operator. The sum is noted at its target, where it's
+    /// lowered, and what's wrong with it is shown over both.
+    fn changed_with(
+        &mut self,
+        op: BinOp,
+        (current, target): (&Type, Span),
+        (given, value): (&Type, Span),
+    ) -> Type {
+        let said = self.checker.diagnostics.len();
+        let made = self.binary(op, current, given, target, (target, value));
+        for wrong in self.checker.diagnostics.iter_mut().skip(said).filter(|wrong| wrong.span == target) {
+            wrong.span = target.to(value);
+        }
+        made
+    }
+
     pub(crate) fn assign(
         &mut self,
         target: &Expr,
@@ -353,7 +369,7 @@ impl FnCx<'_> {
             self.expr(value)
         };
         if let Some(op) = op {
-            ty = self.binary(op, &current, &ty, target.span, (target.span, value.span));
+            ty = self.changed_with(op, (&current, target.span), (&ty, value.span));
         }
         if !self.checker.fits(&current, &ty) {
             let current = self.checker.settled(&current);
@@ -468,11 +484,17 @@ impl FnCx<'_> {
             return;
         }
         let declared = self.resolve(written);
-        if !self.checker.fits(&declared, ty) {
+        let fits = self.checker.fits(&declared, ty);
+        if !fits {
             self.mismatched(&format!("`{name}`"), &declared, ty, value);
         }
-        // A type that was refused says nothing of what the name holds, and nor does its value.
-        let ty = if declared == Type::Unknown { Type::Unknown } else { self.held_as(&declared, ty.clone()) };
+        // A type that was refused says nothing of what the name holds, and nor does its value. Nor
+        // does a value that was: what reads the name after this takes it to hold what it says.
+        let ty = match declared {
+            Type::Unknown => Type::Unknown,
+            _ if !fits => declared.clone(),
+            _ => self.held_as(&declared, ty.clone()),
+        };
         let binding = Binding {
             name: name.to_owned(),
             ty: ty.clone(),
@@ -589,7 +611,7 @@ impl FnCx<'_> {
             (None, None) => self.declare_assigned(name, ty.clone(), declare_mut, span),
             (Some((_, false)), _) => self.error(self.cannot_change(name, span)),
             (Some((current, true)), Some((op, value))) => {
-                let ty = self.binary(op, &current, &ty, span, (span, value));
+                let ty = self.changed_with(op, (&current, span), (&ty, value));
                 self.give(name, ty, span);
             }
             (Some(_), None) => self.give(name, ty.clone(), span),

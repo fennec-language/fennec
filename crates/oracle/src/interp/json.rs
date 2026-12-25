@@ -336,13 +336,13 @@ fn capital(word: &str) -> String {
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
-/// "a" or "an", by the name's first letter, as `std.json`'s messages choose.
+/// "a" or "an", by how the name is said, as `std.json`'s messages choose.
 pub(crate) fn article(name: &str) -> String {
     // Said "eff thirty-two".
     if name == "f32" {
         return "an f32".to_owned();
     }
-    if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
+    if name != "u64" && fennec_check::starts_with_a_vowel_sound(name) {
         format!("an {name}")
     } else {
         format!("a {name}")

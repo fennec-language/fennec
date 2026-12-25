@@ -1,0 +1,36 @@
+name 0
+other
+names
+Inner(values=[1, 0], tag="kept") [["other", "names"], ["name 0"]]
+[1, 0]
+name 0
+Inner(values=[1, 0], tag="gone over") [["name 0"], ["other"]]
+["w1!", "w0!"] [Held(name="held early by a name", inner=Inner(values=[5, 7], tag="tag early"), spare=["spare early"], case=Case.One(items=["one early"]), case_words=["early"])]
+1 Case.One(items=["one 0", "w1!"])
+name 1
+other
+names
+Inner(values=[1, 1], tag="kept") [["other", "names"], ["name 1"]]
+[1, 1]
+name 1
+Inner(values=[1, 1], tag="gone over") [["name 1"], ["other"]]
+["w1", "w1"] [Held(name="held early by a name", inner=Inner(values=[5, 7], tag="tag early"), spare=["spare early"], case=Case.One(items=["one early"]), case_words=["early"])]
+1 Case.Two(name="two?", at=1)
+name 2
+other
+names
+Inner(values=[1, 2], tag="kept") [["other", "names"], ["name 2"]]
+[1, 2]
+name 2
+Inner(values=[1, 2], tag="gone over") [["name 2"], ["other"]]
+2 Case.Two(name="two", at=2)
+["the second of the names", "the second of the names", "the first of the names", "the first of the names", "the first of the names", "the second of the names", "the second of the names", "the second of the names", "the second of the names", "the second of the names", "the second of the names"]
+[[3, 9], [3], [1, 2], [1, 2], [1, 2], [3], [3], [3]]
+[Case.Two(name="two", at=2), Case.Two(name="two", at=2), Case.Nil, Case.One(items=["a", "b"]), Case.One(items=["a", "b"]), Case.One(items=["a", "b"]), Case.Two(name="two", at=2), Case.Two(name="two", at=2), Case.Two(name="two", at=2)] 45
+[None, None, [1], [1], [1], None, None, None]
+[[4, 5], [4, 5], 6, "text 8", "text 8", "text 8", [4, 5], [4, 5], [4, 5]]
+[("another", [2, 3]), ("another", [2, 3]), ("a pair", [1]), ("a pair", [1]), ("a pair", [1]), ("another", [2, 3]), ("another", [2, 3]), ("another", [2, 3])]
+[Held(name="held other by a name!!", inner=Inner(values=[1, 7, 0, 1, 2, 0, 1, 2], tag="held other by a name!!!"), spare=["spare other"], case=Case.One(items=["one other"]), case_words=["a"]), Held(name="held other by a name!", inner=Inner(values=[2, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare other"], case=Case.One(items=["one other"]), case_words=["bb"]), Held(name="held other by a name!", inner=Inner(values=[1, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare other"], case=Case.One(items=["one other"]), case_words=["a"]), Held(name="held other by a name!", inner=Inner(values=[1, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare other"], case=Case.One(items=["one other"]), case_words=["a"]), Held(name="held other by a name!", inner=Inner(values=[1, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare other"], case=Case.One(items=["one other"]), case_words=["a"])]
+[Held(name="held on a shelf by a name", inner=Inner(values=[1, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare in a"], case=Case.One(items=["one other"]), case_words=["on a shelf"]), Held(name="held beside it by a name", inner=Inner(values=[1, 7, 0, 1, 2], tag="held other by a name!!"), spare=["spare in a"], case=Case.One(items=["one other"]), case_words=["beside it"])]
+{"a": Held(name="held found by a name", inner=Inner(values=[4, 7, 0, 1], tag="held found by a name!"), spare=["spare in a"], case=Case.One(items=["one found"]), case_words=["in a"]), "b": Held(name="held found by a name", inner=Inner(values=[4, 7, 0, 1], tag="held found by a name!"), spare=["spare in a"], case=Case.One(items=["one found"]), case_words=["in a"]), "aa": Held(name="held found by a name", inner=Inner(values=[4, 7, 0, 1], tag="held found by a name!"), spare=["spare in a"], case=Case.One(items=["one found"]), case_words=["in a"]), "ba": Held(name="held found by a name", inner=Inner(values=[4, 7, 0, 1], tag="held found by a name!"), spare=["spare in a"], case=Case.One(items=["one found"]), case_words=["in a"]), "ab": Held(name="held found by a name", inner=Inner(values=[4, 7, 0, 1], tag="held found by a name!"), spare=["spare in a"], case=Case.One(items=["one found"]), case_words=["in a"])}
+{"x": ["text x", "more"], "y": ["text x"], "xx": ["text x"], "yx": ["text x"]}

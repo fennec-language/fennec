@@ -1480,18 +1480,9 @@ impl Lowering<'_> {
 
     /// Whether every step on the way to a place still holds what was read there, so the way back
     /// can go through the same locals: nothing since could have changed what they were read from. A
-    /// call given that is taken to change it, and one can change what's in a `shared` value whatever
-    /// it's given, unless its lock is held here: reaching it another way then ends the program.
+    /// call given that is taken to change it. No other task can: a place is only changed through a
+    /// `shared` value while its lock is held here, and reaching it another way then ends the program.
     fn still_holds(&self, place: &Place, way: &WayIn) -> bool {
-        let mut ty = self.local_type(place.local);
-        let locked = self.locked_already(&Operand::Local(place.local));
-        for (at, step) in place.steps.iter().enumerate() {
-            if self.context.is_handle(&ty) && !(at == 0 && locked) {
-                return false;
-            }
-            let Ok(held) = self.step_type(&ty, step) else { return false };
-            ty = held;
-        }
         let on_the_way = way.locals.split_last().map_or(&[][..], |(_, before)| before);
         let indexes = place.steps.iter().filter_map(|step| match step {
             Step::Index(Operand::Local(index)) => Some(*index),

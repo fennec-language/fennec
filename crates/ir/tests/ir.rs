@@ -1344,6 +1344,78 @@ def f(ref ps: list[P], ref grid: list[list[int]]):
     );
 }
 
+/// What a line in a `lock` changes is read again just before it changes, where working out what's
+/// added came between, so nothing else holds it then: a list on two owners is copied whole. With
+/// nothing between it's read once, and a call given the place's own index is taken to change it.
+#[test]
+fn a_place_in_a_lock_is_read_again_only_after_other_work() {
+    let source = "struct Tally:
+    rows = dict[int, list[str]]()
+
+def seen(at: int) -> str: return f\"{at}!\"
+
+def told(tally: shared Tally, at: int):
+    lock tally as ref held:
+        held.rows[at].append(\"a\")
+
+def made(tally: shared Tally, at: int):
+    lock tally as ref held:
+        held.rows[at].append(f\"{at}\")
+
+def called(tally: shared Tally, at: int):
+    lock tally as ref held:
+        held.rows[at].append(seen(at))
+";
+    let body = |name: &str| {
+        let function = printed(source, name).unwrap();
+        function.split_once("bb0:\n").map(|(_, body)| body.to_string())
+    };
+    assert_eq!(
+        body("told").unwrap(),
+        "    _2 = _0
+    lock _2 to write
+    _3 = _2.value
+    _4 = _3.rows
+    _5 = _4[_1]
+    builtin list.append(ref _5, \"a\")
+    _2.value.rows[_1] = _5
+    unlock _2
+    return
+"
+    );
+    assert_eq!(
+        body("made").unwrap(),
+        "    _2 = _0
+    lock _2 to write
+    _3 = _2.value
+    _4 = _3.rows
+    _5 = _4[_1]
+    _6 = format {_1}
+    _7 = _2.value
+    _8 = _7.rows
+    _9 = _8[_1]
+    builtin list.append(ref _9, _6)
+    _2.value.rows[_1] = _9
+    unlock _2
+    return
+"
+    );
+    assert_eq!(
+        body("called").unwrap(),
+        "    _2 = _0
+    lock _2 to write
+    _3 = _2.value
+    _4 = _3.rows
+    _5 = _4[_1]
+    _6 = call seen(_1)
+    builtin list.append(ref _5, _6)
+    _2.value.rows[_1] = _5
+    unlock _2
+    return
+"
+    );
+}
+
 #[test]
 fn a_types_own_indexing_is_calls() {
     let source = "struct Grid:

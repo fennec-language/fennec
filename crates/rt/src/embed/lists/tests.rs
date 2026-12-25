@@ -93,6 +93,35 @@ fn a_shared_list_of_structs_holding_strings_is_copied_with_its_names() {
     finish();
 }
 
+/// Changing a shared list copies its items once, and counts them once: with room for one more when
+/// one is added, and nothing counted for an empty one, which has nothing to copy.
+#[test]
+fn a_shared_list_s_copy_is_counted_as_what_it_holds() {
+    begin();
+    let counted = || with(|state| (state.heap.counts.copies, state.heap.counts.copied_bytes));
+    let shared = |names: &[&str]| {
+        let all = list(names);
+        with(|state| heap::retain(state, u64::try_from(all).unwrap()));
+        all
+    };
+    let (empty, three) = (shared(&[]), shared(&["a", "b", "c"]));
+    let from_empty = super::unshare(empty);
+    assert_ne!(from_empty, empty);
+    assert_eq!(counted(), (0, 0));
+    let words = with(|state| {
+        let block = state.heap.block(u64::try_from(three).ok()?)?;
+        Some(u64::try_from(super::items(block, super::element_of(state, block)?.words()).len()).unwrap())
+    })
+    .unwrap();
+    let copy = super::unshare(three);
+    assert_eq!(counted(), (1, words * 8));
+    assert_eq!(read(copy), read(three));
+    for done in [empty, from_empty, three, copy] {
+        heap::free(done);
+    }
+    finish();
+}
+
 #[test]
 fn items_holding_a_string_in_an_enum_case_own_it_only_in_that_case() {
     // `Tag { label: Option[str] }`, the optional laid out as an enum: only `Some` holds a block.

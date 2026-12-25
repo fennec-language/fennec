@@ -390,6 +390,185 @@ fn a_shared_dict_copied_to_change_counts_what_each_value_holds_again() {
     finish();
 }
 
+/// A dict of numbers, each to ten times itself, with room left past its entries.
+fn tens(keys: std::ops::Range<i64>) -> u64 {
+    let dict = super::new(i64::try_from(shape(0, Word::Int, Word::Int).unwrap()).unwrap(), 0);
+    let filled = keys.fold(dict, |dict, key| super::set(dict, key, key * 10));
+    u64::try_from(filled).unwrap()
+}
+
+/// `dict` with `key` set or taken out, where another owner still holds it as it was.
+fn changed(dict: u64, key: i64, adds: bool) -> u64 {
+    with(|state| heap::retain(state, dict));
+    let given = i64::try_from(dict).unwrap();
+    let new = if adds { super::set(given, key, key * 10) } else { super::pop(given, key, 0, 0) };
+    assert!(!crate::embed::failed(), "{key}");
+    u64::try_from(new).unwrap()
+}
+
+/// How many slots a dict has.
+fn slots(dict: u64) -> u64 {
+    with(|state| state.heap.block(dict)?.get(4).copied()).unwrap() + 1
+}
+
+/// Numbers and their tens, as `read` gives them.
+fn tens_of(keys: impl Iterator<Item = i64>) -> Value {
+    dict_of(keys.map(|key| (Value::Int(key), Value::Int(key * 10))).collect())
+}
+
+/// A shared dict changed by one owner is as it was to the other, whatever it holds, whatever was
+/// taken out of it, and whatever the copy's room held before: every key is found in the copy, in
+/// order, and as many can be added as to any dict.
+#[test]
+fn a_shared_dict_is_copied_whole_however_full_and_whatever_was_taken_out() {
+    started();
+    let before = live();
+    for keys in [1, 2, 5, 6, 7, 17, 18, 19, 66, 200] {
+        for taken in [0, keys / 4, keys / 2, keys - 1] {
+            // A block of the same size let go of first, full of other keys, which the copy takes.
+            let_go(tens(1_000..1_000 + keys));
+            let mut dict = tens(0..keys);
+            for key in 0..taken {
+                dict = u64::try_from(super::pop(i64::try_from(dict).unwrap(), key, 0, 0)).unwrap();
+                assert_eq!(super::popped(), key * 10);
+            }
+            for adds in [true, false] {
+                // The last key is taken out, or a new one added, and then as many again.
+                let key = if adds { keys } else { keys - 1 };
+                let mut copy = changed(dict, key, adds);
+                assert_ne!(copy, dict);
+                assert_eq!(read(dict), tens_of(taken..keys), "{keys} {taken} {adds}");
+                let end = if adds { keys + 1 } else { keys - 1 };
+                assert_eq!(read(copy), tens_of(taken..end), "{keys} {taken} {adds}");
+                for more in 500..500 + keys {
+                    copy = u64::try_from(super::set(i64::try_from(copy).unwrap(), more, more * 10)).unwrap();
+                }
+                assert_eq!(read(copy), tens_of((taken..end).chain(500..500 + keys)), "{keys} {taken} {adds}");
+                for key in (taken..end).chain(500..500 + keys) {
+                    let found = with(|state| {
+                        let block = state.heap.block(copy)?;
+                        let layout = super::layout(state, block)?;
+                        let hash = super::hash_int(key.cast_unsigned());
+                        Some(super::find(state, block, layout, &[key.cast_unsigned()], hash))
+                    });
+                    assert!(matches!(found, Some(super::Probe::Found(_))), "{key} of {keys} {taken} {adds}");
+                }
+                audited(&[dict, copy]);
+                let_go(copy);
+            }
+            let_go(dict);
+        }
+    }
+    assert_eq!(live(), before);
+    finish();
+}
+
+/// A copy has the slots the dict had, while it has room: a full one's has more only when a key is
+/// added, and one that's had most of its keys taken out gives the room up.
+#[test]
+fn a_copied_dict_keeps_its_slots_while_they_fit_what_it_holds() {
+    started();
+    // Six keys fill 16 slots, and the seventh takes it to 64, with room for 18.
+    for (keys, taken, adds, had, has) in [
+        (5, 0, true, 16, 16),
+        (6, 0, false, 16, 16),
+        (6, 0, true, 16, 64),
+        (17, 0, true, 64, 64),
+        (18, 0, false, 64, 64),
+        (18, 0, true, 64, 256),
+        // Four keys of the 18 there's room for are enough to keep it, and three aren't.
+        (17, 13, true, 64, 64),
+        (17, 14, true, 64, 32),
+        (17, 14, false, 64, 16),
+    ] {
+        let mut dict = tens(0..keys);
+        for key in 0..taken {
+            dict = u64::try_from(super::pop(i64::try_from(dict).unwrap(), key, 0, 0)).unwrap();
+        }
+        assert_eq!(slots(dict), had, "{keys} {taken}");
+        let copy = changed(dict, if adds { keys } else { keys - 1 }, adds);
+        assert_eq!(slots(copy), has, "{keys} {taken} {adds}");
+        let_go(copy);
+        let_go(dict);
+    }
+    finish();
+}
+
+/// A copy is counted as the words of the keys and values it holds, and one of an empty dict isn't
+/// counted, as there's nothing to copy.
+#[test]
+fn a_dict_s_copy_is_counted_as_what_it_holds() {
+    started();
+    let counted = || with(|state| (state.heap.counts.copies, state.heap.counts.copied_bytes));
+    let (empty, five) = (tens(0..0), tens(0..5));
+    assert_eq!(counted(), (0, 0));
+    let from_empty = changed(empty, 1, true);
+    assert_eq!(counted(), (0, 0));
+    let from_five = changed(five, 9, true);
+    // A hash, a key and a value each.
+    assert_eq!(counted(), (1, 5 * 3 * 8));
+    for dict in [empty, five, from_empty, from_five] {
+        let_go(dict);
+    }
+    finish();
+}
+
+/// A dict that hashes the strong way is copied with its slots as they are, so its copy does too.
+#[test]
+fn a_copied_dict_goes_on_hashing_the_way_it_did() {
+    started();
+    let dict = tens(0..10);
+    with(|state| {
+        let layout = super::layout(state, state.heap.block(dict)?)?;
+        super::strengthen(state, dict, layout)
+    })
+    .unwrap();
+    let copy = changed(dict, 10, true);
+    let how = with(|state| Some(super::Hashing::of(state.heap.block(copy)?)));
+    assert_eq!(how, Some(super::Hashing::Strong));
+    assert_eq!(read(copy), tens_of(0..11));
+    let without = changed(copy, 3, false);
+    assert_eq!(read(without), tens_of((0..3).chain(4..11)));
+    for dict in [dict, copy, without] {
+        let_go(dict);
+    }
+    finish();
+}
+
+/// What a copy's keys and values hold is held once more, whichever of the two hold blocks: a long
+/// name for a key, and one for a value.
+#[test]
+fn a_copied_dict_holds_its_keys_and_its_values_blocks() {
+    started();
+    let before = live();
+    let long = |at: i64| Value::str(&format!("{LONG} {at}"));
+    let pairs = |key: &dyn Fn(i64) -> Value, value: &dyn Fn(i64) -> Value| {
+        dict_of((0..4).map(|at| (key(at), value(at))).collect())
+    };
+    let int = |at: i64| Value::Int(at);
+    for (key, value, all) in [
+        (Word::Text, Word::Int, pairs(&long, &int)),
+        (Word::Str, Word::Int, pairs(&long, &int)),
+        (Word::Int, Word::Str, pairs(&int, &long)),
+        (Word::Text, Word::Str, pairs(&long, &long)),
+        (Word::Int, Word::InPlace(5), pairs(&int, &long)),
+    ] {
+        let shape = shape(0, key, value).unwrap();
+        let dict = with(|state| super::write(state, shape, &all).and_then(|at| u64::try_from(at).ok()));
+        let dict = dict.unwrap();
+        with(|state| heap::retain(state, dict));
+        let copy = with(|state| super::unshared(state, dict)).unwrap();
+        assert_ne!(copy, dict);
+        audited(&[dict, copy]);
+        let_go(dict);
+        audited(&[copy]);
+        assert_eq!(read(copy), all, "{key:?} {value:?}");
+        let_go(copy);
+        assert_eq!(live(), before, "{key:?} {value:?}");
+    }
+    finish();
+}
+
 #[test]
 fn a_dict_of_values_in_place_grows_with_every_entry_whole() {
     started();

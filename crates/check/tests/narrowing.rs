@@ -1604,6 +1604,8 @@ fn a_change_inside_a_line_ends_what_a_check_showed() {
         "if room.thing is Walker and C > 0:/    seen = room.thing.steps",
         "if room.thing is Walker and C > 0 and room.thing.steps > 0:/    seen = 1",
         "if room.thing is not Walker or C < 0:/    seen = 1/else:/    seen = room.thing.steps",
+        "if not (room.thing is Walker and C > 0):/    seen = 1/else:/    seen = room.thing.steps",
+        "if not (room.thing is not Walker or C < 0):/    seen = room.thing.steps",
         "if room.thing is Walker:/    if C > 0:/        seen = room.thing.steps",
         "if room.thing is Walker:/    if C < 0:/        seen = 1/    else:/        seen = room.thing.steps",
         "if room.thing is Walker:/    if C < 0:/        seen = 1/    elif room.thing.steps > 0:/        seen = 2",

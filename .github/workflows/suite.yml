@@ -36,6 +36,10 @@ on:
 permissions:
   contents: read
 
+# It downloads and runs compilers of other languages, and saves no cache, so it can't touch the ones
+# main's checks build from.
+cache-mode: none
+
 # A push's runs take turns, and a group keeps only its newest waiting run, so a busy evening's
 # pushes don't pile up. A nightly run and a dispatched one each get a group of their own, so neither
 # is ever dropped for a push's.

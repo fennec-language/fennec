@@ -3663,8 +3663,8 @@ fn whats_changed_while_another_value_is_read_leaves_nothing() -> std::io::Result
 }
 
 /// A list in a dict in a locked value's field is changed where it is when what's added is worked
-/// out on the same line, as `held.rows[key].append(f"{n}")` does, or by a function given the key, and a failure after it still
-/// leaves the lock's value as it was.
+/// out on the same line, as `held.rows[key].append(f"{n}")` does, or by a function given the key or
+/// one that can fail, and a failure there still leaves the lock's value as it was.
 #[test]
 fn what_a_change_in_a_lock_adds_can_be_worked_out_on_its_line() -> std::io::Result<()> {
     if !ready() {
@@ -3691,8 +3691,7 @@ def note(tally: shared Tally, at: int) fails Bad:
         side = at % 2
         held.rows[side].append(label(side))
         held.rows[side].append(str(at) + "!")
-        name = named(at)?
-        held.grid[at % 2].append(name.upper())
+        held.grid[side].append(named(at)?)
 
 def main(stdout: Stdout):
     shared tally = Tally()

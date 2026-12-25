@@ -3281,3 +3281,45 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// `self.rows[key].append(named(turn)?)` in a loop that changes the same struct's items copies
+/// nothing: a failure writes the loop's item back on its way out, which changes nothing for the
+/// code that goes on.
+#[test]
+fn a_change_in_a_loop_whose_argument_can_fail_copies_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"error Bad:
+    at: int
+
+struct Book:
+    rows = {0: ["first"], 1: ["second"]}
+    notes = ["n", "m"]
+
+    def fill(ref self, turn: int) fails Bad:
+        for at, ref note in enumerate(self.notes):
+            note += "!"
+            self.rows[at].append(named(turn + at)?)
+            note += "."
+
+def named(turn: int) -> str fails Bad:
+    if turn % 5 == 4: fail Bad(turn)
+    return f"turn {turn}"
+
+def main(stdout: Stdout):
+    mut book = Book()
+    mut failed = 0
+    for turn in range(10):
+        book.fill(turn) except Bad(_): failed += 1
+    stdout.print(failed, book.notes)
+    stdout.print([len(row) for row in book.rows.values()], book.rows[1][-1])
+"#;
+    assert_eq!(
+        printed_by("loop_can_fail", source)?,
+        "4 [\"n!.!.!.!.!!.!.!.!.!\", \"m!.!.!.!!.!.!.!\"]\n[9, 7] turn 8\n"
+    );
+    let counts = counts_of("loop_can_fail_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

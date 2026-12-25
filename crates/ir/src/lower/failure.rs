@@ -975,6 +975,9 @@ impl Lowering<'_> {
         let (up, present) = (self.new_block(), self.new_block());
         let cond = Operand::Local(failed);
         self.finish(Terminator::Branch { cond, then: up, otherwise: present });
+        // The way out never comes back to the code that goes on, so nothing it changes, as an item
+        // a loop writes back or what a lock rolls back, has changed there.
+        let changes = self.changed.len();
         self.current = up;
         let cause = self.temporary(*error);
         self.emit(InstKind::GetErr { dest: cause, value: value.clone() }, span);
@@ -990,6 +993,7 @@ impl Lowering<'_> {
         }
         let passed = self.traced(passed, "error.passed", span)?;
         self.leave_with_error(passed, span)?;
+        self.changed.truncate(changes);
         self.current = present;
         if *ok == Type::Unit {
             return Ok(None);

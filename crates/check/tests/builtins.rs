@@ -35,6 +35,13 @@ fn methods_of_built_in_values_give_back_their_types() {
         help("n < 2.5 + 1.0"),
         ["make the int a float with `float(...)`: `int(...)` on the float would drop what's after its point"]
     );
+    // What `+=` changes stays an int, and no `float(...)` can go round it.
+    let changed = "what this changes is an int and stays one: make it a float where it starts, as `0.0` rather than `0`, \
+                   or give it an int, as `round(...)` does";
+    assert_eq!(
+        helps("def main():\n    mut n = 1\n    n += 1.5\n    mut rows = [1]\n    rows[0] *= 2.5\n"),
+        [changed; 2]
+    );
     plus_one(setup, "pool.modify(id, n => n)", "can't use `+` on a bool and an int");
     plus_one(setup, "stdout.write('a')", "can't use `+` on nothing and an int");
 }
@@ -80,6 +87,32 @@ fn arrow_functions_receive_the_items() {
             "can't use `+` on a str and an int @ c + 1",
             "can't use `+` on an int and a str @ k + \"a\"",
             "can't loop over an int @ 5",
+        ]
+    );
+}
+
+/// `max(low, high, key=...)` is told to be a list's: over texts and lists it passed the check, and
+/// then didn't build, and over numbers it said nothing of `max`.
+#[test]
+fn a_key_goes_with_one_value_to_go_through() {
+    let program = "
+        def main(stdout: Stdout):
+            low, high = 1, 2
+            stdout.print(max(low, high, key=n => -n), min('aaa', 'bb', key=word => len(word)))
+            stdout.print(max([low, high], key=n => -n), max(low, high))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`max` with a `key=` goes through one value, and this gives it 2 @ max(low, high, key=n => -n)",
+            "`min` with a `key=` goes through one value, and this gives it 2 @ min(\"aaa\", \"bb\", key=word => len(word))",
+        ]
+    );
+    assert_eq!(
+        helps(program),
+        [
+            "put them in a list, as `max([low, high], key=...)`",
+            "put them in a list, as `min([\"aaa\", \"bb\"], key=...)`",
         ]
     );
 }

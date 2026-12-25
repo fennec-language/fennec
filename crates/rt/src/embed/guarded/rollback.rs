@@ -37,9 +37,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasherDefault;
 
-use super::super::heap::AddressHasher;
+use changes::{ByAddress, Change, Changes, FEW, Places};
+
 use super::super::{State, attempt, heap, lists, with};
 
 /// One word as it was before a block's code changed it.
@@ -60,33 +60,6 @@ struct Saved {
     by_item: bool,
 }
 
-/// A change made in place to a list a log marked, for a crash to undo.
-enum Change {
-    /// Items went on the end of a list that had `before` of them.
-    Grew { before: usize },
-    /// The item at `at`, the last, was taken off, and the log holds its words, with an owner of
-    /// each block in them.
-    Popped { at: usize, words: Vec<u64> },
-    /// The item at `at` was set, and the log holds its words as they were. Of the blocks in them, it
-    /// marked the ones at `marked`, the item's words that hold a list, a dict or a struct's block,
-    /// and holds an owner of each of the rest.
-    Set { at: usize, words: Vec<u64>, marked: Vec<usize> },
-    /// An item was put in at `at`, those from there moving up one.
-    Inserted { at: usize },
-}
-
-impl Change {
-    /// The item's words the log holds owners in, if it holds any, and which of them it marked
-    /// instead.
-    fn held_words(&self) -> Option<(&[u64], &[usize])> {
-        match self {
-            Change::Grew { .. } | Change::Inserted { .. } => None,
-            Change::Popped { words, .. } => Some((words, &[])),
-            Change::Set { words, marked, .. } => Some((words, marked)),
-        }
-    }
-}
-
 /// What's saved for one lock held.
 struct Log {
     /// The lock's own block.
@@ -100,56 +73,50 @@ struct Log {
     saved: Vec<Saved>,
     /// Where each save is for, so that a place written again and again is saved once.
     places: Places,
-    /// What was changed in place in the lists it marked, by list, oldest first.
-    changes: Vec<(u64, Change)>,
+    /// What it marked. By itself, as a lock taken and let go of moves its log about four times.
+    marked: Box<Marked>,
 }
 
-/// Where a log's saves are for. Most locks save a few words, so a short list is looked through one
-/// by one, which costs less than hashing; past that, they're hashed.
+/// The blocks a log marked, and what was changed in them.
 #[derive(Default)]
-struct Places {
-    few: Vec<u64>,
-    many: HashSet<u64, BuildHasherDefault<AddressHasher>>,
+struct Marked {
+    /// Where each is among the log's saves, once there are more than `FEW`, for the first
+    /// `indexed` saves.
+    at: ByAddress<usize>,
+    indexed: usize,
+    /// What was changed in place in the lists among them.
+    changes: Changes,
 }
 
-/// How many places a log looks through one by one before it hashes them.
-const FEW_PLACES: usize = 16;
-
-impl Places {
-    /// Adds a place, saying whether it's new.
-    fn insert(&mut self, place: u64) -> bool {
-        if self.many.is_empty() {
-            if self.few.contains(&place) {
-                return false;
-            }
-            if self.few.len() < FEW_PLACES {
-                self.few.push(place);
-                return true;
-            }
-            self.many.extend(self.few.drain(..));
+impl Log {
+    /// Where among its saves the one that marked `block` is. A block has one mark, so one save.
+    fn mark_of(&mut self, block: u64) -> Option<usize> {
+        if self.saved.len() <= FEW {
+            return self.saved.iter().position(|saved| saved.marked && saved.old == block);
         }
-        self.many.insert(place)
+        let new = self.saved.iter().enumerate().skip(self.marked.indexed);
+        self.marked.at.extend(new.filter(|(_, saved)| saved.marked).map(|(at, saved)| (saved.old, at)));
+        self.marked.indexed = self.saved.len();
+        self.marked.at.get(&block).copied()
     }
 
-    fn contains(&self, place: u64) -> bool {
-        self.few.contains(&place) || self.many.contains(&place)
-    }
-
-    /// Takes a place out, as when what was saved there has moved.
-    fn remove(&mut self, place: u64) {
-        self.few.retain(|kept| *kept != place);
-        self.many.remove(&place);
-    }
-
+    /// Holds nothing any more, for another lock to use.
     fn clear(&mut self) {
-        self.few.clear();
-        if !self.many.is_empty() {
-            self.many.clear();
+        self.saved.clear();
+        self.places.clear();
+        self.marked.changes.clear();
+        self.marked.indexed = 0;
+        if !self.marked.at.is_empty() {
+            self.marked.at.clear();
         }
     }
 
-    fn capacity(&self) -> usize {
-        self.many.capacity()
+    /// Whether it's small enough to keep for another lock.
+    fn is_small(&self) -> bool {
+        let Marked { at, changes, .. } = &*self.marked;
+        [self.saved.capacity(), self.places.capacity(), at.capacity(), changes.capacity()]
+            .iter()
+            .all(|room| *room <= 4096)
     }
 }
 
@@ -425,9 +392,14 @@ impl Logs {
     fn begin_log(&mut self, cell: u64, depth: usize, start: usize) {
         let log = match self.spare.pop() {
             Some(spare) => Log { cell, depth, start, ..spare },
-            None => {
-                Log { cell, depth, start, saved: Vec::new(), places: Places::default(), changes: Vec::new() }
-            }
+            None => Log {
+                cell,
+                depth,
+                start,
+                saved: Vec::new(),
+                places: Places::default(),
+                marked: Box::default(),
+            },
         };
         self.held.push(log);
         self.buffer.put(LOCKS, self.held.len());
@@ -481,10 +453,8 @@ impl Logs {
         if self.held.is_empty() && self.buffer.room() > KEPT_ROOM {
             self.buffer.shrink();
         }
-        log.saved.clear();
-        log.places.clear();
-        log.changes.clear();
-        if self.spare.len() < 8 && log.saved.capacity() <= 4096 && log.places.capacity() <= 4096 {
+        log.clear();
+        if self.spare.len() < 8 && log.is_small() {
             self.spare.push(log);
         }
     }
@@ -737,7 +707,7 @@ fn end_holding_nothing() -> bool {
     ending_logs(|logs| {
         let outermost = logs.held.len() == 1;
         let log = logs.held.last()?;
-        let plain = log.changes.is_empty()
+        let plain = log.marked.changes.is_empty()
             && (log.saved.is_empty()
                 || (outermost && log.saved.iter().all(|saved| !saved.held && !saved.marked)))
             && (outermost || logs.buffer.len() == log.start);
@@ -746,13 +716,12 @@ fn end_holding_nothing() -> bool {
         }
         let mut log = logs.held.pop()?;
         logs.buffer.truncate(log.start);
-        // As `Logs::ended` does, with no changes to clear.
-        log.saved.clear();
-        log.places.clear();
+        // As `Logs::ended` does.
+        log.clear();
         if logs.held.is_empty() && logs.buffer.room() > KEPT_ROOM {
             logs.buffer.shrink();
         }
-        if logs.spare.len() < 8 && log.saved.capacity() <= 4096 && log.places.capacity() <= 4096 {
+        if logs.spare.len() < 8 && log.is_small() {
             logs.spare.push(log);
         }
         Some(())
@@ -797,7 +766,7 @@ pub extern "C" fn kept() {
     attempt(|state: &mut State| {
         let Some((mut log, outer, own_table)) = pop_kept(state) else { return Ok(()) };
         let mut passed = Vec::new();
-        let mut changes = std::mem::take(&mut log.changes);
+        let changes = &mut log.marked.changes;
         let cell = log.cell;
         for saved in log.saved.drain(..) {
             let in_own_table =
@@ -808,11 +777,11 @@ pub extern "C" fn kept() {
                 }
                 if saved.marked {
                     // What it changed stays: the popped items it held go, and so does the mark.
-                    for (_, change) in take_changes(&mut changes, saved.old) {
-                        if let Some((words, marked)) = change.held_words() {
-                            lists::let_go_of_words(state, saved.old, words, marked);
-                        }
+                    let done = changes.take(saved.old);
+                    for (words, marked) in done.iter().filter_map(Change::held_words) {
+                        lists::let_go_of_words(state, saved.old, words, marked);
                     }
+                    changes.give_back(done);
                     lists::unmark(state, saved.old, false);
                 }
             } else {
@@ -830,13 +799,15 @@ pub extern "C" fn kept() {
                         if outer.places.insert(place(&saved)) {
                             // A list this lock marked is the outer one's to undo now, with its changes.
                             if saved.marked {
-                                outer.changes.extend(take_changes(&mut changes, saved.old));
+                                for change in changes.take(saved.old) {
+                                    outer.marked.changes.note(saved.old, change);
+                                }
                             }
                             outer.saved.push(saved);
                         } else if saved.held {
                             repeated.push(saved.old);
                         } else if saved.marked {
-                            marked.push((saved.old, take_changes(&mut changes, saved.old)));
+                            marked.push((saved.old, changes.take(saved.old)));
                         }
                     }
                 }
@@ -849,17 +820,44 @@ pub extern "C" fn kept() {
         // The outer lock saved the place before this one marked what's there, so what it puts back
         // is its own: what this lock changed stays.
         for (list, changes) in marked {
-            for (_, change) in changes {
+            for change in changes {
                 if let Some((words, marked)) = change.held_words() {
                     lists::let_go_of_words(state, list, words, marked);
                 }
             }
             lists::unmark(state, list, false);
         }
-        log.changes = changes;
         logs_as_they_are(|logs| logs.ended(log));
         Ok(())
     });
+}
+
+/// Puts each list a log marked back as it was, its changes undone newest first, and gives back the
+/// blocks to let go of once everything's back.
+///
+/// Each mark becomes an owner, for the word that held the block to hold again: what's there now, the
+/// same block or a copy, is let go of as any saved word's is. Every one does before anything's
+/// undone, with one more owner till the end: undoing an append lets go of the item, which may be a
+/// block marked since, for its own change. With only its mark, one was let go of an owner it didn't
+/// have, and never freed.
+fn lists_put_back(state: &mut State, log: &mut Log) -> Vec<u64> {
+    let mut held = Vec::new();
+    for saved in log.saved.iter().filter(|saved| saved.marked) {
+        lists::unmark(state, saved.old, true);
+        heap::retain(state, saved.old);
+        held.push(saved.old);
+    }
+    for list in &held {
+        for change in log.marked.changes.take(*list).into_iter().rev() {
+            match change {
+                Change::Grew { before } => lists::shorten_to(state, *list, before),
+                Change::Popped { at, words } => lists::put_back(state, *list, at, &words),
+                Change::Set { at, words, .. } => lists::set_back(state, *list, at, &words),
+                Change::Inserted { at } => lists::take_out(state, *list, at),
+            }
+        }
+    }
+    held
 }
 
 /// `fennec_lock_undo()`: the innermost lock that may crash is left by a crash. Every saved word of a
@@ -885,25 +883,10 @@ pub extern "C" fn undo() {
         }) else {
             return Ok(());
         };
-        // Each list it marked is put back as it was, its changes undone newest first, and its mark
-        // becomes an owner, for the word that held it to hold again: what's there now, the same list
-        // or a copy, is let go of below as any saved word's is.
-        let mut changes = std::mem::take(&mut log.changes);
-        for saved in log.saved.iter().filter(|saved| saved.marked) {
-            for (_, change) in take_changes(&mut changes, saved.old).into_iter().rev() {
-                match change {
-                    Change::Grew { before } => lists::shorten_to(state, saved.old, before),
-                    Change::Popped { at, words } => lists::put_back(state, saved.old, at, &words),
-                    Change::Set { at, words, .. } => lists::set_back(state, saved.old, at, &words),
-                    Change::Inserted { at } => lists::take_out(state, saved.old, at),
-                }
-            }
-            lists::unmark(state, saved.old, true);
-        }
+        let mut released = lists_put_back(state, &mut log);
         let mut cell = HashMap::new();
         let mut first = Vec::new();
         let mut seen = HashSet::new();
-        let mut released = Vec::new();
         for saved in log.saved.drain(..).chain(plain) {
             // A block marked for a list's item has nothing to write back: the item's `Set` put the
             // item back above, and the mark became the owner it put back.
@@ -937,7 +920,7 @@ pub extern "C" fn undo() {
                 continue;
             };
             let holds = places.entry(saved.block).or_insert_with(|| places_in(state, saved.block));
-            if now != 0 && holds.contains(&saved.word) {
+            if now != 0 && holds.binary_search(&saved.word).is_ok() {
                 released.push(now);
             }
             back.push(saved);
@@ -960,42 +943,20 @@ pub extern "C" fn undo() {
     });
 }
 
-/// The changes noted for `list`, oldest first, taken out of `changes`.
-fn take_changes(changes: &mut Vec<(u64, Change)>, list: u64) -> Vec<(u64, Change)> {
-    // Most often they're all one list's.
-    if changes.iter().all(|(at, _)| *at == list) {
-        return std::mem::take(changes);
-    }
-    let (taken, kept): (Vec<_>, Vec<_>) =
-        std::mem::take(changes).into_iter().partition(|(at, _)| *at == list);
-    *changes = kept;
-    taken
-}
-
 /// The log that marked `block`. Only a log marks a block, so with one lock held it's that one's,
-/// found without a look through its saves, which a loop of puts makes long.
+/// found without a look through its saves.
 fn marking(logs: &mut [Log], block: u64) -> Option<&mut Log> {
     if let [log] = logs {
         return Some(log);
     }
-    logs.iter_mut().rev().find(|log| log.saved.iter().any(|saved| saved.marked && saved.old == block))
+    logs.iter_mut().rev().find_map(|log| log.mark_of(block).is_some().then_some(log))
 }
 
-/// Notes a change in place to a list a log marked, in that log. Appends one after another undo as
-/// one, back to the length before the first.
+/// Notes a change in place to a list a log marked, in that log.
 fn note(list: u64, change: Change) -> bool {
     logs_as_they_are(|logs| {
         let Some(log) = marking(&mut logs.held, list) else { return false };
-        let again = matches!(change, Change::Grew { .. })
-            && log
-                .changes
-                .iter()
-                .rev()
-                .find(|(at, _)| *at == list)
-                .is_some_and(|(_, last)| matches!(last, Change::Grew { .. }));
-        if !again {
-            log.changes.push((list, change));
-        }
+        log.marked.changes.note(list, change);
         true
     })
 }
@@ -1006,7 +967,9 @@ fn note(list: u64, change: Change) -> bool {
 pub(in crate::embed) fn moved(from: u64, to: u64) {
     logs_as_they_are(|logs| {
         for log in &mut logs.held {
-            for saved in log.saved.iter_mut().filter(|saved| saved.marked && saved.old == from) {
+            if let Some(at) = log.mark_of(from)
+                && let Some(saved) = log.saved.get_mut(at)
+            {
                 saved.old = to;
                 // A save for an item goes by the block's own place, which has moved: the old one
                 // is let go of, as a block made there next is none of this save's.
@@ -1015,21 +978,11 @@ pub(in crate::embed) fn moved(from: u64, to: u64) {
                     saved.block = to;
                     log.places.insert(place(saved));
                 }
-            }
-            for (list, change) in &mut log.changes {
-                if *list == from {
-                    *list = to;
-                }
-                if let Change::Set { words, marked, .. } = change {
-                    for at in marked.iter() {
-                        if let Some(word) = words.get_mut(*at)
-                            && *word == from
-                        {
-                            *word = to;
-                        }
-                    }
+                if log.marked.at.remove(&from).is_some() {
+                    log.marked.at.insert(to, at);
                 }
             }
+            log.marked.changes.moved(from, to);
         }
     });
 }
@@ -1060,28 +1013,18 @@ pub(in crate::embed) fn set(list: u64, at: usize, words: Vec<u64>, marked: Vec<u
 
 /// Whether this lock has set the item at `at` of `list`, a marked list, already, with nothing since
 /// that moved its items about: then its log holds the item as it was before the lock, and a set
-/// again notes nothing. `None` when no log has the list.
+/// again notes nothing. With how many sets of the list's items have asked it of this lock's log
+/// since the first change it noted. `None` when no log has the list.
 ///
 /// Sets of other items and appends leave every item where it was, so a loop setting items in
 /// turn, as `buckets[k].append(v)` does, notes each once. An insert or a pop moves items, or takes
-/// one away, so after either the index may name another item, and it's noted again. The look goes
-/// back through the list's changes as far as the item's set or the last move.
+/// one away, so after either the index may name another item, and it's noted again.
 ///
 /// Setting one item over and over, as a `ref self` method appending to a list in it does, once
 /// noted it every time, with an owner of every block it held: the item's list then had two owners,
 /// and every append copied it, the log holding each old copy until the lock's end.
-pub(in crate::embed) fn item_set_already(list: u64, at: usize) -> Option<bool> {
-    logs_as_they_are(|logs| {
-        let log = marking(&mut logs.held, list)?;
-        for (_, change) in log.changes.iter().rev().filter(|(of, _)| *of == list) {
-            match change {
-                Change::Set { at: was, .. } if *was == at => return Some(true),
-                Change::Set { .. } | Change::Grew { .. } => {}
-                Change::Popped { .. } | Change::Inserted { .. } => return Some(false),
-            }
-        }
-        Some(false)
-    })
+pub(in crate::embed) fn item_set_already(list: u64, at: usize) -> Option<(bool, usize)> {
+    logs_as_they_are(|logs| marking(&mut logs.held, list).map(|log| log.marked.changes.item_set(list, at)))
 }
 
 /// The block `old`, held by an item of `list`, a marked list, is about to be changed where it is,
@@ -1163,8 +1106,16 @@ pub(in crate::embed) fn changing_held(state: &mut State, block: u64, word: usize
 /// Adds a save of a word of a dict a log marked to that log. Native code saves a dict's value word
 /// itself when it puts in place, so a word saved that way earlier in the lock is taken in first,
 /// and stays the one put back.
+///
+/// With two locks held, as in `lock ref left, ref right:`, the first save of a word may be in the
+/// log of the one taken last, where native code's go, and the dict's mark in the other's. That
+/// first save is still the only one: the log taken last is undone first, so a save here of what the
+/// lock had put there since would go back over it.
 fn push_where_marked(saved: Saved) -> Pushed {
     with_logs(|logs| {
+        if logs.held.len() > 1 && logs.held.iter().any(|log| log.places.contains(place(&saved))) {
+            return Pushed::Repeated;
+        }
         let Some(log) = marking(&mut logs.held, saved.block) else { return Pushed::NoLog };
         if !log.places.insert(place(&saved)) {
             return Pushed::Repeated;
@@ -1174,12 +1125,14 @@ fn push_where_marked(saved: Saved) -> Pushed {
     })
 }
 
-/// Where a block holds others, or nowhere if it can't say.
+/// Where a block holds others, lowest first, or nowhere if it can't say. A big dict's block holds
+/// one for each entry, and each of its saved words is looked for among them.
 fn places_in(state: &State, block: u64) -> Vec<usize> {
     let mut places = Vec::new();
     if let Some(words) = state.heap.block(block) {
         let _ = heap::child_places(state, words, &mut places);
     }
+    places.sort_unstable();
     places
 }
 
@@ -1211,5 +1164,6 @@ fn saved_entries() -> usize {
         + LOGS.with_borrow(|logs| logs.buffer.len())
 }
 
+mod changes;
 #[cfg(test)]
 mod tests;

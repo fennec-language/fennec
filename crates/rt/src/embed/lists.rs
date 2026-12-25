@@ -174,24 +174,27 @@ fn marked_set(state: &mut State, list: i64, at: i64) -> Option<i64> {
     if !marked_alone(block) {
         return None;
     }
-    let element = element_of(state, block)?;
-    let stride = element.words();
     let count = i64::try_from(*block.get(2)?).ok()?;
     // An index outside the list changes nothing: the set fails, as it would anyway.
     let Ok(at) = usize::try_from(if at < 0 { at + count } else { at }) else { return Some(list) };
     if at >= usize::try_from(count).ok()? {
         return Some(list);
     }
-    let start = LIST_HEADER_WORDS + at * stride;
-    let words = block.get(start..start + stride)?.to_vec();
     // Asked before anything the item's words hold is looked at: set again, as a take's put-back
     // does, they may name a list taken out and moved since, which only the log's first save of
     // the item is right about.
-    if super::guarded::rollback::item_set_already(address, at)? {
+    let (already, asked) = super::guarded::rollback::item_set_already(address, at)?;
+    if copied_instead(asked, block.len()) && !super::heap::holds_blocks(element_in(state, block)?) {
+        return None;
+    }
+    if already {
         // Set already, with nothing since that moved items about: the log has it as it was
         // before the lock.
         return Some(list);
     }
+    let element = element_of(state, block)?;
+    let start = LIST_HEADER_WORDS + at * element.words();
+    let words = block.get(start..start + element.words())?.to_vec();
     let mut marked = Vec::new();
     let mut held = Vec::new();
     for place in holding_places(&element, &words) {
@@ -210,6 +213,16 @@ fn marked_set(state: &mut State, list: i64, at: i64) -> Option<i64> {
         return None;
     }
     Some(list)
+}
+
+/// Whether a marked list of `words` words, whose items' sets have asked the log `asked` times, is
+/// copied at the next one in place of asking again. Asking costs about what copying forty words
+/// does, and a set in the copy, which only this lock has, costs next to nothing.
+///
+/// Not a list whose items hold blocks, however many are set: the copy would give each block a
+/// second owner, and so have each copied at its own next change.
+fn copied_instead(asked: usize, words: usize) -> bool {
+    asked >= 2 && asked * 32 >= words
 }
 
 /// Which of an item's `words`, laid out as items of `element` are, hold a block.

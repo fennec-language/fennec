@@ -1080,12 +1080,12 @@ impl FnCx<'_> {
         item
     }
 
-    /// For `min` and `max` of two or more values, the sized number one of them is, given for
-    /// each, so a number literal among them takes that size: `max(speed, 0.0)` for an `f32`
-    /// `speed`. Nothing for any other builtin.
+    /// For `min` and `max` of two or more values, and `math.atan2` and `math.hypot`, the sized
+    /// number one of them is, given for each, so a number literal among them takes that size:
+    /// `max(speed, 0.0)` for an `f32` `speed`. Nothing for any other builtin.
     fn sized_among(&mut self, name: &str, args: &[Arg]) -> Vec<Type> {
         let plain: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_none()).collect();
-        if !matches!(name, "min" | "max") || plain.len() < 2 {
+        if !matches!(name, "min" | "max" | "math.atan2" | "math.hypot") || plain.len() < 2 {
             return Vec::new();
         }
         let mut sized = plain.iter().any(|arg| crate::expect::floating(&arg.value)).then_some(Type::Float);
@@ -1414,14 +1414,19 @@ impl FnCx<'_> {
         Type::Sized(num)
     }
 
-    /// `round` and `std.math`'s functions, which take numbers. `sqrt`, `sin`, `cos` and `acos` take
-    /// an `f32` too, and give one, computed in `f32`.
+    /// `round` and `std.math`'s functions, which take numbers. Given an `f32`, or two, one that
+    /// gives a float gives an `f32`, computed in `f32`.
     pub(crate) fn math(&mut self, name: &str, types: &[Type], span: Span) -> Type {
         let first = types.first().cloned().unwrap_or(Type::Unknown);
-        let f32_math = matches!(name, "math.sqrt" | "math.sin" | "math.cos" | "math.acos");
-        if f32_math && self.checker.settled(&first) == Type::Sized(crate::types::Num::F32) && types.len() == 1
+        let whole = matches!(name, "round" | "math.floor" | "math.ceil");
+        let half = |cx: &Self, ty: &Type| cx.checker.settled(ty) == Type::Sized(crate::types::Num::F32);
+        if types.len() == 1 && half(self, &first) {
+            return if whole { Type::Int } else { first };
+        }
+        if let [first, second] = types
+            && !whole
         {
-            return first;
+            return self.math_of_two(name, (first, second), span);
         }
         let number = matches!(first, Type::Int | Type::Float | Type::Unknown);
         if number
@@ -1434,7 +1439,9 @@ impl FnCx<'_> {
             // An f32 or a u8 is a number, so what's said is the two kinds that go here.
             let sized = matches!(self.checker.settled(&first), Type::Sized(_));
             let takes = if sized { "a float or an int" } else { "a number" };
-            let message = format!("`{name}` takes {takes}, but this is {}", a(&first));
+            // `round` of an `f32` to an int is fine, so what's refused is said.
+            let places = if types.len() == 2 && half(self, &first) { " to places" } else { "" };
+            let message = format!("`{name}`{places} takes {takes}, but this is {}", a(&first));
             let help = if sized {
                 format!("make it a float first, as `{name}(float(x))`")
             } else if first == Type::Str {
@@ -1445,9 +1452,27 @@ impl FnCx<'_> {
             self.error(Diagnostic::new(message, span).with_help(help));
             return Type::Unknown;
         }
-        match name {
-            "round" if types.len() == 2 => Type::Float,
-            "round" | "math.floor" | "math.ceil" => Type::Int,
+        if whole && types.len() == 1 { Type::Int } else { Type::Float }
+    }
+
+    /// `math.atan2` or `math.hypot`: two numbers of one size, a float for two floats or ints, and
+    /// an `f32` for two `f32`s.
+    fn math_of_two(&mut self, name: &str, (first, second): (&Type, &Type), span: Span) -> Type {
+        let f32_type = Type::Sized(crate::types::Num::F32);
+        let (left, right) = (self.checker.settled(first), self.checker.settled(second));
+        if left == f32_type && right == f32_type {
+            return f32_type;
+        }
+        for (ty, other) in [(&left, &right), (&right, &left)] {
+            if *ty == f32_type && matches!(other, Type::Int | Type::Float) {
+                let message = format!("`{name}` takes two numbers of one size, not an f32 and {}", a(other));
+                let help = "make them the same: `f32(...)` round one, or `float(...)` round the other";
+                self.error(Diagnostic::new(message, span).with_help(help));
+                return Type::Unknown;
+            }
+        }
+        match [left, right].iter().find(|ty| !matches!(ty, Type::Int | Type::Float | Type::Unknown)) {
+            Some(wrong) if *wrong != f32_type => self.math(name, std::slice::from_ref(wrong), span),
             _ => Type::Float,
         }
     }

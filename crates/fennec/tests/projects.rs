@@ -253,7 +253,7 @@ fn kit_toml_says_where_a_line_in_the_wrong_place_goes() {
             "`lasers` asks for a version from the Den, which isn't built yet"
         ]
     );
-    assert_eq!(told_once("[package]\n").1, "the only table so far is `[dependencies]`");
+    assert_eq!(told_once("[features]\n").1, "the only table so far is `[dependencies]`");
     let (message, help) = told_once(&format!("[dependencies]\ngit = \"{url}\"\n"));
     assert_eq!(message, "`git` goes inside a dependency's braces, on the dependency's own line");
     assert!(help.starts_with("a dependency is written on one line"), "{help}");
@@ -310,6 +310,28 @@ fn kit_toml_tells_a_cargo_table_once() {
             "`lasers` asks for a version from the Den, which isn't built yet"
         ]
     );
+}
+
+/// A table kit.toml hasn't got is told once, with where its lines go, and they aren't told again as
+/// keys of the kit's own. `[kit]`'s and `[package]`'s are the kit's, so they're read, and those of
+/// `[dependency]` are read as `[dependencies]`.
+#[test]
+fn kit_toml_says_where_another_tables_lines_go() {
+    let top = "take the line out: `name`, `version` and `fennec` go at the top of kit.toml, in no table";
+    let listed = "a kit's dependencies all go under `[dependencies]`";
+    for (table, lines, help) in [
+        ("package", "", top),
+        ("dependency", "lasers = { path = \"../lasers\" }\n", listed),
+        ("dev-dependencies", "lasers = { path = \"../lasers\" }\n", listed),
+        ("tool.lint", "width = 100\nstrict = true\n", "the only table so far is `[dependencies]`"),
+    ] {
+        let told = told_once(&format!("[{table}]\n{lines}"));
+        assert_eq!(told, (format!("kit.toml has no table `[{table}]`"), help.to_owned()));
+    }
+    let kit = "[kit]\nname = \"arena\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n";
+    let told: Vec<String> =
+        fennec_kit::Manifest::parse(kit).unwrap_err().into_iter().map(|told| told.message).collect();
+    assert_eq!(told, ["kit.toml has no table `[kit]`"]);
 }
 
 /// What a dependency is handed isn't written in kit.toml: the compiler works it out, and

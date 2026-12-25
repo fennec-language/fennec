@@ -1283,7 +1283,10 @@ impl FnCx<'_> {
     fn own_equality(&mut self, left: &Type, right: &Type, op: BinOp, span: Span, at: Span) -> bool {
         let Some(name) = left.method_owner() else { return false };
         let Some((key, _)) = self.checker.program.method(name, "==") else { return false };
-        self.secrets_compared(left, span);
+        // Refused whatever the other side is, so nothing more is said of that.
+        if !self.secrets_compared(left, span) {
+            return true;
+        }
         self.call_operator(left, &key, right, at);
         if op == BinOp::NotEq {
             self.checker.not_equals.insert((span.start, span.end));

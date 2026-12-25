@@ -1055,6 +1055,10 @@ fn unknown_commands_are_named_with_the_nearest_one() {
         let said = text(&output.stderr);
         assert!(said.contains(hint), "{args:?}: {said}");
     }
+    // Another tool's way to update one kit.
+    let all = "`fennec update` alone does every kit under `[dependencies]` in kit.toml";
+    let said = text(&fennec(&["update", "wire"], "").unwrap().stderr);
+    assert!(said.starts_with("error: `fennec update` takes no wire\n") && said.contains(all), "{said}");
 }
 
 /// `fennec fmt` wrote over any file it was given that parses as Fennec, as a `setup.cfg` can, and
@@ -10591,6 +10595,40 @@ fn a_command_cleans_the_cache_hourly_with_no_daemon() {
         text(&asked.stdout)
     );
     std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// `fennec cache clean` says all it did. It removed 13 GB of ended runs' programs without a word, and
+/// said the cache held five times its cap as if that were nothing.
+#[cfg(unix)]
+#[test]
+fn a_cleanup_says_what_went_and_why_the_rest_stays() {
+    let home = scratch("cleanup-says").unwrap();
+    let kept = home.join("cache").join("0.0.0-another").join("obj").join("just-used");
+    let mut ended = std::process::Command::new("true").spawn().unwrap();
+    let left = home.join("work").join(format!("fennec-run-{}-a-0", ended.id()));
+    ended.wait().unwrap();
+    for path in [&kept, &left] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "what a command left").unwrap();
+    }
+    let clean = || {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_fennec"))
+            .args(["cache", "clean"])
+            .env("FENNEC_HOME", &*home)
+            .env("FENNEC_CACHE_CAP", "10")
+            .env("FENNEC_NO_DAEMON", "1")
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+        text(&ran.stdout)
+    };
+    let said = clean();
+    assert!(said.contains("the rest goes once nothing has used it for 20 minutes\n"), "{said}");
+    assert!(said.ends_with("work: removed 1 file or folder that earlier commands left\n"), "{said}");
+    assert!(kept.exists() && !left.exists(), "{said}");
+    let again = clean();
+    assert!(!again.contains("work:"), "{again}");
+    std::fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]

@@ -1730,7 +1730,7 @@ impl Emit<'_, '_, '_> {
         }
         for (at, kind) in kinds.iter().take(function.params).enumerate() {
             let local = LocalId(at);
-            if matches!(kind, Kind::List(_)) && self.known.alone_once_checked(local) {
+            if matches!(kind, Kind::List(_)) && self.once_checked(local) {
                 self.check_alone(local);
             }
         }
@@ -4381,8 +4381,7 @@ impl Emit<'_, '_, '_> {
 
     /// A list that came from somewhere else gets its one check here.
     fn alone_from_here(&mut self, dest: LocalId) {
-        if self.kinds.get(dest.0).is_some_and(|kind| matches!(kind, Kind::List(_)))
-            && self.known.alone_once_checked(dest)
+        if self.kinds.get(dest.0).is_some_and(|kind| matches!(kind, Kind::List(_))) && self.once_checked(dest)
         {
             self.check_alone(dest);
         }

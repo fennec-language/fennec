@@ -163,3 +163,26 @@ fn what_it_doesnt_do_is_left_for_the_start() {
     let found = "AT = \"abc\".find(\"b\")\n\ndef main(stdout: Stdout):\n    stdout.print(AT)\n";
     assert_eq!(said(found, "AT", 1_000_000), "not here: `str.find`");
 }
+
+/// `std.math`'s functions of two numbers and of ints, by the library native code uses. An int is
+/// its own `floor` and `round`, past where floats skip some.
+#[test]
+fn std_maths_functions_of_ints_and_pairs_are_worked_out() {
+    let source = "from std import math
+
+WAY = math.atan2(1.0, -1.0)
+FAR = math.hypot(3, 4)
+POWERS = [math.log2(8), math.log10(100.0), math.asin(1.0), math.atan(1.0)]
+BIG = [math.floor(1152921504606846977), math.ceil(1152921504606846977), round(1152921504606846977)]
+";
+    let given = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    assert_eq!(
+        worked(source, 10_000),
+        [
+            given("BIG", "[1152921504606846977, 1152921504606846977, 1152921504606846977]"),
+            given("FAR", "5.0"),
+            given("POWERS", "[3.0, 2.0, 1.5707963267948966, 0.7853981633974483]"),
+            given("WAY", "2.356194490192345"),
+        ]
+    );
+}

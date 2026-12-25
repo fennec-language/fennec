@@ -36,12 +36,27 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_sin",
     "fennec_cos",
     "fennec_tan",
+    "fennec_asin",
     "fennec_acos",
+    "fennec_atan",
+    "fennec_atan2",
+    "fennec_hypot",
     "fennec_sinf",
     "fennec_cosf",
+    "fennec_tanf",
+    "fennec_asinf",
     "fennec_acosf",
+    "fennec_atanf",
+    "fennec_atan2f",
+    "fennec_hypotf",
+    "fennec_expf",
+    "fennec_logf",
+    "fennec_log2f",
+    "fennec_log10f",
     "fennec_exp",
     "fennec_log",
+    "fennec_log2",
+    "fennec_log10",
     "fennec_float_power",
     "fennec_round_places",
     // A text's header, made in place, or for a long one in a block the heap gives, which can't
@@ -390,12 +405,27 @@ export! {
     fennec_sin(a0: f64) -> f64 => checks::sin(a0);
     fennec_cos(a0: f64) -> f64 => checks::cos(a0);
     fennec_tan(a0: f64) -> f64 => checks::tan(a0);
+    fennec_asin(a0: f64) -> f64 => checks::asin(a0);
     fennec_acos(a0: f64) -> f64 => checks::acos(a0);
+    fennec_atan(a0: f64) -> f64 => checks::atan(a0);
+    fennec_atan2(a0: f64, a1: f64) -> f64 => checks::atan2(a0, a1);
+    fennec_hypot(a0: f64, a1: f64) -> f64 => checks::hypot(a0, a1);
     fennec_sinf(a0: f64) -> f64 => checks::sinf(a0);
     fennec_cosf(a0: f64) -> f64 => checks::cosf(a0);
+    fennec_tanf(a0: f64) -> f64 => checks::tanf(a0);
+    fennec_asinf(a0: f64) -> f64 => checks::asinf(a0);
     fennec_acosf(a0: f64) -> f64 => checks::acosf(a0);
+    fennec_atanf(a0: f64) -> f64 => checks::atanf(a0);
+    fennec_atan2f(a0: f64, a1: f64) -> f64 => checks::atan2f(a0, a1);
+    fennec_hypotf(a0: f64, a1: f64) -> f64 => checks::hypotf(a0, a1);
+    fennec_expf(a0: f64) -> f64 => checks::expf(a0);
+    fennec_logf(a0: f64) -> f64 => checks::logf(a0);
+    fennec_log2f(a0: f64) -> f64 => checks::log2f(a0);
+    fennec_log10f(a0: f64) -> f64 => checks::log10f(a0);
     fennec_exp(a0: f64) -> f64 => checks::exp(a0);
     fennec_log(a0: f64) -> f64 => checks::log(a0);
+    fennec_log2(a0: f64) -> f64 => checks::log2(a0);
+    fennec_log10(a0: f64) -> f64 => checks::log10(a0);
     fennec_float_power(a0: f64, a1: f64) -> f64 => lists::float_power(a0, a1);
     fennec_int_power(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => lists::int_power(a0, a1, a2, a3);
     fennec_list_new(a0: i64, a1: i64) -> i64 => lists::new(a0, a1);

@@ -456,7 +456,7 @@ hash = hash.wrapping_mul(16777619)
 - `<<` is bit work, not arithmetic: it drops the bits shifted past the top on every integer type, with no check, so `200 << 1` on a `u8` is `144`. <!-- claim: bit-work-not-arithmetic-drops -->
   A count at or past the type's width stops the program, as any count outside 0 to 63 does on `int`. <!-- claim: count-past-type-width-stops -->
 - Floats give the same bits on every platform. <!-- claim: floats-give-same-bits-every -->
-  Arithmetic and `sqrt` are exact in IEEE 754, and `sin`, `cos`, `tan`, `acos`, `exp`, `log` and `**` are computed by one library, `libm`, on arm64, x86-64, Windows and WebAssembly alike, so replays and lockstep multiplayer agree. <!-- claim: arithmetic-sqrt-exact-in-ieee -->
+  Arithmetic and `sqrt` are exact in IEEE 754, and `**` and the rest of `std.math`'s functions, such as `sin`, `atan2` and `log`, are computed by one library, `libm`, on arm64, x86-64, Windows and WebAssembly alike, so replays and lockstep multiplayer agree. <!-- claim: arithmetic-sqrt-exact-in-ieee -->
   Each platform's own C library rounds some of these differently in the last bit. <!-- claim: each-platform-own-c-library -->
   `round(x, places)` scales by a power of ten that's the same bits everywhere too: exact up to ten to the 22, and past that the float nearest it. <!-- claim: round-x-places-scales-power -->
   A tie goes by the number `x` really is: `round(2.675, 2)` is `2.67`, since the float written 2.675 is a little under it. <!-- claim: round-tie-goes-by-what-x-is -->

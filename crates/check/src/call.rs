@@ -1189,6 +1189,15 @@ impl FnCx<'_> {
                     return self.unusable(problem, args);
                 }
                 match self.checker.program.method(name, method) {
+                    // `(5s).seconds()`: what makes one from a number, for what gives the number.
+                    Some((_, entry))
+                        if args.is_empty()
+                            && !entry.def.takes_self()
+                            && let Some(help) = crate::habits::std_type_help(ty, method) =>
+                    {
+                        let made = format!("`{method}` makes {} from a number, and this is one", a(ty));
+                        self.unusable(Diagnostic::new(made, span).with_help(help), args)
+                    }
                     Some((key, entry)) => {
                         let takes_self = entry.def.takes_self();
                         self.call_method(call, ty, (&key, takes_self))

@@ -23,6 +23,9 @@ pub(crate) fn named(which: &str, rest: &[&str]) -> ExitCode {
         ("update", ["--check"]) => holds_up_to_date("."),
         _ => {
             eprintln!("error: `fennec {which}` takes no {}", rest.join(" "));
+            eprintln!(
+                "  = help: `fennec {which}` alone does every kit under `[dependencies]` in kit.toml, where a kit is added, moved or taken out"
+            );
             ExitCode::FAILURE
         }
     }

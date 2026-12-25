@@ -34,7 +34,7 @@ pub(super) fn call(machine: &mut Machine<'_>, name: &str, args: &mut [Value], sp
         ("Err", [value]) => Value::Err(Rc::new(value.clone())),
         ("float", [Value::Int(n)]) => Value::Float(to_float(*n)),
         ("float", [Value::Float(x)]) => Value::Float(*x),
-        ("int", [Value::Int(n)]) => Value::Int(*n),
+        ("int" | "round", [Value::Int(n)]) => Value::Int(*n),
         ("int", [Value::Float(x)]) => to_int(*x)?,
         ("int", [Value::Bool(b)]) => Value::Int(i64::from(*b)),
         ("str", [value]) => match text::shown(value) {
@@ -290,9 +290,13 @@ fn math(name: &str, x: f64, span: Span) -> Ran<Value> {
         "math.sin" => libm::sin(x),
         "math.cos" => libm::cos(x),
         "math.tan" => libm::tan(x),
+        "math.asin" => libm::asin(x),
         "math.acos" => libm::acos(x),
+        "math.atan" => libm::atan(x),
         "math.exp" => libm::exp(x),
         "math.log" => libm::log(x),
+        "math.log2" => libm::log2(x),
+        "math.log10" => libm::log10(x),
         "math.sqrt" if x < 0.0 => return fail("can't take the square root of a negative number", span),
         "math.sqrt" => x.sqrt(),
         _ => return not_here(format!("`{name}`")),
@@ -304,12 +308,23 @@ fn math_call(name: &str, args: &[Value], span: Span) -> Option<Ran<Value>> {
     if !name.starts_with("math.") {
         return None;
     }
-    let x = match args {
-        [Value::Float(x)] => *x,
-        [Value::Int(n)] => to_float(*n),
-        _ => return Some(not_here(format!("`{name}` of this"))),
+    let number = |value: &Value| match value {
+        Value::Float(x) => Some(*x),
+        Value::Int(n) => Some(to_float(*n)),
+        _ => None,
     };
-    Some(math(name, x, span))
+    Some(match (name, args) {
+        // An int is its own floor, however big.
+        ("math.floor" | "math.ceil", [Value::Int(n)]) => Ok(Value::Int(*n)),
+        (_, [value]) if let Some(x) = number(value) => math(name, x, span),
+        ("math.atan2" | "math.hypot", [first, second])
+            if let (Some(first), Some(second)) = (number(first), number(second)) =>
+        {
+            let worked = if name == "math.atan2" { libm::atan2 } else { libm::hypot };
+            Ok(Value::Float(worked(first, second)))
+        }
+        _ => not_here(format!("`{name}` of this")),
+    })
 }
 
 #[expect(clippy::cast_precision_loss, reason = "int to float is allowed to round, as in Python")]

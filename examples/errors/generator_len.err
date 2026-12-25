@@ -3,3 +3,5 @@ error: an Iterator has no method `len`
   |
 8 |     stdout.print(len(countdown(3)))
   |                  ^^^^^^^^^^^^^^^^^
+  |
+  = help: its items are made as they're asked for: make a list of them first, as `len(list(items))`

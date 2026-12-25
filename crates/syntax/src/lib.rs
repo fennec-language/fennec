@@ -15,6 +15,7 @@ mod modules;
 mod parser;
 pub mod read;
 pub mod rename;
+pub mod reused;
 pub mod sight;
 mod sources;
 mod span;
@@ -34,7 +35,8 @@ pub use doc_examples::doc_examples;
 pub use modules::{
     Imported, SHARED_DECLARATION, SHARED_WITHIN, dotted, exported as std_exports, importable_type,
     let_programs_import_std_private_names, member as std_member, module_as_value, package_member,
-    python_module, short_module, short_text, std_import, std_module, std_private_type, written_type,
+    python_module, short_index, short_module, short_text, std_import, std_module, std_private_type,
+    written_type,
 };
 pub use parser::{
     NESTING_LIMIT, nests_too_deep, parse, parse_at, parse_prelude, parse_prelude_at, parse_written,

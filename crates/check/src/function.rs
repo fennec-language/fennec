@@ -18,6 +18,7 @@ use crate::parallel::Rounds;
 use crate::stmt::{not_none, path};
 use crate::types::Type;
 use fennec_syntax::read::{blocks_under, line_cases};
+use fennec_syntax::reused::as_written;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -1286,8 +1287,9 @@ impl<'c> FnCx<'c> {
             );
         }
         // A new name, from a `for` or a `case`, over one that can change.
-        let same_name = self.scopes.iter().rev().flat_map(|scope| scope.bindings.iter().rev());
-        let hidden = same_name.filter(|binding| binding.name == name).skip(1).find(|binding| binding.is_mut);
+        let around = self.scopes.iter().rev().flat_map(|scope| scope.bindings.iter().rev());
+        let same_name = around.filter(|binding| as_written(&binding.name) == as_written(name));
+        let hidden = same_name.skip(1).find(|binding| binding.is_mut);
         if let Some(hidden) = hidden
             && !crossed
             && !binding.is_mut

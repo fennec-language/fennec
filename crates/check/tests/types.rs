@@ -787,7 +787,7 @@ fn loops_go_over_collections() {
         problems(&program.replace('\'', "\"")),
         [
             "can't use `+` on an int and a str @ n + \"x\"",
-            "can't loop over a `Plain` @ Plain()",
+            "can't loop over a Plain @ Plain()",
             "can't loop over an int @ 5",
         ]
     );

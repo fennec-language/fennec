@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::ast::{Expr, ExprKind, Import};
+use crate::ast::{Expr, ExprKind, Import, UnaryOp};
 use crate::diagnostic::Diagnostic;
 use crate::span::Span;
 use crate::stdlib::MODULES;
@@ -205,6 +205,19 @@ pub fn dotted(expr: &Expr) -> Option<String> {
     }
 }
 
+/// An index as it's written, where it's short: `at`, `-1`, `"key"` or `at + 1`.
+pub fn short_index(index: &Expr) -> Option<String> {
+    match &index.kind {
+        ExprKind::Unary { op: UnaryOp::Neg, expr } if matches!(expr.kind, ExprKind::Int(_)) => {
+            Some(format!("-{}", short_text(expr)?))
+        }
+        ExprKind::Binary { op, lhs, rhs } => {
+            Some(format!("{} {} {}", short_text(lhs)?, op.symbol(), short_text(rhs)?))
+        }
+        _ => short_text(index),
+    }
+}
+
 /// A short expression as it's written, for a help to show the code it's about: names, fields,
 /// literals, indexes and calls of those, as `counts.get("b")`. `None` for anything else, or
 /// anything longer than 40 characters, where a help says it in words.
@@ -217,7 +230,7 @@ pub fn short_text(expr: &Expr) -> Option<String> {
         ExprKind::Bool(truth) => if *truth { "True" } else { "False" }.to_owned(),
         ExprKind::None => "None".to_owned(),
         ExprKind::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => format!("\"{text}\""),
-        ExprKind::Index { object, index } => format!("{}[{}]", short_text(object)?, short_text(index)?),
+        ExprKind::Index { object, index } => format!("{}[{}]", short_text(object)?, short_index(index)?),
         ExprKind::Call { callee, args } => {
             let mut given = Vec::new();
             for arg in args {

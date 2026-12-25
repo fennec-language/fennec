@@ -26,7 +26,7 @@ impl Lowering<'_> {
     /// asserts, then works out its indexes, with the types of the form's body.
     pub(super) fn position_place(
         &mut self,
-        holder: Place,
+        mut holder: Place,
         owner: &str,
         at: Operand,
         span: Span,
@@ -71,9 +71,8 @@ impl Lowering<'_> {
         if named.local != object {
             return Err("the `mut` form of `[]` names a place outside `self`".to_owned());
         }
-        let mut steps = holder.steps;
-        steps.extend(named.steps);
-        Ok(Place { local: holder.local, steps })
+        holder.steps.extend(named.steps);
+        Ok(holder)
     }
 
     /// The asserts of a standard library type's form for `position` in `object`, each of which
@@ -124,7 +123,7 @@ impl Lowering<'_> {
     fn read_into(&mut self, name: &str, place: &Place, held: Type, span: Span) -> Lowered<LocalId> {
         let (last, before) = place.steps.split_last().ok_or("the `mut` form of `[]` names `self`")?;
         let object = self.read_steps(place.local, before, span)?;
-        let holder = Place { local: place.local, steps: before.to_vec() };
+        let holder = Place::new(place.local, before.to_vec());
         let own_index = matches!(self.steps_type(&holder)?, Type::Named(_));
         let dest = self.declare(name, held);
         let kind = match last {

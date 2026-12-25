@@ -257,7 +257,7 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
         (_, _, ":", ":") => (no("::"), "write `.`, as `math.sqrt(x)`"),
         (_, _, "->", _) if line_ends => (no("->"), "a field is read with `.`, as `unit.name`"),
         ("?", "?", _, _) => (no("??"), "write `x else 0`, which gives 0 where `x` is None"),
-        (_, "?", _, _) if near.goes_on && line_ends => {
+        (_, "?", _, _) if near.goes_on && (line_ends || expected == "`)`") => {
             ("Fennec doesn't have `? :`".to_owned(), "write `left if ready else right`")
         }
         (_, _, "else" | "elif", _) if line_ends || near.before == "return" => (
@@ -327,9 +327,12 @@ fn declared(near: &Near<'_>, named: &str) -> Habit {
             "write `from std import json`, or `from std.collections import Table`, at the top of the file".to_owned()
         }
         "type" => "a type is declared at the top of the file, as `type Pair = (int, int)`".to_owned(),
+        "struct" | "enum" | "interface" | "error" => {
+            format!("move `{word} {named}:` out of the function, to the left edge of the file")
+        }
         _ => return None,
     };
-    if word == "type" {
+    if matches!(word, "type" | "struct" | "enum" | "interface" | "error") {
         return Some(("a type can't be declared inside a function".to_owned(), help));
     }
     Some((no(word), help))
@@ -342,6 +345,9 @@ fn word(near: &Near<'_>, named: &str) -> Habit {
         "new" => format!("a type's name makes one: write `{named}(...)`"),
         "await" => {
             format!("a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`")
+        }
+        "async" => {
+            "take it out: a call waits where it's written, and `launch` runs work beside it".to_owned()
         }
         "typeof" => format!("a type is tested with `is`, as `{named} is int`"),
         "throw" => format!("write `fail {named}(...)`, where `{named}` is declared with `error {named}:`"),

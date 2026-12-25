@@ -8,7 +8,7 @@ use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
 
 use super::order::Reads;
 use super::{Lowered, Lowering};
-use crate::{FormatPart, InstKind, LocalId, Operand, Terminator};
+use crate::{BlockId, FormatPart, InstKind, LocalId, Operand, Terminator};
 
 /// The help under a broken `where` rule at a write, `copy`'s included.
 pub(super) const WRITTEN: &str = "`where` rules are checked on every write: check the value first";
@@ -36,6 +36,37 @@ pub(super) enum Step {
 pub(super) struct Place {
     pub(super) local: LocalId,
     pub(super) steps: Vec<Step>,
+    /// Where each of its indexes that's in a local was read, in order.
+    read: Vec<IndexRead>,
+}
+
+/// An index of a place, by which of its steps it is, and the block, the instruction and the count
+/// of changes noted where it was read.
+#[derive(Clone)]
+struct IndexRead {
+    step: usize,
+    from: (BlockId, usize, usize),
+}
+
+/// A copy of an index put in at an instruction of a block: what it's a copy of, and the copy.
+pub(super) struct IndexCopied {
+    pub(super) block: BlockId,
+    pub(super) at: usize,
+    pub(super) was: Operand,
+    pub(super) held: Operand,
+}
+
+impl Place {
+    /// A place whose indexes nothing can change by the time they're used.
+    pub(super) fn new(local: LocalId, steps: Vec<Step>) -> Place {
+        Place { local, steps, read: Vec::new() }
+    }
+
+    /// The first `steps` of the way to it.
+    pub(super) fn up_to(&self, steps: usize) -> Place {
+        let read = self.read.iter().filter(|read| read.step < steps).cloned().collect();
+        Place { local: self.local, steps: self.steps.iter().take(steps).cloned().collect(), read }
+    }
 }
 
 /// What has to happen on leaving part of a function, however that happens.
@@ -59,7 +90,7 @@ impl Lowering<'_> {
         match &target.kind {
             ExprKind::Name(name) => {
                 let local = self.lookup(name).ok_or(other)?;
-                Ok(Place { local, steps: Vec::new() })
+                Ok(Place::new(local, Vec::new()))
             }
             ExprKind::Attr { object, name, optional: false } => {
                 let mut place = self.place_of(object)?;
@@ -76,6 +107,7 @@ impl Lowering<'_> {
                     && self.is_position(index)
                 {
                     let at = self.expr(index)?;
+                    self.indexes_as_read(&mut place, target.span);
                     return self.position_place(place, owner, at, target.span);
                 }
                 // A tuple's part, by the number the checker has shown is inside it, is a place as a
@@ -92,7 +124,14 @@ impl Lowering<'_> {
                     self.own_texts_within(&key, &mut Vec::new(), index.span)?;
                 }
                 let lowered = self.expr(index)?;
-                place.steps.push(Step::Index(self.coerce(lowered, &key, index.span)?));
+                let from = (self.current, self.next_inst(), self.changed.len());
+                let index = self.coerce(lowered, &key, index.span)?;
+                // An index before it, in `grid[at][next(ref at)]`, is what it was when it was read.
+                self.indexes_as_read(&mut place, target.span);
+                if matches!(index, Operand::Local(_)) {
+                    place.read.push(IndexRead { step: place.steps.len(), from });
+                }
+                place.steps.push(Step::Index(index));
                 Ok(place)
             }
             _ => Err(other.to_owned()),
@@ -146,7 +185,26 @@ impl Lowering<'_> {
         Ok(place)
     }
 
-    /// A place to come back to after other code runs, so its indexes are held apart from
+    /// Makes each index of a place that something has changed since it was read a copy of what it
+    /// was, put in where it was read, as `Reads` does for an operand: `rows[at].append(next(ref at))`
+    /// changes the row that `at` named first. Gives back each copy put in, last first.
+    pub(super) fn indexes_as_read(&mut self, place: &mut Place, span: Span) -> Vec<IndexCopied> {
+        let mut copied = Vec::new();
+        for read in place.read.iter().rev() {
+            let Some(Step::Index(index @ Operand::Local(_))) = place.steps.get_mut(read.step) else {
+                continue;
+            };
+            let (block, at, _) = read.from;
+            let held = self.kept_as_read(index, read.from, span);
+            if held != *index {
+                let was = std::mem::replace(index, held.clone());
+                copied.push(IndexCopied { block, at, was, held });
+            }
+        }
+        copied
+    }
+
+    /// A place for a loop to come back to after its body runs, so its indexes are held apart from
     /// the names they came from.
     pub(super) fn held_place(&mut self, target: &Expr, span: Span) -> Lowered<Place> {
         let mut place = self.place_of(target)?;
@@ -509,9 +567,7 @@ impl Lowering<'_> {
         // What fails reaching the place, or writing it, is the place's: `hp["vex"]` in
         // `hp["vex"] += 5`, as a read of it would be.
         let at = target.span;
-        // The target comes first, left to right: an index the value changes by `ref` isn't the
-        // place that's written.
-        let place = if passes_ref { self.held_place(target, span)? } else { self.place_of(target)? };
+        let mut place = self.place_of(target)?;
         let held = self.steps_type(&place)?;
         // What a call could change is read before it, so `+=` adds to what was there. One that
         // can't is read after, so the place is its only owner as it's added to: a text grows
@@ -519,7 +575,7 @@ impl Lowering<'_> {
         let could_change =
             op.is_some() && calls && self.calls_could_change(target, &place, value, passes_ref)?;
         if let (Some(op), Some(through)) = (op, self.through_own_index(&place)?) {
-            return self.change_through(&place, through, (op, target, value, could_change), span);
+            return self.change_through(place, through, (op, target, value, could_change), span);
         }
         let read_first =
             if could_change { Some(self.read_steps(place.local, &place.steps, at)?) } else { None };
@@ -527,8 +583,9 @@ impl Lowering<'_> {
             && read_first.is_none()
             && let Some(add) = self.counters_add(&place, prefix)?
         {
-            let value = self.expr(value)?;
-            return self.add_to_counter(&place, prefix, add, vec![item.clone(), value], at);
+            let (item, value) = self.both(item.clone(), |lowering| lowering.expr(value), at)?;
+            self.indexes_as_read(&mut place, at);
+            return self.add_to_counter(&place, add, vec![item, value], at);
         }
         if op == Some(BinOp::Add)
             && read_first.is_none()
@@ -538,6 +595,9 @@ impl Lowering<'_> {
             return self.grow_place((place, held), target, value, span);
         }
         let mut value = self.expr(value)?;
+        // The target comes first, left to right: an index the value changes isn't the place that's
+        // written.
+        self.indexes_as_read(&mut place, at);
         if let Some(op) = op {
             let read = match read_first {
                 Some(read) => read,
@@ -558,25 +618,28 @@ impl Lowering<'_> {
     /// written, so it's read again.
     fn change_through(
         &mut self,
-        place: &Place,
+        mut place: Place,
         through: usize,
         (op, target, value, read_first): (BinOp, &Expr, &Expr, bool),
         span: Span,
     ) -> Lowered<()> {
         let at = target.span;
-        let held = self.steps_type(place)?;
+        let held = self.steps_type(&place)?;
         let before = if read_first { None } else { Some(self.expr(value)?) };
-        let (reached, rest) = place.steps.split_at(through);
+        self.indexes_as_read(&mut place, at);
         let mut write_backs = Vec::new();
-        let reached = Place { local: place.local, steps: reached.to_vec() };
-        let Operand::Local(holder) = self.changeable(reached, &mut write_backs, at)? else {
+        let Operand::Local(holder) = self.changeable(place.up_to(through), &mut write_backs, at)? else {
             return Err("an item isn't in a local".to_owned());
         };
-        let read = self.read_steps(holder, rest, at)?;
+        let read = self.read_steps(holder, place.steps.get(through..).unwrap_or_default(), at)?;
         let value = match before {
             Some(value) => value,
             None => self.expr(value)?,
         };
+        // The rest of the way is settled with the part of it that's put back, which it moves along.
+        write_backs.push((place, holder, None));
+        self.places_as_read(&mut write_backs, at);
+        let (place, ..) = write_backs.pop().ok_or("a place went missing")?;
         let read = self.narrowed(read, target)?;
         let ty = crate::type_in(&self.locals, &read).ok_or("a value has no type")?;
         let value = self.operate(op, (read, value), &ty, span)?;
@@ -584,7 +647,7 @@ impl Lowering<'_> {
         if !self.all_still_hold(&write_backs) {
             return self.store(place.local, &place.steps, value, at);
         }
-        self.store(holder, rest, value, at)?;
+        self.store(holder, place.steps.get(through..).unwrap_or_default(), value, at)?;
         self.write_back(write_backs, at)
     }
 
@@ -606,7 +669,7 @@ impl Lowering<'_> {
     /// a backend can grow it where it is. It's found, read and written once, whatever's added.
     fn grow_place(
         &mut self,
-        (place, held): (Place, Type),
+        (mut place, held): (Place, Type),
         target: &Expr,
         value: &Expr,
         span: Span,
@@ -615,6 +678,7 @@ impl Lowering<'_> {
         if held != Type::Str {
             let value = self.expr(value)?;
             let value = self.coerce(value, &held, span)?;
+            self.indexes_as_read(&mut place, at);
             return self.grow_held(place, value, at, span);
         }
         // `box.text += a + b + c` puts on what `f"{a}{b}{c}"` holds, which makes one text, not two.
@@ -625,6 +689,7 @@ impl Lowering<'_> {
             reads.add(self, worked_out);
         }
         let mut values = reads.finish(self, span);
+        self.indexes_as_read(&mut place, at);
         // A field's text is read before what's put on it is joined, so a backend can put each part
         // on right where the text grows, with no text made to join them.
         if let ([Step::Field(_)], 2..) = (place.steps.as_slice(), values.len()) {
@@ -676,15 +741,8 @@ impl Lowering<'_> {
 
     /// `counter[item] += count` on std's `Counter`, through its `add`, which looks the item up
     /// once where reading the count and writing it back would twice.
-    fn add_to_counter(
-        &mut self,
-        place: &Place,
-        prefix: &[Step],
-        add: String,
-        given: Vec<Operand>,
-        span: Span,
-    ) -> Lowered<()> {
-        let counter = Place { local: place.local, steps: prefix.to_vec() };
+    fn add_to_counter(&mut self, place: &Place, add: String, given: Vec<Operand>, span: Span) -> Lowered<()> {
+        let counter = place.up_to(place.steps.len().saturating_sub(1));
         let mut write_backs = Vec::new();
         let holder = self.changeable(counter, &mut write_backs, span)?;
         let args = std::iter::once(holder).chain(given).collect();
@@ -983,8 +1041,23 @@ impl Lowering<'_> {
     }
 }
 
+/// The names a place's indexes are, as `at` in `rows[at].tags`.
+pub(super) fn index_names(place: &Expr) -> Vec<&str> {
+    match &place.kind {
+        ExprKind::Attr { object, .. } => index_names(object),
+        ExprKind::Index { object, index } => {
+            let mut names = index_names(object);
+            if let ExprKind::Name(name) = &index.kind {
+                names.push(name);
+            }
+            names
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Whether an expression makes a call, and whether one passes something by `ref`.
-pub(super) fn calls_in(value: &Expr) -> (bool, bool) {
+fn calls_in(value: &Expr) -> (bool, bool) {
     let (mut calls, mut passes_ref) = (false, false);
     fennec_syntax::visit::in_expr(&mut value.clone(), &mut |seen: &mut Expr| {
         if let ExprKind::Call { args, .. } = &seen.kind {

@@ -609,10 +609,8 @@ impl FnCx<'_> {
                 self.record(default.span, &param.ty);
                 left_out.push((param.name.clone(), plain_default(default)));
             } else if !given && !unmatched_args {
-                let message = format!("`{function}` is missing its `{}` argument", param.name);
-                let help =
-                    format!("pass it, as `{}=` and {}", param.name, a(&self.checker.settled(&param.ty)));
-                self.error(Diagnostic::new(message, span).with_help(help));
+                let wanted = a(&self.checker.settled(&param.ty));
+                self.error(missing_argument(function, &param.name, &wanted, unnamed(param), span));
             }
         }
         if !left_out.is_empty() {
@@ -792,7 +790,8 @@ impl FnCx<'_> {
     pub(crate) fn check_arg(&mut self, param: &ParamType, actual: &Type, span: Span) {
         if !self.checker.fits(&param.ty, actual) {
             let expected = self.checker.settled(&param.ty);
-            self.mismatched(&format!("`{}`", param.name), &expected, actual, span);
+            let said = if unnamed(param) { param.name.clone() } else { format!("`{}`", param.name) };
+            self.mismatched(&said, &expected, actual, span);
         }
     }
 
@@ -1024,17 +1023,23 @@ impl FnCx<'_> {
         let field =
             self.checker.field_type(owner, None, name).substitute(&self.checker.program.type_args(ty));
         let field = self.checker.settled(&field);
-        let from = fennec_syntax::dotted(call.object).unwrap_or_else(|| "it".to_owned());
+        let from = crate::loops::shown_place(call.object);
+        // An item is read again by its index, so checking one says nothing of the next read.
+        let first = |place: &str| match fennec_syntax::dotted(call.object) {
+            Some(_) => format!("check it first, as `if {place} is not None:`"),
+            None => {
+                format!("give it a name, as `found = {place}`, and check that with `if found is not None:`")
+            }
+        };
         let (message, help) = match &field {
-            Type::Optional(held) if matches!(**held, Type::Arrow(..)) => (
-                format!("the function in `{name}` might be None"),
-                format!("check it first, as `if {from}.{name} is not None:`"),
-            ),
+            Type::Optional(held) if matches!(**held, Type::Arrow(..)) => {
+                (format!("the function in `{name}` might be None"), first(&format!("{from}.{name}")))
+            }
             Type::Arrow(..) => (
                 format!(
                     "`{from}` might be None, and an `else` after the call of a field's function doesn't cover that"
                 ),
-                format!("check `{from}` first, as `if {from} is not None:`"),
+                first(&from),
             ),
             _ => (
                 format!("`{name}` is a field of {}, and {} can't be called", a(ty), a(&field)),
@@ -1067,7 +1072,10 @@ impl FnCx<'_> {
             Type::Optional(inner) if optional => Type::or_none(self.method_on(call, inner, false)),
             ty if ty.maybe_none() => {
                 let problem = self.changed_since_checked(object, object.span);
-                self.unusable(problem.unwrap_or_else(|| crate::messages::missing_step(object.span)), args)
+                self.unusable(
+                    problem.unwrap_or_else(|| crate::messages::missing_place(object, object.span)),
+                    args,
+                )
             }
             Type::Result(value, _) if method == "expect" => {
                 self.expect_reason(args, span);
@@ -2221,6 +2229,21 @@ fn plain_default(default: &Expr) -> Expr {
 /// A parameter of something called by value, whose type doesn't name its parameters.
 fn argument_param(at: usize, ty: Type) -> ParamType {
     ParamType { name: format!("argument {}", at + 1), ty, is_mut: false, default: None }
+}
+
+/// A call that leaves out an argument with no default, which takes `wanted`.
+fn missing_argument(function: &str, name: &str, wanted: &str, unnamed: bool, span: Span) -> Diagnostic {
+    if unnamed {
+        return Diagnostic::new(format!("{function} is missing its {name}"), span)
+            .with_help(format!("pass it {wanted}"));
+    }
+    Diagnostic::new(format!("`{function}` is missing its `{name}` argument"), span)
+        .with_help(format!("pass it, as `{name}=` and {wanted}"))
+}
+
+/// Whether a parameter is one of a function held as a value, which has no names for them.
+fn unnamed(param: &ParamType) -> bool {
+    param.name.contains(' ')
 }
 
 /// What a method called on a union is, as a `with` source.

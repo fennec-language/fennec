@@ -1,0 +1,87 @@
+# A place is found before what's put in it is worked out, so an index that changes on the way
+# still names the row it named first.
+
+struct Room:
+    items: list[int]
+    seen = 0
+
+    def visit(ref self, by: int) -> int:
+        self.seen += by
+        return self.seen
+
+struct Cursor:
+    at = 0
+
+    def step(ref self) -> int:
+        self.at += 1
+        return self.at
+
+def bump(ref at: int) -> int:
+    at += 1
+    return at
+
+def turn(ref key: str) -> int:
+    key = "b"
+    return 5
+
+def double(n: int) -> int:
+    return n * 2
+
+def put(ref items: list[int], n: int):
+    items.append(n)
+
+def main(stdout: Stdout):
+    mut at = 0
+    mut rows = [[1], [2], [3]]
+    rows[at].append(bump(ref at))
+    stdout.print("append", at, rows)
+    at = 0
+    rows[at].insert(0, double(bump(ref at)))
+    stdout.print("insert", at, rows)
+    at = 0
+    rows[at].extend([bump(ref at), at])
+    stdout.print("extend", at, rows)
+    at = 0
+    taken = rows[at].pop(bump(ref at) * 0)
+    stdout.print("pop", at, taken, rows)
+    at = 0
+    put(ref rows[at], double(bump(ref at)))
+    stdout.print("ref", at, rows)
+    at = 0
+    rows[at][bump(ref at) * 0] += 10
+    stdout.print("item +=", at, rows)
+    at = 0
+    rows[at][bump(ref at) * 0] = 4
+    stdout.print("item =", at, rows)
+    at = 0
+    rows[at] += [double(bump(ref at))]
+    stdout.print("+=", at, rows)
+    at = 0
+    rows[at][0] = match at:
+        case 0:
+            at = 2
+            7
+        case _: 9
+    stdout.print("match", at, rows)
+
+    mut grid = [[[1], [2]], [[3], [4]]]
+    at = 0
+    grid[at][bump(ref at)].append(at)
+    stdout.print("two", at, grid)
+
+    mut groups = {"a": [1], "b": [2]}
+    mut key = "a"
+    groups[key].append(turn(ref key))
+    stdout.print("key", key, groups)
+
+    mut rooms = [Room([1]), Room([2])]
+    at = 0
+    _ = rooms[at].visit(bump(ref at))
+    stdout.print("method", at, rooms)
+    at = 0
+    rooms[at].items.append(double(bump(ref at)))
+    stdout.print("field", at, rooms)
+
+    mut cursor = Cursor()
+    rows[cursor.at].append(cursor.step())
+    stdout.print("cursor", cursor.at, rows)

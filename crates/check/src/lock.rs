@@ -65,6 +65,12 @@ impl FnCx<'_> {
         // written in as its place first, which has a span of its own.
         self.checker.shared_values.insert((at.start, at.end), held.clone());
         self.record(at, &shared(held.clone()));
+        if !self.changes_constant(name, at) && self.lookup(name).is_some() {
+            self.error(
+                Diagnostic::new(format!("`{name}` already exists"), at)
+                    .with_help("give the `shared` value a name of its own"),
+            );
+        }
         self.declare(name, shared(held), false, at);
     }
 
@@ -186,7 +192,7 @@ impl FnCx<'_> {
     }
 
     /// Reports a `with` on a `shared` value, which is reached with `lock`, with the fix that says so.
-    pub(crate) fn with_on_shared(&mut self, ty: &Type, span: Span, at: Span, names: &[WithName]) {
+    pub(crate) fn with_on_shared(&mut self, ty: &Type, value: &Expr, at: Span, names: &[WithName]) {
         // Lowering writes each `lock` in as a `with` on a `shared` declaration, naming what it
         // holds `{name}__lock`, which a check of what it wrote takes as written.
         let first = !self.checker.again && !lowered(names);
@@ -197,9 +203,16 @@ impl FnCx<'_> {
         };
         if shared {
             let keyword = Span { start: at.start, end: at.start + 4 };
+            let example = match (&value.kind, names) {
+                (ExprKind::Tuple(_), _) => "lock scores as ref current:".to_owned(),
+                (_, [held]) => {
+                    format!("lock {} as ref {}:", crate::loops::shown_place(value), held.name)
+                }
+                _ => format!("lock {} as ref current:", crate::loops::shown_place(value)),
+            };
             self.error(
-                Diagnostic::new("a `shared` value is reached with `lock`, not `with`", span)
-                    .with_help("write `lock` in place of `with`: `lock scores as ref current:`")
+                Diagnostic::new("a `shared` value is reached with `lock`, not `with`", value.span)
+                    .with_help(format!("write `lock` in place of `with`: `{example}`"))
                     .with_fix(keyword, "lock"),
             );
         }
@@ -211,14 +224,14 @@ impl FnCx<'_> {
         if held(ty).is_none() {
             return false;
         }
-        let written = fennec_syntax::dotted(object).unwrap_or_else(|| "it".to_owned());
+        let written = crate::loops::shown_place(object);
         let message = format!("`{written}` is `shared`, so it's reached inside a `lock`");
-        let help = if written.contains('.') {
+        let help = if matches!(object.kind, ExprKind::Name(_)) {
+            format!("write `lock {written}:` around this to read it, or `lock ref {written}:` to change it")
+        } else {
             format!(
                 "write `lock {written} as current:` around this to read it, or `lock {written} as ref current:` to change it"
             )
-        } else {
-            format!("write `lock {written}:` around this to read it, or `lock ref {written}:` to change it")
         };
         self.error(Diagnostic::new(message, span).with_help(help));
         true

@@ -1,0 +1,7 @@
+error: a `with` takes a source, which lends something for a block, but this is a Unit
+ --> examples/errors/with_nothing_lent.fen:6:10
+  |
+6 |     with units[0]:
+  |          ^^^^^^^^
+  |
+  = help: take the `with` off, and write its block's lines after it

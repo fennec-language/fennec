@@ -265,7 +265,7 @@ impl Loops<'_, '_> {
                     given_new_values(block, &mut changes);
                 }
                 for (looped, written) in looped_over(iter) {
-                    let shown = fennec_syntax::dotted(written).unwrap_or_else(|| "it".to_owned());
+                    let shown = shown_place(written);
                     for (changed, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&looped)) {
                         let message = format!("you can't change `{shown}` while looping over it");
                         let found = Diagnostic::new(message, *span)
@@ -970,16 +970,17 @@ fn written(expr: &Expr, is_mut: bool, names: &RefNames) -> String {
     format!("`{word}{}`", names.place_text(expr))
 }
 
+/// A place as it's written, with `...` for an index that's more than a short one.
+pub(crate) fn shown_place(place: &Expr) -> String {
+    fennec_syntax::short_text(place).unwrap_or_else(|| place_text(place))
+}
+
 pub(crate) fn place_text(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Name(name) => name.clone(),
         ExprKind::Attr { object, name, .. } => format!("{}.{name}", place_text(object)),
         ExprKind::Index { object, index } => {
-            let at = match &index.kind {
-                ExprKind::Name(name) => name.clone(),
-                ExprKind::Int(value) => value.to_string(),
-                _ => "...".to_owned(),
-            };
+            let at = fennec_syntax::short_index(index).unwrap_or_else(|| "...".to_owned());
             format!("{}[{at}]", place_text(object))
         }
         // Changed where it is, it's the dict's value for that key.

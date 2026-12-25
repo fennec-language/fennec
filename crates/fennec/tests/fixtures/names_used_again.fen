@@ -1,0 +1,86 @@
+# A block can give a name that's in sight to something else. Inside, it's only the new thing, and
+# after the block it's the old one again.
+
+struct Unit:
+    name: str
+    health: int
+
+struct Squad:
+    units: list[Unit]
+    words: list[str]?
+
+def lent(items: list[int]) -> with int:
+    held = items[0]
+    lend held
+
+def said(line: str, stdout: Stdout):
+    for line in line.split(" "):
+        for line in line:
+            stdout.write(line + ".")
+    stdout.print(line)
+
+def loops(stdout: Stdout):
+    mut units = [3, 1, 2]
+    for units in units:
+        stdout.write(f"{units} ")
+    for units in units[1:]:
+        stdout.write(f"{units} ")
+    for units in range(len(units)):
+        stdout.write(f"{units} ")
+    stdout.print([units * 2 for units in units if units > 1], units)
+    for ref units in units:
+        units += 1
+    for units, ref unit in enumerate(units):
+        unit += units * 10
+    for ref units in parallel(units):
+        units += 100
+    stdout.print(units)
+    mut scores = {"ana": 1, "bo": 2}
+    for scores in scores:
+        stdout.write(f"{scores} ")
+    for name, scores in scores.items():
+        stdout.write(f"{name}{scores} ")
+    for scores, ref score in scores.items():
+        score += len(scores)
+    stdout.print(scores)
+
+def changes(stdout: Stdout):
+    mut total = 1
+    total += 1
+    with lent([5]) as ref total:
+        total = 9
+    stdout.print(total)
+    mut counts = [1, 2]
+    for ref total in counts:
+        total = 7
+    ref total = counts[1]
+    total += 1
+    stdout.print(counts)
+    shared held = 4
+    for count in counts:
+        lock held as ref counts:
+            counts += count
+    lock held:
+        stdout.print(held)
+
+def inside(stdout: Stdout):
+    mut squad = Squad([Unit("ash", 3), Unit("kit", 4)], words=["a", "b"])
+    if squad.words is not None:
+        for ref squad in squad.words:
+            squad += "!"
+        squad.words.append("c")
+        for squad in squad.units:
+            stdout.write(squad.name)
+        stdout.print(squad.words)
+    ref first = squad.units[0]
+    for unit in [Unit("fox", 1)]:
+        match unit:
+            case Unit(first, unit): stdout.write(f"{first}{unit} ")
+    first.health += 1
+    stdout.print(squad.units, sorted([2, 3], key=(squad) => -squad))
+
+def main(stdout: Stdout):
+    said("ab c", stdout)
+    loops(stdout)
+    changes(stdout)
+    inside(stdout)

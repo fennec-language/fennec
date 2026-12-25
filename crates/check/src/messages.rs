@@ -133,6 +133,22 @@ pub(crate) fn missing_step(span: Span) -> Diagnostic {
         .with_help("end the chain with `else` and a default, or check with `if ... is None:` first")
 }
 
+/// `place`, which might be None, where something in it is changed or called: a name and its fields
+/// are checked where they are. An item is read again by its index, so checking one says nothing of
+/// the next read, and it's given a name first.
+pub(crate) fn missing_place(place: &fennec_syntax::Expr, span: Span) -> Diagnostic {
+    let found = Diagnostic::new("this might be None", span);
+    let Some(shown) = fennec_syntax::short_text(place) else { return missing_step(span) };
+    match (fennec_syntax::dotted(place), &place.kind) {
+        (Some(_), _) => found.with_help(format!("check it first, as `if {shown} is not None:`")),
+        (None, fennec_syntax::ExprKind::Attr { .. } | fennec_syntax::ExprKind::Index { .. }) => found
+            .with_help(format!(
+                "give it a name, as `ref found = {shown}`, and check that with `if found is not None:`"
+            )),
+        _ => missing_step(span),
+    }
+}
+
 /// `object.name`, read from what might be None, of a field of type `field`: the help says it with
 /// the code, and where the field's type has a plain default, gives the change that adds it.
 ///
@@ -305,6 +321,9 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         return diagnostic.with_help(help);
     }
     match method {
+        "len" if matches!(ty, Type::Iterator(..)) => {
+            diagnostic.with_help("its items are made as they're asked for: make a list of them first, as `len(list(items))`")
+        }
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "add" if matches!(ty, Type::Dict(key, _) if !key.is_known()) => {
             diagnostic.with_help("`{}` is an empty dict: start an empty set as `set[int]()`")
@@ -795,11 +814,13 @@ pub(crate) fn capability_compared(what: &str, at: Span) -> Diagnostic {
 /// would change nothing.
 pub(crate) fn with_takes_a_source((name, value): (&str, &fennec_syntax::Expr), ty: &Type) -> Diagnostic {
     let help = match &value.kind {
+        _ if name.is_empty() => "take the `with` off, and write its block's lines after it".to_owned(),
         fennec_syntax::ExprKind::Name(given) => format!(
             "to change `{given}`, change it where it is, as `{given} += 1`, or give it another name for several changes with `ref {name} = {given}`"
         ),
         _ => format!(
-            "to change it, change it where it is, or give it another name for several changes with `ref {name} = ...`"
+            "to change it, change it where it is, or give it another name for several changes with `ref {name} = {}`",
+            fennec_syntax::short_text(value).unwrap_or_else(|| "...".to_owned())
         ),
     };
     Diagnostic::new(

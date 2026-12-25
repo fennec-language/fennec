@@ -320,6 +320,7 @@ impl Lowering<'_> {
         keep: Option<&Type>,
         span: Span,
     ) -> Lowered<Option<LocalId>> {
+        let from = (self.current, self.next_inst(), self.changed.len());
         let held = self.expr(object)?;
         let (item, at) = match crate::type_in(&self.locals, &held) {
             Some(Type::List(item)) => (*item, self.expr(at)?),
@@ -329,6 +330,15 @@ impl Lowering<'_> {
             }
             _ => return Err("`pop` on something else".to_owned()),
         };
+        // An index the argument changed, as in `rows[at].pop(next(ref at))`, names the same row the
+        // second time.
+        let mut as_read = HashMap::new();
+        for name in super::places::index_names(object) {
+            let Some(local) = self.lookup(name) else { continue };
+            if let Operand::Local(kept) = self.kept_as_read(&Operand::Local(local), from, span) {
+                as_read.insert(name.to_owned(), kept);
+            }
+        }
         let dest = keep.map(|ty| self.temporary(ty.clone()));
         let (none, some, join) = (self.new_block(), self.new_block(), self.new_block());
         self.test_there(held, at.clone(), (some, none), span);
@@ -340,7 +350,9 @@ impl Lowering<'_> {
         self.current = some;
         self.popping = true;
         self.given_args = Some(vec![at]);
+        self.scopes.push(as_read);
         let popped = self.call(callee, &[], keep.map(|_| item), span);
+        self.scopes.pop();
         self.popping = false;
         self.given_args = None;
         self.popped_into(dest, popped?, keep, join, span)

@@ -2,7 +2,9 @@
 //! give back what their condition already says.
 
 use fennec_syntax::read::blocks_under;
-use fennec_syntax::{BinOp, Diagnostic, Expr, ExprKind, Module, Sources, Span, Stmt, StmtKind, UnaryOp};
+use fennec_syntax::{
+    BinOp, Diagnostic, Expr, ExprKind, Module, Pattern, Sources, Span, Stmt, StmtKind, UnaryOp,
+};
 
 use crate::Lint;
 use crate::rewrites::{operand, raw, replaceable, written};
@@ -23,6 +25,58 @@ fn unreachable(stmts: &[Stmt], found: &mut Vec<Lint>) {
     }
     for block in stmts.iter().flat_map(blocks) {
         unreachable(block, found);
+    }
+}
+
+/// A `match`'s case that one above it leaves nothing for: `case _:` with more after it, or
+/// `case .Round(_):` before `case .Round(3):`.
+fn unreachable_case(expr: &Expr) -> Option<Lint> {
+    let ExprKind::Match { arms, .. } = &expr.kind else { return None };
+    arms.iter().enumerate().find_map(|(at, arm)| {
+        let mut above = arms.iter().take(at).filter(|above| above.guard.is_none());
+        let above = above.find(|above| takes_all_of(&above.pattern, &arm.pattern))?;
+        let help = if takes_everything(&above.pattern) {
+            "a case above it takes everything: put that one last"
+        } else {
+            "a case above it takes everything this one does: put this one first, or take it out"
+        };
+        let diagnostic = Diagnostic::new("nothing can reach this case", arm.header()).with_help(help);
+        Some(Lint::new("unreachable", diagnostic))
+    })
+}
+
+fn takes_everything(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Wildcard => true,
+        // One with a capital is a constant's name, or a type's.
+        Pattern::Bind(name) => name.starts_with(char::is_lowercase),
+        _ => false,
+    }
+}
+
+/// Whether what `narrow` takes is all among what `wide` does, as far as the two are written alike.
+fn takes_all_of(wide: &Pattern, narrow: &Pattern) -> bool {
+    let each = |wide: &[Pattern], narrow: &[Pattern]| {
+        wide.len() == narrow.len() && wide.iter().zip(narrow).all(|(wide, narrow)| takes_all_of(wide, narrow))
+    };
+    match (wide, narrow) {
+        (wide, _) if takes_everything(wide) => true,
+        (wide, Pattern::Or(narrow)) => narrow.iter().all(|narrow| takes_all_of(wide, narrow)),
+        (Pattern::Or(wide), narrow) => wide.iter().any(|wide| takes_all_of(wide, narrow)),
+        (Pattern::Bind(wide), Pattern::Bind(narrow)) => wide == narrow,
+        (Pattern::Literal(wide), Pattern::Literal(narrow)) => match (&wide.kind, &narrow.kind) {
+            (ExprKind::Int(wide), ExprKind::Int(narrow)) => wide == narrow,
+            (ExprKind::Str(wide), ExprKind::Str(narrow)) => wide == narrow,
+            (ExprKind::Bool(wide), ExprKind::Bool(narrow)) => wide == narrow,
+            (ExprKind::None, ExprKind::None) => true,
+            _ => false,
+        },
+        (
+            Pattern::Variant { name, dotted, args, fields },
+            Pattern::Variant { name: other, dotted: also, args: parts, fields: named },
+        ) => name == other && dotted == also && fields == named && each(args, parts),
+        (Pattern::Tuple(wide), Pattern::Tuple(narrow)) => each(wide, narrow),
+        _ => false,
     }
 }
 
@@ -324,6 +378,7 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
     fennec_syntax::read::exprs(module, &mut |expr| {
         found.extend(chained_compare(expr, sources));
         found.extend(manual_default(expr, sources));
+        found.extend(unreachable_case(expr));
     });
     found
 }

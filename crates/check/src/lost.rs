@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, Span, Stmt, StmtKind};
+use fennec_syntax::{Diagnostic, Expr, ExprKind, MatchArm, Span, Stmt, StmtKind};
 
 use crate::Body;
 use crate::builtins;
@@ -315,10 +315,46 @@ impl<'a> Lost<'a> {
 
     /// What's live before a block, given what's live after it.
     fn block(&mut self, stmts: &'a [Stmt], after: Live) -> Live {
+        // From a `ref` on, its name is the place's, whatever it named before.
+        for (at, stmt) in stmts.iter().enumerate() {
+            if let Some((name, place)) = crate::ref_lowering::named_ref(stmt) {
+                let rest = stmts.get(at + 1..).unwrap_or_default();
+                let mut live = self.naming(&[name], after, |lost, after| lost.block(rest, after));
+                reads(place, &mut live);
+                return self.block(stmts.get(..at).unwrap_or_default(), live);
+            }
+        }
         stmts.iter().rev().fold(after, |live, stmt| {
             self.in_line(stmt, &live);
             self.stmt(stmt, live)
         })
+    }
+
+    /// What's live before a block in which `names` are given to something else, as `row` is in
+    /// `with table.row(at) as ref row:`. A local called that too isn't what's read or changed there,
+    /// and is as live as it is wherever the block goes on to.
+    fn naming(&mut self, names: &[&str], after: Live, block: impl FnOnce(&mut Self, Live) -> Live) -> Live {
+        let hidden: Vec<_> = names.iter().filter_map(|name| self.locals.remove_entry(*name)).collect();
+        let stays = |name: &str| {
+            after.contains(name)
+                || self.loops.iter().any(|(exit, head)| exit.contains(name) || head.contains(name))
+        };
+        let (kept, gone): (Vec<&str>, Vec<&str>) = names.iter().partition(|name| stays(name));
+        let mut before = block(self, after);
+        before.retain(|name| !gone.contains(&name.as_str()));
+        before.extend(kept.into_iter().map(str::to_owned));
+        self.locals.extend(hidden);
+        before
+    }
+
+    /// What's live before a case of a `match`, its guard included.
+    fn case(&mut self, arm: &'a MatchArm, after: Live) -> Live {
+        let mut parts = HashSet::new();
+        arm.pattern.ref_names(&mut parts);
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        let mut before = self.naming(&parts, after, |lost, after| lost.block(&arm.body, after));
+        arm.guard.iter().for_each(|guard| reads(guard, &mut before));
+        before
     }
 
     /// Finds the changes lost in the blocks a statement's own line holds, as `why`'s in
@@ -436,11 +472,7 @@ impl<'a> Lost<'a> {
                 live
             }
             StmtKind::Expr(Expr { kind: ExprKind::Match { subject, arms }, .. }) => {
-                let mut before = Live::new();
-                for arm in arms {
-                    before.extend(self.block(&arm.body, live.clone()));
-                    arm.guard.iter().for_each(|guard| reads(guard, &mut before));
-                }
+                let mut before: Live = arms.iter().flat_map(|arm| self.case(arm, live.clone())).collect();
                 reads(subject, &mut before);
                 before
             }
@@ -474,15 +506,17 @@ impl<'a> Lost<'a> {
                 self.looped(body, &head, &[], &live)
             }
             StmtKind::For { names, iter, body, .. } => {
-                let mut before = self.looped(body, &Live::new(), names, &live);
-                reads(iter, &mut before);
-                before
+                let named: Vec<&str> = names.iter().map(String::as_str).collect();
+                live = self.naming(&named, live, |lost, live| lost.looped(body, &Live::new(), names, &live));
+                reads(iter, &mut live);
+                live
             }
             StmtKind::OnFailure { cleanup, body, .. } => self.on_failure(cleanup, body, live),
-            StmtKind::With { value, body, .. } => {
-                let mut before = self.block(body, live);
-                reads(value, &mut before);
-                before
+            StmtKind::With { value, names, body, .. } => {
+                let named: Vec<&str> = names.iter().map(|held| held.name.as_str()).collect();
+                live = self.naming(&named, live, |lost, live| lost.block(body, live));
+                reads(value, &mut live);
+                live
             }
             StmtKind::Def(def) => {
                 let mut mentioned = Live::new();

@@ -2906,6 +2906,47 @@ fn growing_where_it_is_leaves_every_copy_alone() -> std::io::Result<()> {
     )
 }
 
+/// A block can give a name in sight to something else, and what the block does to that is done to
+/// that alone: every check and every rewriting takes the two for two names.
+#[test]
+fn a_name_used_again_in_a_block_is_another_name() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "names_used_again",
+        include_str!("../fixtures/names_used_again.fen"),
+        include_str!("../fixtures/names_used_again.out"),
+    )
+}
+
+/// An index that what's put in changes, as in `rows[at].append(bump(ref at))`, still names the row
+/// it named first. Each of these read one row and wrote it over another, or changed the wrong one.
+#[test]
+fn an_index_changed_by_its_own_line_names_what_it_named_first() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_index_changed_by_its_own_line",
+        include_str!("../fixtures/an_index_changed_by_its_own_line.fen"),
+        include_str!("../fixtures/an_index_changed_by_its_own_line.out"),
+    )
+}
+
+/// `line += a + b` puts each piece on in turn, which `line = a + b` mustn't.
+#[test]
+fn a_sum_replaces_what_the_name_held() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_sum_replaces_what_the_name_held",
+        include_str!("../fixtures/a_sum_replaces_what_the_name_held.fen"),
+        include_str!("../fixtures/a_sum_replaces_what_the_name_held.out"),
+    )
+}
+
 /// A list in a dict's value, in an optional, in a union's member, or two of those deep is changed
 /// where it is, as one in a name or a field is: the bytes copied are counted. Each change once took
 /// a second owner of the list, and copied all 2,000 of its items.

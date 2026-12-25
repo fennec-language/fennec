@@ -254,7 +254,7 @@ def mark(near: Near, expected: str) -> (str, str)?:
     if here == "->" and line_ends: return no("->"), "a field is read with `.`, as `unit.name`"
     if earlier == "?" and before == "?":
         return no("??"), "write `x else 0`, which gives 0 where `x` is None"
-    if before == "?" and near.goes_on and line_ends:
+    if before == "?" and near.goes_on and (line_ends or expected == "`)`"):
         return "Fennec doesn't have `? :`", "write `left if ready else right`"
     if here == "{" and expected == "`:`": return braces()
     if here == "as" and line_ends:
@@ -341,6 +341,11 @@ def declared(near: Near, after: str) -> (str, str)?:
                 "a type can't be declared inside a function",
                 "a type is declared at the top of the file, as `type Pair = (int, int)`",
             )
+        case "struct" | "enum" | "interface" | "error":
+            return (
+                "a type can't be declared inside a function",
+                f"move `{word} {named}:` out of the function, to the left edge of the file",
+            )
         case _: return None
 
 ## A word other languages have before a value.
@@ -355,6 +360,8 @@ def word(near: Near, after: str) -> (str, str)?:
         case "new": f"a type's name makes one: write `{named}(...)`"
         case "await":
             f"a call waits where it's written, and `launch` runs work beside it: write `{named}(...)`"
+        case "async":
+            "take it out: a call waits where it's written, and `launch` runs work beside it"
         case "typeof": f"a type is tested with `is`, as `{named} is int`"
         case "throw":
             f"write `fail {named}(...)`, where `{named}` is declared with `error {named}:`"

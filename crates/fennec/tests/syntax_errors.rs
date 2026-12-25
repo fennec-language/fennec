@@ -44,6 +44,32 @@ fn syntax_errors_say_what_was_expected_and_found() {
     }
 }
 
+/// `del` says the `pop` that does the same with what it takes out of, all of it, or shows one of
+/// its own where an index is more than a name, a number or a string.
+#[test]
+fn a_del_says_the_pop_that_takes_out_the_same_item() {
+    let cases = [
+        ("names[0]", "names.pop(0)"),
+        ("ages[\"ana\"]", "ages.pop(\"ana\")"),
+        ("grid[row][at]", "grid[row].pop(at)"),
+        ("cubes[0][1][2]", "cubes[0][1].pop(2)"),
+        ("board.rows[0]", "board.rows.pop(0)"),
+        ("board.rows[0].cells[at]", "board.rows[0].cells.pop(at)"),
+        ("board.rows[at + 1]", "items.pop(at)"),
+        ("grid[0][at + 1]", "items.pop(at)"),
+        ("grid[at + 1][0]", "items.pop(at)"),
+        ("grid[0].cells", "items.pop(at)"),
+        ("made(1)[0]", "items.pop(at)"),
+        ("grid[0](1)", "items.pop(at)"),
+        ("name", "items.pop(at)"),
+    ];
+    for (place, pop) in cases {
+        let error = fennec_syntax::parse(&format!("def main():\n    del {place}\n")).err();
+        let help = format!("take an item out of a list, or a key out of a dict, with `_ = {pop}`");
+        assert_eq!(error.and_then(|error| error.help), Some(help), "del {place}");
+    }
+}
+
 /// An arrow's body is one value, so a `=` or `+=` after it would change a name, which an arrow
 /// can't. It's said as that, where it was "expected `)`, found `+=`".
 #[test]

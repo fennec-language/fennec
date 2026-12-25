@@ -844,7 +844,8 @@ impl<'a> Lowering<'a> {
 
     fn declare(&mut self, name: &str, ty: Type) -> LocalId {
         let id = LocalId(self.locals.len());
-        self.locals.push(Local { name: Some(name.to_owned()), ty, copied: false });
+        let written = fennec_syntax::reused::as_written(name).to_owned();
+        self.locals.push(Local { name: Some(written), ty, copied: false });
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_owned(), id);
         }
@@ -1140,19 +1141,12 @@ impl<'a> Lowering<'a> {
             self.emit(InstKind::Copy { dest, value }, span);
             return Ok(());
         }
-        // What's added to is read first, left to right, if the value can change it by `ref`.
-        let before = match (op, self.lookup(name)) {
-            (Some(_), Some(held)) if places::calls_in(value).1 => {
-                let copy = self.temporary(self.local_type(held));
-                self.emit(InstKind::Copy { dest: copy, value: Operand::Local(held) }, span);
-                Some(Operand::Local(copy))
-            }
-            _ => None,
-        };
+        let from = (self.current, self.next_inst(), self.changed.len());
         let value = self.expr(value)?;
         let dest = self.named_target(target, name)?;
         if let Some(op) = op {
-            let left = before.unwrap_or(Operand::Local(dest));
+            // What's added to is read first, left to right, so it's what it was before the value.
+            let left = self.kept_as_read(&Operand::Local(dest), from, span);
             return self.assign_operated(target, (dest, op), (left, value), span);
         }
         let ty = self.local_type(dest);

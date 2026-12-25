@@ -22,7 +22,7 @@ error: `units[at]` overlaps `unit`, which this method changes: `unit` is in `uni
    |
    = help: a call has to be the only way to reach what it changes: pass a value you made first, like `held = bag.items`
 
-error: `named[...]` overlaps `unit`, which this method changes: `unit` is in `named`
+error: `named["fox"]` overlaps `unit`, which this method changes: `unit` is in `named`
   --> examples/errors/ref_name_reached_again.fen:20:21
    |
 20 |         unit.attack(named["fox"])

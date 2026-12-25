@@ -39,6 +39,47 @@ fn a_loop_can_change_what_it_doesnt_go_over() {
     assert_eq!(changes("for ref name in names:\n    name = name.upper()\n"), empty);
 }
 
+/// What a block names again is another thing than what the name is outside it, so a change to one
+/// isn't a change to the other.
+#[test]
+fn a_name_used_again_in_a_block_is_another_name() {
+    let empty: [&str; 0] = [];
+    assert_eq!(changes("for ref names in names:\n    names = names.upper()\n"), empty);
+    assert_eq!(changes("for ref names in parallel(names):\n    names = names.upper()\n"), empty);
+    assert_eq!(changes("for names in names[1:]:\n    stdout.print(names.upper())\n"), empty);
+    assert_eq!(changes("for scores, ref score in scores.items():\n    score += len(scores)\n"), empty);
+    assert_eq!(changes("ref wins = team.wins\nfor wins in range(3):\n    team.win()\nwins += 1\n").len(), 1);
+    // The outer one is still what's looped over, by whatever the item's called.
+    assert_eq!(
+        changes("for name in names:\n    for name in [name]:\n        names.append(name)\n"),
+        ["you can't change `names` while looping over it @ names.append(name)"]
+    );
+    // Said by the name that's written.
+    assert_eq!(
+        changes("for names in [names]:\n    for name in names:\n        names.append(name)\n"),
+        ["this `names` is a new name, which hides the `mut names` around it @ names"]
+    );
+}
+
+/// A change to a name a block was given isn't one to a local outside of the same name, which
+/// nothing may read after.
+#[test]
+fn a_change_to_a_name_used_again_isnt_lost() {
+    let empty: [&str; 0] = [];
+    let after = |body: &str| {
+        changes(&format!(
+            "mut count = 1\ncount += 1\nstdout.print(count)\nmut counts = [1, 2]\n{body}stdout.print(counts)\n"
+        ))
+    };
+    assert_eq!(after("for ref count in counts:\n    count += 1\n"), empty);
+    assert_eq!(after("ref count = counts[0]\ncount += 1\n"), empty);
+    assert_eq!(after("match [counts[0]]:\n    case [count]: stdout.print(count)\n    case _: pass\n"), empty);
+    assert_eq!(
+        after("count = 5\nfor ref count in counts:\n    count += 1\n"),
+        ["this change to `count` is lost: nothing reads `count` after this @ count = 5"]
+    );
+}
+
 /// `for key, ref value in x.items()` goes over a dict or a `Table` held in a `mut` name, its
 /// value changed where it is and its key as it is: the body can't change `x` itself, the key isn't
 /// `ref`, and a list's positions are `enumerate`'s.
@@ -323,7 +364,7 @@ fn a_local_ref_s_name_isn_t_given_a_new_value_while_its_in_use() {
     );
     assert_eq!(
         changes("ref score = scores[\"a\"]\nif score > 0:\n    scores = {\"b\": 2}\nscore += 1\n"),
-        vec!["this changes `scores` while `score` is a `ref` to `scores[...]` @ scores"]
+        vec!["this changes `scores` while `score` is a `ref` to `scores[\"a\"]` @ scores"]
     );
     assert_eq!(changes("ref first = names[0]\nfirst += \"!\"\nnames = [\"bo\"]\n"), empty);
 }
@@ -428,7 +469,7 @@ fn one_place_cant_be_given_as_mut_with_anything_that_reaches_it() {
         ("bump(ref spots[0], ref spots[0])", "`ref spots[0]` and `ref spots[0]` overlap"),
         ("read(ref unit.position, unit.position)", "`ref unit.position` and `unit.position` overlap"),
         ("fill(ref spots, spots[i])", "`ref spots` and `spots[i]` overlap"),
-        ("fill(ref unit.spots, unit.spots[i + 1])", "`ref unit.spots` and `unit.spots[...]` overlap"),
+        ("fill(ref unit.spots, unit.spots[i + 1])", "`ref unit.spots` and `unit.spots[i + 1]` overlap"),
         ("unit.absorb(ref unit)", "`ref unit` overlaps `unit`, which this method is called on"),
         (
             "unit.look(ref unit.position)",
@@ -472,7 +513,7 @@ fn a_mut_argument_cant_change_what_picks_another_arguments_place() {
     let cases: [(&str, &str); 3] = [
         ("step(ref i, spots[i])", "`ref i` changes what picks `spots[i]`"),
         ("walk(ref spots[i], ref i)", "`ref i` changes what picks `spots[i]`"),
-        ("walk(ref spots[i + 1], ref i)", "`ref i` changes what picks `spots[...]`"),
+        ("walk(ref spots[i + 1], ref i)", "`ref i` changes what picks `spots[i + 1]`"),
     ];
     for (call, said) in cases {
         let body = format!(
@@ -554,9 +595,9 @@ fn two_refs_into_one_collection_overlap_however_theyre_written() {
             "bump(ref units[0].position, ref units[1].position)",
             "`ref units[0].position` and `ref units[1].position` overlap",
         ),
-        ("bump(ref spots[0], ref spots[-1])", "`ref spots[0]` and `ref spots[...]` overlap"),
+        ("bump(ref spots[0], ref spots[-1])", "`ref spots[0]` and `ref spots[-1]` overlap"),
         ("bump(ref spots[0], ref spots[i])", "`ref spots[0]` and `ref spots[i]` overlap"),
-        ("bump(ref spots[i], ref spots[i + 1])", "`ref spots[i]` and `ref spots[...]` overlap"),
+        ("bump(ref spots[i], ref spots[i + 1])", "`ref spots[i]` and `ref spots[i + 1]` overlap"),
     ] {
         let found = given(&format!("{call}\nstdout.print(unit.position.x, len(spots))\n"));
         let messages: Vec<&str> = found.iter().filter_map(|one| one.split(" @ ").next()).collect();

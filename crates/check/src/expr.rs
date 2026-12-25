@@ -878,6 +878,10 @@ impl FnCx<'_> {
         if op != BinOp::Add || text(left) == text(right) || !known(left) || !known(right) {
             return None;
         }
+        // Text put after a list is one more item of it.
+        if matches!(self.checker.settled(left), Type::List(_)) {
+            return None;
+        }
         let piece = |side: &Expr| match &side.kind {
             ExprKind::Str(written) if !written.contains(['"', '\\', '\n', '{', '}']) => Some(written.clone()),
             _ => fennec_syntax::short_text(side).map(|shown| format!("{{{shown}}}")),
@@ -1762,7 +1766,7 @@ impl FnCx<'_> {
             };
         }
         self.error(
-            Diagnostic::new(format!("can't loop over a `{name}`"), span)
+            Diagnostic::new(format!("can't loop over {}", article(name)), span)
                 .with_help("define `def iter(self)` that yields its items"),
         );
         Type::Unknown
@@ -2214,6 +2218,9 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
     match (left, right) {
         // Python's `"%d items" % count`.
         (Type::Str | Type::LiteralStr, _) if op == BinOp::Mod => crate::messages::F_STRINGS,
+        (Type::List(_), Type::Str | Type::LiteralStr) if op == BinOp::Add => {
+            "put one more item in with `items.append(item)`, or join lists, as `items + [item]`"
+        }
         (Type::Str, _) | (_, Type::Str) if op == BinOp::Add => {
             "join text with an f-string, with each value that isn't text in `{...}`"
         }
@@ -2234,6 +2241,21 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         }
         (Type::Int | Type::Float, Type::Named(name)) if op == BinOp::Mul && name == "Duration" => {
             "put the number after the duration, as `24h * days`"
+        }
+        (Type::Generic(name, _), _) | (_, Type::Generic(name, _)) if name == crate::lock::SHARED => {
+            "a `shared` value is read inside a `lock`, as `lock scores:` and what uses it under that"
+        }
+        (Type::Tuple(_), _) | (_, Type::Tuple(_)) => {
+            "work on a tuple's parts, each with a name of its own, as `x, y = pair`"
+        }
+        (Type::Iterator(..), _) | (_, Type::Iterator(..)) => {
+            "go through its items with `for`, or make a list of them first, as `list(items)`"
+        }
+        (Type::Dict(..), Type::Dict(..)) if matches!(op, BinOp::Add) => {
+            "put one's items in the other, as `left.update(right)`"
+        }
+        (Type::Dict(..) | Type::Set(_), _) | (_, Type::Dict(..) | Type::Set(_)) => {
+            "work on its items one at a time, in a `for`"
         }
         _ => "convert one side so both are numbers, as `int.parse(text)?` or `float(count)`",
     }

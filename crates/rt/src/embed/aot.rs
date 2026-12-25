@@ -1,6 +1,6 @@
 //! Starting a compiled executable. Its C `main` hands over the program it carries, a word
-//! at a time, then calls `run`, which runs the program's native entry point on a thread
-//! with a big stack and reports what happened the way `fennec run` does.
+//! at a time, then calls `run`, which runs the program's native entry point on a big stack
+//! and reports what happened the way `fennec run` does.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -12,8 +12,8 @@ use super::codec::Image;
 use super::{State, heap, with};
 use crate::fakes::{TestCapabilities, TestWorld};
 
-/// The stack an executable's program runs on: on macOS the main thread's, as `fennec build` links
-/// it, and elsewhere a thread's of its own. It's only reserved, not used, until calls nest deeply.
+/// The stack an executable's program runs on, which `on_big_stack` finds it. It's only reserved, not
+/// used, until calls nest deeply.
 /// It's the most macOS's linker gives on arm64, and no more elsewhere: GitHub's Linux machines run
 /// a monitor that slows a program down for its first 30 ms when it reserves 1 GB.
 pub const STACK_BYTES: usize = 1 << 29;
@@ -74,32 +74,55 @@ pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
     drop(std::io::stdout().lock());
     drop(std::io::stderr().lock());
     let bytes = program_handed_over(length, stop);
-    // On macOS `fennec build` links every executable with a main thread of `STACK_BYTES`, so the
-    // program runs there, with no thread to start. Elsewhere the main thread's stack is the
-    // system's, so it gets a thread of its own.
-    if cfg!(target_os = "macos") {
-        return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute(entry, &bytes))) {
-            Ok((output, failure)) => report(&output, &failure),
-            Err(_) => report(b"", "error: the program stopped unexpectedly\n"),
-        };
+    match on_big_stack(|| execute(entry, &bytes)) {
+        Ok((output, failure)) => report(&output, &failure),
+        Err(why) => report(b"", &format!("error: {why}\n")),
     }
-    #[cfg(target_os = "linux")]
-    let cores = StartCore::keep();
-    let ran = std::thread::scope(|scope| {
-        let started = std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, || {
-            #[cfg(target_os = "linux")]
-            StartCore::leave(cores.as_ref());
-            execute(entry, &bytes)
-        });
-        #[cfg(target_os = "linux")]
-        StartCore::leave(cores.as_ref());
-        started.map(std::thread::ScopedJoinHandle::join)
-    });
-    match ran {
-        Ok(Ok((output, failure))) => report(&output, &failure),
-        Ok(Err(_)) => report(b"", "error: the program stopped unexpectedly\n"),
-        Err(err) => report(b"", &format!("error: couldn't start the program's thread: {err}\n")),
-    }
+}
+
+/// Runs `work` on a stack of `STACK_BYTES`, giving back what it gave, or why it couldn't.
+///
+/// `fennec build` links every executable for macOS with a main thread that has one, so it runs here.
+#[cfg(target_os = "macos")]
+fn on_big_stack<R>(work: impl FnOnce() -> R) -> Result<R, String> {
+    unless_it_panics(work)
+}
+
+/// Runs `work` on a stack of `STACK_BYTES`, giving back what it gave, or why it couldn't.
+///
+/// The main thread's own stack is the system's, 8 MB as a rule, so this thread moves to one made
+/// here for as long as `work` runs. Starting a thread that has one takes 0.1 ms longer, a sixth of a
+/// hello-world's time.
+#[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+fn on_big_stack<R>(work: impl FnOnce() -> R) -> Result<R, String> {
+    let stack = corosensei::stack::DefaultStack::new(STACK_BYTES)
+        .map_err(|err| format!("couldn't make the program's stack: {err}"))?;
+    // No panic may leave the stack, as corosensei is built, so what catches one is on it too.
+    corosensei::on_stack(stack, || unless_it_panics(work))
+}
+
+/// Runs `work` on a stack of `STACK_BYTES`, giving back what it gave, or why it couldn't.
+///
+/// On Windows the main thread's stack is the system's, so a thread is started that has one. On
+/// Linux it's how a sanitizer knows which stack is running.
+#[cfg(not(any(target_os = "macos", all(target_os = "linux", not(feature = "sanitize")))))]
+fn on_big_stack<R: Send>(work: impl FnOnce() -> R + Send) -> Result<R, String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(scope, || unless_it_panics(work))
+            .map_err(|err| format!("couldn't start the program's thread: {err}"))?
+            .join()
+            .unwrap_or_else(|_| Err(STOPPED.to_owned()))
+    })
+}
+
+/// What's said of a program whose runtime panicked.
+const STOPPED: &str = "the program stopped unexpectedly";
+
+/// What `work` gives back, or that it stopped if it panics.
+fn unless_it_panics<R>(work: impl FnOnce() -> R) -> Result<R, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|_| STOPPED.to_owned())
 }
 
 /// Opens `/dev/null` in place of standard input, output and error where the program was started with
@@ -121,42 +144,6 @@ fn hold_standard_files() -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Starts the program's thread on the core this one is on. Linux would put it on an idle core, and
-/// waking one takes longer than everything else about starting a thread: 0.3 ms of a hello world's
-/// 2.5. This thread only waits from then on, so its core is the program's to use.
-#[cfg(target_os = "linux")]
-struct StartCore {
-    /// The cores the process may use.
-    allowed: rustix::thread::CpuSet,
-}
-
-#[cfg(target_os = "linux")]
-impl StartCore {
-    /// Keeps this thread, and any it starts, to the core it's on until each calls `leave`. Nothing
-    /// if the system won't say which cores there are, or won't keep to one: the program's thread
-    /// then starts wherever Linux puts it.
-    fn keep() -> Option<Self> {
-        let allowed = rustix::thread::sched_getaffinity(None).ok()?;
-        let core = rustix::thread::sched_getcpu();
-        if core >= rustix::thread::CpuSet::MAX_CPU {
-            return None;
-        }
-        let mut one = rustix::thread::CpuSet::new();
-        one.set(core);
-        rustix::thread::sched_setaffinity(None, &one).ok()?;
-        Some(Self { allowed })
-    }
-
-    /// Lets the calling thread run on every core the process may use again.
-    fn leave(kept: Option<&Self>) {
-        if let Some(Self { allowed }) = kept {
-            // It fails only if none of those cores is left to the process, when Linux has already
-            // moved the thread to those that are.
-            let _ = rustix::thread::sched_setaffinity(None, allowed);
-        }
-    }
 }
 
 /// The program handed over, `length` bytes of it, ready for workers to start from. They share it
@@ -964,25 +951,21 @@ pub extern "C" fn literal(at: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    /// The program's thread starts on its starter's core, and both may use every core again after.
+    /// The program runs on this thread, on a stack of its own, and this one is back after, whether it
+    /// ended or panicked.
     #[test]
-    #[cfg(target_os = "linux")]
-    fn a_thread_started_on_one_core_gets_the_rest_back() {
-        let cores = || rustix::thread::sched_getaffinity(None).map_or(0, |cores| cores.count());
-        let before = cores();
-        let kept = super::StartCore::keep();
-        assert_eq!((kept.is_some(), cores()), (true, 1));
-        let (began_on, left_with) = std::thread::scope(|scope| {
-            let started = scope.spawn(|| {
-                let began_on = cores();
-                super::StartCore::leave(kept.as_ref());
-                (began_on, cores())
-            });
-            started.join().unwrap_or((0, 0))
-        });
-        assert_eq!((began_on, left_with), (1, before));
-        super::StartCore::leave(kept.as_ref());
-        assert_eq!(cores(), before);
+    #[cfg(all(target_os = "linux", not(feature = "sanitize")))]
+    fn the_program_runs_on_this_thread_on_a_stack_of_its_own() {
+        let here = || (std::thread::current().id(), super::super::stack_here());
+        let (thread, stack) = here();
+        let (ran_on, its_stack) = super::on_big_stack(here).unwrap_or((thread, stack));
+        assert_eq!(ran_on, thread);
+        assert!(its_stack.abs_diff(stack) > 1 << 20, "both are on one stack: {its_stack:#x} {stack:#x}");
+        assert_eq!(
+            super::on_big_stack(|| -> u8 { panic!("on its own stack") }),
+            Err(super::STOPPED.to_owned())
+        );
+        assert!(here().1.abs_diff(stack) < 1 << 16);
     }
 
     /// A literal of one ASCII character is the block the table of those has, whichever was asked

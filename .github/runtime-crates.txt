@@ -8,7 +8,7 @@
 # crate | what the runtime uses it for
 cap-primitives | an `fs` narrowed again going down to its folder one folder at a time, following no link (cap-std's own base, already under it)
 cap-std | `fs` narrowed to a folder, with no way out of it
-corosensei | a parked task's own stack (through fennec-parked)
+corosensei | a parked task's own stack (through fennec-parked), and a program's big one on Linux
 crossbeam-deque | `parallel`'s work-stealing pool
 ctrlc | Ctrl-C on Windows
 getrandom | `Entropy`

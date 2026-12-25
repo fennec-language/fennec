@@ -22,6 +22,7 @@
 #   ThreadSanitizer, on every pull request that changes it.
 # - The runtime library's own `unsafe`: its exports by name, which the linker checks, and two
 #   calls into the system, `exit` and Windows' `timeBeginPeriod`, that pass a number.
+# - `fennec-winfile`, whose `unsafe` is three calls into Windows. Its tests make each on Windows.
 # - C: SQLite, mimalloc (so the runtime is built with `sanitize`, for the system's allocator), and
 #   the cryptography under TLS. Running another process, and UDP.
 # - On macOS only: kqueue, which the network and task tests wait on, and a few calls that Miri has

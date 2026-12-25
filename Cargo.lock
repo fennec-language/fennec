@@ -560,6 +560,7 @@ dependencies = [
  "fennec-re",
  "fennec-syntax",
  "fennec-temp",
+ "fennec-winfile",
  "getrandom 0.4.4",
  "libm",
  "mio",
@@ -593,6 +594,14 @@ dependencies = [
 [[package]]
 name = "fennec-temp"
 version = "0.0.1"
+
+[[package]]
+name = "fennec-winfile"
+version = "0.0.1"
+dependencies = [
+ "fennec-temp",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "find-msvc-tools"

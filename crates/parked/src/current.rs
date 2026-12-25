@@ -1,6 +1,6 @@
 //! The running task's yielder, for `park` to reach from deep in a call: native code calling
 //! the runtime, calling a socket's read. This is the only `unsafe` in Fennec's own crates
-//! outside exporting the runtime's functions by name.
+//! outside exporting the runtime's functions by name and calling into the system.
 //!
 //! corosensei hands a task its `Yielder` only as an argument to the task's first function. To
 //! suspend from further down, the task keeps a pointer to it in a thread-local, `CURRENT`,

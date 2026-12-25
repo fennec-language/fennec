@@ -12,7 +12,12 @@
 # registering a thread's destructors rather than Fennec say it ran out. Its three newest have a
 # program's first memory come in small pages, which takes half a millisecond off every start: the
 # function `main` calls for it, and mimalloc's and Linux's functions it uses, declared and called.
+# `fennec-winfile`'s three call Windows for what an `Fs` narrowed to a folder does beneath the handle
+# held on it: opening a path in one call that follows no link, asking first whether the folder is on
+# a disk of this machine's, and renaming a written file into its place.
 crates/fennec/tests/selfhost.rs: 2
 crates/parked/src/current.rs: 1
 crates/runtime/src/lib.rs: 15
 crates/syntax/src/token.rs: 1
+crates/winfile/src/open.rs: 2
+crates/winfile/src/rename.rs: 1

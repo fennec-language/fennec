@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Files in a folder an `Fs` is narrowed to are faster on Windows,** as with `fs.only("saves")`: writing a small file takes less than half as long, and reading one about two thirds. Walking a folder no longer looks at each thing in it, on any system.
 - **A value changes where it is in a dict in a dict, an optional or a union,** as `deep["a"]["b"].append(item)`, `_ = boxes[key].items.pop()`, `if room.maybe is not None: room.maybe.append(item)` and `if room.thing is Box: room.thing.items.append(item)` do. So does one whose argument reads the same place or takes one of two ways: `groups[key].append(len(groups[key]))` and `groups[key].insert(0, a if big else b)`. Each copied the whole list first, so a loop of them took time with the square of its rounds.
 - **A change through a type's own `[]` calls it once:** `grid[at][0] += 1` and `grid[at].pop()` called it twice.
 - **`rows[next()] += a + b` finds its place once.** It called `next()` for each piece added, so the pieces could go into different rows. A type's own `[]=` ran for each piece too, and a field with a `where` rule was refused halfway: `even.word += "c" + "d"`.

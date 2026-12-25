@@ -126,7 +126,7 @@ def main(stdout: Stdout):
         stdout.print(name, each, each[0].worth)
     mut in_order: list[(str | Coin, int)] = [("y", 3)]
     ref first = in_order[0]
-    first = ("z" + str(first[1]), 4)
+    first = (f"z{first[1]}", 4)
     stdout.print(first, first[0].upper(), in_order, by_name)
 
     # A pair known to hold a `str`, where its type says `str | Coin`.

@@ -171,6 +171,20 @@ fn a_match_over_a_union_handles_each_member() {
     assert_eq!(problems(&format!("{SHAPES}{rest}")), empty);
 }
 
+/// A name last given one member is matched as that member, unless a case names another.
+#[test]
+fn a_match_on_a_name_last_given_one_member_handles_that_one() {
+    let empty: [&str; 0] = [];
+    let matched = |cases: &str| with_shapes(&format!("mut s: Shape = Circle(radius=1.0)\nmatch s:\n{cases}"));
+    let circle = "    case Circle(radius): stdout.print(radius)\n";
+    assert_eq!(matched(circle), empty);
+    assert_eq!(
+        matched("    case Square(side): stdout.print(side)\n"),
+        ["this `match` doesn't handle `Circle` @ s"]
+    );
+    assert_eq!(matched(&format!("{circle}    case Square(side): stdout.print(side)\n")), empty);
+}
+
 #[test]
 fn a_union_has_no_none_no_member_twice_and_no_type_parameter() {
     assert_eq!(

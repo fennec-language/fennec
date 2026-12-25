@@ -694,6 +694,9 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         let said = format!("this changes `{changed}`, which the call it's passed to changes too @ {at}");
         assert_eq!(told(call), [said], "{call}");
     }
+    // One that may be None again after a round is still what its member is.
+    let looped = "if maybe is not None:\n    for name in maybe.names:\n        stdout.print(name, maybe_word(ref maybe))";
+    assert_eq!(told(looped), ["you can't change `maybe.names` while looping over it @ maybe"]);
     let empty: [&str; 0] = [];
     for call in [
         "book.names.append(asked(ref book))",
@@ -703,6 +706,7 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         "worse.log.append(worse.work())",
         "books[0].names.append(first_word(ref books))",
         "if some is not None: some.names.append(maybe_word(ref some))",
+        "if some is not None:\n    for name in some.names:\n        stdout.print(name, maybe_word(ref some))",
         "if shop.desk is not None: shop.desk.held.names.append(shopped(ref shop))",
     ] {
         assert_eq!(told(call), empty, "{call}");

@@ -728,7 +728,6 @@ impl Loops<'_, '_> {
                 (Type::List(item) | Type::Array(item, _) | Type::Dict(_, item) | Type::Table(item), None) => {
                     *item
                 }
-                (Type::Named(owner), Some(field)) => self.checker.field_type_known(&owner, None, field)?,
                 (Type::Generic(owner, given), Some(field)) => {
                     let params = self.checker.program.type_params(&owner).into_iter();
                     let named: Vec<(String, Type)> = params.zip(given).collect();

@@ -4073,6 +4073,39 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What a load says of a type from another kit names the type with its kit, not the kit alone.
+#[test]
+fn a_failed_load_names_another_kits_type() {
+    let dir = scratch("load_names_kits").unwrap();
+    let wire = "export struct Reply:\n    size: int\n\nexport struct Sent[T]:\n    what: T\n";
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", wire)]).unwrap();
+    let main = "import wire\nfrom std import json, toml\n\ndef main(stdout: Stdout):\n    \
+                _ = json.loads[wire.Reply](\"[]\") except why: stdout.print(f\"{why}\")\n    \
+                _ = json.loads[wire.Sent[wire.Reply]](\"3\") except why: stdout.print(f\"{why}\")\n    \
+                _ = toml.loads[wire.Sent[wire.Reply]](\"what = 3\") except why: stdout.print(f\"{why}\")\n";
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\nwire = { path = \"../wire\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(
+        text(&ran.stdout),
+        "the text should be a wire.Reply, but it's a list\n\
+         the text should be a wire.Sent, but it's an int\n\
+         `what` should be a wire.Reply, but it's an int\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Two dependencies whose errors and enums have the same names and the same cases, in another order.
 /// A case written with its type is that type's, by the name the type has in the file: its own, one
 /// given with `as`, or its kit's.
@@ -6292,6 +6325,41 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     assert_eq!(stored.len(), 1);
     assert_eq!(std::fs::read_to_string(stored[0].path().join("src/lib.fen")).unwrap(), library);
     assert_eq!(std::fs::read_to_string(kit.join("src/main.fen")).unwrap(), main);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A mistake in a kit named by `path` is told what to write there, as in the program's own files: it
+/// has no pin to move. `fennec fix` still changes nothing in it.
+#[test]
+fn a_mistake_in_a_kit_next_door_says_how_to_fix_it() {
+    let dir = scratch("path_kit_help").unwrap();
+    let wire = "error Lost:\n    why: str\n\ndef checked(count: int) -> int fails Lost:\n    \
+                if count == 0: fail Lost(\"none\")\n    return count\n\n\
+                export def sent(count: int) -> int:\n    return checked(count)?\n\n\
+                export def named(words: list[str]) -> str:\n    return words.jion(\", \")\n";
+    write_kit(&dir.join("wire"), "wire", "", &[("lib.fen", wire)]).unwrap();
+    let main =
+        "import wire\n\ndef main(stdout: Stdout):\n    stdout.print(wire.sent(1), wire.named([\"a\"]))\n";
+    let app = dir.join("app");
+    write_kit(&app, "app", "[dependencies]\nwire = { path = \"../wire\" }\n", &[("main.fen", main)]).unwrap();
+    let fennec = |command: &str| {
+        crate::executables::fennec_command()
+            .arg(command)
+            .current_dir(&app)
+            .env("FENNEC_HOME", dir.join("home"))
+            .output()
+            .unwrap()
+    };
+    let checked = fennec("check");
+    let said = text(&checked.stderr);
+    assert!(!checked.status.success());
+    // Its names are said as its own files write them, without the kit.
+    assert!(said.contains("`sent` can fail with Lost, so its signature says `fails Lost`"), "{said}");
+    assert!(said.contains("`fennec fix` in that kit's own folder makes this change"), "{said}");
+    assert!(said.contains("`list[str]`'s methods are"), "{said}");
+    assert!(!said.contains("Move its pin"), "{said}");
+    assert!(!fennec("fix").status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("wire/src/lib.fen")).unwrap(), wire);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

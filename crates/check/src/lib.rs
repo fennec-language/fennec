@@ -166,7 +166,7 @@ pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32, starts_with_a_vowel_sound};
 
 /// What the checker refused in `module`, each with the fix it knows for it, if any. Every command
 /// that shows or makes fixes gets them here, so `fennec check --json`, a run, a build, `fennec fix`

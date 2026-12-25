@@ -1,0 +1,12 @@
+the text has "Angry", which should be an object, but it's an int
+the text has "Calm", which should be an object, but it's null
+the text has "Angry", which should be an object, but it's a list
+the text is "Bored", which isn't a case of `Mood`
+the text should be a Mood, but it's an object
+the text should be a Mood, but it's a list
+Mood.Calm
+`mood` has "Angry", which should be a table, but it's an int
+`mood` is "Bored", which isn't a case of `Mood`
+`mood` should be a Mood, but it's a table
+Unit(mood=Mood.Calm)
+the text should be a Unit, but it's a list

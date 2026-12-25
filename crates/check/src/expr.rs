@@ -20,6 +20,9 @@ pub(crate) enum Member {
     Missing,
 }
 
+/// What a `t"..."` whose values have no one type is told, before their types.
+const TEMPLATE_MIXES: &str = "this t-string mixes";
+
 impl FnCx<'_> {
     /// An expression's type, recorded for the typed tree.
     pub(crate) fn expr(&mut self, expr: &Expr) -> Type {
@@ -409,7 +412,9 @@ impl FnCx<'_> {
                 Type::Str
             }
             ExprKind::List(items) => {
-                Type::list(self.join_items(items, span, Hole::EmptyList, "this list mixes"))
+                let in_a_template = self.template_values.contains(&(span.start, span.end));
+                let what = if in_a_template { TEMPLATE_MIXES } else { "this list mixes" };
+                Type::list(self.join_items(items, span, Hole::EmptyList, what))
             }
             ExprKind::Set(items) => {
                 Type::Set(Box::new(self.join_items(items, span, Hole::EmptySet, "this set mixes")))
@@ -538,6 +543,7 @@ impl FnCx<'_> {
     fn union_of_items(&self, types: &[Type], what: &str) -> Option<String> {
         let (named, before) = match what {
             "this list mixes" => ("items", "list["),
+            TEMPLATE_MIXES => ("query", "Template["),
             "this set mixes" => ("items", "set["),
             "this dict's values mix" => ("row", "dict[str, "),
             _ => return None,
@@ -1316,6 +1322,10 @@ impl FnCx<'_> {
                 self.error(might_be_none(collection_at));
                 return;
             }
+            Type::Result(..) => {
+                self.error(unhandled_result(collection_at));
+                return;
+            }
             other => {
                 let message = format!("`in` looks inside a collection, but this is {}", a(other));
                 let help =
@@ -1596,8 +1606,13 @@ impl FnCx<'_> {
             Type::Optional(held) if let Type::Result(inner, _) = held.as_ref() => inner,
             _ => return ty,
         };
-        if !self.else_chain.contains(&(step.start, step.end)) {
+        let step = (step.start, step.end);
+        if !self.else_chain.contains(&step) {
             return ty;
+        }
+        // An `except` is told where it goes, by `what_except_follows`.
+        if self.except_chain.contains(&step) {
+            return inner.as_ref().clone();
         }
         self.error(crate::messages::else_through_failure(object));
         Type::or_none(inner.as_ref().clone())
@@ -1873,6 +1888,24 @@ impl FnCx<'_> {
         Type::Unknown
     }
 
+    /// What a comprehension makes each time, going where `goes` says. One that can fail with
+    /// nothing after it is told so there: a `list[result of int]` that doesn't fit where the whole
+    /// goes says nothing of the `?` it needs.
+    fn comprehended(&mut self, item: &Expr, goes: Option<&Type>) -> Type {
+        let ty = self.expr_where(item, goes);
+        match self.checker.settled(&ty) {
+            Type::Result(held, _)
+                if !matches!(item.kind, ExprKind::Name(_))
+                    && crate::gone::written_by_hand(item.span)
+                    && !item.span.in_prelude() =>
+            {
+                self.error(crate::messages::unhandled(item, Some(&ty)));
+                *held
+            }
+            _ => ty,
+        }
+    }
+
     /// A comprehension's element and, for a dict, value types. `parts` are the element,
     /// the value for a dict, and the condition.
     fn comprehension(
@@ -1904,8 +1937,8 @@ impl FnCx<'_> {
             self.narrow(&not_none(cond, true));
             self.narrow_members(&crate::stmt::members(cond, true));
         }
-        let elem = self.expr_where(elem, goes.0);
-        let value = value.map_or(Type::Unit, |value| self.expr_where(value, goes.1));
+        let elem = self.comprehended(elem, goes.0);
+        let value = value.map_or(Type::Unit, |value| self.comprehended(value, goes.1));
         self.value_functions -= 1;
         self.pop();
         self.restore(&before);
@@ -1934,20 +1967,30 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of what's before an `else` or an `except`, whose chain knows that it is.
+    fn before_a_default(&mut self, value: &Expr, except: bool) -> Type {
+        let mut steps = Vec::new();
+        else_steps(value, &mut steps);
+        self.else_chain.extend(steps.iter().copied());
+        if except {
+            self.except_chain.extend(steps.iter().copied());
+        }
+        let ty = self.with_failure_taken(value);
+        for step in &steps {
+            self.else_chain.remove(step);
+            self.except_chain.remove(step);
+        }
+        ty
+    }
+
     /// `value else default`: what's inside the value, or the default, or nothing more if the default
     /// leaves.
     fn else_value(&mut self, value: &Expr, default: &Expr, except: bool, span: Span) -> Type {
         if except {
             self.except_rules(value, default);
         }
-        let mut steps = Vec::new();
-        else_steps(value, &mut steps);
-        self.else_chain.extend(steps.iter().copied());
         let (value_expr, written) = (value, value.span);
-        let value = self.expr(value);
-        for step in &steps {
-            self.else_chain.remove(step);
-        }
+        let value = self.before_a_default(value, except);
         // On `T? fails E`, `?` handles the failure and `else` the `None`: a plain `else` would
         // handle both, so only `except why:` takes the failure, giving a `T?`.
         if let Type::Result(inner, _) = self.checker.settled(&value)
@@ -2263,10 +2306,19 @@ impl FnCx<'_> {
         }
     }
 
+    /// The type of a value with a `?`, an `else` or an `except` of its own.
+    fn with_failure_taken(&mut self, value: &Expr) -> Type {
+        let at = (value.span.start, value.span.end);
+        self.failure_taken.insert(at);
+        let ty = self.expr(value);
+        self.failure_taken.remove(&at);
+        ty
+    }
+
     /// `value?`: the value inside a result, passing its error up.
     fn try_value(&mut self, value: &Expr, context: Option<&Expr>, span: Span) -> Type {
         // Inside an arrow function, what's passed up is the arrow's failure.
-        let ty = self.expr(value);
+        let ty = self.with_failure_taken(value);
         let inner = match &ty {
             Type::Result(inner, error) => {
                 if context.is_none() {

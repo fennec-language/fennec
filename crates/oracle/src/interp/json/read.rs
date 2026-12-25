@@ -546,11 +546,18 @@ impl Interp {
             Node::Object(entries, _) => entries,
             _ => return Err(reading.misfit(shown, node)),
         };
-        let Some(Entry { key, value: Node::Object(inner, _), .. }) = entries.first() else {
+        let Some(Entry { key, value: held, .. }) = entries.first() else {
             return Err(reading.misfit(shown, node));
         };
         let Some(case) = cases.iter().find(|case| case.name == *key) else {
             return Err(says(format!("{} is \"{key}\", which isn't a case of `{shown}`", reading.here())));
+        };
+        let Node::Object(inner, _) = held else {
+            return Err(says(format!(
+                "{} has \"{key}\", which should be an object, but it's {}",
+                reading.here(),
+                found(held)
+            )));
         };
         let values = if case.fields.is_empty() {
             if let Some(first) = inner.first() {

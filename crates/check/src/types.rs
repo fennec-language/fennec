@@ -770,7 +770,8 @@ pub(crate) fn article(name: &str) -> String {
 /// the cheap common cases where the sound differs. `Unit`, `Union`, `User`, `Url` and `UdpSocket`
 /// start with "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes
 /// "an".
-pub(crate) fn starts_with_a_vowel_sound(name: &str) -> bool {
+#[must_use]
+pub fn starts_with_a_vowel_sound(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // "uni" says "you" before most letters, as `Unit`, `Union` and `Unique`, but not in `un-`
     // words that begin "unin" and "unim".

@@ -93,6 +93,9 @@ impl FnCx<'_> {
     pub(crate) fn call(&mut self, callee: &Expr, args: &[Arg], span: Span) -> Type {
         self.closure_locks_again(callee);
         self.note_generator_worked_out_here(callee, args);
+        if let Some(values) = template_values(callee, args) {
+            self.template_values.insert((values.span.start, values.span.end));
+        }
         self.no_password_in_imported_url(callee, args);
         match &callee.kind {
             ExprKind::Attr { object, name, .. } if self.is_built_in_function(object, name) => {
@@ -421,6 +424,15 @@ impl FnCx<'_> {
     /// given can't be told, which isn't its own mistake.
     pub(crate) fn ignore_args(&mut self, args: &[Arg]) {
         for arg in args {
+            // Whether what's in a `t"..."` goes together is for what would have taken it.
+            if let ExprKind::Call { callee, args } = &arg.value.kind
+                && let Some(ExprKind::List(values)) = template_values(callee, args).map(|list| &list.kind)
+            {
+                for value in values {
+                    self.expr(value);
+                }
+                continue;
+            }
             let takes = match &arg.value.kind {
                 ExprKind::Name(name)
                     if self.lookup(name).is_none() && self.checker.program.is_type_name(name) =>
@@ -529,8 +541,42 @@ impl FnCx<'_> {
         }
     }
 
+    /// Reports a call that gives more by place than there are parameters, where the first ones
+    /// aren't what the parameters take: `hurt(9, ref one, 1)` for `hurt(ref stats, damage)`. The one
+    /// too many isn't the last, so each after it would be told that it's of another's type.
+    fn one_too_many(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) -> bool {
+        let placed: Vec<&Arg> = args.iter().filter(|arg| arg.name.is_none()).collect();
+        if placed.len() <= params.len()
+            || params.iter().any(|param| !self.checker.settled(&param.ty).is_known())
+        {
+            return false;
+        }
+        let misplaced = placed.iter().zip(params).any(|(arg, param)| {
+            if matches!(arg.value.kind, ExprKind::Lambda { .. }) {
+                return !self.takes_function(&param.ty);
+            }
+            let ty = self.peek_type(&arg.value);
+            ty.is_known() && !self.checker.fits(&param.ty, &ty)
+        });
+        if misplaced {
+            let count = params.len();
+            let names: Vec<String> = params.iter().map(|param| format!("`{}`", param.name)).collect();
+            let takes = if names.is_empty() { "no arguments".to_owned() } else { names.join(", ") };
+            let message = format!(
+                "`{function}` takes {count} argument{}, but this gives it {}",
+                if count == 1 { "" } else { "s" },
+                args.len()
+            );
+            self.error(Diagnostic::new(message, span).with_help(format!("`{function}` takes {takes}")));
+        }
+        misplaced
+    }
+
     /// `bind_args`, all but what's lent.
     fn bind_args_to(&mut self, function: &str, params: &[ParamType], args: &[Arg], span: Span) {
+        if self.one_too_many(function, params, args, span) {
+            return self.ignore_args(args);
+        }
         let mut given = vec![false; params.len()];
         let mut unmatched_args = false;
         // The arguments so far, each with its parameter and its type.
@@ -2271,6 +2317,16 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// The list a `t"..."` holds its values in, in the call the parser writes one as: an argument that
+/// has no source of its own, so its callee stands where the whole string does.
+fn template_values<'a>(callee: &Expr, args: &'a [Arg]) -> Option<&'a Expr> {
+    let named = |name: &str| args.iter().find(|arg| arg.name.as_deref() == Some(name)).map(|arg| &arg.value);
+    let values = named("values").filter(|_| named("format_specs").is_some())?;
+    (matches!(&callee.kind, ExprKind::Name(name) if name == "Template")
+        && values.span.start == callee.span.start)
+        .then_some(values)
 }
 
 /// An argument given by place for a parameter with a default, which is passed by name: said with

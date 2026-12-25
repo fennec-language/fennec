@@ -1705,3 +1705,34 @@ fn nothing_thrown_away_is_told_to_go() {
     let program = "def main():\n    _ = None\n";
     assert_eq!(helps(program), ["take this line out: it throws away a value with nothing in it"]);
 }
+
+/// `int("12")`, as Python reads text, is one mistake wherever its value goes: not also something
+/// that can fail with nothing to handle it.
+#[test]
+fn text_given_to_int_is_one_mistake_wherever_it_goes() {
+    let never =
+        "`int(...)` converts a number, and never fails: text is read with `int.parse(text)`, which can @ ";
+    for line in [
+        "total = int(text) + 1\n            stdout.print(total)",
+        "stdout.print(twice(int(text)), -int(text))",
+        "for at in range(int(text)): stdout.print(at)",
+        "if int(text) > 3: stdout.print(\"more\")",
+        "stdout.print([int(text)], f\"{int(text)}\")",
+        "stdout.print(int(text)? + 1)",
+        "count = int(text) except why:\n                stdout.print(why)\n                return\n            stdout.print(twice(count))",
+    ] {
+        let program = format!(
+            "
+        def twice(count: int) -> int:
+            return count * 2
+
+        def main(stdout: Stdout):
+            text = \"12\"
+            {line}
+    "
+        );
+        let found = problems(&program);
+        assert_eq!(found.len(), line.matches("int(text)").count(), "{line}: {found:?}");
+        assert!(found.iter().all(|said| *said == format!("{never}text")), "{line}: {found:?}");
+    }
+}

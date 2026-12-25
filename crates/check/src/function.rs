@@ -237,6 +237,13 @@ pub(crate) struct FnCx<'c> {
     /// The fields and method calls in the chain before an `else`, which may be on a value
     /// that might be missing.
     pub(crate) else_chain: std::collections::HashSet<(u32, u32)>,
+    /// Those of them before an `except`, which handles only what the last of them fails with.
+    pub(crate) except_chain: std::collections::HashSet<(u32, u32)>,
+    /// The lists the values of a `t"..."` are written in as.
+    pub(crate) template_values: std::collections::HashSet<(u32, u32)>,
+    /// The values being checked whose failure is dealt with where they're written, by a `?` or an
+    /// `except`.
+    pub(crate) failure_taken: std::collections::HashSet<(u32, u32)>,
     /// The values given to `_`, by span: an `except` block on one needn't give a value.
     pub(crate) discarded: std::collections::HashSet<(u32, u32)>,
     /// The subjects of the `match`es `except` arms are written in as, by span, so a case they
@@ -330,6 +337,9 @@ impl<'c> FnCx<'c> {
             ref_loops: Vec::new(),
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
+            except_chain: std::collections::HashSet::new(),
+            template_values: std::collections::HashSet::new(),
+            failure_taken: std::collections::HashSet::new(),
             discarded: std::collections::HashSet::new(),
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
@@ -760,7 +770,8 @@ impl<'c> FnCx<'c> {
         }
         for (param, written) in params.iter().zip(&def.params) {
             let ty = self.checker.settled(&param.ty);
-            if crate::shared::is_capability_type(&ty) && written.default.is_none() {
+            // A type that doesn't exist is told so already.
+            if ty == Type::Unknown || crate::shared::is_capability_type(&ty) && written.default.is_none() {
                 continue;
             }
             let message = format!(

@@ -3237,3 +3237,47 @@ key number 5 of 6 5
     );
     Ok(())
 }
+
+/// `for key, ref row in self.rows.items():` changes each value where it is, in a struct's field as
+/// in a name, however the loop is left: neither the dict nor what its values hold is copied.
+#[test]
+fn a_loop_changing_the_values_of_a_fields_dict_copies_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Inner:
+    rows: dict[str, list[int]]
+
+struct Whole:
+    rows: dict[str, list[int]]
+    more: dict[str, Inner]
+    marks: dict[str, int]
+
+    def grow(ref self, turn: int) -> int:
+        for name, ref row in self.rows.items():
+            row.append(turn)
+            if turn % 3 == 0 and name == "b": break
+        for name, ref row in self.more["a"].rows.items():
+            row.append(turn)
+            if turn % 5 == 0: return 1
+        for _, ref mark in self.marks.items(): mark += turn
+        return 0
+
+def rows() -> dict[str, list[int]]:
+    return {"a": [1], "b": [2], "c": [3]}
+
+def main(stdout: Stdout):
+    mut whole = Whole(rows(), {"a": Inner(rows())}, {"x": 1, "y": 2})
+    mut early = 0
+    for turn in range(50): early += whole.grow(turn)
+    stdout.print(early, whole.marks, [len(row) for row in whole.rows.values()])
+    stdout.print([len(row) for row in whole.more["a"].rows.values()])
+"#;
+    assert_eq!(
+        printed_by("field_values", source)?,
+        "10 {\"x\": 1001, \"y\": 1002} [51, 51, 34]\n[51, 41, 41]\n"
+    );
+    let counts = counts_of("field_values_counts", source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

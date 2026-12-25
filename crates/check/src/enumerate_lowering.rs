@@ -161,8 +161,12 @@ fn items_by_place(each: &Stmt, table: bool, cx: &mut Cx<'_>) -> Option<Vec<Stmt>
     let over = if table {
         method("ids")
     } else {
+        // A list of its own, not `x.keys()`: walked where it is, a dict in a field stays held for
+        // the loop, so the first value changed copies the dict, and each one what it holds.
         let keys = format!("{key}__keys{}", cx.made);
-        written.push(assign(&keys, method("keys"), false, None));
+        let whole = Arg { name: None, is_mut: false, value: (**held).clone() };
+        let listed = ExprKind::Call { callee: Box::new(name("list", span)), args: vec![whole] };
+        written.push(assign(&keys, Expr { kind: listed, span: here(span) }, false, None));
         name(&keys, span)
     };
     let place = Expr {

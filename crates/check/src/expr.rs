@@ -869,7 +869,7 @@ impl FnCx<'_> {
         } else if modules.contains_key(&format!("std.{name}")) {
             fennec_syntax::short_module(name, span)
         } else if self.checker.program.is_type_name(name) {
-            crate::messages::type_as_value(name, span)
+            self.checker.program.type_as_value(name, span)
         } else if builtins::is_builtin(name) || self.checker.program.imported(name, span).is_some() {
             Diagnostic::new(format!("`{name}` can only be called"), span)
                 .with_help(format!("call it, like `{name}(...)`, or pass an arrow function that calls it"))
@@ -1681,6 +1681,16 @@ impl FnCx<'_> {
         chained
     }
 
+    /// Reports a field of a type with cases, which only a `match` can reach.
+    fn depends_on_its_case(&mut self, type_name: &str, kind: TypeKind, name: &str, span: Span) {
+        let info = self.checker.program.type_info(type_name);
+        let cases = info.map(|info| info.def.cases.as_slice()).unwrap_or_default();
+        let help = crate::messages::field_of_a_case(cases, name, "value");
+        let what = if kind == TypeKind::Enum { "is an enum" } else { "has cases" };
+        let message = format!("`{type_name}` {what}, so its fields depend on its case");
+        self.error(Diagnostic::new(message, span).with_help(help));
+    }
+
     pub(crate) fn field_of(&mut self, ty: &Type, name: &str, optional: bool, span: Span) -> Type {
         match ty {
             Type::Unknown => Type::Unknown,
@@ -1699,14 +1709,7 @@ impl FnCx<'_> {
                 let info = self.checker.program.type_info(type_name);
                 match info.map(|info| (info.kind, info.def.cases.is_empty())) {
                     Some((kind, false)) => {
-                        let what = if kind == TypeKind::Enum { "is an enum" } else { "has cases" };
-                        self.error(
-                            Diagnostic::new(
-                                format!("`{type_name}` {what}, so its fields depend on its case"),
-                                span,
-                            )
-                            .with_help("get them with `match`, like `case .Circle(radius):`"),
-                        );
+                        self.depends_on_its_case(type_name, kind, name, span);
                         Type::Unknown
                     }
                     Some(_) => {
@@ -1735,6 +1738,9 @@ impl FnCx<'_> {
                             match crate::messages::spelled_most_like(name, fields.iter().map(String::as_str))
                             {
                                 Some(similar) => format!("did you mean `.{similar}`?"),
+                                None if let Some(help) = crate::habits::std_type_help(ty, name) => {
+                                    help.to_owned()
+                                }
                                 None if self.has_method(ty, name) => {
                                     format!("`{name}` is a method: call it, as `.{name}()`")
                                 }
@@ -1945,10 +1951,12 @@ impl FnCx<'_> {
                 }
             };
         }
-        self.error(
-            Diagnostic::new(format!("can't loop over {}", article(name)), span)
-                .with_help("define `def iter(self)` that yields its items"),
-        );
+        let std_has = self.checker.program.type_info(name).is_some_and(|info| info.prelude);
+        let help = crate::habits::std_type_help(ty, "iter")
+            .map(str::to_owned)
+            .or_else(|| self.methods_like(ty, "iter").filter(|_| std_has))
+            .unwrap_or_else(|| "define `def iter(self)` that yields its items".to_owned());
+        self.error(Diagnostic::new(format!("can't loop over {}", article(name)), span).with_help(help));
         Type::Unknown
     }
 
@@ -2476,6 +2484,9 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         }
         (Type::Dict(..) | Type::Set(_), _) | (_, Type::Dict(..) | Type::Set(_)) => {
             "work on its items one at a time, in a `for`"
+        }
+        (Type::Bool, Type::Int | Type::Float) | (Type::Int | Type::Float, Type::Bool) => {
+            "a bool isn't a number: write `int(ready)`, which is 1 or 0"
         }
         _ => "convert one side so both are numbers, as `int.parse(text)?` or `float(count)`",
     }

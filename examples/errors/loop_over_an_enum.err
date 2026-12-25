@@ -1,0 +1,7 @@
+error: `Season` is a type, not a value
+ --> examples/errors/loop_over_an_enum.fen:8:19
+  |
+8 |     for season in Season:
+  |                   ^^^^^^
+  |
+  = help: a value is one of its cases, as `Season.Spring`: to go through several, write them in a list

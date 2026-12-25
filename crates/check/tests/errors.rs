@@ -1671,6 +1671,9 @@ def load(path: str){signature}:
             "write `fails LoadError` after the return type of `load`, or name it here, as `fail LoadError.NotFound(...)`"
         ]
     );
+    // `main` says no `fails`.
+    let in_main = "error LoadError:\n    Closed\n\ndef main():\n    fail .Closed\n";
+    assert_eq!(helps(in_main), ["name it, as `fail LoadError.Closed`"]);
     let closed = program(" -> int", "fail .Closed");
     assert_eq!(problems(&closed), [said("Closed")]);
     assert_eq!(helps(&closed), ["name the one it's of: `fail LoadError.Closed` or `fail SendError.Closed`"]);

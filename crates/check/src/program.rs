@@ -198,6 +198,12 @@ pub(crate) fn nested_key(outer: &str, name: &str, before: usize) -> String {
 }
 
 impl Program {
+    /// A type's name where a value goes: see `messages::type_as_value`.
+    pub(crate) fn type_as_value(&self, name: &str, span: Span) -> Diagnostic {
+        let cases = self.type_info(name).map(|info| info.def.cases.as_slice()).unwrap_or_default();
+        crate::messages::type_as_value(name, cases, span)
+    }
+
     /// The key `def`, written inside the function `outer` names, was checked by.
     pub(crate) fn nested_in(&self, outer: &str, def: &FnDef) -> String {
         let mut before = 0;
@@ -711,7 +717,14 @@ impl Program {
         let builtin = is_built_in_type(name);
         let declared = parameter || self.types.contains_key(name) || self.aliases.contains_key(name);
         if !builtin && !declared {
-            return Err(unknown_type(name, written.span));
+            let unknown = unknown_type(name, written.span);
+            return Err(if self.constants.contains_key(name) {
+                unknown.with_help(format!(
+                    "it's a constant: a type gets a name as `type {name} = list[int]` does"
+                ))
+            } else {
+                unknown
+            });
         }
         let wanted = if parameter { 0 } else { self.wanted_args(name, written.args.len()) };
         if written.args.len() != wanted {

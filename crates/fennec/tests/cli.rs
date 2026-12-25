@@ -1044,6 +1044,43 @@ fn unknown_commands_are_named_with_the_nearest_one() {
     );
     let said = text(&fennec(&["quux"], "").unwrap().stderr);
     assert_eq!(said, "error: `quux` isn't a command\n`fennec --help` lists them\n");
+    // A file given with no command, another tool's way to add a kit, and an option of `build`.
+    for (args, hint) in [
+        (&["game.fen"][..], "\n`fennec run game.fen` runs it\n"),
+        (&["add", "json"], "are listed in its kit.toml, under `[dependencies]`: `fennec update` pins them\n"),
+        (&["run", "--release", "game.fen"], ": `fennec build --release` makes an optimized program\n"),
+    ] {
+        let output = fennec(args, "").unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let said = text(&output.stderr);
+        assert!(said.contains(hint), "{args:?}: {said}");
+    }
+}
+
+/// `fennec fmt` wrote over any file it was given that parses as Fennec, as a `setup.cfg` can, and
+/// `fennec fix` made its fixes in one, tabs to spaces in a Python file, before refusing it.
+#[test]
+fn fmt_and_fix_leave_a_file_that_isnt_fennec() {
+    let dir = scratch("fmt-other").unwrap();
+    std::fs::write(dir.join("setup.cfg"), "size   = 3\n").unwrap();
+    std::fs::write(dir.join("game.fen"), "size   = 3\n").unwrap();
+    for args in [&["fmt", "game.fen", "setup.cfg"][..], &["fmt", "--check", "setup.cfg"]] {
+        let output = fennec_in(&dir, args, "").unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let said = "error: `setup.cfg` isn't a Fennec file, which ends in `.fen`, so nothing was formatted\n";
+        assert_eq!(text(&output.stderr), said);
+    }
+    let script = "def main():\n\tpass\n";
+    std::fs::write(dir.join("tool.py"), script).unwrap();
+    let output = fennec_in(&dir, &["fix", "tool.py"], "").unwrap();
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).starts_with("error: `tool.py` isn't a Fennec file"));
+    assert_eq!(text(&output.stdout), "");
+    assert_eq!(std::fs::read_to_string(dir.join("tool.py")).unwrap(), script);
+    for file in ["setup.cfg", "game.fen"] {
+        assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "size   = 3\n");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `--help` after a command, or `fennec help <command>`, is that command's usage, and no failure:
@@ -6360,6 +6397,37 @@ fn a_mistake_in_a_kit_next_door_says_how_to_fix_it() {
     assert!(!said.contains("Move its pin"), "{said}");
     assert!(!fennec("fix").status.success());
     assert_eq!(std::fs::read_to_string(dir.join("wire/src/lib.fen")).unwrap(), wire);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A lint in a kit this one depends on is for that kit to act on: nothing here shows it, and
+/// `fennec fix` makes this kit's own alone.
+#[test]
+fn a_lint_in_a_kit_this_one_depends_on_is_left_to_it() {
+    let dir = scratch("dependency_lint").unwrap();
+    let helper = "export def many(count: int) -> bool:\n    return not count == 1\n";
+    write_kit(&dir.join("helper"), "helper", "", &[("lib.fen", helper)]).unwrap();
+    let main = "import helper\n\ndef main(stdout: Stdout):\n    \
+                if not len(\"ab\") == 1: stdout.print(helper.many(2))\n";
+    let app = dir.join("app");
+    let needs = "[dependencies]\nhelper = { path = \"../helper\" }\n";
+    write_kit(&app, "app", needs, &[("main.fen", main)]).unwrap();
+    let fennec = |command: &str| {
+        crate::executables::fennec_command()
+            .arg(command)
+            .current_dir(&app)
+            .env("FENNEC_HOME", dir.join("home"))
+            .output()
+            .unwrap()
+    };
+    let said = text(&fennec("lint").stderr);
+    assert!(said.contains("1 lint, which `fennec fix` can fix"), "{said}");
+    assert!(!said.contains("return not count"), "{said}");
+    let fixed = fennec("fix");
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    let written = std::fs::read_to_string(app.join("src/main.fen")).unwrap();
+    assert_eq!(written, main.replace("not len(\"ab\") == 1", "len(\"ab\") != 1"));
+    assert_eq!(std::fs::read_to_string(dir.join("helper/src/lib.fen")).unwrap(), helper);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

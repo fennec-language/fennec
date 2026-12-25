@@ -555,7 +555,7 @@ pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&Named>) -> Diagno
         Hole::Unpacked(_) => ("can't tell what these names hold", named("pairs", "list[(str, int)] = []")),
         Hole::TypeParam(name) => {
             return Diagnostic::new(format!("can't tell what `{name}` is in this call"), span)
-                .with_help("pass values that show it, or write the type where the result is named");
+                .with_help("write the type in brackets after the name, as `loaded[int](...)`, or pass values that show it");
         }
     };
     Diagnostic::new(message, span).with_help(help)

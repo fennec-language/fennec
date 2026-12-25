@@ -244,6 +244,19 @@ fn made(near: &Near<'_>, expected: &str) -> Habit {
             format!("write `[{name}: Ordered]`, with the interface it fits"),
         ),
         (_, _, "extends" | "implements") if expected == "`:`" => (NOT_MADE_FROM, HOLDS_OTHERS.to_owned()),
+        (_, ":", case) if expected == "an indented block" && near.line == "enum" && is_word(case) => (
+            "each case of an enum goes on a line of its own",
+            format!(
+                "put `{case}` under the `enum` line, 4 spaces further in, and each other case under that"
+            ),
+        ),
+        ("fails", first, ",") if near.line == "def" => (
+            "the errors a function can fail with have `|` between them",
+            format!("write `fails {first} | {}`", if near.next.is_empty() { "SaveError" } else { near.next }),
+        ),
+        ("test", ":", "") if near.line == "test" && expected == "a type" => {
+            ("a test has a name, which is text", "write `test \"adds up\":`".to_owned())
+        }
         (_, ":", other) if expected == "an indented block" && is_word(other) && near.next.is_empty() => {
             (NOT_MADE_FROM, HOLDS_OTHERS.to_owned())
         }
@@ -314,6 +327,8 @@ fn in_case(near: &Near<'_>, expected: &str) -> Habit {
     Some((message, help.to_owned()))
 }
 
+const EQUALS: &str = "`=` gives a name its value, and `==` compares";
+
 /// A mark other languages have, where the parser stopped inside it.
 fn mark(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
@@ -368,8 +383,9 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
         ),
         (_, _, "{", _) if expected == "`:`" => braces(),
         (_, _, "=", _) if expected == "`:`" && matches!(near.line, "if" | "elif" | "while" | "match") => {
-            ("`=` gives a name its value, and `==` compares".to_owned(), "write `==`, as `if count == 3:`")
+            (EQUALS.to_owned(), "write `==`, as `if count == 3:`")
         }
+        (_, _, "=", _) if near.line == "assert" => (EQUALS.to_owned(), "write `==`, as `assert count == 3`"),
         (_, _, "as", _) if line_ends => (
             "a value isn't made another type with `as`".to_owned(),
             "write the type as a call, as `float(count)`",
@@ -415,6 +431,9 @@ fn declared(near: &Near<'_>, named: &str) -> Habit {
         "impl" => format!("a type's methods go under its fields in its `struct`: to add some elsewhere, write `extend {named}:`"),
         "public" | "private" | "protected" => {
             "take it out: `export` before a top-level name shows it to other kits, and a field or method whose name starts with `_` is private to its file".to_owned()
+        }
+        "alias" | "typedef" => {
+            "write `type`, as `type Names = list[str]`, at the left edge of the file".to_owned()
         }
         "namespace" | "package" | "module" => "take it out: a file's own name is what others import it by".to_owned(),
         "use" | "using" | "include" | "require" => {

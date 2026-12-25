@@ -97,6 +97,13 @@ def main(stdout: Stdout):
     shelf.front.tidy()
     show(stdout, shelf.front)
 
+    # In an optional and one of three, where what's left is two.
+    mut kept: (int | str | Coin)? = "box"
+    for _ in range(2):
+        if kept is not None and kept is not Coin:
+            shorten(ref kept)
+        stdout.print(kept)
+
     # Beside one that changes another field of the same value.
     mut bag = Bag("seeds", [5, 6])
     for _ in range(3):
@@ -111,6 +118,16 @@ def main(stdout: Stdout):
         found = ("four", 4)
         drop(ref found)
     stdout.print(found)
+
+    # Pairs in a dict and in a list, read again once they've been given another.
+    mut by_name: dict[str, (str | Coin, int)] = {"a": ("x", 1), "b": (Coin(2), 2)}
+    for name, ref each in by_name.items():
+        each = (Coin(len(name)), each[1] * 10)
+        stdout.print(name, each, each[0].worth)
+    mut in_order: list[(str | Coin, int)] = [("y", 3)]
+    ref first = in_order[0]
+    first = ("z" + str(first[1]), 4)
+    stdout.print(first, first[0].upper(), in_order, by_name)
 
     # A pair known to hold a `str`, where its type says `str | Coin`.
     mut pair: (str | Coin, list[int]) = ("first", [1])

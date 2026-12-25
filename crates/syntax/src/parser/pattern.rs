@@ -234,7 +234,14 @@ impl Parser {
                     matches!(self.peek(), Tok::Name(_)) && matches!(self.peek_at(1), Tok::P(Punct::Assign));
                 if !args.is_empty() && named == fields.is_empty() {
                     let message = "a pattern names every field it matches, or none of them";
-                    return Err(Diagnostic::new(message, start));
+                    let help = match self.peek() {
+                        Tok::Name(name) if named => {
+                            format!("take `{name}=` off, or name the fields before it too")
+                        }
+                        Tok::Name(name) if name != "_" => format!("name this one too, as `{name}={name}`"),
+                        _ => "name this one too, as `size=_`".to_owned(),
+                    };
+                    return Err(Diagnostic::new(message, start).with_help(help));
                 }
                 if named {
                     let field = self.name("a field")?;

@@ -519,7 +519,8 @@ impl Lowering<'_> {
         let read = self.ty(expr)?;
         let held = self.type_at(object.span);
         // An item a `ref` name stands for, which a check has shown holds a value or one member of
-        // its union, is read as it's held, then as what it's known to be.
+        // its union, or which was given a tuple of narrower items than its own, is read as it's
+        // held, then as what it's known to be.
         let known = self.item_held(held.as_ref(), index).filter(|item| *item != read);
         let ty = known.clone().unwrap_or_else(|| read.clone());
         let item = self.get_item(expr, (object, index), held.as_ref(), &ty)?;
@@ -543,7 +544,8 @@ impl Lowering<'_> {
             _ => return None,
         };
         let item = self.held(&item)?;
-        matches!(item, Type::Optional(_) | Type::Union(_) | Type::Errors(_)).then_some(item)
+        let narrows = matches!(item, Type::Optional(_) | Type::Union(_) | Type::Errors(_) | Type::Tuple(_));
+        narrows.then_some(item)
     }
 
     /// `object[index]`, an item held as `ty` by an object of type `held`.

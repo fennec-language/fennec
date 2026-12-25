@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, Span};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Span};
 
 use crate::checker::Checker;
 use crate::function::FnCx;
@@ -60,6 +60,23 @@ impl FnCx<'_> {
         } else if self.fits_bound(ty, WRITES).is_ok() {
             self.checker.native_json_bodies.insert((at.start, at.end));
         }
+    }
+
+    /// Tells `json.loads(Settings, text)`, with the type among the arguments, and gives the rest
+    /// of them back.
+    pub(crate) fn loads_with_type<'a>(&mut self, callee: &Expr, args: &'a [Arg]) -> Option<&'a [Arg]> {
+        let [first, rest @ ..] = args else { return None };
+        let name = self.loads(callee)?;
+        let named =
+            if let ExprKind::Index { object, .. } = &first.value.kind { object } else { &first.value };
+        let built_in =
+            matches!(&named.kind, ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set"));
+        if !built_in && self.as_type_name(named).is_none() {
+            return None;
+        }
+        let type_name = fennec_syntax::short_text(&first.value)?;
+        self.error(type_in_brackets(&name, &type_name, rest, first.value.span));
+        Some(rest)
     }
 
     /// `json.loads[T](text)`: the text read as a `T`, or a `ParseError`.
@@ -158,7 +175,7 @@ impl FnCx<'_> {
         if !kept || self.checker.program.method(name, method).is_some() {
             return Ok(());
         }
-        let what = format!("a `{name}`, not saved by the standard library yet");
+        let what = format!("{}, not saved by the standard library yet", crate::types::a_named(name));
         Err(Diagnostic::new(cant_hold(format, field, &what), span)
             .with_help("save what it's made from, and make it again from that"))
     }
@@ -223,7 +240,7 @@ impl FnCx<'_> {
             return Some(Diagnostic::new(cant_hold(format, field, "a set"), span).with_help(help));
         }
         self.checker.program.is_shared(ty).then(|| {
-            let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
+            let what = crate::types::a_named(&ty.source().unwrap_or_else(|| ty.kind()));
             Diagnostic::new(cant_hold(format, field, &what), span)
                 .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there")
         })
@@ -240,7 +257,7 @@ impl FnCx<'_> {
         (span, field, loading): (Span, Option<&str>, bool),
         seen: &mut Vec<String>,
     ) -> Result<(), Diagnostic> {
-        let cannot = |what: &Type| Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
+        let cannot = |what: &Type| cannot_hold(format, field, what, span);
         if let Some(refused) = self.never_held(format, ty, (span, field)) {
             return Err(refused);
         }
@@ -427,6 +444,17 @@ fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     }
 }
 
+/// The error that a format can't hold a value of type `what`. A function in a field can be left out.
+fn cannot_hold(format: &str, field: Option<&str>, what: &Type, span: Span) -> Diagnostic {
+    let said = Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
+    match (what, field) {
+        (Type::Function(_) | Type::Arrow(..), Some(_)) => {
+            said.with_help("write `@skip` above the field and give it a default, to leave it out")
+        }
+        _ => said,
+    }
+}
+
 /// Whether a TOML document of `ty` would have to write a `None` anywhere but as a field's whole
 /// value, whose key is then left out, as `toml.loads` reads a missing key as `None`. TOML has no
 /// None to write in a list, a dict's value, a tuple or an optional of an optional.
@@ -467,6 +495,14 @@ fn toml_none(at: Span) -> Diagnostic {
     Diagnostic::new("TOML has no None, so it can write one only as a field's value", at).with_help(
         "a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one",
     )
+}
+
+/// `json.loads(Settings, text)`: the type goes in brackets, as an index does.
+fn type_in_brackets(name: &str, type_name: &str, rest: &[Arg], span: Span) -> Diagnostic {
+    let text = rest.first().and_then(|arg| fennec_syntax::short_text(&arg.value));
+    let text = text.unwrap_or_else(|| "text".to_owned());
+    Diagnostic::new(format!("`{name}` takes the type to read in brackets"), span)
+        .with_help(format!("write `{name}[{type_name}]({text})`"))
 }
 
 /// `json.dumps(value)`, `toml.dumps(value)`, and `loads` called without a type.

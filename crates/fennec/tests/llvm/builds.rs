@@ -239,6 +239,51 @@ fn a_trace_counts_what_a_plain_build_counts() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A program started with its standard files closed, as by `program >&-`, keeps what it prints out
+/// of the files it writes: the system gives the next file opened the lowest number that's free, and
+/// with nothing in standard output's place that was the first file the program made.
+#[cfg(unix)]
+#[test]
+fn a_closed_standard_file_never_becomes_one_the_program_opens() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("closed_standard_files")?;
+    let program = dir.join("prints.fen");
+    std::fs::write(
+        &program,
+        "def main(stdin: Stdin, stdout: Stdout, stderr: Stderr, fs: Fs) fails IoError:
+    with fs.create(\"first.txt\")? as first, fs.create(\"second.txt\")? as second:
+        stdout.print(\"printed\", stdin.read_line()?)
+        stderr.write_line(\"an error\")?
+        first.write(\"one\\n\")?
+        second.write(\"two\\n\")?
+",
+    )?;
+    let executable = dir.join("prints");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for (closed, out, err) in [
+        (">&-", "", "an error\n"),
+        ("2>&-", "printed None\n", ""),
+        ("<&-", "printed None\n", "an error\n"),
+        ("<&- >&- 2>&-", "", ""),
+    ] {
+        let ran = Command::new("sh")
+            .args(["-c", &format!("exec \"$0\" {closed}")])
+            .arg(&executable)
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .output_before(FENNEC_DEADLINE)?;
+        let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success(), "{closed}: {}", ran.status);
+        assert_eq!((&*said.0, &*said.1), (out, err), "{closed}");
+        assert_eq!(std::fs::read_to_string(dir.join("first.txt"))?, "one\n", "{closed}");
+        assert_eq!(std::fs::read_to_string(dir.join("second.txt"))?, "two\n", "{closed}");
+    }
+    Ok(())
+}
+
 /// A program given `Signals` catches SIGTERM, SIGINT and SIGHUP, so it can finish what it's doing:
 /// it sees `stopping()` turn true, says so and exits 0. A second signal, once a stop's been asked
 /// for, ends it at once, as it would have without Fennec, so a stuck program can still be stopped.

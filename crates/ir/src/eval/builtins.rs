@@ -122,6 +122,7 @@ pub(super) fn call(machine: &mut Machine<'_>, name: &str, args: &mut [Value], sp
         ("set.contains", [Value::Set(items), key]) => Value::Bool(items.contains(key)),
         ("list.contains", [Value::List(items), item]) => Value::Bool(items.contains(item)),
         ("dict.keys" | "keys", [Value::Dict(pairs)]) => Value::list(pairs.keys().cloned().collect()),
+        ("dict.keys", [Value::Set(items)]) => Value::list(items.keys().cloned().collect()),
         ("dict.values" | "values", [Value::Dict(pairs)]) => {
             Value::list(pairs.pairs.iter().map(|(_, value)| value.clone()).collect())
         }

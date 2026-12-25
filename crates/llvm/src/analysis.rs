@@ -5122,7 +5122,8 @@ fn local_of(operand: &Operand) -> Option<usize> {
 }
 
 /// Whether nothing changes a map from where a walk of it is asked for, on any way from there to
-/// where the walk reads it, round its loop included.
+/// where the walk reads it, round its loop included. A way that asks for the walk again starts it
+/// over, so what an outer loop changes between two walks is nothing to either.
 fn walk_leaves_alone(function: &Function, made: LocalId, map: LocalId, read_at: usize) -> bool {
     // Where the walk is asked for: each block that does, with the place after it there.
     let mut after = Vec::new();
@@ -5157,7 +5158,12 @@ fn walk_leaves_alone(function: &Function, made: LocalId, map: LocalId, read_at: 
             .get(at)
             .map_or_else(Vec::new, |block| block.end.targets().iter().map(|next| next.0).collect())
     };
-    let backward = |at: usize| before.get(&at).cloned().unwrap_or_default();
+    let backward = |at: usize| {
+        if at == start && read_at != start {
+            return Vec::new();
+        }
+        before.get(&at).cloned().unwrap_or_default()
+    };
     let from_start = reach(start, &forward);
     let to_read = reach(read_at, &backward);
     let changes = |inst: &InstKind| {

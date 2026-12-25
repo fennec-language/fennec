@@ -248,10 +248,17 @@ fn builtins_check_what_they_are_given() {
             "`sum` of `str` needs a starting value: sum(..., start=\"\") @ sum([\"a\"])",
             "a str has no method `abs` @ abs(\"a\")",
             "`int` converts a number, not a list[int] @ [1]",
-            "`range` takes one to three ints @ range(1.5)",
-            "`round` takes a number, but this is a float @ round(1.5, \"a\")",
+            "`range`'s argument should be an int, but this is a float @ 1.5",
+            "how many digits `round` keeps should be an int, but this is a str @ round(1.5, \"a\")",
         ]
     );
+    // An f32 or a u8 is a number: it was told to pass one.
+    for (made, call, ty) in [("f32(1.5)", "round", "an f32"), ("u8(3)", "round", "a u8")] {
+        assert_eq!(
+            in_main(&format!("small = {made}\nstdout.print({call}(small))")),
+            [format!("`{call}` takes a float or an int, but this is {ty} @ {call}(small)")]
+        );
+    }
     assert_eq!(
         in_main("stdout.print(copy(1, n=2))"),
         ["`copy` with fields copies a struct, but this is an int @ 1"]
@@ -598,6 +605,7 @@ fn a_format_can_start_with_a_width() {
             "Fennec has no format `x` @ n",
             "a format is an optional width, as `<12`, `>8` or `02`, then `,` for thousands separators, then `.N` for N decimal places, then `f` or `d`: like `{name:<12}`, `{x:>8.2f}` or `{n:,}`",
         ),
+        ("n:.1%", "Fennec has no format `.1%` @ n", "a percent is worked out, as `{share * 100:.1f}%`"),
     ] {
         assert_eq!(wrong(spec), [said, help], "{spec}");
     }

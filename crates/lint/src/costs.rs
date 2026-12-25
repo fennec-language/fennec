@@ -4,7 +4,7 @@
 //! never fail `fennec lint`, but whoever is looking at a hot path wants every one, with where it
 //! runs.
 
-use fennec_ir::{Cost, Finding, HotReach, Shared, is_copy_of, shown_name};
+use fennec_ir::{Cost, Finding, HotReach, Shared, is_copy_of, shown_name, shown_value};
 use fennec_syntax::Diagnostic;
 
 use crate::Lint;
@@ -90,9 +90,11 @@ pub(crate) fn hot(findings: &[Finding], reach: &HotReach) -> Vec<Diagnostic> {
 fn problem(finding: &Finding) -> Option<Diagnostic> {
     let Cost::Copy { value, why } = &finding.cost else { return None };
     let (because, later) = match why {
-        Shared::HeldBy { name, later } => (format!("`{name}` still holds it and is used again"), *later),
+        Shared::HeldBy { name, later } => {
+            (format!("{} still holds it and is used again", shown_value(name)), *later)
+        }
         Shared::PutInto { container, later } => {
-            (format!("it was put into `{container}`, which is used again"), *later)
+            (format!("it was put into {}, which is used again", shown_value(container)), *later)
         }
         Shared::Caller => ("the caller still holds it".to_owned(), None),
     };
@@ -102,8 +104,9 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
         }
         _ => "each time round the loop".to_owned(),
     };
-    let message = format!("`{value}` is copied {when}, since {because}");
-    let help = format!("to change it where it is, stop holding `{value}` elsewhere before this changes it");
+    let value = shown_value(value);
+    let message = format!("{value} is copied {when}, since {because}");
+    let help = format!("to change it where it is, stop holding {value} elsewhere before this changes it");
     let diagnostic = Diagnostic::new(message, finding.span).with_help(help);
     Some(match later {
         Some(later) => diagnostic.also_at(later),
@@ -113,7 +116,7 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use fennec_ir::{Cost, Finding};
+    use fennec_ir::{Cost, Finding, Shared};
     use fennec_syntax::Span;
 
     /// A hint names the function that calls it from a loop as it's written, not as the copy the
@@ -131,5 +134,29 @@ mod tests {
         let hints = super::of(&[finding]);
         let said = hints.iter().filter_map(|hint| hint.diagnostic.help.as_deref()).collect::<Vec<_>>();
         assert_eq!(said, ["this runs each time `plays` calls it from a loop"]);
+    }
+
+    /// A copy says which loop makes it again and again: the one it's in, or its caller's.
+    #[test]
+    fn a_copy_says_whose_loop_it_is_in() {
+        let said = |loops: usize, caller: Option<&str>| {
+            let why = Shared::HeldBy { name: "before".to_owned(), later: None };
+            let finding = Finding {
+                function: "adds".to_owned(),
+                span: Span::new(0, 1),
+                cost: Cost::Copy { value: "names".to_owned(), why },
+                loops,
+                called_from_loop: caller.map(str::to_owned),
+                every_time: true,
+            };
+            super::problem(&finding).map(|problem| problem.message).unwrap_or_default()
+        };
+        let since = "since `before` still holds it and is used again";
+        assert_eq!(said(1, None), format!("`names` is copied each time round the loop, {since}"));
+        assert_eq!(said(1, Some("plays")), format!("`names` is copied each time round the loop, {since}"));
+        assert_eq!(
+            said(0, Some("plays[int]")),
+            format!("`names` is copied each time a loop in `plays` gets here, {since}")
+        );
     }
 }

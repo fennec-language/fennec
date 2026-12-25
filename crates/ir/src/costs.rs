@@ -75,13 +75,15 @@ impl Finding {
     pub fn message(&self) -> String {
         match &self.cost {
             Cost::Copy { value, why: Shared::HeldBy { name, .. } } => {
-                format!("`{value}` is copied here, since `{name}` still holds it and is used again")
+                let (value, name) = (shown_value(value), shown_value(name));
+                format!("{value} is copied here, since {name} still holds it and is used again")
             }
             Cost::Copy { value, why: Shared::PutInto { container, .. } } => {
-                format!("`{value}` is copied here, since it was put into `{container}`, which is used again")
+                let (value, container) = (shown_value(value), shown_value(container));
+                format!("{value} is copied here, since it was put into {container}, which is used again")
             }
             Cost::Copy { value, why: Shared::Caller } => {
-                format!("`{value}` is copied here, since the caller still holds it")
+                format!("{} is copied here, since the caller still holds it", shown_value(value))
             }
             Cost::Allocation { what } => format!("{what} may allocate"),
         }
@@ -189,6 +191,22 @@ pub fn shown_name(name: &str) -> String {
     let written = name.get(..types).unwrap_or(name);
     fennec_syntax::rename::shown_key(written).replace(fennec_syntax::KIT_MARK, ".")
 }
+
+/// A value as a message says it: its name as the program writes it, in backticks, or a few words
+/// for one the program gives no name, as what a generator in brackets goes over.
+#[must_use]
+pub fn shown_value(name: &str) -> String {
+    if name.starts_with("\0source") {
+        "a generator".to_owned()
+    } else if name.starts_with('\0') || name.starts_with(UNNAMED) {
+        UNNAMED.to_owned()
+    } else {
+        format!("`{name}`")
+    }
+}
+
+/// What a value with no name is called.
+const UNNAMED: &str = "a value";
 
 /// Whether a function is the program's rather than the standard library's: some of it is the
 /// program's own text. A `with` the program writes takes in the standard library's code for its

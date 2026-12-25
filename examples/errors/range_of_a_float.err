@@ -1,7 +1,7 @@
-error: `range` takes one to three ints
- --> examples/errors/range_of_a_float.fen:2:17
+error: `range`'s argument should be an int, but this is a float
+ --> examples/errors/range_of_a_float.fen:2:23
   |
 2 |     for step in range(2.5):
-  |                 ^^^^^^^^^^
+  |                       ^^^
   |
-  = help: give it ints, as `range(10)`, `range(2, 10)` or `range(0, 10, 2)`
+  = help: convert it with int(...), round(...) or math.floor(...)

@@ -370,7 +370,7 @@ fn written_return_types_are_checked() {
     );
     assert_eq!(
         helps("def a(n: shared int) -> int:\n    return n\n"),
-        ["read what it holds in a `lock`, as `lock scores:` with `scores.best` under it"]
+        ["write `lock n:` around this to read it, or `lock ref n:` to change it"]
     );
 }
 

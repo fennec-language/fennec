@@ -53,11 +53,7 @@ impl Program {
         }
         for bound in extension.generics.iter().flat_map(|generic| &generic.bounds) {
             if !self.is_interface(&bound.name) {
-                self.problems.push(
-                    Diagnostic::new(format!("`{}` isn't an interface", bound.name), bound.span).with_help(
-                        "a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`",
-                    ),
-                );
+                self.problems.push(crate::program::not_an_interface(&bound.name, bound.span));
             }
         }
         for method in &extension.methods {
@@ -228,7 +224,7 @@ fn operator_right(method: &FnDef) -> Option<String> {
 /// An extension of a type that isn't one of the program's own.
 fn not_own(name: &str, why: &str, extension: &Extension) -> Diagnostic {
     Diagnostic::new(format!("`{name}` {why}, so it can't be extended"), extension.span).with_help(format!(
-        "an extension adds methods to one of this kit's own types; write a function that takes a `{name}` instead"
+        "an extension adds methods to one of this kit's own types; write a function with a parameter of type `{name}` instead"
     ))
 }
 

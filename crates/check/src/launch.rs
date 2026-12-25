@@ -74,11 +74,7 @@ impl FnCx<'_> {
         let Some((task, sized)) = self.launch_options(args, span) else { return Type::Unknown };
         let ExprKind::Lambda { params, body } = &task.kind else {
             self.expr(task);
-            self.error(
-                Diagnostic::new("`launch` takes an arrow: the call you'd write anyway", task.span).with_help(
-                    "write `() => work(...)`, or `(inbox) => work(inbox, ...)` for a task with an inbox",
-                ),
-            );
+            self.error(not_an_arrow(task));
             return Type::Unknown;
         };
         if params.len() > 1 {
@@ -658,5 +654,23 @@ impl crate::checker::Checker {
             }
             _ => false,
         }
+    }
+}
+
+/// What `launch(work(job))` and `launch(work)` are told: the task is an arrow, which makes the call.
+fn not_an_arrow(task: &Expr) -> Diagnostic {
+    let problem = Diagnostic::new("`launch` takes an arrow: the call you'd write anyway", task.span);
+    let written = fennec_syntax::short_text(task);
+    match (&task.kind, written) {
+        (ExprKind::Call { .. }, Some(call)) => {
+            let start = Span { start: task.span.start, end: task.span.start };
+            problem.with_hint(format!("write `with launch(() => {call})?:`"), start, "() => ")
+        }
+        (ExprKind::Name(_) | ExprKind::Attr { .. }, Some(name)) => problem.with_help(format!(
+            "write the call, as `with launch(() => {name}(...))?:`, or `(inbox) => {name}(inbox, ...)` for a task with an inbox"
+        )),
+        _ => problem.with_help(
+            "write `() => work(...)`, or `(inbox) => work(inbox, ...)` for a task with an inbox",
+        ),
     }
 }

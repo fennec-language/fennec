@@ -421,6 +421,10 @@ fn syntax_errors_are_reported_not_formatted() {
 #[test]
 fn files_always_use_line_feeds() {
     check("def f():\r\n  pass\r\n", "def f():\n    pass\n");
+    check(
+        "def f():\r\n    x = \"\"\"\r\n        a\r\n\r\n        \"\"\"\r\n",
+        "def f():\n    x = \"\"\"\n        a\n\n        \"\"\"\n",
+    );
 }
 
 #[test]

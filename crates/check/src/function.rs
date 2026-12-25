@@ -686,6 +686,12 @@ impl<'c> FnCx<'c> {
             crate::messages::might_be_none(span)
         } else if matches!(actual, Type::Result(..)) {
             crate::messages::unhandled_result(span)
+        } else if self.checker.is_error_type(&actual) {
+            let shown = crate::types::a(&actual);
+            Diagnostic::new(format!("`{}` gives back {shown}, which is a failure", self.name), span)
+                .with_help(
+                    "write `fail` where `return` is: a failure goes out by `fail`, as `fail Missing()`",
+                )
         } else if empty_dict_for_a_set(declared, &actual) {
             empty_dict_where_a_set_goes(declared, span)
         } else {
@@ -1295,6 +1301,10 @@ impl<'c> FnCx<'c> {
             crossed |= scope.barrier;
         }
         let Some(binding) = found else { return not_mut(name, span, None) };
+        if crate::lock::held(&binding.ty).is_some() {
+            return Diagnostic::new(format!("`{name}` is `shared`, so it's changed inside a `lock`"), span)
+                .with_help(format!("write `lock ref {name}:` around this"));
+        }
         if crossed && self.kept_generators > 0 {
             let message =
                 format!("a generator kept for later can't change `{name}`, which is defined outside it");
@@ -1344,7 +1354,9 @@ impl<'c> FnCx<'c> {
                     _ => format!("loop with `for ref {name} in ...` to change each item"),
                 }
             }
-            Origin::Locked => format!("it's locked to read: lock it to write with `as ref {name}`"),
+            Origin::Locked => {
+                format!("it's locked to read: write `ref {name}` where it's locked, to change it")
+            }
             Origin::Local | Origin::Captured => return not_mut(name, span, binding.mut_at),
         };
         Diagnostic::new(format!("`{name}` isn't `ref`"), span).with_help(help)

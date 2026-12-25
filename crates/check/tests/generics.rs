@@ -110,7 +110,9 @@ fn values_of_a_type_parameter_can_do_only_what_its_bounds_say() {
     );
     assert_eq!(
         helps(&format!("{SHAPES}\ndef unbound[T](value: T):\n    value.area()\n")),
-        ["bind `T` to an interface that has it, like `T: HasLength`"]
+        [
+            "`T` could be any type: write `T: HasArea`, with an `interface HasArea:` that has a `def area(self)`"
+        ]
     );
 }
 
@@ -152,7 +154,10 @@ fn calls_check_their_types_fit_the_bounds() {
     );
     let program =
         "def total[T: Shape](shapes: list[T]):\n    0\n\ndef main(stdout: Stdout):\n    total([1])\n";
-    assert_eq!(helps(&format!("{SHAPES}\n{program}")), ["give an int the method `def area(self) -> float`"]);
+    assert_eq!(
+        helps(&format!("{SHAPES}\n{program}")),
+        ["pass a type that has it, as one of your own with `def area(self) -> float`"]
+    );
 }
 
 #[test]
@@ -1567,4 +1572,135 @@ fn a_type_parameter_that_could_be_anything_is_named_with_its_bound() {
             "write `T: Serializable` where `T` is declared",
         ]
     );
+}
+
+/// A value of a type parameter where only some types go is told to be given one of them, and not to
+/// convert it, or to define an operator for what it's met with.
+#[test]
+fn a_value_of_any_type_where_only_some_go_is_told_to_say_which() {
+    let program = |line: &str| {
+        format!(
+            "
+def twice(count: int) -> int:
+    return count * 2
+
+def count_of[T](value: T) -> int:
+    return len(f\"{{value}}\")
+
+def run[T](thing: T, held: T, stdout: Stdout):
+    texts = [\"a\", \"b\"]
+    {line}
+    stdout.print(texts, thing, held)
+
+def main(stdout: Stdout):
+    run(1, 2, stdout)
+"
+        )
+    };
+    let write = |shown: &str| {
+        format!("`T` could be any type: where only some go, write the one it has to be, as `{shown}`")
+    };
+    for (line, shown) in [
+        ("stdout.print(thing + 1)", "thing: int"),
+        ("stdout.print(1 | thing)", "thing: int"),
+        ("stdout.print(-thing)", "thing: int"),
+        ("stdout.print(0 < thing)", "thing: int"),
+        ("stdout.print(twice(thing))", "thing: int"),
+        ("stdout.print(twice(2) + twice(1) - held)", "held: int"),
+        ("stdout.print(max(thing, 2))", "thing: int"),
+        ("stdout.print(texts[thing])", "thing: int"),
+        ("stdout.print(float(thing))", "thing: int"),
+        ("if thing: stdout.print(1)", "thing: bool"),
+        ("stdout.print(not thing)", "thing: bool"),
+        ("for item in thing: stdout.print(item)", "thing: list[T]"),
+        ("stdout.print(thing[0])", "thing: list[T]"),
+        ("stdout.print(\"a\" in thing)", "thing: list[T]"),
+        ("stdout.print(\", \".join(thing))", "thing: list[str]"),
+    ] {
+        assert_eq!(helps(&program(line)), [write(shown)], "{line}");
+    }
+    // The one that's met, not the one a call beside it is given.
+    assert_eq!(helps(&program("stdout.print(count_of(thing) + held)")), [write("held: int")]);
+}
+
+/// A `Secret` where what it holds goes is told how that's read, wherever it is, and never to be shown
+/// in an f-string, which is refused.
+#[test]
+fn a_secret_where_what_it_holds_goes_is_told_how_to_read_it() {
+    let program = |line: &str| {
+        format!(
+            "
+from std.crypto import Secret
+
+def twice(count: int) -> int:
+    return count * 2
+
+def run(pin: Secret[int], word: Secret[str], stdout: Stdout):
+    texts = [\"a\", \"b\"]
+    {line}
+    stdout.print(texts)
+
+def main(stdout: Stdout):
+    run(Secret.of(1), Secret.of(\"a\"), stdout)
+"
+        )
+    };
+    let read = |name: &str| {
+        format!("write `{name}.expose_secret()` for what the `Secret` holds, where you mean to read it")
+    };
+    for (line, name) in [
+        ("stdout.print(pin + 1)", "pin"),
+        ("stdout.print(\"a\" + word)", "word"),
+        ("stdout.print(pin < 1)", "pin"),
+        ("stdout.print(twice(pin))", "pin"),
+        ("stdout.print(texts[pin])", "pin"),
+        ("stdout.print(word[0])", "word"),
+        ("stdout.print(word in texts)", "word"),
+        ("for letter in word: stdout.print(letter)", "word"),
+        ("stdout.print(sorted(texts, key=text => pin))", "pin"),
+    ] {
+        assert_eq!(helps(&program(line)), [read(name)], "{line}");
+    }
+    for line in ["stdout.print(word == \"a\")", "run(pin, \"a\", stdout)"] {
+        assert_eq!(helps(&program(line)), ["make a `Secret` of it, as `Secret.of(text)`"], "{line}");
+    }
+    assert_eq!(
+        helps(&program("_ = copy(pin, value=2)")),
+        ["`Secret` has no fields a program can change: make a new one instead"]
+    );
+}
+
+/// Type parameters written as another language does, or used for more than any type can do.
+#[test]
+fn a_mistake_with_a_type_parameter_says_what_to_write() {
+    let main = "\ndef main(stdout: Stdout):\n    stdout.print(1)\n";
+    let declare = "a type parameter is declared in brackets after the name, as `def first[T](...)` or `struct Pile[T]:`";
+    let number =
+        "write `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`";
+    for (declared, help) in [
+        ("def first(item: T):\n    pass", declare),
+        ("def add[T](one: T, two: T) -> T:\n    return one + two", number),
+        (
+            "def add[T: int | float](one: T) -> T:\n    return one",
+            "say what its values do instead: `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`",
+        ),
+        (
+            "def made[T]() -> list[T]:\n    return [T()]",
+            "take one, or a function that makes one, as `make: () -> T`",
+        ),
+        (
+            "def first[T](item: T) -> T:\n    return item\n\ndef used() -> int:\n    return first<int>(1)",
+            "write `first[int](...)`",
+        ),
+        (
+            "struct Pile[T]:\n    items: list[T]\n\ndef used():\n    pile = Pile(items=[])\n    _ = pile",
+            "write the types it takes in brackets, as `Pile[int](...)`",
+        ),
+        (
+            "T = TypeVar(1)",
+            "a type parameter is declared in brackets where it's used, as `def first[T](items: list[T]) -> T:`",
+        ),
+    ] {
+        assert_eq!(helps(&format!("{declared}\n{main}")), [help], "{declared}");
+    }
 }

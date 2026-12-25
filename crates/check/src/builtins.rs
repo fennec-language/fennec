@@ -1294,11 +1294,10 @@ impl FnCx<'_> {
                 Type::result(self.checker.fresh(span, Hole::ErrValue), first)
             }
             "range" => {
-                if !types.iter().all(|ty| self.checker.fits(&Type::Int, ty)) {
-                    self.error(
-                        Diagnostic::new("`range` takes one to three ints", span)
-                            .with_help("give it ints, as `range(10)`, `range(2, 10)` or `range(0, 10, 2)`"),
-                    );
+                for (ty, at) in plain {
+                    if !self.checker.fits(&Type::Int, ty) {
+                        self.error(mismatch("`range`'s argument", &Type::Int, ty, *at));
+                    }
                 }
                 Type::list(Type::Int)
             }
@@ -1425,10 +1424,20 @@ impl FnCx<'_> {
             return first;
         }
         let number = matches!(first, Type::Int | Type::Float | Type::Unknown);
-        let digits = types.get(1).is_none_or(|digits| self.checker.fits(&Type::Int, digits));
-        if !number || !digits {
-            let message = format!("`{name}` takes a number, but this is {}", a(&first));
-            let help = if first == Type::Str {
+        if number
+            && let Some(digits) = types.get(1)
+            && !self.checker.fits(&Type::Int, digits)
+        {
+            self.error(mismatch(&format!("how many digits `{name}` keeps"), &Type::Int, digits, span));
+        }
+        if !number {
+            // An f32 or a u8 is a number, so what's said is the two kinds that go here.
+            let sized = matches!(self.checker.settled(&first), Type::Sized(_));
+            let takes = if sized { "a float or an int" } else { "a number" };
+            let message = format!("`{name}` takes {takes}, but this is {}", a(&first));
+            let help = if sized {
+                format!("make it a float first, as `{name}(float(x))`")
+            } else if first == Type::Str {
                 format!("read the text as a number with `float.parse`, as `{name}(float.parse(text)?)`")
             } else {
                 format!("pass a number, as `{name}(2.5)`")
@@ -1593,6 +1602,10 @@ impl FnCx<'_> {
             self.error(crate::messages::might_be_none(copied.value.span));
             ty = (**held).clone();
         }
+        let settled = self.checker.settled(&ty);
+        if self.outside_lock(&copied.value, &settled, copied.value.span) {
+            ty = Type::Unknown;
+        }
         let Some(type_name) = ty.type_name() else {
             for arg in changes {
                 self.arg_value(arg, &[]);
@@ -1625,15 +1638,19 @@ impl FnCx<'_> {
             return None;
         };
         self.private_member(type_name, name, arg.value.span);
-        let fields: Vec<String> = self
-            .checker
-            .program
-            .type_info(type_name)
+        let info = self.checker.program.type_info(type_name);
+        let fields: Vec<String> = info
             .map(|info| info.def.fields.iter().map(|field| field.name.clone()).collect())
             .unwrap_or_default();
         if !fields.contains(name) {
-            let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-            let help = if fields.is_empty() {
+            // What std's own types hold, as a `Secret`'s `_value`, isn't a program's to change.
+            let hidden = |field: &str| info.is_some_and(|info| info.prelude) && field.starts_with('_');
+            let fields: Vec<&str> =
+                fields.iter().map(String::as_str).filter(|field| !hidden(field)).collect();
+            let is_enum = info.is_some_and(|info| !info.def.cases.is_empty());
+            let help = if fields.is_empty() && !is_enum {
+                format!("`{type_name}` has no fields a program can change: make a new one instead")
+            } else if fields.is_empty() {
                 "`copy` changes a struct's fields: `match` an enum's value, and make its case again"
                     .to_owned()
             } else {

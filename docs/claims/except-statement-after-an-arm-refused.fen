@@ -3,5 +3,5 @@ def main(stdout: Stdout):
     found = int.parse("x") except why:
         case InvalidValue(_): 1
         stdout.print("after")
-        # error: expected `case`, found `stdout`
+        # error: each line here starts with `case`
     stdout.print(found)

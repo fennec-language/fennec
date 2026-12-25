@@ -256,8 +256,14 @@ impl FnCx<'_> {
             self.lent_not_given(value, &ty, "gives back");
             self.test_gives_nothing("return", value.span);
         }
-        // A function that says `fails E` returns nothing without an arrow, or fails.
-        let checked = self.declared.clone().or_else(|| self.fails.as_ref().map(|_| Type::Unit));
+        // A function that says `fails E` returns nothing without an arrow, or fails. A plain value
+        // it returns anyway is told once, with the return type to write.
+        let settled = self.checker.settled(&ty);
+        let plain = settled.is_known()
+            && !matches!(settled, Type::None | Type::Result(..))
+            && !self.checker.is_error_type(&settled);
+        let unsaid = self.fails.as_ref().filter(|_| !plain).map(|_| Type::Unit);
+        let checked = self.declared.clone().or(unsaid);
         if let (Some(declared), Some(value)) = (checked, value) {
             match self.returned_failure(value, &ty, &declared) {
                 Some(said) => self.error(said),
@@ -389,8 +395,10 @@ impl FnCx<'_> {
             return;
         }
         // A leading-dot case here is a case of the error the function says it fails with.
-        let ty = match self.fails.clone() {
-            Some(fails) => self.expr_as(error, &fails),
+        let ty = match self.fails.clone().as_ref() {
+            // `fails (Lost)`, a tuple of one, was refused where it's written.
+            Some(Type::Tuple(only)) if let [one] = only.as_slice() => self.expr_as(error, one),
+            Some(fails) => self.expr_as(error, fails),
             None => self.expr(error),
         };
         // A failure leaves every block it's made in, so what a `with` lends can't go in one
@@ -404,8 +412,23 @@ impl FnCx<'_> {
                     format!("`fail` needs an error, but this is {}", article(&ty.kind())),
                     error.span,
                 )
-                .with_help("declare error types with `error`, like `error NotFound:`"),
+                .with_help(self.what_to_fail_with()),
             );
+        }
+    }
+
+    /// What a `fail` of something that's no error should be given: the one the function `fails` with.
+    fn what_to_fail_with(&self) -> String {
+        let says = self.fails.as_ref().and_then(Type::type_name);
+        let Some(info) = says.and_then(|name| self.checker.program.type_info(name)) else {
+            return "declare error types with `error`, like `error NotFound:`".to_owned();
+        };
+        match info.def.cases.first() {
+            Some(case) => format!(
+                "give it a case of what the function `fails` with, as `fail .{}`",
+                crate::messages::with_its_fields(case, "...")
+            ),
+            None => format!("give it what the function `fails` with, as `fail {}(...)`", info.def.name),
         }
     }
 
@@ -571,7 +594,8 @@ impl FnCx<'_> {
         let Some((key, entry)) = self.checker.program.method(name, "[]mut") else {
             if self.checker.program.method(name, "iter").is_some() {
                 let message = format!(
-                    "`for ref` can't change the items of a `{name}`, since its `iter` makes copies of them"
+                    "`for ref` can't change the items of {}, since its `iter` makes copies of them",
+                    crate::types::a_named(name)
                 );
                 self.error(Diagnostic::new(message, span).with_help(give_positions));
             }
@@ -579,7 +603,7 @@ impl FnCx<'_> {
         };
         let own_items = crate::protocols::writes_one_item(&entry.def);
         if self.checker.program.method(name, "len").is_none() {
-            let message = format!("`for ref` over a `{name}` needs its `def len`");
+            let message = format!("`for ref` over {} needs its `def len`", crate::types::a_named(name));
             self.error(Diagnostic::new(message, span).with_help(give_positions));
         } else if in_parallel && !own_items {
             let message = format!(
@@ -919,10 +943,15 @@ impl FnCx<'_> {
     pub(crate) fn unpack(&mut self, ty: &Type, count: usize, span: Span) -> Vec<Type> {
         match &self.checker.settled(ty) {
             Type::Tuple(items) if items.len() == count => return items.clone(),
-            Type::Tuple(items) => self.error(Diagnostic::new(
-                format!("can't unpack {} values into {count} names", items.len()),
-                span,
-            )),
+            Type::Tuple(items) => {
+                let help = if items.len() > count {
+                    "give each a name, and `_` to one that isn't used, as `x, y, _ = place`"
+                } else {
+                    "take out the names it has no value for"
+                };
+                let message = format!("can't unpack {} values into {count} names", items.len());
+                self.error(Diagnostic::new(message, span).with_help(help));
+            }
             Type::Unknown => {}
             held if held.maybe_none() => self.error(crate::messages::might_be_none(span)),
             Type::Result(..) => self.error(crate::messages::unhandled_result(span)),

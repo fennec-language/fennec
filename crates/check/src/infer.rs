@@ -50,6 +50,9 @@ pub(crate) struct Named {
     name: String,
     /// Whether it's a `shared` name, whose type goes in its value.
     shared: bool,
+    /// The generic type of what it was given, as `Pile[int]` with how many types it takes, where
+    /// what's unknown is inside it: `Pile(items=[])`.
+    within: Option<String>,
 }
 
 /// What's read before anything says its type, as `items` is by the `print` in
@@ -476,12 +479,18 @@ impl Checker {
     pub(crate) fn name_vars(&mut self, ty: &Type, name: &str) {
         let settled = self.settled(ty);
         let shared = matches!(&settled, Type::Generic(kind, _) if kind == crate::lock::SHARED);
+        let within = match &settled {
+            Type::Generic(kind, args) if !shared => {
+                Some(format!("{kind}[{}]", vec!["int"; args.len()].join(", ")))
+            }
+            _ => None,
+        };
         settled.map(&mut |part| {
             if let Type::Var(id) = part
                 && let Some(slot) = usize::try_from(*id).ok().and_then(|at| self.vars.get_mut(at))
                 && slot.name.is_none()
             {
-                slot.name = Some(Named { name: name.to_owned(), shared });
+                slot.name = Some(Named { name: name.to_owned(), shared, within: within.clone() });
             }
             None
         });
@@ -511,7 +520,10 @@ impl Checker {
 /// What to say about a variable nothing settled. `name` is the name it was given to.
 pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&Named>) -> Diagnostic {
     let named = |example: &str, written: &str| match name {
-        Some(Named { name, shared: true }) if *hole != Hole::None => {
+        Some(Named { within: Some(ty), .. }) => {
+            format!("write the types it takes in brackets, as `{ty}(...)`")
+        }
+        Some(Named { name, shared: true, .. }) if *hole != Hole::None => {
             let ty = written.split(" = ").next().unwrap_or(written);
             format!("write its type in the value, like `shared {name} = {ty}()`")
         }
@@ -543,7 +555,7 @@ pub(crate) fn unsettled(hole: &Hole, span: Span, name: Option<&Named>) -> Diagno
         Hole::Unpacked(_) => ("can't tell what these names hold", named("pairs", "list[(str, int)] = []")),
         Hole::TypeParam(name) => {
             return Diagnostic::new(format!("can't tell what `{name}` is in this call"), span)
-                .with_help("pass values that show it, or write the type where the result is named");
+                .with_help("write the type in brackets after the name, as `loaded[int](...)`, or pass values that show it");
         }
     };
     Diagnostic::new(message, span).with_help(help)

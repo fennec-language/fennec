@@ -443,16 +443,27 @@ fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
     if std::env::var_os("FENNEC_UNDER_MUTANTS").is_some() {
         paths = paths.into_iter().step_by(MUTANTS_SAMPLE).collect();
     }
-    // Each is three lines: the code, what's said and its help.
+    // Each is three lines: the code, in `main` or after a `^` as it is, what's said and its help.
     let habits: Vec<(String, String)> = include_str!("../../syntax/src/parser/habits.txt")
         .lines()
         .step_by(3)
         .enumerate()
-        .map(|(at, code)| (format!("habit_{at}"), format!("def main():\n    {code}\n")))
+        .map(|(at, code)| {
+            let source = match code.strip_prefix('^') {
+                Some(code) => format!("{}\n", code.replace("\\n", "\n")),
+                None => format!("def main():\n    {}\n", code.replace("\\n", "\n    ")),
+            };
+            (format!("habit_{at}"), source)
+        })
+        .collect();
+    // The lexer's cases again, as an editor on Windows saves them.
+    let windows: Vec<(String, String)> = LEX_CASES
+        .iter()
+        .map(|(name, source)| (format!("lex_windows_{name}"), source.replace('\n', "\r\n")))
         .collect();
     let generated = fennec_syntax::prelude_files()
         .map(|(name, source)| (format!("prelude_{name}"), source))
-        .chain(habits.iter().map(|(name, source)| (name.clone(), source.as_str())))
+        .chain(habits.iter().chain(&windows).map(|(name, source)| (name.clone(), source.as_str())))
         .chain(LEX_CASES.iter().map(|(name, source)| (format!("lex_{name}"), *source)))
         .chain(PARSE_CASES.iter().map(|(name, source)| (format!("parse_{name}"), *source)))
         .chain(CHECK_CASES.iter().map(|(name, source)| (format!("check_{name}"), *source)));

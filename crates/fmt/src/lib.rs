@@ -37,6 +37,9 @@ pub enum Error {
 /// Formats a whole `.fen` file.
 pub fn format(source: &str) -> Result<String, Error> {
     let before = fennec_syntax::parse(source).map_err(Error::Syntax)?;
+    // Every line ends in `\n`, those between `"""`s too, which read the same either way.
+    let unix = source.replace("\r\n", "\n");
+    let source = unix.as_str();
     let lexed = fennec_syntax::lex_source(source).map_err(Error::Syntax)?;
     // Each pair the language writes two ways that read the same is written one way first, which
     // leaves the syntax tree as it was, so the check after formatting holds it too.

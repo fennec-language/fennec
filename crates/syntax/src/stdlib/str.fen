@@ -1,5 +1,5 @@
 ## `str`'s methods written in Fennec. The rest are machine operations the compiler gives.
-from std.intrinsics import stop, text_part, text_size
+from std.intrinsics import stop, text_byte, text_part, text_size
 from std.unicode import category, nfc
 
 extend str:
@@ -204,13 +204,9 @@ extend str:
     ## ```
     def count(self, part: str) -> int:
         if part == "": return len(self) + 1
-        mut found = 0
-        mut rest = self
-        while True:
-            at = rest.find(part) else -1
-            if at < 0: return found
-            found += 1
-            rest = rest[at + len(part):]
+        # Each one taken out leaves the text shorter by its bytes. Looking for them one by one in
+        # what's left copied the rest of the text for each.
+        return (text_size(self) - text_size(self.replace(part, ""))) // text_size(part)
 
     ## Where the last `part` in the text starts, or `None` if it isn't there. An empty `part` is
     ## found at the end, as Python finds it.
@@ -221,14 +217,17 @@ extend str:
     ## assert "abc".rfind("") == 3
     ## ```
     def rfind(self, part: str) -> int?:
-        mut found: int? = None
-        mut start = 0
-        while True:
-            at = self[start:].find(part) else -1
-            if at < 0: return found
-            found = start + at
-            start += at + 1
-            if start > len(self): return found
+        # Read from the end by bytes, which match only where a character starts, as `part`'s first
+        # does.
+        size = text_size(part)
+        mut at = text_size(self) - size
+        while at >= 0:
+            mut same = 0
+            while same < size and text_byte(self, at + same) == text_byte(part, same):
+                same += 1
+            if same == size: return len(text_part(self, 0, at))
+            at -= 1
+        return None
 
     ## The text with its first character in title case and the rest lower: `"fOX"` is `"Fox"`,
     ## and `"ßa"` is `"Ssa"`, as Python writes them.

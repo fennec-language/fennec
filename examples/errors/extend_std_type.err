@@ -4,4 +4,4 @@ error: `Deque` is from the standard library, so it can't be extended
 3 | extend Deque:
   | ^^^^^^^^^^^^
   |
-  = help: an extension adds methods to one of this kit's own types; write a function that takes a `Deque` instead
+  = help: an extension adds methods to one of this kit's own types; write a function with a parameter of type `Deque` instead

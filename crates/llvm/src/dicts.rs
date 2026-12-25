@@ -2612,10 +2612,10 @@ found:
             self.label("walked"),
             self.label("walk_past"),
         );
-        let (going, within, step) = (self.temp(), self.temp(), self.temp());
+        let (going, within, step, on) = (self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("br label %{head}"));
         self.start_block(&head);
-        self.line(&format!("{going} = phi i64 [ {start}, %{before} ], [ {step}, %{again} ]"));
+        self.line(&format!("{going} = phi i64 [ {start}, %{before} ], [ {on}, %{again} ]"));
         self.line(&format!("{within} = icmp slt i64 {going}, {used}"));
         self.line(&format!("br i1 {within}, label %{inside}, label %{past}, !prof !8"));
         self.start_block(&past);
@@ -2627,7 +2627,14 @@ found:
         self.line(&format!("{removed} = icmp eq i64 {hash}, {REMOVED}"));
         self.line(&format!("{step} = add i64 {going}, 1"));
         self.line(&format!("br i1 {removed}, label %{again}, label %{found}"));
+        // The first entry, once removed, says where its key was how many from the start are, and
+        // any other removed one has 0 there (`first_kept` in the runtime).
         self.start_block(&again);
+        let (said_at, said) = (self.temp(), self.temp());
+        self.line(&format!("{said_at} = getelementptr inbounds i8, ptr {entry_at}, i64 {ENTRY_KEY}"));
+        self.line(&format!("{said} = load i64, ptr {said_at}"));
+        self.declare("declare i64 @llvm.umax.i64(i64, i64)");
+        self.line(&format!("{on} = call i64 @llvm.umax.i64(i64 {step}, i64 {said})"));
         self.line(&format!("br label %{head}"));
         self.start_block(&found);
         self.line(&format!("store i64 {step}, ptr {next_place}"));

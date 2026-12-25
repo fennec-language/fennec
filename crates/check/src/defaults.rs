@@ -50,7 +50,8 @@ impl Checker {
                     "`{owner}.{field}`'s default builds a value whose defaults build another, without end"
                 );
                 problems.push(Diagnostic::new(message, *span).with_help(format!(
-                    "make `{field}` optional with `None` as its default, or give it no default, so a `{made}` is built only when it's given one"
+                    "make `{field}` optional with `None` as its default, or give it no default, so {} is built only when it's given one",
+                    crate::types::a_named(made)
                 )));
             }
         }

@@ -1803,3 +1803,42 @@ fn a_pair_of_which_one_part_is_wrong_leaves_nothing_of_the_other() {
     assert_eq!(live(), before);
     finish();
 }
+
+/// A dict's first entry says, once it's removed, how many from the start are: a loop goes on from
+/// there, past all a cache let go of. A key taken out further on, or put in, changes nothing of
+/// that until the ones before it are gone too.
+#[test]
+fn the_first_removed_entry_says_how_many_are_from_the_start() {
+    started();
+    let shape = shape(0, Word::Int, Word::Int).unwrap();
+    let mut dict = super::new(signed(shape), 8);
+    for key in 10..16 {
+        dict = super::set(dict, key, 70 + key);
+    }
+    let said = |dict: i64| {
+        with(|state| {
+            let block = state.heap.block(unsigned(dict))?;
+            let first = super::entries_at(block);
+            Some((block.get(first) == Some(&super::REMOVED), *block.get(first + 1)?))
+        })
+    };
+    assert_eq!(said(dict), Some((false, 10)));
+    for (key, wanted) in [
+        // Not the first: it says nothing, but it's counted once those before it go.
+        (12, (false, 10)),
+        (10, (true, 1)),
+        (14, (true, 1)),
+        (11, (true, 3)),
+        (13, (true, 5)),
+        (15, (true, 6)),
+    ] {
+        dict = super::pop(dict, key, 0, 0);
+        assert_eq!(said(dict), Some(wanted), "without {key}");
+    }
+    dict = super::set(dict, 16, 1);
+    assert_eq!(said(dict), Some((true, 6)));
+    dict = super::pop(dict, 16, 0, 0);
+    assert_eq!(said(dict), Some((true, 7)));
+    let_go(unsigned(dict));
+    finish();
+}

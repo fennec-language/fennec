@@ -575,6 +575,10 @@ impl FnCx<'_> {
         if self.checker.as_rewritten() || self.named_cases.contains(&(expr.span.start, expr.span.end)) {
             return;
         }
+        // One that leaves out a field it needs is told that alone.
+        if matches!(expr.kind, ExprKind::Attr { .. }) && self.case_needs_a_field(object, case) {
+            return;
+        }
         // An enum a kit has written in for a leading dot covers no source, so there it is one.
         if object.span.start == object.span.end {
             return;
@@ -600,6 +604,14 @@ impl FnCx<'_> {
                     .with_fix(object.span, ""),
             );
         }
+    }
+
+    /// Whether `case` of the enum `object` names has a field with no default.
+    fn case_needs_a_field(&mut self, object: &Expr, case: &str) -> bool {
+        let Some(owner) = self.as_type_name(object) else { return false };
+        let info = self.checker.program.type_info(owner);
+        info.and_then(|info| info.def.cases.iter().find(|has| has.name == case))
+            .is_some_and(|case| case.fields.iter().any(|field| field.default.is_none()))
     }
 
     fn has_case(&self, owner: &str, case: &str) -> bool {

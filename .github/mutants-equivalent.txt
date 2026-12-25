@@ -182,3 +182,13 @@ crates/rt/src/embed/dicts.rs
 replace > with >= in shape_kinds
 if shape > BELOW_COUNTED_DOWN {
 Changes only the shape just below every dict's that's counted down from the top, which is no dict's: it's far past every pair counted up from the string shape, so either way there's no kind to give.
+
+crates/rt/src/embed/dicts.rs
+replace Word::may_own -> bool with true
+self == Word::Text || !self.plain_word()
+Changes only whether a copied dict's entries are walked to count the blocks they hold once more: walking entries that hold none counts nothing, so it only takes longer.
+
+crates/rt/src/embed/dicts.rs
+replace == with != in Word::may_own
+self == Word::Text || !self.plain_word()
+Is true of every kind but text in a header, which only a key is, so the value beside it always has the entries walked: a dict whose entries hold blocks has them counted, and one whose entries hold none only takes longer.

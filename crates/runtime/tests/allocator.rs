@@ -32,6 +32,38 @@ fn blocks_of_many_sizes_lie_close_together() {
     assert!(last - first < 8 * 1024 * 1024, "ten blocks were spread over {} KB", (last - first) / 1024);
 }
 
+/// Big zeroed blocks, which a program's long lists and dicts are, each start at another place in a
+/// page, a whole number of cache lines in: 64 KB is the smallest that does. Each is all its own,
+/// from its first word to its last, and grows and goes back as any other.
+#[test]
+#[cfg(not(feature = "sanitize"))]
+fn big_blocks_start_at_different_places_in_a_page() {
+    const WORDS: usize = (64 << 10) / size_of::<u64>();
+    let mut blocks: Vec<Vec<u64>> = (0..32).map(|more| vec![0; WORDS + more]).collect();
+    let places: Vec<usize> = blocks.iter().map(|block| block.as_ptr().addr() % 4096).collect();
+    assert!(places.iter().all(|place| place.is_multiple_of(64)), "{places:?}");
+    assert_eq!(places.iter().collect::<std::collections::BTreeSet<_>>().len(), blocks.len(), "{places:?}");
+    for (at, block) in (1..).zip(&mut blocks) {
+        assert!(block.iter().all(|word| *word == 0));
+        block.fill(at);
+    }
+    for (at, block) in (1..).zip(&mut blocks) {
+        let long = block.len();
+        block.resize(long * 3, at);
+        assert!(block.iter().all(|word| *word == at), "block {at}");
+    }
+}
+
+/// Small zeroed blocks lie together, wherever in a page that puts them.
+#[test]
+#[cfg(not(feature = "sanitize"))]
+fn small_blocks_are_not_spread() {
+    let blocks: Vec<Vec<u64>> = (0..1000).map(|_| vec![0; 8]).collect();
+    let addresses = || blocks.iter().map(|block| block.as_ptr().addr());
+    let (first, last) = (addresses().min().unwrap(), addresses().max().unwrap());
+    assert!(last - first < 1024 * 1024, "1000 blocks of 64 bytes lie {} KB apart", (last - first) / 1024);
+}
+
 /// A program's first 4 MB of memory come from Linux in small pages and the rest of its first arena
 /// in huge ones, as Linux itself says of the memory: `nh` is where it was told not to give huge
 /// pages, and `hg` where it was asked to. Linux built without huge pages has neither to say.

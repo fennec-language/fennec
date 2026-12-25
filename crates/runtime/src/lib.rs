@@ -5,11 +5,11 @@
 //! The functions are `fennec_rt::embed`'s; this crate gives them names a linker can find,
 //! and asks the system for what only it can give: Windows's fine timer, and a process's end.
 //! It also has mimalloc call it when it runs out of memory, on Linux has a program start in small
-//! pages of memory, and on Linux with glibc keeps glibc's own allocator to one arena. Those are the
-//! things here Rust calls unsafe.
+//! pages of memory, and on Linux with glibc keeps glibc's own allocator to one arena. Those, and
+//! where big blocks start (see `allocator`), are the things here Rust calls unsafe.
 #![expect(
     unsafe_code,
-    reason = "exporting the runtime's functions under fixed names, calling the system to end the process, giving mimalloc its error handler and first memory, and keeping glibc's allocator to one arena"
+    reason = "exporting the runtime's functions under fixed names, calling the system to end the process, giving mimalloc its error handler, its first memory and where big blocks start, and keeping glibc's allocator to one arena"
 )]
 
 #[cfg(not(feature = "sanitize"))]
@@ -245,7 +245,7 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
     true
 }
 
-/// What an executable's program allocates through: its big blocks, and what the runtime
+/// What an executable's program allocates through, mimalloc: its big blocks, and what the runtime
 /// allocates for itself while it works. With the `sanitize` feature it's the system's own,
 /// for an address sanitizer to watch.
 #[cfg(not(feature = "sanitize"))]

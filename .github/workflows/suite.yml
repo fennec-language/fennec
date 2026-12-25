@@ -67,10 +67,90 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Trial
+      # No build cache: the cache action's license isn't one dependency review allows for new
+      # uses, and nothing waits on this job.
+      # Go's and Java's twins are built the way anyone would build them, with each language's own
+      # toolchain at a fixed version, so a change in their numbers is a change in Fennec.
+      # Java is Microsoft's build of OpenJDK, whose signature the action checks, as is Temurin's.
+      # Temurin's downloads went offline on 2026-12-24, after a break-in at its maker.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26"
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: microsoft
+          java-version: "25"
+          verify-signature: true
+      # Fennec links programs with LLD and MinGW-w64's libraries on Windows, so it's built for them,
+      # and the `llvm` folder a release has beside `fennec` goes beside it here too. The Rust twins
+      # are built by the same toolchain.
+      - name: Use Rust's gnullvm toolchain and llvm-mingw
+        if: runner.os == 'Windows'
+        run: |
+          .github/scripts/windows.sh toolchain
+          .github/scripts/windows.sh folder target/release/llvm
+      # The runner's virtual CPU hides the counters perf reads, so Valgrind counts by simulating.
+      - name: Install Valgrind
+        if: runner.os == 'Linux'
+        run: |
+          .github/scripts/apt.sh valgrind
+      - name: Build fennec, its runtime library and the suite
+        run: cargo build --release --locked -p fennec -p fennec-runtime -p fennec-bench
+      # A release build puts what it uses of the runtime in the program's own unit, from this.
+      - name: Build the runtime's bitcode
+        run: |
+          cargo rustc --release --locked -p fennec-runtime --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1
+          cp "$(find target/release/deps -name 'fennec_runtime-*.bc' -print -quit)" target/release/libfennec_runtime.bc
+      # The runtime with threads, for `parallel`, on its own so the others don't get `threads` too.
+      - name: Build the runtime with threads, and its bitcode
+        run: |
+          cargo rustc --release --locked -p fennec-runtime --features threads --target-dir target/threads --crate-type staticlib -- --emit=llvm-bc,link -C lto=fat -C codegen-units=1
+          cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+          cp "$(find target/threads/release/deps -name 'fennec_runtime-*.bc' -print -quit)" target/release/libfennec_runtime_threads.bc
+      - name: Measure every kernel against its twin
         env:
+          OS: ${{ matrix.os }}
           KERNELS: ${{ inputs.kernels }}
-        run: bash trial/big.sh
+        run: |
+          folder=bench/kernels
+          if [ -n "$KERNELS" ]; then
+            folder=bench/some-kernels
+            mkdir "$folder"
+            read -ra names <<< "$KERNELS"
+            for name in "${names[@]}"; do cp "bench/kernels/$name".* "$folder"; done
+          fi
+          ./target/release/fennec-bench llvm-suite --runs 10 --kernels "$folder" --json "suite-$OS.json"
+      - name: Measure parallel against rayon
+        if: "!inputs.kernels"
+        env:
+          OS: ${{ matrix.os }}
+        run: ./target/release/fennec-bench parallel --runs 10 --markdown "suite-parallel-$OS.md"
+      # Two of them keep a database in the temporary folder, which is `/tmp` when nothing says: a
+      # folder Windows doesn't have.
+      - name: Measure real programs against Rust with crates
+        if: "!inputs.kernels"
+        env:
+          OS: ${{ matrix.os }}
+          TMPDIR: ${{ runner.temp }}
+        run: ./target/release/fennec-bench realworld --runs 10 --markdown "suite-realworld-$OS.md"
+      # It reads a server's memory from `ps`, which Windows doesn't have.
+      - name: Measure a server under load against Rust and Go
+        if: runner.os != 'Windows' && !inputs.kernels
+        env:
+          OS: ${{ matrix.os }}
+        run: ./target/release/fennec-bench server --runs 5 --markdown "suite-server-$OS.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: suite-${{ matrix.os }}
+          retention-days: 7
+          path: |
+            suite-*.json
+            suite-parallel-*.md
+            suite-realworld-*.md
+            suite-server-*.md
+          if-no-files-found: ignore
 
   report:
     name: Report and keep the history

@@ -13,12 +13,12 @@ use mimalloc::MiMalloc;
 /// mimalloc starts every big block at the start of a page, so the lengths of a program's long lists
 /// all lay at the same place in a page. An x86-64 processor tells a read from a write still on its
 /// way by where in a page each is, and only then by the whole address. Adding to two long lists in
-/// turn therefore had each length read wait for the other list's to be written. On GitHub's AMD
-/// machines `id_maps` took a fifth longer for it.
+/// turn therefore had each length read wait for the other list's to be written. On an AMD EPYC 7763
+/// `id_maps` took a quarter longer for it, and on Intel's a little.
 pub(crate) struct Spread;
 
-/// How big a block is before where it starts matters: smaller ones lie several to a page, or are
-/// done with before a wait at each adds up.
+/// How big a block is before where it starts matters. From 16 KB on, `id_maps` was no faster, and
+/// `json` up to 1% slower.
 const BIG: usize = 64 << 10;
 
 /// The size of the pages a processor tells addresses apart by, whatever size the system's are.

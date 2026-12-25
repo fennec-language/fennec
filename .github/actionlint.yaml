@@ -10,3 +10,7 @@ paths:
   .github/workflows/proofs.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  # And it's older than `cache-mode`.
+  .github/workflows/suite.yml:
+    ignore:
+      - 'unexpected key "cache-mode" for "workflow" section'

@@ -36,6 +36,10 @@ on:
 permissions:
   contents: read
 
+# It downloads and runs compilers of other languages, and saves no cache, so it can't touch the ones
+# main's checks build from.
+cache-mode: none
+
 # A push's runs take turns, and a group keeps only its newest waiting run, so a busy evening's
 # pushes don't pile up. A nightly run and a dispatched one each get a group of their own, so neither
 # is ever dropped for a push's.
@@ -67,14 +71,17 @@ jobs:
       # uses, and nothing waits on this job.
       # Go's and Java's twins are built the way anyone would build them, with each language's own
       # toolchain at a fixed version, so a change in their numbers is a change in Fennec.
+      # Java is Microsoft's build of OpenJDK, whose signature the action checks, as is Temurin's.
+      # Temurin's downloads went offline on 2026-12-24, after a break-in at its maker.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26"
           cache: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: temurin
+          distribution: microsoft
           java-version: "25"
+          verify-signature: true
       # Fennec links programs with LLD and MinGW-w64's libraries on Windows, so it's built for them,
       # and the `llvm` folder a release has beside `fennec` goes beside it here too. The Rust twins
       # are built by the same toolchain.

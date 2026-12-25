@@ -1,0 +1,108 @@
+# Places a check has shown something about, handed to functions that change which type they hold.
+
+struct Coin:
+    worth: int
+
+struct Slot:
+    label: str
+    held: int | str | Coin
+    spare: (int | str)?
+
+    def tidy(ref self):
+        if self.spare is not None:
+            shorten(ref self.spare)
+        if self.held is str:
+            swap_out(ref self.held)
+
+struct Shelf:
+    slots: list[Slot]
+    front: Slot
+
+struct Bag:
+    thing: int | str | Coin
+    left: list[int]
+
+def mark(ref thing: int | str, number: int):
+    if thing is str:
+        thing += f"{number}"
+    else:
+        thing = number
+
+def shorten(ref thing: int | str):
+    if thing is str:
+        thing = len(thing)
+    else:
+        thing = "one" if thing == 1 else "many"
+
+def swap_out(ref thing: int | str | Coin):
+    if thing is str:
+        thing = Coin(len(thing))
+    elif thing is Coin:
+        thing = thing.worth
+    else:
+        thing = "empty"
+
+def add_all(ref total: int, ref thing: int | str, amount: int):
+    total += amount
+    if thing is int:
+        thing += amount
+    else:
+        thing += "+"
+
+def next_of(ref left: list[int]) -> int:
+    left.append(len(left) * 2)
+    return left[-1]
+
+def drop(ref pair: (int | str, int)):
+    pair = (pair[1], 0)
+
+def show(stdout: Stdout, slot: Slot):
+    stdout.print(f"{slot.label}: {slot.held}, {slot.spare}")
+
+def main(stdout: Stdout):
+    # A field known to hold one type, given where any of them can be put.
+    mut slot = Slot("left", "a key", "lamp")
+    if slot.held is str:
+        swap_out(ref slot.held)
+    show(stdout, slot)
+    slot.tidy()
+    show(stdout, slot)
+
+    # What isn't a `Coin` is an `int | str`, and is still one of the three afterwards.
+    for held in [5, 2]:
+        slot.held = held
+        if slot.held is not Coin:
+            shorten(ref slot.held)
+        show(stdout, slot)
+    mut total = 0
+    mut thing: int | str | Coin = 4
+    while thing is not Coin:
+        add_all(ref total, ref thing, 3)
+        if total > 6:
+            thing = Coin(total)
+    stdout.print(thing, total)
+
+    # The same through a list, and in an optional that isn't `None`.
+    mut shelf = Shelf([slot, Slot("right", "a coat", None)], Slot("front", Coin(3), 1))
+    for ref each in shelf.slots:
+        each.tidy()
+        show(stdout, each)
+    if shelf.front.spare is not None and shelf.front.spare is int:
+        shorten(ref shelf.front.spare)
+    shelf.front.tidy()
+    show(stdout, shelf.front)
+
+    # Beside one that changes another field of the same value.
+    mut bag = Bag("seeds", [5, 6])
+    for _ in range(3):
+        if bag.thing is not Coin:
+            mark(ref bag.thing, next_of(ref bag.left))
+        stdout.print(bag)
+
+    mut found: (int | str, int)? = ("three", 3)
+    if found is not None:
+        drop(ref found)
+        stdout.print(found)
+        found = ("four", 4)
+        drop(ref found)
+    stdout.print(found)

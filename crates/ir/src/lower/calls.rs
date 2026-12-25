@@ -9,6 +9,7 @@ use fennec_syntax::{Arg, BinOp, Expr, ExprKind, Span};
 
 use super::places::{Place, Step};
 use super::{Lowered, Lowering};
+use crate::validate::fits;
 use crate::{
     BlockId, ChangedPlace, Inst, InstKind, LocalId, Operand, PlaceStep, Program, Terminator, type_in,
 };
@@ -163,7 +164,7 @@ impl Lowering<'_> {
         // between, so it has one owner while it changes. Read first, an argument with a branch
         // in it, like `1 if x else 0`, would leave it with two, and the change would copy it.
         let after = match object {
-            Some(object) if changes => self.read_after_arguments(object),
+            Some(object) if changes => self.read_after_arguments(object, None),
             _ => None,
         };
         let before = (self.current, self.next_inst(), self.changed.len());
@@ -171,7 +172,7 @@ impl Lowering<'_> {
             && after.is_none()
         {
             if changes {
-                let place = self.place(object, false, write_backs)?;
+                let place = self.place(object, None, write_backs)?;
                 reads.add_place(place);
             } else {
                 let value = self.expr(object)?;
@@ -226,7 +227,7 @@ impl Lowering<'_> {
         let mut read = reads.finish(self, span).into_iter();
         let mut values: Vec<Operand> = match (object, after) {
             (Some(object), Some(root)) => {
-                vec![self.read_place_after(object, root, before, write_backs)?]
+                vec![self.read_place_after((object, None), root, before, write_backs)?]
             }
             _ => object.iter().filter_map(|_| read.next()).collect(),
         };
@@ -248,8 +249,9 @@ impl Lowering<'_> {
 
     /// The local a field changed in place is reached from, when reading the field after the
     /// arguments can't be told apart from reading it first: it's fields of a local all the way,
-    /// none of them a `shared` value's, so reading it can't fail and nothing else holds it.
-    fn read_after_arguments(&self, object: &Expr) -> Option<LocalId> {
+    /// none of them a `shared` value's, so reading it can't fail and nothing else holds it. A union
+    /// remade as the narrower one a `ref` parameter takes isn't: it's read by which type it holds.
+    fn read_after_arguments(&self, object: &Expr, given_to: Option<&Type>) -> Option<LocalId> {
         let (root, path) = super::lists::field_path_of(object)?;
         if path.is_empty() {
             return None;
@@ -264,7 +266,9 @@ impl Lowering<'_> {
             let fields = self.struct_fields(owner).ok()?;
             ty = fields.into_iter().find(|(name, _)| name == field)?.1;
         }
-        (!matches!(ty, Type::Optional(_))).then_some(local)
+        let remade =
+            matches!((&ty, given_to), (Type::Union(_), Some(taken @ Type::Union(_))) if ty != *taken);
+        (!remade && !matches!(ty, Type::Optional(_))).then_some(local)
     }
 
     /// Reads a field changed in place once the arguments are worked out. If working them out
@@ -272,14 +276,14 @@ impl Lowering<'_> {
     /// left to right says.
     fn read_place_after(
         &mut self,
-        object: &Expr,
+        (object, given_to): (&Expr, Option<&Type>),
         root: LocalId,
         (block, at, changes): (BlockId, usize, usize),
         write_backs: &mut Vec<WriteBack>,
     ) -> Lowered<Operand> {
         let root_changed = self.changed.get(changes..).is_some_and(|since| since.contains(&root));
         let first = self.next_inst();
-        let place = self.place(object, false, write_backs)?;
+        let place = self.place(object, given_to, write_backs)?;
         if root_changed {
             let current = self.current;
             let moved: Vec<Inst> = self
@@ -356,7 +360,7 @@ impl Lowering<'_> {
             let mut write_backs = Vec::new();
             let changed = members.iter().any(|member| self.member_changes(callee, object, member));
             let value =
-                if changed { self.place(object, false, &mut write_backs)? } else { self.expr(object)? };
+                if changed { self.place(object, None, &mut write_backs)? } else { self.expr(object)? };
             self.scopes.push(std::collections::HashMap::new());
             match (value, self.scopes.last_mut()) {
                 (Operand::Local(place), Some(scope)) if changed => {
@@ -1195,7 +1199,7 @@ impl Lowering<'_> {
         let receiver = (key.as_str(), own, first, reads, changed_local);
         self.direct_args(receiver, &signature.params, args, (&mut values, write_backs), span)?;
         if let Some((object, root, before)) = later {
-            let value = self.read_place_after(object, root, before, write_backs)?;
+            let value = self.read_place_after((object, None), root, before, write_backs)?;
             if let Some(slot) = values.first_mut() {
                 *slot = Some(value);
             }
@@ -1219,12 +1223,12 @@ impl Lowering<'_> {
         let handle = self.object_type(object).is_some_and(|ty| self.context.is_handle(&ty));
         // A field changed in place is read after the arguments when that's the same, as for a
         // builtin's: so nothing worked out for them holds it meanwhile.
-        let after = if changed && !handle { self.read_after_arguments(object) } else { None };
+        let after = if changed && !handle { self.read_after_arguments(object, None) } else { None };
         if let Some(root) = after {
             return Ok((Some((root, (self.current, self.next_inst(), self.changed.len()))), None));
         }
         if changed && !handle {
-            let place = self.place(object, false, write_backs)?;
+            let place = self.place(object, None, write_backs)?;
             reads.add_place(place);
             return Ok((None, None));
         }
@@ -1261,19 +1265,18 @@ impl Lowering<'_> {
             let param = at.and_then(|at| params.get(at));
             let param = param.ok_or_else(|| format!("an argument to `{key}` matches no parameter"))?;
             let after = (param.is_mut && !self.context.is_handle(&param.ty))
-                .then(|| self.read_after_arguments(&arg.value))
+                .then(|| self.read_after_arguments(&arg.value, Some(&param.ty)))
                 .flatten();
             if let Some(root) = after {
                 later.push((
                     slots.len(),
-                    &arg.value,
+                    (&arg.value, Some(&param.ty)),
                     root,
                     (self.current, self.next_inst(), self.changed.len()),
                 ));
                 reads.add_place(Operand::None);
             } else if param.is_mut && !self.context.is_handle(&param.ty) {
-                let takes_held = matches!(param.ty, Type::Optional(_) | Type::Union(_));
-                let place = self.place(&arg.value, takes_held, write_backs)?;
+                let place = self.place(&arg.value, Some(&param.ty), write_backs)?;
                 reads.add_place(place);
             } else if is_what_changes(&arg.value, changed_local) {
                 // `numbers.extend(numbers)`: what's given is the local the method changes, so it's
@@ -1312,13 +1315,41 @@ impl Lowering<'_> {
     /// Something a call changes: a local itself, or a temporary holding a field or item
     /// that's written back after the call. So is a name known not to be `None`, which goes
     /// back as an optional, and a union known to hold one member, which goes back as the union,
-    /// unless what it's given to takes it as it's held, an optional or a union, and can change
-    /// what it holds.
-    fn place(&mut self, expr: &Expr, takes_held: bool, write_backs: &mut Vec<WriteBack>) -> Lowered<Operand> {
-        let place = self.place_of(expr)?;
+    /// unless the `ref` parameter it's `given_to` takes it as it's held, an optional or a union,
+    /// and can change what it holds.
+    fn place(
+        &mut self,
+        expr: &Expr,
+        given_to: Option<&Type>,
+        write_backs: &mut Vec<WriteBack>,
+    ) -> Lowered<Operand> {
+        let mut place = self.place_of(expr)?;
         self.note_changed_place(place.local);
         let held = self.steps_type(&place)?;
         let read = self.type_at(expr.span).filter(|read| *read != held);
+        let takes_held = match (given_to, &held) {
+            (Some(taken), held) if fits(taken, held) => true,
+            // An `(int | str)?` known not to be `None`, where an `int | str` goes: that's the place
+            // one step further in.
+            (Some(taken), Type::Optional(inside)) if fits(taken, inside) => {
+                place.steps.push(Step::Inside);
+                true
+            }
+            // Held as something wider than what the parameter takes, as an `int | str | Dot` known
+            // not to be a `Dot` is: it's remade as that, and as what it was after the call.
+            (Some(taken), _)
+                if read.as_ref().is_some_and(|read| matches!(read, Type::Union(_)) || read != taken) =>
+            {
+                let read = self.read_steps(place.local, &place.steps, expr.span)?;
+                let known = self.narrowed(read, expr)?;
+                let Operand::Local(remade) = self.coerce(known, taken, expr.span)? else {
+                    return Err("it changes something other than a field or item".to_owned());
+                };
+                write_backs.push((place, remade, None));
+                return Ok(Operand::Local(remade));
+            }
+            _ => false,
+        };
         let narrowed = !takes_held
             && match &held {
                 Type::Optional(_) => read.is_some(),

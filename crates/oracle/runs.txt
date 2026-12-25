@@ -22,6 +22,7 @@ cases_by_value.fen
 cases_of_optionals.fen
 chained_comparisons.fen
 change_a_union_in_a_list.fen
+changed_after_a_check.fen
 channel_drop_oldest.fen
 channel_to_every.fen
 channel_waits.fen

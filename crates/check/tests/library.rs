@@ -700,6 +700,72 @@ fn an_unknown_module_in_an_import_is_reported_once() {
     );
 }
 
+/// A module people know from elsewhere is answered with where what it does is, not with every
+/// module there is or one that's spelled a little like it: `std.http` was told `std.html`.
+#[test]
+fn a_module_from_elsewhere_says_where_it_is_here() {
+    let help = |import: &str| {
+        let said = helps(&format!("{import}\ndef main(stdout: Stdout):\n    stdout.print(1)\n"));
+        assert_eq!(said.len(), 1, "{import}: {said:?}");
+        said.concat()
+    };
+    for (import, start) in [
+        ("from std import http", "Fennec reaches the network through what `main` is given"),
+        ("from std import threading", "tasks are built in"),
+        ("from std import logging", "`Log` is in `std.log`"),
+        ("from std import argparse", "`Cli` is in `std.cli`"),
+        ("from std import hashlib", "`sha256`, `hmac_sha256` and `blake3` are in `std.crypto`"),
+        ("from std import regex", "`std.re` matches patterns"),
+        ("from std import sys", "Fennec reaches the system through what `main` is given"),
+        ("from std import sqlit", "did you mean `std.sqlite`?"),
+    ] {
+        assert!(help(import).starts_with(start), "{import}: {}", help(import));
+    }
+}
+
+/// What a module from elsewhere is answered with is there, under the names it's given.
+#[test]
+fn what_a_module_from_elsewhere_is_answered_with_is_there() {
+    let program = r#"
+        from std import crypto, pack, re, sqlite, toml
+        from std.cli import Cli
+        from std.collections import Deque, Heap, PriorityQueue
+        from std.compress import gunzip, gzip, unzlib, zlib
+        from std.concurrent import channel
+        from std.crypto import blake3, hmac_sha256, sha256
+        from std.log import Log
+        from std.string import dedent, fill, indent, wrap
+        from std.time import Time
+
+        struct Player:
+            name: str
+
+        interface Named:
+            def name(self) -> str
+
+        def read(pages: list[str]):
+            for page in parallel(pages):
+                _ = len(page)
+
+        def kept(data: bytes, text: str) -> Player fails ParseError:
+            _ = toml.loads[Player](text)?
+            return pack.loads[Player](data)?
+
+        test "adds up":
+            assert 1 + 1 == 2
+
+        def main(stdout: Stdout, net: Net, signals: Signals, fs: Fs, env: Env, args: Args, process: Process):
+            log = Log(out=stdout)
+            log.info("saved")
+            read(["a"])
+            page = net.get("https://example.com")?
+            stdout.print(page.status, signals.stopping(), pack.dumps(Player("Ash")))
+    "#;
+    let unused = |said: &String| said.contains("never used") || said.contains("isn't used");
+    let said: Vec<String> = problems(program).into_iter().filter(|said| !unused(said)).collect();
+    assert_eq!(said, Vec::<String>::new());
+}
+
 #[test]
 fn as_binds_an_import_under_another_name() {
     let program = "stdout.print(read_json[int]('1')?, read_toml[dict[str, int]]('a = 1')?, j.dumps(1), t.dumps({'a': 1}))";

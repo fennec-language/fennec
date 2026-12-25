@@ -134,3 +134,83 @@ fn a_match_on_a_bool_a_number_or_text_takes_every_value() {
     let generic = "def ran[T, E](make: () -> T fails E) -> str:\n    _ = make() except E():\n        return \"failed\"\n    return \"made\"\n";
     assert_eq!(problems(generic), none);
 }
+
+const NESTED: &str = "
+enum Item:
+    Potion(heals: int)
+    Key
+
+enum Event:
+    Took(who: str, item: Item)
+    Slept
+
+struct Circle:
+    lit: bool
+";
+
+/// What the check says of a `match` over a value of type `ty` with `cases`: what's left out, as it
+/// would be written, and nothing when that's nothing.
+fn left_out(ty: &str, cases: &[&str]) -> Vec<String> {
+    let arms = format!("        case {}: 1\n", cases.join(": 1\n        case "));
+    let program = format!("{NESTED}\ndef of(value: {ty}) -> int:\n    return match value:\n{arms}");
+    let left = problems(&program);
+    left.iter()
+        .map(|said| {
+            let left = said.strip_prefix("this `match` doesn't handle ").unwrap_or(said);
+            left.trim_end_matches(" @ value").to_owned()
+        })
+        .collect()
+}
+
+/// The cases of a `match` count together, however deep they go: one for each way the parts of a
+/// tuple, a case, an optional, a struct or a list can go takes every value, with no `case _:`.
+#[test]
+fn cases_count_together_however_deep_they_go() {
+    let none: [&str; 0] = [];
+    assert_eq!(left_out("(bool, bool)", &["(True, _)", "(False, True)", "(False, False)"]), none);
+    assert_eq!(left_out("(bool, int)", &["(True, _)", "(_, other)"]), none);
+    assert_eq!(left_out("Item?", &["None", ".Potion(_)", ".Key"]), none);
+    assert_eq!(left_out("Event", &[".Took(_, .Potion(_))", ".Took(_, .Key)", ".Slept"]), none);
+    assert_eq!(left_out("Event", &[".Took(item=.Potion(_)) | .Took(item=.Key)", ".Slept"]), none);
+    assert_eq!(left_out("Circle", &["Circle(True)", "Circle(lit=False)"]), none);
+    assert_eq!(left_out("(Circle | Item, bool)", &["(Circle(_), _)", "(Item(), True)", "(_, False)"]), none);
+    assert_eq!(left_out("list[bool]", &["[]", "[True, *_]", "[False, *_]"]), none);
+    assert_eq!(left_out("list[Item?]", &["[*_, None]", "[*_, .Key]", "[*_, .Potion(_)]", "[]"]), none);
+}
+
+/// With some way left out, the error writes the `case` for it, fields by name.
+#[test]
+fn what_the_cases_leave_out_is_said_as_a_case_would_write_it() {
+    assert_eq!(left_out("(bool, bool)", &["(True, _)", "(False, True)"]), ["`(False, False)`"]);
+    assert_eq!(left_out("Item?", &["None", ".Key"]), ["`.Potion`"]);
+    assert_eq!(left_out("Event", &[".Took(_, .Key)", ".Slept"]), ["`Event.Took(item=.Potion)`"]);
+    assert_eq!(left_out("Circle", &["Circle(True)"]), ["`Circle(lit=False)`"]);
+    assert_eq!(left_out("(Circle | Item, bool)", &["(Circle(_), _)"]), ["`(Item(), _)`"]);
+    assert_eq!(left_out("list[bool]", &["[]", "[True, *_]"]), ["`[False, *_]`"]);
+    // A guarded case might not be taken, and a number has no end of values.
+    assert_eq!(left_out("(bool, int)", &["(True, _)", "(False, 0)"]), ["`(False, _)`"]);
+    assert_eq!(left_out("(int, int)", &["(0, _)", "(_, 0)"]), ["every (int, int)"]);
+}
+
+/// Cases over many parts at once are worked out where a few turns do it, and past that take a
+/// bounded time and need a `case _:`.
+#[test]
+fn a_match_over_many_parts_is_checked_in_bounded_time() {
+    let ty = format!("({})", ["bool"; 40].join(", "));
+    let with = |given: &[(usize, &'static str)]| {
+        let value = |part| given.iter().find(|(at, _)| *at == part).map_or("_", |(_, value)| value);
+        format!("({})", (0..40).map(value).collect::<Vec<_>>().join(", "))
+    };
+    let left = |cases: &[String]| left_out(&ty, &cases.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut each: Vec<String> = (0..40).map(|at| with(&[(at, "True")])).collect();
+    assert_eq!(left(&each), [format!("`({})`", ["False"; 40].join(", "))]);
+    each.push(with(&[]));
+    let none: [&str; 0] = [];
+    assert_eq!(left(&each), none);
+    let mut pairs: Vec<String> = (0..19).map(|at| with(&[(at, "True"), (at + 19, "True")])).collect();
+    pairs.push(with(&[(39, "True")]));
+    pairs.push(with(&[(39, "False")]));
+    assert_eq!(left(&pairs), [format!("every {ty}")]);
+    pairs.push("_".to_owned());
+    assert_eq!(left(&pairs), none);
+}

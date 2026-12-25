@@ -243,6 +243,8 @@ pub fn short_text(expr: &Expr) -> Option<String> {
             }
             format!("{}({})", short_text(callee)?, given.join(", "))
         }
+        ExprKind::Variant(name) => format!(".{name}"),
+        ExprKind::Try { value, context: None } => format!("{}?", short_text(value)?),
         _ => return None,
     };
     (text.chars().count() <= 40).then_some(text)
@@ -342,25 +344,75 @@ fn letters_apart(a: &str, b: &str) -> usize {
     row.last().copied().unwrap_or(0)
 }
 
-/// Where a Python programmer's import of one of Python's own modules is in Fennec, for a program
-/// with no module of that name: in `std`, built in, or reached through what `main` is given. The
-/// kit loader and the checker both say it, so `fennec check` and an editor agree.
+/// Where what other languages' modules do is in Fennec: the names they're imported by, and what to
+/// write.
+const ELSEWHERE: &[(&[&str], &str)] = &[
+    (&["datetime"], "dates and times are in `std.time`, as `from std.time import Time`"),
+    (
+        &["typing"],
+        "Fennec's types are built in: `str?` for `Optional[str]` and `list[int]` for `List[int]`, so take out the import",
+    ),
+    (&["dataclasses"], "a `struct` is a data class already, so take out the import"),
+    (&["abc"], "an `interface` says which methods a type has, so take out the import"),
+    (&["copy"], "a value given another name is a copy already, so take out the import"),
+    (
+        &["os", "sys", "pathlib", "shutil", "subprocess", "glob"],
+        "Fennec reaches the system through what `main` is given, as `fs: Fs`, `env: Env`, `args: Args` or `process: Process`, so take out the import",
+    ),
+    (
+        &["http", "requests", "urllib", "urllib3", "httpx", "aiohttp"],
+        "Fennec reaches the network through what `main` is given, as `net: Net`: write `net.get(\"https://example.com\")?`, and take out the import",
+    ),
+    (
+        &["socket"],
+        "Fennec reaches the network through what `main` is given, as `net: Net` with its `connect`, `listen` and `udp`, so take out the import",
+    ),
+    (
+        &["asyncio", "threading", "multiprocessing"],
+        "tasks are built in: `for page in parallel(pages):` runs its rounds at once, and `with launch(...)` runs a task beside its block, so take out the import",
+    ),
+    (
+        &["queue"],
+        "`Deque` and `PriorityQueue` are in `std.collections`, and tasks hand values on through a `channel`, in `std.concurrent`",
+    ),
+    (&["heapq"], "`Heap` and `PriorityQueue` are in `std.collections`"),
+    (&["logging"], "`Log` is in `std.log`, as `log = Log(out=stdout)` and `log.info(\"saved\")`"),
+    (&["argparse", "optparse", "getopt", "click"], "`Cli` is in `std.cli`, and reads a program's arguments"),
+    (&["hashlib", "hmac"], "`sha256`, `hmac_sha256` and `blake3` are in `std.crypto`"),
+    (&["gzip", "zlib"], "`gzip`, `gunzip`, `zlib` and `unzlib` are in `std.compress`"),
+    (
+        &["pickle"],
+        "`std.pack` keeps a value as bytes: `pack.dumps(value)`, and `pack.loads[Player](data)?` with the type to read",
+    ),
+    (&["sqlite3"], "`std.sqlite` opens a database: `from std import sqlite`"),
+    (&["tomllib"], "`std.toml` reads TOML: `toml.loads[Config](text)?`, with the type to read"),
+    (&["textwrap"], "`wrap`, `fill`, `dedent` and `indent` are in `std.string`"),
+    (&["regex"], "`std.re` matches patterns: `from std import re`"),
+    (
+        &["signal"],
+        "`main` is told when the program is asked to stop through `signals: Signals`, so take out the import",
+    ),
+    (
+        &["unittest", "pytest", "doctest"],
+        "tests are built in: write `test \"adds up\":` with `assert`s under it, and run `fennec test`, so take out the import",
+    ),
+    (&["decimal"], "count in the smallest part with an `int`, as `pence: int`"),
+];
+
+/// Where a Python programmer's import of one of Python's own modules, or of one everyone adds to
+/// it, is in Fennec, for a program with no module of that name: in `std`, built in, or reached
+/// through what `main` is given. The kit loader and the checker both say it, so `fennec check` and
+/// an editor agree.
 #[must_use]
 pub fn python_module(name: &str) -> Option<String> {
-    Some(match name {
-        "json" | "math" | "random" | "re" | "time" | "csv" | "uuid" | "base64" | "collections" => {
-            format!("it's `std.{name}`: write `from std import {name}`, and `{name}.` reads as it does now")
-        }
-        "datetime" => "dates and times are in `std.time`, as `from std.time import Time`".to_owned(),
-        "typing" => {
-            "Fennec's types are built in: `str?` for `Optional[str]` and `list[int]` for `List[int]`, so take out the import"
-                .to_owned()
-        }
-        "dataclasses" => "a `struct` is a data class already, so take out the import".to_owned(),
-        "os" | "sys" | "pathlib" | "shutil" | "subprocess" => {
-            "Fennec reaches the system through what `main` is given, as `fs: Fs`, `env: Env`, `args: Args` or `process: Process`, so take out the import"
-                .to_owned()
-        }
-        _ => return None,
-    })
+    if module(name).is_some() {
+        return Some(format!(
+            "it's `std.{name}`: write `from std import {name}`, and `{name}.` reads as it does now"
+        ));
+    }
+    let name = name.strip_prefix("std.").unwrap_or(name);
+    // `urllib.request` and `os.path` are in what their first name says.
+    let first = name.split('.').next().unwrap_or(name);
+    let (_, help) = ELSEWHERE.iter().find(|(names, _)| names.contains(&first))?;
+    Some((*help).to_owned())
 }

@@ -858,7 +858,7 @@ impl FnCx<'_> {
             if name == "modify" {
                 self.changer = Some((arg.value.span.start, arg.value.span.end));
             }
-            let ty = self.arg_as(arg, receives, goes);
+            let ty = self.called_as(name, arg, receives, goes);
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {
                     let message = format!("`{name}` doesn't take `key`");
@@ -1148,7 +1148,10 @@ impl FnCx<'_> {
                     let place = crate::loops::place_text(holder);
                     format!("leave the Nones out first, as `[item for item in {place} if item is not None]`")
                 }
-                None => "check with `if x is None:` first, or give a default with `else`".to_owned(),
+                None => {
+                    "give each that might be None a default with `else`, or check it with `is not None` first"
+                        .to_owned()
+                }
             };
             self.error(Diagnostic::new(message, span).with_help(help));
             return;
@@ -1182,6 +1185,27 @@ impl FnCx<'_> {
         for key in wanted.iter().chain(keys) {
             self.checker.signature(key);
         }
+    }
+
+    /// The type of a builtin's argument. A function it calls with each item is refused where it can
+    /// fail and is passed by its name, as in `sorted(names, key=rank)`: the call has no place for a
+    /// `?`, as an arrow's body has none.
+    fn called_as(&mut self, name: &str, arg: &Arg, receives: &[Type], goes: Option<&Type>) -> Type {
+        let reported = self.reported;
+        let ty = self.arg_as(arg, receives, goes);
+        let called = arg.name.as_deref() == Some("key") || !receives.is_empty();
+        if called
+            && self.reported == reported
+            && let Type::Arrow(_, returns) = self.checker.with_function_types(&ty)
+            && matches!(self.checker.settled(&returns), Type::Result(..))
+        {
+            let shown = crate::loops::shown_place(&arg.value);
+            let message = format!("`{shown}` can fail, but `{name}` takes a function that can't");
+            self.error(Diagnostic::new(message, arg.value.span).with_help(
+                "pass one that handles the failure inside it with `except`, or write a loop, which can use `?`",
+            ));
+        }
+        ty
     }
 
     /// `key=` says what `min`, `max`, `sorted` and a list's `sort` compare with `<`, so what it

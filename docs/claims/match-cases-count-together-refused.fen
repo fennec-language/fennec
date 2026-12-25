@@ -1,0 +1,34 @@
+# The cases of a `match` count together, however deep they go: with one missing, the error says
+# which, as the `case` to add.
+enum Light:
+    Red
+    Green
+
+enum Item:
+    Potion(heals: int)
+    Key
+
+enum Event:
+    Took(who: str, item: Item)
+    Slept
+
+def pair(both: (bool, bool)) -> str:
+    return match both:
+        case (True, _): "first"
+        case (False, True): "second"
+    # error: this `match` doesn't handle `(False, False)`
+
+def light(seen: Light?) -> str:
+    return match seen:
+        case None: "off"
+        case .Red: "red"
+    # error: this `match` doesn't handle `.Green`
+
+def told(event: Event) -> str:
+    return match event:
+        case .Took(who, .Potion(heals)): f"{who} heals {heals}"
+        case .Slept: "asleep"
+    # error: this `match` doesn't handle `Event.Took(item=.Key)`
+
+def main(stdout: Stdout):
+    stdout.print(pair((True, False)), light(None), told(.Slept))

@@ -213,7 +213,9 @@ for unit in units:
 `dict[str, int?]` is an error too: leave the key out, since not being in a dict already means missing. <!-- claim: dict-str-int-error-too -->
 The same goes for optional keys and set items. <!-- claim: same-goes-for-optional-keys -->
 
-A `match` takes every value of what it's over, or it's a compile error that says what's left: each case of an enum, an error or a union, both of a bool, and for a number, text, a tuple, an optional or a struct, a case that takes anything, as `case _:` or `case other:` does. <!-- claim: match-takes-every-value-what -->
+A `match` takes every value of what it's over, or it's a compile error that says what's left, with the `case` to add. <!-- claim: match-takes-every-value-what -->
+The cases count together, however deep they go: `case None:` and a case for each of an enum's cases take a `Light?`, and `case (True, _):`, `case (False, True):` and `case (False, False):` take a pair of bools. <!-- claim: cases-count-together-however-deep -->
+A number or text can't be listed out, so where one is told apart, some case takes any of them, as `case _:` or `case other:` does. <!-- claim: number-text-cant-listed-out -->
 A case with `if` might not be taken, so it covers nothing. <!-- claim: case-with-if-might-not -->
 `case ["go", way]:` takes a list of just that many items, each fitting its own pattern, as in Python. <!-- claim: case-go-way-takes-list -->
 One `*rest` among them takes the items the others leave, in a list of its own, and `*_` leaves them without a name. <!-- claim: one-rest-among-them-takes -->
@@ -1519,6 +1521,7 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
 `fennec fix` never adds a `return` inside such a block. <!-- claim: fennec-fix-never-adds-return -->
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. <!-- claim: len-builtin-like-sum-sorted -->
   `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. <!-- claim: len-x-calls-type-def -->
+  These can't fail, and neither can `def []=`, `def ==` or `def <`: where they're called there's no place for a `?` or an `except`. <!-- claim: these-cant-fail-and-neither -->
   `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`. <!-- claim: x-len-x-abs-value -->
 - A function a field holds is called as a method is: `button.on_click(3)`, where `on_click: (int) -> str` is a field of `Button`. <!-- claim: function-field-holds-called-as -->
   One that may be missing is `((int) -> str)?`, and is called once it's been checked, as `if button.on_hover is not None:`. <!-- claim: one-that-may-be-missing -->

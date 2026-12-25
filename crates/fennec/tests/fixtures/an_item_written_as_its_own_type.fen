@@ -1,0 +1,80 @@
+# Types whose own `[]` gives another type than their `[]=` takes: one that may be missing, one of
+# several, and one that can fail.
+error Missing:
+    at: int
+
+struct Row:
+    items: list[int]
+
+struct Gap:
+    size: int
+
+struct Rows:
+    held = [Row([1, 2]), Row([3])]
+
+    def [](self, at: int) -> Row?:
+        return self.held[at] if at < len(self.held) else None
+
+    def []=(ref self, at: int, row: Row):
+        self.held[at] = row
+
+struct Spaced:
+    held: list[Row | Gap] = [Row([1]), Gap(2)]
+
+    def [](self, at: int) -> Row:
+        held = self.held[at]
+        return held if held is Row else Row([])
+
+    def []=(ref self, at: int, row: Row | Gap):
+        self.held[at] = row
+
+struct Texts:
+    held = [1, 2]
+
+    def [](self, at: int) -> str:
+        return str(self.held[at])
+
+    def []=(ref self, at: int, value: int | str):
+        self.held[at] = value if value is int else len(value)
+
+struct Sure:
+    held = [Row([5])]
+
+    def [](self, at: int) -> Row fails Missing:
+        if at >= len(self.held):
+            fail Missing(at)
+        return self.held[at]
+
+    def []=(ref self, at: int, row: Row):
+        if at < len(self.held):
+            self.held[at] = row
+        else:
+            self.held.append(row)
+
+struct Desk:
+    texts = Texts()
+    sure = Sure()
+
+def main(stdout: Stdout) fails Missing:
+    mut rows = Rows()
+    rows[1] = Row([7])
+    rows[0], rows[1] = Row([8]), Row([9])
+    stdout.print(rows, rows[1], rows[2])
+    mut spaced = Spaced()
+    spaced[1] = Row([4])
+    spaced[0] = Gap(3)
+    spaced[1].items.append(5)
+    spaced[1].items[0] += 1
+    spaced[0].items += [6]
+    stdout.print(spaced)
+    mut texts = Texts()
+    texts[0] = "four"
+    texts[1] = 41
+    texts[1] += "!"
+    stdout.print(texts, texts[0])
+    mut desk = Desk()
+    desk.texts[1] = 6
+    desk.sure[0] = Row([1])
+    desk.sure[1] = Row([2])
+    desk.sure[0], desk.sure[1] = desk.sure[1]?, desk.sure[0]?
+    stdout.print(desk, desk.sure[0]?)

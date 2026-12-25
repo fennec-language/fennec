@@ -138,7 +138,7 @@ impl Lowering<'_> {
         for (target, (part, ty)) in targets.iter().zip(parts) {
             let ExprKind::Name(name) = &target.kind else {
                 let place = self.place_of(target)?;
-                let wanted = self.steps_type(&place)?;
+                let wanted = self.written_type(&place)?;
                 let part = self.coerce(part, &wanted, span)?;
                 self.store(place.local, &place.steps, part, target.span)?;
                 continue;

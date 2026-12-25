@@ -62,6 +62,8 @@ nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-
 dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen
 same-goes-for-optional-keys | refused | docs/claims/optional-in-dict-or-set-refused.fen
 match-takes-every-value-what | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
+cases-count-together-however-deep | refused | docs/claims/match-cases-count-together-refused.fen docs/claims/match-cases-count-together.fen
+number-text-cant-listed-out | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-with-if-might-not | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
 case-go-way-takes-list | runs | docs/claims/list-matched-by-its-items.fen
 one-rest-among-them-takes | runs | docs/claims/list-matched-by-its-items.fen
@@ -558,6 +560,7 @@ write-block-value-as-last | runs | docs/claims/blocks-that-give-a-value.fen
 fennec-fix-never-adds-return | runs | crates/check/tests/returns.rs::fix_adds_no_return_inside_a_block_that_gives_its_value
 len-builtin-like-sum-sorted | runs | docs/claims/builtins-call-a-types-own.fen
 len-x-calls-type-def | runs | docs/claims/builtins-call-a-types-own.fen
+these-cant-fail-and-neither | refused | crates/check/tests/types.rs::a_method_called_where_nothing_can_handle_a_failure_cant_fail
 x-len-x-abs-value | refused | docs/claims/builtins-called-as-methods-refused.fen crates/check/tests/returns.rs::a_len_or_abs_method_on_a_value_is_refused
 function-field-holds-called-as | runs | docs/claims/functions-in-fields.fen
 one-that-may-be-missing | runs | docs/claims/functions-in-fields.fen docs/claims/functions-in-fields-refused.fen

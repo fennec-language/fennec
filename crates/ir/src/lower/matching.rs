@@ -348,6 +348,8 @@ impl Lowering<'_> {
                 self.branch_or(Operand::Local(dest), fail);
                 fields.clone()
             }
+            // `case Mood():` takes a `Mood` whichever of its cases it is, and names nothing in it.
+            None if !dotted && self.is_called(owner, name) && self.case_names(owner).is_some() => Vec::new(),
             None if !dotted && self.is_called(owner, name) => self.struct_fields(owner)?,
             None => return Err(format!("it matches `{name}` on {ty}")),
         };

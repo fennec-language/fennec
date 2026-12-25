@@ -498,7 +498,11 @@ impl FnCx<'_> {
     fn while_stmt(&mut self, cond: &Expr, body: &[Stmt]) -> Flow {
         self.forget_changed_in(body);
         self.forget_changed_by(cond);
-        self.condition(cond, "while");
+        let named = matches!(&cond.kind, ExprKind::Binary { op: BinOp::Is, lhs, rhs }
+            if self.names_what_it_holds(lhs, rhs, true));
+        if !named {
+            self.condition(cond, "while");
+        }
         self.track(cond);
         let before = self.snapshot();
         self.narrow(&not_none(cond, true));
@@ -811,7 +815,10 @@ impl FnCx<'_> {
         span: Span,
     ) {
         if let [_, _] = names
-            && !matches!(self.checker.settled(item), Type::Tuple(_) | Type::Unknown | Type::Var(_))
+            && !matches!(
+                self.checker.settled(item),
+                Type::Tuple(_) | Type::Unknown | Type::Var(_) | Type::Optional(_)
+            )
         {
             let over = self.peek_type(iter);
             let over = self.checker.settled(&over);
@@ -849,7 +856,16 @@ impl FnCx<'_> {
             self.declare_as(name, item.clone(), is_mut, Origin::Loop, at);
             return;
         }
-        let parts = self.unpack(item, names.len(), span);
+        let parts = if self.checker.settled(item).maybe_none() {
+            self.error(
+                Diagnostic::new("each item here might be None, which has no parts", span).with_help(
+                    "give the item one name, check it with `is not None`, and take its parts then",
+                ),
+            );
+            vec![Type::Unknown; names.len()]
+        } else {
+            self.unpack(item, names.len(), span)
+        };
         for (name, ty) in names.iter().zip(parts) {
             self.declare_as(name, ty, is_mut, Origin::Loop, at);
         }
@@ -864,6 +880,7 @@ impl FnCx<'_> {
                 span,
             )),
             Type::Unknown => {}
+            held if held.maybe_none() => self.error(crate::messages::might_be_none(span)),
             Type::Var(_) => {
                 let parts: Vec<Type> =
                     (0..count).map(|at| self.checker.fresh(span, crate::infer::Hole::Unpacked(at))).collect();
@@ -876,7 +893,10 @@ impl FnCx<'_> {
                 let problem = Diagnostic::new(message, span);
                 self.error(match other {
                     Type::List(_) | Type::Array(..) => {
-                        problem.with_help("take its items one at a time, as `first = items[0]`")
+                        let taken = if count == 2 { "first, second" } else { "first, second, *rest" };
+                        problem.with_help(format!(
+                            "a list can hold any number, so say what to do with the others: `match items:` and `case [{taken}]:`, or `first = items[0]`"
+                        ))
                     }
                     Type::Named(_) | Type::Generic(..) => {
                         problem.with_help("read its fields by name, as `spot.x`")

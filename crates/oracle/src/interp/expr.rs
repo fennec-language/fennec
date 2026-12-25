@@ -392,8 +392,9 @@ impl Interp {
         }
     }
 
-    /// The value of a chain an `else` ends, or `None` at its first step that's missing or that
-    /// fails: `find(name).level else 0` gives 0 when `find` fails, and when it gives `None`.
+    /// The value of a chain an `else` ends, or `None` at its first step that's missing:
+    /// `find(name).level else 0` gives 0 when `find` gives `None`. A failure isn't something
+    /// missing, so one that a `?` passes up in it, as in `ages.get(read()?) else 0`, leaves.
     fn chain(&mut self, expr: &'static Expr) -> Run<Option<Value>> {
         match &expr.kind {
             ExprKind::Attr { object, name, optional: false } if !rooted_in_a_name(object) => {
@@ -428,15 +429,9 @@ impl Interp {
                             Err(failed) => return self.settled(mark, Err(failed), expr.span),
                         }
                     }
-                    return match self.invoke_settled(mark, (target, given), &[], expr) {
-                        Err(Flow::Fail(..)) => Ok(None),
-                        other => other.map(Some),
-                    };
+                    return self.invoke_settled(mark, (target, given), &[], expr).map(Some);
                 }
-                match self.call_direct(expr, callee, args) {
-                    Err(Flow::Fail(..)) => Ok(None),
-                    other => other.map(Some),
-                }
+                self.call_direct(expr, callee, args).map(Some)
             }
             _ => self.eval(expr).map(Some),
         }

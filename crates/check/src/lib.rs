@@ -20,6 +20,7 @@
 mod annotations;
 mod builtins;
 mod call;
+mod cases_left;
 mod checker;
 mod codec;
 mod constants;
@@ -290,7 +291,7 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
     }
     let mut checker = checker::Checker::new(&renamed);
     checker.again = again;
-    checker.run(scope).map_err(|problems| as_written(problems, &names))
+    checker.run(scope).map_err(|problems| as_written(problems, &names, &renamed))
 }
 
 /// What checking the standard library would find were it a program's own code: everything a
@@ -358,7 +359,12 @@ fn declared_name(item: &Item) -> Option<&str> {
 }
 
 /// Problems with the program's own types named as they're written.
-fn as_written(mut problems: Vec<Diagnostic>, names: &BTreeMap<String, String>) -> Vec<Diagnostic> {
+fn as_written(
+    mut problems: Vec<Diagnostic>,
+    names: &BTreeMap<String, String>,
+    module: &Module,
+) -> Vec<Diagnostic> {
+    messages::with_nones_named(&mut problems, module);
     for problem in &mut problems {
         for (written, checked) in names {
             problem.message = problem.message.replace(checked, written);
@@ -521,8 +527,9 @@ fn checked_and_resolved_in(
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    let checked = checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked =
+        checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 
@@ -766,8 +773,8 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     refuse_reserved(module)?;
     let checked = checker::Checker::new(module)
         .run(checker::Scope::Building)
-        .map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        .map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // Resolving writes in what the check found, as a default left out of a call, which checking
     // the module again types as what's written there: the first check's types are only those of
     // a module it left as it was.
@@ -987,8 +994,8 @@ pub fn check_to_build_keeping(
     {
         return Err(vec![kept_check_differs(&part)]);
     }
-    let checked = found.map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked = found.map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // The rounds only read the first check, and hand it back for the next build to carry over from.
     let checked_module = (carriable > 0 && !compare).then(|| module.clone());
     let seen = module.clone();
@@ -1036,8 +1043,8 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked =
-        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 

@@ -247,8 +247,7 @@ impl Lowering<'_> {
                 if let Some((_, read)) = self.resolve(&format!("{owner}.[]"), &given, None) {
                     return Some(read.returns);
                 }
-                let written = self.resolve(&format!("{owner}.[]="), &given, None)?.1;
-                written.params.get(2).map(|param| param.ty.clone())
+                self.set_index_takes(ty)
             }
             _ => None,
         }
@@ -294,6 +293,25 @@ impl Lowering<'_> {
             ty = self.step_type(&ty, step)?;
         }
         Ok(ty)
+    }
+
+    /// The type of what's put in a place: what it holds, or what a type's own `[]=` takes, which its
+    /// `[]` may give more or less than, as `Row?` where it takes a `Row`.
+    pub(super) fn written_type(&self, place: &Place) -> Lowered<Type> {
+        if let Some((Step::Index(_), _)) = place.steps.split_last() {
+            let holder = self.steps_type(&place.up_to(place.steps.len() - 1))?;
+            if let Some(taken) = self.set_index_takes(&holder) {
+                return Ok(taken);
+            }
+        }
+        self.steps_type(place)
+    }
+
+    /// What the `def []=` of a type takes as its new item, if it has one.
+    fn set_index_takes(&self, ty: &Type) -> Option<Type> {
+        let Type::Named(owner) = ty else { return None };
+        let set = self.resolve(&format!("{owner}.[]="), &[Some(ty.clone())], None)?.1;
+        set.params.get(2).map(|param| param.ty.clone())
     }
 
     /// Reads a place, one temporary for each step.
@@ -500,6 +518,11 @@ impl Lowering<'_> {
             };
             let found = self.resolve(&format!("{owner}.[]="), &[Some(ty.clone())], None);
             let function = found.map_or_else(|| format!("{owner}.[]="), |(name, _)| name);
+            // An item changed where it is goes back as `[]=` takes it, which may be one of a union.
+            let value = match self.set_index_takes(&ty) {
+                Some(taken) => self.coerce(value, &taken, span)?,
+                None => value,
+            };
             let args = vec![Operand::Local(holder), index.clone(), value];
             self.emit(InstKind::Call { dest: None, function, args }, span);
             if !prefix.is_empty() {
@@ -608,7 +631,7 @@ impl Lowering<'_> {
             let ty = crate::type_in(&self.locals, &read).ok_or("a value has no type")?;
             value = self.operate(op, (read, value), &ty, span)?;
         }
-        let value = self.coerce(value, &held, span)?;
+        let value = self.coerce(value, &self.written_type(&place)?, span)?;
         self.store(place.local, &place.steps, value, at)
     }
 
@@ -624,7 +647,7 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<()> {
         let at = target.span;
-        let held = self.steps_type(&place)?;
+        let held = self.written_type(&place)?;
         let before = if read_first { None } else { Some(self.expr(value)?) };
         self.indexes_as_read(&mut place, at);
         let mut write_backs = Vec::new();

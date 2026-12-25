@@ -1,0 +1,92 @@
+# A type's own name as a `case` takes any case of it, in a union too.
+enum Mood:
+    Calm
+    Loud(text: str)
+    Deep(depth: int)
+
+enum Held[T]:
+    One(value: T)
+    Nothing
+
+struct Circle:
+    radius: int
+
+def plain(what: Circle | Mood) -> str:
+    return match what:
+        case Circle(radius): f"circle {radius}"
+        case Mood(): "a mood"
+
+def first(what: Mood | Circle | str) -> str:
+    match what:
+        case Mood(): return "a mood" if what is Mood else "not one"
+        case _: return "something else"
+
+def maybe(what: (Circle | Mood)?) -> str:
+    return match what:
+        case Mood(): "a mood"
+        case Circle(_): "a circle"
+        case _: "nothing"
+
+def paired(pair: (Circle | Mood, bool)) -> str:
+    return match pair:
+        case (Mood(), True): "a mood, yes"
+        case (Mood(), _): "a mood, no"
+        case (Circle(3), _): "three"
+        case _: "a circle"
+
+def generic(what: Held[str] | Circle) -> str:
+    return match what:
+        case Held(): "held"
+        case Circle(_): "a circle"
+
+def listed(whats: list[Circle | Mood]) -> str:
+    return match whats:
+        case [Mood(), Circle(radius)]: f"both, {radius}"
+        case [Mood(), *rest]: f"a mood and {len(rest)}"
+        case _: "others"
+
+error Broken:
+    Badly(how: str)
+    Slightly
+
+error Lost:
+    where: str
+
+def alone(mood: Mood) -> str:
+    return match mood:
+        case .Loud("x"): "x"
+        case Mood(): "a mood"
+        case _: "never"
+
+def told(what: Mood?) -> str:
+    return match what:
+        case Mood(): "a mood"
+        case _: "none"
+
+def pairs(pair: (Mood, int)) -> str:
+    return match pair:
+        case (Mood(), 1): "one"
+        case _: "more"
+
+def go(count: int) fails Broken | Lost:
+    if count == 0:
+        fail Broken.Slightly
+    if count == 1:
+        fail Lost("here")
+
+def tries(count: int) -> str:
+    go(count) except err:
+        return match err:
+            case Broken(): f"broken: {err}"
+            case Lost(where): where
+            case _: "never"
+    return "fine"
+
+def main(stdout: Stdout):
+    for mood in [Mood.Calm, .Loud("hey, a text too long to be held inline"), .Deep(3)]:
+        stdout.print(plain(mood), first(mood), maybe(mood), paired((mood, True)), paired((mood, False)))
+        stdout.print(listed([mood, Circle(2)]), listed([mood]), listed([Circle(2), mood]))
+    stdout.print(plain(Circle(1)), first("x"), maybe(None), maybe(Circle(1)), paired((Circle(3), True)))
+    stdout.print(generic(Held[str].One("a text of more than twenty-three bytes")), generic(Held[str].Nothing), generic(Circle(1)))
+    stdout.print(alone(.Calm), told(.Loud("x")), told(None), pairs((Mood.Calm, 1)), pairs((Mood.Calm, 2)))
+    stdout.print(tries(0), tries(1), tries(2))

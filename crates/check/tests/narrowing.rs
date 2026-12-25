@@ -44,7 +44,7 @@ fn optionals_are_checked_before_use() {
             "this might be None @ find('c')".replace('\'', "\"").as_str(),
             "`if` needs a bool, but this is a Player? @ player",
             "this might be None @ nothing.name",
-            "this might be None @ nothing[0]",
+            "this might be None @ nothing",
         ]
     );
     let help = helps(&format!("{FIND}\ndef f():\n    find('a').name\n"));
@@ -1295,8 +1295,8 @@ fn what_was_learned_of_a_field_ends_where_it_might_have_changed() {
             "this might be None @ page.theme.title",
             "this might be None @ page.theme.title",
             "this might be None @ page.theme.title",
-            "this might be None @ theme.tags[0]",
-            "this might be None @ theme.tags[0]",
+            "this might be None @ theme.tags",
+            "this might be None @ theme.tags",
             "this might be None @ TITLE",
             "this might be None @ TITLE",
         ]
@@ -1358,8 +1358,8 @@ fn a_change_through_a_ref_name_changes_the_place() {
         [
             "this might be None @ page.theme.title",
             "this might be None @ theme.title",
-            "this might be None @ theme.tags[0]",
-            "this might be None @ theme.tags[0]",
+            "this might be None @ theme.tags",
+            "this might be None @ theme.tags",
         ]
     );
 }
@@ -1390,7 +1390,7 @@ fn a_checked_field_goes_with_ref_where_what_it_was_declared_goes() {
                 dropped(ref boxed.held)
                 _ = boxed.held[0]
     ";
-    assert_eq!(with_nested(program), ["this might be None @ boxed.held[0]"]);
+    assert_eq!(with_nested(program), ["this might be None @ boxed.held"]);
 }
 
 /// `is` follows names, not fields, so its advice for `room.thing.steps` to ask

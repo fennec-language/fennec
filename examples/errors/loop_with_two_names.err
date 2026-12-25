@@ -20,7 +20,7 @@ error: an index must be an int, not an int?
 15 |     stdout.print(names[first])
    |                        ^^^^^
    |
-   = help: check with `if x is None:` first, or give a default with `else`
+   = help: check it first, as `if first is not None:`, or give a default, as `first else ...`
 
 error: can't unpack a list into 2 names
   --> examples/errors/loop_with_two_names.fen:16:17
@@ -28,7 +28,7 @@ error: can't unpack a list into 2 names
 16 |     low, high = names
    |                 ^^^^^
    |
-   = help: take its items one at a time, as `first = items[0]`
+   = help: a list can hold any number, so say what to do with the others: `match items:` and `case [first, second]:`, or `first = items[0]`
 
 error: can't unpack a Unit into 2 names
   --> examples/errors/loop_with_two_names.fen:17:19

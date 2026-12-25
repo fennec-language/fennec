@@ -163,8 +163,8 @@ fn round_to_tens(x: f64, places: i64) -> f64 {
 }
 
 // The float functions are computed with `libm`'s, the same on every platform, so a
-// program's floats are the same bits wherever it runs. Past -1 or 1, `acos` has no angle, so it's
-// NaN, as `log` is of a number below 0.
+// program's floats are the same bits wherever it runs. Past -1 or 1, `asin` and `acos` have no angle,
+// so they're NaN, as `log` is of a number below 0.
 
 pub extern "C" fn sin(x: f64) -> f64 {
     libm::sin(x)
@@ -178,8 +178,24 @@ pub extern "C" fn tan(x: f64) -> f64 {
     libm::tan(x)
 }
 
+pub extern "C" fn asin(x: f64) -> f64 {
+    libm::asin(x)
+}
+
 pub extern "C" fn acos(x: f64) -> f64 {
     libm::acos(x)
+}
+
+pub extern "C" fn atan(x: f64) -> f64 {
+    libm::atan(x)
+}
+
+pub extern "C" fn atan2(y: f64, x: f64) -> f64 {
+    libm::atan2(y, x)
+}
+
+pub extern "C" fn hypot(x: f64, y: f64) -> f64 {
+    libm::hypot(x, y)
 }
 
 pub extern "C" fn exp(x: f64) -> f64 {
@@ -188,6 +204,14 @@ pub extern "C" fn exp(x: f64) -> f64 {
 
 pub extern "C" fn log(x: f64) -> f64 {
     libm::log(x)
+}
+
+pub extern "C" fn log2(x: f64) -> f64 {
+    libm::log2(x)
+}
+
+pub extern "C" fn log10(x: f64) -> f64 {
+    libm::log10(x)
 }
 
 // An `f32`'s, by `libm`'s `f32` functions. Native code holds an `f32` as the `f64` that's exactly
@@ -201,8 +225,44 @@ pub extern "C" fn cosf(x: f64) -> f64 {
     f64::from(libm::cosf(narrow(x)))
 }
 
+pub extern "C" fn tanf(x: f64) -> f64 {
+    f64::from(libm::tanf(narrow(x)))
+}
+
+pub extern "C" fn asinf(x: f64) -> f64 {
+    f64::from(libm::asinf(narrow(x)))
+}
+
 pub extern "C" fn acosf(x: f64) -> f64 {
     f64::from(libm::acosf(narrow(x)))
+}
+
+pub extern "C" fn atanf(x: f64) -> f64 {
+    f64::from(libm::atanf(narrow(x)))
+}
+
+pub extern "C" fn atan2f(y: f64, x: f64) -> f64 {
+    f64::from(libm::atan2f(narrow(y), narrow(x)))
+}
+
+pub extern "C" fn hypotf(x: f64, y: f64) -> f64 {
+    f64::from(libm::hypotf(narrow(x), narrow(y)))
+}
+
+pub extern "C" fn expf(x: f64) -> f64 {
+    f64::from(libm::expf(narrow(x)))
+}
+
+pub extern "C" fn logf(x: f64) -> f64 {
+    f64::from(libm::logf(narrow(x)))
+}
+
+pub extern "C" fn log2f(x: f64) -> f64 {
+    f64::from(libm::log2f(narrow(x)))
+}
+
+pub extern "C" fn log10f(x: f64) -> f64 {
+    f64::from(libm::log10f(narrow(x)))
 }
 
 /// The `f32` an `f64` holding one is.
@@ -213,7 +273,7 @@ fn narrow(x: f64) -> f32 {
 
 #[cfg(test)]
 mod f32_tests {
-    use super::{acosf, cosf, sinf};
+    use super::{acosf, asinf, atan2f, atanf, cosf, expf, hypotf, log2f, log10f, logf, sinf, tanf};
 
     /// Each input's `sin`, `cos` and `acos` as `f32` bits, or `None` for NaN, whose sign bit
     /// platforms differ on. Pinned so a platform whose numbers differ, or a change away from
@@ -249,6 +309,45 @@ mod f32_tests {
                 None => assert!(acosf(wide).is_nan(), "acos {x}"),
             }
         }
+    }
+
+    /// The other functions of an `f32`, of two pairs of numbers. Pinned as `sin`'s are. The
+    /// second pair's `tan` and `log` are one bit from the `f32` nearest the true answer, as `libm`'s
+    /// `f32` functions give them, so working them out in `f64` instead would show.
+    #[test]
+    fn the_other_functions_of_an_f32_are_the_same_bits_everywhere() {
+        let made = |x: f64, y: f64| {
+            [tanf(x), asinf(x), atanf(x), atan2f(x, y), hypotf(x, y), expf(x), logf(y), log2f(y), log10f(y)]
+                .map(bits)
+        };
+        assert_eq!(
+            made(f64::from(-0.7_f32), f64::from(0.3_f32)),
+            [
+                0xbf57_a036,
+                0xbf46_8073,
+                0xbf1c_5889,
+                0xbf95_3c5c,
+                0x3f42_f6bb,
+                0x3efe_406e,
+                0xbf9a_1bc8,
+                0xbfde_54e3,
+                0xbf05_db61
+            ]
+        );
+        assert_eq!(
+            made(f64::from(0.123_456_f32), 1234.5),
+            [
+                0x3dfe_215b,
+                0x3dfd_7c0f,
+                0x3dfb_90a2,
+                0x38d1_b9b3,
+                0x449a_5000,
+                0x3f90_d1b9,
+                0x40e3_ca1c,
+                0x4124_50bd,
+                0x4045_dafd
+            ]
+        );
     }
 
     /// What the reference evaluator prints for `sqrt(2)`, `sin(0.5)`, `cos(0.5)` and `acos(0.5)`

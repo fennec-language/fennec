@@ -32,9 +32,15 @@ pub(crate) fn has_function(path: &str) -> bool {
             | "std.math.sin"
             | "std.math.cos"
             | "std.math.tan"
+            | "std.math.asin"
             | "std.math.acos"
+            | "std.math.atan"
+            | "std.math.atan2"
+            | "std.math.hypot"
             | "std.math.exp"
             | "std.math.log"
+            | "std.math.log2"
+            | "std.math.log10"
             | "std.math.floor"
             | "std.math.ceil"
             | "std.math.lerp"
@@ -83,6 +89,10 @@ pub(crate) fn has_function(path: &str) -> bool {
 pub(crate) fn call(path: &str, args: &[Value], span: Span) -> Run<Value> {
     // `std.math`'s functions take floats, and an int given one is taken as the float it is, as
     // `sqrt(16)` is 4.0.
+    // But an int is its own `floor` and `ceil`, however big.
+    if let ("std.math.floor" | "std.math.ceil", [whole @ Value::Int(_)]) = (path, args) {
+        return Ok(whole.clone());
+    }
     let floats: Vec<Value>;
     let args = if path.starts_with("std.math.") && args.iter().any(|arg| matches!(arg, Value::Int(_))) {
         floats = args
@@ -118,9 +128,6 @@ pub(crate) fn call(path: &str, args: &[Value], span: Span) -> Run<Value> {
             }
             Ok(Value::Float(x.sqrt()))
         }
-        // As `docs/language.md` says, `libm` computes these, the same bits on every platform.
-        // Past -1 or 1 `acos` is NaN, and so is `log` below 0: neither stops the program.
-        ("std.math.sin", [Value::Float(x)]) => Ok(Value::Float(libm::sin(*x))),
         // An `f32` is computed in `f32`, by `libm`'s own, as native code does.
         ("std.math.sqrt", [Value::F32(x)]) => {
             if *x < 0.0 {
@@ -128,23 +135,63 @@ pub(crate) fn call(path: &str, args: &[Value], span: Span) -> Run<Value> {
             }
             Ok(Value::F32(libm::sqrtf(*x)))
         }
-        ("std.math.sin", [Value::F32(x)]) => Ok(Value::F32(libm::sinf(*x))),
-        ("std.math.cos", [Value::F32(x)]) => Ok(Value::F32(libm::cosf(*x))),
-        ("std.math.acos", [Value::F32(x)]) => Ok(Value::F32(libm::acosf(*x))),
-        ("std.math.cos", [Value::Float(x)]) => Ok(Value::Float(libm::cos(*x))),
-        ("std.math.tan", [Value::Float(x)]) => Ok(Value::Float(libm::tan(*x))),
-        ("std.math.acos", [Value::Float(x)]) => Ok(Value::Float(libm::acos(*x))),
-        ("std.math.exp", [Value::Float(x)]) => Ok(Value::Float(libm::exp(*x))),
-        ("std.math.log", [Value::Float(x)]) => Ok(Value::Float(libm::log(*x))),
+        (_, [Value::Float(x)]) if let Some((worked, _)) = of_one(path) => Ok(Value::Float(worked(*x))),
+        (_, [Value::F32(x)]) if let Some((_, worked)) = of_one(path) => Ok(Value::F32(worked(*x))),
+        (_, [Value::Float(a), Value::Float(b)]) if let Some((worked, _)) = of_two(path) => {
+            Ok(Value::Float(worked(*a, *b)))
+        }
+        (_, [Value::F32(a), Value::F32(b)]) if let Some((_, worked)) = of_two(path) => {
+            Ok(Value::F32(worked(*a, *b)))
+        }
         ("std.math.floor", [Value::Float(x)]) => {
             super::builtins::float_to_int(x.floor(), span).map(Value::Int)
         }
         ("std.math.ceil", [Value::Float(x)]) => super::builtins::float_to_int(x.ceil(), span).map(Value::Int),
+        ("std.math.floor", [Value::F32(x)]) => {
+            super::builtins::float_to_int(f64::from(*x).floor(), span).map(Value::Int)
+        }
+        ("std.math.ceil", [Value::F32(x)]) => {
+            super::builtins::float_to_int(f64::from(*x).ceil(), span).map(Value::Int)
+        }
         ("std.math.lerp", [Value::Float(start), Value::Float(end), Value::Float(amount)]) => {
             Ok(Value::Float(start * (1.0 - amount) + end * amount))
         }
         ("std.path.Path", [Value::Str(text)]) => Ok(super::files::path_value(text.as_str().to_owned())),
         _ => unsupported(path.to_owned()),
+    }
+}
+
+/// A function of one number, for a `float` and for an `f32`.
+type OfOne = (fn(f64) -> f64, fn(f32) -> f32);
+
+/// A function of two numbers, for `float`s and for `f32`s.
+type OfTwo = (fn(f64, f64) -> f64, fn(f32, f32) -> f32);
+
+/// `std.math`'s functions of one number that give a number and never stop the program. As
+/// `docs/language.md` says, `libm` computes these, the same bits on every platform. Past -1 or 1
+/// `acos` is NaN, and so is `log` below 0.
+fn of_one(path: &str) -> Option<OfOne> {
+    Some(match path.strip_prefix("std.math.")? {
+        "sin" => (libm::sin, libm::sinf),
+        "cos" => (libm::cos, libm::cosf),
+        "tan" => (libm::tan, libm::tanf),
+        "asin" => (libm::asin, libm::asinf),
+        "acos" => (libm::acos, libm::acosf),
+        "atan" => (libm::atan, libm::atanf),
+        "exp" => (libm::exp, libm::expf),
+        "log" => (libm::log, libm::logf),
+        "log2" => (libm::log2, libm::log2f),
+        "log10" => (libm::log10, libm::log10f),
+        _ => return None,
+    })
+}
+
+/// `std.math`'s functions of two numbers, by `libm` too.
+fn of_two(path: &str) -> Option<OfTwo> {
+    match path {
+        "std.math.atan2" => Some((libm::atan2, libm::atan2f)),
+        "std.math.hypot" => Some((libm::hypot, libm::hypotf)),
+        _ => None,
     }
 }
 

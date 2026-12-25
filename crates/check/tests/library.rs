@@ -600,6 +600,30 @@ fn paths_have_their_methods() {
     );
 }
 
+/// `math.atan2` and `math.hypot` take two numbers of one size: a number written out beside an `f32`
+/// is one, and an `f32` with a `float` is refused, as `+` refuses them.
+#[test]
+fn the_angle_to_a_point_takes_two_numbers_of_one_size() {
+    let program = "
+        half: f32 = 0.5
+        whole = 0.5
+        angle: f32 = math.atan2(half, 1.0) + math.hypot(2, half) + math.tan(half)
+        other: float = math.atan2(whole, 2) + math.hypot(1, 2) + math.log2(8)
+        tile: int = math.floor(half) + math.ceil(half) + round(half)
+        stdout.print(angle, other, tile, math.atan2(half, whole))
+        stdout.print(math.atan2(tile, half), math.hypot('a', whole), math.atan2(u8(1), whole))
+    ";
+    assert_eq!(
+        with_imports("from std import math", program),
+        [
+            "`math.atan2` takes two numbers of one size, not an f32 and a float @ math.atan2(half, whole)",
+            "`math.atan2` takes two numbers of one size, not an f32 and an int @ math.atan2(tile, half)",
+            "`math.hypot` takes a number, but this is a str @ math.hypot(\"a\", whole)",
+            "`math.atan2` takes a float or an int, but this is a u8 @ math.atan2(u8(1), whole)",
+        ]
+    );
+}
+
 #[test]
 fn modules_are_imported_whole() {
     let program = "

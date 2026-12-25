@@ -59,13 +59,18 @@ impl Emit<'_, '_, '_> {
             ("int", [value], [Some(Kind::Float)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, None, span))
             }
-            ("math.floor", [value], [Some(Kind::Float)]) => {
+            // An int is its own floor, however big.
+            ("math.floor" | "math.ceil" | "round", [value], [Some(Kind::Int)]) => dest.and_then(|dest| {
+                let (value, _) = self.operand(value)?;
+                self.assign(dest, &value)
+            }),
+            ("math.floor", [value], [Some(Kind::Float | Kind::F32)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, Some("floor"), span))
             }
-            ("math.ceil", [value], [Some(Kind::Float)]) => {
+            ("math.ceil", [value], [Some(Kind::Float | Kind::F32)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, Some("ceil"), span))
             }
-            ("round", [value], [Some(Kind::Float)]) => {
+            ("round", [value], [Some(Kind::Float | Kind::F32)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, Some("roundeven"), span))
             }
             ("range", [_, ..], _) if args.len() <= 3 && kinds.iter().all(|kind| *kind == Some(Kind::Int)) => {
@@ -90,34 +95,18 @@ impl Emit<'_, '_, '_> {
             ("list", [dict], [Some(Kind::Dict(..))]) => {
                 dest.and_then(|dest| self.dict_list(dest, dict, "keys"))
             }
-            ("math.sin", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_sin", value))
-            }
-            ("math.cos", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_cos", value))
-            }
-            ("math.tan", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_tan", value))
-            }
-            ("math.acos", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_acos", value))
-            }
-            // An `f32`'s, by `libm`'s `f32` functions, the same bits on every platform.
-            ("math.sin", [value], [Some(Kind::F32)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_sinf", value))
-            }
-            ("math.cos", [value], [Some(Kind::F32)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_cosf", value))
-            }
-            ("math.acos", [value], [Some(Kind::F32)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_acosf", value))
-            }
-            ("math.exp", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_exp", value))
-            }
-            ("math.log", [value], [Some(Kind::Float | Kind::Int)]) => {
-                dest.and_then(|dest| self.turned(dest, "fennec_log", value))
-            }
+            // By `libm`, the same bits on every platform, and an `f32`'s by its `f32` functions.
+            (
+                "math.sin" | "math.cos" | "math.tan" | "math.asin" | "math.acos" | "math.atan" | "math.exp"
+                | "math.log" | "math.log2" | "math.log10",
+                [_],
+                [Some(Kind::Float | Kind::Int | Kind::F32)],
+            )
+            | (
+                "math.atan2" | "math.hypot",
+                [_, _],
+                [Some(Kind::Float | Kind::Int | Kind::F32), Some(Kind::Float | Kind::Int | Kind::F32)],
+            ) => dest.and_then(|dest| self.float_math(dest, name, args)),
             // A bool as a number: `True` is 1 and `False` is 0, as the checker takes them.
             ("int", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
                 let (flag, _) = self.operand(value)?;
@@ -213,15 +202,17 @@ impl Emit<'_, '_, '_> {
             }),
             ("bytes.fromhex", [text], _) => dest.and_then(|dest| self.bytes_from_hex(dest, text)),
             ("str.encode", [text], _) => dest.and_then(|dest| self.text_encoded(dest, text)),
-            ("round", [value, places], [Some(Kind::Float), Some(Kind::Int)]) => dest.and_then(|dest| {
-                let ((value, _), (places, _)) = (self.operand(value)?, self.operand(places)?);
-                self.declare("declare double @fennec_round_places(double, i64) nounwind");
-                let rounded = self.temp();
-                self.line(&format!(
-                    "{rounded} = call double @fennec_round_places(double {value}, i64 {places})"
-                ));
-                self.assign(dest, &rounded)
-            }),
+            ("round", [value, places], [Some(Kind::Float | Kind::Int), Some(Kind::Int)]) => {
+                dest.and_then(|dest| {
+                    let (value, (places, _)) = (self.as_double(value)?, self.operand(places)?);
+                    self.declare("declare double @fennec_round_places(double, i64) nounwind");
+                    let rounded = self.temp();
+                    self.line(&format!(
+                        "{rounded} = call double @fennec_round_places(double {value}, i64 {places})"
+                    ));
+                    self.assign(dest, &rounded)
+                })
+            }
             ("str.codes", [text], _) => dest.and_then(|dest| self.codes_of_text(dest, text)),
             ("str.from_code", [code], _) => dest.and_then(|dest| self.text_from_code(dest, code)),
             ("dict.clear" | "set.clear", [Operand::Local(dict)], _) => {
@@ -796,21 +787,33 @@ impl Emit<'_, '_, '_> {
         })
     }
 
-    /// `math.sin`, `math.cos`, `math.tan`, `math.acos`, `math.exp` and `math.log`, by the runtime,
-    /// which computes them itself, so they're the same bits on every platform.
-    fn turned(&mut self, dest: LocalId, function: &str, value: &Operand) -> Result<(), String> {
-        let (value, kind) = self.operand(value)?;
-        let angle = if kind == Kind::Int {
-            let angle = self.temp();
-            self.line(&format!("{angle} = sitofp i64 {value} to double"));
-            angle
-        } else {
-            value
-        };
-        self.declare(&format!("declare double @{function}(double) nounwind"));
+    /// `math.sin`, `math.atan2` and the other functions of floats but `sqrt`, by the runtime, which
+    /// computes them itself, so they're the same bits on every platform. One of `f32`s is worked
+    /// out in `f32`, by the function of its name with an `f` after.
+    fn float_math(&mut self, dest: LocalId, name: &str, args: &[Operand]) -> Result<(), String> {
+        let mut given = Vec::new();
+        let mut half = false;
+        for arg in args {
+            half |= self.operand(arg)?.1 == Kind::F32;
+            given.push(format!("double {}", self.as_double(arg)?));
+        }
+        let function = name.replace("math.", "fennec_") + if half { "f" } else { "" };
+        let takes = vec!["double"; given.len()].join(", ");
+        self.declare(&format!("declare double @{function}({takes}) nounwind"));
         let result = self.temp();
-        self.line(&format!("{result} = call double @{function}(double {angle})"));
+        self.line(&format!("{result} = call double @{function}({})", given.join(", ")));
         self.assign(dest, &result)
+    }
+
+    /// A number as the `double` it is, or for an int the one nearest it.
+    fn as_double(&mut self, value: &Operand) -> Result<String, String> {
+        let (value, kind) = self.operand(value)?;
+        if kind != Kind::Int {
+            return Ok(value);
+        }
+        let wide = self.temp();
+        self.line(&format!("{wide} = sitofp i64 {value} to double"));
+        Ok(wide)
     }
 
     /// `max` or `min` of a list's items, by a key if it has one: the place of the best so far is

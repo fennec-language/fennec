@@ -319,6 +319,49 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `math.atan2` and the functions beside it, of `float`s, of `f32`s, which give an `f32` worked out
+/// in `f32`, and of an int, which counts as a float. A number written out beside an `f32` is one.
+/// `floor`, `ceil` and `round` give an int, and of an int the same one, past where floats skip
+/// some. What it prints is what the reference evaluator prints.
+#[test]
+fn std_maths_functions_take_every_size_of_number() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "from std import math
+
+def each(y: float, x: float) -> list[float]:
+    return [
+        math.atan2(y, x), math.hypot(y, x), math.atan(y), math.asin(y), math.tan(y),
+        math.exp(y), math.log(x), math.log2(x), math.log10(x),
+    ]
+
+def halves(y: f32, x: f32) -> list[f32]:
+    return [
+        math.atan2(y, x), math.hypot(y, x), math.atan(y), math.asin(y), math.tan(y),
+        math.exp(y), math.log(x), math.log2(x), math.log10(x), math.atan2(y, 1.0), math.hypot(2, x),
+    ]
+
+def main(stdout: Stdout):
+    big = 1152921504606846977
+    stdout.print(each(-0.5, 0.7))
+    stdout.print(halves(-0.5, 0.7))
+    stdout.print(math.atan2(big, big), math.hypot(3, 4), math.log2(8), math.atan2(-1, -1.0))
+    stdout.print(math.floor(big), math.ceil(big), round(big), round(1250, -2), round(3, 2))
+    half = f32(-2.5)
+    stdout.print(math.floor(half), math.ceil(half), round(half), math.asin(2.0), math.log2(-1.0))
+";
+    assert_eq!(
+        printed_by("math_of_every_size", source)?,
+        "[-0.6202494859828215, 0.8602325267042626, -0.4636476090008061, -0.5235987755982989, -0.5463024898437905, 0.6065306597126334, -0.35667494393873245, -0.5145731728297583, -0.1549019599857432]\n\
+         [-0.6202495, 0.86023253, -0.4636476, -0.5235988, -0.5463025, 0.60653067, -0.35667497, -0.5145732, -0.15490197, -0.4636476, 2.118962]\n\
+         0.7853981633974483 5.0 3.0 -2.356194490192345\n\
+         1152921504606846977 1152921504606846977 1152921504606846977 1200.0 3.0\n\
+         -3 -2 -2 nan nan\n"
+    );
+    Ok(())
+}
+
 /// A float written out takes `f32` where one goes: on the right of a type's own operator, with `*=`
 /// too, beside an `f32` in `min` and `max`, and as a `case`. Each is the nearest `f32`, so `0.1`
 /// matches a tenth held as an `f32`, and the arithmetic is `f32`'s. What it prints is what the

@@ -41,8 +41,7 @@ struct Sure:
     held = [Row([5])]
 
     def [](self, at: int) -> Row fails Missing:
-        if at >= len(self.held):
-            fail Missing(at)
+        if at >= len(self.held): fail Missing(at)
         return self.held[at]
 
     def []=(ref self, at: int, row: Row):

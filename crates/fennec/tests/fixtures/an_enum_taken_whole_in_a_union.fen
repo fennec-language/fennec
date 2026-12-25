@@ -69,10 +69,8 @@ def pairs(pair: (Mood, int)) -> str:
         case _: "more"
 
 def go(count: int) fails Broken | Lost:
-    if count == 0:
-        fail Broken.Slightly
-    if count == 1:
-        fail Lost("here")
+    if count == 0: fail Broken.Slightly
+    if count == 1: fail Lost("here")
 
 def tries(count: int) -> str:
     go(count) except err:
@@ -84,9 +82,31 @@ def tries(count: int) -> str:
 
 def main(stdout: Stdout):
     for mood in [Mood.Calm, .Loud("hey, a text too long to be held inline"), .Deep(3)]:
-        stdout.print(plain(mood), first(mood), maybe(mood), paired((mood, True)), paired((mood, False)))
+        stdout.print(
+            plain(mood),
+            first(mood),
+            maybe(mood),
+            paired((mood, True)),
+            paired((mood, False)),
+        )
         stdout.print(listed([mood, Circle(2)]), listed([mood]), listed([Circle(2), mood]))
-    stdout.print(plain(Circle(1)), first("x"), maybe(None), maybe(Circle(1)), paired((Circle(3), True)))
-    stdout.print(generic(Held[str].One("a text of more than twenty-three bytes")), generic(Held[str].Nothing), generic(Circle(1)))
-    stdout.print(alone(.Calm), told(.Loud("x")), told(None), pairs((Mood.Calm, 1)), pairs((Mood.Calm, 2)))
+    stdout.print(
+        plain(Circle(1)),
+        first("x"),
+        maybe(None),
+        maybe(Circle(1)),
+        paired((Circle(3), True)),
+    )
+    stdout.print(
+        generic(Held[str].One("a text of more than twenty-three bytes")),
+        generic(Held[str].Nothing),
+        generic(Circle(1)),
+    )
+    stdout.print(
+        alone(.Calm),
+        told(.Loud("x")),
+        told(None),
+        pairs((Mood.Calm, 1)),
+        pairs((Mood.Calm, 2)),
+    )
     stdout.print(tries(0), tries(1), tries(2))

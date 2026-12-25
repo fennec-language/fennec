@@ -306,12 +306,17 @@ impl Lowering<'_> {
         fail: BlockId,
         span: Span,
     ) -> Lowered<()> {
+        // `Late.Busy`: the type a case is of, written out, since several errors may each have a `Busy`.
+        let (written, name) = match name.rsplit_once('.') {
+            Some((owner, case)) if self.case_fields(owner, case).is_some() => (owner, case),
+            _ => (name, name),
+        };
         // One of several errors, by its type's name or, for an error with cases, by a case's:
         // which error it is is tested first, then what that one holds.
         if let Type::Errors(names) = ty
             && let Some(error) = names
                 .iter()
-                .find(|error| *error == name)
+                .find(|error| *error == written)
                 .or_else(|| names.iter().find(|error| self.case_fields(error, name).is_some()))
         {
             let dest = self.temporary(Type::Bool);

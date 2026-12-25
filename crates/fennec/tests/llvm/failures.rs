@@ -5126,3 +5126,19 @@ fn a_task_fails_with_what_its_call_is_given_too() -> std::io::Result<()> {
         format!("gave 0\nworked 0\n{message}\nworked 0\ngave 1\n{other}{message}\n{other}{}", lost.repeat(3));
     prints_holding_nothing("task_fails_either_way", TASK_FAILS_EITHER_WAY, &wanted)
 }
+
+/// `case NetError.Busy:` takes the network's `Busy`, where the disk's error has a `Busy` too. The
+/// name of the type was dropped before the build, so the first error with a `Busy` was asked about,
+/// and the network's went to `case _:`: a silent wrong answer. One that names what its case holds
+/// didn't build.
+#[test]
+fn errors_whose_cases_share_names_are_told_apart() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "errors_whose_cases_share_names",
+        include_str!("../fixtures/errors_whose_cases_share_names.fen"),
+        include_str!("../fixtures/errors_whose_cases_share_names.out"),
+    )
+}

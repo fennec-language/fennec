@@ -845,6 +845,20 @@ fn one_line_cant_give_a_name_twice() {
             "`reverse` is given twice @ False",
         ]
     );
+    let locked = "
+        struct Box:
+            count: int
+
+        def main(stdout: Stdout):
+            shared box = Box(count=1)
+            lock ref box, ref box:
+                box.count += 1
+    ";
+    assert_eq!(problems(locked), ["this `lock` has two names called `box` @ ref box"]);
+    assert_eq!(
+        helps(locked),
+        ["a `lock` takes each value once: take one of them out, or give it its own name"]
+    );
     let taken = "
         enum Seen:
             Left(a: int, b: int)

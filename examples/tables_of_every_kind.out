@@ -1,0 +1,13 @@
+3 Note(text="a note", marks=[6], said=None) Note(text="another note", marks=[5, 12], said=Note(text="said", marks=[1], said=None))
+["the first text that is long", "second"] [[1, 2, 3, 9], [4]]
+second None [1, 2, 3, 9] Note(text="another note", marks=[5, 12], said=Note(text="said", marks=[1], said=None))
+2 [[1, 2, 3], [4]] [Note(text="a note", marks=[], said=None), Note(text="another note", marks=[5], said=Note(text="x", marks=[], said=None))]
+False True
+["in", "the box", "more"]
+6
+three
+two
+one
+[[2, 3], [1]]
+False 8 7
+add 4

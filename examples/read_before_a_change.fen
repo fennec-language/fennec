@@ -1,0 +1,137 @@
+# Values read out of a struct and still used after what they were read from changes, is written over or goes.
+
+struct Unit:
+    name: str
+    tags: list[str]
+    at: (int, int)
+
+struct Room:
+    units: list[Unit]
+    title: str
+
+def swap_first(ref room: Room, n: int):
+    room.units[0] = Unit(
+        name=f"a new unit in the place of number {n}",
+        tags=[f"tag {n} that is new here"],
+        at=(n, n),
+    )
+
+def retitled(ref room: Room, n: int) -> int:
+    room.title = f"a new title for the room, number {n}"
+    return len(room.title)
+
+def lost(ref tags: list[str]):
+    tags[0] = f"something else than {tags[0]}, and longer than it"
+
+def read_then_call(ref room: Room, stdout: Stdout) -> int:
+    unit = room.units[0]
+    title = room.title
+    before = len(unit.name) + len(title)
+    swap_first(ref room, 3)
+    after = retitled(ref room, 4)
+    stdout.print(unit.name, unit.tags, title)
+    if unit.name == room.units[0].name or title == room.title: return -1
+    return before + after + len(unit.name)
+
+def tags_kept(ref room: Room, stdout: Stdout) -> int:
+    tags = room.units[1].tags
+    first = tags[0]
+    size = len(tags) + len(first)
+    lost(ref room.units[1].tags)
+    stdout.print(tags, first, room.units[1].tags)
+    return size + len(tags[0]) + (1 if first == room.units[1].tags[0] else 0)
+
+def local_root(n: int, stdout: Stdout) -> int:
+    mut room = made(n)
+    unit = room.units[0]
+    tags = unit.tags
+    total = len(unit.name) + len(tags)
+    if n > 1:
+        room.units[0] = Unit(name=f"changed in place for the number {n}", tags=[], at=(0, 0))
+        stdout.print(unit.name, tags, room.units[0].name)
+    else:
+        room.title += "!"
+        swap_first(ref room, n)
+        stdout.print(unit.name, tags, room.title)
+    return total + len(tags)
+
+def handed_back(room: Room, n: int) -> str:
+    unit = room.units[n]
+    if unit.name == "nothing at all": return "none"
+    name = unit.name
+    if len(name) > 3: return name
+    return unit.tags[0]
+
+def kept_in(room: Room) -> list[Unit]:
+    unit = room.units[0]
+    if unit.name == "": return []
+    return [unit, unit]
+
+def same_given(ref room: Room, other: Unit) -> int:
+    room.units[0] = Unit(name=f"given {other.name} and written over", tags=other.tags, at=other.at)
+    return len(other.name) + len(other.tags)
+
+def both(ref room: Room, stdout: Stdout) -> int:
+    unit = room.units[0]
+    if unit.name == "": return 0
+    got = same_given(ref room, unit)
+    stdout.print(room.units[0].name, got)
+    return got
+
+def gone_before(n: int, stdout: Stdout) -> int:
+    room = made(n)
+    unit = room.units[1]
+    tags = unit.tags
+    mut rooms = [made(0)]
+    if len(tags) > 1:
+        rooms.append(room)
+        stdout.print(len(rooms))
+        rooms.clear()
+        stdout.print(unit.name, tags, len(rooms))
+        return len(unit.name)
+    return len(tags)
+
+def replaced(n: int, stdout: Stdout) -> int:
+    mut room = made(n)
+    unit = room.units[1]
+    name = unit.name
+    size = len(name)
+    room = made(n + 1)
+    stdout.print(unit, name, room.units[2])
+    return size + len(unit.tags)
+
+def by_turns(ref room: Room, stdout: Stdout) -> int:
+    mut total = 0
+    for i in range(len(room.units)):
+        unit = room.units[i]
+        name = unit.name
+        if len(name) % 2 == 0:
+            room.units[i].name += " which is even"
+        else:
+            room.units[i] = Unit(name="odd", tags=unit.tags, at=unit.at)
+        total += len(name) + len(unit.tags)
+        stdout.print(name, unit.name, room.units[i].name)
+    return total
+
+def made(n: int) -> Room:
+    units = [
+        Unit(
+            name=f"the unit with number {i}",
+            tags=[f"the tag of number {i}", "b"],
+            at=(i, i),
+        ) for i in range(n + 2)
+    ]
+    return Room(units=units, title=f"the room for the number {n}")
+
+def main(stdout: Stdout):
+    for n in range(3):
+        mut room = made(n)
+        stdout.print(read_then_call(ref room, stdout))
+        stdout.print(tags_kept(ref room, stdout))
+        stdout.print(local_root(n, stdout))
+        stdout.print(gone_before(n, stdout), replaced(n, stdout), by_turns(ref room, stdout))
+        name = handed_back(room, 1)
+        kept = kept_in(room)
+        stdout.print(both(ref room, stdout))
+        room = made(0)
+        stdout.print(name, kept, room.title)

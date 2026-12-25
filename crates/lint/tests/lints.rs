@@ -1065,6 +1065,17 @@ fn a_case_that_leaves_nothing_for_one_below_it_goes_last() {
     ] {
         assert_eq!(rules(&source(cases)), NONE, "{cases}");
     }
+    let help = |cases: &str| {
+        let lints = found(&source(cases)).expect("it parses");
+        lints.into_iter().find_map(|lint| lint.diagnostic.help).unwrap_or_default()
+    };
+    assert_eq!(help("_\n.Flat"), "a case above it takes everything: put that one last");
+    // Meant to compare with a name from above, as nothing in the case's own line says it doesn't.
+    assert_eq!(
+        help("wanted\n.Flat"),
+        "`case wanted:` takes everything, and calls it `wanted`: put it last, or to compare with a `wanted` \
+         from above, write `case other if other == wanted:`"
+    );
 }
 
 #[test]

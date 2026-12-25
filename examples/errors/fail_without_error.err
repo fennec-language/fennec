@@ -4,4 +4,4 @@ error: `fail` needs an error, but this is a Problem
 5 |     if n < 0: fail Problem("negative")
   |                    ^^^^^^^^^^^^^^^^^^^
   |
-  = help: declare error types with `error`, like `error NotFound:`
+  = help: a failure is an `error`: write `error Problem:`, not `struct Problem:`

@@ -35,10 +35,16 @@ fn unreachable_case(expr: &Expr) -> Option<Lint> {
     arms.iter().enumerate().find_map(|(at, arm)| {
         let mut above = arms.iter().take(at).filter(|above| above.guard.is_none());
         let above = above.find(|above| takes_all_of(&above.pattern, &arm.pattern))?;
-        let help = if takes_everything(&above.pattern) {
-            "a case above it takes everything: put that one last"
-        } else {
-            "a case above it takes everything this one does: put this one first, or take it out"
+        let help = match &above.pattern {
+            Pattern::Bind(name) if takes_everything(&above.pattern) => format!(
+                "`case {name}:` takes everything, and calls it `{name}`: put it last, or to compare with a \
+                 `{name}` from above, write `case other if other == {name}:`"
+            ),
+            pattern if takes_everything(pattern) => {
+                "a case above it takes everything: put that one last".to_owned()
+            }
+            _ => "a case above it takes everything this one does: put this one first, or take it out"
+                .to_owned(),
         };
         let diagnostic = Diagnostic::new("nothing can reach this case", arm.header()).with_help(help);
         Some(Lint::new("unreachable", diagnostic))

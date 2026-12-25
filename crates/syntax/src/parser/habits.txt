@@ -286,6 +286,12 @@ def add(run: Callable[[int], str]):
 def add(run: int -> int):
     what a function takes has brackets around it in a type
     write `(int) -> str`
+held: list[int -> int] = []
+    what a function takes has brackets around it in a type
+    write `(int) -> str`
+run: int -> int = double
+    what a function takes has brackets around it in a type
+    write `(int) -> str`
 def add(scores: ref list[int]):
     what a function changes has `ref` before its name, not in its type
     write `ref scores: list[int]`

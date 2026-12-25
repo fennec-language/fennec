@@ -77,6 +77,25 @@ fn fail_needs_an_error() {
     assert_eq!(helps("def f():\n    fail 1\n"), ["declare error types with `error`, like `error NotFound:`"]);
 }
 
+/// A struct or an enum of the program's own that's failed with is told to be declared as an `error`.
+/// It was told to give `fail` what the function `fails` with, which it had.
+#[test]
+fn a_struct_failed_with_is_told_to_be_an_error() {
+    let bad = "a failure is an `error`: write `error Bad:`, not `struct Bad:`";
+    let go = "def go(n: int) -> int fails Bad:\n    if n > 2: fail Bad(why=\"x\")\n    return n\n";
+    assert_eq!(helps(&format!("struct Bad:\n    why: str\n\n{go}")), [bad, bad]);
+    let go = "def go(n: int) -> int:\n    if n > 2: fail Color.Red\n    return n\n";
+    assert_eq!(
+        helps(&format!("enum Color:\n    Red\n    Blue\n\n{go}")),
+        ["a failure is an `error`: write `error Color:`, not `enum Color:`"]
+    );
+    let go = "error Late:\n    by: int\n\ndef go(n: int) -> int fails Late:\n    if n > 2: fail Bad(why=\"x\")\n    return n\n";
+    assert_eq!(
+        helps(&format!("struct Bad:\n    why: str\n\n{go}")),
+        ["give it what the function `fails` with, as `fail Late(...)`"]
+    );
+}
+
 /// `Bad` is a case of an error in the standard library too, which `fail .Bad(why)` was taken to mean.
 #[test]
 fn an_error_is_failed_with_without_a_dot() {
@@ -824,7 +843,7 @@ fn only_the_error_fails_names_can_escape() {
     );
     assert_eq!(
         problems("struct Point:\n    x = 0\n\ndef load() -> int fails Point:\n    return 1\n"),
-        ["`fails` names an error, but `Point` is a Point @ Point"]
+        ["`fails` names an error, but `Point` is a struct @ Point"]
     );
 }
 

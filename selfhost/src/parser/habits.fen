@@ -204,14 +204,14 @@ def in_type(near: Near, expected: str) -> (str, str)?:
                 "write only the types, as `(int, str) -> bool`",
             )
         return "an argument is given by name with `=`", "write `area(width=3)`"
+    if here == "->" and (is_type(before) or after_one and expected != "the end of the line"):
+        return "what a function takes has brackets around it in a type", "write `(int) -> str`"
     if not after_one: return None
     if here == "<" or (here == "(" and before in ["list", "set", "dict", "tuple"]):
         return (
             "what a type holds goes in `[` and `]`",
             "write it as `list[int]`, or `dict[str, int]`",
         )
-    if here == "->" and expected != "the end of the line":
-        return "what a function takes has brackets around it in a type", "write `(int) -> str`"
     return None
 
 ## What a `case` says, or what comes after a value, as another language writes it.

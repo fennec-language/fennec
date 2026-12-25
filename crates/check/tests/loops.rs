@@ -610,15 +610,16 @@ def asked[S: Source](ref source: S) -> str: return source.word()
 def twice[S: Source](ref source: S) -> str: return asked(ref source) + asked(ref source)
 def inside[S: Source](ref desk: Desk[S]) -> str: return desk.held.word()
 def any_word(ref source: Book | Bad) -> str: return source.word()
+def first_word[S: Source](ref sources: list[S]) -> str: return sources[0].word()
 ";
 
 /// What an interface's method changes is what the method of the type given there does, however
 /// many functions it's handed on through, and a union's is what any of its members' does.
 #[test]
 fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
-    let start = "mut book = Book()\nmut bad = Bad()\nmut desk = Desk(Book())\nmut worse = Desk(Bad())\nmut any: Book | Bad = Bad()\n";
+    let start = "mut book = Book()\nmut bad = Bad()\nmut desk = Desk(Book())\nmut worse = Desk(Bad())\nmut any: Book | Bad = Bad()\nmut books = [Book()]\nmut bads = [Bad()]\n";
     let told = |call: &str| {
-        let body = format!("{start}{call}\nstdout.print(book, bad, desk, worse, any)\n");
+        let body = format!("{start}{call}\nstdout.print(book, bad, desk, worse, any, books, bads)\n");
         in_main_after(SOURCES, &body)
     };
     for (call, changed, at) in [
@@ -626,6 +627,7 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         ("bad.names.append(twice(ref bad))", "bad.names", "twice(ref bad)"),
         ("worse.held.names.append(worse.work())", "worse.held.names", "worse.work()"),
         ("worse.held.names.append(inside(ref worse))", "worse.held.names", "inside(ref worse)"),
+        ("bads[0].names.append(first_word(ref bads))", "bads[...].names", "first_word(ref bads)"),
         ("if any is Bad: any.names.append(any_word(ref any))", "any.names", "any_word(ref any)"),
     ] {
         let said = format!("this changes `{changed}`, which the call it's passed to changes too @ {at}");
@@ -638,6 +640,7 @@ fn an_argument_cant_change_what_its_call_changes_through_an_interface() {
         "desk.held.names.append(desk.work())",
         "desk.held.names.append(inside(ref desk))",
         "worse.log.append(worse.work())",
+        "books[0].names.append(first_word(ref books))",
     ] {
         assert_eq!(told(call), empty, "{call}");
     }

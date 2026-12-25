@@ -99,6 +99,7 @@ examples/errors/mut_on_a_parameter.fen	# an example of the syntax error "a param
 examples/errors/nonlocal.fen	# an example of the syntax error "Fennec doesn't have `nonlocal`", pinned in its .err
 examples/errors/not_yet.fen	# an example of the syntax error "`unsafe` is reserved: Fennec code has no `extern` or `unsafe`", pinned in its .err
 examples/errors/pattern_expected.fen	# an example of the syntax error "expected a pattern, found `+`", pinned in its .err
+examples/errors/pattern_names_some_fields.fen	# an example of the syntax error "a pattern names every field it matches, or none of them", pinned in its .err
 examples/errors/pattern_with_two_dots.fen	# an example of the syntax error "a pattern doesn't say it leaves fields out", pinned in its .err
 examples/errors/raise.fen	# an example of the syntax error "Fennec doesn't have `raise`", pinned in its .err
 examples/errors/raw_and_formatted_string.fen	# an example of the syntax error "a string can't start with `rf`", pinned in its .err

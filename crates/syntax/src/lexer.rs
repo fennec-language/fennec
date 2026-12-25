@@ -517,6 +517,7 @@ impl Lexer<'_> {
             Some('u') => return self.code_escape(4, at),
             Some('U') => return self.code_escape(8, at),
             None | Some('\n') => return Err(self.unterminated(start)),
+            Some('\r') if self.line_ending(self.pos) > 0 => return Err(self.unterminated(start)),
             Some(other) => {
                 return Err(Diagnostic::new(
                     format!("`\\{other}` isn't an escape Fennec knows"),
@@ -638,8 +639,18 @@ impl Lexer<'_> {
         at + self.char_at(at).map_or(1, char::len_utf8)
     }
 
+    /// How many bytes the line ending at byte `at` takes: 2 for a `\r\n`, 1 for a `\n`, and 0 where
+    /// no line ends.
+    fn line_ending(&self, at: usize) -> usize {
+        match self.source.as_bytes().get(at..) {
+            Some([b'\r', b'\n', ..]) => 2,
+            Some([b'\n', ..]) => 1,
+            _ => 0,
+        }
+    }
+
     /// A string between `"""`s, which may span lines, after `prefix` letters, as the `f` of
-    /// `f"""`. A newline right after the opening `"""` isn't part of it. When the closing `"""` is
+    /// `f"""`. Each line ending in it is a `\n`, whichever the file is written with. A newline right after the opening `"""` isn't part of it. When the closing `"""` is
     /// on a line of its own, the spaces before it come off the front of every line after the
     /// opening one, and a line with fewer is refused; a line of nothing but spaces may have fewer,
     /// and is empty. The newline before that closing line is kept. Escapes and `{}`s are read as on
@@ -658,7 +669,7 @@ impl Lexer<'_> {
                 Some(_) => end = self.after(end),
             }
         }
-        let first = if self.char_at(content) == Some('\n') { content + 1 } else { content };
+        let first = content + self.line_ending(content);
         // The closing `"""` alone on its line: the spaces before it, and the text up to and with
         // the newline before them.
         let last_newline = (content..end).rev().find(|&at| self.char_at(at) == Some('\n'));
@@ -677,7 +688,7 @@ impl Lexer<'_> {
             if line_start {
                 line_start = false;
                 let spaces = (self.pos..body_end).take_while(|&at| self.char_at(at) == Some(' ')).count();
-                if self.char_at(self.pos + spaces) == Some('\n') {
+                if self.line_ending(self.pos + spaces) > 0 {
                     self.pos += spaces.min(indent);
                 } else if spaces < indent {
                     return Err(self.under_indented(self.pos + spaces, indent));
@@ -687,12 +698,12 @@ impl Lexer<'_> {
                 continue;
             }
             match self.peek(0) {
-                Some('\n') => {
+                Some('\n' | '\r') if self.line_ending(self.pos) > 0 => {
                     text.push('\n');
-                    self.bump();
+                    self.pos += self.line_ending(self.pos);
                     line_start = true;
                 }
-                Some('\\') if kind != Quoted::Raw && self.peek(1) == Some('\n') => {
+                Some('\\') if kind != Quoted::Raw && self.line_ending(self.pos + 1) > 0 => {
                     return Err(Diagnostic::new(
                         "a `\\` can't end a line in a string",
                         self.span(self.offset()),
@@ -1091,6 +1102,29 @@ mod tests {
             .collect();
         assert!(tokens.contains(&Tok::Str("a\n".to_owned())) && tokens.contains(&Tok::Str("b".to_owned())));
         assert_eq!(tokens.iter().filter(|tok| **tok == Tok::Newline).count(), 2, "{tokens:?}");
+    }
+
+    /// A file written with `\r\n` at its lines' ends, as on Windows, says the same as one with `\n`,
+    /// in its strings and in what's wrong with it.
+    #[test]
+    fn a_file_with_windows_line_endings_reads_the_same() {
+        let read = |source: &str| {
+            let tokens = lex(source, 0).map_err(|problem| (problem.message, problem.help))?;
+            Ok::<_, (String, Option<String>)>(tokens.into_iter().map(|token| token.tok).collect::<Vec<_>>())
+        };
+        for source in [
+            "x = \"\"\"\n    one\n      two\n\n   \n    three\n    \"\"\"\n",
+            "x = r\"\"\"\n    \\d+\n\n    \"\"\"\ny = f\"\"\"a {{\nb\"\"\"\n",
+            "x = \"\"\"\"\"\"\ny = \"\"\"\n\"\"\"\nif x:\n    z = 1\n\nw = 2\n",
+            "x = \"\"\"\n    one \\\n    two\n    \"\"\"\n",
+            "x = \"\"\"\n    one\n  two\n    \"\"\"\n",
+            "x = \"one\\\n",
+            "x = \"one\n",
+        ] {
+            assert_eq!(read(&source.replace('\n', "\r\n")), read(source), "{source}");
+        }
+        // One on its own, with no `\n` after it, is text like any other.
+        assert_eq!(first("\"\"\"a\rb\"\"\""), Tok::Str("a\rb".to_owned()));
     }
 
     /// An f-string or a template in `"""`s reads its `{}`s where they're written in the file.

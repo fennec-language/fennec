@@ -55,7 +55,9 @@ mod validate;
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
-pub use costs::{Cost, Finding, HotReach, Shared, costs, is_copy_of, reached_from_hot, shown_name};
+pub use costs::{
+    Cost, Finding, HotReach, Shared, costs, is_copy_of, reached_from_hot, shown_name, shown_value,
+};
 pub use guard::guard_shared;
 pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
 pub use validate::validate;

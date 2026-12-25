@@ -34,6 +34,39 @@ test "only an IPv6 address goes in brackets":
     assert why_not("http://[::1/") == "`http://[::1/` isn't a URL: its IPv6 address has no `]`"
     assert why_not("http://[::1]x/") == "`http://[::1]x/` isn't a URL: `x` follows its IPv6 address"
 
+test "an IPv6 address has its eight groups, or a `::` for the zeros left out":
+    for inside in [
+        "::",
+        "1::",
+        "1:2:3:4:5:6:7:8",
+        "1:2:3:4:5:6:7::",
+        "::2:3:4:5:6:7:8",
+        "ABCD::ef01",
+        "1:2:3:4:5:6:1.2.3.4",
+        "64:ff9b::1.2.3.4",
+    ]:
+        assert where(f"http://[{inside}]/") == f"{inside} 0 [{inside}]"
+    for inside in [
+        ":",
+        ":::",
+        "1:2",
+        "10.:",
+        "1:2:3:4:5:6:7",
+        "1:2:3:4:5:6:7:8:9",
+        "1:2:3:4::5:6:7:8",
+        "1::2::3",
+        ":1::2",
+        "1::2:",
+        "12345::",
+        "1.2.3.4::",
+        "::1.2.3.4:5",
+        "::1.2.3",
+        "::1.2.3.04",
+        "::256.0.0.1",
+        "1:2:3:4:5:6:7:1.2.3.4",
+    ]:
+        assert why_not(f"http://[{inside}]/").endswith("in brackets isn't an IPv6 address")
+
 test "a host can't hold what would make it another host to the next reader":
     for text, held in [
         ("http://a@b@c/", "@"),

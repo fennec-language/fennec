@@ -1234,6 +1234,27 @@ pub(crate) mod later {
 /// The store's kind for each program's index of kept units (see [`emitted_reusing`]).
 const UNITS: &str = "units";
 
+/// What a build says of a function too big to optimize. One the compiler wrote, as it does what
+/// saves and loads a type, isn't the program's to split, but the type is.
+fn too_big_to_optimize(name: &str, written: bool) -> String {
+    if written {
+        return format!(
+            "`{name}` is too big to optimize, so it's compiled as written and runs slower; split it into smaller functions to have it optimized"
+        );
+    }
+    let made =
+        [(".deserialize", "loading"), (".serialize", "saving")].into_iter().find_map(|(method, does)| {
+            let (owner, after) = name.split_once(method)?;
+            (after.is_empty() || after.starts_with('[')).then(|| format!("{does} `{owner}`"))
+        });
+    match made {
+        Some(made) => format!(
+            "{made} takes too much code to optimize, so it's compiled as written and runs slower; put some of its fields in structs of their own to have it optimized"
+        ),
+        None => format!("`{name}` is too big to optimize, so it's compiled as written and runs slower"),
+    }
+}
+
 /// Compiles what LLVM has text for, with the module made fresh each build from `entry_of`.
 fn compile_emitted(
     emitted: &Emitted,
@@ -1252,9 +1273,13 @@ fn compile_emitted(
     // A function too big to optimize in reasonable time is compiled as written, which keeps its
     // checks but runs slower, so the build says which.
     for name in fennec_llvm::huge_functions(units) {
-        eprintln!(
-            "hint: `{name}` is too big to optimize, so it's compiled as written and runs slower; split it into smaller functions to have it optimized"
-        );
+        let written = lowered
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .and_then(|function| function.blocks.iter().flat_map(|block| &block.insts).next())
+            .is_none_or(|inst| !inst.span.in_prelude());
+        eprintln!("hint: {}", too_big_to_optimize(&name, written));
     }
     let mut image = fennec_llvm::Image::of(layouts, shared)?;
     let bytes = image_of(&mut image);
@@ -1863,6 +1888,22 @@ mod tests {
         ]
         .concat();
         assert_eq!(super::stamp_in(&bitcode).as_deref(), Some(build));
+    }
+
+    /// A function too big to optimize is said to be split, unless the compiler wrote it.
+    #[test]
+    fn a_function_too_big_to_optimize_says_what_the_program_can_change() {
+        let said = |name: &str, written: bool| super::too_big_to_optimize(name, written);
+        assert!(said("main", true).ends_with("split it into smaller functions to have it optimized"));
+        assert!(said("Big.deserialize[Words]", true).starts_with("`Big.deserialize[Words]` is too big"));
+        let loading = said("Big.deserialize[JsonReader]", false);
+        assert!(loading.starts_with("loading `Big` takes too much code to optimize"), "{loading}");
+        assert!(loading.contains("put some of its fields in structs of their own"), "{loading}");
+        assert!(said("Big.serialize", false).starts_with("saving `Big` takes"));
+        assert_eq!(
+            said("Rows.deserialized", false),
+            "`Rows.deserialized` is too big to optimize, so it's compiled as written and runs slower"
+        );
     }
 
     /// A Mac whose `cc` says through `xcrun` that Xcode's command line tools aren't there is told

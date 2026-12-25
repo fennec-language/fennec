@@ -9,9 +9,6 @@ use fennec_syntax::{BinOp, Span};
 use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text};
 use crate::kinds::Kind;
 
-/// The most items `range` makes a list of.
-const MOST_IN_A_RANGE: i64 = 10_000_000;
-
 /// Where `int()` stops: a float at or past 2^63 either way isn't an int.
 const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
@@ -1222,15 +1219,11 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{steps} = sdiv i128 {padded}, {wide_step}"));
         self.line(&format!("{positive} = icmp sgt i128 {steps}, 0"));
         self.line(&format!("{some} = select i1 {positive}, i128 {steps}, i128 0"));
-        self.line(&format!("{count_wide} = trunc i128 {some} to i64"));
-        let too_many = self.temp();
-        self.line(&format!("{too_many} = icmp sgt i128 {some}, {MOST_IN_A_RANGE}"));
-        let (stop, go) = (self.label("too_many"), self.label("few_enough"));
-        self.line(&format!("br i1 {too_many}, label %{stop}, label %{go}, !prof !0"));
-        self.start_block(&stop);
-        let message = self.literal(&format!("ranges are limited to {MOST_IN_A_RANGE} items for now"));
-        self.stop_with(&message, span);
-        self.start_block(&go);
+        // More than an int counts is as many as one does, which the heap says is too many.
+        let (counted, fewest) = (self.temp(), self.temp());
+        self.line(&format!("{counted} = icmp slt i128 {some}, {}", i64::MAX));
+        self.line(&format!("{fewest} = select i1 {counted}, i128 {some}, i128 {}", i64::MAX));
+        self.line(&format!("{count_wide} = trunc i128 {fewest} to i64"));
         let list = self.new_list(ListItem::Int, &count_wide);
         let (at, end_loop) = self.loop_begin(&count_wide);
         let (offset, value) = (self.temp(), self.temp());

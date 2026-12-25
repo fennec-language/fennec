@@ -25,7 +25,7 @@
 
 use std::collections::BTreeSet;
 
-use fennec_ir::{InstKind, LocalId};
+use fennec_ir::{InstKind, LocalId, Terminator};
 
 use crate::analysis::visit;
 use crate::emit::{Emit, lock_handles};
@@ -44,6 +44,11 @@ const MANY_SHORT: usize = 100;
 /// of its own on the way to `prop`.
 const MANY_LONG: usize = 32;
 
+/// How many followed locals a function's returns let go of, over all of them, before they do it in
+/// blocks they share. A loader has a few ways out for each field, each of which let go of every
+/// field read before it: one of 50 fields came to 110,000 lines of LLVM, too many to optimize.
+const MANY_AT_RETURNS: usize = 256;
+
 /// What's worked out for one function.
 #[derive(Debug, Default)]
 pub(crate) struct Holding {
@@ -61,6 +66,9 @@ pub(crate) struct Holding {
     /// block of its own, in the order they're first filled, which is the reverse of the one they
     /// go in.
     in_turn: Vec<usize>,
+    /// Those of `in_turn` that a return lets go of the same way, in the same order, in blocks the
+    /// function's returns share. Empty in a function whose returns let go of few.
+    at_returns: Vec<usize>,
 }
 
 impl Holding {
@@ -89,6 +97,16 @@ impl Holding {
         &self.in_turn
     }
 
+    pub(crate) fn at_returns(&self) -> &[usize] {
+        &self.at_returns
+    }
+
+    /// The block a return goes to while `held` may hold something, or `None` when nothing it
+    /// holds is let go of in the shared blocks.
+    pub(crate) fn way_to_return(&self, held: &BTreeSet<usize>) -> Option<String> {
+        self.at_returns.iter().rposition(|local| held.contains(local)).map(return_block)
+    }
+
     /// The block a failure goes to while `held` may hold something: the one that lets go of the
     /// last filled of them, or `prop` when none goes in a block of its own.
     pub(crate) fn way_to_prop(&self, held: impl Iterator<Item = usize>) -> String {
@@ -101,6 +119,11 @@ impl Holding {
 /// The block that lets go of the local at `at` of [`Holding::in_turn`].
 pub(crate) fn in_turn_block(at: usize) -> String {
     format!("gone{at}")
+}
+
+/// The block that lets go of the local at `at` of [`Holding::at_returns`].
+pub(crate) fn return_block(at: usize) -> String {
+    format!("left{at}")
 }
 
 /// The followed locals `inst` may fill.
@@ -144,6 +167,7 @@ pub(crate) fn holding(
         filling,
         short: vec![false; locals],
         in_turn: Vec::new(),
+        at_returns: Vec::new(),
     };
     let Some(first) = holding.coming_in.first_mut() else { return holding };
     *first = Some(BTreeSet::new());
@@ -176,6 +200,7 @@ pub(crate) fn holding(
     if emit.lets_go_after_crash() {
         let mut places = vec![0_usize; locals];
         let (mut seen, mut first_filled) = (BTreeSet::new(), Vec::new());
+        let mut at_returns = 0;
         for (at, block) in function.blocks.iter().enumerate() {
             let Some(Some(start)) = holding.coming_in.get(at) else { continue };
             let mut set = start.clone();
@@ -191,6 +216,9 @@ pub(crate) fn holding(
                     }
                 }
                 step(emit, &holding, (at, index), &inst.kind, &mut set);
+            }
+            if matches!(block.end, Terminator::Return(_)) {
+                at_returns += set.len();
             }
         }
         holding.short =
@@ -209,6 +237,10 @@ pub(crate) fn holding(
         first_filled.retain(|local| !holding.short(*local) && !last.contains(local));
         if first_filled.len() >= MANY_LONG {
             holding.in_turn = first_filled;
+            if at_returns > MANY_AT_RETURNS && emit.returns_through_blocks() {
+                holding.at_returns =
+                    holding.in_turn.iter().copied().filter(|local| holding.tracked(*local)).collect();
+            }
         }
     }
     holding

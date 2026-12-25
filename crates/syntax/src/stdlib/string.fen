@@ -132,13 +132,20 @@ export def wrap(text: str, width: int) -> list[str]:
     mut line = ""
     for word in text.split():
         mut rest = word
-        while len(rest) > width:
+        if len(word) > width:
             if line != "":
                 lines.append(line)
                 line = ""
-            lines.append(rest[:width])
-            rest = rest[width:]
-        if rest == "": continue
+            # Cut a character at a time: taking each line off the front copied the rest of the word.
+            rest = ""
+            mut held = 0
+            for character in word:
+                if held == width:
+                    lines.append(rest)
+                    rest = ""
+                    held = 0
+                rest += character
+                held += 1
         if line == "":
             line = rest
         elif len(line) + 1 + len(rest) <= width:

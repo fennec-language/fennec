@@ -197,7 +197,7 @@ impl Flow<'_> {
     /// How a place reads in a message, by the names it goes through.
     fn shown(&self, place: &Place) -> String {
         let name = self.function.locals.get(place.local).and_then(|local| local.name.as_deref());
-        let mut shown = name.unwrap_or("a value").to_owned();
+        let mut shown = name.unwrap_or(super::UNNAMED).to_owned();
         for step in place.path.iter().filter(|step| *step != ITEM) {
             shown.push('.');
             shown.push_str(step);

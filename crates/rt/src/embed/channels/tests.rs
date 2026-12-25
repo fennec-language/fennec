@@ -560,16 +560,13 @@ fn a_wait_is_stopped_at_once_by_a_failure_beside_a_task_at_work() {
     let caller = Launcher::here();
     let at_work = Launcher::under(&caller);
     let failing = Launcher::under(&caller);
-    // Fails only once the wait has begun, however late that is: one that failed first would stop the
-    // wait before it had anything to wake.
-    let waiter = Arc::clone(&caller);
+    let channel = channel_new(1);
+    // Fails only once the wait is asleep, however late that is: one that failed sooner, even just
+    // after the wait began, could be found by its last look and leave nothing to wake.
     let fails = std::thread::spawn(move || {
-        while waiter.waits_begun() == 0 {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        until_asleep(channel, 0, 1);
         failing.ended(true);
     });
-    let channel = channel_new(1);
     let started = Instant::now();
     let got = receive(channel, PATIENCE);
     fails.join().unwrap();

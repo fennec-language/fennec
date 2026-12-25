@@ -1763,6 +1763,9 @@ fn take<const IN_PLACE: bool>(state: &mut State, at: u64, key: &[u64]) -> Option
         }
         let keys = *state.heap.block(at)?.get(2)?;
         noted_write(state, at, 2, keys - 1, false)?;
+        if let Some((word, first)) = first_kept(state.heap.block(at)?, layout.width(), entry) {
+            noted_write(state, at, word, first, false)?;
+        }
         if let Some(address) = held {
             release(state, address);
         }
@@ -1773,10 +1776,30 @@ fn take<const IN_PLACE: bool>(state: &mut State, at: u64, key: &[u64]) -> Option
     let block = state.heap.block_mut(at)?;
     *block.get_mut(place)? = REMOVED;
     *block.get_mut(2)? -= 1;
+    if let Some((word, first)) = first_kept(block, layout.width(), entry) {
+        *block.get_mut(word)? = first;
+    }
     if let Some(address) = held {
         release(state, address);
     }
     Some(Taken::Removed(value))
+}
+
+/// Where a dict says how many of its entries from the start are removed, and how many are, when
+/// removing `entry` changed that. Its first entry says it once it's removed, in the word its key
+/// was in, and a loop over the dict goes on from there. That word is 0 in any other removed entry.
+/// Without it, a cache that lets go of its oldest key when it's full went past every key it had
+/// let go of, each time: 10 seconds at 40,000 keys.
+fn first_kept(block: &[u64], width: usize, entry: usize) -> Option<(usize, u64)> {
+    let (start, used) = (entries_at(block), entries_used(block));
+    let removed = |at: usize| block.get(start + at * width) == Some(&REMOVED);
+    let said = if entry == 0 { 0 } else { usize::try_from(*block.get(start + 1)?).ok()? };
+    // Every entry before the one said is removed already, and that one was the first that wasn't.
+    if entry != said || !removed(0) {
+        return None;
+    }
+    let first = (entry..used).find(|at| !removed(*at)).unwrap_or(used);
+    Some((start + 1, u64::try_from(first).ok()?))
 }
 
 /// `set.discard(key)`: takes the key out if the set has it, and never fails. Takes over the set's

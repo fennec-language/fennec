@@ -1056,7 +1056,7 @@ fn a_comprehension_is_a_loop_that_fills_a_collection() {
 fn dict_and_set_comprehensions() {
     let source = "def f(xs: list[int]) -> dict[int, str]:\n    return {x: str(x) for x in {x for x in xs}}\n";
     let text = printed(source, "f").unwrap();
-    for expected in ["= dict {}", "= set {}", "builtin set.add(ref", "builtin list(", "] = "] {
+    for expected in ["= dict {}", "= set {}", "builtin set.add(ref", "builtin dict.keys(", "] = "] {
         assert!(text.contains(expected), "no `{expected}` in {text}");
     }
 }

@@ -1072,7 +1072,9 @@ impl Lowering<'_> {
             // A loop goes through the list as it was, whatever the body does to the name.
             Type::List(item) | Type::Array(item, _) => (ty.clone(), *item.clone(), None),
             Type::Str => (Type::List(Box::new(Type::Str)), Type::Str, Some("str.chars")),
-            Type::Set(item) | Type::Dict(item, _) => (Type::List(item.clone()), *item.clone(), Some("list")),
+            Type::Set(item) | Type::Dict(item, _) => {
+                (Type::List(item.clone()), *item.clone(), Some("dict.keys"))
+            }
             Type::Bytes => (Type::List(Box::new(Type::Int)), Type::Int, Some("list")),
             Type::Named(name) if name == "Args" => (Type::List(Box::new(Type::Str)), Type::Str, Some("list")),
             Type::Named(name) => {

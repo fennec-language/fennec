@@ -70,7 +70,7 @@ impl FnCx<'_> {
 
     /// What's left where a `ref` was written in: from here on, `place` is known as the name was. It
     /// holds what reading it here gives, whatever another name for it was known to.
-    pub(crate) fn stands_for(&mut self, place: &Expr) {
+    fn stands_for(&mut self, place: &Expr) {
         let ty = match &place.kind {
             ExprKind::Attr { object, name, optional } => self.read_attr(object, name, *optional, place.span),
             ExprKind::Index { object, index } => self.index(object, index, place.span),
@@ -81,6 +81,27 @@ impl FnCx<'_> {
         if let Some(path) = crate::stmt::followed(place) {
             self.declare(&path, ty, true, place.span);
         }
+    }
+
+    /// What a statement left for the check alone says of `place`: that it's known from here on as a
+    /// name was, or, when it `forgets`, that it holds anything a `written` can be.
+    pub(crate) fn known_from_here(&mut self, place: &Expr, written: Option<&TypeExpr>, forgets: bool) {
+        if forgets {
+            self.anything_from_here(place, written);
+        } else {
+            self.stands_for(place);
+        }
+    }
+
+    /// From here on, `place` holds anything a `written` can be, and so does what's in it: a `with`
+    /// source's parameter where it's written in, or what it lends, which its call is known to give
+    /// less.
+    fn anything_from_here(&mut self, place: &Expr, written: Option<&TypeExpr>) {
+        let Some(path) = crate::stmt::path(place) else { return };
+        if let Some(ty) = written.and_then(|written| self.written_type(written)) {
+            self.holds_now(&path, ty, place.span);
+        }
+        self.forget_under(&path, place.span);
     }
 
     /// Checks an expression names a place that can change, and forgets what was learned of the

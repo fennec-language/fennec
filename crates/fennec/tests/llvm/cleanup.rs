@@ -3155,3 +3155,175 @@ def main(stdout: Stdout):
         "1\n[\"a\", \"closed\"]\n[Score(points=3), Score(points=2), Score(points=1)]\n",
     )
 }
+
+/// A source's parameters, and what it lends, hold anything their types say, whatever a call is known
+/// to give them: with the source written in where it's called, `kept = size` took on the `int` this
+/// call gives and couldn't be given None after. It's so for a copy, a `ref`, a field given as one,
+/// what an arrow or a generic function gives, what the block's own copy is given, and the rest of the
+/// source once the block has run. And `assert shape is Round` builds beside a source.
+#[test]
+fn a_source_holds_anything_its_types_say_whatever_its_call_gives() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "with_values_known",
+        r#"struct Round:
+    names = ["a name long enough to be on the heap, surely"]
+
+struct Square:
+    more = 9
+
+struct Pen:
+    shape: Round | Square = Round()
+
+def same[T](x: T) -> T: return x
+
+def sizes(size: int?, stdout: Stdout) -> with int?:
+    mut kept = size
+    mut all = [size]
+    get = () => size
+    mut got = same(get())
+    stdout.print(kept, all, got)
+    kept = None
+    got = None
+    all.append(kept)
+    stdout.print(kept, all, got)
+    lend size
+
+def shapes(ref shape: Round | Square, stdout: Stdout) -> with Round | Square:
+    mut before = shape
+    before = Square()
+    lend shape
+    mut after = shape
+    stdout.print(before, after)
+    after = Round()
+    stdout.print(after, shape)
+
+def generic[T](ref item: T) -> with T:
+    lend item
+
+def main(stdout: Stdout):
+    mut size: int? = 4
+    with generic(ref size) as ref held: held += 1
+    stdout.print(size)
+    with sizes(5, stdout) as held:
+        mut own = held
+        own = None
+        stdout.print(held, own)
+    mut mine: Round | Square = Round()
+    assert mine is Round
+    with shapes(ref mine, stdout) as ref held:
+        assert held is Round
+        held = Square()
+    mut pen = Pen()
+    if pen.shape is Round:
+        with shapes(ref pen.shape, stdout) as ref held:
+            mut own = held
+            own = Square()
+            stdout.print(own)
+            held = Square()
+    stdout.print(mine, pen)
+"#,
+        "5\n5 [5] 5\nNone [5, None] None\n5 None\n\
+         Square(more=9) Square(more=9)\n\
+         Round(names=[\"a name long enough to be on the heap, surely\"]) Square(more=9)\n\
+         Square(more=9)\nSquare(more=9) Square(more=9)\n\
+         Round(names=[\"a name long enough to be on the heap, surely\"]) Square(more=9)\n\
+         Square(more=9) Pen(shape=Square(more=9))\n",
+    )
+}
+
+/// What a source lends is the source's own, though it holds less where it's lent than its type says:
+/// after `if maybe is None: maybe = Round()` it was a copy, and what the block gave it was lost.
+#[test]
+fn a_source_that_fills_in_what_it_lends_keeps_what_the_block_gives_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "with_filled_in",
+        r#"struct Round:
+    names = ["a name long enough to be on the heap, surely"]
+
+def filled(ref maybe: Round?) -> with Round?:
+    if maybe is None: maybe = Round()
+    lend maybe
+
+def made(stdout: Stdout) -> with Round?:
+    mut own: Round? = Round()
+    lend own
+    stdout.print(own)
+
+def narrow(ref size: int) -> with int?:
+    lend size
+
+def main(stdout: Stdout):
+    mut maybe: Round? = None
+    with filled(ref maybe) as ref held:
+        if held is not None: held.names.append("b")
+    stdout.print(maybe)
+    with filled(ref maybe) as ref held: held = None
+    stdout.print(maybe)
+    with made(stdout) as ref held: held = None
+    mut size = 4
+    with narrow(ref size) as ref held:
+        held = None
+        stdout.print(held)
+    stdout.print(size)
+"#,
+        "Round(names=[\"a name long enough to be on the heap, surely\", \"b\"])\nNone\nNone\nNone\n4\n",
+    )
+}
+
+/// A name given in a `with` block ends with it, so the next block, a source around it or the rest of
+/// the function can use it again as something else. A source with no cleanup for a failure is
+/// written in with nothing round the block, so the second `text = ...` was read as changing the
+/// first, and didn't build.
+#[test]
+fn a_name_given_in_a_with_block_ends_with_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "with_names_again",
+        r#"def lent(size: int) -> with int:
+    lend size
+
+def around(stdout: Stdout) -> with str:
+    with lent(1) as inner:
+        text = inner
+        stdout.print("up", text)
+    with lent(2) as inner:
+        text = f"a text long enough to be on the heap {inner}"
+        lend text
+    text = "down"
+    stdout.print(text)
+
+def main(stdout: Stdout):
+    with lent(5) as held:
+        text = held
+        def twice(text: int) -> int: return text * 2
+        stdout.print(text, twice(text))
+    with lent(6) as held:
+        mut text = "b"
+        text += "c"
+        def twice(text: str) -> str: return text + text
+        stdout.print(text, twice(text), held)
+    with around(stdout) as held:
+        shared text = [1]
+        lock ref text: text.append(2)
+        first, second = len(held), 4
+        stdout.print(held, text, first, second)
+    with around(stdout) as held:
+        first, second = "a", held
+        stdout.print(first, second)
+    mut text = 5.5
+    text += 1.0
+    first, second = 1, 2
+    stdout.print(text, first, second)
+"#,
+        "5 10\nbc bcbc 6\nup 1\na text long enough to be on the heap 2 [1, 2] 38 4\ndown\nup 1\n\
+         a a text long enough to be on the heap 2\ndown\n6.5 1 2\n",
+    )
+}

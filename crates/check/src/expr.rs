@@ -1602,7 +1602,7 @@ impl FnCx<'_> {
         if !optional
             && !self.checker.settled(&ty).maybe_none()
             && let Some(path) = path(object)
-            && let Some((checked, _)) = self.lookup(&format!("{path}.{name}"))
+            && let Some(checked) = self.held_there(&format!("{path}.{name}"))
         {
             return checked;
         }

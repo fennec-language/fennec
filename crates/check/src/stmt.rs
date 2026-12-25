@@ -144,8 +144,8 @@ impl FnCx<'_> {
                     Flow { ty, exits: false }
                 }
             }
-            StmtKind::Assign { value, .. } if crate::only_checked(stmt) => {
-                self.stands_for(value);
+            StmtKind::Assign { value, ty, .. } if crate::only_checked(stmt) => {
+                self.known_from_here(value, ty.as_ref(), crate::ref_lowering::forgets(stmt));
                 Flow::unit()
             }
             StmtKind::Assign { target, value, ty: Some(written), .. }

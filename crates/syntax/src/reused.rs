@@ -50,6 +50,10 @@ fn function(def: &mut FnDef) {
 struct Names {
     /// Each name as it's written, with the one it goes by, innermost last.
     in_sight: Vec<(String, String)>,
+    /// The names a `with` block has given to something, which are out of sight after it. A source's
+    /// body is written in around the block, with nothing to end those, so the same name after it,
+    /// in another `with` block say, is told apart too.
+    left: Vec<String>,
     /// How many of the function's names have been given another.
     made: usize,
 }
@@ -73,8 +77,10 @@ impl Names {
     /// Puts a name in sight that's something new from here on.
     fn new_name(&mut self, name: &mut String) {
         // A name made here before, when it's all told apart again, is in sight as what it goes by.
-        let taken = self.in_sight.iter().any(|(written, by)| written == name || by == name);
-        if !taken || name == "_" || name.starts_with(&format!("_{HIDDEN}")) {
+        let taken = self.left.contains(name)
+            || self.in_sight.iter().any(|(written, by)| written == name || by == name);
+        // Nor are `_` and what the checker leaves for its next check, `ref . = place`, names.
+        if !taken || name == "_" || name.starts_with(&format!("_{HIDDEN}")) || name.starts_with('.') {
             return self.keep(name);
         }
         self.made += 1;
@@ -165,11 +171,18 @@ impl Names {
                     for held in held {
                         names.new_name_past(&mut held.name, reaches.as_deref());
                     }
-                    names.block(body);
+                    names.within(|names| {
+                        let outside = names.in_sight.len();
+                        for stmt in body {
+                            names.stmt(stmt);
+                        }
+                        let given = names.in_sight.iter().skip(outside).map(|(_, by)| by.clone());
+                        names.left.extend(given);
+                    });
                 });
             }
             StmtKind::Def(def) => {
-                self.keep(&def.name);
+                self.given_first(&mut def.name);
                 self.function(def);
             }
             StmtKind::OnFailure { name, cleanup, body } => {
@@ -187,11 +200,16 @@ impl Names {
         }
     }
 
+    /// Puts a name in sight that nothing in sight has, unless it's one a `with` block left.
+    fn given_first(&mut self, name: &mut String) {
+        if self.left.contains(name) { self.new_name(name) } else { self.keep(name) }
+    }
+
     /// What an assignment is to: a name in sight, or a new one, which stays in sight for the rest
     /// of its block.
     fn given(&mut self, target: &mut Expr) {
         match &mut target.kind {
-            ExprKind::Name(name) if self.goes_by(name).is_none() => self.keep(name),
+            ExprKind::Name(name) if self.goes_by(name).is_none() => self.given_first(name),
             ExprKind::Tuple(targets) => targets.iter_mut().for_each(|target| self.given(target)),
             _ => self.expr(target),
         }

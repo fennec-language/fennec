@@ -153,8 +153,8 @@ pub fn compiler_written(span: Span) -> bool {
     lend_lowering::not_written_by_hand(span)
 }
 
-/// Whether a statement is there for the check alone, as what a `ref` written in leaves behind is:
-/// nothing runs for it.
+/// Whether a statement is there for the check alone, as what a `ref` written in leaves behind is, or
+/// what says a source's parameter could hold anything its type can: nothing runs for it.
 #[must_use]
 pub fn only_checked(stmt: &fennec_syntax::Stmt) -> bool {
     ref_lowering::stands_in(stmt)

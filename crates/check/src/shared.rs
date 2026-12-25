@@ -830,7 +830,9 @@ impl FnCx<'_> {
         if matches!(op, fennec_syntax::BinOp::Eq | fennec_syntax::BinOp::NotEq) {
             return;
         }
-        for side in [lhs, rhs] {
+        // What's after `is` is a type or None, with nothing to show.
+        let asks = matches!(op, fennec_syntax::BinOp::Is | fennec_syntax::BinOp::IsNot);
+        for side in if asks { vec![lhs] } else { vec![lhs, rhs] } {
             let ty = self.peek_type(side);
             if self.shown_in_lock(&ty, "this `assert`", side.span) {
                 return;

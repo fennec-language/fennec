@@ -1758,7 +1758,7 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    /// What a place a name stood for holds, as far as it's known, when it's followed.
+    /// What a place a name stood for holds, as far as it's known, when it's followed (`held_there`).
     pub(crate) fn known_in_place(&self, place: &Expr) -> Option<Type> {
         // Asked of every field and item read, so a path isn't worked out for one no name stood for.
         let held = matches!(&place.kind, ExprKind::Attr { name, .. } if name == "value");
@@ -1766,7 +1766,13 @@ impl<'c> FnCx<'c> {
             return None;
         }
         let path = path(place).filter(|path| crate::stmt::stands_for_name(path))?;
-        self.lookup(&path).map(|(ty, _)| ty)
+        self.held_there(&path)
+    }
+
+    /// What a check, or what a followed path was last given, shows is there. One that holds nothing is
+    /// still the optional it was declared, as a name is where it's read, so nothing's said of it.
+    pub(crate) fn held_there(&self, path: &str) -> Option<Type> {
+        self.lookup(path).map(|(ty, _)| ty).filter(|ty| self.checker.settled(ty) != Type::None)
     }
 
     /// The type a field path written at `at` holds, from a local, a constant, or a constant named
@@ -1990,7 +1996,7 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    fn forget_changing(&mut self, target: &Expr) {
+    pub(crate) fn forget_changing(&mut self, target: &Expr) {
         let Some(name) = path(target) else { return };
         if let Some(declared) = self.declared_type(&name) {
             self.holds_now(&name, declared, target.span);

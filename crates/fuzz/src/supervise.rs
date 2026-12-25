@@ -145,12 +145,19 @@ pub(crate) struct Growth {
 }
 
 impl Growth {
-    pub(crate) fn new(most_kilobytes: u64) -> Self {
-        Growth { most_kilobytes, asked: Instant::now(), apart: Duration::from_secs(5) }
+    /// A worker's: half of what one may hold before the input it's on is reported.
+    pub(crate) fn of_a_worker() -> Self {
+        Growth { most_kilobytes: 2 * 1024 * 1024, asked: Instant::now(), apart: Duration::from_secs(5) }
+    }
+
+    /// Whether another worker should go on from input `number`, this one having started at `first`:
+    /// once it's grown, and not before it has run an input, or the run would never go on.
+    pub(crate) fn ends_at(&mut self, number: u64, first: u64) -> bool {
+        number > first && self.is_past()
     }
 
     /// Whether this process holds more than it may, asked every few seconds.
-    pub(crate) fn is_past(&mut self) -> bool {
+    fn is_past(&mut self) -> bool {
         if self.asked.elapsed() < self.apart {
             return false;
         }
@@ -712,8 +719,8 @@ impl Heard {
 #[cfg(test)]
 mod tests {
     use super::{
-        Duration, Failure, Growth, Heard, Instant, MOST_SAID, Outcome, Progress, SAID_KEPT, cpu_time_in,
-        said_in, tree_use,
+        Duration, Failure, Growth, Heard, Instant, MOST_KILOBYTES, MOST_SAID, Outcome, Progress, SAID_KEPT,
+        cpu_time_in, said_in, tree_use,
     };
 
     /// A worker that's grown past what it may hold says so, once it's time to ask again. Where a
@@ -724,6 +731,42 @@ mod tests {
         assert_eq!(growth(1, Duration::ZERO).is_past(), cfg!(unix));
         assert!(!growth(u64::MAX, Duration::ZERO).is_past());
         assert!(!growth(1, Duration::from_secs(600)).is_past(), "not asked yet");
+        // It goes on past its first input whatever it holds, or no worker would get anywhere.
+        assert!(!growth(1, Duration::ZERO).ends_at(7, 7));
+        assert_eq!(growth(1, Duration::ZERO).ends_at(8, 7), cfg!(unix));
+        assert!(!growth(u64::MAX, Duration::ZERO).ends_at(8, 7));
+        assert_eq!(Growth::of_a_worker().most_kilobytes, MOST_KILOBYTES / 2);
+    }
+
+    /// A worker that ends before its last input, having grown, is followed by one that goes on from
+    /// where it got to, and one that never gets anywhere ends the run.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_that_ends_early_is_followed_by_another() -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("fennec-fuzz-early-{}", std::process::id()));
+        crate::owned::own(&folder).map_err(|err| err.to_string())?;
+        for (step, inputs) in [(3, 10), (0, 0)] {
+            let program = folder.join(format!("worker{step}"));
+            // `worker NAME SEED FIRST END PROGRESS`: notes the input it got to, and ends well.
+            let script = format!(
+                "#!/bin/sh\nat=$(($4 + {step}))\n[ $at -gt $5 ] && at=$5\n\
+                 printf \"\\\\$(printf %03o $at)\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\\\\0\" > \"$6\"\n"
+            );
+            std::fs::write(&program, script).map_err(|err| err.to_string())?;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .map_err(|err| err.to_string())?;
+            let run = super::Run {
+                fennec_fuzz: &program,
+                target: &crate::targets::RANDOM_PROGRAMS,
+                seed: 1,
+                stuck: Duration::from_secs(20),
+            };
+            let outcome = run.until(Some(60), 10)?;
+            assert_eq!((outcome.inputs, outcome.failures.len()), (inputs, 0), "{step} at a time");
+        }
+        crate::owned::let_go(&folder);
+        Ok(())
     }
 
     /// An input that waits on something forever, using no CPU time, is stopped as stuck while its
@@ -749,7 +792,7 @@ mod tests {
             super::Watched::Process,
             limits,
             Some(deadline),
-            super::MOST_KILOBYTES,
+            MOST_KILOBYTES,
             || false,
         );
         let _ = child.kill();
@@ -998,13 +1041,10 @@ mod tests {
         use super::{Failure, watch};
         let start = |script: &str| std::process::Command::new("sh").args(["-c", script]).spawn().unwrap();
         let mut waits = start("sleep 1");
-        assert_eq!(
-            watch(&mut waits, Duration::from_millis(500), None, super::MOST_KILOBYTES, || false),
-            None
-        );
+        assert_eq!(watch(&mut waits, Duration::from_millis(500), None, MOST_KILOBYTES, || false), None);
         let mut spins = start("while :; do :; done");
         assert_eq!(
-            watch(&mut spins, Duration::from_millis(500), None, super::MOST_KILOBYTES, || false),
+            watch(&mut spins, Duration::from_millis(500), None, MOST_KILOBYTES, || false),
             Some(Failure::Stuck)
         );
     }
@@ -1074,7 +1114,7 @@ mod tests {
         );
         let mut worker = std::process::Command::new("sh").args(["-c", &script]).spawn().unwrap();
         assert_eq!(
-            watch(&mut worker, Duration::from_millis(500), None, super::MOST_KILOBYTES, || false),
+            watch(&mut worker, Duration::from_millis(500), None, MOST_KILOBYTES, || false),
             Some(Failure::Stuck)
         );
         let sleeper = std::fs::read_to_string(&noted).unwrap();

@@ -13,7 +13,7 @@ use fennec_syntax::{BinOp, Span, UnaryOp};
 
 use crate::analysis::{Analysis, callees, visit};
 use crate::cold::UNCOUNTED;
-use crate::holding::{Holding, filled, holding, in_turn_block, step};
+use crate::holding::{Holding, filled, holding, in_turn_block, return_block, step};
 use crate::index::{Record, Using};
 use crate::keys::Key;
 use crate::kinds::{Kind, struct_definitions};
@@ -1248,7 +1248,7 @@ impl<'p> Module<'_, 'p> {
             holding: Holding::default(),
             holding_now: BTreeSet::new(),
             empties: None,
-            dying: crate::dying::Dying::new(),
+            dying: crate::dying::Dying::default(),
             back_edges: HashSet::new(),
             filling: Vec::new(),
         };
@@ -1813,6 +1813,7 @@ impl Emit<'_, '_, '_> {
             self.start_block(&format!("bb{at}"));
             self.alone_in_block = self.alone_by_block.get(&at).cloned().unwrap_or_default();
             self.holding_now = self.holding.coming_in(at);
+            self.let_go_entering(at)?;
             self.filling.clear();
             self.write_kept_lengths(at);
             let ways_in = before.get(&at).map_or(&[][..], Vec::as_slice);
@@ -1928,8 +1929,9 @@ impl Emit<'_, '_, '_> {
             }
         }
         self.write_second_copies()?;
-        // What follows runs on a crash from anywhere in the function, in no loop.
+        // What follows runs on a return or a crash from anywhere in the function, in no loop.
         self.alone_in_block.clear();
+        self.write_way_to_return();
         // A crash inside a `lock ... as ref` block puts back what it changed before leaving, and a
         // crash anywhere lets go of what the function owns, so a server whose rounds crash keeps
         // nothing of theirs.
@@ -4832,7 +4834,7 @@ impl Emit<'_, '_, '_> {
             }
         }
         // And what's read here for the last time on every way on.
-        for local in self.dying.get(&at).into_iter().flatten() {
+        for local in self.dying.after.get(&at).into_iter().flatten() {
             if !let_go.contains(local) && !writes.contains(local) {
                 let_go.push(*local);
             }
@@ -4847,23 +4849,32 @@ impl Emit<'_, '_, '_> {
         let function = self.function;
         let name = function.name.as_str();
         if self.module.reads.generator(name).is_some() {
-            return crate::dying::Dying::new();
+            return crate::dying::Dying::default();
         }
         // What's read by an instruction whose result stands for it, borrows from it or takes from
         // it, and what anything borrows from.
         let mut leaned_on: BTreeSet<usize> = BTreeSet::new();
+        // What's never made for a loop that walks a dict or a `Table` where it is stands for it: the
+        // list of its keys, values or items, and each pair of those.
+        let mut stands: HashMap<usize, LocalId> =
+            self.known.map_walks.iter().map(|(made, map)| (*made, *map)).collect();
+        let pairs = self.known.walk_items.iter().filter(|(_, (_, pair))| *pair);
+        stands.extend(pairs.map(|(item, (map, _))| (*item, *map)));
         for inst in function.blocks.iter().flat_map(|block| &block.insts) {
             let (mut reads, mut writes) = (Vec::new(), Vec::new());
             visit(&inst.kind, |operand| reads.push(operand.clone()), |local| writes.push(local));
-            let leans = writes.iter().any(|dest| {
+            let leans = writes.iter().filter(|dest| !stands.contains_key(&dest.0)).any(|dest| {
                 self.known.is_borrowed(*dest)
                     || self.known.is_taken(*dest)
                     || self.known.alias(*dest).is_some()
                     || self.known.unmade.contains(&dest.0)
                     || self.known.enumerated.contains_key(&dest.0)
-                    || self.known.map_walks.contains_key(&dest.0)
             });
             if leans {
+                leaned_on.extend(reads.iter().filter_map(|read| match read {
+                    Operand::Local(local) => stands.get(&local.0).map(|map| map.0),
+                    _ => None,
+                }));
                 leaned_on.extend(reads.iter().filter_map(|read| match read {
                     Operand::Local(local) => Some(local.0),
                     _ => None,
@@ -4889,7 +4900,18 @@ impl Emit<'_, '_, '_> {
                     .get(at)
                     .is_some_and(|kind| crate::dying::lets_go_quietly(self.module.layouts, kind))
         };
-        crate::dying::dying(function, &eligible)
+        crate::dying::dying(function, &eligible, &stands)
+    }
+
+    /// Lets go of the dicts and `Table`s that a loop walked and nothing reads from here on, as a
+    /// block starts. Held until the function left, each was still an owner when a line after the
+    /// loop changed the one it came from, which was copied whole for it.
+    fn let_go_entering(&mut self, at: usize) -> Result<(), String> {
+        for local in self.dying.entering.get(&at).cloned().unwrap_or_default() {
+            self.drop_local(local)?;
+            self.pay_free_check();
+        }
+        Ok(())
     }
 
     /// Everything local lets go of what it owns, except what's leaving, on a return: what's known
@@ -4911,7 +4933,61 @@ impl Emit<'_, '_, '_> {
                 }
                 continue;
             }
+            if self.holding.at_returns().contains(&at) {
+                continue;
+            }
             self.release_local(at, except);
+        }
+    }
+
+    /// Whether this function's returns can let go of what it owns in blocks they share: nothing it
+    /// lets go of runs program code, which the order would matter to and whose failure each return
+    /// looks for itself, and it holds no lock, which a block made under it must go before.
+    pub(crate) fn returns_through_blocks(&self) -> bool {
+        !self.module.reads.abandons() && lock_handles(self.function).is_empty() && self.on_crash.is_empty()
+    }
+
+    /// Ends a return, straight away or through the blocks that let go of what the function's
+    /// returns have in common (`Holding::at_returns`). `held` is what it gives back, unless that's
+    /// in memory or nothing, and `moved` went with it, so its slot no longer owns anything.
+    fn leave_function(&mut self, moved: Option<LocalId>, held: Option<&str>) {
+        let text = self.text_of(&self.returns.clone());
+        let Some(way) = self.holding.way_to_return(&self.holding_now) else {
+            match held {
+                Some(held) => self.line(&format!("ret {text} {held}")),
+                None => self.line("ret void"),
+            }
+            return;
+        };
+        if let Some(moved) = moved.filter(|moved| self.holding.at_returns().contains(&moved.0)) {
+            let kind = self.kinds.get(moved.0).cloned().unwrap_or(Kind::Unit);
+            let (slot, text) = (self.slot(moved), self.text_of(&kind));
+            self.line(&format!("store {text} zeroinitializer, ptr {slot}"));
+        }
+        if let Some(held) = held {
+            self.line(&format!("store {text} {held}, ptr %given.back"));
+        }
+        self.line(&format!("br label %{way}"));
+    }
+
+    /// The blocks a function's returns share, each letting go of one local, the last filled first.
+    fn write_way_to_return(&mut self) {
+        let returns = self.returns.clone();
+        let text = self.text_of(&returns);
+        let by_value = !returns.in_memory() && text != "void";
+        for (at, local) in self.holding.at_returns().to_vec().into_iter().enumerate().rev() {
+            self.start_block(&return_block(at));
+            self.release_local(local, None);
+            if let Some(next) = at.checked_sub(1) {
+                self.line(&format!("br label %{}", return_block(next)));
+            } else if by_value {
+                let _ = writeln!(self.allocas, "  %given.back = alloca {text}");
+                let held = self.temp();
+                self.line(&format!("{held} = load {text}, ptr %given.back"));
+                self.line(&format!("ret {text} {held}"));
+            } else {
+                self.line("ret void");
+            }
         }
     }
 
@@ -5188,13 +5264,13 @@ impl Emit<'_, '_, '_> {
             }
             self.release_locals(moved);
             self.pay_free_check_at_return(Some(("%ret", &returns)));
-            self.line("ret void");
+            self.leave_function(moved, None);
             return Ok(());
         }
         if text == "void" {
             self.release_locals(None);
             self.pay_free_check_at_return(None);
-            self.line("ret void");
+            self.leave_function(None, None);
             return Ok(());
         }
         let operand = value.ok_or("it returns nothing where a value is due")?;
@@ -5212,7 +5288,7 @@ impl Emit<'_, '_, '_> {
         }
         self.release_locals(moved);
         self.pay_free_check_at_return(Some((&held, &returns)));
-        self.line(&format!("ret {text} {held}"));
+        self.leave_function(moved, Some(&held));
         Ok(())
     }
 
@@ -6840,6 +6916,34 @@ def main(stdout: Stdout):
         }
         let (_, _, written, _) = emit_keeping(&program, Cpu::Usual, Shared::default(), (true, None))?;
         assert_eq!(layouts.fingerprint(), written.fingerprint());
+        Ok(())
+    }
+
+    /// A function with many ways out, each holding what came before it, lets go of that in blocks
+    /// they share, so its text grows with its length. One that has few lets go of it at each.
+    #[test]
+    fn returns_that_let_go_of_much_the_same_share_how() -> Result<(), String> {
+        let work = |count: usize, given: &str| -> Result<String, String> {
+            let step = |at| format!("    v{at} = part({at})\n    if len(v{at}) > 3: return {given}\n");
+            let steps: Vec<String> = (0..count).map(step).collect();
+            let steps = steps.concat();
+            let all: Vec<String> = (0..count).map(|at| format!("len(v{at})")).collect();
+            let returns = if given == "0" { "int" } else { "str" };
+            let last = if given == "0" { all.join(" + ") } else { format!("str({})", all.join(" + ")) };
+            let source = format!(
+                "def part(n: int) -> list[int]:\n    return [n for _ in range(n % 3)]\n\n\
+                 def work() -> {returns}:\n{steps}    return {last}\n\n\
+                 def main(stdout: Stdout):\n    stdout.print(work())\n"
+            );
+            text_of(&source, "work")
+        };
+        let frees = |text: &str| text.matches("call void @fennec_free_plain").count();
+        let (some, more) = (work(40, "\"no\"")?, work(80, "\"no\"")?);
+        assert!(some.contains("\nleft39:") && some.contains("br label %left7\n"), "{some}");
+        assert!(frees(&more) < frees(&some) * 5 / 2, "{} and {}", frees(&some), frees(&more));
+        let number = work(40, "0")?;
+        assert!(number.contains("store i64 0, ptr %given.back\n"), "{number}");
+        assert!(!work(4, "0")?.contains("left0"));
         Ok(())
     }
 

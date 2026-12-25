@@ -3030,3 +3030,141 @@ None 2
 bytes([99]) 7
 4 5 7 []
 "#;
+
+/// A dict or a set that lets go of its oldest key is no slower for all it has let go of before: a
+/// cache of 200,000 keys took minutes to be gone through four times. Under a lock too, where a
+/// failure puts back what it took out.
+#[test]
+fn a_cache_lets_go_of_its_oldest_key_without_going_past_the_others() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "oldest_key",
+        r#"error Undone:
+    why = "undone"
+
+def oldest(held: dict[int, int]) -> int:
+    for key in held: return key
+    return -1
+
+def through(ref held: dict[int, int], first: int, end: int, most: int) -> int:
+    mut total = 0
+    for key in range(first, end):
+        held[key] = key
+        if len(held) > most: total += held.pop(oldest(held)) else 0
+    return total
+
+def through_and_fail(kept: shared dict[int, int]) fails Undone:
+    lock kept as ref held:
+        for _ in range(3): held.discard(oldest(held))
+        held[-1] = 0
+        fail Undone()
+
+def main(stdout: Stdout):
+    mut held = dict[int, int]()
+    stdout.print(through(ref held, 0, 800_000, 200_000), len(held), oldest(held))
+    shared kept = dict[int, int]()
+    lock kept as ref inside:
+        stdout.print(through(ref inside, 0, 800_000, 200_000), len(inside), oldest(inside))
+    through_and_fail(kept) except why:
+        lock kept as inside: stdout.print(why.why, len(inside), oldest(inside))
+    mut seen = {n for n in range(300_000)}
+    while len(seen) > 2:
+        mut first = -1
+        for n in seen:
+            first = n
+            break
+        seen.discard(first)
+    stdout.print(seen)
+"#,
+    )?;
+    assert_eq!(
+        printed,
+        "179999700000 200000 600000\n179999700000 200000 600000\nundone 200000 600000\n{299998, 299999}\n"
+    );
+    Ok(())
+}
+
+/// A loop over a dict or a set reads its keys where they are, in a loop that changes it between
+/// one walk and the next too: it made a list of every key first, even to read just one.
+#[test]
+fn a_loop_over_a_dict_or_a_set_makes_no_list_of_its_keys() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let program = |rounds: usize| {
+        format!(
+            r"def main(stdout: Stdout):
+    mut held = {{n: n for n in range(1_000)}}
+    mut seen = {{n for n in range(1_000)}}
+    mut total = 0
+    for turn in range({rounds}):
+        for key in held:
+            if key > turn: break
+            total += key
+        for key in seen: total += key
+        for key in held:
+            total += key
+            break
+        held.discard(turn)
+        seen.discard(turn)
+    stdout.print(total)
+"
+        )
+    };
+    let made = |rounds| {
+        let counts = counts_of("no_list_of_keys", &program(rounds))?;
+        Ok::<_, std::io::Error>(count(&counts, "allocations"))
+    };
+    let (few, many) = (made(2)?, made(200)?);
+    assert!(few.is_some() && few == many, "{few:?} {many:?}");
+    Ok(())
+}
+
+/// A loop over a dict in a struct's field lets go of it where the loop ends, however it's left, so a
+/// change right after it is made where the dict is: it was still held then, and copied whole.
+#[test]
+fn a_dict_in_a_field_is_changed_where_it_is_after_a_loop_over_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let counts = counts_of(
+        "field_after_a_loop",
+        r#"struct Cache:
+    held: dict[str, list[int]]
+    seen: set[int]
+
+    def drop_oldest(ref self):
+        mut oldest = ""
+        for key in self.held:
+            oldest = key
+            break
+        self.held.discard(oldest)
+
+    def drop_first_short(ref self):
+        mut found = ""
+        for key, row in self.held.items():
+            if len(row) > 1: continue
+            found = key
+            break
+        self.held.discard(found)
+
+    def count(ref self) -> int:
+        mut total = 0
+        for n in self.seen: total += n
+        self.seen.add(total)
+        return total
+
+def main(stdout: Stdout):
+    mut cache = Cache(held={f"key number {n}": [n] for n in range(100)}, seen={1, 2})
+    for turn in range(20):
+        cache.drop_oldest()
+        cache.drop_first_short()
+        _ = cache.count()
+    stdout.print(len(cache.held), len(cache.seen))
+"#,
+    )?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}

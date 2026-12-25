@@ -181,11 +181,11 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let mut progress = supervise::Progress::create(progress)?;
     let planted = planted(target);
     Ok(on_big_stack(move || {
-        let mut growth = supervise::Growth::new(supervise::MOST_KILOBYTES / 2);
+        let mut growth = supervise::Growth::of_a_worker();
         for number in first..end {
             progress.note(number, targets::tally());
             // What it keeps from each input isn't this one's: another worker goes on from here.
-            if number > first && growth.is_past() {
+            if growth.ends_at(number, first) {
                 return Ok(());
             }
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;

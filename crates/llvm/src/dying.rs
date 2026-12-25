@@ -19,21 +19,36 @@ use fennec_layout::{Layouts, Ty, Word};
 use crate::analysis::visit;
 use crate::kinds::Kind;
 
-/// The locals let go of after each instruction, by its block and place in it.
-pub(crate) type Dying = HashMap<(usize, usize), Vec<LocalId>>;
+/// Where locals are let go of before the function leaves.
+#[derive(Default)]
+pub(crate) struct Dying {
+    /// After each instruction, by its block and place in it.
+    pub(crate) after: HashMap<(usize, usize), Vec<LocalId>>,
+    /// As each block starts: a dict or a `Table` a loop walks where it is, once a way out of the
+    /// loop is taken. A slot let go of on one way to the block and not another is empty or not.
+    pub(crate) entering: HashMap<usize, Vec<LocalId>>,
+}
 
-/// The locals `eligible` allows that `function` reads for the last time at each instruction.
-pub(crate) fn dying(function: &Function, eligible: &dyn Fn(usize) -> bool) -> Dying {
+/// The locals `eligible` allows that `function` reads for the last time at each instruction, and
+/// those `stands` gives that no way on from a block reads again. Reading what's in `stands` reads
+/// the local it stands for: a list of a dict's keys never made is the dict.
+pub(crate) fn dying(
+    function: &Function,
+    eligible: &dyn Fn(usize) -> bool,
+    stands: &HashMap<usize, LocalId>,
+) -> Dying {
     let blocks = &function.blocks;
     let reads_of = |inst: &InstKind| {
         let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
         visit(
             inst,
             |operand| {
-                if let Operand::Local(local) = operand
-                    && eligible(local.0)
-                {
-                    reads.insert(local.0);
+                if let Operand::Local(local) = operand {
+                    let whole = stands.get(&local.0).filter(|whole| eligible(whole.0));
+                    reads.extend(whole.map(|whole| whole.0));
+                    if eligible(local.0) {
+                        reads.insert(local.0);
+                    }
                 }
             },
             |local| {
@@ -94,7 +109,27 @@ pub(crate) fn dying(function: &Function, eligible: &dyn Fn(usize) -> bool) -> Dy
             waiting.extend(before.get(at).into_iter().flatten().copied());
         }
     }
-    let mut dying = Dying::new();
+    let mut dying = Dying::default();
+    let walked: BTreeSet<usize> =
+        stands.values().map(|whole| whole.0).filter(|whole| eligible(*whole)).collect();
+    if !walked.is_empty() {
+        for (at, ways_in) in before.iter().enumerate() {
+            let Some(needed) = live_in.get(at) else { continue };
+            let given: BTreeSet<usize> = ways_in
+                .iter()
+                .filter_map(|from| blocks.get(*from))
+                .flat_map(|from| live_out(from, &live_in))
+                .collect();
+            let left: Vec<LocalId> = walked
+                .iter()
+                .filter(|local| given.contains(local) && !needed.contains(local))
+                .map(|local| LocalId(*local))
+                .collect();
+            if !left.is_empty() {
+                dying.entering.insert(at, left);
+            }
+        }
+    }
     for (at, block) in blocks.iter().enumerate() {
         let mut live = live_out(block, &live_in);
         live.extend(end_reads(&block.end));
@@ -106,7 +141,7 @@ pub(crate) fn dying(function: &Function, eligible: &dyn Fn(usize) -> bool) -> Dy
                 .map(|local| LocalId(*local))
                 .collect();
             if !last.is_empty() {
-                dying.insert((at, index), last);
+                dying.after.insert((at, index), last);
             }
             for local in &writes {
                 live.remove(local);

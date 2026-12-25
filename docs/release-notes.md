@@ -5,6 +5,10 @@ What changes for programs between releases, newest first. A line goes in with th
 ## Next release
 
 - **A file saved with Windows line endings reads the same as any other.** Text in `"""`s held a `\r` at each line's end, so a program printed something else when saved on Windows, and one with an empty line in such a text was refused as indented too little. `fennec fmt` writes `\n` there too.
+- **`std.base64` and `std.url` are three to eight times faster on long text,** and take less than half the memory: `encode`, `decode`, `quote`, `unquote` and a query's reading and writing.
+- **`url.parse` takes only an IPv6 address in brackets.** It took anything made of hex digits, `:` and `.`, as `http://[10.:]/`.
+- **A `for` loop over a dict or a set reads its keys where they are.** It made a list of them all first, even when the loop stopped at one. A loop over a million texts takes half the time, and a dict used as a cache, which lets go of its oldest key when it's full, no longer slows down as it grows: 160,000 keys through a cache of 40,000 take 36 ms, not 10 seconds.
+- **Loading a type of many fields runs faster and builds sooner.** Past about 45 fields, the code that reads one from JSON was too big to optimize, and the build said to split a function the program didn't write. Any long function with many `return`s and `?`s gains too.
 - **`list(range(n))` has no limit of its own.** Past 10,000,000 items it stopped the program.
 - **`count`, `rfind` and `wrap` take time in proportion to the text.** `text.count(",")` and `text.rfind(",")`, and `wrap` in `std.string` over one very long word, took four times as long for twice the text.
 - **A function called many times builds quickly without `--release`.** One of twenty lines, called 100 times from one function, took 16 seconds and now takes under one.

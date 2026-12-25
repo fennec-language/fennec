@@ -3,7 +3,7 @@
 # escapes URLs use for bytes they can't hold as they are, and `encode_query` and `decode_query`
 # write and read a query's `name=value` pairs as HTML forms send them, with `+` for a space.
 
-from std.intrinsics import stop
+from std.intrinsics import bytes_builder, bytes_push, bytes_text, stop, text_byte, text_size
 from std.string import cut_input, quoted_input
 
 ## A URL taken apart. `path`, `query` and `fragment` hold their text with its escapes read,
@@ -210,17 +210,28 @@ def is_scheme(text: str) -> bool:
         first = False
     return not first
 
-## Whether `text`, what's between a URL's brackets, is an IPv6 address: hex digits, `:` and the
-## `.` of an IPv4 address at its end, with at least one `:`. A zone, like `%25en0`, isn't taken.
+## Whether `text`, what's between a URL's brackets, is an IPv6 address: eight groups of one to four
+## hex digits, where one `::` stands for the zeros left out and an IPv4 address at the end for the
+## last two. A zone, like `%25en0`, isn't taken.
 def is_ipv6(text: str) -> bool:
-    if text.find(":") is None: return False
-    for c in text:
-        if not (c.isdigit() or c == ":" or c == "." or (c.lower() >= "a" and c.lower() <= "f")):
-            return False
-    return True
+    halves = text.split("::")
+    if len(halves) > 2 or text.find(":") is None: return False
+    mut count = 0
+    for at, half in enumerate(halves):
+        if half == "": continue
+        groups = half.split(":")
+        for place, group in enumerate(groups):
+            last = at == len(halves) - 1 and place == len(groups) - 1
+            if last and is_ipv4(group):
+                count += 2
+            elif group == "" or len(group) > 4 or not is_hex(group):
+                return False
+            else:
+                count += 1
+    return count < 8 if len(halves) == 2 else count == 8
 
 ## Why `host`, a name, would be another host to whatever reads it next, or "" if it wouldn't.
-## An IPv6 address, which holds `:`, is one when it's all hex digits, `:` and `.`.
+## A host that holds `:` has to be an IPv6 address.
 def host_refused(host: str) -> str:
     if host.find(":") is not None:
         if is_ipv6(host): return ""
@@ -340,16 +351,16 @@ export def quote(text: str, keep = "") -> str:
     return quoted(text, keep=keep)
 
 def quoted(text: str, keep: str) -> str:
-    raw = text.encode()
-    mut out = list[int]()
-    for b in raw:
-        if is_unreserved(b) or (b < 128 and keep.find(text_of_byte(b)) is not None):
-            out.append(b)
+    mut out = bytes_builder()
+    for at in range(text_size(text)):
+        b = text_byte(text, at)
+        if is_unreserved(b) or (b < 128 and holds_byte(keep, b)):
+            bytes_push(ref out, b)
         else:
-            out.append(37)
-            out.append(hex_char(b >> 4))
-            out.append(hex_char(b & 15))
-    return bytes(out).decode() except InvalidValue(): text
+            bytes_push(ref out, 37)
+            bytes_push(ref out, hex_char(b >> 4))
+            bytes_push(ref out, hex_char(b & 15))
+    return bytes_text(out, 0, len(out))
 
 ## `text` with each `%` and two hex digits read as the byte they write. One that doesn't, like
 ## `%zz`, stays as it is, and so does text whose bytes aren't UTF-8 once read.
@@ -407,26 +418,23 @@ def form_quoted(text: str) -> str:
 
 def decoded(text: str, plus: bool) -> str:
     if text.find("%") is None and (not plus or text.find("+") is None): return text
-    raw = text.encode()
-    mut out = list[int]()
+    size = text_size(text)
+    mut out = bytes_builder()
     mut at = 0
-    while at < len(raw):
-        b = raw[at]
-        if b == 43 and plus:
-            out.append(32)
-            at += 1
-        elif (
-            b == 37
-            and at + 2 < len(raw)
-            and hex_value(raw[at + 1]) >= 0
-            and hex_value(raw[at + 2]) >= 0
-        ):
-            out.append(hex_value(raw[at + 1]) * 16 + hex_value(raw[at + 2]))
+    while at < size:
+        b = text_byte(text, at)
+        # Past the text's end a byte is -1, which is no digit.
+        high = hex_value(text_byte(text, at + 1)) if b == 37 else -1
+        low = hex_value(text_byte(text, at + 2)) if high >= 0 else -1
+        if low >= 0:
+            bytes_push(ref out, high * 16 + low)
             at += 3
         else:
-            out.append(b)
+            bytes_push(ref out, 32 if b == 43 and plus else b)
             at += 1
-    return bytes(out).decode() except InvalidValue(): text
+    # Bytes that aren't UTF-8 make no text.
+    made = bytes_text(out, 0, len(out))
+    return text if made == "" else made
 
 def is_unreserved(b: int) -> bool:
     return (
@@ -448,5 +456,8 @@ def hex_value(b: int) -> int:
     if 65 <= b <= 70: return b - 55
     return -1
 
-def text_of_byte(b: int) -> str:
-    return bytes([b]).decode() except InvalidValue(): ""
+## Whether `text` holds the ASCII character `b`.
+def holds_byte(text: str, b: int) -> bool:
+    for at in range(text_size(text)):
+        if text_byte(text, at) == b: return True
+    return False

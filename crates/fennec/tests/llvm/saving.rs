@@ -7,7 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built, count, counts_of, fennec, folder, next_connection, outcome, printed_and_counts, printed_by,
-    prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned, whole_request,
+    prints_holding_nothing, prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned,
+    whole_request,
 };
 
 /// Writes under a lock that nothing after them can undo go unsaved, and the rest are saved: kept,
@@ -3079,4 +3080,35 @@ fn a_format_reads_a_type_through_its_deserialize() -> std::io::Result<()> {
          1 2 7\n"
     );
     Ok(())
+}
+
+/// A type of 60 fields loads through code LLVM still optimizes, and a load that fails at any of
+/// them, missing or of the wrong type, lets go of all it read before. Each way out let go of every
+/// field itself, so 50 fields came to 110,000 lines, and the build said to split a function the
+/// program didn't write.
+#[test]
+fn a_type_of_many_fields_loads_and_fails_at_any_of_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let count = 60;
+    let each = |shown: &dyn Fn(usize) -> String| (0..count).map(shown).collect::<String>();
+    let fields = each(&|at| format!("    f{at}: {}\n", if at % 2 == 0 { "str" } else { "list[str]" }));
+    let given = each(&|at| {
+        let text = format!("\"what field {at} holds, too long to be held in place\"");
+        if at % 2 == 0 { format!("f{at}={text}, ") } else { format!("f{at}=[{text}], ") }
+    });
+    let source = format!(
+        "from std import json\n\nstruct Settings:\n{fields}\n\
+         def main(stdout: Stdout) fails ParseError:\n    whole = Settings({})\n    \
+         text = json.dumps(whole)\n    stdout.print(json.loads[Settings](text)? == whole)\n    \
+         mut failed = 0\n    for at in range({count}):\n        \
+         missing = text.replace(f\"\\\"f{{at}}\\\":\", \"\\\"other\\\":\")\n        \
+         wrong = text.replace(f\"\\\"f{{at}}\\\":\", f\"\\\"f{{at}}\\\":true,\\\"other\\\":\")\n        \
+         for broken in [missing, wrong]:\n            \
+         _ = json.loads[Settings](broken) except ParseError():\n                failed += 1\n                continue\n    \
+         stdout.print(failed)\n",
+        given.trim_end_matches(", ")
+    );
+    prints_holding_nothing("many_fields", &source, "True\n120\n")
 }

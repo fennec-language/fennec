@@ -2,10 +2,10 @@
 # standard alphabet, with `=` filling out the last four characters, as JSON, TOML and email do.
 # `url_encode` and `url_decode` use the one that's safe in URLs and file names, with `-` and `_`
 # for `+` and `/`, and no `=`.
-from std.intrinsics import bytes_text, text_byte, text_size
+from std.intrinsics import bytes_builder, bytes_push, bytes_text, text_byte, text_size
 from std.string import quoted_input
 
-## `data` as standard base64 text, like `aGk=` for `b"hi"`.
+## `data` as standard base64 text, like `aGk=` for the bytes of "hi".
 ##
 ## ```fennec
 ## from std import base64
@@ -14,7 +14,7 @@ from std.string import quoted_input
 export def encode(data: bytes) -> str:
     return written(data, url=False)
 
-## `data` as base64 text that's safe in a URL or a file name, like `aGk` for `b"hi"`.
+## `data` as base64 text that's safe in a URL or a file name, like `aGk` for the bytes of "hi".
 ##
 ## ```fennec
 ## from std import base64
@@ -43,13 +43,9 @@ export def decode(text: str) -> bytes fails InvalidValue:
 export def url_decode(text: str) -> bytes fails InvalidValue:
     return read_back(text, url=True)?
 
-## The digit for six bits, 0 to 63.
-def digit(n: int, url: bool) -> int:
-    if n < 26: return n + 65
-    if n < 52: return n + 71
-    if n < 62: return n - 4
-    if n == 62: return 45 if url else 43
-    return 95 if url else 47
+## The digits for six bits, 0 to 63, in order.
+DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+URL_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
 ## The six bits a digit stands for, or -1 for a byte that isn't one.
 def bits_of(b: int, url: bool) -> int:
@@ -61,28 +57,29 @@ def bits_of(b: int, url: bool) -> int:
     return -1
 
 def written(data: bytes, url: bool) -> str:
+    digits = URL_DIGITS if url else DIGITS
     size = len(data)
-    mut out = list[int]()
+    mut out = bytes_builder()
     mut at = 0
     while at + 2 < size:
         n = data[at] * 65_536 + data[at + 1] * 256 + data[at + 2]
-        out.append(digit(n >> 18, url=url))
-        out.append(digit((n >> 12) & 63, url=url))
-        out.append(digit((n >> 6) & 63, url=url))
-        out.append(digit(n & 63, url=url))
+        bytes_push(ref out, text_byte(digits, n >> 18))
+        bytes_push(ref out, text_byte(digits, (n >> 12) & 63))
+        bytes_push(ref out, text_byte(digits, (n >> 6) & 63))
+        bytes_push(ref out, text_byte(digits, n & 63))
         at += 3
     left = size - at
     if left > 0:
         n = data[at] * 65_536 + (data[at + 1] * 256 if left == 2 else 0)
-        out.append(digit(n >> 18, url=url))
-        out.append(digit((n >> 12) & 63, url=url))
+        bytes_push(ref out, text_byte(digits, n >> 18))
+        bytes_push(ref out, text_byte(digits, (n >> 12) & 63))
         if left == 2:
-            out.append(digit((n >> 6) & 63, url=url))
+            bytes_push(ref out, text_byte(digits, (n >> 6) & 63))
         if not url:
-            out.append(61)
+            bytes_push(ref out, 61)
             if left == 1:
-                out.append(61)
-    return bytes_text(bytes(out), 0, len(out))
+                bytes_push(ref out, 61)
+    return bytes_text(out, 0, len(out))
 
 def read_back(text: str, url: bool) -> bytes fails InvalidValue:
     size = text_size(text)
@@ -92,7 +89,7 @@ def read_back(text: str, url: bool) -> bytes fails InvalidValue:
     if (end < size or not url) and size % 4 != 0:
         fail not_base64(text, "its length with `=` isn't a multiple of 4")
     if end % 4 == 1: fail not_base64(text, "it has a digit too many at its end")
-    mut out = list[int]()
+    mut out = bytes_builder()
     mut at = 0
     while at < end:
         mut n = 0
@@ -109,13 +106,13 @@ def read_back(text: str, url: bool) -> bytes fails InvalidValue:
         # written as, and two texts for one value would let a check be passed around.
         if (count == 2 and n & 65535 != 0) or (count == 3 and n & 255 != 0):
             fail not_base64(text, "its last digit has bits that stand for nothing")
-        out.append(n >> 16)
+        bytes_push(ref out, n >> 16)
         if count > 2:
-            out.append((n >> 8) & 255)
+            bytes_push(ref out, (n >> 8) & 255)
         if count > 3:
-            out.append(n & 255)
+            bytes_push(ref out, n & 255)
         at += count
-    return bytes(out)
+    return out[0:len(out)]
 
 def not_base64(text: str, why: str) -> InvalidValue:
     return InvalidValue(reason=f"{quoted_input(text)} isn't base64: {why}")

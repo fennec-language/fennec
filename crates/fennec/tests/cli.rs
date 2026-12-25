@@ -10730,6 +10730,45 @@ fn a_hot_function_keeps_no_checks() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `@hot` is checked on the function it's written on, whatever its name: on `def []`, which was let
+/// through, and on the second of an operator's definitions, where the first was held to it. A type
+/// that shares its name with one of the library's is named as it's written.
+#[test]
+fn a_hot_operator_is_the_one_checked() {
+    let dir = scratch("hot-operators").unwrap();
+    let program = dir.join("hot.fen");
+    let source = "struct Grid:\n    cells: list[int]\n\n    \
+                  @on-index\n    def [](self, at: int) -> int:\n        return self.cells[at]\n\n    \
+                  @on-grid\n    def *(self, other: Grid) -> int:\n        return self.cells[0] * other.cells[1]\n\n    \
+                  @on-int\n    def *(self, times: int) -> list[int]:\n        return [cell * times for cell in self.cells]\n\n\
+                  def main(stdout: Stdout):\n    grid = Grid([1, 2])\n    stdout.print(grid[1], grid * grid, grid * 3)\n";
+    let only = |hot: &str| {
+        let marked = source.replace(&format!("@{hot}\n"), "@hot\n");
+        ["index", "grid", "int"]
+            .iter()
+            .fold(marked, |text, off| text.replace(&format!("@on-{off}\n    "), ""))
+    };
+    for (hot, whose, lines) in [
+        ("on-index", "in `@hot` `Grid.[]`", &[6][..]),
+        ("on-grid", "in `@hot` `Grid.*`", &[9][..]),
+        ("on-int", "in `@hot` `Grid.*`", &[12][..]),
+    ] {
+        std::fs::write(&program, only(hot)).unwrap();
+        let output = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+        let printed = text(&output.stderr);
+        assert!(printed.contains(whose), "{hot}: {printed}");
+        let told: std::collections::BTreeSet<usize> = printed
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("--> ")?.split(':').nth_back(1)?.parse().ok())
+            .collect();
+        assert_eq!(told.into_iter().collect::<Vec<_>>(), lines, "{hot}: {printed}");
+    }
+    std::fs::write(&program, only("none")).unwrap();
+    let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
+    assert_eq!(text(&output.stdout), "2 2 [3, 6]\n", "{}", text(&output.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A `shared` value is one value: every name for it, and every function it's passed to, changes
 /// the same one, each inside a `lock`.
 #[test]

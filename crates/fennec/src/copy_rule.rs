@@ -35,10 +35,12 @@ pub(crate) fn implicit_copies(
     problems.extend(copies_made(&fennec_llvm::copies_made(&lowered), &findings, &reach));
     problems.extend(checks_kept(&fennec_llvm::checks_left(&lowered), &reach));
     for (key, span) in hot {
-        let base = |name: &str| name.split_once('[').map_or(name, |(base, _)| base).to_owned();
-        if let Some(missing) = lowered.not_lowered.iter().find(|missing| base(&missing.function) == key) {
+        let missing =
+            lowered.not_lowered.iter().find(|missing| fennec_ir::is_copy_of(&missing.function, &key));
+        if let Some(missing) = missing {
             let message = format!(
-                "`@hot` `{key}` can't be checked yet, since it isn't built natively: {}",
+                "`@hot` `{}` can't be checked yet, since it isn't built natively: {}",
+                fennec_ir::shown_name(&key),
                 missing.why
             );
             problems.push(Diagnostic::new(message, span).with_help("take `@hot` off until it is"));
@@ -52,7 +54,6 @@ pub(crate) fn implicit_copies(
 /// prove away stays, as the safety net it is everywhere else, and so does a float divide check.
 fn checks_kept(checks: &[fennec_llvm::CheckLeft], reach: &fennec_ir::HotReach) -> Vec<Diagnostic> {
     use fennec_llvm::CheckKind;
-    let key = |name: &str| name.split_once('[').map_or(name, |(key, _)| key).to_owned();
     checks
         .iter()
         .filter(|check| {
@@ -84,11 +85,7 @@ fn checks_kept(checks: &[fennec_llvm::CheckLeft], reach: &fennec_ir::HotReach) -
                     "do what can fail before the hot path, and pass in what it gives",
                 ),
             };
-            let whose = if key(&check.function) == *root {
-                format!("`@hot` `{root}`")
-            } else {
-                format!("`{}`, which `@hot` `{root}` calls", key(&check.function))
-            };
+            let whose = fennec_lint::hot_function(&check.function, root);
             let message = format!("{what} in {whose}");
             Some(Diagnostic::new(message, check.span).with_help(format!("{help}, or take `@hot` off")))
         })
@@ -103,18 +100,13 @@ fn copies_made(
     findings: &[fennec_ir::Finding],
     reach: &fennec_ir::HotReach,
 ) -> Vec<Diagnostic> {
-    let key = |name: &str| name.split_once('[').map_or(name, |(key, _)| key).to_owned();
     copies
         .iter()
         .filter(|copy| !copy.span.in_prelude())
         .filter(|copy| !findings.iter().any(|finding| finding.span == copy.span && finding.function == copy.function))
         .filter_map(|copy| {
             let (_, root) = reach.reached.iter().find(|(name, _)| *name == copy.function)?;
-            let whose = if key(&copy.function) == *root {
-                format!("`@hot` `{root}`")
-            } else {
-                format!("`{}`, which `@hot` `{root}` calls", key(&copy.function))
-            };
+            let whose = fennec_lint::hot_function(&copy.function, root);
             if copy.why == fennec_llvm::CopyWhy::Sent {
                 let message = format!(
                     "{} is copied as it's sent in {whose}, since the receiving end may be on another thread",
@@ -143,26 +135,11 @@ fn hot(def: &fennec_syntax::FnDef) -> Option<&fennec_syntax::Annotation> {
 
 /// The program's own `@hot` functions and methods, by key, with where `@hot` is written.
 fn hot_functions(module: &Module) -> Vec<(String, fennec_syntax::Span)> {
-    let mut found = Vec::new();
-    for item in &module.items {
-        let (owner, methods) = match item {
-            fennec_syntax::Item::Function(def) => {
-                found.extend(
-                    hot(def).filter(|_| !def.span.in_prelude()).map(|at| (def.name.clone(), at.span)),
-                );
-                continue;
-            }
-            fennec_syntax::Item::Struct(def)
-            | fennec_syntax::Item::Enum(def)
-            | fennec_syntax::Item::Error(def) => (&def.name, &def.methods),
-            fennec_syntax::Item::Extend(extension) => (&extension.name, &extension.methods),
-            _ => continue,
-        };
-        for method in methods.iter().filter(|method| !method.span.in_prelude()) {
-            found.extend(hot(method).map(|at| (format!("{owner}.{}", method.name), at.span)));
-        }
-    }
-    found
+    fennec_check::keyed_functions(&module.items)
+        .into_iter()
+        .filter(|(_, def)| !def.span.in_prelude())
+        .filter_map(|(key, def)| hot(def).map(|at| (key, at.span)))
+        .collect()
 }
 
 /// How a program is checked before it's asked what its `@hot` code costs. One with any is lowered to

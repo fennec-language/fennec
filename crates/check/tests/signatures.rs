@@ -3,7 +3,7 @@
 
 use fennec_check::{ParamType, Type};
 
-use crate::{check, helps, list, named, optional, problems, result, returns};
+use crate::{check, dedent, helps, list, named, optional, problems, result, returns, with_return_types};
 
 #[test]
 fn return_types_come_from_the_last_expression_and_returns() {
@@ -137,7 +137,8 @@ fn signatures_cover_methods_nested_functions_and_the_standard_library() {
         def countdown(n: int):
             yield n
     ";
-    let signatures = check(program).unwrap();
+    let module = fennec_syntax::parse(&with_return_types(dedent(program)).0).unwrap();
+    let signatures = fennec_check::check_with_library(&module).unwrap().signatures;
     let take_damage = signatures.get("Enemy.take_damage").unwrap();
     assert_eq!(
         take_damage.params,

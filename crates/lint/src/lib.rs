@@ -27,6 +27,7 @@ mod sizes;
 mod stale;
 mod typed;
 
+pub use costs::hot_function;
 use fennec_syntax::{Diagnostic, Item, Module, Sources};
 
 /// How much a finding matters.

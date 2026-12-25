@@ -1420,6 +1420,23 @@ impl FnCx<'_> {
         found
     }
 
+    /// Whether `enumerate` or `zip` asks this argument for its items one at a time, so what they
+    /// give is a generator: it's one itself, or in a loop's own `enumerate` or `zip`, its type has
+    /// an `iter` that is. An `Inbox` gives its messages so, and collecting them first would wait
+    /// for every sender to be done.
+    fn gives_as_asked(&mut self, ty: &Type, at: Span) -> bool {
+        let ty = self.checker.settled(ty);
+        match &ty {
+            Type::Iterator(..) => true,
+            Type::Named(name) | Type::Generic(name, _) if self.gone_through.contains(&at) => {
+                let Some((key, _)) = self.checker.program.method(name, "iter") else { return false };
+                let gives = self.method_signature(&ty, &key).map(|signature| signature.returns);
+                matches!(gives, Some(Type::Iterator(_, failure)) if failure.is_none())
+            }
+            _ => false,
+        }
+    }
+
     /// The builtins that work on the items of a collection.
     fn collection_builtin(&mut self, name: &str, plain: &[(Type, Span)], span: Span) -> Type {
         let types: Vec<Type> = plain.iter().map(|(ty, _)| ty.clone()).collect();
@@ -1464,7 +1481,7 @@ impl FnCx<'_> {
             "enumerate" | "zip" if self.failing_unlooped(name, plain) => Type::Unknown,
             "enumerate" => {
                 let pairs = Type::Tuple(vec![Type::Int, items(self)]);
-                if plain.iter().any(|(ty, _)| matches!(ty, Type::Iterator(..))) {
+                if plain.iter().any(|(ty, at)| self.gives_as_asked(ty, *at)) {
                     Type::iterator(pairs)
                 } else {
                     Type::list(pairs)
@@ -1474,7 +1491,7 @@ impl FnCx<'_> {
                 let first = items(self);
                 let second = plain.get(1).map_or(Type::Unknown, |(ty, at)| self.item_type(ty, *at));
                 let pairs = Type::Tuple(vec![first, second]);
-                if plain.iter().any(|(ty, _)| matches!(ty, Type::Iterator(..))) {
+                if plain.iter().any(|(ty, at)| self.gives_as_asked(ty, *at)) {
                     Type::iterator(pairs)
                 } else {
                     Type::list(pairs)

@@ -186,7 +186,7 @@ impl Interp {
                     return unsupported("`enumerate` with a named argument");
                 }
                 let over = Self::first(&mut given, name)?;
-                if over.is_lazy() {
+                if over.is_lazy() || self.gives_as_asked(expr) {
                     let source = self.source_of_arg(over, given.taken)?;
                     return Ok(Interp::stream_of(Source::Numbered(Box::new(source), 0), None));
                 }
@@ -205,7 +205,7 @@ impl Interp {
                 let right = Self::first(&mut given, name)?;
                 // Compiled code starts `zip`'s second at the call, and its first where it's written.
                 // Rests on: unpromised zip-and-enumerate-start-at-call.
-                if left.is_lazy() || right.is_lazy() {
+                if left.is_lazy() || right.is_lazy() || self.gives_as_asked(expr) {
                     let left = self.source_of_arg(left, left_at)?;
                     let right = self.source_of_arg(right, span)?;
                     return Ok(Interp::stream_of(Source::Paired(Box::new(left), Box::new(right)), None));
@@ -431,6 +431,12 @@ impl Interp {
             Ok(true)
         })?;
         Ok(all)
+    }
+
+    /// Whether an `enumerate` or a `zip` asks for items as the loop it's in does, one at a time. In
+    /// a loop, one over a type with an `iter` of its own does, and elsewhere it gives a list.
+    fn gives_as_asked(&self, expr: &Expr) -> bool {
+        matches!(self.program.type_at(expr.span), Some(Type::Iterator(..)))
     }
 
     /// Where `enumerate` or `zip` reads an argument's items from, as they're asked for.

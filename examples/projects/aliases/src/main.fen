@@ -4,7 +4,7 @@
 from std.json import dumps as to_json
 from std.toml import loads as toml_loads
 
-from enemies import Enemy as Foe, describe, spawn as make_enemy
+from enemies import Enemy as Foe, Unfit as NoRoom, describe, spawn as make_enemy
 import world.physics as motion
 
 struct Settings:
@@ -28,6 +28,20 @@ def fall(stdout: Stdout) fails Fell:
         stdout.print(position)
         fail Fell(height=3)
 
+def enter(foes: int, position: float) -> float fails NoRoom | motion.Stuck:
+    if foes == 0: fail NoRoom.Asleep
+    if foes > 3: fail NoRoom.Crowded(most=3)
+    return motion.push(position)?
+
+## An error's case, under the names its type has here.
+def entered(foes: int, position: float) -> str:
+    moved = enter(foes, position) except why:
+        case NoRoom.Crowded(most): return f"{most} is the most"
+        case NoRoom.Asleep: return "nobody's awake"
+        case motion.Stuck.Wall(at): return f"a wall at {at}"
+        case motion.Stuck.Mud: return "mud"
+    return f"at {moved}"
+
 def main(stdout: Stdout):
     settings = toml_loads[Settings]("speed = 2.5") except ParseError(): Settings(1.0)
     foes = [make_enemy("bat", .Flyer(3.0)), Foe("rat", .Walker)]
@@ -37,6 +51,8 @@ def main(stdout: Stdout):
     if first is not None:
         stdout.print(first.name, to_json([1, 2]), motion.step(1.0, speed=settings.speed))
     fall(stdout) except why: stdout.print(why)
+    stdout.print(entered(0, position=1.0), entered(4, position=1.0), entered(1, position=1.0))
+    stdout.print(entered(1, position=9.5), entered(1, position=-1.0))
 
 test "an alias stands for what it renames":
     assert make_enemy("cat", .Walker).name == "cat"

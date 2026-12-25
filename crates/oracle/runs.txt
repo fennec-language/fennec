@@ -154,6 +154,9 @@ nested_functions_native.fen
 nested_functions_that_change.fen
 notes_added.fen
 nothing_given_back.fen
+operator_extended_first.fen
+own_iter_as_asked.fen
+table_in_builtins.fen
 value_that_can_fail.fen
 numbers.fen
 object_receivers.fen

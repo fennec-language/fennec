@@ -79,6 +79,7 @@ take-copy-give-back-list | explains | read
 one-silent-mistake-remains-changing | runs | docs/claims/silent-mistake.fen
 rule-gets-added-for-only | explains | read
 enumerate-takes-anything-you-can | runs | docs/claims/loops.fen
+loops-own-line-it-zip | runs | crates/fennec/tests/llvm/tasks.rs::enumerate_and_zip_over_an_inbox_take_a_message_at_a_time
 for-i-ref-x-in | refused | docs/claims/loops-refused.fen docs/claims/loops.fen
 for-unit-id-ref-unit | runs | docs/claims/loops.fen
 body-cant-change-units-itself | refused | docs/claims/loops-changes-refused.fen

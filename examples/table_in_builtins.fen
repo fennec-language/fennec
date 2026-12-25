@@ -1,0 +1,33 @@
+# A `Table` goes wherever what a loop goes through does, giving its items in the order they were
+# added.
+from std.collections import Table
+
+struct Unit:
+    name: str
+    health: int
+
+    def +(self, other: Unit) -> Unit:
+        return Unit(f"{self.name}+{other.name}", health=self.health + other.health)
+
+def main(stdout: Stdout):
+    mut units = Table[Unit]()
+    for at, name in enumerate(["ash", "kit", "vex", "rue"]):
+        _ = units.add(Unit(name, health=9 - at * 2))
+    units.remove_where((unit) => unit.name == "kit")
+    stdout.print([unit.name for unit in sorted(units, key=(unit) => unit.health)])
+    stdout.print(max(units, key=(unit) => unit.health), min(units, key=(unit) => unit.health).name)
+    stdout.print(len(list(units)), sum(units, start=Unit("all", health=0)))
+    for at, unit in enumerate(units):
+        stdout.print(at, unit.name)
+    for unit, rank in zip(units, "abc"):
+        stdout.print(rank, unit.name)
+    for rank, unit in zip("abc", units):
+        stdout.print(rank, unit.name)
+    stdout.print([(rank, unit.name) for rank, unit in zip((n * n for n in range(9)), units)])
+
+    mut scores = Table[int]()
+    for score in [4, 9, 4, 1]:
+        _ = scores.add(score)
+    stdout.print(sorted(scores), sorted(scores, reverse=True), reversed(scores), set(scores))
+    stdout.print(sum(scores), max(scores), min(scores), zip(scores, "wxyz"))
+    stdout.print(any(score > 8 for score in scores), 9 in list(scores), enumerate(scores))

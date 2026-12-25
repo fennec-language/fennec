@@ -379,14 +379,37 @@ fn with_a_line_put_in(source: &str) -> Option<String> {
 /// that builds is built again as it is, carrying everything over, then with a number in its last
 /// function changed, then with a line put in near its top, told what that moved: each build finds
 /// what a build that keeps nothing finds, and each check that carries anything over agrees with
-/// checking it all again.
+/// checking it all again. Each of four tests takes a quarter of them, so they run at once.
 #[test]
-fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds() {
+fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds_1_of_4() -> Found {
+    built_again_after_edits(0)
+}
+
+#[test]
+fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds_2_of_4() -> Found {
+    built_again_after_edits(1)
+}
+
+#[test]
+fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds_3_of_4() -> Found {
+    built_again_after_edits(2)
+}
+
+#[test]
+fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds_4_of_4() -> Found {
+    built_again_after_edits(3)
+}
+
+/// What a test finds, or why it couldn't look.
+type Found = Result<(), Box<dyn std::error::Error>>;
+
+/// The test above, of every fourth program from the one at `part`.
+fn built_again_after_edits(part: usize) -> Found {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
     for folder in ["bench/kernels", "examples", "bench/realworld"] {
-        for entry in std::fs::read_dir(root.join(folder)).unwrap() {
-            let path = entry.unwrap().path();
+        for entry in std::fs::read_dir(root.join(folder))? {
+            let path = entry?.path();
             if path.extension().is_some_and(|extension| extension == "fen") {
                 files.push(path);
             }
@@ -394,8 +417,8 @@ fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds() {
     }
     files.sort();
     let (mut programs, mut edits, mut moves) = (0, 0, 0);
-    for path in files {
-        let source = std::fs::read_to_string(&path).unwrap();
+    for path in files.into_iter().skip(part).step_by(4) {
+        let source = std::fs::read_to_string(&path)?;
         if fennec_syntax::parse(&source).is_err() {
             continue;
         }
@@ -404,13 +427,14 @@ fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds() {
         let Some(kept) = kept else { continue };
         let (again, kept) = kept_build(&source, Some(kept));
         assert_eq!(again, first, "{shown}, built again as it is");
-        let kept = kept.unwrap_or_else(|| panic!("{shown}: built again as it is, nothing was kept"));
+        let kept = kept.ok_or_else(|| format!("{shown}: built again as it is, nothing was kept"))?;
         assert!(kept.carried_over() > 0, "{shown}: built again as it is, nothing was carried over");
         // Checked all again later, as the build daemon does, it agrees as it is, with nothing
         // copied or written out to compare.
-        let mut module = parsed(&source).unwrap();
-        let (_, _, mut kept) = check_to_build_keeping(&mut module, (Some(kept), None), false).unwrap();
-        let module = kept.take_module().unwrap_or_else(|| panic!("{shown}: no module kept to check again"));
+        let mut module = parsed(&source).map_err(|why| format!("{shown}: {why:?}"))?;
+        let (_, _, mut kept) = check_to_build_keeping(&mut module, (Some(kept), None), false)
+            .map_err(|why| format!("{shown}: {why:?}"))?;
+        let module = kept.take_module().ok_or_else(|| format!("{shown}: no module kept to check again"))?;
         let whole = fennec_check::check_whole(&module);
         assert!(kept.agrees_quickly(&whole), "{shown}: checked all again, it agrees only the slow way");
         assert_eq!(kept.differs_from(&whole), None, "{shown}: checked all again");
@@ -429,9 +453,10 @@ fn every_program_built_again_after_an_edit_finds_what_a_whole_check_finds() {
         assert_eq!(found, cold_build(&lined), "{shown}, with a line put in");
         moves += 1;
     }
-    assert!(programs >= 100, "only {programs} programs were built");
-    assert!(edits >= 50, "only {edits} programs were edited");
-    assert!(moves >= 50, "only {moves} programs had a line put in");
+    assert!(programs >= 50, "part {part}: only {programs} programs were built");
+    assert!(edits >= 25, "part {part}: only {edits} programs were edited");
+    assert!(moves >= 25, "part {part}: only {moves} programs had a line put in");
+    Ok(())
 }
 
 /// Files as a load lays them out, each in a slot of its own.

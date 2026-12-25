@@ -147,8 +147,8 @@ pub fn reached_from_hot(program: &Program, hot: &[String]) -> HotReach {
         .functions
         .iter()
         .filter_map(|function| {
-            let key = key_of(&function.name);
-            hot.iter().any(|hot| hot == key).then_some((function.name.as_str(), key))
+            let key = hot.iter().find(|key| is_copy_of(&function.name, key))?;
+            Some((function.name.as_str(), key.as_str()))
         })
         .collect();
     let mut found = HotReach::default();
@@ -171,9 +171,23 @@ pub fn reached_from_hot(program: &Program, hot: &[String]) -> HotReach {
     found
 }
 
-/// A function's key, without the types a generic one's copy was made for: `f` for `f[int]`.
-pub(crate) fn key_of(name: &str) -> &str {
-    name.split_once('[').map_or(name, |(key, _)| key)
+/// Whether the function called `name` is the one keyed `key`, or its copy for the types a generic one
+/// is given: `f` and `f[int]` for `f`. The rest of a name can't be told from its key alone, since an
+/// operator's can hold a bracket too, as `Grid.[]` does.
+#[must_use]
+pub fn is_copy_of(name: &str, key: &str) -> bool {
+    name.strip_prefix(key).is_some_and(|types| types.is_empty() || types.starts_with('['))
+}
+
+/// A function's name as the program writes it: `f` for `f[int]`, `Grid.[]` for `Grid.[][int]`,
+/// `Mat4.*` whatever that one takes on its right, and a type's or a kit's name as it was given.
+#[must_use]
+pub fn shown_name(name: &str) -> String {
+    let operator = name.find(".[]").map_or(0, |at| at + ".[]".len());
+    let types =
+        name.get(operator..).and_then(|rest| rest.find(['[', '@'])).map_or(name.len(), |at| operator + at);
+    let written = name.get(..types).unwrap_or(name);
+    fennec_syntax::rename::shown_key(written).replace(fennec_syntax::KIT_MARK, ".")
 }
 
 /// Whether a function is the program's rather than the standard library's: some of it is the

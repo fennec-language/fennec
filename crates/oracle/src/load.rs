@@ -232,11 +232,10 @@ pub fn load_source(source: &str, shown: &str) -> Result<&'static Program, Refuse
 
 /// Checks a program's module, with every file it's from.
 fn load_module(module: Module, sources: Sources) -> Result<&'static Program, Refused> {
-    if let Err(problems) = fennec_check::check(&module) {
-        return Err(Refused::Invalid(sources.render_all(&problems)));
-    }
-    let checked =
-        fennec_check::check_typed(&module).map_err(|_| Refused::Invalid("it doesn't check".to_owned()))?;
+    // The library's functions all have to be typed: running a program calls some, as a type's
+    // `serialize`, that nothing in it names.
+    let checked = fennec_check::check_with_library(&module)
+        .map_err(|problems| Refused::Invalid(sources.render_all(&problems)))?;
     // Every expression the checker typed: the program's own, and those of the standard library
     // code it reaches, which a module run from its own source needs.
     let mut types_at = HashMap::new();

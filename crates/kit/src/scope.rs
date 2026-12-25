@@ -712,12 +712,23 @@ impl Resolver<'_> {
         if self.std_modules.contains(module) {
             return;
         }
-        // `Kind.One` or `SqlError.Failed` in a `case`: a type this file declares or imports, and
-        // one of its cases, which the checker reads.
+        // `Kind.One` or `SqlError.Failed` in a `case`: a type this file declares or imports, under the
+        // name it has here, and one of its cases, which the checker reads.
         if !module.contains('.')
             && !self.modules.contains_key(module)
             && (self.bound.contains(module) || self.kit.defines(self.file, module))
         {
+            if let Some(original) = self.original(module, span) {
+                *name = format!("{original}.{member}");
+            }
+            return;
+        }
+        // `physics.Kind.One`: one of the cases of a type in a module imported whole.
+        if let Some((module, ty)) = module.rsplit_once('.')
+            && let Some(&owner) = self.modules.get(module)
+            && self.kit.provides(self.file, owner, ty)
+        {
+            *name = format!("{}.{member}", self.kit.merged(owner, ty));
             return;
         }
         match self.modules.get(module) {

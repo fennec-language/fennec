@@ -88,28 +88,41 @@ fn hoist_sources(
     generators: &dyn Fn(&str) -> bool,
     out: &mut Vec<Stmt>,
 ) {
-    let hoist = |value: &mut Expr, out: &mut Vec<Stmt>| {
-        if is_stage(value, generators) {
-            hoist_sources(value, steady, generators, out);
-            return;
-        }
-        let stays = simply_read(value, steady);
-        if !stays && !is_constant(value) {
-            let span = value.span;
-            let name = hidden("source", span);
-            let worked_out = std::mem::replace(value, name_at(&name, span));
-            out.push(binding(&name, worked_out, false));
-        }
-    };
     match &mut stage.kind {
-        ExprKind::Comprehension { iter, .. } => hoist(iter, out),
+        ExprKind::Comprehension { iter, .. } => hoist(iter, steady, generators, out),
         ExprKind::Call { args, .. } => {
             for arg in args {
-                hoist(&mut arg.value, out);
+                hoist(&mut arg.value, steady, generators, out);
             }
         }
         _ => {}
     }
+}
+
+/// `hoist_sources`, of one thing a stage works out.
+fn hoist(
+    value: &mut Expr,
+    steady: &dyn Fn(&str) -> bool,
+    generators: &dyn Fn(&str) -> bool,
+    out: &mut Vec<Stmt>,
+) {
+    // `enumerate` and `zip` stay with the loop they're in, which says how they ask for their items:
+    // one at a time, of a type with an `iter` of its own. What they're given is worked out now.
+    if is_stage(value, generators) || is_paired(value) {
+        hoist_sources(value, steady, generators, out);
+        return;
+    }
+    if !simply_read(value, steady) && !is_constant(value) {
+        let span = value.span;
+        let name = hidden("source", span);
+        let worked_out = std::mem::replace(value, name_at(&name, span));
+        out.push(binding(&name, worked_out, false));
+    }
+}
+
+/// Whether this is an `enumerate` or a `zip`.
+fn is_paired(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Call { callee, .. } if is_name(callee, "enumerate") || is_name(callee, "zip"))
 }
 
 /// Whether working this out later gives the same as now, at no cost: a name that keeps its

@@ -397,12 +397,9 @@ impl Finder<'_> {
         if method.name.starts_with(|first: char| first.is_alphanumeric() || first == '_') {
             return format!("{owner}.{}", method.name);
         }
-        let mut all = self.module.items.iter().flat_map(|item| match item {
-            Item::Struct(def) | Item::Enum(def) | Item::Error(def) if def.name == owner => &def.methods[..],
-            Item::Extend(extension) if extension.name == owner => &extension.methods[..],
-            _ => &[],
-        });
-        fennec_check::method_key(owner, method, all.find(|other| other.name == method.name))
+        let mut keyed = fennec_check::keyed_functions(&self.module.items).into_iter();
+        let own = keyed.find(|(_, def)| def.span == method.span);
+        own.map_or_else(|| format!("{owner}.{}", method.name), |(key, _)| key)
     }
 
     /// The fields of a type or of a case, which `named` gives by name: a `where` rule names them.

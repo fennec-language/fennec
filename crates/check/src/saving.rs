@@ -731,18 +731,22 @@ fn pair_for(
     for item in &mut parsed.items {
         if let Item::Extend(extension) = item {
             name.clone_into(&mut extension.name);
+            for (written, generic) in extension.generics.iter_mut().zip(&def.generics) {
+                written.name.clone_from(&generic.name);
+            }
         }
     }
     fill_in(&mut parsed, written, def);
     Some(parsed.items)
 }
 
+/// The type parameters of `def`, each held to `bound`, by names of their own: one the program calls
+/// after a type goes by a name that can't be written (`fennec_syntax::rename::type_params_apart`).
 fn bounded(def: &TypeDef, bound: &str) -> String {
     if def.generics.is_empty() {
         return String::new();
     }
-    let params: Vec<String> =
-        def.generics.iter().map(|generic| format!("{}: {bound}", generic.name)).collect();
+    let params: Vec<String> = (0..def.generics.len()).map(|at| format!("P{at}__: {bound}")).collect();
     format!("[{}]", params.join(", "))
 }
 

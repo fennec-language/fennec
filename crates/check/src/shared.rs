@@ -549,16 +549,7 @@ impl FnCx<'_> {
             }
         }
         for (item, ty) in items.iter().zip(&types).filter(|_| names.is_empty()) {
-            self.takes_a_source("", item, ty);
-            if self.checker.program.takes_lock(ty) {
-                let written = crate::loops::shown_place(item);
-                self.error(
-                    Diagnostic::new(format!("this `with` locks {}, so it needs a name for it", a(ty)), item.span)
-                        .with_help(format!(
-                            "name it after `as`, like `with {written} as ref locked:`, and change it through that name"
-                        )),
-                );
-            }
+            self.goes_with_no_name(item, ty);
         }
         // A `lock` lowering wrote in was held to `lock`'s own rules when it was checked as
         // written, so the rules for a `with` on a `shared` declaration's value don't apply to it.
@@ -618,6 +609,21 @@ impl FnCx<'_> {
         self.lock = outer;
         self.locked_types = outer_types;
         flow
+    }
+
+    /// `with item:`, with no `as`: only a source is run for its block alone, and a lock's value needs
+    /// a name to be changed through.
+    fn goes_with_no_name(&mut self, item: &Expr, ty: &Type) {
+        self.takes_a_source("", item, ty);
+        if self.checker.program.takes_lock(ty) {
+            let written = crate::loops::shown_place(item);
+            self.error(
+                Diagnostic::new(format!("this `with` locks {}, so it needs a name for it", a(ty)), item.span)
+                    .with_help(format!(
+                        "name it after `as`, like `with {written} as ref locked:`, and change it through that name"
+                    )),
+            );
+        }
     }
 
     /// Has the value of `body`, a `with` or a `lock` by `word`, looked at once its type is known: a

@@ -4147,19 +4147,26 @@ fn a_failed_load_names_another_kits_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A name of a function's own hides an import only where it's in sight: a comprehension's, a loop's
-/// or a block's name ends with it, and until a name is given a value it means the import. Any of
-/// them anywhere in the function made the import something that doesn't exist. Reached another way,
-/// as `tools.total` or `total as added`, it's the import's in sight of the name too. The same
-/// holds for a dependency and for another file of the kit.
-#[test]
-fn a_name_hides_an_import_only_where_its_in_sight() {
-    let dir = scratch("imports_in_sight").unwrap();
-    let tools = "export struct Part:\n    size: int\n\n\
-                 ## Adds them up.\nexport def total(items: list[int]) -> int:\n    return sum(items)\n\n\
-                 ## Lends `size`.\nexport def lent(size: int) -> with int:\n    lend size\n\n\
-                 ## Calls `call` with 4.\nexport def applied(call: (int) -> int) -> int:\n    return call(4)\n";
-    let after = r#"
+/// What `a_name_hides_an_import_only_where_its_in_sight` imports.
+const ADDS_AND_LENDS: &str = "
+export struct Part:
+    size: int
+
+## Adds them up.
+export def total(items: list[int]) -> int:
+    return sum(items)
+
+## Lends `size`.
+export def lent(size: int) -> with int:
+    lend size
+
+## Calls `call` with 4.
+export def applied(call: (int) -> int) -> int:
+    return call(4)
+";
+
+/// A function called where a name of its caller's own has ended, or isn't given a value yet.
+const CALLED_PAST_A_NAME: &str = "
 struct Row:
     total: int
     items = [FN([1, 2])]
@@ -4221,8 +4228,10 @@ def given_later() -> int:
 def main(stdout: Stdout):
     stdout.print(Row(total=4).both(), in_a_comprehension(), in_an_arrow(), in_a_case(), in_a_loop())
     stdout.print(in_blocks(0), in_blocks(1), in_a_with(), in_a_function(), given_later())
-"#;
-    let beside = r#"
+";
+
+/// A function called in sight of a name of its caller's own.
+const CALLED_BESIDE_A_NAME: &str = r#"
 def beside(total: int) -> int:
     mut out = total + FN([total])
     out += sum([total + FN([total]) for total in [1, 2]])
@@ -4236,21 +4245,40 @@ def main(stdout: Stdout):
     text = f"{total.size} {FN([total.size, 1])}"
     stdout.print(text, beside(1), FN([total.size]))
 "#;
+
+/// A name of a function's own hides an import only where it's in sight: a comprehension's, a loop's
+/// or a block's name ends with it, and until a name is given a value it means the import. Any of
+/// them anywhere in the function made the import something that doesn't exist. Reached another way,
+/// as `tools.total` or `total as added`, it's the import's in sight of the name too. The same
+/// holds for a dependency and for another file of the kit.
+#[test]
+fn a_name_hides_an_import_only_where_its_in_sight() {
+    let dir = scratch("imports_in_sight").unwrap();
     let others = "Part, applied, lent";
     for (way, imports, called, uses) in [
-        ("plain", format!("from tools import total, {others}\n"), "total", vec![after]),
-        ("whole", format!("import tools\nfrom tools import {others}\n"), "tools.total", vec![after, beside]),
-        ("as", format!("from tools import total as added, {others}\n"), "added", vec![after, beside]),
+        ("plain", format!("from tools import total, {others}\n"), "total", vec![CALLED_PAST_A_NAME]),
+        (
+            "whole",
+            format!("import tools\nfrom tools import {others}\n"),
+            "tools.total",
+            vec![CALLED_PAST_A_NAME, CALLED_BESIDE_A_NAME],
+        ),
+        (
+            "as",
+            format!("from tools import total as added, {others}\n"),
+            "added",
+            vec![CALLED_PAST_A_NAME, CALLED_BESIDE_A_NAME],
+        ),
     ] {
         for (at, source) in uses.into_iter().enumerate() {
             let main = format!("{imports}{}", source.replace("FN(", &format!("{called}(")));
             let expected = if at == 0 { "7 3 10 7 15\n13 13 16 7 11\n" } else { "3 4 23 3\n" };
             let apart = dir.join(format!("{way}{at}_apart"));
-            write_kit(&apart.join("tools"), "tools", "", &[("lib.fen", tools)]).unwrap();
+            write_kit(&apart.join("tools"), "tools", "", &[("lib.fen", ADDS_AND_LENDS)]).unwrap();
             let needs = "[dependencies]\ntools = { path = \"../tools\" }\n";
             write_kit(&apart.join("app"), "app", needs, &[("main.fen", &main)]).unwrap();
             let one = dir.join(format!("{way}{at}_one/app"));
-            write_kit(&one, "app", "", &[("main.fen", &main), ("tools.fen", tools)]).unwrap();
+            write_kit(&one, "app", "", &[("main.fen", &main), ("tools.fen", ADDS_AND_LENDS)]).unwrap();
             for app in [apart.join("app"), one] {
                 let ran = crate::executables::fennec_command()
                     .args(["run", "--no-test"])
@@ -4266,7 +4294,7 @@ def main(stdout: Stdout):
     let main = "from tools import total as added\n\ndef main(stdout: Stdout):\n    total = 3\n    \
                 stdout.print(total, added.size)\n";
     let wrong = dir.join("wrong");
-    write_kit(&wrong, "wrong", "", &[("main.fen", main), ("tools.fen", tools)]).unwrap();
+    write_kit(&wrong, "wrong", "", &[("main.fen", main), ("tools.fen", ADDS_AND_LENDS)]).unwrap();
     let refused = crate::executables::fennec_command().arg("check").arg(&wrong).output().unwrap();
     let said = text(&refused.stderr);
     assert!(said.contains("`total` is a function: call it, as `total(items)`"), "{said}");

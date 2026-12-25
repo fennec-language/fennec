@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use fennec_ir::{Function, InstKind, LocalId, Operand, Terminator};
 use fennec_layout::{Layouts, Ty, Word};
 
-use crate::analysis::visit;
+use crate::analysis::{Analysis, visit};
 use crate::kinds::Kind;
 
 /// Where locals are let go of before the function leaves.
@@ -24,9 +24,103 @@ use crate::kinds::Kind;
 pub(crate) struct Dying {
     /// After each instruction, by its block and place in it.
     pub(crate) after: HashMap<(usize, usize), Vec<LocalId>>,
-    /// As each block starts: a dict or a `Table` a loop walks where it is, once a way out of the
+    /// As each block starts: a collection a loop goes through where it is, once a way out of the
     /// loop is taken. A slot let go of on one way to the block and not another is empty or not.
     pub(crate) entering: HashMap<usize, Vec<LocalId>>,
+}
+
+/// What stands for a collection that a loop goes through where it is, with the collection: the list
+/// of a dict's keys or of an `enumerate`'s pairs, never made, each pair of one, and what's read out
+/// of those with no owner of its own. And the locals that something else leans on some other way: read
+/// in its place, borrowed from or taken from.
+pub(crate) fn standing(function: &Function, known: &Analysis) -> (HashMap<usize, LocalId>, BTreeSet<usize>) {
+    let mut stands: HashMap<usize, LocalId> =
+        known.map_walks.iter().chain(&known.enumerated).map(|(made, held)| (*made, *held)).collect();
+    let mut walked: BTreeSet<usize> = stands.values().map(|held| held.0).collect();
+    // A loop over a local that is another one goes through that one.
+    for held in walked.clone() {
+        let mut held = LocalId(held);
+        while let Some(whole) = known.alias(held).filter(|whole| *whole != held) {
+            if stands.insert(held.0, whole).is_some() {
+                break;
+            }
+            walked.insert(whole.0);
+            held = whole;
+        }
+    }
+    let whole_of = |stands: &HashMap<usize, LocalId>, local: LocalId| {
+        let mut held = local;
+        for _ in 0..stands.len() {
+            let Some(whole) = stands.get(&held.0) else { break };
+            held = *whole;
+        }
+        (held != local || walked.contains(&local.0)).then_some(held)
+    };
+    let steps: Vec<(LocalId, Vec<LocalId>)> = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.insts)
+        .flat_map(|inst| {
+            let (mut reads, mut writes) = (Vec::new(), Vec::new());
+            visit(
+                &inst.kind,
+                |operand| {
+                    if let Operand::Local(local) = operand {
+                        reads.push(*local);
+                    }
+                },
+                |local| writes.push(local),
+            );
+            writes.into_iter().map(move |dest| (dest, reads.clone()))
+        })
+        .filter(|(dest, _)| {
+            known.is_borrowed(*dest)
+                || known.is_taken(*dest)
+                || known.alias(*dest).is_some()
+                || known.unmade.contains(&dest.0)
+                || known.enumerated.contains_key(&dest.0)
+                || known.map_walks.contains_key(&dest.0)
+                || known.walk_items.get(&dest.0).is_some_and(|(_, pair)| *pair)
+                || known.pairs.contains_key(&dest.0)
+        })
+        .collect();
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (dest, reads) in &steps {
+            if known.is_taken(*dest) || stands.contains_key(&dest.0) || walked.contains(&dest.0) {
+                continue;
+            }
+            let wholes: BTreeSet<usize> =
+                reads.iter().filter_map(|read| whole_of(&stands, *read)).map(|whole| whole.0).collect();
+            if let [whole] = wholes.into_iter().collect::<Vec<_>>()[..] {
+                stands.insert(dest.0, LocalId(whole));
+                grown = true;
+            }
+        }
+    }
+    let mut leaned_on = BTreeSet::new();
+    let mut lean = |dest: LocalId, read: LocalId| {
+        let (theirs, whole) = (whole_of(&stands, dest), whole_of(&stands, read));
+        if whole.is_none() || theirs != whole || known.is_taken(dest) {
+            leaned_on.insert(read.0);
+            leaned_on.extend(whole.map(|whole| whole.0));
+        }
+    };
+    for (dest, reads) in &steps {
+        for read in reads {
+            lean(*dest, *read);
+        }
+    }
+    for at in 0..function.locals.len() {
+        let mut local = LocalId(at);
+        while let Some(lender) = known.lender(local) {
+            lean(LocalId(at), lender);
+            local = lender;
+        }
+    }
+    let stands = stands.keys().filter_map(|at| Some((*at, whole_of(&stands, LocalId(*at))?))).collect();
+    (stands, leaned_on)
 }
 
 /// The locals `eligible` allows that `function` reads for the last time at each instruction, and
@@ -66,10 +160,12 @@ pub(crate) fn dying(
             Terminator::NoMatch { value, .. } => Some(value),
             Terminator::Jump(_) | Terminator::Stop { .. } | Terminator::Unreachable => None,
         };
-        match operand {
-            Some(Operand::Local(local)) if eligible(local.0) => BTreeSet::from([local.0]),
-            _ => BTreeSet::new(),
+        let mut reads = BTreeSet::new();
+        if let Some(Operand::Local(local)) = operand {
+            reads.extend(stands.get(&local.0).map(|whole| whole.0).filter(|whole| eligible(*whole)));
+            reads.extend(Some(local.0).filter(|local| eligible(*local)));
         }
+        reads
     };
     // What each block reads before writing it, and what it writes.
     let mut gen_kill: Vec<(BTreeSet<usize>, BTreeSet<usize>)> = Vec::with_capacity(blocks.len());

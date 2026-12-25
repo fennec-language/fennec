@@ -3122,18 +3122,30 @@ fn a_loop_over_a_dict_or_a_set_makes_no_list_of_its_keys() -> std::io::Result<()
     Ok(())
 }
 
-/// A loop over a dict in a struct's field lets go of it where the loop ends, however it's left, so a
-/// change right after it is made where the dict is: it was still held then, and copied whole.
+/// A loop over a dict in a struct's field, or over `enumerate` of a list in one, lets go of it where
+/// the loop ends, however it's left, so a change right after it is made where the dict or the list
+/// is: it was still held then, and copied whole. A text read in the loop outlives it.
 #[test]
-fn a_dict_in_a_field_is_changed_where_it_is_after_a_loop_over_it() -> std::io::Result<()> {
+fn what_a_field_holds_is_changed_where_it_is_after_a_loop_over_it() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let counts = counts_of(
-        "field_after_a_loop",
-        r#"struct Cache:
+    let source = r#"struct Cache:
     held: dict[str, list[int]]
     seen: set[int]
+    names: list[str]
+
+    def rename(ref self, name: str) -> str:
+        mut spot = -1
+        mut was = ""
+        for at, each in enumerate(self.names):
+            if each == name:
+                spot = at
+                break
+            was = each
+        if spot >= 0: self.names[spot] = f"{name} again"
+        self.names.append(name)
+        return was
 
     def drop_oldest(ref self):
         mut oldest = ""
@@ -3157,14 +3169,17 @@ fn a_dict_in_a_field_is_changed_where_it_is_after_a_loop_over_it() -> std::io::R
         return total
 
 def main(stdout: Stdout):
-    mut cache = Cache(held={f"key number {n}": [n] for n in range(100)}, seen={1, 2})
+    mut cache = Cache(held={f"key number {n}": [n] for n in range(100)}, seen={1, 2}, names=["one", "two"])
+    mut before = ""
     for turn in range(20):
         cache.drop_oldest()
         cache.drop_first_short()
         _ = cache.count()
-    stdout.print(len(cache.held), len(cache.seen))
-"#,
-    )?;
+        before = cache.rename("two")
+    stdout.print(len(cache.held), len(cache.seen), len(cache.names), before)
+"#;
+    assert_eq!(printed_by("field_after_a_loop", source)?, "60 22 22 two again\n");
+    let counts = counts_of("field_after_a_loop_counts", source)?;
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }

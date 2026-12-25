@@ -4851,43 +4851,7 @@ impl Emit<'_, '_, '_> {
         if self.module.reads.generator(name).is_some() {
             return crate::dying::Dying::default();
         }
-        // What's read by an instruction whose result stands for it, borrows from it or takes from
-        // it, and what anything borrows from.
-        let mut leaned_on: BTreeSet<usize> = BTreeSet::new();
-        // What's never made for a loop that walks a dict or a `Table` where it is stands for it: the
-        // list of its keys, values or items, and each pair of those.
-        let mut stands: HashMap<usize, LocalId> =
-            self.known.map_walks.iter().map(|(made, map)| (*made, *map)).collect();
-        let pairs = self.known.walk_items.iter().filter(|(_, (_, pair))| *pair);
-        stands.extend(pairs.map(|(item, (map, _))| (*item, *map)));
-        for inst in function.blocks.iter().flat_map(|block| &block.insts) {
-            let (mut reads, mut writes) = (Vec::new(), Vec::new());
-            visit(&inst.kind, |operand| reads.push(operand.clone()), |local| writes.push(local));
-            let leans = writes.iter().filter(|dest| !stands.contains_key(&dest.0)).any(|dest| {
-                self.known.is_borrowed(*dest)
-                    || self.known.is_taken(*dest)
-                    || self.known.alias(*dest).is_some()
-                    || self.known.unmade.contains(&dest.0)
-                    || self.known.enumerated.contains_key(&dest.0)
-            });
-            if leans {
-                leaned_on.extend(reads.iter().filter_map(|read| match read {
-                    Operand::Local(local) => stands.get(&local.0).map(|map| map.0),
-                    _ => None,
-                }));
-                leaned_on.extend(reads.iter().filter_map(|read| match read {
-                    Operand::Local(local) => Some(local.0),
-                    _ => None,
-                }));
-            }
-        }
-        for at in 0..function.locals.len() {
-            let mut local = LocalId(at);
-            while let Some(lender) = self.known.lender(local) {
-                leaned_on.insert(lender.0);
-                local = lender;
-            }
-        }
+        let (stands, leaned_on) = crate::dying::standing(function, self.known);
         let eligible = |at: usize| {
             at >= function.params
                 && (self.owns(LocalId(at)) || self.owns_inline(LocalId(at)))
@@ -4903,7 +4867,7 @@ impl Emit<'_, '_, '_> {
         crate::dying::dying(function, &eligible, &stands)
     }
 
-    /// Lets go of the dicts and `Table`s that a loop walked and nothing reads from here on, as a
+    /// Lets go of the collections a loop went through that nothing reads from here on, as a
     /// block starts. Held until the function left, each was still an owner when a line after the
     /// loop changed the one it came from, which was copied whole for it.
     fn let_go_entering(&mut self, at: usize) -> Result<(), String> {

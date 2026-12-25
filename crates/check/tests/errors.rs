@@ -939,6 +939,28 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
         assert_eq!(found.iter().filter(|one| one.starts_with(said)).count(), 1, "{body}: {found:?}");
         assert_eq!(found.len(), 1, "{body}: {found:?}");
     }
+    // Nor one passed by its name, which got through and then didn't build.
+    let named = "error Bad:\n    why: str\n\nstruct Rule:\n    checks: (int) -> bool fails Bad\n\ndef rank(item: int) -> int fails Bad:\n    if item == 2:\n        fail Bad(why='two')\n    return item\n\n";
+    for (line, shown) in [
+        (
+            "stdout.print(sorted(items, key=rank))",
+            "`rank` can fail, but `sorted` takes a function that can't @ rank",
+        ),
+        (
+            "stdout.print(max(items, key=rank))",
+            "`rank` can fail, but `max` takes a function that can't @ rank",
+        ),
+        ("items.sort(key=rank)", "`rank` can fail, but `sort` takes a function that can't @ rank"),
+        (
+            "items.remove_where(rule.checks)",
+            "`rule.checks` can fail, but `remove_where` takes a function that can't @ rule.checks",
+        ),
+    ] {
+        let source = format!(
+            "{named}def main(stdout: Stdout):\n    mut items = [1, 2]\n    rule = Rule((item) => item > 1)\n    {line}\n    sure = rule.checks(1) except Bad(): False\n    stdout.print(items, sure)\n"
+        );
+        assert_eq!(problems(&source), [shown], "{line}");
+    }
     // The failure is the arrow's, not one more way the function around it fails.
     let around = "def around() -> list[str]:\n    return sorted(['1'], key=text => int.parse(text)?)\n";
     let found = problems(around);

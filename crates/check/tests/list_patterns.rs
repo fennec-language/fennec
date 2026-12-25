@@ -102,7 +102,7 @@ fn the_cases_take_every_list_or_its_an_error() {
     assert_eq!(matched("lights", &some_left), some_left.len());
     assert_eq!(
         problems("def f(words: list[str]) -> int:\n    match words:\n        case [_, *_]: return 1\n"),
-        ["this `match` doesn't handle every list[str] @ words"]
+        ["this `match` doesn't handle `[]` @ words"]
     );
 }
 
@@ -193,8 +193,6 @@ fn the_list_in_a_union_takes_cases_for_every_length() {
         matched("case []: return 0\n                    case [_, *rest]: return len(rest)"),
         Vec::<String>::new()
     );
-    assert_eq!(
-        matched("case [_, *rest]: return len(rest)"),
-        ["this `match` doesn't handle `list[str]` @ held"]
-    );
+    assert_eq!(matched("case [_, *rest]: return len(rest)"), ["this `match` doesn't handle `[]` @ held"]);
+    assert_eq!(matched("case Walker(3): return 1"), ["this `match` doesn't handle `list[str]` @ held"]);
 }

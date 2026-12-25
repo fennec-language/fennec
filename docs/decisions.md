@@ -507,6 +507,9 @@ This replaces the earlier rules that errors are inferred and `fails` is optional
 This replaces optional chaining with `?.`.
 *Why:* Every `?` marks a place the function can leave, and a reader can see that without knowing any types.
 
+**A `match`'s cases count together, however deep they go.** `case (True, _):`, `case (False, True):` and `case (False, False):` take a pair of bools, and `case .Took(who, .Potion(heals)):` with `case .Took(who, .Key):` take every `.Took`, so neither needs a `case _:`. With one missing, the error gives the `case` to add. Decided 2026-12-24, in place of a check that looked at one part at a time.
+*Why:* A `case _:` that never runs hides the day it starts to: a new case of the enum goes there without a word. Rust, Swift and Python's type checkers count the same way.
+
 **A value that might be missing is handled where it's read:** with an `is None` check, `match`, or `else` at the end of a chain.
 ```fennec
 name = units.get(id).name else "?"

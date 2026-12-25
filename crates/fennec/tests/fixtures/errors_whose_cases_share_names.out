@@ -1,0 +1,8 @@
+fine: fine, fine, fine, fine
+disk full: 1 no, 2 DiskError.Full, 3 DiskError.Full, 4 DiskError.Full
+disk busy: 1 the disk is busy, 2 DiskError.Busy, 3 DiskError.Busy, 4 DiskError.Busy
+disk lost: 1 not on the disk: disk lost, 2 DiskError.NotFound(path="disk lost"), 3 disk lost, 4 DiskError.NotFound(path="disk lost")
+net refused: 1 no, 2 NetError.Refused, 3 NetError.Refused, 4 NetError.Refused
+net busy: 1 the network is busy, 2 the network, 3 busy network, 4 network
+net lost: 1 not on the network: net lost, 2 the network, 3 net lost, 4 not there
+lost: 1 lost, 2 lost, 3 Lost(path="lost"), 4 Lost(path="lost")

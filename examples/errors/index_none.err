@@ -2,6 +2,6 @@ error: this might be None
  --> examples/errors/index_none.fen:7:18
   |
 7 |     stdout.print(find([[1], [2, 3]], 3)[0])
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                  ^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: check with `if x is None:` first, or give a default with `else`
+  = help: give it a name and check that with `is not None`, or give a default with `else`

@@ -2,7 +2,7 @@
 //! caught.
 
 use fennec_syntax::format::{MOST_WIDE, Width};
-use fennec_syntax::{Diagnostic, Kind, Span};
+use fennec_syntax::{Diagnostic, ExprKind, Kind, Span};
 
 use crate::types::{Type, a, article};
 
@@ -113,9 +113,64 @@ pub(crate) fn not_mut(name: &str, span: Span, mut_at: Option<u32>) -> Diagnostic
     }
 }
 
+/// What to do about a value that might be None, where it isn't one with a name:
+/// `with_nones_named` says it with the code.
+pub(crate) const CHECK_FOR_NONE: &str =
+    "give it a name and check that with `is not None`, or give a default with `else`";
+
+/// `CHECK_FOR_NONE`, for a chain of fields and methods, which an `else` at its end covers whole.
+const END_THE_CHAIN: &str =
+    "end the chain with `else` and a default, or give it a name and check that with `is not None`";
+
 pub(crate) fn might_be_none(span: Span) -> Diagnostic {
-    Diagnostic::new("this might be None", span)
-        .with_help("check with `if x is None:` first, or give a default with `else`")
+    Diagnostic::new("this might be None", span).with_help(CHECK_FOR_NONE)
+}
+
+/// Says each value `problems` find might be None with its own code: `maybe` in `"a" + maybe` is
+/// told `if maybe is not None:` and `(maybe else ...)`. What's found knows only where its value is,
+/// so it's looked up here, once, for every place that finds one.
+pub(crate) fn with_nones_named(problems: &mut [Diagnostic], module: &fennec_syntax::Module) {
+    let general =
+        |problem: &Diagnostic| matches!(problem.help.as_deref(), Some(CHECK_FOR_NONE | END_THE_CHAIN));
+    let mut found: Vec<&mut Diagnostic> = problems.iter_mut().filter(|problem| general(problem)).collect();
+    if found.is_empty() {
+        return;
+    }
+    // What an operator, an index or a `?` takes needs brackets round an `else`.
+    let mut in_brackets: Vec<Span> = Vec::new();
+    fennec_syntax::visit::exprs_mut(&mut module.clone(), &mut |expr| {
+        match &expr.kind {
+            ExprKind::Binary { lhs, rhs, .. } => in_brackets.extend([lhs.span, rhs.span]),
+            ExprKind::Unary { expr: held, .. }
+            | ExprKind::Try { value: held, .. }
+            | ExprKind::Attr { object: held, .. }
+            | ExprKind::Index { object: held, .. }
+            | ExprKind::Slice { object: held, .. } => in_brackets.push(held.span),
+            _ => {}
+        }
+        for problem in found.iter_mut().filter(|problem| problem.span == expr.span && general(problem)) {
+            let Some(shown) = fennec_syntax::short_text(expr) else { continue };
+            problem.help = Some(if problem.help.as_deref() == Some(END_THE_CHAIN) {
+                format!(
+                    "end the chain with `else` and a default, or give `{shown}` a name and check that with `is not None`"
+                )
+            } else {
+                let default = if in_brackets.contains(&expr.span) {
+                    format!("({shown} else ...)")
+                } else {
+                    format!("{shown} else ...")
+                };
+                match fennec_syntax::dotted(expr) {
+                    Some(path) => format!(
+                        "check it first, as `if {path} is not None:`, or give a default, as `{default}`"
+                    ),
+                    None => format!(
+                        "give a default, as `{default}`, or give it a name and check that with `is not None`"
+                    ),
+                }
+            });
+        }
+    });
 }
 
 /// A `yield` inside a `with launch` block. A task's failure is caught where its block ends, on
@@ -129,8 +184,7 @@ pub(crate) fn yield_in_launch_block(span: Span) -> Diagnostic {
 
 /// A field or method of something that might be None, which a chain ending in `else` can read.
 pub(crate) fn missing_step(span: Span) -> Diagnostic {
-    Diagnostic::new("this might be None", span)
-        .with_help("end the chain with `else` and a default, or check with `if ... is None:` first")
+    Diagnostic::new("this might be None", span).with_help(END_THE_CHAIN)
 }
 
 /// `place`, which might be None, where something in it is changed or called: a name and its fields
@@ -141,10 +195,9 @@ pub(crate) fn missing_place(place: &fennec_syntax::Expr, span: Span) -> Diagnost
     let Some(shown) = fennec_syntax::short_text(place) else { return missing_step(span) };
     match (fennec_syntax::dotted(place), &place.kind) {
         (Some(_), _) => found.with_help(format!("check it first, as `if {shown} is not None:`")),
-        (None, fennec_syntax::ExprKind::Attr { .. } | fennec_syntax::ExprKind::Index { .. }) => found
-            .with_help(format!(
-                "give it a name, as `ref found = {shown}`, and check that with `if found is not None:`"
-            )),
+        (None, ExprKind::Attr { .. } | ExprKind::Index { .. }) => found.with_help(format!(
+            "give it a name, as `ref found = {shown}`, and check that with `if found is not None:`"
+        )),
         _ => missing_step(span),
     }
 }
@@ -278,10 +331,9 @@ pub(crate) fn not_bool(
     }
     // Said with what's tested, as `len(items) > 0`, with the change that writes it.
     // `if None:` has nothing to test, so it's told both ways to write one.
-    let written =
-        fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, fennec_syntax::ExprKind::None));
+    let written = fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, ExprKind::None));
     let shown = written.as_deref().unwrap_or("x");
-    let literal = matches!(cond.kind, fennec_syntax::ExprKind::Int(_) | fennec_syntax::ExprKind::Float(_));
+    let literal = matches!(cond.kind, ExprKind::Int(_) | ExprKind::Float(_));
     let number = matches!(ty, Type::Int | Type::Float | Type::Sized(_)) && !literal;
     let (test, other) = if counted {
         (format!("len({shown}) > 0"), format!("len({shown}) == 0"))
@@ -815,7 +867,7 @@ pub(crate) fn capability_compared(what: &str, at: Span) -> Diagnostic {
 pub(crate) fn with_takes_a_source((name, value): (&str, &fennec_syntax::Expr), ty: &Type) -> Diagnostic {
     let help = match &value.kind {
         _ if name.is_empty() => "take the `with` off, and write its block's lines after it".to_owned(),
-        fennec_syntax::ExprKind::Name(given) => format!(
+        ExprKind::Name(given) => format!(
             "to change `{given}`, change it where it is, as `{given} += 1`, or give it another name for several changes with `ref {name} = {given}`"
         ),
         _ => format!(

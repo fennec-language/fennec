@@ -2518,10 +2518,16 @@ fn arrow_to_nothing(name: &str, arrow: Span, ret: Span) -> Diagnostic {
 }
 
 /// The parameter whose type says a function gives back `None`, where what's meant gives nothing
-/// back, as `work` in `def shown(work: () -> None): work()`.
-fn given_as_none(def: &FnDef) -> Option<&str> {
+/// back, as `work` in `def shown(work: () -> None): work()`, or a field called on the last line.
+fn given_as_none(def: &FnDef) -> Option<String> {
     let none = |ty: &TypeExpr| written(ty).ends_with("-> None");
-    def.params.iter().find(|param| param.ty.as_ref().is_some_and(none)).map(|param| param.name.as_str())
+    let param = def.params.iter().find(|param| param.ty.as_ref().is_some_and(none));
+    param.map(|param| param.name.clone()).or_else(|| match &def.body.last()?.kind {
+        StmtKind::Expr(Expr { kind: ExprKind::Call { callee, .. }, .. }) => {
+            fennec_syntax::short_text(callee).filter(|_| matches!(callee.kind, ExprKind::Attr { .. }))
+        }
+        _ => None,
+    })
 }
 
 /// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type and

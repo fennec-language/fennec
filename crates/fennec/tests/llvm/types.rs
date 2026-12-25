@@ -2777,3 +2777,17 @@ fn a_place_is_what_a_check_of_its_name_has_shown() -> std::io::Result<()> {
     }
     prints_holding_nothing("places_checked", PLACES_CHECKED, PLACES_CHECKED_PRINT)
 }
+
+/// `case Mood():` takes a `Mood` whichever of its cases it is, in a union, an optional, a tuple and
+/// a list too: the check took it, and then it couldn't be built.
+#[test]
+fn an_enum_is_taken_whole_in_a_union() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_enum_taken_whole_in_a_union",
+        include_str!("../fixtures/an_enum_taken_whole_in_a_union.fen"),
+        include_str!("../fixtures/an_enum_taken_whole_in_a_union.out"),
+    )
+}

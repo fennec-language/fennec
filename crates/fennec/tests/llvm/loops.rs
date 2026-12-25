@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built, counts_of, fennec, folder, printed_by, prints_built_checking_proofs_too,
-    prints_in_both_builds, prints_with_nothing_left, read_until_its_last_use, ready, same_as_expected,
-    same_as_expected_in_both_builds, same_as_pinned,
+    prints_holding_nothing, prints_in_both_builds, prints_with_nothing_left, read_until_its_last_use, ready,
+    same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// Lists and `Table`s a loop changes are made alone once, on the way into the loop, when nothing in
@@ -1259,3 +1259,32 @@ def main(stdout: Stdout):
         lock locked as now:
             stdout.print(lone, shown(now))
 "#;
+
+/// A generator's own `stop` or `item` was the one the compiler ends its loop or keeps its items in
+/// by the same name, once it was copied into a loop with a `break`, or an `any(...)`: `if stop:` in
+/// it read whether the loop had ended.
+#[test]
+fn a_generators_names_are_apart_from_the_compilers_own() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "a_generators_names_are_its_own",
+        include_str!("../fixtures/a_generators_names_are_its_own.fen"),
+        include_str!("../fixtures/a_generators_names_are_its_own.out"),
+    )
+}
+
+/// `grid[at] = row` was made to hold what the type's own `[]` gives, not what its `[]=` takes, so a
+/// type where the two differ, as `Row?` and `Row`, passed the check and didn't build.
+#[test]
+fn an_item_is_written_as_what_a_types_own_set_takes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_holding_nothing(
+        "an_item_written_as_its_own_type",
+        include_str!("../fixtures/an_item_written_as_its_own_type.fen"),
+        include_str!("../fixtures/an_item_written_as_its_own_type.out"),
+    )
+}

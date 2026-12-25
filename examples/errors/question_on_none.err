@@ -4,4 +4,4 @@ error: `?` needs a result, but this is a Player?
 10 |     player = find(players, name)?
    |              ^^^^^^^^^^^^^^^^^^^
    |
-   = help: `?` passes failures up, not None: take it off and end the chain with `else` and a default, or check with `if x is None:`
+   = help: `?` passes failures up, not None: take it off and end the chain with `else` and a default, or check with `is not None` first

@@ -587,3 +587,62 @@ fn a_value_that_isnt_a_number_is_told_what_to_do_with_it() {
         assert_eq!(helps(&program).first().map(String::as_str), Some(help), "{line}");
     }
 }
+
+/// Each was told to check `x`, whatever the value is called. An `else` goes where it covers the value:
+/// `len(find(1)) else 0` doesn't.
+#[test]
+fn a_value_that_might_be_none_is_told_what_to_write_with_its_own_code() {
+    let setup = "struct Box:\n    size: int?\n    tags: list[str]?\n\n\
+        def find(at: int) -> str?: None if at == 1 else 'b'\n\n\
+        def rows(at: int) -> list[str]?: None if at == 1 else ['b']\n\n\
+        def show(text: str): pass\n\n\
+        def main(stdout: Stdout):\n    box = Box(None, None)\n    maybe = find(1)\n    at = box.size\n";
+    let checked = |path: &str, default: &str| {
+        format!("check it first, as `if {path} is not None:`, or give a default, as `{default}`")
+    };
+    let given = |default: &str| {
+        format!("give a default, as `{default}`, or give it a name and check that with `is not None`")
+    };
+    for (line, help) in [
+        ("stdout.print('a' + maybe)", checked("maybe", "(maybe else ...)")),
+        ("stdout.print(maybe > 'a')", checked("maybe", "(maybe else ...)")),
+        ("stdout.print(-box.size)", checked("box.size", "(box.size else ...)")),
+        ("stdout.print(box.tags[0])", checked("box.tags", "(box.tags else ...)")),
+        ("stdout.print(find(1)[0])", given("(find(1) else ...)")),
+        ("stdout.print(find(1) + 'a')", given("(find(1) else ...)")),
+        ("show(maybe)", checked("maybe", "maybe else ...")),
+        ("show(find(1))", given("find(1) else ...")),
+        ("for tag in box.tags: stdout.print(tag)", checked("box.tags", "box.tags else ...")),
+        ("stdout.print(len(maybe))", checked("maybe", "maybe else ...")),
+        ("stdout.print(len(find(1)))", given("find(1) else ...")),
+        ("stdout.print('a' in rows(1))", given("(rows(1) else ...)")),
+        ("stdout.print(maybe in ['a'])", checked("maybe", "(maybe else ...)")),
+        ("first, second = rows(1)", given("rows(1) else ...")),
+        ("stdout.print(['a'][at])", checked("at", "at else ...")),
+        (
+            "stdout.print(find(1).upper())",
+            "end the chain with `else` and a default, or give `find(1)` a name and check that with `is not None`"
+                .to_owned(),
+        ),
+    ] {
+        let program = format!("{setup}    {line}\n");
+        assert_eq!(helps(&program), [help], "{line}");
+    }
+}
+
+/// A loop's names take each item apart, and there's no one default for the items.
+#[test]
+fn an_item_that_might_be_none_has_no_parts_for_a_loops_names() {
+    let program = "
+        def pairs() -> list[(int, str)?]: [None, (1, 'a')]
+
+        def main(stdout: Stdout):
+            for low, high in pairs():
+                stdout.print(low, high)
+    ";
+    assert_eq!(problems(program), ["each item here might be None, which has no parts @ pairs()"]);
+    assert_eq!(
+        helps(program),
+        ["give the item one name, check it with `is not None`, and take its parts then"]
+    );
+}

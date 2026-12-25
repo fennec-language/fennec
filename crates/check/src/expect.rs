@@ -789,8 +789,7 @@ impl FnCx<'_> {
             if matches!(item, Type::LiteralStr) {
                 diagnostic = diagnostic.with_help(crate::messages::LITERAL_HELP);
             } else if got.maybe_none() && got != Type::None {
-                diagnostic =
-                    diagnostic.with_help("check with `if x is None:` first, or give a default with `else`");
+                diagnostic = diagnostic.with_help(crate::messages::CHECK_FOR_NONE);
             }
             self.error(diagnostic);
         }

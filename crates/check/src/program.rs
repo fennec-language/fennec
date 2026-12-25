@@ -969,6 +969,25 @@ const OTHER_TYPES: &[(&[&str], &str)] = &[
     (&["Json", "JSON"], "JSON is read into a type of your own, as `json.loads[Player](text)?`"),
 ];
 
+/// What to write for a type called `name` that `module` doesn't have: its own types, or for an
+/// error, as `csv.CsvError` is in Python, what finds the one a call fails with.
+fn no_such_type(module: &str, name: &str) -> String {
+    if name.ends_with("Error") {
+        return format!(
+            "`{module}` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with"
+        );
+    }
+    let own = module.rsplit('.').next().and_then(fennec_syntax::std_module).map(fennec_syntax::std_exports);
+    let is_type = |name: &&str| name.starts_with(char::is_uppercase) && name.contains(char::is_lowercase);
+    let types: Vec<String> =
+        own.unwrap_or_default().iter().filter(|name| is_type(name)).map(|name| format!("`{name}`")).collect();
+    match types.as_slice() {
+        [] => format!("check the spelling: `{module}` has no type of that name"),
+        [only] => format!("`{module}`'s one type is {only}"),
+        [others @ .., last] => format!("`{module}`'s types are {} and {last}", others.join(", ")),
+    }
+}
+
 pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     let diagnostic = Diagnostic::new(format!("`{name}` isn't a type"), span);
     if let Some((_, help)) = OTHER_TYPES.iter().find(|(names, _)| names.contains(&name)) {
@@ -984,8 +1003,8 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
         ),
         // `csv.Problem`, where the module has no such type.
         _ if name.contains('.') => {
-            let (module, _) = name.rsplit_once('.').unwrap_or_default();
-            diagnostic.with_help(format!("check the spelling: `{module}` has no type of that name"))
+            let (module, last) = name.rsplit_once('.').unwrap_or_default();
+            diagnostic.with_help(no_such_type(module, last))
         }
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }

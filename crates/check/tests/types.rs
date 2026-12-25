@@ -1443,6 +1443,33 @@ fn a_case_asked_with_is_keeps_its_names() {
         ["`is` asks which type something is, and `Taken` is a case @ seat is .Taken(by, row)"]
     );
     assert_eq!(helps(program), ["ask with `match seat:` and `case .Taken(by, row):`"]);
+    // Written with values, it asks what `==` does, of whatever's asked, and keeps the values.
+    let program = "
+        enum Seat:
+            Free
+            Taken(by: str, row: int)
+
+        def next_to(seats: list[Seat], row: int) -> bool:
+            return seats[0] is .Taken('Fox', 3) or seats[1] is not .Taken('Fox', row)
+    ";
+    assert_eq!(
+        helps(program),
+        ["write `seats[0] == .Taken(\"Fox\", 3)`", "write `seats[1] != .Taken(\"Fox\", row)`"]
+    );
+}
+
+/// `csv.Problem` is told the types its module has, and an error's name what finds the right one.
+#[test]
+fn a_type_a_module_doesnt_have_is_told_the_ones_it_has() {
+    let help = |ty: &str| helps(&format!("from std import json, time\n\ndef take(given: {ty}):\n    pass\n"));
+    assert_eq!(help("time.Moment"), ["`time`'s types are `Clock`, `Duration`, `Instant` and `Time`"]);
+    let fails = "from std import json, time\n\ndef take(text: str) -> int fails json.JsonError:\n    return json.loads[int](text)?\n";
+    assert_eq!(
+        helps(fails),
+        [
+            "`json` has no type of that name: leave out the `fails`, and `fennec fix` writes the errors the calls inside fail with"
+        ]
+    );
 }
 
 /// What a comprehension's `if` or a `case`'s guard shows of a union was forgotten, though an
@@ -1500,6 +1527,75 @@ fn is_between_two_values_points_at_equals() {
         helps("def same(a: int, b: int) -> bool: return a is not b\n"),
         ["compare two values with `!=`"]
     );
+}
+
+/// `while queue.pop() is item:` was told only that `item` doesn't exist, once for each place that
+/// reads it, and `is (_, item)` that `_` can't be read. Each says what gives a value a name.
+#[test]
+fn is_with_new_names_says_what_gives_them() {
+    let program = "
+        struct Pos:
+            x: int
+            y: int
+
+        def run(ref all: list[(int, Pos)], ref spots: list[Pos], maybe: Pos?):
+            while all.pop() is (_, there):
+                _ = there.x
+            while spots.pop() is spot:
+                _ = spot.x
+            if all.pop() is (_, first):
+                _ = first.x
+            if spots.pop() is one:
+                _ = one.x
+            if spots.pop() is Pos(_, y):
+                _ = y
+            if maybe is given:
+                _ = given.x
+            if maybe is mayb:
+                pass
+    ";
+    let named = "`is` asks whether something is None, or which type it is, and gives nothing a name @";
+    let asked = ["(_, there)", "spot", "(_, first)", "one", "Pos(_, y)", "given"];
+    let mut expected: Vec<String> = asked.iter().map(|written| format!("{named} {written}")).collect();
+    expected.push("`mayb` doesn't exist @ mayb".to_owned());
+    assert_eq!(problems(program), expected);
+    assert_eq!(
+        helps(program),
+        [
+            "write `while True:`, with `_, there = all.pop() else break` as its first line",
+            "write `while True:`, with `spot = spots.pop() else break` as its first line",
+            "write `found = all.pop()` on a line above, ask `found is not None`, and then `_, first = found`",
+            "write `one = spots.pop()` on a line above, and ask `one is not None`",
+            "ask with `match spots.pop():` and `case Pos(_, y):`",
+            "ask `maybe is not None`, and read `maybe` itself after it",
+            "did you mean `maybe`?",
+        ]
+    );
+    let advised = "
+        struct Pos:
+            x: int
+            y: int
+
+        def run(ref all: list[(int, Pos)], ref spots: list[Pos], maybe: Pos?) -> int:
+            mut total = 0
+            while True:
+                _, there = all.pop() else break
+                total += there.x
+            found = all.pop()
+            if found is not None:
+                _, first = found
+                total += first.x
+            one = spots.pop()
+            if one is not None:
+                total += one.x
+            match spots.pop():
+                case Pos(_, y): total += y
+                case _: pass
+            if maybe is not None:
+                total += maybe.x
+            return total
+    ";
+    assert_eq!(problems(advised), Vec::<String>::new());
 }
 
 /// A call that gives back nothing leaves nothing for a list to hold, an argument to be or `==` to

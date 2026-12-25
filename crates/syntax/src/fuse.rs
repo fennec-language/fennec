@@ -21,6 +21,12 @@ fn hidden(what: &str, span: Span) -> String {
     format!("\0{what}{}", span.start)
 }
 
+/// The hidden name for one of the program's own in a stage: apart from every name fusing or lowering
+/// makes for itself, as a generator's parameter `stop` is from the `stop` that ends its loop.
+fn hidden_own(name: &str, span: Span) -> String {
+    format!("\0{name} {}", span.start)
+}
+
 /// A span covering nothing, for what fusing writes itself: the checker has no type for it, so
 /// nothing reads the type of what's written at the same place by mistake.
 fn written_here(span: Span) -> Span {
@@ -259,7 +265,7 @@ fn fused_expression(
     if rebinds(&elem, inner) || cond.as_ref().is_some_and(|cond| rebinds(cond, inner)) {
         return None;
     }
-    let fresh: Vec<String> = inner.iter().map(|name| hidden(name, span)).collect();
+    let fresh: Vec<String> = inner.iter().map(|name| hidden_own(name, span)).collect();
     let renamed: Vec<(String, String)> = inner.iter().cloned().zip(fresh.iter().cloned()).collect();
     rename_in(&mut elem, &renamed);
     if let Some(cond) = &mut cond {
@@ -436,7 +442,7 @@ fn bind_params(
     around: &Surroundings<'_>,
 ) -> Option<Bound> {
     let generators = |name: &str| (around.generator)(name).is_some();
-    let renamed = locals.iter().map(|name| (name.clone(), hidden(name, span))).collect::<Vec<_>>();
+    let renamed = locals.iter().map(|name| (name.clone(), hidden_own(name, span))).collect::<Vec<_>>();
     let (mut stmts, mut stages) = (Vec::new(), Vec::new());
     for (param, arg) in def.params.iter().zip(args) {
         if param.is_mut || arg.is_mut || arg.name.is_some() {

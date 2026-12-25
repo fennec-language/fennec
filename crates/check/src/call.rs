@@ -1071,11 +1071,17 @@ impl FnCx<'_> {
             }
             Type::Optional(inner) if optional => Type::or_none(self.method_on(call, inner, false)),
             ty if ty.maybe_none() => {
-                let problem = self.changed_since_checked(object, object.span);
-                self.unusable(
-                    problem.unwrap_or_else(|| crate::messages::missing_place(object, object.span)),
-                    args,
-                )
+                // `len(x)` calls `x`'s own, but an `else` after it doesn't cover `x`, as it does
+                // after `x.len()`.
+                let given = span.start < object.span.start;
+                let problem = self.changed_since_checked(object, object.span).unwrap_or_else(|| {
+                    if given {
+                        crate::messages::might_be_none(object.span)
+                    } else {
+                        crate::messages::missing_place(object, object.span)
+                    }
+                });
+                self.unusable(problem, args)
             }
             Type::Result(value, _) if method == "expect" => {
                 self.expect_reason(args, span);

@@ -20,6 +20,7 @@
 mod annotations;
 mod builtins;
 mod call;
+mod cases_left;
 mod checker;
 mod codec;
 mod constants;
@@ -290,7 +291,7 @@ fn checked_typed_as(module: &Module, scope: checker::Scope, again: bool) -> Resu
     }
     let mut checker = checker::Checker::new(&renamed);
     checker.again = again;
-    checker.run(scope).map_err(|problems| as_written(problems, &names))
+    checker.run(scope).map_err(|problems| as_written(problems, &names, &renamed))
 }
 
 /// What checking the standard library would find were it a program's own code: everything a
@@ -358,7 +359,12 @@ fn declared_name(item: &Item) -> Option<&str> {
 }
 
 /// Problems with the program's own types named as they're written.
-fn as_written(mut problems: Vec<Diagnostic>, names: &BTreeMap<String, String>) -> Vec<Diagnostic> {
+fn as_written(
+    mut problems: Vec<Diagnostic>,
+    names: &BTreeMap<String, String>,
+    module: &Module,
+) -> Vec<Diagnostic> {
+    messages::with_nones_named(&mut problems, module);
     for problem in &mut problems {
         for (written, checked) in names {
             problem.message = problem.message.replace(checked, written);
@@ -521,8 +527,9 @@ fn checked_and_resolved_in(
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    let checked = checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked =
+        checked_typed_as(module, scope, again).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 
@@ -766,8 +773,8 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     refuse_reserved(module)?;
     let checked = checker::Checker::new(module)
         .run(checker::Scope::Building)
-        .map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        .map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // Resolving writes in what the check found, as a default left out of a call, which checking
     // the module again types as what's written there: the first check's types are only those of
     // a module it left as it was.
@@ -987,8 +994,8 @@ pub fn check_to_build_keeping(
     {
         return Err(vec![kept_check_differs(&part)]);
     }
-    let checked = found.map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    let checked = found.map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     // The rounds only read the first check, and hand it back for the next build to carry over from.
     let checked_module = (carriable > 0 && !compare).then(|| module.clone());
     let seen = module.clone();
@@ -1036,8 +1043,8 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked =
-        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names, module))?;
+    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names, module))?;
     resolved(module, checked, scope)
 }
 
@@ -1655,7 +1662,6 @@ fn whole_defaults(module: &mut Module, checked: &Checked) {
 fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
     named::put_in_order(module, &checked.named_patterns);
-    unqualified_cases(module, &checked.signatures);
     if !checked.cases.is_empty()
         || !checked.float_sums.is_empty()
         || !checked.whole_floats.is_empty()
@@ -1872,45 +1878,6 @@ fn sources_found(checked: &Checked) -> BTreeMap<(u32, u32), lend_lowering::Sourc
         });
     }
     named
-}
-
-/// Each `Type.Case` in a `case`, as `case Err(SqlError.Failed(reason)):` is written on a result that
-/// fails with a union, made `Case`, as what runs reads it: the check found which type it's from.
-fn unqualified_cases(module: &mut Module, signatures: &Signatures) {
-    fn unqualified(pattern: &mut fennec_syntax::Pattern, signatures: &Signatures) {
-        use fennec_syntax::Pattern;
-        match pattern {
-            Pattern::Variant { name, args, .. } => {
-                if let Some((owner, case)) = name.rsplit_once('.')
-                    && signatures
-                        .enumeration(owner)
-                        .is_some_and(|found| found.cases.iter().any(|(known, _)| known == case))
-                {
-                    *name = case.to_owned();
-                }
-                for arg in args.iter_mut() {
-                    unqualified(arg, signatures);
-                }
-            }
-            Pattern::Tuple(items) | Pattern::List { items, .. } | Pattern::Or(items) => {
-                for item in items.iter_mut() {
-                    unqualified(item, signatures);
-                }
-            }
-            Pattern::Wildcard
-            | Pattern::Bind(_)
-            | Pattern::RefBind(_)
-            | Pattern::MutBind(_)
-            | Pattern::Literal(_) => {}
-        }
-    }
-    fennec_syntax::visit::exprs_mut(module, &mut |expr| {
-        if let ExprKind::Match { arms, .. } = &mut expr.kind {
-            for arm in arms.iter_mut() {
-                unqualified(&mut arm.pattern, signatures);
-            }
-        }
-    });
 }
 
 /// What a program rewritten by lowering doesn't check for: the compiler's mistake, not the

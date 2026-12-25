@@ -168,15 +168,29 @@ impl Reader {
             self.table = Some("dependencies".to_owned());
             return;
         }
+        self.table = None;
+        let other = name.unwrap_or(header);
         // `[dependencies.http]`, as Cargo allows: a dependency is one line here.
         let help = match name.and_then(|name| name.strip_prefix("dependencies.")) {
+            None if ABOUT_THE_KIT.contains(&other) => {
+                format!("take the line out: {KEYS} go at the top of kit.toml, in no table")
+            }
+            None if other.to_ascii_lowercase().contains("dep") => {
+                // Read as what it stands for, so a mistake in one of its lines is still found.
+                self.table = Some("dependencies".to_owned());
+                "a kit's dependencies all go under `[dependencies]`".to_owned()
+            }
             Some(dependency) => {
                 self.continued = Continued::Table;
                 format!(
                     "a dependency is written on one line under `[dependencies]`: `{dependency} = {{ git = \"https://...\", commit = \"<its whole hash>\" }}`"
                 )
             }
-            None => "the only table so far is `[dependencies]`".to_owned(),
+            None => {
+                // Its lines are that table's, so none is a key the kit's own should have.
+                self.continued = Continued::Table;
+                "the only table so far is `[dependencies]`".to_owned()
+            }
         };
         self.errors.push(Diagnostic::new(format!("kit.toml has no table `[{header}`"), span).with_help(help));
     }
@@ -242,6 +256,9 @@ const RESERVED: [&str; 4] = ["std", "main", "lib", "test"];
 
 /// What `fennec = ...` says for a kit built with a local build of Fennec.
 pub const DEV: &str = "dev";
+
+/// The tables other languages' tools keep a package's name and version in.
+const ABOUT_THE_KIT: [&str; 4] = ["kit", "package", "project", "module"];
 
 /// The keys a dependency's line has inside its braces.
 const DEPENDENCY_KEYS: [&str; 4] = ["git", "commit", "folder", "path"];

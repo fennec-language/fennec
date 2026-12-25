@@ -1255,6 +1255,7 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
         ("clock.sleep(1)", unit),
         ("stdout.print(1s + 5)", unit),
         ("stdout.print((clock.now() - clock.now()).seconds)", "use `as_seconds()`"),
+        ("stdout.print((5s).seconds())", "use `as_seconds()`"),
         (
             "stdout.print(env[\"HOME\"])",
             "read a variable with `env.get(\"HOME\")`, which gives `None` where it isn't set",
@@ -1293,6 +1294,19 @@ fn a_mistake_with_a_type_of_stds_says_what_reads_it() {
              job = Job(1)\n    {body}\n    _ = job\n"
         );
         assert!(helps(&program).iter().any(|said| said == help), "{body}: {:?}", helps(&program));
+    }
+}
+
+/// A secret that isn't text or bytes can't be compared, whatever with. Beside a number it was told
+/// to make a secret of the number too, which is refused just the same.
+#[test]
+fn comparing_a_secret_of_a_number_is_told_once() {
+    for right in ["3", "Secret.of(3)"] {
+        let program = format!(
+            "from std.crypto import Secret\n\ndef same(pin: Secret[int]) -> bool:\n    return pin == {right}\n"
+        );
+        let help = "hold it as text or bytes, or compare what `expose_secret()` gives";
+        assert_eq!(helps(&program), [help], "{right}");
     }
 }
 

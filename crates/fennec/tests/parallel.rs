@@ -638,7 +638,7 @@ fn a_launched_task_nests_100_000_calls_and_one_too_deep_crashes_only_it() -> std
         stderr,
         "error: a task crashed: calls nested too deeply\n --> <dir>/deep.fen:6:16\n  |\n6 |     return 1 + \
          depth(n - 1)\n  |                ^^^^^^^^^^^^\n  |\n  = help: check for recursion that never stops\n  \
-         = in a task launched at <dir>/deep.fen:12:17\n"
+         = in `depth`\n  = in a task launched at <dir>/deep.fen:12:17\n"
     );
     Ok(())
 }

@@ -385,7 +385,7 @@ impl FnCx<'_> {
     }
 
     fn fail(&mut self, error: &Expr) {
-        if self.error_after_a_dot(error) {
+        if self.error_after_a_dot(error) || self.case_of_nothing_named(error) {
             return;
         }
         // A leading-dot case here is a case of the error the function says it fails with.
@@ -407,6 +407,41 @@ impl FnCx<'_> {
                 .with_help("declare error types with `error`, like `error NotFound:`"),
             );
         }
+    }
+
+    /// Refuses `fail .NotFound(path)` in a function that says no `fails`, which is what a case after
+    /// a dot is of. Looked for as a case, it would be one of an enum's, the standard library's too.
+    fn case_of_nothing_named(&mut self, error: &Expr) -> bool {
+        if self.fails.is_some() {
+            return false;
+        }
+        let (named, args) = match &error.kind {
+            ExprKind::Call { callee, args } => (&**callee, args.as_slice()),
+            _ => (error, [].as_slice()),
+        };
+        let ExprKind::Variant(case) = &named.kind else { return false };
+        let having = self.checker.program.errors_with_case(case, named.span);
+        let after = if args.is_empty() { "" } else { "(...)" };
+        let help = match having.as_slice() {
+            [] => format!("name the error it's a case of, as `fail SaveError.{case}{after}`"),
+            [one] if self.name == "main" || self.name == "test" => {
+                format!("name it, as `fail {one}.{case}{after}`")
+            }
+            [one] => format!(
+                "write `fails {one}` after the return type of `{}`, or name it here, as `fail {one}.{case}{after}`",
+                self.name
+            ),
+            several => {
+                let all: Vec<String> =
+                    several.iter().map(|one| format!("`fail {one}.{case}{after}`")).collect();
+                format!("name the one it's of: {}", all.join(" or "))
+            }
+        };
+        let message =
+            format!("`.{case}` is a case of what the function `fails` with, and this one doesn't say");
+        let diagnostic = Diagnostic::new(message, named.span).with_help(help);
+        self.unusable(diagnostic, args);
+        true
     }
 
     /// Refuses `fail .Bad(why)` where `Bad` is an error and not a case of what the function fails
@@ -779,6 +814,12 @@ impl FnCx<'_> {
             _ => None,
         };
         let Some(items) = positions else {
+            // What isn't known is told below: `for word, ref item in words.items:` forgets the `()`.
+            let over = self.peek_type(iter);
+            if self.checker.settled(&over) == Type::Unknown {
+                let a_place = !matches!(iter.kind, ExprKind::Call { .. });
+                return self.for_stmt(&[at.to_owned(), item.to_owned()], a_place, iter, body, span);
+            }
             self.error(
                 Diagnostic::new("`ref` with two names is for `enumerate(items)` or a dict's or `Table`'s `.items()`", iter.span)
                     .with_help("write `for at, ref item in enumerate(items):`, `for key, ref value in d.items():`, or `for ref item in items:`"),
@@ -884,6 +925,7 @@ impl FnCx<'_> {
             )),
             Type::Unknown => {}
             held if held.maybe_none() => self.error(crate::messages::might_be_none(span)),
+            Type::Result(..) => self.error(crate::messages::unhandled_result(span)),
             Type::Var(_) => {
                 let parts: Vec<Type> =
                     (0..count).map(|at| self.checker.fresh(span, crate::infer::Hole::Unpacked(at))).collect();

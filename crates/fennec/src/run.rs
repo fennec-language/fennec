@@ -199,7 +199,7 @@ fn build_for_run(
             manifest: None,
             embedded: Vec::new(),
             kit_src: None,
-            dependency_files: std::collections::HashSet::new(),
+            dependency_files: std::collections::HashMap::new(),
         };
         &whole
     } else {

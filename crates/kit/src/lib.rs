@@ -19,10 +19,10 @@ pub use load::PACK_LOCK;
 mod scope;
 mod starter;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use fennec_syntax::{Blob, Diagnostic, Module, Sources};
+use fennec_syntax::{Blob, Diagnostic, Kind, Module, Sources};
 
 pub use fennec_deps::{Dependency, Manifest, Source, valid_name};
 pub use init::{GUIDANCE, Guidance, Initialized, init};
@@ -41,11 +41,20 @@ pub struct Program {
     pub embedded: Vec<Embedded>,
     /// Where a kit's modules are, and how messages show that, for looking in the ones not loaded.
     pub kit_src: Option<(PathBuf, String)>,
-    /// The files loaded from other kits, as messages show them.
-    pub dependency_files: HashSet<String>,
+    /// The files loaded from other kits, as messages show them, with the kit each is from.
+    pub dependency_files: HashMap<String, FromKit>,
 }
 
-/// What a problem in a dependency's files says in place of a fix.
+/// The kit a dependency's file is from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FromKit {
+    /// The name it's imported by.
+    pub kit: String,
+    /// Whether `kit.lock` pins it to a commit, so nobody here can change it.
+    pub pinned: bool,
+}
+
+/// What a problem in a pinned dependency's files says in place of a fix.
 pub const IN_A_DEPENDENCY: &str = "this is in a kit this one depends on, which no tool changes: the kit changed or is broken, and it isn't handed more than it had without a reason. Move its pin with `fennec update` to a commit where it isn't, or tell its author";
 
 /// A file `embed` read, and what it held then.
@@ -73,19 +82,30 @@ impl Program {
     /// lints aren't for this kit to act on.
     #[must_use]
     pub fn is_own(&self, span: fennec_syntax::Span) -> bool {
-        self.sources.file_at(span).is_none_or(|(file, ..)| !self.dependency_files.contains(file))
+        self.sources.file_at(span).is_none_or(|(file, ..)| !self.dependency_files.contains_key(file))
     }
 
     /// Makes each problem in a dependency's files one with no fix, saying the kit changed or is
     /// broken, and drops any fix that would change a dependency's file. A tool never changes
     /// another kit: `fennec fix` once handed a pinned kit the program's `Fs`, by the fix the error
-    /// itself offered, and left the store unlike its pin.
+    /// itself offered, and left the store unlike its pin. A kit named by `path` has no pin, and is
+    /// often this one's neighbour, so a problem there keeps saying what to write.
     pub fn no_fixes_in_dependencies(&self, diagnostics: &mut [Diagnostic]) {
         for diagnostic in diagnostics {
-            if !self.is_own(diagnostic.span) {
+            let file = self.sources.file_at(diagnostic.span).map(|(file, ..)| file);
+            if let Some(from) = file.and_then(|file| self.dependency_files.get(file)) {
                 diagnostic.fixes.clear();
                 diagnostic.hint = None;
-                diagnostic.help = Some(IN_A_DEPENDENCY.to_owned());
+                // What a kit is handed is said of the kit, by its name.
+                if diagnostic.kind() != Some(&Kind::Receives) {
+                    diagnostic.message = as_in_its_kit(&diagnostic.message, &from.kit);
+                }
+                if from.pinned {
+                    diagnostic.help = Some(IN_A_DEPENDENCY.to_owned());
+                } else if let Some(help) = &mut diagnostic.help {
+                    *help = as_in_its_kit(help, &from.kit)
+                        .replace("`fennec fix`", "`fennec fix` in that kit's own folder");
+                }
             } else if diagnostic.fixes.iter().any(|edit| !self.is_own(edit.span)) {
                 diagnostic.fixes.clear();
             }
@@ -104,7 +124,7 @@ impl Program {
     /// The changed files a tool may write: this kit's own, never a dependency's.
     #[must_use]
     pub fn own_changes(&self, changed: Vec<(String, String)>) -> Vec<(String, String)> {
-        changed.into_iter().filter(|(file, _)| !self.dependency_files.contains(file)).collect()
+        changed.into_iter().filter(|(file, _)| !self.dependency_files.contains_key(file)).collect()
     }
 
     /// The file of the kit that gives a type this method with `extend`, which this program didn't
@@ -140,6 +160,24 @@ impl Program {
     pub fn embedded_texts(&self) -> Vec<(String, String)> {
         self.embedded.iter().map(|file| (embedded_name(&file.path), file.data.hash().to_hex())).collect()
     }
+}
+
+/// What a problem says in `kit`'s own file, where its names are written without it: `Lost`, not
+/// `wire.Lost`.
+fn as_in_its_kit(said: &str, kit: &str) -> String {
+    let named = format!("{kit}.");
+    let mut out = String::with_capacity(said.len());
+    let mut left = said;
+    while let Some((before, after)) = left.split_once(&named) {
+        out.push_str(before);
+        let whole = !out.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '/'));
+        let a_name = after.starts_with(|c: char| c.is_alphabetic() || c == '_');
+        if !(whole && a_name) {
+            out.push_str(&named);
+        }
+        left = after;
+    }
+    out + left
 }
 
 /// How the caches name a file `embed` read, next to a kit's modules.
@@ -339,6 +377,23 @@ impl Problems {
             self.sources.render_all(&self.diagnostics)
         } else {
             self.unplaced.concat()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_in_its_kit;
+
+    #[test]
+    fn a_kits_own_names_are_said_without_it() {
+        for (said, own) in [
+            ("`wire.sent` can fail with wire.Lost", "`sent` can fail with Lost"),
+            ("list[wire.Lost | cable.wire.Lost]", "list[Lost | cable.wire.Lost]"),
+            ("`hardwire.Lost` in src/wire.fen, from wire. Then /wire.d", ""),
+        ] {
+            let own = if own.is_empty() { said } else { own };
+            assert_eq!(as_in_its_kit(said, "wire"), own);
         }
     }
 }

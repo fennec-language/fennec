@@ -562,7 +562,7 @@ fn unaccepted((kit, moved): (&str, bool), receipt: &Receipt, capabilities: &[&'s
     } else {
         help
     };
-    Diagnostic::new(message, receipt.span).with_help(help)
+    Diagnostic::new(message, receipt.span).with_kind(fennec_syntax::Kind::Receives).with_help(help)
 }
 
 /// The walk over every copy of every function the program checks.

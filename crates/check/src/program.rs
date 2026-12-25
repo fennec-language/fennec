@@ -540,6 +540,25 @@ impl Program {
         if seen.is_empty() { self.enums_with_case(case, span) } else { seen }
     }
 
+    /// The errors with a case of this name that code at `span` can name, in name order: the
+    /// program's own, and the standard library's where it's imported.
+    pub(crate) fn errors_with_case(&self, case: &str, span: Span) -> Vec<String> {
+        self.types
+            .values()
+            .filter(|info| {
+                info.kind == TypeKind::Error && info.def.cases.iter().any(|known| known.name == case)
+            })
+            .map(|info| (info.prelude, &info.def.name))
+            .filter(|(prelude, name)| {
+                !prelude
+                    || self
+                        .imported_by(span, |imports| imports.types.contains(name.as_str()).then_some(()))
+                        .is_some()
+            })
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+
     fn cases_enums(&self, case: &str, span: Span) -> impl Iterator<Item = &TypeInfo> {
         let in_std = crate::place(&self.files, span.copied_from(&self.copied)) == crate::Place::Std;
         self.types

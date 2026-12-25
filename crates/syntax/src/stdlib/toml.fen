@@ -975,12 +975,7 @@ struct TomlReader:
     def record(ref self, name: str) fails ParseError:
         match self._here:
             case .Table(table): self._frames.append(TomlFrame(table=table, owner=name))
-            case _:
-                mut wanted = name
-                at = name.find(".")
-                if at is not None:
-                    wanted = name[:at]
-                fail self._misfit(wanted)
+            case _: fail self._misfit(name)
 
     def next_field(ref self, fields: list[(str, str)]) -> bool fails ParseError:
         self._fields = fields
@@ -1131,7 +1126,21 @@ struct TomlReader:
                             line=0,
                             column=0,
                         )
-                    case _: fail self._misfit(name)
+                    case _:
+                        where = self._where()
+                        self._here = inner
+                        for case_name, _ in cases:
+                            if case_name == key:
+                                fail ParseError(
+                                    reason=f"""{where} has "{key}", which should be a table, but it's {self._found()}""",
+                                    line=0,
+                                    column=0,
+                                )
+                        fail ParseError(
+                            reason=f"""{where} is "{key}", which isn't a case of `{name}`""",
+                            line=0,
+                            column=0,
+                        )
             case _: fail self._misfit(name)
 
     def end_case(ref self) fails ParseError:

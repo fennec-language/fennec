@@ -874,7 +874,7 @@ impl FnCx<'_> {
                     }
                 }
                 Some("body") if named.contains(&"body") => {
-                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes) {
+                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes | Type::Unknown) {
                         self.error(
                             mismatch("what's sent", &Type::Bytes, &ty, arg.value.span)
                                 .with_help("a request sends `bytes`, or a `str` as its UTF-8 bytes"),
@@ -883,7 +883,7 @@ impl FnCx<'_> {
                 }
                 Some("json") if named.contains(&"json") => self.json_body(&ty, arg.value.span),
                 Some("input") if named.contains(&"input") => {
-                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes) {
+                    if !matches!(self.checker.settled(&ty), Type::Str | Type::Bytes | Type::Unknown) {
                         self.error(
                             mismatch("what the program reads", &Type::Str, &ty, arg.value.span)
                                 .with_help("`input=` is what the program reads from its standard input, as a `str` or `bytes`"),
@@ -1060,8 +1060,8 @@ impl FnCx<'_> {
             [_] => args.iter().find(|arg| arg.name.is_none()).map(|arg| &arg.value),
             _ => None,
         };
-        if matches!(name, "min" | "max") && !keyed {
-            self.needs_order(name, &result, holder, span);
+        if matches!(name, "min" | "max") && !keyed && !self.needs_order(name, &result, holder, span) {
+            return Type::Unknown;
         }
         if name == "sorted"
             && !keyed
@@ -1141,7 +1141,8 @@ impl FnCx<'_> {
     /// order. `holder` is what holds them, when one argument or the list does, for the help.
     ///
     /// An item that might be None has none, but what it holds might: the help leaves the Nones out.
-    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) {
+    /// Whether they have one.
+    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) -> bool {
         let item = self.checker.settled(item);
         if let Type::Optional(inner) = &item
             && self.fits_bound(inner, "Ordered").is_ok()
@@ -1158,7 +1159,7 @@ impl FnCx<'_> {
                 }
             };
             self.error(Diagnostic::new(message, span).with_help(help));
-            return;
+            return false;
         }
         let item = match item {
             Type::Optional(inner) => *inner,
@@ -1171,7 +1172,9 @@ impl FnCx<'_> {
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             self.error(Diagnostic::new(message, span).with_help(fix));
+            return false;
         }
+        true
     }
 
     /// Has the standard library's functions that order by a type's own `<` checked, for what's
@@ -1352,10 +1355,22 @@ impl FnCx<'_> {
                 );
                 let named =
                     Span { start: span.start, end: span.start + u32::try_from(name.len()).unwrap_or(0) };
-                let help = format!("write `{plain}.parse(...)`, keeping the `?` or `except` after it");
+                // With nothing after it that takes a failure, it's a number to what goes on: that it
+                // can fail too would be said beside "never fails".
+                let taken = self.failure_taken.contains(&(span.start, span.end));
+                let help = if taken {
+                    format!("write `{plain}.parse(...)`, keeping the `?` or `except` after it")
+                } else {
+                    format!(
+                        "write `{plain}.parse(...)?` to pass its failure up, or give it a line of its own with `except`"
+                    )
+                };
                 self.error(
                     Diagnostic::new(message, at).with_help(help).with_fix(named, format!("{plain}.parse")),
                 );
+                if !taken {
+                    return number;
+                }
             }
             return Type::result(number, Type::named("InvalidValue"));
         }
@@ -1568,9 +1583,15 @@ impl FnCx<'_> {
             );
             return Type::Unknown;
         };
-        let ty = self.arg_value(copied, &[]);
+        let mut ty = self.arg_value(copied, &[]);
         if args.iter().any(|arg| arg.is_mut) {
             self.error(needless_mut("copy", span));
+        }
+        if let Type::Optional(held) = &ty
+            && held.type_name().is_some()
+        {
+            self.error(crate::messages::might_be_none(copied.value.span));
+            ty = (**held).clone();
         }
         let Some(type_name) = ty.type_name() else {
             for arg in changes {
@@ -1579,7 +1600,7 @@ impl FnCx<'_> {
             if ty.is_known() {
                 let message = format!("`copy` with fields copies a struct, but this is {}", a(&ty));
                 let help = "write the new value itself, as `count = 5`: `copy` with fields is for structs, as `copy(point, x=1)`";
-                self.error(Diagnostic::new(message, span).with_help(help));
+                self.error(Diagnostic::new(message, copied.value.span).with_help(help));
             }
             return ty;
         };

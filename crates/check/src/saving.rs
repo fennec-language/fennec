@@ -72,7 +72,8 @@ pub(crate) fn holds_handle(program: &crate::program::Program, name: &str) -> boo
 
 /// How a message names a type that holds a handle.
 pub(crate) fn handle_named(name: &str) -> String {
-    format!("a `{}`, kept open by the runtime for this run", fennec_syntax::without_kits(name))
+    let named = crate::types::a_named(&fennec_syntax::without_kits(name));
+    format!("{named}, kept open by the runtime for this run")
 }
 
 /// What to do instead of saving a capability.

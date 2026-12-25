@@ -1007,6 +1007,17 @@ fn no_such_type(module: &str, name: &str) -> String {
     }
 }
 
+/// A type parameter bound to what isn't an interface, as in `T: Enemy` or `T: int | float`.
+pub(crate) fn not_an_interface(bound: &str, span: Span) -> Diagnostic {
+    if bound == "|" {
+        return Diagnostic::new("a union isn't an interface, so no type parameter is bound to one", span).with_help(
+            "say what its values do instead: `T: Number`, with an `interface Number:` that has a `def +(self, other: Self) -> Self`",
+        );
+    }
+    Diagnostic::new(format!("`{bound}` isn't an interface"), span)
+        .with_help("a type parameter can be bound to an interface, like `T: Ordered` or `T: Shape`")
+}
+
 pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     let diagnostic = Diagnostic::new(format!("`{name}` isn't a type"), span);
     if let Some((_, help)) = OTHER_TYPES.iter().find(|(names, _)| names.contains(&name)) {
@@ -1025,6 +1036,10 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
             let (module, last) = name.rsplit_once('.').unwrap_or_default();
             diagnostic.with_help(no_such_type(module, last))
         }
+        // One capital letter is how a type parameter is written.
+        _ if name.len() == 1 && name.starts_with(char::is_uppercase) => diagnostic.with_help(format!(
+            "a type parameter is declared in brackets after the name, as `def first[{name}](...)` or `struct Pile[{name}]:`"
+        )),
         _ => diagnostic.with_help(format!("declare it, like `struct {name}:`, or check the spelling")),
     }
 }

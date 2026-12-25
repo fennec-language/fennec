@@ -1,7 +1,7 @@
 //! What a value is told where its type never goes, whatever takes it: a value of a union where only
 //! one of its types goes, as `count + 1` for a `count` that's an `int | str`, is told to ask which
 //! it holds first, and a function where what it gives goes, as `total + 1` for a `def total()`, to be
-//! called. What each place that takes a value says is for another value, as "convert one side", which
+//! called. A `shared` value is reached inside a `lock` wherever it goes. What each place that takes a value says is for another value, as "convert one side", which
 //! neither can be, so it's said here once, for all of them.
 
 use crate::checker::Checker;
@@ -10,6 +10,8 @@ use fennec_syntax::{Diagnostic, Expr, ExprKind, Span};
 
 /// What to say in place of a problem's own help, with the change that does it.
 struct Said {
+    /// What to say in place of the problem itself, and where it is.
+    problem: Option<(String, Span)>,
     help: String,
     call: Option<(String, Span)>,
 }
@@ -19,7 +21,7 @@ impl Checker {
     pub(crate) fn say_what_misfits_take(&mut self) {
         for at in 0..self.diagnostics.len() {
             let Some(found) = self.diagnostics.get(at) else { continue };
-            if found.span.in_prelude() || !another_type_goes(found) {
+            if found.span.in_prelude() || !(another_type_goes(found) || a_shared_one(found)) {
                 continue;
             }
             let said = self.typed.iter().find_map(|(key, body)| {
@@ -28,18 +30,30 @@ impl Checker {
                     return None;
                 }
                 let def = &self.program.functions.get(key)?.def;
-                let mut said = None;
+                // The one the others are inside: `held` in `twice(count) + held`, over what's given
+                // to a call beside it.
+                let mut told: Vec<(Span, Said)> = Vec::new();
+                let mut inside: Vec<Span> = Vec::new();
                 fennec_syntax::read::in_function(def, &mut |expr: &Expr| {
-                    let inside = found.span.start <= expr.span.start && expr.span.end <= found.span.end;
-                    if !inside || said.is_some() {
+                    if expr.span.start < found.span.start || found.span.end < expr.span.end {
                         return;
                     }
+                    inside.push(expr.span);
                     let ty = body.exprs.get(&(expr.span.start, expr.span.end));
-                    said = ty.and_then(|ty| self.misfit(found, expr, &self.settled(ty)));
+                    if let Some(said) = ty.and_then(|ty| self.misfit(found, expr, &self.settled(ty))) {
+                        told.push((expr.span, said));
+                    }
                 });
-                said
+                let around = |span: Span| {
+                    inside.iter().filter(|outer| outer.start <= span.start && span.end <= outer.end).count()
+                };
+                told.into_iter().min_by_key(|(span, _)| around(*span)).map(|(_, said)| said)
             });
             if let (Some(said), Some(found)) = (said, self.diagnostics.get_mut(at)) {
+                if let Some((message, span)) = said.problem {
+                    found.message = message;
+                    found.span = span;
+                }
                 found.help = Some(said.help);
                 found.hint = None;
                 if let Some((says, end)) = said.call {
@@ -51,6 +65,12 @@ impl Checker {
 
     /// What `value`, a union or a function of type `ty`, is told, if it's what `found` is of.
     fn misfit(&self, found: &Diagnostic, value: &Expr, ty: &Type) -> Option<Said> {
+        if a_shared_one(found) {
+            return crate::lock::held(ty).map(|_| {
+                let (message, help) = crate::lock::reached(value);
+                Said { problem: Some((message, value.span)), help, call: None }
+            });
+        }
         let takes = match ty {
             Type::Union(members) => {
                 let said = a(ty);
@@ -58,7 +78,19 @@ impl Checker {
                 return (found.hint.is_none() && found.message.contains(&said))
                     .then(|| asked_for(&found.message, &said, members, value))
                     .flatten()
-                    .map(|help| Said { help, call: None });
+                    .map(|help| Said { problem: None, help, call: None });
+            }
+            Type::Generic(name, _)
+                if name == "Secret" && names_kind(&found.message.replace('`', ""), name) =>
+            {
+                let name = crate::loops::shown_place(value);
+                let help = format!(
+                    "write `{name}.expose_secret()` for what the `Secret` holds, where you mean to read it"
+                );
+                return Some(Said { problem: None, help, call: None });
+            }
+            Type::Param(name) if !asks_for_an_interface(found) && names_kind(&found.message, name) => {
+                return Some(Said { problem: None, help: any_type(name, &found.message, value), call: None });
             }
             Type::Function(key) => {
                 let params = &self.program.functions.get(key)?.def.params;
@@ -79,6 +111,7 @@ impl Checker {
         let called = format!("{name}({})", takes.join(", "));
         let end = Span { start: value.span.end, end: value.span.end };
         Some(Said {
+            problem: None,
             help: format!("`{name}` is a function: call it, as `{called}`"),
             call: takes.is_empty().then(|| (format!("write `{called}`"), end)),
         })
@@ -105,11 +138,71 @@ fn another_type_goes(found: &Diagnostic) -> bool {
         " is given a () -> ",
         " and a () -> ",
         " give a () -> ",
+        "the two sides of this ",
+        " is given a",
+        " takes a number, but",
+        " can't be ordered",
+        "this is always ",
     ];
     found.fixes.is_empty()
         && !found.message.contains(" needs a result, ")
         && (starts.iter().any(|start| found.message.starts_with(start))
             || holds.iter().any(|part| found.message.contains(part)))
+}
+
+/// Whether a problem is of a `shared` value where what it holds goes, or any other value. `"a" + word`
+/// is shown as an f-string, which reads one as it is.
+fn a_shared_one(found: &Diagnostic) -> bool {
+    let message = &found.message;
+    let wanted = message.split(", but this is ").next().filter(|wanted| wanted.len() < message.len());
+    let quoted = ["`shared` can't be indexed", "`shared` has no field called "];
+    found.hint.is_none()
+        && found.fixes.is_empty()
+        && !message.contains(" already, so ")
+        && !wanted.is_some_and(|wanted| unquoted(wanted).contains("shared"))
+        && (unquoted(message).contains("shared")
+            || quoted.iter().any(|start| message.starts_with(start))
+            || message.contains("`shared ") && message.contains(" can't be ordered"))
+}
+
+/// Whether a message is of a value of the type `name`, a `Secret` or a type parameter, by itself or
+/// in another, and isn't of one that should be.
+fn names_kind(message: &str, name: &str) -> bool {
+    let names = |text: &str| {
+        text.split(|letter: char| !letter.is_alphanumeric() && letter != '_').any(|word| word == name)
+    };
+    match message.split_once(", but this is ") {
+        Some((wanted, found)) => names(found) && !names(&unquoted(wanted)),
+        None => names(&unquoted(message)),
+    }
+}
+
+/// Whether a problem of a type parameter's value has what to write already: an interface to bind it
+/// to, or an f-string.
+fn asks_for_an_interface(found: &Diagnostic) -> bool {
+    found.hint.is_some() || found.help.as_ref().is_some_and(|help| help.contains("an `interface "))
+}
+
+/// What to do with `value`, of the type parameter `name`, where only some types go: `message` says
+/// which.
+fn any_type(name: &str, message: &str, value: &Expr) -> String {
+    let wanted = message.split_once(" should be ").and_then(|(_, rest)| rest.split_once(", but this is "));
+    let goes = match wanted {
+        Some((wanted, _)) => wanted.split_once(' ').map_or(wanted, |(_, ty)| ty).to_owned(),
+        None if message.contains(" needs a bool, ") => "bool".to_owned(),
+        None if ["loop over", "a collection", "be indexed", "unpack"]
+            .iter()
+            .any(|it| message.contains(it)) =>
+        {
+            format!("list[{name}]")
+        }
+        None => "int".to_owned(),
+    };
+    let shown = match &value.kind {
+        ExprKind::Name(held) => format!("{held}: {goes}"),
+        _ => goes,
+    };
+    format!("`{name}` could be any type: where only some go, write the one it has to be, as `{shown}`")
 }
 
 /// Whether a message names one function, by its kind or by its type.

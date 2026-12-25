@@ -17,12 +17,23 @@ impl FnCx<'_> {
         built_in || self.as_type_name(named).is_some()
     }
 
+    /// Reports `Box[int]` or `Box[0]` where a value goes: a type, with the call that makes one.
+    fn indexed_type(&mut self, type_name: &str, object: &Expr, index: &Expr, span: Span) {
+        let info = self.checker.program.type_info(type_name);
+        let takes_types = info.is_none_or(|info| !info.def.generics.is_empty());
+        let given = fennec_syntax::short_text(index).filter(|_| self.names_a_type(index));
+        self.error(if takes_types {
+            let given = given.unwrap_or_else(|| "int".to_owned());
+            Diagnostic::new(format!("`{type_name}[...]` is a type, not a value"), span)
+                .with_help(format!("call it to make one, like `{type_name}[{given}](...)`"))
+        } else {
+            crate::messages::type_as_value(type_name, object.span)
+        });
+    }
+
     pub(crate) fn index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
         if let Some(type_name) = self.as_type_name(object) {
-            self.error(
-                Diagnostic::new(format!("`{type_name}[...]` is a type, not a value"), span)
-                    .with_help(format!("call it to make one, like `{type_name}[Enemy]()`")),
-            );
+            self.indexed_type(type_name, object, index, span);
             return Type::Unknown;
         }
         let ty = self.expr(object);

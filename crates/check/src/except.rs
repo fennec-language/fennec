@@ -210,7 +210,8 @@ impl FnCx<'_> {
                 .is_some_and(|info| info.def.fields.iter().any(|field| field.rule.is_some()))
         {
             let message = format!(
-                "building a `{built}` can't fail, so `except` has nothing to handle: a value that breaks a `where` rule stops the program"
+                "building {} can't fail, so `except` has nothing to handle: a value that breaks a `where` rule stops the program",
+                crate::types::a_named(built)
             );
             let help = "take `except` and its block off, and check what comes from outside before building with it; a load that breaks a rule fails cleanly";
             self.error(Diagnostic::new(message, span).with_help(help));

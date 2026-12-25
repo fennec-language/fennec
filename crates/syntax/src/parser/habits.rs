@@ -45,7 +45,7 @@ impl Parser {
             ) || written(self.peek()) == "mut",
         };
         if near.at_start {
-            let (message, help) = at_line_start(&near)?;
+            let (message, help) = at_line_start(&near, expected)?;
             return Some(Diagnostic::new(message, self.span()).with_help(help));
         }
         if is_text(self.peek()) && back(1).is_some_and(is_text) {
@@ -55,8 +55,11 @@ impl Parser {
             );
         }
         let odd = self.number_or_quoted_type(expected);
-        if let Some((message, help)) =
-            odd.or_else(|| in_type(&near, expected)).or_else(|| mark(&near, expected))
+        if let Some((message, help)) = odd
+            .or_else(|| in_type(&near, expected))
+            .or_else(|| made(&near, expected))
+            .or_else(|| in_case(&near, expected))
+            .or_else(|| mark(&near, expected))
         {
             return Some(Diagnostic::new(message, self.span()).with_help(help));
         }
@@ -65,7 +68,12 @@ impl Parser {
         }
         // `mut` and a type may come between: `let mut count`, `final int count`.
         let between_them = near.here == "mut" || is_type(near.here) && is_word(near.next);
-        let named = if between_them { near.next } else { near.here };
+        let for_a_type = near.before == "impl" && near.next == "for";
+        let named = match (between_them, for_a_type) {
+            (true, _) => near.next,
+            (_, true) => written(self.peek_at(2)),
+            _ => near.here,
+        };
         let (message, help) =
             declared(&near, named).or_else(|| word(&near, named)).or_else(|| between(&near))?;
         Some(Diagnostic::new(message, self.prev_span()).with_help(help))
@@ -99,7 +107,8 @@ impl Parser {
     fn line_word(&self) -> &str {
         let before = self.tokens.get(..self.pos).unwrap_or_default();
         let start = before.iter().rposition(|token| ends_line(&token.tok)).map_or(0, |at| at + 1);
-        self.tokens.get(start).map_or("", |token| written(&token.tok))
+        let word = |at: usize| self.tokens.get(at).map_or("", |token| written(&token.tok));
+        if word(start) == "if" && word(start + 1) == "let" { "if let" } else { word(start) }
     }
 }
 
@@ -133,8 +142,15 @@ fn no(word: &str) -> String {
 }
 
 /// A line that starts with what no line can.
-fn at_line_start(near: &Near<'_>) -> Habit {
+fn at_line_start(near: &Near<'_>, expected: &str) -> Habit {
     let (message, help) = match (near.here, near.next) {
+        ("else" | "default" | "otherwise" | "_", _) if expected == "`case`" => {
+            ("a `match`'s last case takes what the others leave".to_owned(), "write `case _:`")
+        }
+        _ if expected == "`case`" => (
+            "each line here starts with `case`".to_owned(),
+            "write `case 1:`, with what it does after the `:`, or under it",
+        ),
         ("/", "*") => (no("/*"), "start each line of a comment with `#`"),
         ("//" | "/", _) => ("a comment starts with `#`".to_owned(), "write `# what it says`"),
         ("+", "+") => (no("++"), "write `count += 1`"),
@@ -212,6 +228,92 @@ fn in_type(near: &Near<'_>, expected: &str) -> Habit {
     Some((message.to_owned(), help.to_owned()))
 }
 
+const NOT_MADE_FROM: &str = "a type isn't made from another";
+const HOLDS_OTHERS: &str = "end the line with `:` after its own name: a type fits an interface by having its methods, and holds another type in a field";
+
+/// What a function's or a type's own line says of its type parameters, and what a `shared` name or a
+/// `lock` is made with, as another language does.
+fn made(near: &Near<'_>, expected: &str) -> Habit {
+    let (message, help) = match (near.earlier, near.before, near.here) {
+        (kind @ ("def" | "struct" | "enum" | "error" | "interface"), name, "<") => (
+            "type parameters go in `[` and `]`",
+            format!("write `{kind} {name}[{}]`", if near.next.is_empty() { "T" } else { near.next }),
+        ),
+        (_, name, "extends" | "implements" | "super") if expected == "`]`" => (
+            "a type parameter says what it has to be after a `:`",
+            format!("write `[{name}: Ordered]`, with the interface it fits"),
+        ),
+        (_, _, "extends" | "implements") if expected == "`:`" => (NOT_MADE_FROM, HOLDS_OTHERS.to_owned()),
+        (_, ":", other) if expected == "an indented block" && is_word(other) && near.next.is_empty() => {
+            (NOT_MADE_FROM, HOLDS_OTHERS.to_owned())
+        }
+        (_, "test", name) if near.starts && near.goes_on && !name.is_empty() => {
+            ("a test's name is text", format!("write `test \"{name}\":`"))
+        }
+        (_, "from", ".") if near.starts => (
+            "an import has no `.` before its module",
+            format!(
+                "write `from {} import ...`: a file beside this one is imported by its name",
+                if near.next.is_empty() { "name" } else { near.next }
+            ),
+        ),
+        (_, "import", "*") => (
+            "an import names each thing it brings in",
+            "write `from std.math import sqrt, floor`, or `from std import math` and `math.sqrt(x)`"
+                .to_owned(),
+        ),
+        (_, _, "where") if expected == "`:`" && near.line == "def" => (
+            "a type parameter says what it has to be where it's declared",
+            "write it in the brackets after the name, as `def total[T: Ordered](items: list[T])`".to_owned(),
+        ),
+        (_, "shared", "mut") | ("mut", "shared", _) => (
+            "a `shared` name takes no `mut`: what it holds is changed inside a `lock`",
+            "write `shared count = 0`, and change it under `lock ref count:`".to_owned(),
+        ),
+        (_, "shared", _) if near.goes_on => (
+            "a `shared` value is made on a line of its own",
+            "write `shared scores = Scores()`, then use `scores` here".to_owned(),
+        ),
+        ("with", "lock", _) if near.goes_on => (
+            "a `lock` has no `with` before it",
+            "write `lock scores:` to read, or `lock ref scores:` to change it".to_owned(),
+        ),
+        _ => return None,
+    };
+    Some((message.to_owned(), help))
+}
+
+/// What a `case` says, or what comes after a value, as another language writes it.
+fn in_case(near: &Near<'_>, expected: &str) -> Habit {
+    let (message, help) = match near.here {
+        "{" if expected == "a pattern" => (
+            "a `case` can't look inside a dict".to_owned(),
+            "ask the dict for what it holds, as `found = scores.get(\"ann\")`, and `match` that",
+        ),
+        "." if expected == "`:`" && near.line == "case" => (
+            "a `case` has no range".to_owned(),
+            "name the value and ask with `if`, as `case count if 1 <= count < 5:`",
+        ),
+        "or" if expected == "`:`" && near.line == "case" => {
+            ("a `case` for several values has `|` between them".to_owned(), "write `case 1 | 2:`")
+        }
+        "when" if expected == "`:`" && near.line == "case" => {
+            (no("when"), "write `if`, as `case count if count > 2:`")
+        }
+        "=" if near.line == "if let" => (
+            no("if let"),
+            "write a `match` with a `case` for it, or `found = find(1) else return` for a value that may be None",
+        ),
+        "from" if near.before == "yield" => (no("yield from"), "write `for item in items: yield item`"),
+        "finally" => (
+            no("finally"),
+            "what a `with` opens is closed where its block ends, however it ends: write `with open_box() as box:`",
+        ),
+        _ => return None,
+    };
+    Some((message, help.to_owned()))
+}
+
 /// A mark other languages have, where the parser stopped inside it.
 fn mark(near: &Near<'_>, expected: &str) -> Habit {
     let line_ends = expected == "the end of the line";
@@ -276,14 +378,6 @@ fn mark(near: &Near<'_>, expected: &str) -> Habit {
             (no(near.here), "write `fails`, as `def load(path: str) -> str fails IoError:`")
         }
         (_, _, "of", _) if expected == "`in`" => (no("of"), "write `for x in items:`"),
-        (_, "shared", _, _) if near.goes_on => (
-            "a `shared` value is made on a line of its own".to_owned(),
-            "write `shared scores = Scores()`, then use `scores` here",
-        ),
-        ("with", "lock", _, _) if near.goes_on => (
-            "a `lock` has no `with` before it".to_owned(),
-            "write `lock scores:` to read, or `lock ref scores:` to change it",
-        ),
         (_, "for", "(", _) => (
             "a loop's names have no brackets around them".to_owned(),
             "write `for x in items:`, or `for x, y in pairs:`, and take a pair inside a pair apart in the loop",
@@ -385,13 +479,18 @@ fn between(near: &Near<'_>) -> Habit {
 
 #[cfg(test)]
 mod tests {
-    /// Every spelling in `habits.txt`, each with what's said and the help, in the body of `main`.
+    /// Every spelling in `habits.txt`, each with what's said and the help, in the body of `main`, or
+    /// at the left edge of the file after a `^`. A `\n` in one ends its line.
     #[test]
     fn spellings_from_other_languages_say_what_fennec_writes() {
         let mut lines = include_str!("habits.txt").lines();
         let mut tried = 0;
         while let (Some(code), Some(message), Some(help)) = (lines.next(), lines.next(), lines.next()) {
-            let said = crate::parse(&format!("def main():\n    {code}\n")).err();
+            let source = match code.strip_prefix('^') {
+                Some(code) => format!("{}\n", code.replace("\\n", "\n")),
+                None => format!("def main():\n    {}\n", code.replace("\\n", "\n    ")),
+            };
+            let said = crate::parse(&source).err();
             let said = said.map(|said| (said.message, said.help.unwrap_or_default()));
             assert_eq!(said, Some((message.trim().to_owned(), help.trim().to_owned())), "{code}");
             tried += 1;

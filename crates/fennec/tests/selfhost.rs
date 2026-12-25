@@ -443,12 +443,18 @@ fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
     if std::env::var_os("FENNEC_UNDER_MUTANTS").is_some() {
         paths = paths.into_iter().step_by(MUTANTS_SAMPLE).collect();
     }
-    // Each is three lines: the code, what's said and its help.
+    // Each is three lines: the code, in `main` or after a `^` as it is, what's said and its help.
     let habits: Vec<(String, String)> = include_str!("../../syntax/src/parser/habits.txt")
         .lines()
         .step_by(3)
         .enumerate()
-        .map(|(at, code)| (format!("habit_{at}"), format!("def main():\n    {code}\n")))
+        .map(|(at, code)| {
+            let source = match code.strip_prefix('^') {
+                Some(code) => format!("{}\n", code.replace("\\n", "\n")),
+                None => format!("def main():\n    {}\n", code.replace("\\n", "\n    ")),
+            };
+            (format!("habit_{at}"), source)
+        })
         .collect();
     let generated = fennec_syntax::prelude_files()
         .map(|(name, source)| (format!("prelude_{name}"), source))

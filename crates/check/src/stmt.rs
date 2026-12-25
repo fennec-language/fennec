@@ -256,8 +256,14 @@ impl FnCx<'_> {
             self.lent_not_given(value, &ty, "gives back");
             self.test_gives_nothing("return", value.span);
         }
-        // A function that says `fails E` returns nothing without an arrow, or fails.
-        let checked = self.declared.clone().or_else(|| self.fails.as_ref().map(|_| Type::Unit));
+        // A function that says `fails E` returns nothing without an arrow, or fails. A plain value
+        // it returns anyway is told once, with the return type to write.
+        let settled = self.checker.settled(&ty);
+        let plain = settled.is_known()
+            && !matches!(settled, Type::None | Type::Result(..))
+            && !self.checker.is_error_type(&settled);
+        let unsaid = self.fails.as_ref().filter(|_| !plain).map(|_| Type::Unit);
+        let checked = self.declared.clone().or(unsaid);
         if let (Some(declared), Some(value)) = (checked, value) {
             match self.returned_failure(value, &ty, &declared) {
                 Some(said) => self.error(said),
@@ -571,7 +577,8 @@ impl FnCx<'_> {
         let Some((key, entry)) = self.checker.program.method(name, "[]mut") else {
             if self.checker.program.method(name, "iter").is_some() {
                 let message = format!(
-                    "`for ref` can't change the items of a `{name}`, since its `iter` makes copies of them"
+                    "`for ref` can't change the items of {}, since its `iter` makes copies of them",
+                    crate::types::a_named(name)
                 );
                 self.error(Diagnostic::new(message, span).with_help(give_positions));
             }
@@ -579,7 +586,7 @@ impl FnCx<'_> {
         };
         let own_items = crate::protocols::writes_one_item(&entry.def);
         if self.checker.program.method(name, "len").is_none() {
-            let message = format!("`for ref` over a `{name}` needs its `def len`");
+            let message = format!("`for ref` over {} needs its `def len`", crate::types::a_named(name));
             self.error(Diagnostic::new(message, span).with_help(give_positions));
         } else if in_parallel && !own_items {
             let message = format!(

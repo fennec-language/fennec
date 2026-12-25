@@ -29,11 +29,18 @@ pub(crate) fn method_help(ty: &Type, method: &str) -> Option<String> {
         {
             "take it out, or write `list(x)` for a list: a value is looped over as it is, and `for ref item in items:` changes each"
         }
+        "to_json" | "toJSON" | "json" | "to_dict" | "asdict" | "__dict__" if !holds => {
+            "write `json.dumps(x)`, after `from std import json`, for its fields as JSON"
+        }
+        "next" if matches!(ty, Type::Iterator(..)) => ONE_AT_A_TIME,
         _ if text => return text_help(method).map(str::to_owned),
         _ => return collection_help(ty, method).map(str::to_owned),
     };
     Some(help.to_owned())
 }
+
+/// What other languages ask an iterator for with `next`.
+const ONE_AT_A_TIME: &str = "a `for` takes the items one at a time: for the first alone, write a `for` with a `return` or a `break` in it, or `items[0]` for a list's";
 
 /// A type std declares, the names of methods looked for on it, and what to write instead.
 const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
@@ -54,6 +61,19 @@ const ON_STD_TYPES: &[(&str, &[&str], &str)] = &[
         "`main` gives the exit code: write `def main(...) -> int:` and `return 1`, or `fail` out of `main`",
     ),
     ("Process", &["args", "argv"], "arguments come through `args: Args` in `main`'s parameters"),
+    ("Fs", &["read", "load", "read_file", "readFile"], "use `read_text(path)`, or `read_bytes(path)`"),
+    (
+        "Fs",
+        &["write", "save", "write_file", "writeFile"],
+        "use `write_text(path, text)`, or `write_bytes(path, data)`",
+    ),
+    (
+        "Fs",
+        &["listdir", "ls", "readdir", "glob"],
+        "use `list_dir(path)`, or `walk(path)` for what's under it too",
+    ),
+    ("Fs", &["mkdir", "makedirs"], "use `make_dir(path)`"),
+    ("Fs", &["delete", "unlink", "rmdir", "rmtree"], "use `remove(path)`"),
     ("Heap", &["top", "min", "first"], "use `peek()`"),
     ("Heap", &["heappop", "pop_min"], "use `pop()`"),
     ("Counter", &["count", "get"], "write `counts[item]`, which is 0 for one it hasn't seen"),
@@ -157,10 +177,7 @@ const FUNCTIONS: &[(&[&str], &str)] = &[
     (&["divmod"], "write `(a // b, a % b)`"),
     (&["pow"], "write `a ** b`"),
     (&["iter"], "take it off: a `for` loops over a value as it is"),
-    (
-        &["next"],
-        "a `for` takes the items one at a time: for the first alone, write `items[0]`, or a `for` with a `return` or a `break` in it",
-    ),
+    (&["next"], ONE_AT_A_TIME),
     (&["hash"], "a `dict` and a `set` find what they hold by themselves: use the value as the key"),
     (&["id"], "a value has no address: compare two with `==`, or give each a field that numbers it"),
     (&["format", "sprintf"], "Fennec formats text with f-strings, as `f\"{price:.2f}\"`"),

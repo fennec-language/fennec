@@ -285,7 +285,7 @@ fn is_live_problem(type_name: &str, method: &FnDef) -> Option<Diagnostic> {
 }
 
 /// Every value a body returns, nested blocks included. A nested `def` returns on its own.
-fn returns_in<'b>(body: &'b [Stmt], returned: &mut Vec<&'b Expr>) {
+pub(crate) fn returns_in<'b>(body: &'b [Stmt], returned: &mut Vec<&'b Expr>) {
     for stmt in body {
         if let StmtKind::Return(Some(value)) = &stmt.kind {
             returned.push(value);

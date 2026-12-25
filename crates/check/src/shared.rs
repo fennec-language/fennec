@@ -226,7 +226,8 @@ impl Checker {
         for name in own {
             let Some((_, entry)) = self.program.method(&name, "del") else { continue };
             let shown = fennec_syntax::rename::shown_type_name(&name);
-            let message = format!("there's no `def del`: nothing runs when a `{shown}` goes away");
+            let message =
+                format!("there's no `def del`: nothing runs when {} goes away", crate::types::a_named(shown));
             self.diagnostics.push(Diagnostic::new(message, entry.def.span).with_help(format!(
                 "open what needs cleanup with `with`, from a source: `def opened() -> with {shown}:` makes one, `lend`s it, and cleans up after the `lend`"
             )));
@@ -359,7 +360,9 @@ impl Checker {
                 } else if let Some(through) = found.inside.get(&def.name) {
                     // As a `shared list[Node]` in a `Node`, which holds every `Node` put in it.
                     format!(
-                        "a `{through}` can hold itself, through a `{name}` in it, and `shared` values can't hold each other in a cycle"
+                        "{} can hold itself, through {} in it, and `shared` values can't hold each other in a cycle",
+                        crate::types::a_named(&through.to_string()),
+                        crate::types::a_named(name)
                     )
                 } else {
                     continue;
@@ -528,8 +531,10 @@ impl FnCx<'_> {
         used: bool,
         at: Span,
     ) -> Flow {
-        let ty = self.with_value(value);
-        self.with_on_shared(&ty, value, at, names);
+        let mut ty = self.with_value(value);
+        if self.with_on_shared(&ty, value, at, names) {
+            ty = Type::Unknown;
+        }
         let (items, types) = match (&value.kind, ty) {
             (ExprKind::Tuple(items), Type::Tuple(types)) if names.len() != 1 => {
                 (items.iter().collect(), types)
@@ -628,8 +633,10 @@ impl FnCx<'_> {
     /// `with launch(...)` with no `?` is refused: a task's crash is a failure, and one passes up only
     /// with `?`. What the compiler writes in passes its own up as it needs to.
     fn launch_takes_a_try(&mut self, item: &Expr) {
-        let ExprKind::Call { callee, .. } = &item.kind else { return };
-        if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") {
+        let ExprKind::Call { callee, args } = &item.kind else { return };
+        // One that isn't given an arrow is told what to write whole, its `?` included.
+        let arrow = args.first().is_some_and(|task| matches!(task.value.kind, ExprKind::Lambda { .. }));
+        if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") || !arrow {
             return;
         }
         // A test isn't among the functions. It and `main` may leave their failures unsaid.
@@ -677,7 +684,8 @@ impl FnCx<'_> {
             self.takes_a_source(&held.name, value, &ty);
         }
         let ty = self.lent_to(ty, body);
-        self.declare_as(&held.name, ty.clone(), held.is_mut || lends, origin, held.span);
+        let changes = held.is_mut || lends || ty == Type::Unknown;
+        self.declare_as(&held.name, ty.clone(), changes, origin, held.span);
         if lends {
             self.note_with_lent(&held.name, &ty);
         }

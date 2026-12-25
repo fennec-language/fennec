@@ -368,7 +368,14 @@ impl FnCx<'_> {
     fn method_fits(&mut self, ty: &Type, wanted: &FnDef, types: &[Type]) -> Result<(), (String, String)> {
         let expected = self.interface_method_with(wanted, ty, types, Span::default());
         let wanted_text = signature_text(wanted);
-        let fix = format!("give {} the method `def {wanted_text}`", show(ty));
+        // Only a type of this kit's own can be given one.
+        let info = ty.method_owner().and_then(|owner| self.checker.program.type_info(owner));
+        let ours = info.is_some_and(|info| !info.prelude);
+        let fix = if ours {
+            format!("give {} the method `def {wanted_text}`", show(ty))
+        } else {
+            format!("pass a type that has it, as one of your own with `def {wanted_text}`")
+        };
         let missing = (format!("it has no `{wanted_text}`"), fix.clone());
         let key = ty
             .method_owner()

@@ -13,7 +13,7 @@ use crate::infer::Hole;
 use crate::messages::no_method;
 use crate::program::TypeKind;
 use crate::stmt::path;
-use crate::types::{Type, a};
+use crate::types::{Type, a, a_named};
 
 /// A method call: `object.method(args)`.
 #[derive(Clone, Copy)]
@@ -97,6 +97,10 @@ impl FnCx<'_> {
             self.template_values.insert((values.span.start, values.span.end));
         }
         self.no_password_in_imported_url(callee, args);
+        if let Some(rest) = self.loads_with_type(callee, args) {
+            self.ignore_args(rest);
+            return Type::Unknown;
+        }
         match &callee.kind {
             ExprKind::Attr { object, name, .. } if self.is_built_in_function(object, name) => {
                 return self.built_in_function(name, args, span);
@@ -274,7 +278,7 @@ impl FnCx<'_> {
     }
 
     /// `json.loads` or `toml.loads`, imported by module or by name, without being called.
-    fn loads(&mut self, callee: &Expr) -> Option<String> {
+    pub(crate) fn loads(&mut self, callee: &Expr) -> Option<String> {
         let builtin = match &callee.kind {
             ExprKind::Attr { object, name, .. } => match self.module_member(object, name, callee.span)? {
                 Member::Name(member) => member,
@@ -1397,11 +1401,14 @@ impl FnCx<'_> {
         let owner = Type::Param(param.to_owned());
         let Some((_, def)) = self.bound_method(param, method) else {
             let message = format!("`{param}` has nothing called `{method}`");
-            let help = format!("bind `{param}` to an interface that has it, like `{param}: Made`");
+            let has = format!("Has{}", crate::messages::as_type_name(method));
+            let help = format!(
+                "`{param}` could be any type: write `{param}: {has}`, with an `interface {has}:` that has a `def {method}(...)`"
+            );
             return self.unusable(Diagnostic::new(message, span).with_help(help), args);
         };
         if def.takes_self() {
-            let message = format!("`{method}` needs a `{param}` to call it on");
+            let message = format!("`{method}` needs {} to call it on", a_named(param));
             let help = format!("call it on a value of type `{param}`, as `value.{method}(...)`");
             return self.unusable(Diagnostic::new(message, span).with_help(help), args);
         }
@@ -1451,7 +1458,12 @@ impl FnCx<'_> {
         let owner = Type::Param(name.to_owned());
         let Some((_, def)) = self.bound_method(name, method) else {
             let help = match self.bounds_of(name).as_slice() {
-                [] => format!("bind `{name}` to an interface that has it, like `{name}: HasLength`"),
+                [] => {
+                    let has = format!("Has{}", crate::messages::as_type_name(method));
+                    format!(
+                        "`{name}` could be any type: write `{name}: {has}`, with an `interface {has}:` that has a `def {method}(self)`"
+                    )
+                }
                 bounds => {
                     format!("`{}` has no `{method}` method; add it to the interface", bounds.join("` or `"))
                 }
@@ -1522,7 +1534,7 @@ impl FnCx<'_> {
 
     /// What a type has to call by its name, for a name it doesn't have: its cases and its
     /// functions with no `self`, or how to give it one.
-    fn type_has(&self, type_name: &str, method: &str) -> String {
+    pub(crate) fn type_has(&self, type_name: &str, method: &str) -> Option<String> {
         let mut has: Vec<String> = Vec::new();
         if let Some(info) = self.checker.program.type_info(type_name) {
             has.extend(info.def.cases.iter().map(|case| format!("`{type_name}.{}`", case.name)));
@@ -1536,9 +1548,9 @@ impl FnCx<'_> {
         }
         let names = has.iter().map(|name| name.trim_matches('`'));
         match crate::messages::spelled_most_like(&format!("{type_name}.{method}"), names) {
-            Some(similar) => format!("did you mean `{similar}`?"),
-            None if has.is_empty() => format!("give `{type_name}` a `def {method}(...)` with no `self`"),
-            None => format!("write one of {}", has.join(", ")),
+            Some(similar) => Some(format!("did you mean `{similar}`?")),
+            None if has.is_empty() => None,
+            None => Some(format!("write one of {}", has.join(", "))),
         }
     }
 
@@ -1737,6 +1749,11 @@ impl FnCx<'_> {
             self.error(Diagnostic::new(format!("`{name}` takes one value: `{name}(x)`"), span));
             return if name == "len" { Type::Int } else { Type::Unknown };
         };
+        // A value has a length, not its type.
+        if let Some(type_name) = self.as_type_name(&arg.value) {
+            self.error(crate::messages::type_as_value(type_name, arg.value.span));
+            return if name == "len" { Type::Int } else { Type::Unknown };
+        }
         self.checker.method_calls.insert((span.start, span.end));
         self.method_call(&arg.value, name, (false, callee.span), (&[], &[]), span)
     }
@@ -1792,13 +1809,15 @@ impl FnCx<'_> {
         match self.checker.program.method(type_name, method) {
             Some((key, entry)) if !entry.def.takes_self() => self.call_function(&key, method, args, span),
             Some(_) => {
-                let message = format!("`{method}` needs a `{type_name}` to call it on");
+                let message = format!("`{method}` needs {} to call it on", a_named(type_name));
                 let help = format!("call it on {}, as `value.{method}(...)`", a(&Type::named(type_name)));
                 self.unusable(Diagnostic::new(message, span).with_help(help), args)
             }
             None => {
                 let message = format!("`{type_name}` has nothing called `{method}`");
-                let help = self.type_has(type_name, method);
+                let help = self
+                    .type_has(type_name, method)
+                    .unwrap_or_else(|| format!("give `{type_name}` a `def {method}(...)` with no `self`"));
                 self.unusable(Diagnostic::new(message, span).with_help(help), args)
             }
         }
@@ -2056,7 +2075,8 @@ impl FnCx<'_> {
                     _ => (
                         format!("`{type_name}` isn't made by calling it"),
                         format!(
-                            "a `{type_name}` comes from what makes one, as a `Table`'s `add` gives an `Id`"
+                            "{} comes from what makes one, as a `Table`'s `add` gives an `Id`",
+                            a_named(type_name)
                         ),
                     ),
                 };

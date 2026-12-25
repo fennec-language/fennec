@@ -310,6 +310,8 @@ struct Parser:
     ## The start of an indented block: a line break, then a deeper indent.
     def expect_block_start(ref self) fails Diagnostic:
         if not (self.eat(.Newline) and self.eat(.Indent)):
+            found = self.habit("an indented block")
+            if found is not None: fail found
             fail Diagnostic(
                 message="expected an indented block",
                 span=self.span(),

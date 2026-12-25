@@ -31,6 +31,11 @@ const SELDOM: [&str; 11] = [
     "fennec_trace_frame",
 ];
 
+/// On a call only a failure makes, so LLVM doesn't count it when it weighs whether to inline the
+/// function it's in. Each counted as much as several steps that do run, and a small function that
+/// can fail in a few ways stayed a call wherever it was used.
+pub(crate) const UNCOUNTED: &str = " \"call-inline-cost\"=\"0\"";
+
 /// The stubs a release's units call: what each function gives back and takes, by its name.
 #[derive(Default)]
 pub(crate) struct Stubs(BTreeMap<&'static str, (String, String)>);
@@ -44,15 +49,18 @@ impl Stubs {
             // Its declaration comes before any call of it.
             let gives = before.lines().next_back().and_then(|line| line.strip_prefix("declare "));
             let (Some(gives), Some((params, _))) = (gives, after.split_once(')')) else { continue };
-            let called = changed
-                .replace(
-                    &format!("declare {gives} @{name}("),
-                    &format!("declare preserve_mostcc {gives} @fen_cold_{name}("),
-                )
-                .replace(
-                    &format!("call {gives} @{name}("),
-                    &format!("call preserve_mostcc {gives} @fen_cold_{name}("),
-                );
+            let declared = changed.replace(
+                &format!("declare {gives} @{name}("),
+                &format!("declare preserve_mostcc {gives} @fen_cold_{name}("),
+            );
+            let call = format!("call {gives} @{name}(");
+            let mut parts = declared.split(&call);
+            let mut called = parts.next().unwrap_or_default().to_owned();
+            for part in parts {
+                let (given, rest) = part.split_once('\n').unwrap_or((part, ""));
+                called +=
+                    &format!("call preserve_mostcc {gives} @fen_cold_{name}({given}{UNCOUNTED}\n{rest}");
+            }
             self.0.entry(name).or_insert_with(|| (gives.to_owned(), params.to_owned()));
             changed = Cow::Owned(called);
         }
@@ -94,7 +102,7 @@ mod tests {
         let called = stubs.called_in(text);
         assert_eq!(
             called,
-            "declare preserve_mostcc void @fen_cold_fennec_fail(i64, i64, i64) #1\ndeclare void @fennec_free(ptr) nounwind\ndefine void @f() #0 {\n  call preserve_mostcc void @fen_cold_fennec_fail(i64 1, i64 2, i64 3)\n  call void @fennec_free(ptr null)\n  ret void\n}\n"
+            "declare preserve_mostcc void @fen_cold_fennec_fail(i64, i64, i64) #1\ndeclare void @fennec_free(ptr) nounwind\ndefine void @f() #0 {\n  call preserve_mostcc void @fen_cold_fennec_fail(i64 1, i64 2, i64 3) \"call-inline-cost\"=\"0\"\n  call void @fennec_free(ptr null)\n  ret void\n}\n"
         );
         let module = stubs.module().unwrap().unwrap();
         assert!(
@@ -120,7 +128,7 @@ mod tests {
         let mut stubs = Stubs::default();
         let called = stubs.called_in(text);
         assert!(
-            called.contains("%t = call preserve_mostcc i64 @fen_cold_fennec_str_index_char(i64 1, i64 2)"),
+            called.contains("%t = call preserve_mostcc i64 @fen_cold_fennec_str_index_char(i64 1, i64 2) \"call-inline-cost\"=\"0\"\n"),
             "{called}"
         );
         let module = stubs.module().unwrap().unwrap();

@@ -7,6 +7,7 @@ use fennec_ir::{LocalId, Operand};
 use fennec_layout::Layout;
 use fennec_syntax::Span;
 
+use crate::cold::UNCOUNTED;
 use crate::emit::{Emit, HEADER_ACCESS};
 use crate::kinds::Kind;
 use crate::lists::FIELDS_OFFSET;
@@ -75,14 +76,16 @@ impl Emit<'_, '_, '_> {
         if let Some(offset) = boxed_notes {
             let helper = self.boxed_frame_helper();
             let at = FIELDS_OFFSET + offset;
-            self.line(&format!("call void @{helper}(ptr {slot}, i64 {at}, i64 {raised}, {args})"));
+            self.line(&format!("call void @{helper}(ptr {slot}, i64 {at}, i64 {raised}, {args}){UNCOUNTED}"));
             return Ok(());
         }
         let at = held.ok_or("an error without notes")?;
         let (old, new) = (self.temp(), self.temp());
         self.declare("declare i64 @fennec_notes_frame(i64, i64, i64, i64) nounwind cold");
         self.line(&format!("{old} = load i64, ptr {at}"));
-        self.line(&format!("{new} = call i64 @fennec_notes_frame(i64 {old}, i64 {raised}, {args})"));
+        self.line(&format!(
+            "{new} = call i64 @fennec_notes_frame(i64 {old}, i64 {raised}, {args}){UNCOUNTED}"
+        ));
         self.line(&format!("store i64 {new}, ptr {at}"));
         Ok(())
     }

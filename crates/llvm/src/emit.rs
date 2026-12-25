@@ -12,6 +12,7 @@ use fennec_rt::embed::layout::COUNT;
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
 use crate::analysis::{Analysis, callees, visit};
+use crate::cold::UNCOUNTED;
 use crate::holding::{Holding, filled, holding, in_turn_block, step};
 use crate::index::{Record, Using};
 use crate::keys::Key;
@@ -58,7 +59,8 @@ const METADATA: &str = "!0 = !{!\"branch_weights\", i32 1, i32 100000}\n\
 !10 = !{!9, !9, i64 0}\n\
 !11 = !{!\"values\", !2, i64 0}\n\
 !12 = !{!11, !11, i64 0}\n\
-!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n";
+!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n\
+!14 = !{i64 1, i64 0}\n";
 
 /// The dict locals no other owner can ever hold: each is made fresh, by `{...}`, every time it's
 /// set, and is only ever read by looking things up in it, asking its length, or indexing into it
@@ -217,6 +219,8 @@ pub(crate) const ITEM_ACCESS: &str = ", !tbaa !6";
 pub(crate) const FIELD_ACCESS: &str = ", !tbaa !10";
 /// A length is always written, so it's never undefined or poison.
 pub(crate) const LENGTH_ACCESS: &str = ", !tbaa !4, !range !7, !noundef !1";
+/// How many owners a block has, which is never none (see [`Emit::owners`]).
+const OWNERS_ACCESS: &str = ", !tbaa !4, !range !14, !noundef !1";
 /// A struct's field wherever the struct is, which could be an item or a boxed field, but is
 /// never a block's header. So changing one, like a parser's place in its text, doesn't make a
 /// string's lengths read again.
@@ -2215,6 +2219,36 @@ impl Emit<'_, '_, '_> {
         self.start_block(&after);
     }
 
+    /// How many owners a block has, read by code that holds it, so it's never none. That's all LLVM
+    /// needs to see that a block given an owner and let go of again wasn't let go of by its last,
+    /// and to leave out the code that would free it.
+    ///
+    /// In a program with threads it can be none: the count here is only the thread's that made the
+    /// block, which may have let go of it while another holds it, and be handed it again.
+    fn owners(&mut self, block: &str) -> String {
+        let count = self.temp();
+        let access = self.owners_access();
+        if self.checks_proofs() && !self.module.threads {
+            let said = self.proof_symbol("a block that's held has an owner");
+            self.module.add_helper(
+                "fen_owners",
+                format!(
+                    "define internal i64 @fen_owners(ptr %block) #0 {{\nentry:\n  %count = load i64, ptr %block{access}\n  %none = icmp eq i64 %count, 0\n  %said = load ptr, ptr {said}, !invariant.load !1\n  call void @fen_proof_held(i1 %none, ptr %said, i64 0, i64 0)\n  ret i64 %count\n}}\n\n"
+                ),
+            );
+            self.line(&format!("{count} = call i64 @fen_owners(ptr {block})"));
+        } else {
+            self.line(&format!("{count} = load i64, ptr {block}{access}"));
+        }
+        count
+    }
+
+    /// What's told of a count [`Self::owners`] loads. A build that checks proofs checks it's never
+    /// none, and tells LLVM nothing.
+    fn owners_access(&self) -> &'static str {
+        if self.module.threads || self.checks_proofs() { HEADER_ACCESS } else { OWNERS_ACCESS }
+    }
+
     /// One more owner for a block.
     pub(crate) fn retain(&mut self, block: &str) {
         if self.on_workers() {
@@ -2222,8 +2256,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("call void @fen_retain(ptr {block})"));
             return;
         }
-        let (count, more) = (self.temp(), self.temp());
-        self.line(&format!("{count} = load i64, ptr {block}{HEADER_ACCESS}"));
+        let (count, more) = (self.owners(block), self.temp());
         self.line(&format!("{more} = add i64 {count}, 1"));
         self.line(&format!("store i64 {more}, ptr {block}{HEADER_ACCESS}"));
     }
@@ -2237,8 +2270,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{alone} = call i1 @fen_alone(ptr {block})"));
             return alone;
         }
-        let (count, alone) = (self.temp(), self.temp());
-        self.line(&format!("{count} = load i64, ptr {block}{HEADER_ACCESS}"));
+        let (count, alone) = (self.owners(block), self.temp());
         self.line(&format!("{alone} = icmp eq i64 {count}, 1"));
         alone
     }
@@ -2253,8 +2285,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{alone} = call i1 @fen_marked_alone(ptr {block})"));
             return alone;
         }
-        let (count, alone) = (self.temp(), self.temp());
-        self.line(&format!("{count} = load i64, ptr {block}{HEADER_ACCESS}"));
+        let (count, alone) = (self.owners(block), self.temp());
         self.line(&format!("{alone} = icmp eq i64 {count}, {marked_one}"));
         alone
     }
@@ -2268,8 +2299,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{gone} = call i1 @fen_owner_gone(ptr {block})"));
             return gone;
         }
-        let (count, fewer, gone) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{count} = load i64, ptr {block}{HEADER_ACCESS}"));
+        let (count, fewer, gone) = (self.owners(block), self.temp(), self.temp());
         self.line(&format!("{fewer} = add i64 {count}, -1"));
         self.line(&format!("store i64 {fewer}, ptr {block}{HEADER_ACCESS}"));
         self.line(&format!("{gone} = icmp eq i64 {fewer}, 0"));
@@ -2282,10 +2312,11 @@ impl Emit<'_, '_, '_> {
         if self.module.threads {
             return self.counted_retain_helper();
         }
+        let access = self.owners_access();
         self.module.add_helper(
             "fen_retain",
             format!(
-                "define internal void @fen_retain(ptr %block) #0 {{\nentry:\n  %count = load i64, ptr %block{HEADER_ACCESS}\n  %more = add i64 %count, 1\n  store i64 %more, ptr %block{HEADER_ACCESS}\n  ret void\n}}\n\n"
+                "define internal void @fen_retain(ptr %block) #0 {{\nentry:\n  %count = load i64, ptr %block{access}\n  %more = add i64 %count, 1\n  store i64 %more, ptr %block{HEADER_ACCESS}\n  ret void\n}}\n\n"
             ),
         );
     }
@@ -2296,10 +2327,11 @@ impl Emit<'_, '_, '_> {
         if self.module.threads {
             return self.counted_owner_gone_helper();
         }
+        let access = self.owners_access();
         self.module.add_helper(
             "fen_owner_gone",
             format!(
-                "define internal i1 @fen_owner_gone(ptr %block) #0 {{\nentry:\n  %count = load i64, ptr %block{HEADER_ACCESS}\n  %fewer = add i64 %count, -1\n  store i64 %fewer, ptr %block{HEADER_ACCESS}\n  %gone = icmp eq i64 %fewer, 0\n  ret i1 %gone\n}}\n\n"
+                "define internal i1 @fen_owner_gone(ptr %block) #0 {{\nentry:\n  %count = load i64, ptr %block{access}\n  %fewer = add i64 %count, -1\n  store i64 %fewer, ptr %block{HEADER_ACCESS}\n  %gone = icmp eq i64 %fewer, 0\n  ret i1 %gone\n}}\n\n"
             ),
         );
     }
@@ -3884,10 +3916,11 @@ impl Emit<'_, '_, '_> {
             self.when_made(borrowed, |emit| emit.retain(borrowed));
         }
         let result = self.temp();
+        let uncounted = if self.module.makes_an_error(callee)? { UNCOUNTED } else { "" };
         if ret == "void" {
-            self.line(&format!("call swiftcc void {target}({shown})"));
+            self.line(&format!("call swiftcc void {target}({shown}){uncounted}"));
         } else {
-            self.line(&format!("{result} = call swiftcc {ret} {target}({shown})"));
+            self.line(&format!("{result} = call swiftcc {ret} {target}({shown}){uncounted}"));
         }
         for (borrowed, kind) in &borrows_lent {
             self.when_made(borrowed, |emit| {
@@ -5804,6 +5837,7 @@ def main(stdout: Stdout):
             "every caller passes the failure flag clear",
             "a remainder by a positive number",
             "what a division takes isn't negative",
+            "a block that's held has an owner",
         ] {
             assert!(said.iter().any(|text| text.contains(proof)), "no check that {proof}: {said:?}");
         }
@@ -6862,6 +6896,43 @@ def main(stdout: Stdout):
         let defined = too_big.lines().find(|line| line.contains("@\"f_too_big\"(")).unwrap_or_default();
         assert!(defined.ends_with("#3 {"), "{defined}");
         assert!(too_big.contains("attributes #3 = { cold noinline "), "{too_big}");
+        Ok(())
+    }
+
+    /// What a function calls only when something has failed isn't counted when LLVM weighs whether to
+    /// inline the function, and what it calls otherwise is.
+    #[test]
+    fn a_call_only_a_failure_makes_is_not_counted() -> Result<(), String> {
+        let source = "def too_big(n: int) -> ParseError:\n    return ParseError(reason=f\"{n}\", line=0, column=0)\n\n\
+                      def half(n: int) -> int:\n    mut total = 0\n    for i in range(n):\n        total += i * n\n    return total\n\n\
+                      def checked(n: int) -> int fails ParseError:\n    if n > 9: fail too_big(n)\n    return half(n)\n\n\
+                      def main(stdout: Stdout) fails ParseError:\n    stdout.print(checked(3)?)\n";
+        let checked = text_of(source, "checked")?;
+        for (callee, counted) in
+            [("@\"f_too_big\"(", false), ("@fen_boxed_frame(", false), ("@\"f_half\"(", true)]
+        {
+            let call = checked.lines().find(|line| line.contains("call ") && line.contains(callee));
+            let call = call.ok_or_else(|| format!("no call of {callee} in {checked}"))?;
+            assert_eq!(!call.ends_with(UNCOUNTED), counted, "{call}");
+        }
+        Ok(())
+    }
+
+    /// LLVM is told that a block code holds has an owner, and only in a program without threads:
+    /// with them, the count read may be none, when it's others that hold the block.
+    #[test]
+    fn a_held_block_has_an_owner_in_a_program_without_threads() -> Result<(), String> {
+        let kept = "from std.concurrent import Crashed\n\ndef kept(names: list[str]) -> list[str]:\n    return names\n\n";
+        let alone = "def main(stdout: Stdout):\n    names = [\"a\"]\n    stdout.print(kept(names), names)\n";
+        let threads = "def main(stdout: Stdout) fails Crashed:\n    names = [\"a\"]\n    with launch(() => stdout.print(len(names)))?:\n        pass\n    stdout.print(kept(names), names)\n";
+        assert!(METADATA.contains("!14 = !{i64 1, i64 0}\n"), "every count but 0: {METADATA}");
+        for (main, told) in [(alone, true), (threads, false)] {
+            let source = format!("{kept}{main}");
+            let program = lowered(&source)?;
+            assert_eq!(!crate::parallel::uses_parallel(&program), told, "{:?}", program.not_lowered);
+            let text = text_of(&source, "kept")?;
+            assert_eq!(text.contains("!range !14, !noundef !1\n"), told, "{text}");
+        }
         Ok(())
     }
 

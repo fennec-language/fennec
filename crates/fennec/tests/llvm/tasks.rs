@@ -934,6 +934,46 @@ def main(stdout: Stdout):
     prints_with_nothing_left(&dir, &program, "refused 0\nrefused 20\nrefused 40\ndone\n", &["1", "8"])
 }
 
+/// `enumerate` and `zip` in a loop's header take one message at a time from an inbox, so each round
+/// can answer its message and a `break` leaves while the channel is open. They gathered every
+/// message first, so both loops waited for a close that comes after them.
+#[test]
+fn enumerate_and_zip_over_an_inbox_take_a_message_at_a_time() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("inbox_a_message_at_a_time")?;
+    let program = dir.join("inbox_a_message_at_a_time.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+def answer(inbox: Inbox[str], out: Sender[str]) fails Closed:
+    for at, word in enumerate(inbox):
+        out.send(f"{at} {word}")?
+    return
+
+def first_long(inbox: Inbox[str]) -> int?:
+    for n, word in zip(range(99), inbox):
+        if len(word) > 3: return n
+    return None
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with channel[str](size=1) as answers:
+        back = answers.sender()
+        with launch((inbox) => answer(inbox, out=back), inbox_size=1)? as to_task:
+            for word in ["ash", "kit", "vex"]:
+                to_task.send(word)?
+                stdout.print(answers.receive() else "nothing")
+    with channel[str](size=4) as words:
+        for word in ["ash", "kit", "raven", "vex"]: words.send(word)?
+        stdout.print(first_long(words.inbox()), words.receive())
+    return
+"#,
+    )?;
+    prints_with_nothing_left(&dir, &program, "0 ash\n1 kit\n2 vex\n2 vex\n", &["1", "4"])
+}
+
 /// A message a task reads with `for ... in inbox` stays its own while it makes other values: a
 /// struct's text and an enum case's text and list, checked with `==` after fifty other texts are
 /// made, where a text freed under it read as one of those. Fable's thread-crossing reproducer, and

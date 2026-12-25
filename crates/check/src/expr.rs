@@ -1866,7 +1866,10 @@ impl FnCx<'_> {
         kept: bool,
     ) -> (Type, Type) {
         let (elem, value, cond) = parts;
+        let gone_before = self.gone_through.len();
+        self.gone_through.extend(crate::stmt::paired_args(iter));
         let iter_ty = self.expr(iter);
+        self.gone_through.truncate(gone_before);
         let item = self.item_type(&iter_ty, iter.span);
         let before = self.snapshot();
         // One kept for later runs after this line, so it can't change what's around it.

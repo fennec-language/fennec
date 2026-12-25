@@ -571,6 +571,8 @@ impl FnCx<'_> {
         }
         let looped_before = self.looped_here.len();
         self.looped_here.extend(looped_here(iter));
+        let gone_before = self.gone_through.len();
+        self.gone_through.extend(paired_args(iter));
         let outer = crate::parallel::called_as_outer(iter);
         let parallel = self.parallel_over(iter);
         if outer && parallel.is_some() {
@@ -611,6 +613,7 @@ impl FnCx<'_> {
             self.item_type(&iter_ty, iter.span)
         };
         self.looped_here.truncate(looped_before);
+        self.gone_through.truncate(gone_before);
         // Asked before the loop's names are there: one can be the name of what's looped over.
         let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
         self.forget_changed_in(body);
@@ -1380,11 +1383,15 @@ pub(crate) fn items_loop(key: Option<&str>, value: Option<&str>, held: &Expr) ->
 /// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
 /// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
-    let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
+    if matches!(iter.kind, ExprKind::Try { .. }) { vec![iter.span] } else { paired_args(iter) }
+}
+
+/// Each argument of the `enumerate` or `zip` that `iter` is, by span.
+pub(crate) fn paired_args(iter: &Expr) -> Vec<Span> {
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
             args.iter().map(|arg| arg.value.span).collect()
         }
-        _ => wrapped(iter).into_iter().collect(),
+        _ => Vec::new(),
     }
 }

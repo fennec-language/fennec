@@ -1,0 +1,28 @@
+# `enumerate` and `zip` in a loop ask for one item at a time, of a type with an `iter` of its own
+# too, as the loop alone would: nothing past where the loop stops is made. Kept outside a loop, they
+# give the whole list.
+struct Countdown:
+    from_: int
+    stdout: Stdout
+
+    def iter(self) -> Iterator[int]:
+        for passed in range(self.from_):
+            self.stdout.print("made", self.from_ - passed)
+            yield self.from_ - passed
+        self.stdout.print("done")
+
+def main(stdout: Stdout):
+    count = Countdown(3, stdout=stdout)
+    for at, left in enumerate(count):
+        stdout.print(at, left)
+        if at == 1: break
+    for left, word in zip(count, ["three", "two"]):
+        stdout.print(left, word)
+    for word, left in zip(["three", "two"], count):
+        stdout.print(word, left)
+    stdout.print([left * at for at, left in enumerate(count)])
+    later = (left * at for at, left in enumerate(count))
+    stdout.print("nothing made yet")
+    for product in later:
+        stdout.print(product)
+    stdout.print(enumerate(count))

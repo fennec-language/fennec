@@ -635,10 +635,17 @@ impl<'a> Lowering<'a> {
         // What's asked for by position is a list: a generator is asked for its next.
         let (second_value, second_ty) = match self.ty(second)? {
             ty @ (Type::List(_) | Type::Iterator(..)) => (self.expr(second)?, ty),
-            Type::Named(_) => {
-                let listed = self.expr(&super::consumers::collected(second))?;
-                (listed, Type::List(Box::new(wanted.clone())))
-            }
+            // A type's own `iter` is asked for its next too, as a loop over the type asks it.
+            Type::Named(name) => match self.own_iter(&name) {
+                Some((function, given @ Type::Iterator(..))) => {
+                    let value = self.expr(second)?;
+                    let made = self.temporary(given.clone());
+                    self.emit(InstKind::Call { dest: Some(made), function, args: vec![value] }, second.span);
+                    (Operand::Local(made), given)
+                }
+                _ => self.gone_through(second, wanted)?,
+            },
+            Type::Table(_) => self.gone_through(second, wanted)?,
             _ => {
                 let value = self.expr(second)?;
                 self.as_list_of(value, wanted, second.span)?
@@ -679,6 +686,12 @@ impl<'a> Lowering<'a> {
         let dest = self.temporary(ty);
         self.emit(InstKind::Call { dest: Some(dest), function: key, args }, span);
         Ok(Operand::Local(dest))
+    }
+
+    /// The items of something a loop goes through, in a list, with that list's type.
+    fn gone_through(&mut self, items: &Expr, item: &Type) -> Lowered<(Operand, Type)> {
+        let listed = self.expr(&super::consumers::collected(items))?;
+        Ok((listed, Type::List(Box::new(item.clone()))))
     }
 
     /// The next item of `zip`'s second, leaving the loop when it has run out.

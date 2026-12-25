@@ -328,15 +328,29 @@ fn ways_out(body: &[Stmt], name: &str, mut used: bool) -> Result<bool, Span> {
 }
 
 /// Whether a statement reads `name` into something that goes somewhere. Throwing it away with
-/// `_ =` doesn't count.
+/// `_ =` doesn't count, unless a call is given it first, as in `_ = report(why)`.
 pub(crate) fn stmt_uses(stmt: &Stmt, name: &str) -> bool {
-    if let StmtKind::Assign { target: Expr { kind: ExprKind::Name(target), .. }, .. } = &stmt.kind
+    if let StmtKind::Assign { target: Expr { kind: ExprKind::Name(target), .. }, value, .. } = &stmt.kind
         && target.starts_with('_')
     {
-        return false;
+        return given_to_a_call(value, name);
     }
     let body = std::slice::from_ref(stmt);
     reads_in(&mut |look| fennec_syntax::read::in_stmts(body, look), name)
+}
+
+/// Whether `value` gives some call `name` or what's read from it. `str(why)` and its like only
+/// turn it into something else.
+fn given_to_a_call(value: &Expr, name: &str) -> bool {
+    let mut given = false;
+    fennec_syntax::read::in_expr(value, &mut |expr| {
+        if let ExprKind::Call { callee, args } = &expr.kind
+            && !matches!(&callee.kind, ExprKind::Name(called) if matches!(called.as_str(), "str" | "repr" | "len"))
+        {
+            given |= args.iter().any(|arg| uses(&arg.value, name));
+        }
+    });
+    given
 }
 
 /// Whether `value` reads `name` into something that goes somewhere.

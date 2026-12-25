@@ -561,7 +561,14 @@ impl<'k> Scope<'k> {
     /// imported with `as` becomes the name it stands for.
     fn qualified(&self, name: &mut String) {
         let replaced = match name.rsplit_once('.') {
-            Some((module, member)) => self.modules.contains_key(module).then(|| member.to_owned()),
+            Some((module, member)) if self.modules.contains_key(module) => Some(member.to_owned()),
+            // An error's case under `except`, `Shut.Stuck` or `physics.Shut.Stuck`: its type's name is
+            // replaced as it is alone.
+            Some((ty, case)) => {
+                let mut named = ty.to_owned();
+                self.qualified(&mut named);
+                (named != ty).then(|| format!("{named}.{case}"))
+            }
             None => self.renamed.get(name.as_str()).cloned(),
         };
         if let Some(replaced) = replaced {

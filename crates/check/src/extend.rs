@@ -3,7 +3,9 @@
 //! A generic type's extension names its parameters, `extend Box[T]:`, and a bound on one,
 //! `extend list[T: Eq]:`, makes its methods exist only where the type's arguments fit.
 
-use fennec_syntax::{Diagnostic, Extension, FnDef, Generic};
+use std::collections::BTreeMap;
+
+use fennec_syntax::{Diagnostic, Extension, FnDef, Generic, Item};
 
 use crate::program::{FnEntry, Program, unknown_type};
 use crate::types::Type;
@@ -171,8 +173,7 @@ pub(crate) const OTHER_RIGHT: &str = "@";
 /// if any. An operator may be defined again for another type on its right, as in `Mat4 * Mat4`
 /// and `Mat4 * Vec4`: the first has the operator's own key, and each other one's ends with the
 /// type it takes, `Mat4.*@Vec4`.
-#[must_use]
-pub fn method_key(owner: &str, method: &FnDef, first: Option<&FnDef>) -> String {
+pub(crate) fn method_key(owner: &str, method: &FnDef, first: Option<&FnDef>) -> String {
     let key = format!("{owner}.{}", method.name);
     match (first, operator_right(method)) {
         (Some(first), Some(other)) if operator_right(first).is_some_and(|right| right != other) => {
@@ -180,6 +181,40 @@ pub fn method_key(owner: &str, method: &FnDef, first: Option<&FnDef>) -> String 
         }
         _ => key,
     }
+}
+
+/// Every function and method in `items`, by the key the checker gives it, in the order they're
+/// written. A type's own methods count as before those of its extensions, wherever each is written,
+/// since the checker takes an extension once every type is known: an operator of an `extend` above
+/// its type, or in a file that comes first, is still the one defined again.
+#[must_use]
+pub fn keyed_functions(items: &[Item]) -> Vec<(String, &FnDef)> {
+    fn written(item: &Item) -> (&str, &[FnDef], bool) {
+        match item {
+            Item::Function(def) => ("", std::slice::from_ref(def), false),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => (&def.name, &def.methods, false),
+            Item::Extend(extension) => (&extension.name, &extension.methods, true),
+            _ => ("", &[], false),
+        }
+    }
+    // Only an operator's key depends on what came before it.
+    let mut first: BTreeMap<(&str, &str), &FnDef> = BTreeMap::new();
+    for extending in [false, true] {
+        for (owner, methods, _) in items.iter().map(written).filter(|(_, _, extends)| *extends == extending) {
+            for method in methods.iter().filter(|method| operator_right(method).is_some()) {
+                first.entry((owner, method.name.as_str())).or_insert(method);
+            }
+        }
+    }
+    items
+        .iter()
+        .map(written)
+        .flat_map(|(owner, methods, _)| methods.iter().map(move |method| (owner, method)))
+        .map(|(owner, method)| match owner {
+            "" => (method.name.clone(), method),
+            _ => (method_key(owner, method, first.get(&(owner, method.name.as_str())).copied()), method),
+        })
+        .collect()
 }
 
 /// The type an operator method takes on its right, as written, if it's an operator.

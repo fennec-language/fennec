@@ -50,6 +50,14 @@ grep -qx '  2:20  fennec_fuzz unittests src/main.rs' "$work/said" || fail "the l
 grep -E '^ *[0-9]+:[0-9]{2}  ' "$work/said" | head -n 1 | grep -qx ' 28:00  fennec tests/main.rs' \
   || fail "the slowest binary isn't first: $(cat "$work/said")"
 
+# Colored, as Cargo writes them in CI.
+cp "$work/coverage-said.txt" "$work/plain-said.txt"
+sed "s/     Running/$(printf '\033')[1m$(printf '\033')[92m     Running$(printf '\033')[0m/" "$work/plain-said.txt" > "$work/coverage-said.txt"
+timed || fail "a step whose lines are colored failed: $(cat "$work/said")"
+grep -E '^ *[0-9]+:[0-9]{2}  ' "$work/said" | head -n 1 | grep -qx ' 28:00  fennec tests/main.rs' \
+  || fail "a colored line's binary: $(cat "$work/said")"
+cp "$work/plain-said.txt" "$work/coverage-said.txt"
+
 echo 3601 > "$work/seconds.txt"
 timed
 [ $? -eq 1 ] || fail "a step past its time passed: $(cat "$work/said")"

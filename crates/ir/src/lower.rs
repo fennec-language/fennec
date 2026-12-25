@@ -80,15 +80,13 @@ fn lower_from(
 ) -> Program {
     let library = fennec_syntax::prelude_to_run().unwrap_or_default();
     let modules: Vec<&Module> = std::iter::once(module).chain(library).collect();
-    let functions = definitions(module);
+    let functions = fennec_check::keyed_functions(&module.items);
     // The library's functions the checker rewrote for this program stand in for its own.
     let rewritten = module.std_rewritten.iter().map(|(key, def)| (key.clone(), def));
-    let mut every: HashMap<String, &FnDef> =
-        library.iter().flat_map(definitions).chain(rewritten.clone()).collect();
+    let of_library = || library.iter().flat_map(|module| fennec_check::keyed_functions(&module.items));
+    let mut every: HashMap<String, &FnDef> = of_library().chain(rewritten.clone()).collect();
     every.extend(functions.iter().map(|(key, def)| (key.clone(), *def)));
-    let reachable_later: HashMap<String, &FnDef> = library
-        .iter()
-        .flat_map(definitions)
+    let reachable_later: HashMap<String, &FnDef> = of_library()
         .chain(rewritten)
         .filter(|(key, _)| !functions.iter().any(|(own, _)| own == key))
         .collect();
@@ -321,37 +319,6 @@ fn generic_types<'a>(modules: &[&'a Module]) -> HashMap<&'a str, &'a fennec_synt
             && !def.generics.is_empty()
         {
             found.insert(def.name.as_str(), def);
-        }
-    }
-    found
-}
-
-/// Every function and method in a module, by its key in the typed tree.
-fn definitions<'m>(module: &'m Module) -> Vec<(String, &'m FnDef)> {
-    let mut found = Vec::new();
-    // The first of each name a type has, as the checker keys a method defined again.
-    let mut first: HashMap<String, &'m FnDef> = HashMap::new();
-    let mut methods = |owner: &str, defs: &'m [FnDef]| -> Vec<String> {
-        defs.iter()
-            .map(|def| {
-                let plain = format!("{owner}.{}", def.name);
-                let key = fennec_check::method_key(owner, def, first.get(&plain).copied());
-                first.entry(plain).or_insert(def);
-                key
-            })
-            .collect()
-    };
-    for item in &module.items {
-        match item {
-            Item::Function(def) => found.push((def.name.clone(), def)),
-            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
-                found.extend(methods(&def.name, &def.methods).into_iter().zip(&def.methods));
-            }
-            Item::Extend(extension) => {
-                found
-                    .extend(methods(&extension.name, &extension.methods).into_iter().zip(&extension.methods));
-            }
-            _ => {}
         }
     }
     found

@@ -2,3 +2,12 @@
 
 def step(position: float, speed: float) -> float:
     return position + speed
+
+error Stuck:
+    Wall(at: float)
+    Mud
+
+def push(position: float) -> float fails Stuck:
+    if position > 9.0: fail .Wall(at=position)
+    if position < 0.0: fail .Mud
+    return position + 1.0

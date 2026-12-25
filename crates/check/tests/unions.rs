@@ -481,3 +481,90 @@ def main(stdout: Stdout):
     // A function where one of another shape goes isn't one to call.
     assert_eq!(helps(&program("stdout.print(run(total))")), [""]);
 }
+
+#[test]
+fn a_list_goes_where_a_union_does_by_a_name_with_its_type() {
+    let program = |lines: &str| {
+        format!(
+            "struct Node:\n    kids: list[int | str] | bool\n\ndef main(stdout: Stdout):\n    ones = [1]\n    table = {{\"a\": 1}}\n    {lines}\n    stdout.print(ones, table)\n"
+        )
+    };
+    let first = |named: &str| {
+        format!(
+            "what goes where a union does is one of its types: give this a name with that type first, as `{named} = ...`, and give that name here"
+        )
+    };
+    for (line, named) in [
+        ("kids: list[int | str] | bool = ones\n    stdout.print(kids)", "items: list[int | str]"),
+        ("kids: list[int | str] | bool = []\n    stdout.print(kids)", "items: list[int | str]"),
+        ("kids: (list[int?] | bool)? = ones\n    stdout.print(kids)", "items: list[int?]"),
+        ("stdout.print(Node(ones))", "items: list[int | str]"),
+        ("kids: set[int | str] | bool = {1}\n    stdout.print(kids)", "seen: set[int | str]"),
+        ("kids: dict[str, int | str] | bool = table\n    stdout.print(kids)", "rows: dict[str, int | str]"),
+        (
+            "mut kids: list[int | str] | bool = True\n    kids = ones\n    stdout.print(kids)",
+            "items: list[int | str]",
+        ),
+    ] {
+        assert_eq!(helps(&program(line)), [first(named)], "{line}");
+    }
+    // Following it is fine.
+    let named =
+        "items: list[int | str] = ones\n    kids: list[int | str] | bool = items\n    stdout.print(kids)";
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&program(named)), empty);
+    // Items of another type wouldn't go there by a name either, and with two lists which is meant
+    // can't be told.
+    for line in [
+        "kids: list[float | str] | bool = ones\n    stdout.print(kids)",
+        "kids: list[int | str] | list[int | bool] = ones\n    stdout.print(kids)",
+    ] {
+        assert_eq!(helps(&program(line)), [""], "{line}");
+    }
+    // Items that don't mix are said to, and nothing of where the list goes.
+    for line in [
+        "kids: list[int | str] | bool = [1, \"a\"]\n    stdout.print(kids)",
+        "mut kids: list[int | str] | bool = True\n    kids = [1, \"a\"]\n    stdout.print(kids)",
+        "stdout.print(Node([1, \"a\"]))",
+    ] {
+        assert_eq!(problems(&program(line)), ["this list mixes an int and a str @ [1, \"a\"]"], "{line}");
+    }
+}
+
+#[test]
+fn a_name_given_what_might_be_missing_holds_what_its_type_says() {
+    let program = |lines: &str| {
+        format!(
+            "def some() -> list[int]?:\n    return [1]\n\ndef pair() -> (int, str)?:\n    return (1, \"a\")\n\ndef main(stdout: Stdout):\n    {lines}\n"
+        )
+    };
+    let empty: [&str; 0] = [];
+    for line in [
+        "mut items: list[int | str]? = some()\n    if items is not None:\n        items.append(\"more\")\n    stdout.print(items)",
+        "mut both: (int?, str)? = pair()\n    if both is not None:\n        both = (None, \"b\")\n    stdout.print(both)",
+    ] {
+        assert_eq!(problems(&program(line)), empty, "{line}");
+    }
+    // So does one that's `None` on one side of an `if` and holds something on the other.
+    let either = "mut both: (int?, str)? = None\n    if some() is None:\n        both = pair()\n    else:\n        both = (1, \"b\")";
+    assert_eq!(problems(&program(&format!("{either}\n    stdout.print(both)"))), empty);
+    let line = format!("{either}\n    if both is not None:\n        stdout.print(both[0] + 1)");
+    assert_eq!(problems(&program(&line)), ["this might be None @ both[0]"]);
+    let line = "both: (int?, str)? = pair()\n    if both is not None:\n        stdout.print(both[0] + 1)";
+    assert_eq!(problems(&program(line)), ["this might be None @ both[0]"]);
+}
+
+#[test]
+fn a_tuple_passed_with_ref_can_come_back_with_any_of_its_types() {
+    let program = |lines: &str| {
+        format!(
+            "def put(ref into: (int, int | str)):\n    into = (1, \"text\")\n\ndef main(stdout: Stdout):\n    mut both: (int, int | str) = (1, 2)\n    {lines}\n"
+        )
+    };
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(&program("both = (1, 3)\n    stdout.print(both[1] + 1)")), empty);
+    assert_eq!(
+        problems(&program("put(ref both)\n    stdout.print(both[1] + 1)")),
+        ["can't use `+` on an int | str and an int @ both[1] + 1"]
+    );
+}

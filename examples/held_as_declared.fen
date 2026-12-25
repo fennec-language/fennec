@@ -1,0 +1,114 @@
+# A name declared with a wide type and given a value of a narrower one holds what its type says when
+# what it's given might be missing: a `list[int]?` where a `list[int | str]?` goes might still be
+# `None`, so nothing more is known of it. A tuple knows what each of its items is, and one that's an
+# `int | str` where an `int | str | float` goes is one of the three.
+
+struct Dot:
+    x: int
+
+struct Row:
+    label: str | int
+    pair: (int | str, str)
+
+def numbers(n: int) -> list[int]?:
+    return [n, n + 1] if n > 0 else None
+
+def named(n: int) -> dict[str, int]?:
+    return {f"at {n}": n} if n > 0 else None
+
+def pair(n: int) -> (int, str)?:
+    return (n, f"number {n}") if n > 0 else None
+
+def dots(n: int) -> array[Dot, 2]?:
+    return [Dot(n), Dot(n + 1)] if n > 0 else None
+
+def deep(n: int) -> list[(int, list[Dot])]?:
+    return [(n, [Dot(n)])] if n > 0 else None
+
+def either(n: int) -> int | str:
+    if n > 1: return n
+    return f"low {n}"
+
+def mixed(n: int) -> (int | str, str):
+    return either(n), "b"
+
+def might_be_missing(stdout: Stdout, n: int):
+    mut items: list[int | str]? = numbers(n)
+    stdout.print(items)
+    if items is not None:
+        items.append("more")
+        stdout.print(items, items[0])
+    items = numbers(n + 1)
+    stdout.print(items, items is None)
+    optionals: list[int?]? = numbers(n)
+    table: dict[str, int | str]? = named(n)
+    both: (int?, str | bool)? = pair(n)
+    held: array[Dot | int, 2]? = dots(n)
+    far: list[(int?, list[Dot?])]? = deep(n)
+    stdout.print(optionals, table, both, held, far)
+    if both is not None:
+        first, second = both
+        stdout.print(first, second)
+    if table is not None and held is not None:
+        stdout.print(len(table), held[1])
+
+# After an `if`, a name holds what any of its ways left there.
+def on_either_way(stdout: Stdout, n: int):
+    mut thing: (int | str | Dot)? = None
+    if n > 0:
+        thing = either(n)
+        stdout.print(thing)
+    stdout.print(thing)
+    if thing is not None and thing is str:
+        stdout.print("text", thing.upper())
+    mut both: (int?, str | Dot)? = (n, "first")
+    if n == 1:
+        both = None
+    elif n == 2:
+        both = (n, "second")
+    stdout.print(both)
+    if both is not None:
+        first = both[0]
+        stdout.print(first)
+    mut last: (int | str | bool, int?)? = None
+    for at in range(n):
+        stdout.print(last)
+        last = (either(at), at)
+    stdout.print(last)
+
+def one_of_more(stdout: Stdout, n: int):
+    wide: (int | str | float, str?) = mixed(n)
+    stdout.print(wide, wide[1])
+    first = wide[0]
+    if first is int:
+        stdout.print("a whole number", first + 1)
+    elif first is str:
+        stdout.print("text", first.upper())
+    row = Row(label=n, pair=mixed(n))
+    kept = row.pair
+    wider: (int | str | Dot, str) = kept
+    nested: ((int | str | bool, str), int) = (row.pair, n)
+    rows: list[(int | str, str)] = [kept, (n, "own")]
+    last = rows[1]
+    widest: (int | str | float | bool, str?) = last
+    stdout.print(wider, nested, widest)
+    stdout.print(wider == (n, "b"), nested[0][0], widest[0])
+
+def renamed(ref into: (int, int | str), n: int):
+    into = (n, f"number {n}")
+
+# Nor is anything known of a tuple after a call that could give it another.
+def given_by_ref(stdout: Stdout, n: int):
+    mut both: (int, int | str) = (n, n + 1)
+    stdout.print(both[1])
+    renamed(ref both, n)
+    stdout.print(both[1])
+    kept = both
+    stdout.print(kept, kept[1])
+
+def main(stdout: Stdout):
+    for n in range(3):
+        might_be_missing(stdout, n)
+        one_of_more(stdout, n)
+        on_either_way(stdout, n)
+        given_by_ref(stdout, n)

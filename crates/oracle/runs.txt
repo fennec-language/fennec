@@ -101,6 +101,7 @@ generic_cases_shown.fen
 generic_methods.fen
 generic_pairs_saved.fen
 graph.fen
+held_as_declared.fen
 held_twice.fen
 hello.fen
 http_expect.fen

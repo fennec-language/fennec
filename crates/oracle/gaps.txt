@@ -3,3 +3,4 @@
 # list, so an example it can't run comes in only with a line here, and one that comes to run is
 # taken off for runs.txt. `fennec-oracle coverage` names them as gaps to build.
 fields_of_types.fen | calling `fields`
+generators_left_early.fen | a generator let go of inside a `with` block

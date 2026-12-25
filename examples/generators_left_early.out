@@ -1,0 +1,110 @@
+take counted
+0 10
+1 20
+give back counted
+take left
+take right
+10 10
+20 20
+give back right
+give back left
+take built on
+10 and 10
+give back built on
+take to the end
+10 and 10
+20 and 20
+30 and 30
+no more to the end
+give back to the end
+take taken by a call
+give back taken by a call
+10
+not started
+take summed
+no more summed
+give back summed
+take listed
+no more listed
+give back listed
+60 [11, 21, 31]
+take named
+10
+20
+give back named
+take any
+give back any
+True
+take zero
+after zero
+give back zero
+[3]
+take zero
+only 3
+give back zero
+take one
+give back one
+[1]
+take one
+only 1
+give back one
+neither
+[2]
+only 2
+open good
+close good
+found good row 1
+open good
+ran out good
+close good
+found None
+open good
+good row 0
+good row 1
+good row 2
+close good
+after the loop 3
+got 3
+open bad
+close bad
+failed Late(why="closing bad")
+open bad
+ran out bad
+close bad
+failed Late(why="closing bad")
+open bad
+bad row 0
+bad row 1
+bad row 2
+close bad
+failed Late(why="closing bad")
+open good
+good row 0
+close good
+failed Bad(n=1)
+open bad
+bad row 0
+close bad
+failed Bad(n=1)
+take outer
+take inner 1
+["1", "5"]
+give back inner 1
+take inner 2
+["2", "5"]
+give back inner 2
+give back outer
+left early 2
+2
+take outer
+take inner 1
+text 0 ["1", "4"]
+give back inner 1
+take inner 2
+text 1 ["2", "4"]
+give back inner 2
+take inner 3
+text 2 ["3", "4"]
+give back inner 3
+give back outer
+failed Bad(n=3)

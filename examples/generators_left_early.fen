@@ -1,0 +1,155 @@
+# What a generator holds open in a `with` is given back when the loop over it ends: when it runs out, at a
+# `break`, a `return` or a failure, and through a `zip`, an `enumerate` or another generator built on it.
+
+error Bad:
+    n: int
+
+error Late:
+    why: str
+
+def opened(stdout: Stdout, name: str) -> with str fails Late:
+    stdout.print("open", name)
+    lend name
+    stdout.print("close", name)
+    if name == "bad": fail Late(f"closing {name}")
+
+def held(stdout: Stdout, name: str) -> with list[int]:
+    stdout.print("take", name)
+    lend [1, 2, 3] except:
+        stdout.print("crash or failure in", name)
+    stdout.print("give back", name)
+
+def rows(stdout: Stdout, name: str, count: int) -> Iterator[(str, int)] fails Late:
+    with opened(stdout, name)? as text:
+        for at in range(count):
+            yield (f"{text} row {at}", at)
+        stdout.print("ran out", name)
+
+def nested(stdout: Stdout, count: int) -> Iterator[list[str]]:
+    with held(stdout, "outer") as outer:
+        for item in outer:
+            with held(stdout, f"inner {item}") as inner:
+                yield [f"{item}", f"{len(inner) + count}"]
+
+def failing(n: int) -> Iterator[str] fails Bad:
+    for at in range(10):
+        if at == n: fail Bad(at)
+        yield f"text {at}"
+
+def first_long(stdout: Stdout, name: str, least: int) -> str? fails Late:
+    for text, at in rows(stdout, name, 5)?:
+        if at >= least: return text
+    return None
+
+def stopped(stdout: Stdout, name: str) -> int fails Late:
+    mut seen = 0
+    for text, at in rows(stdout, name, 5)?:
+        stdout.print(text)
+        seen += at
+        if at == 2: break
+    stdout.print("after the loop", seen)
+    return seen
+
+def fails_inside(stdout: Stdout, name: str) -> int fails Bad | Late:
+    for text, at in rows(stdout, name, 5)?:
+        if at == 1: fail Bad(at)
+        stdout.print(text)
+    return 0
+
+def kept(stdout: Stdout) -> int:
+    every = nested(stdout, 2)
+    mut count = 0
+    for each in every:
+        stdout.print(each)
+        count += 1
+        if count == 2: break
+    stdout.print("left early", count)
+    return count
+
+def pairs(stdout: Stdout) -> int fails Bad:
+    mut total = 0
+    for text, inner in zip(failing(3)?, nested(stdout, 1)):
+        stdout.print(text, inner)
+        total += len(text) + len(inner)
+    return total
+
+def tens(stdout: Stdout, name: str) -> Iterator[int]:
+    with held(stdout, name) as items:
+        for item in items:
+            yield item * 10
+        stdout.print("no more", name)
+
+def twice(source: Iterator[int]) -> Iterator[str]:
+    for item in source:
+        yield f"{item} and {item}"
+
+def chosen(stdout: Stdout, n: int) -> Iterator[int]:
+    if n == 0:
+        with held(stdout, "zero") as items:
+            yield len(items)
+            stdout.print("after zero")
+    else:
+        match n:
+            case 1:
+                with held(stdout, "one") as items:
+                    yield items[0]
+            case _:
+                yield n
+                stdout.print("neither")
+
+def first_of(source: Iterator[int]) -> int:
+    for item in source:
+        return item
+    return -1
+
+def left_every_way(stdout: Stdout):
+    for at, item in enumerate(tens(stdout, "counted")):
+        stdout.print(at, item)
+        if at == 1: break
+    for left, right in zip(tens(stdout, "left"), tens(stdout, "right")):
+        stdout.print(left, right)
+        if left == 20: break
+    for text in twice(tens(stdout, "built on")):
+        stdout.print(text)
+        break
+    for text in twice(tens(stdout, "to the end")):
+        stdout.print(text)
+    stdout.print(first_of(tens(stdout, "taken by a call")))
+    named = tens(stdout, "named")
+    stdout.print("not started")
+    stdout.print(sum(tens(stdout, "summed")), list(item + 1 for item in tens(stdout, "listed")))
+    for item in named:
+        stdout.print(item)
+        if item == 10: continue
+        break
+    never = tens(stdout, "never")
+    stdout.print(any(item > 10 for item in tens(stdout, "any")))
+    for n in range(3):
+        stdout.print(list(chosen(stdout, n)))
+        for item in chosen(stdout, n):
+            stdout.print("only", item)
+            break
+    _ = never
+
+def main(stdout: Stdout):
+    left_every_way(stdout)
+    for name in ["good", "bad"]:
+        for least in [1, 9]:
+            found = first_long(stdout, name, least) except why:
+                stdout.print("failed", why)
+                continue
+            stdout.print("found", found)
+        got = stopped(stdout, name) except why:
+            stdout.print("failed", why)
+            continue
+        stdout.print("got", got)
+    for name in ["good", "bad"]:
+        n = fails_inside(stdout, name) except why:
+            stdout.print("failed", why)
+            continue
+        stdout.print(n)
+    stdout.print(kept(stdout))
+    total = pairs(stdout) except why:
+        stdout.print("failed", why)
+        return
+    stdout.print(total)

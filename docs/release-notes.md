@@ -4,6 +4,10 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **A generator can end in a `with` block whose last line is only run,** as `with opened(path) as file:` with a `yield` in it and then `out.print("done")`. The compiler stopped with an internal error.
+- **A pair passed with `ref` is read as what the function left in it.** After `mut pair: (int, int | str) = (1, 2)` and `rename(ref pair)`, which puts a `str` there, `pair[1]` was still read as an `int`: the program printed nonsense or crashed.
+- **What might be missing can be given to a name declared with a wider type:** `items: list[int | str]? = found()`, where `found` gives a `list[int]?`, passed the check and then didn't build. Nor did a dict or a tuple given like that, or a tuple with an `int | str` in it given to a name whose type says `int | str | float` there, or a `(str | int)?` that an `if` leaves `None` on one side and gives a `str` on the other.
+- **A list given where a `list[int | str] | bool` goes is told what to do:** give it a name declared `list[int | str]` first. The error said to do what was written already, and spoke of a `list[value]`.
 - **`std.math` has `atan2`, `atan`, `asin`, `hypot`, `log2` and `log10`.** `math.atan2(to.y - at.y, to.x - at.x)` is the angle from one place to another. Each takes a `float` or an `f32`, as `Vec3`'s parts are, and so do `tan`, `exp`, `log`, `floor`, `ceil` and `round`, which took only a `float`.
 - **`floor`, `ceil` and `round` of an `int` build.** `math.floor(n)` passed the check, then the compiler couldn't build it.
 - **A file saved with Windows line endings reads the same as any other.** Text in `"""`s held a `\r` at each line's end, so a program printed something else when saved on Windows, and one with an empty line in such a text was refused as indented too little. `fennec fmt` writes `\n` there too.

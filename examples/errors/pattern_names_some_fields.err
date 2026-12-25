@@ -1,0 +1,7 @@
+error: a pattern names every field it matches, or none of them
+ --> examples/errors/pattern_names_some_fields.fen:8:33
+  |
+8 |         case .Walk(steps=count, north):
+  |                                 ^^^^^
+  |
+  = help: name this one too, as `north=north`

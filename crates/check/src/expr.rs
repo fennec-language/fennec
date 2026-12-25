@@ -1822,6 +1822,10 @@ impl FnCx<'_> {
         }
         let help = if self.has_method(ty, name) {
             format!("`{name}` is a method: call it, as `.{name}()`")
+        } else if matches!(ty, Type::Union(members) if members.len() == having.len()) {
+            format!(
+                "each of its types has `.{name}`, and it's read from one at a time: use a `match` with a case for each, or give each a method that gives it, which the union then has too"
+            )
         } else if let [first, rest @ ..] = having.as_slice() {
             let (which, has) = match (rest, having.split_last()) {
                 ([], _) | (_, None) => (first.clone(), "has"),
@@ -1829,8 +1833,7 @@ impl FnCx<'_> {
             };
             match object {
                 Some(object) => {
-                    let member = first.trim_matches('`');
-                    let named = named_first(object, member);
+                    let named = named_first(object, &[first.trim_matches('`').to_owned()], true);
                     format!("only {which} {has} `.{name}`: {named} and read `.{name}` there")
                 }
                 None => format!(
@@ -2642,8 +2645,9 @@ fn swallows_failure(written: Span, inner: &Type) -> Diagnostic {
 }
 
 /// How to tell which type of a union what's `held` is: `is` follows a name and the fields read from
-/// one, as `room.thing`, and anything else, as `rooms[0].thing`, is given a name to ask about.
-pub(crate) fn named_first(held: &Expr, member: &str) -> String {
+/// one, as `room.thing`, and anything else, as `rooms[0].thing`, is given a name to ask about. It's
+/// asked whether it's the one in `members`, or when it isn't `one_of` them, whether it's none.
+pub(crate) fn named_first(held: &Expr, members: &[String], one_of: bool) -> String {
     let last = match &held.kind {
         ExprKind::Attr { name, .. } => name.as_str(),
         _ => "held",
@@ -2654,10 +2658,14 @@ pub(crate) fn named_first(held: &Expr, member: &str) -> String {
         None => (format!("give it a name first, as `{last} = {whole}`, then "), last),
     };
     // `is` can't ask for one that takes types in brackets.
-    match member.split_once('[') {
-        Some((owner, _)) => format!("{first}ask with `match {asked}:` and `case {owner}():`"),
-        None => format!("{first}ask `if {asked} is {member}:`"),
+    if let [member] = members
+        && let Some((owner, _)) = member.split_once('[')
+    {
+        return format!("{first}ask with `match {asked}:` and `case {owner}():`");
     }
+    let is = if one_of { "is" } else { "is not" };
+    let asks: Vec<String> = members.iter().map(|member| format!("{asked} {is} {member}")).collect();
+    format!("{first}ask `if {}:`", asks.join(" and "))
 }
 
 /// Puts each name that `written` would give a value, if it were a `case`, in `names`, and says

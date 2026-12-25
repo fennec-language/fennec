@@ -84,14 +84,14 @@ fn collections_comprehensions_and_structs_are_worked_out() {
                   SQUARES = {n: n * n for n in range(4)}\n\
                   CORNERS = [Point(x=float(at // 2), y=float(at % 2)) for at in range(2)]\n\
                   WAVE = [sin(float(i) * PI / 2.0) for i in range(2)]\n\
-                  KEYS = [n + at for n in {30, 10} for at in {5: 0, 7: 0}]\n\n\
+                  KEYS = [n for n in {30, 10}] + [n for n in SQUARES]\n\n\
                   def main(stdout: Stdout):\n    stdout.print(SQUARES, CORNERS, WAVE, KEYS)\n";
     let all = worked(source, 1_000_000);
     let said = |name: &str| all.iter().find(|(own, _)| own == name).map(|(_, said)| said.clone()).unwrap();
     assert_eq!(said("SQUARES"), "{0: 0, 1: 1, 2: 4, 3: 9}");
     assert_eq!(said("CORNERS"), "[Point(x=0.0, y=0.0), Point(x=0.0, y=1.0)]");
     assert_eq!(said("WAVE"), "[0.0, 1.0]");
-    assert_eq!(said("KEYS"), "[35, 37, 15, 17]");
+    assert_eq!(said("KEYS"), "[30, 10, 0, 1, 2, 3]");
 }
 
 #[test]

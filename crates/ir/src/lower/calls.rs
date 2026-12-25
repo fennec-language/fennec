@@ -250,7 +250,7 @@ impl Lowering<'_> {
     /// The local a field changed in place is reached from, when reading the field after the
     /// arguments can't be told apart from reading it first: it's fields of a local all the way,
     /// none of them a `shared` value's, so reading it can't fail and nothing else holds it. A union
-    /// remade as the narrower one a `ref` parameter takes isn't: it's read by which type it holds.
+    /// or a tuple remade as the narrower one a `ref` parameter takes isn't: that's more than a read.
     fn read_after_arguments(&self, object: &Expr, given_to: Option<&Type>) -> Option<LocalId> {
         let (root, path) = super::lists::field_path_of(object)?;
         if path.is_empty() {
@@ -266,8 +266,10 @@ impl Lowering<'_> {
             let fields = self.struct_fields(owner).ok()?;
             ty = fields.into_iter().find(|(name, _)| name == field)?.1;
         }
-        let remade =
-            matches!((&ty, given_to), (Type::Union(_), Some(taken @ Type::Union(_))) if ty != *taken);
+        let remade = given_to.is_some_and(|taken| match (&ty, taken) {
+            (Type::Union(_), Type::Union(_)) | (Type::Tuple(_), Type::Tuple(_)) => ty != *taken,
+            _ => false,
+        });
         (!remade && !matches!(ty, Type::Optional(_))).then_some(local)
     }
 
@@ -1336,9 +1338,12 @@ impl Lowering<'_> {
                 true
             }
             // Held as something wider than what the parameter takes, as an `int | str | Dot` known
-            // not to be a `Dot` is: it's remade as that, and as what it was after the call.
-            (Some(taken), _)
-                if read.as_ref().is_some_and(|read| matches!(read, Type::Union(_)) || read != taken) =>
+            // not to be a `Dot` is, or a tuple with one in it: it's remade as that, and as what it was
+            // after the call.
+            (Some(taken), held)
+                if read.as_ref().is_some_and(|read| {
+                    matches!(read, Type::Union(_)) || matches!(held, Type::Tuple(_)) || read != taken
+                }) =>
             {
                 let read = self.read_steps(place.local, &place.steps, expr.span)?;
                 let known = self.narrowed(read, expr)?;

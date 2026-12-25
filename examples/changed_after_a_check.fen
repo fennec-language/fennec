@@ -49,6 +49,11 @@ def add_all(ref total: int, ref thing: int | str, amount: int):
     else:
         thing += "+"
 
+def trade[T](ref place: T, other: T) -> T:
+    before = place
+    place = other
+    return before
+
 def next_of(ref left: list[int]) -> int:
     left.append(len(left) * 2)
     return left[-1]
@@ -106,3 +111,10 @@ def main(stdout: Stdout):
         found = ("four", 4)
         drop(ref found)
     stdout.print(found)
+
+    # A pair known to hold a `str`, where its type says `str | Coin`.
+    mut pair: (str | Coin, list[int]) = ("first", [1])
+    was = trade(ref pair, ("second", [2, 3]))
+    stdout.print(was, pair)
+    pair = (Coin(8), [4])
+    stdout.print(pair)

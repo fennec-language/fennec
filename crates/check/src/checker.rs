@@ -127,6 +127,47 @@ fn inside_an_arrow(def: &FnDef, span: Span) -> bool {
     inside
 }
 
+/// Where the failure a name holds is made, for each of `ends` that ends a name given its value
+/// once: `?` goes there, and once, and not after each use of the name.
+fn made_where(def: &FnDef, ends: &[u32]) -> BTreeMap<u32, u32> {
+    let mut names = Vec::new();
+    fennec_syntax::read::in_function(def, &mut |expr| {
+        if let ExprKind::Name(name) = &expr.kind
+            && ends.contains(&expr.span.end)
+        {
+            names.push((expr.span.end, name.as_str()));
+        }
+    });
+    let mut found = BTreeMap::new();
+    for (end, name) in names {
+        let mut given = Vec::new();
+        given_in(&def.body, name, &mut given);
+        if let [once] = given.as_slice() {
+            found.insert(end, *once);
+        }
+    }
+    found
+}
+
+/// The end of each value a body gives `name`, its blocks included.
+fn given_in(body: &[Stmt], name: &str, found: &mut Vec<u32>) {
+    let is_it = |target: &Expr| matches!(&target.kind, ExprKind::Name(named) if named == name);
+    for stmt in body {
+        match &stmt.kind {
+            StmtKind::Assign { target, value, .. } if is_it(target) => found.push(value.span.end),
+            StmtKind::With { value, names, lock: false, .. }
+                if names.iter().any(|with| with.name == name) =>
+            {
+                found.push(value.span.end);
+            }
+            _ => {}
+        }
+        for block in fennec_syntax::read::blocks_under(stmt) {
+            given_in(block, name, found);
+        }
+    }
+}
+
 /// What holds no span.
 macro_rules! no_spans {
     ($($ty:ty),* $(,)?) => {
@@ -1893,6 +1934,7 @@ impl Checker {
             }
             let needs_fails = def.fails.is_none() && def.name != "main";
             let unused = self.unused_failures.contains(&(span.start, span.end));
+            let made = made_where(def, &failing);
             if let Some(diagnostic) = self.diagnostics.get_mut(at) {
                 // A statement whose value nothing uses keeps it unused, as `_ = risky(3)?`.
                 if unused {
@@ -1900,6 +1942,7 @@ impl Checker {
                     diagnostic.fixes.push(fennec_syntax::Edit { span: start, text: "_ = ".to_owned() });
                 }
                 for end in failing {
+                    let end = made.get(&end).copied().unwrap_or(end);
                     let end = Span { start: end, end };
                     diagnostic.fixes.push(fennec_syntax::Edit { span: end, text: "?".to_owned() });
                 }
@@ -2575,17 +2618,22 @@ fn main_ends_on_a_value(def: &FnDef) -> Diagnostic {
     })
 }
 
-/// The line a body ends on, or each block's where the last line holds blocks, as a `match` does.
+/// The line a body ends on, or what the block of a `with` or each case of a `match` there ends on.
+/// An `except` block's last line is its call's value, so the call's line is the one.
 fn last_lines<'b>(body: &'b [Stmt], found: &mut Vec<&'b Stmt>) {
     let Some(last) = body.last() else { return };
-    let before = found.len();
-    for block in
-        fennec_syntax::read::blocks_under(last).into_iter().chain(fennec_syntax::read::line_cases(last))
-    {
-        last_lines(block, found);
-    }
-    if found.len() == before {
+    let blocks = match &last.kind {
+        StmtKind::With { body, .. } => vec![body.as_slice()],
+        StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. }) => {
+            arms.iter().map(|arm| arm.body.as_slice()).collect()
+        }
+        _ => vec![],
+    };
+    if blocks.is_empty() {
         found.push(last);
+    }
+    for block in blocks {
+        last_lines(block, found);
     }
 }
 

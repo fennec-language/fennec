@@ -1431,8 +1431,13 @@ impl FnCx<'_> {
             self.error(mismatch(&format!("how many digits `{name}` keeps"), &Type::Int, digits, span));
         }
         if !number {
-            let message = format!("`{name}` takes a number, but this is {}", a(&first));
-            let help = if first == Type::Str {
+            // An f32 or a u8 is a number, so what's said is the two kinds that go here.
+            let sized = matches!(self.checker.settled(&first), Type::Sized(_));
+            let takes = if sized { "a float or an int" } else { "a number" };
+            let message = format!("`{name}` takes {takes}, but this is {}", a(&first));
+            let help = if sized {
+                format!("make it a float first, as `{name}(float(x))`")
+            } else if first == Type::Str {
                 format!("read the text as a number with `float.parse`, as `{name}(float.parse(text)?)`")
             } else {
                 format!("pass a number, as `{name}(2.5)`")

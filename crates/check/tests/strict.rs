@@ -252,6 +252,13 @@ fn builtins_check_what_they_are_given() {
             "how many digits `round` keeps should be an int, but this is a str @ round(1.5, \"a\")",
         ]
     );
+    // An f32 or a u8 is a number: it was told to pass one.
+    for (made, call, ty) in [("f32(1.5)", "round", "an f32"), ("u8(3)", "round", "a u8")] {
+        assert_eq!(
+            in_main(&format!("small = {made}\nstdout.print({call}(small))")),
+            [format!("`{call}` takes a float or an int, but this is {ty} @ {call}(small)")]
+        );
+    }
     assert_eq!(
         in_main("stdout.print(copy(1, n=2))"),
         ["`copy` with fields copies a struct, but this is an int @ 1"]

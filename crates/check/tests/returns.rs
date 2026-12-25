@@ -859,6 +859,12 @@ fn a_last_line_that_gives_a_value_by_chance_is_told_how_to_drop_it() {
         assert_eq!(fixed, program.replace("len(", "_ = len("));
         assert_eq!(problems_as_written(&fixed), Vec::<String>::new(), "{fixed}");
     }
+    // An `except` block's last line is its call's value, and the call's line gets the one `_ = `.
+    let risky = "def risky(n: int) -> int fails InvalidValue:\n    if n > 1:\n        fail InvalidValue(\"many\")\n    return n\n\n";
+    let program = format!(
+        "{risky}def main():\n    risky(1) except why:\n        assert why is InvalidValue\n        0\n"
+    );
+    assert_eq!(fixed(&program), program.replace("    risky(1)", "    _ = risky(1)"));
 }
 
 /// The help on each problem of a program exactly as it's written.

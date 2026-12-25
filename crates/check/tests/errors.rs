@@ -1907,3 +1907,14 @@ fn a_template_that_mixes_types_is_said_to_be_one() {
     let inside = problems(&program("stdout.prnt(t\"{1} and {nme}\")"));
     assert_eq!(inside.len(), 2, "{inside:?}");
 }
+
+/// The `?` for a name that holds what can fail goes where the name is given it, once. After each
+/// use of the name instead, the next round put one there too, and those at the uses were left with
+/// nothing to pass up.
+#[test]
+fn a_question_mark_goes_where_a_name_is_given_what_can_fail() {
+    let program = "struct Player:\n    name: str\n    level: int\n\ndef found(name: str) -> Player fails InvalidValue:\n    if name == \"\":\n        fail InvalidValue(\"nobody\")\n    return Player(name=name, level=3)\n\ndef told(name: str) -> str fails InvalidValue:\n    player = found(name)\n    if player.level < 5:\n        return player.name\n    return f\"{player.name}: {player.level}\"\n";
+    let mended = fixed(program);
+    assert_eq!(mended, program.replace("player = found(name)", "player = found(name)?"));
+    assert_eq!(problems(&mended), Vec::<String>::new());
+}

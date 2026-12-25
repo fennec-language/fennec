@@ -3183,3 +3183,57 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// A name given another dict in the body of a loop over it: the loop goes on over the one it
+/// started with, wherever in the body that happens.
+#[test]
+fn a_loop_goes_on_over_the_dict_it_started_with() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "given_another",
+        r#"def made(n: int) -> dict[str, int]:
+    return {f"key number {i} of {n}": i for i in range(n)}
+
+def main(stdout: Stdout):
+    mut held = made(4)
+    for turn in range(2):
+        for key in held:
+            stdout.print(turn, key)
+            if key.startswith("key number 1"): held = made(2)
+            elif len(held) == 2: held = made(6)
+        stdout.print(len(held))
+        for key, value in held.items():
+            if value == 1: held = made(3)
+            stdout.print(key, value)
+"#,
+    )?;
+    assert_eq!(
+        printed,
+        "\
+0 key number 0 of 4
+0 key number 1 of 4
+0 key number 2 of 4
+0 key number 3 of 4
+6
+key number 0 of 6 0
+key number 1 of 6 1
+key number 2 of 6 2
+key number 3 of 6 3
+key number 4 of 6 4
+key number 5 of 6 5
+1 key number 0 of 3
+1 key number 1 of 3
+1 key number 2 of 3
+6
+key number 0 of 6 0
+key number 1 of 6 1
+key number 2 of 6 2
+key number 3 of 6 3
+key number 4 of 6 4
+key number 5 of 6 5
+"
+    );
+    Ok(())
+}

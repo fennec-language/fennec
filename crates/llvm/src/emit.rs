@@ -6907,7 +6907,20 @@ def main(stdout: Stdout):
         assert!(frees(&more) < frees(&some) * 5 / 2, "{} and {}", frees(&some), frees(&more));
         let number = work(40, "0")?;
         assert!(number.contains("store i64 0, ptr %given.back\n"), "{number}");
+        assert!(number.contains(" = load i64, ptr %given.back\n"), "{number}");
         assert!(!work(4, "0")?.contains("left0"));
+        // A block made under a lock goes before the lock does, so a function that takes one lets go
+        // of all it holds at each return.
+        let step = |at| format!("    v{at} = part({at})\n    if len(v{at}) > 3: return 0\n");
+        let steps = (0..40).map(step).collect::<Vec<_>>().concat();
+        let sum = (0..40).map(|at| format!("len(v{at})")).collect::<Vec<_>>().join(" + ");
+        let locked = format!(
+            "def part(n: int) -> list[int]:\n    return [n for _ in range(n % 3)]\n\n\
+             def work(scores: shared list[int]) -> int:\n{steps}    lock scores as ref held: held.append(1)\n    return {sum}\n\n\
+             def main(stdout: Stdout):\n    shared scores = [1]\n    stdout.print(work(scores))\n"
+        );
+        let locked = text_of(&locked, "work")?;
+        assert!(locked.contains("fennec_free_plain") && !locked.contains("left0"), "{locked}");
         Ok(())
     }
 

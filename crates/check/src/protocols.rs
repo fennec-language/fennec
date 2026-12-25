@@ -109,9 +109,6 @@ impl Program {
         if error && let Some(problem) = words_problem(type_name, method) {
             return Some(problem);
         }
-        if let Some(problem) = failing_problem(type_name, method) {
-            return Some(problem);
-        }
         match method.name.as_str() {
             "str" => str_problem(type_name, method),
             "[]mut" => mut_index_problem(type_name, method),
@@ -134,7 +131,10 @@ impl Program {
         let given_back = match (gives, &method.ret) {
             (Gives::Nothing, ret) => ret.is_none(),
             (Gives::Something, ret) => ret.is_some(),
-            (Gives::Named(name), Some(ty)) => self.is_written_as(ty, name),
+            // A generator can fail as it's looped over, but there's no `?` after `len(x)` or `a == b`.
+            (Gives::Named(name), Some(ty)) => {
+                self.is_written_as(ty, name) && (name == "Iterator" || method.fails.is_none())
+            }
             (Gives::Named(_), None) => false,
         };
         (!taken || !given_back).then(|| {
@@ -151,30 +151,6 @@ impl Program {
             _ => matches!(found, Type::Iterator(..)),
         })
     }
-}
-
-/// What's wrong with a protocol method that says it `fails`, where what calls it has no place for a
-/// `?` or an `except`: `sheet[at] = value`, printing it, `len(sheet)` or `sheet == other`. The
-/// failure would be lost there. An operator's value and an item read are ones a `?` can follow, and
-/// a generator can fail as it's looped over.
-fn failing_problem(type_name: &str, method: &FnDef) -> Option<Diagnostic> {
-    method.fails.as_ref()?;
-    let called = match method.name.as_str() {
-        "[]=" => "`held[at] = value`",
-        "str" => "printing one",
-        "len" => "`len(held)`",
-        "in" => "`item in held`",
-        "==" => "`held == other`",
-        "<" => "`held < other`",
-        "is_live" => "going through its positions",
-        "[]mut" => "`held[at] += 1`",
-        _ => return None,
-    };
-    let name = method.name.trim_end_matches("mut");
-    let message = format!("`{type_name}`'s `def {name}` can't fail: {called} has nowhere to handle it");
-    Some(Diagnostic::new(message, method.span).with_help(
-        "`assert` what has to hold here, or do what can fail in a method with a name of its own, called with `?`",
-    ))
 }
 
 /// What's wrong with an error's way of giving its words, if anything. They come from one place,

@@ -1105,36 +1105,6 @@ fn a_method_an_operator_calls_has_its_shape() {
     assert_eq!(problems(alias), Vec::<String>::new());
 }
 
-/// What calls these methods has no place for a `?` or an `except`, so one that said `fails` had its
-/// failure lost: `sheet["b"] = 4` that failed went on as if it hadn't. An operator's value, an item
-/// read and a generator's items can be followed by one.
-#[test]
-fn a_method_called_where_nothing_can_handle_a_failure_cant_fail() {
-    let of = |method: &str| {
-        problems(&format!(
-            "error Bad:\n    why: str\n\nstruct Pair:\n    a: int\n\n    {method}:\n        fail Bad(why='no')\n"
-        ))
-    };
-    for (method, name, called) in [
-        ("def []=(ref self, at: str, value: int) fails Bad", "[]=", "`held[at] = value`"),
-        ("def str(self) -> str fails Bad", "str", "printing one"),
-        ("def len(self) -> int fails Bad", "len", "`len(held)`"),
-        ("def in(self, item: int) -> bool fails Bad", "in", "`item in held`"),
-        ("def ==(self, other: Pair) -> bool fails Bad", "==", "`held == other`"),
-        ("def <(self, other: Pair) -> bool fails Bad", "<", "`held < other`"),
-    ] {
-        let said = format!("`Pair`'s `def {name}` can't fail: {called} has nowhere to handle it");
-        assert!(of(method).iter().any(|found| found.starts_with(&said)), "{method}: {:?}", of(method));
-    }
-    for method in [
-        "def [](self, at: str) -> int fails Bad",
-        "def +(self, other: Pair) -> Pair fails Bad",
-        "def iter(self) -> Iterator[int] fails Bad",
-    ] {
-        assert!(!of(method).iter().any(|found| found.contains("can't fail")), "{method}: {:?}", of(method));
-    }
-}
-
 #[test]
 fn a_types_own_equality_takes_its_own_type() {
     let text = "struct Pair:\n    a: int\n\n    def ==(self, other: Pair) -> bool:\n        return True\n\ndef main(stdout: Stdout):\n    stdout.print(Pair(a=1) != 2)\n";

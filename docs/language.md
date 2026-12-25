@@ -1521,7 +1521,6 @@ Write the block's value as its last line, `Settings()`. <!-- claim: write-block-
 `fennec fix` never adds a `return` inside such a block. <!-- claim: fennec-fix-never-adds-return -->
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. <!-- claim: len-builtin-like-sum-sorted -->
   `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. <!-- claim: len-x-calls-type-def -->
-  These can't fail, and neither can `def []=`, `def ==` or `def <`: where they're called there's no place for a `?` or an `except`. <!-- claim: these-cant-fail-and-neither -->
   `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`. <!-- claim: x-len-x-abs-value -->
 - A function a field holds is called as a method is: `button.on_click(3)`, where `on_click: (int) -> str` is a field of `Button`. <!-- claim: function-field-holds-called-as -->
   One that may be missing is `((int) -> str)?`, and is called once it's been checked, as `if button.on_hover is not None:`. <!-- claim: one-that-may-be-missing -->

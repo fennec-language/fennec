@@ -3663,8 +3663,8 @@ fn whats_changed_while_another_value_is_read_leaves_nothing() -> std::io::Result
 }
 
 /// A list in a dict in a locked value's field is changed where it is when what's added is worked
-/// out on the same line, as `held.rows[key].append(f"{n}")` does, and a failure after it still
-/// leaves the lock's value as it was.
+/// out on the same line, as `held.rows[key].append(f"{n}")` does, or by a function given the key or
+/// one that can fail, and a failure there still leaves the lock's value as it was.
 #[test]
 fn what_a_change_in_a_lock_adds_can_be_worked_out_on_its_line() -> std::io::Result<()> {
     if !ready() {
@@ -3678,6 +3678,8 @@ struct Tally:
     grid = [["x"], ["y"]]
     count = 0
 
+def label(at: int) -> str: return f"side {at}"
+
 def named(at: int) -> str fails Bad:
     if at % 10 == 9: fail Bad(at)
     return f"name {at}"
@@ -3686,9 +3688,10 @@ def note(tally: shared Tally, at: int) fails Bad:
     lock tally as ref held:
         held.count += 1
         held.rows.setdefault(at % 2, []).append(f"{at}")
-        held.rows[at % 2].append(str(at) + "!")
-        name = named(at)?
-        held.grid[at % 2].append(name.upper())
+        side = at % 2
+        held.rows[side].append(label(side))
+        held.rows[side].append(str(at) + "!")
+        held.grid[side].append(named(at)?)
 
 def main(stdout: Stdout):
     shared tally = Tally()
@@ -3699,7 +3702,10 @@ def main(stdout: Stdout):
         stdout.print(failed, held.count, [len(row) for row in held.rows.values()])
         stdout.print([len(row) for row in held.grid], held.rows[1][-3:])
 "#;
-    assert_eq!(printed_by("locked_line", source)?, "10 90 [100, 80]\n[51, 41] [\"95!\", \"97\", \"97!\"]\n");
+    assert_eq!(
+        printed_by("locked_line", source)?,
+        "10 90 [150, 120]\n[51, 41] [\"97\", \"side 1\", \"97!\"]\n"
+    );
     let counts = counts_of("locked_line_counts", source)?;
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())

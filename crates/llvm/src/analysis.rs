@@ -6567,13 +6567,13 @@ mod tests {
     }
 
     /// An `x` with a branch in it, an `if` or an `else` in the value or a `?`, puts the append in a
-    /// later block than the read, and the list is still taken out only for the append (#1871). An
-    /// `x` that changes the shelf on one of its ways keeps its own copy.
+    /// later block than the read, and the list is still taken out only for the append (#1871). After an
+    /// `x` that changes the shelf on one of its ways, the list is read again just before the append.
     #[test]
     fn a_field_through_a_dict_is_taken_when_whats_appended_branches() -> Result<(), String> {
         let go = "def go(ref shelf: Shelf, key: str, text: str, turn: int) fails Bad:\n    ";
         let bad = "error Bad:\n    turn: int\n\ndef tried(turn: int) -> str fails Bad:\n    if turn < 0: fail Bad(turn=turn)\n    return \"tried\"\n\n";
-        for (appended, taken) in [
+        for (appended, waits) in [
             ("text if turn > 1 else \"odd\"", true),
             ("tried(turn)?", true),
             ("shelf.named[key].items.get(0) else text", true),
@@ -6583,7 +6583,7 @@ mod tests {
         ] {
             let body = format!("{bad}{go}shelf.named[key].items.append({appended})\n");
             let found = field_taken(&body)?;
-            assert_eq!((found.0, found.1), (taken, taken), "{body}");
+            assert_eq!((found.0, found.1), (true, waits), "{body}");
         }
         Ok(())
     }

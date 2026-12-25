@@ -566,6 +566,69 @@ fn changing_through_a_place_copies_nothing_when_nothing_else_holds_it() -> std::
     Ok(())
 }
 
+/// `self.rows[at].append(self.next())`, where what's added changes the same struct, copies nothing:
+/// the list is read again after `self.next()`, just before it changes. And a change through a
+/// type's own `[]`, which copies what it gives, keeps what working out its value changed beside it.
+#[test]
+fn a_change_whose_value_changes_the_same_struct_copies_nothing_and_loses_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Unit:
+    tags: list[str]
+
+    def add(ref self, tag: str): self.tags.append(tag)
+
+struct Line:
+    cells: list[int]
+
+    def [](self, at: int) -> int: return self.cells[at]
+    def []=(ref self, at: int, value: int): self.cells[at] = value
+
+struct Grid:
+    lines: list[Line]
+
+    def [](self, at: int) -> Line: return self.lines[at]
+    def []=(ref self, at: int, value: Line): self.lines[at] = value
+
+struct Book:
+    rows: dict[int, list[str]]
+    units: list[Unit]
+    grid: Grid
+    count = 0
+
+    def next(ref self) -> str:
+        self.count += 1
+        return f"{self.count}"
+
+    def moved(ref self) -> int:
+        self.grid[0][0] += 10
+        return 1
+
+    def fill(ref self, at: int):
+        self.rows[at].append(self.next())
+        self.units[at].tags.append(self.next())
+        self.units[at].add(self.next())
+
+    def sum(ref self): self.grid[0][1] += self.moved()
+
+def main(stdout: Stdout):
+    mut book = Book({0: [], 1: []}, [Unit([]), Unit([])], Grid([Line([0, 0])]))
+    for turn in range(100): book.fill(turn % 2)
+    stdout.print([len(row) for row in book.rows.values()], [len(unit.tags) for unit in book.units])
+    stdout.print(book.rows[1][-1], book.units[1].tags[-2:])
+    for _ in range(100): book.sum()
+    stdout.print(book.grid)
+"#;
+    let filled = "[50, 50] [100, 100]\n298 [\"299\", \"300\"]\n";
+    let summed = format!("{filled}Grid(lines=[Line(cells=[1000, 100])])\n");
+    assert_eq!(printed_by("value_changes_struct", source)?, summed);
+    let source = source.replace("range(100): book.sum()", "range(0): book.sum()");
+    let counts = counts_of("value_changes_struct_counts", &source)?;
+    assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
 /// A failure that leaves a `ref` case from deep inside it, as a `?` in a `while`'s condition or
 /// after `and`, puts the case back with the case's own names, though a loop or a case inside
 /// names something the same: what the case holds, not what's in sight where the failure is.

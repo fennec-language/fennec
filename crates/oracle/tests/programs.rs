@@ -8016,3 +8016,52 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
         Ended::Unsupported("printing in two tasks at once, whose order hangs on time".to_owned())
     );
 }
+
+/// What's assigned through a type's own `[]` goes in the part as it is once the value is worked out,
+/// so what working it out changed in the same part stays, and stays too when it fails partway.
+#[test]
+fn a_part_read_through_a_types_own_index_keeps_what_its_value_changes() {
+    let types = "
+        error Bad:
+            at: int
+
+        struct Line:
+            cells: list[int]
+            note = ''
+
+            def [](self, at: int) -> int: return self.cells[at]
+            def []=(ref self, at: int, value: int): self.cells[at] = value
+
+        struct Grid:
+            lines: list[Line]
+
+            def [](self, at: int) -> Line: return self.lines[at]
+            def []=(ref self, at: int, value: Line): self.lines[at] = value
+
+        struct Book:
+            grid: Grid
+
+            def moved(ref self) -> int fails Bad:
+                self.grid[0][0] += 10
+                if self.grid[0][0] == 20: fail Bad(1)
+                return 1
+
+            def go(ref self) fails Bad:
+                LINE
+
+        def main(stdout: Stdout):
+            mut book = Book(Grid([Line([0, 0])]))
+            for _ in range(3): book.go() except Bad(_): pass
+            stdout.print(book.grid[0].cells, book.grid[0].note)
+        ";
+    for (line, wanted) in [
+        ("self.grid[0][1] += self.moved()?", "[30, 2] \n"),
+        ("self.grid[0][1] = self.moved()?", "[30, 1] \n"),
+        ("self.grid[0].cells[1] += self.moved()?", "[30, 2] \n"),
+        ("self.grid[0].cells[1] = self.moved()?", "[30, 1] \n"),
+        ("self.grid[0].note += str(self.moved()?)", "[30, 0] 11\n"),
+        ("self.grid[0].note = str(self.moved()?)", "[30, 0] 1\n"),
+    ] {
+        prints(&types.replace("LINE", line), wanted);
+    }
+}

@@ -1084,10 +1084,10 @@ impl Interp {
                     };
                     let new = if let Some(op) = op {
                         let old = self.read_place(&place, target.span)?;
-                        let right = self.eval(value)?;
+                        let right = self.given(Given::Read(value), mark, span)?;
                         self.binary_values(op, old, right, target.span)?
                     } else {
-                        let given = self.eval(value)?;
+                        let given = self.given(Given::Read(value), mark, span)?;
                         self.put_in(given, value.span, wanted)
                     };
                     self.write_place(&place, new, span)
@@ -1108,7 +1108,7 @@ impl Interp {
         span: Span,
     ) -> Run<()> {
         let mark = self.write_backs.len();
-        let assigned = self.assign_indexed_at(object, index, op, value, span);
+        let assigned = self.assign_indexed_at(object, index, op, (value, mark), span);
         self.settled(mark, assigned, span)
     }
 
@@ -1117,7 +1117,7 @@ impl Interp {
         object: &'static Expr,
         index: &'static Expr,
         op: Option<BinOp>,
-        value: Given,
+        (value, mark): (Given, usize),
         span: Span,
     ) -> Run<()> {
         let Some(place) = self.place_for_change(object)? else {
@@ -1133,10 +1133,10 @@ impl Interp {
             let new = match op {
                 Some(op) => {
                     let old = self.read_place(&place, span)?;
-                    let right = self.given(value)?;
+                    let right = self.given(value, mark, span)?;
                     self.binary_values(op, old, right, span)?
                 }
-                None => self.given(value)?,
+                None => self.given(value, mark, span)?,
             };
             return self.write_place(&place, new, span);
         };
@@ -1148,10 +1148,10 @@ impl Interp {
             let new = match op {
                 Some(op) => {
                     let old = self.read_place(&item, span)?;
-                    let right = self.given(value)?;
+                    let right = self.given(value, mark, span)?;
                     self.binary_values(op, old, right, span)?
                 }
-                None => self.given(value)?,
+                None => self.given(value, mark, span)?,
             };
             return self.write_place(&item, new, span);
         }
@@ -1162,20 +1162,29 @@ impl Interp {
             Some(op) => {
                 let held = self.read_place(&place, span)?;
                 let old = self.index_value(held, key.clone(), span)?;
-                let right = self.given(value)?;
+                let right = self.given(value, mark, span)?;
                 self.binary_values(op, old, right, span)?
             }
-            None => self.given(value)?,
+            None => self.given(value, mark, span)?,
         };
         let given = vec![calls::ArgVal::Value(None, key), calls::ArgVal::Value(None, new)];
         self.call_def(setter, None, Some(calls::Receiver::Place(place)), given, span).map(drop)
     }
 
-    fn given(&mut self, value: Given) -> Run<Value> {
-        match value {
-            Given::Read(value) => self.eval(value),
-            Given::Made(value) => Ok(value),
+    /// The value an assignment gives, worked out once its place is found. Working it out may change
+    /// what the place's parts came from, as `self.grid[0][1] += self.moved()` does, so the parts
+    /// read since `mark` are read again: what's written goes in the place as it is by then, and one
+    /// put back after a failure takes nothing away.
+    fn given(&mut self, value: Given, mark: usize, span: Span) -> Run<Value> {
+        let value = match value {
+            Given::Read(value) => value,
+            Given::Made(value) => return Ok(value),
+        };
+        let given = self.eval(value);
+        if matches!(given, Ok(_) | Err(Flow::Fail(..))) && !expr::reads_only(value) {
+            self.read_parts_again(mark, span)?;
         }
+        given
     }
 
     /// `a, b = pair`, a name, `_`, a field or an item for each part, and parts that are tuples

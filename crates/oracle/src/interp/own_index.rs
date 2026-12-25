@@ -196,6 +196,20 @@ impl Interp {
         }
     }
 
+    /// Reads the parts read since `mark` again, the oldest first, so one inside another is read from
+    /// it as it is now.
+    pub(crate) fn read_parts_again(&mut self, mark: usize, span: Span) -> Run<()> {
+        for at in mark..self.write_backs.len() {
+            let Some(back) = self.write_backs.get(at) else { break };
+            let (owner, key, part) = (back.owner.clone(), back.key.clone(), back.part.clone());
+            let Some(getter) = self.program.method(&back.ty, "[]") else { continue };
+            let given = vec![ArgVal::Value(None, key)];
+            let read = self.call_def(getter, None, Some(Receiver::Place(owner)), given, span)?;
+            self.write_place(&part, read, span)?;
+        }
+        Ok(())
+    }
+
     /// Ends the parts read since `mark`, the newest first, so one inside another is written into
     /// it before it's written back itself. With `write`, each goes back through its type's
     /// `def []=`; without, the change didn't happen, and nothing's written. Should a write back

@@ -13,6 +13,7 @@ What changes for programs between releases, newest first. A line goes in with th
 - **`for name, ref row in self.rows.items():` copies nothing.** Over a dict in a struct's field, each loop copied the dict and everything in each value it changed, so a loop that adds one item to each of a dict's lists took time with the lists' whole length.
 - **In a `lock`, `held.rows[key].append(f"{n}")` and `held.rows[key].append(label(key))` copy nothing.** Where a list or a text in a dict in the locked value's field was added to, and what's added was worked out on that line, each change copied it whole.
 - **`self.rows[key].append(named(key)?)` copies nothing in a `for ref` loop or a `lock`.** Where what's added could fail, each change copied the list whole.
+- **`self.rows[key].append(self.next())` copies nothing.** Where working out what's added changes the same struct, each change copied the list whole.
 - **Loading a type of many fields runs faster and builds sooner.** Past about 45 fields, the code that reads one from JSON was too big to optimize, and the build said to split a function the program didn't write. Any long function with many `return`s and `?`s gains too.
 - **`list(range(n))` has no limit of its own.** Past 10,000,000 items it stopped the program.
 - **`count`, `rfind` and `wrap` take time in proportion to the text.** `text.count(",")` and `text.rfind(",")`, and `wrap` in `std.string` over one very long word, took four times as long for twice the text.

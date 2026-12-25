@@ -1419,12 +1419,12 @@ impl Lowering<'_> {
         for (place, held, read) in write_backs {
             let Some(way) = read else { continue };
             // A backend takes one it can walk to, and a list appended to in an item's field, out
-            // only when it's changed, whatever is read before that.
+            // only when it's changed, whatever is read before that. Not past a call that changes
+            // what holds it, though: `self.rows[at].append(self.next())` reads it again.
             let waits = way.block == self.current && self.plain_steps(place).is_some()
                 || name == APPEND && through_an_item(place);
-            if waits
+            if waits && self.still_holds(place, way)
                 || self.calls_an_index(place)?
-                || !self.still_holds(place, way)
                 || !self.read_meanwhile(place, *held, (way, &ways))
             {
                 continue;

@@ -1419,6 +1419,94 @@ def called(tally: shared Tally, at: int):
     );
 }
 
+/// `self.next()` changes the struct the list is in, so the list is read again after it, and a change
+/// through a type's own `[]` puts its part in the place as it is by then.
+#[test]
+fn a_place_is_read_again_after_its_value_changes_the_same_struct() {
+    let source = "struct Line:
+    cells: list[int]
+
+    def [](self, at: int) -> int: return self.cells[at]
+    def []=(ref self, at: int, value: int): self.cells[at] = value
+
+struct Grid:
+    lines: list[Line]
+
+    def [](self, at: int) -> Line: return self.lines[at]
+    def []=(ref self, at: int, value: Line): self.lines[at] = value
+
+struct Unit:
+    tags: list[str]
+
+struct Book:
+    rows: dict[int, list[str]]
+    units: list[Unit]
+    grid: Grid
+    count = 0
+
+    def next(ref self) -> str:
+        self.count += 1
+        return \"n\"
+
+    def moved(ref self) -> int:
+        self.grid[0][0] += 10
+        return 1
+
+    def add(ref self, at: int): self.rows[at].append(self.next())
+    def tag(ref self, at: int): self.units[at].tags.append(self.next())
+    def sum(ref self): self.grid[0][1] += self.moved()
+";
+    let body = |name: &str| {
+        let function = printed(source, name).unwrap();
+        function.split_once("bb0:\n").map(|(_, body)| body.to_string()).unwrap()
+    };
+    assert_eq!(
+        body("Book.add"),
+        "    _2 = _0.rows
+    _3 = _2[_1]
+    _4 = call Book.next(_0)
+    _5 = _0.rows
+    _6 = _5[_1]
+    builtin list.append(ref _6, _4)
+    _0.rows[_1] = _6
+    return
+"
+    );
+    assert_eq!(
+        body("Book.tag"),
+        "    _2 = _0.units
+    _3 = _2[_1]
+    _4 = _3.tags
+    _5 = call Book.next(_0)
+    _6 = _0.units
+    _7 = _6[_1]
+    _8 = _7.tags
+    builtin list.append(ref _8, _5)
+    _9 = _0.units
+    _10 = _9[_1]
+    _10.tags = _8
+    _0.units[_1] = _10
+    return
+"
+    );
+    assert_eq!(
+        body("Book.sum"),
+        "    _1 = _0.grid
+    _2 = call Grid.[](_1, 0)
+    _3 = call Line.[](_2, 1)
+    _4 = call Book.moved(_0)
+    _5 = _3 + _4
+    _6 = _0.grid
+    _7 = call Grid.[](_6, 0)
+    call Line.[]=(_7, 1, _5)
+    _8 = _0.grid
+    call Grid.[]=(_8, 0, _7)
+    _0.grid = _8
+    return
+"
+    );
+}
+
 #[test]
 fn a_place_in_a_lock_goes_by_what_its_index_was() {
     let source = "struct Tally:

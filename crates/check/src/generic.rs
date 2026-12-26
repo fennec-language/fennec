@@ -286,16 +286,31 @@ impl FnCx<'_> {
         fits
     }
 
-    /// Whether a type, or what one of its fields holds, was refused. `seen` holds the types looked at.
-    fn holds_refused(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
+    /// Whether a type, or what one of its fields holds, was refused. `seen` holds the declared types
+    /// looked into.
+    fn holds_refused(&mut self, ty: &Type, seen: &mut Vec<String>) -> bool {
         if ty.has_refused() {
             return true;
         }
-        if seen.contains(ty) {
-            return false;
+        if let Some(name) = ty.type_name()
+            && !seen.iter().any(|before| before == name)
+            && let Some(info) = self.checker.program.type_info(name)
+        {
+            seen.push(name.to_owned());
+            let def = info.def.clone();
+            let own = def.fields.iter().map(|field| (None, field));
+            let in_cases = def
+                .cases
+                .iter()
+                .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
+            for (case, field) in own.chain(in_cases) {
+                let held = self.checker.field_type(name, case, &field.name);
+                if self.holds_refused(&held, seen) {
+                    return true;
+                }
+            }
         }
-        seen.push(ty.clone());
-        self.checker.held_in(ty).iter().any(|held| self.holds_refused(held, seen))
+        ty.children().iter().any(|child| self.holds_refused(child, seen))
     }
 
     /// Why a value of this type can't be saved for what it is or holds, whatever has the methods, and

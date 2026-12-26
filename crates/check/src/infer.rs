@@ -270,6 +270,10 @@ impl Checker {
                     None => false,
                 }
             }
+            // Which member one that holds what was refused is can't be told: any it could be will do.
+            (Type::Union(members), other) if other.has_refused() => {
+                members.iter().any(|member| self.fits(member, other))
+            }
             (Type::Union(members), other) => self.member_fits(members, other),
             _ => false,
         }

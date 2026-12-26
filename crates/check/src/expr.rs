@@ -2115,6 +2115,7 @@ impl FnCx<'_> {
                 let held = self.declared_held(value_expr);
                 self.expr_where(default, held.as_ref())
             }
+            Type::Unknown => self.expr_where(default, Some(&Type::Unknown)),
             _ => self.expr(default),
         }
     }

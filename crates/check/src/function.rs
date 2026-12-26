@@ -962,16 +962,10 @@ impl<'c> FnCx<'c> {
         }
     }
 
-    /// Whether this is a list, set or dict of items that were refused, as `[1, "a"]` says it mixes
-    /// an int and a str: what it holds isn't known, so that it doesn't fit says nothing more.
+    /// Whether this holds what was refused, as `[1, "a"]` does, which says it mixes an int and a str,
+    /// or `(size, nowhere)`: what it holds isn't known, so that it doesn't fit says nothing more.
     pub(crate) fn holds_refused_items(&self, ty: &Type) -> bool {
-        let refused = |ty: &Type| self.checker.settled(ty) == Type::Unknown;
-        self.reported > 0
-            && match self.checker.settled(ty) {
-                Type::List(item) | Type::Set(item) => refused(&item),
-                Type::Dict(key, value) => refused(&key) || refused(&value),
-                _ => false,
-            }
+        self.reported > 0 && self.checker.settled(ty).has_refused()
     }
 
     /// An expression's type, without reporting anything about it. What's inside it may be looked at

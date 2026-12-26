@@ -310,10 +310,13 @@ impl FnCx<'_> {
         }
         match (&arg.value.kind, expected) {
             (ExprKind::Lambda { params: names, body }, _) => {
-                let (takes, gives) = match expected
-                    .and_then(|expected| self.checker.settled(expected).without_none().arrow_member())
-                {
-                    Some(Type::Arrow(takes, returns)) => (takes, Some(*returns)),
+                let expected_now = expected.map(|expected| self.checker.settled(expected).without_none());
+                let (takes, gives) = match expected_now {
+                    // The function type it goes to was refused, which is told there.
+                    Some(Type::Unknown) => (vec![Type::Unknown; names.len()], None),
+                    Some(goes) if let Some(Type::Arrow(takes, returns)) = goes.arrow_member() => {
+                        (takes, Some(*returns))
+                    }
                     _ => (Vec::new(), None),
                 };
                 // A field's value comes with no types for its parameters, so the field's say them.
@@ -438,7 +441,13 @@ impl FnCx<'_> {
                 ExprKind::Lambda { params, .. } => vec![Type::Unknown; params.len()],
                 _ => Vec::new(),
             };
-            self.arg_value(arg, &takes);
+            // Nor whether a function named here is held as a value, which `modify` doesn't do.
+            let outer = self.direct_read;
+            if matches!(arg.value.kind, ExprKind::Name(_)) {
+                self.direct_read = Some((arg.value.span.start, arg.value.span.end));
+            }
+            self.arg_as(arg, &takes, Some(&Type::Unknown));
+            self.direct_read = outer;
         }
     }
 

@@ -777,10 +777,9 @@ impl Checker {
     /// `list[list[int]]`: narrower items would refuse the `None` it can still be given. A tuple
     /// holds what a name for each of its items would.
     ///
-    /// Where the value or the name's own type was refused, only the other says what the name holds,
-    /// and where that's the value, it's one mistake: the name is still of the type refused.
+    /// A name whose own type was refused is still of it, whatever it's given.
     pub(crate) fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
-        if self.settled(&ty) == Type::Unknown || self.settled(declared) == Type::Unknown {
+        if self.settled(declared) == Type::Unknown {
             return declared.clone();
         }
         if let Type::Optional(inner) = self.settled(declared)

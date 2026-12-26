@@ -4,7 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
-- **A type that's refused is one mistake.** With a field `recent: dict[str, int?]`, which a dict can't hold, each `Store(recent={})` and `store.recent = {}` was told "can't tell what this empty dict holds" too.
+- **A type that's refused is one mistake.** With a field `recent: dict[str, int?]`, which a dict can't hold, each `Store(recent={})` and `store.recent = {}` was told "can't tell what this empty dict holds" too. So is a name that doesn't exist, wherever its value goes: ordered in a tuple, saved, given to an operator a type defines twice, or beside a case such as `.Off` that two enums have.
 - **`mut low, high = limits()` says how to write it:** take the value apart first, then give the one that changes a name. It said to give each name its own line with a value, which one value can't be. And `pack.loads` given what a `pack.Packer` wrote says to read it with `pack.Unpacker`.
 - **`fennec fmt` puts the `for` and the `if` of a long comprehension on lines of their own.** It broke whatever brackets came last, and even between the names of a `for`, as `... for at,` and then `item in enumerate(items)`. A long `if` breaks before its `and`s and `or`s, a level deeper. A comprehension that fits on one line stays on it.
 - **`fail second if second.at > first.at else first` uses `second`,** as an `if` over two `fail`s does. It was refused as dropping it.

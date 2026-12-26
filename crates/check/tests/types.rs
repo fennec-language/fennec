@@ -605,6 +605,9 @@ fn an_unknown_name_is_told_once_wherever_it_goes() {
         enum Other:
             Off
 
+        struct Job:
+            run: (Nothing) -> int
+
         struct Length:
             n: float
 
@@ -639,8 +642,36 @@ fn an_unknown_name_is_told_once_wherever_it_goes() {
 
         def saved() -> str:
             return json.dumps([Entry()])
+
+        def loaded(text: str) -> Entry fails ParseError:
+            return json.loads[Entry](text)?
+
+        def lit() -> bool:
+            held = nowhere
+            return held[.Off] == .Off or .Off in held or held in [.On, .Off]
+
+        def kept(light: Nothing) -> int:
+            return Job(run=(n) => n + 1).run(1)
+
+        def keep() -> int:
+            return kept(.Off)
+
+        def grow(ref size: int):
+            size += 1
+
+        def grown() -> int:
+            held = nowhere
+            return held.modify(1, grow) else 0
+
+        def paired() -> list[(int, str) | bool]:
+            return [(nowhere, \"one\"), True]
     ";
-    assert_eq!(problems(program), ["`nowhere` doesn't exist @ nowhere"; 6]);
+    let mut told = problems(program);
+    told.sort();
+    let mut once = vec!["`Nothing` isn't a type @ Nothing"; 2];
+    once.extend(["`nowhere` doesn't exist @ nowhere"; 9]);
+    once.sort_unstable();
+    assert_eq!(told, once);
 }
 
 /// Each sized number type is a type of its own: `i64` is `int` and `f64` is `float`, and sizes

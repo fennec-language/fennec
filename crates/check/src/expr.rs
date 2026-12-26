@@ -1912,6 +1912,13 @@ impl FnCx<'_> {
             | Type::Table(item)
             | Type::Dict(item, _) => *item,
             Type::Tuple(items) => {
+                if items.is_empty() {
+                    self.error(
+                        Diagnostic::new("there's nothing in `()` to loop over", span)
+                            .with_help("write an empty list with what it would hold, as `list[int]()`"),
+                    );
+                    return Type::Unknown;
+                }
                 if let Some(joined) = self.checker.join_all(&items) {
                     return joined;
                 }

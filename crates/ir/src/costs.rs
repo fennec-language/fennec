@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span};
 
-use crate::{Function, InstKind, Program};
+use crate::{Function, InstKind, Operand, Program};
 
 /// What may cost something at one place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +94,21 @@ impl Finding {
 /// in the most loops, then code called from a loop. What the standard library does counts at
 /// the call to it, since that's what a program can change.
 pub fn costs(program: &Program) -> Vec<Finding> {
-    let library_allocates = library_allocating(program);
+    costs_without(program, &Unmade::new())
+}
+
+/// Where each function says to make something the native code never makes, by the function's name:
+/// the block, and the place in it.
+pub type Unmade = HashMap<String, HashSet<(usize, usize)>>;
+
+/// Whether what's at a place in a function is never made.
+fn never_made(unmade: &Unmade, function: &Function, at: (usize, usize)) -> bool {
+    unmade.get(&function.name).is_some_and(|places| places.contains(&at))
+}
+
+/// [`costs`], less what `unmade` says is never made.
+pub fn costs_without(program: &Program, unmade: &Unmade) -> Vec<Finding> {
+    let library_allocates = library_allocating(program, unmade);
     let by_name: HashMap<&str, &Function> = program.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let handles: HashSet<&str> =
         program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect();
@@ -107,8 +121,11 @@ pub fn costs(program: &Program) -> Vec<Finding> {
         let mut found: Vec<(Span, Cost, usize)> =
             flow::copies(function, (&by_name, &handles, &structs), &depths);
         let every_time = flow::every_time(function, (&by_name, &handles, &structs));
-        for (block, depth) in function.blocks.iter().zip(&depths) {
-            for inst in &block.insts {
+        for (block_at, (block, depth)) in function.blocks.iter().zip(&depths).enumerate() {
+            for (at, inst) in block.insts.iter().enumerate() {
+                if never_made(unmade, function, (block_at, at)) {
+                    continue;
+                }
                 let what = allocation(function, &inst.kind, (&library_allocates, &handles));
                 found.extend(what.map(|what| (inst.span, Cost::Allocation { what }, *depth)));
             }
@@ -201,7 +218,7 @@ pub fn shown_value(name: &str) -> String {
     } else if name.starts_with('\0') || name.starts_with(UNNAMED) {
         UNNAMED.to_owned()
     } else {
-        format!("`{name}`")
+        format!("`{}`", fennec_check::place_as_written(name))
     }
 }
 
@@ -222,12 +239,17 @@ fn insts(function: &Function) -> impl Iterator<Item = &InstKind> {
 }
 
 /// The standard library's functions that may allocate, or call one that does.
-fn library_allocating(program: &Program) -> HashSet<&str> {
+fn library_allocating<'p>(program: &'p Program, unmade: &Unmade) -> HashSet<&'p str> {
     let none = HashSet::new();
     let library: Vec<&Function> = program.functions.iter().filter(|function| !is_own(function)).collect();
     let mut found: HashSet<&str> = HashSet::new();
     for function in &library {
-        if insts(function).any(|kind| allocation(function, kind, (&none, &none)).is_some()) {
+        let mut allocates = function.blocks.iter().enumerate().flat_map(|(block_at, block)| {
+            block.insts.iter().enumerate().map(move |(at, inst)| ((block_at, at), &inst.kind))
+        });
+        if allocates.any(|(at, kind)| {
+            !never_made(unmade, function, at) && allocation(function, kind, (&none, &none)).is_some()
+        }) {
             found.insert(&function.name);
         }
     }
@@ -255,6 +277,26 @@ fn on_the_heap(ty: &Type) -> bool {
 
 /// The methods that may make a collection bigger.
 const GROWS: [&str; 7] = ["append", "insert", "extend", "add", "update", "set", "push"];
+
+/// Whether a builtin gives back what's there already, or a text short enough to be held with no
+/// block: one more name for an item, one taken out of where it was, or a single character.
+fn gives_what_is_there(function: &Function, name: &str, args: &[Operand]) -> bool {
+    match name {
+        "str.char_at_byte" | "Table.at_slot" | "list.pop" | "dict.pop" | "max" | "min" => true,
+        // By a key that's a number only the best so far is kept, not a list of every key.
+        "max.key" | "min.key" => matches!(
+            args.get(1).and_then(|key| function.type_of(key)),
+            Some(Type::Arrow(_, gives)) if matches!(*gives, Type::Int | Type::Float | Type::Bool | Type::Sized(_))
+        ),
+        // Any of these given what it would make is one more name for it, until one changes.
+        "list" | "parallel" => {
+            matches!(args.first().and_then(|given| function.type_of(given)), Some(Type::List(_)))
+        }
+        "set" => matches!(args.first().and_then(|given| function.type_of(given)), Some(Type::Set(_))),
+        "str" => args.first().and_then(|given| function.type_of(given)) == Some(Type::Str),
+        _ => false,
+    }
+}
 
 /// What an instruction may allocate, in a few words.
 fn allocation(
@@ -296,11 +338,19 @@ fn allocation(
         InstKind::Builtin { name, .. } if name == "intrinsics.text_part" => {
             Some("this part of a split".to_owned())
         }
-        InstKind::Builtin { dest: Some(dest), name, .. } if of(dest).is_some_and(on_the_heap) => {
-            Some(format!("what `{name}` gives back"))
+        InstKind::Builtin { dest: Some(dest), name, args, .. }
+            if of(dest).is_some_and(on_the_heap) && !gives_what_is_there(function, name, args) =>
+        {
+            // Sorting, and picking, by a key is written with the function's own name.
+            let written = name.strip_suffix(".key").unwrap_or(name);
+            Some(format!("what `{written}` gives back"))
         }
         InstKind::Call { function: callee, .. } if library.contains(callee.as_str()) => {
-            Some(format!("the call to `{callee}`"))
+            let shown = shown_name(callee);
+            // One the library keeps to itself, as what `<` calls on two lists, isn't a name the
+            // program has written.
+            let private = shown.rsplit('.').next().is_some_and(|name| name.starts_with('_'));
+            Some(if private { "what this calls".to_owned() } else { format!("the call to `{shown}`") })
         }
         _ => None,
     }

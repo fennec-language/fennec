@@ -1660,7 +1660,7 @@ impl Emit<'_, '_, '_> {
                             self.line(&format!("{more} = or i1 {is_more}, false"));
                         }
                         Kind::Str => {
-                            let order = self.on_blocks([&x, &y], |emit, [a, b]| emit.text_order(&a, &b));
+                            let order = self.header_order(&x, &y);
                             self.line(&format!("{less} = icmp slt i64 {order}, 0"));
                             self.line(&format!("{more} = icmp sgt i64 {order}, 0"));
                         }

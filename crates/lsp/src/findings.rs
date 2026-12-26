@@ -74,11 +74,17 @@ pub(crate) fn located(sources: &Sources, lints: &[Lint]) -> Vec<Located> {
 }
 
 /// What a checked program may copy or allocate. Lowering takes the module with what checking
-/// works out written in, so it gets a copy.
+/// works out written in, so it gets a copy. What lowering finds in code checking copied, as of a
+/// function for each place it's called from, is moved back to the text it was copied from, as
+/// `fennec lint` does.
 pub(crate) fn costs(module: &Module, checked: &Checked) -> Vec<fennec_ir::Finding> {
     let mut resolved = module.clone();
     let Ok(signatures) = checked.resolve(&mut resolved) else { return Vec::new() };
-    fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures))
+    let mut found = fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures));
+    for finding in &mut found {
+        finding.span = finding.span.copied_from(&resolved.copied);
+    }
+    found
 }
 
 /// What the linter finds in a program as `fennec lint` does, with what only a kit is held to.
@@ -147,4 +153,48 @@ pub(crate) fn action(found: &Located, uri_of: &dyn Fn(&str) -> String) -> Option
         ("isPreferred", Json::Bool(true)),
         ("edit", Json::object([("changes", Json::Object(changes))])),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fennec_kit::Entry;
+
+    /// What may copy or allocate is what `fennec lint` finds, in the same places. A program with a
+    /// `_ = ...` showed none, since what's written in goes by the names the check gave, and one with
+    /// a function copied for each place it's called from left out what's in it.
+    #[test]
+    fn costs_are_what_lint_finds() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut files: Vec<_> = std::fs::read_dir(examples)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
+            .collect();
+        files.sort();
+        let mut with_costs = 0;
+        for path in files.iter().step_by(4) {
+            let shown = crate::text::shown(path);
+            let Ok(loaded) =
+                fennec_kit::load_with(path, &shown, Entry::Everything, &std::collections::HashMap::default())
+            else {
+                continue;
+            };
+            let Ok(checked) = fennec_check::check_typed_refusing(&loaded.module) else { continue };
+            let mut resolved = loaded.module.clone();
+            let signatures = fennec_check::check_to_lower(&mut resolved).unwrap();
+            let linted: Vec<_> = fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures))
+                .iter()
+                .map(|cost| (cost.span.copied_from(&resolved.copied), cost.message()))
+                .collect();
+            let shown_here: Vec<_> = super::costs(&loaded.module, &checked)
+                .iter()
+                .map(|cost| (cost.span, cost.message()))
+                .collect();
+            assert_eq!(shown_here, linted, "{shown}");
+            with_costs += usize::from(!linted.is_empty());
+        }
+        assert!(with_costs > 20, "only {with_costs} examples have costs to compare");
+    }
 }

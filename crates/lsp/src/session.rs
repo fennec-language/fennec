@@ -25,6 +25,8 @@ const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_REQUEST: i32 = -32600;
 /// A request that could be answered but wasn't, like a rename that isn't safe.
 const REQUEST_FAILED: i32 = -32803;
+/// A request the editor called off before it was answered.
+const REQUEST_CANCELLED: i32 = -32800;
 
 /// What a session keeps between messages.
 #[derive(Default)]
@@ -722,6 +724,11 @@ fn publish(uri: &str, diagnostics: Vec<Json>) -> Json {
         ("method", Json::string("textDocument/publishDiagnostics")),
         ("params", Json::object([("uri", Json::string(uri)), ("diagnostics", Json::Array(diagnostics))])),
     ])
+}
+
+/// The answer to a request the editor called off, which the protocol still wants one to.
+pub(crate) fn called_off(id: Json) -> Json {
+    error(id, REQUEST_CANCELLED, "called off before it was answered")
 }
 
 fn error(id: Json, code: i32, message: &str) -> Json {

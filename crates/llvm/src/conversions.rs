@@ -835,6 +835,13 @@ impl Emit<'_, '_, '_> {
         let message = self.literal(&format!("`{name}` of an empty list"));
         self.stop_with(&message, span);
         self.start_block(&go);
+        if let Some(key) = key
+            && let Some(best) = self.best_by_number(name, (&list, &length), &held, key, span)?
+        {
+            let memory = held.memory(self.module.layouts);
+            let place = self.item_address(&list, &memory, &best);
+            return self.read_into(dest, &held, &place, ITEM_ACCESS);
+        }
         // The keys are made once the list is known to have items: an empty one stops above with
         // none made. A comparison that fails leaves the function, and they go on its way out.
         let keys = key.map(|key| self.keys_of(&list, &held, key, span)).transpose()?;
@@ -862,6 +869,55 @@ impl Emit<'_, '_, '_> {
         let memory = held.memory(self.module.layouts);
         let place = self.item_address(&list, &memory, &winner);
         self.read_into(dest, &held, &place, ITEM_ACCESS)
+    }
+
+    /// The index of the item whose key is the most or the least, for keys that are numbers: only
+    /// the best so far is kept, so no list of keys is made. `None` for a key that isn't one. Comparing
+    /// numbers runs nothing of the program's, so it makes no odds that the calls of the key and the
+    /// comparisons take turns.
+    fn best_by_number(
+        &mut self,
+        name: &str,
+        (list, length): (&str, &str),
+        held: &Kind,
+        key: &Operand,
+        span: Span,
+    ) -> Result<Option<String>, String> {
+        let (closure, kind) = self.operand(key)?;
+        let Kind::Closure(takes, returns) = kind else { return Ok(None) };
+        if !matches!(*returns, Kind::Int | Kind::Bool | Kind::Float | Kind::U64 | Kind::F32) {
+            return Ok(None);
+        }
+        self.check_stack(span);
+        let text = self.text_of(&returns);
+        let kept = self.place_for(&returns);
+        self.line(&format!("store {text} zeroinitializer, ptr {kept}"));
+        let best_slot = self.counter();
+        let (at, end) = self.loop_begin(length);
+        let value = self.item_value(list, held, &at);
+        let given = self.item_for_closure(held, &value, takes.first())?;
+        let (score, failed) = self.call_closure_unchecked(&closure, &returns, &[given]);
+        let (leave, went) = (self.label("key_failed"), self.label("key_given"));
+        self.line(&format!("br i1 {failed}, label %{leave}, label %{went}, !prof !0"));
+        self.start_block(&leave);
+        self.leave_traced("true", span);
+        self.line("unreachable");
+        self.start_block(&went);
+        let (best, best_score) = (self.temp(), self.temp());
+        self.line(&format!("{best} = load i64, ptr {best_slot}"));
+        self.line(&format!("{best_score} = load {text}, ptr {kept}"));
+        let better = self.better(name, &returns, (&score, &best_score), span)?;
+        let (first, take, picked, picked_score) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{first} = icmp eq i64 {at}, 0"));
+        self.line(&format!("{take} = or i1 {first}, {better}"));
+        self.line(&format!("{picked} = select i1 {take}, i64 {at}, i64 {best}"));
+        self.line(&format!("{picked_score} = select i1 {take}, {text} {score}, {text} {best_score}"));
+        self.line(&format!("store i64 {picked}, ptr {best_slot}"));
+        self.line(&format!("store {text} {picked_score}, ptr {kept}"));
+        self.loop_end(&end);
+        let winner = self.temp();
+        self.line(&format!("{winner} = load i64, ptr {best_slot}"));
+        Ok(Some(winner))
     }
 
     /// `max` or `min` of values given one by one.

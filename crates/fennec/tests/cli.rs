@@ -7034,6 +7034,35 @@ fn write_physics_and_maths(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What a kit exports is what's declared with `export` before it, however many spaces come between:
+/// a line of a text that starts with `export def` exports nothing.
+#[test]
+fn a_kit_exports_what_is_declared_so() {
+    let dir = scratch("exports").unwrap();
+    let kept = "NOTE = \"\"\"\nexport def secret() -> int\n\"\"\"\n\n\
+                def secret() -> int:\n    return len(NOTE)\n\n\
+                export  def two() -> int:\n    return 2\n\n\
+                export struct  Pair:\n    first = 1\n\n\
+                @hot\nexport def three() -> int:\n    return 3\n\n\
+                export type Names = list[str]\n\nexport LIMIT = 4\n";
+    write_kit(&dir.join("kept"), "kept", "", &[("lib.fen", kept)]).unwrap();
+    let kit = dir.join("game");
+    let checked = |main: &str| {
+        let manifest = "[dependencies]\nkept = { path = \"../kept\" }\n";
+        write_kit(&kit, "game", manifest, &[("main.fen", main)]).unwrap();
+        fennec(&["check", &kit.to_string_lossy()], "").unwrap()
+    };
+    let all = checked(
+        "from kept import two, Pair, three, Names, LIMIT\n\ndef main(stdout: Stdout):\n    names: Names = []\n    \
+         stdout.print(two(), Pair().first, three(), names, LIMIT)\n",
+    );
+    assert!(all.status.success(), "{}", text(&all.stderr));
+    let secret =
+        checked("from kept import secret\n\ndef main(stdout: Stdout):\n    stdout.print(secret())\n");
+    assert!(text(&secret.stderr).contains("`kept` doesn't export `secret`"), "{}", text(&secret.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A kit's names are its own, in every place a name can be written, another kit reaches only what
 /// it exports, and only the kits a kit names itself; its tests and lints stay with it.
 #[test]

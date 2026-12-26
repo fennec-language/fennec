@@ -220,9 +220,15 @@ extend Parser:
                     case .Name(_): self.peek_at(1) == .Punct("=")
                     case _: False
                 if len(args) > 0 and named == (len(fields) == 0):
+                    help = match self.peek():
+                        case .Name(name) if named:
+                            f"take `{name}=` off, or name the fields before it too"
+                        case .Name(name) if name != "_": f"name this one too, as `{name}={name}`"
+                        case _: "name this one too, as `size=_`"
                     fail Diagnostic(
                         message="a pattern names every field it matches, or none of them",
                         span=start,
+                        help=help,
                     )
                 if named:
                     field = self.name("a field")?

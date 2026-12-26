@@ -1262,7 +1262,7 @@ impl FnCx<'_> {
                             format!("narrow it first, with `match {named}:` and `case {owner}():`")
                         }
                         (Some(named), _) => format!("narrow it first, as `if {named} is {other}:`"),
-                        (None, _) => crate::expr::named_first(call.object, &other.to_string()),
+                        (None, _) => crate::expr::named_first(call.object, &[other.to_string()], true),
                     };
                     if own {
                         format!("give {} a `def {}(self)` too, or {narrowed}", a(missing), call.method)

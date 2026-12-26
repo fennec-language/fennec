@@ -214,7 +214,7 @@ fn of_one_function(message: &str) -> bool {
 /// goes where it is. None if none of them does.
 fn asked_for(message: &str, said: &str, members: &[Type], value: &Expr) -> Option<String> {
     let rest = unquoted(&message.replacen(said, "", 1));
-    let ask = |member: &Type| crate::expr::named_first(value, &member.to_string());
+    let ask = |member: &Type| crate::expr::named_first(value, &[member.to_string()], true);
     if rest.contains(said) {
         return members.first().map(|member| format!("it's one of these at a time: {}", ask(member)));
     }
@@ -225,6 +225,21 @@ fn asked_for(message: &str, said: &str, members: &[Type], value: &Expr) -> Optio
         let whole = ty.to_string();
         words.contains(&whole.split('[').next().unwrap_or(&whole))
     };
+    // Where another union goes, any of what it's made of does: what's left once the rest are ruled out.
+    let wants_a_union = rest.split_once(" should be ").is_some_and(|(_, wanted)| wanted.contains(" | "));
+    let (go, others): (Vec<&Type>, Vec<&Type>) = members.iter().partition(|member| named(member));
+    if wants_a_union && go.len() > 1 && !others.is_empty() {
+        let go: Vec<String> = go.into_iter().map(a).collect();
+        let others: Vec<String> = others.into_iter().map(ToString::to_string).collect();
+        if others.iter().any(|other| other.contains('[')) {
+            return Some(format!("only {} goes here: use a `match`, with a case for each", go.join(" or ")));
+        }
+        return Some(format!(
+            "only {} goes here: {}",
+            go.join(" or "),
+            crate::expr::named_first(value, &others, false)
+        ));
+    }
     let holds = |any: &[&str]| any.iter().any(|word| words.contains(word));
     let member = members.iter().find(|member| named(member)).or_else(|| {
         if holds(&["number", "negate", "int", "ints", "float"]) {

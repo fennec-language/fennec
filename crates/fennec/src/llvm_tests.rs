@@ -30,9 +30,9 @@ pub(crate) struct LlvmTests {
 }
 
 impl LlvmTests {
-    /// Fails `test`, which LLVM couldn't build, saying `why`, as `fennec build` would.
+    /// Fails `test`, which couldn't be built, saying `why`, as `fennec build` would.
     fn leave(&mut self, test: &TestDef, why: &str) {
-        let message = format!("LLVM can't build what this test reaches yet: {why}");
+        let message = format!("this test couldn't be built: {why}");
         self.left.push((test.name.clone(), Diagnostic::new(message, test.span)));
     }
 }

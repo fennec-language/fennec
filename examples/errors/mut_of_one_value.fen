@@ -1,0 +1,7 @@
+def limits() -> (int, int):
+    return 0, 10
+
+def main(stdout: Stdout):
+    mut low, high = limits()
+    low += 1
+    stdout.print(low, high)

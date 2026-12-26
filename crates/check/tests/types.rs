@@ -570,6 +570,26 @@ fn sized_numbers_fit_in_sets_dicts_and_tuples_too() {
     );
 }
 
+/// A field, a parameter or a name whose type is refused is one mistake: an empty collection that goes
+/// there has nothing to say what it holds, and isn't told so.
+#[test]
+fn what_goes_where_a_refused_type_is_isnt_a_mistake_too() {
+    let program = "
+        struct Store:
+            recent: dict[str, int?]
+
+        def kept(items: dict[str, int?]) -> int:
+            return len(items)
+
+        def main(stdout: Stdout):
+            mut store = Store(recent={})
+            store.recent = {}
+            empty = {}
+            stdout.print(store.recent, kept({}), kept(empty))
+    ";
+    assert_eq!(problems(program), ["a dict can't hold optional values @ dict[str, int?]"; 2]);
+}
+
 /// Each sized number type is a type of its own: `i64` is `int` and `f64` is `float`, and sizes
 /// never mix, with each other or with `int` and `float`, until one side is converted.
 #[test]

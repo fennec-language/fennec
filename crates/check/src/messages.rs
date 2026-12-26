@@ -809,6 +809,23 @@ fn each_item_help(wanted: &Type, given: &Type) -> Option<String> {
     Some(format!("make each {}, as `[{turned}(each) for each in items]`", a(turned)))
 }
 
+/// The type written in brackets of its own in `expected`, as `(int?)` in `list[(int?)]`, where `given`
+/// has what goes there without them.
+fn in_brackets<'t>(expected: &'t Type, given: &Type) -> Option<&'t Type> {
+    match (expected, given) {
+        (Type::Tuple(only), given) if let [one] = only.as_slice() => match one {
+            Type::Optional(inner) if **inner == *given => Some(one),
+            _ => (one == given).then_some(one),
+        },
+        (Type::List(a), Type::List(b))
+        | (Type::Set(a), Type::Set(b))
+        | (Type::Optional(a), Type::Optional(b)) => in_brackets(a, b),
+        (Type::Optional(a), given) => in_brackets(a, given),
+        (Type::Dict(_, a), Type::Dict(_, b)) => in_brackets(a, b),
+        _ => None,
+    }
+}
+
 pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -> Diagnostic {
     if empty_dict_for_a_set(expected, actual) {
         return empty_dict_where_a_set_goes(expected, span);
@@ -828,8 +845,8 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);
     match (expected, actual) {
         (expected, _) if expected.has_literal() => diagnostic.with_help(LITERAL_HELP),
-        (Type::Tuple(only), given) if matches!(only.as_slice(), [one] if one == given) => {
-            diagnostic.with_help(format!("`({given})` is a tuple of one thing: take out the brackets, as `{given}`"))
+        (expected, given) if let Some(one) = in_brackets(expected, given) => {
+            diagnostic.with_help(format!("`({one})` is a tuple of one thing: take out the brackets, as `{one}`"))
         }
         (Type::Generic(wanted, _), Type::Str) if wanted == "Template" => diagnostic.with_help(
             "write `t` before its quotes, as `t\"select * from notes\"`: a value in its `{}`s stays apart from the text",

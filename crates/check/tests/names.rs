@@ -1377,6 +1377,14 @@ fn a_mistake_with_a_type_that_has_cases_names_its_cases() {
             "`(int)` is a tuple of one thing: take out the brackets, as `int`",
         ),
         (
+            "def go(size: (int?)):\n    _ = size\n\ndef on():\n    go(3)\n",
+            "`(int?)` is a tuple of one thing: take out the brackets, as `int?`",
+        ),
+        (
+            "def go(sizes: list[(int)]):\n    _ = sizes\n\ndef on():\n    go([3])\n",
+            "`(int)` is a tuple of one thing: take out the brackets, as `int`",
+        ),
+        (
             "def go(rows: list[list[int]]) -> int:\n    return rows[0, 1]\n",
             "index one at a time, as `rows[0][1]`",
         ),

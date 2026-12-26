@@ -489,7 +489,7 @@ test \"a number or text\":
     assert_eq!(tested.status.code(), Some(1));
     assert_eq!(text(&tested.stdout), "  ✗ a number or text\n1 passed, 1 failed\n");
     let said = text(&tested.stderr);
-    assert!(said.contains("LLVM can't build what this test reaches yet") && said.contains(why), "{said}");
+    assert!(said.contains("this test couldn't be built") && said.contains(why), "{said}");
 }
 
 /// A `main` that fails ends the program, but what calls it, as a test does, gets its failure back.

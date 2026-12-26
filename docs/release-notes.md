@@ -4,6 +4,9 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **`@hot` allows ordinary lines that allocate nothing.** It refused `for letter in text:`, `for name, age in ages.items():`, `for at, unit in enumerate(units):`, `names.pop()`, `max(names)` and a tuple or a case held in place, saying each may allocate, though none does.
+- **Three things no longer allocate:** comparing a short text with a long one with `<`, `max(units, key=(unit) => unit.hp)` where the key is a number, and `clear()` on a dict or a set, which keeps its room, as a list does.
+- **An editor shows every hint about what may copy or allocate.** It showed none in a program with a line like `_ = save()`, or a name used again in another block. `fennec lint --hints` did. Both name a value as the program does, where some hints said `mine__lend1` for `mine`, or `log__lock.value` for `log`.
 - **`assert not (count > limit)` shows both values when it fails,** as `assert count > limit` does, and so do `not (name in names)` and `not (place == home)`.
 - **An error about one argument too many lists what goes by name,** as `net.post(url, data)`, which said only that it's written `Net.post(str)`. Asking `if thing is str:` of what may also be `None` is one error, where the lines under it each had another. A failing generator's function given where another kind goes is a `(str) -> Iterator[int] fails Shut`, where the error named its failure twice.
 - **An editor keeps up with fast typing.** Each change waiting to be checked was checked in its turn, half a second each in a program that uses `std.crypto`, so twenty quick changes left the mistakes shown ten seconds behind the text. Only the newest text is checked now, a request the editor calls off isn't worked out, and what the linter finds in such a program comes in under a tenth of a second.

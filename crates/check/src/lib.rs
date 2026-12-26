@@ -40,7 +40,7 @@ mod fields;
 mod function;
 pub use fields::{each_field_type, fields_of};
 pub use lend_lowering::held_by_a_with;
-pub use lock_lowering::held_name;
+pub use lock_lowering::{held_name, place_as_written};
 mod generic;
 mod generic_copies;
 mod gone;
@@ -1949,6 +1949,9 @@ impl Checked {
     ///
     /// When the program as lowering rewrote it doesn't check, which is the compiler's mistake.
     pub fn resolve(&self, module: &mut Module) -> Result<Signatures, Vec<Diagnostic>> {
+        lend_lowering::start_program();
+        // The check named some of what's written apart, as each `_`, and what it found goes by those.
+        let _ = own_types_apart(module);
         resolved(module, self.clone(), checker::Scope::ReachedWithFields)
     }
 }

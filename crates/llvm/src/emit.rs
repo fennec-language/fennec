@@ -2961,7 +2961,11 @@ impl Emit<'_, '_, '_> {
 
     /// Notes a check as it's written, when checks are being noted.
     pub(crate) fn note_check(&mut self, span: Span, what: CheckKind) {
-        if self.module.noting_checks() {
+        if !self.module.noting_checks() {
+            return;
+        }
+        let inst = self.function.blocks.get(self.at.0).and_then(|block| block.insts.get(self.at.1));
+        if !inst.is_some_and(|inst| crate::checks_left::tested_before(&inst.kind)) {
             self.module.add_check(self.function, span, what);
         }
     }

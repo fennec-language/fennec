@@ -1939,6 +1939,110 @@ fn native_blocks_are_counted() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Ordinary lines that make nothing, in `@hot` functions: each was refused, as what the source says
+/// may allocate, though the native code never makes it, or allocated and needn't have.
+const HOT_AND_FREE: &str = r#"from std.collections import Table
+
+enum Shape:
+    Round(radius: float)
+    Named(name: str)
+
+struct Unit:
+    name: str
+    hp: int
+
+@hot
+def letters(text: str) -> int:
+    mut found = 0
+    for letter in text:
+        if letter == "a":
+            found += 1
+    return found
+
+@hot
+def walks(units: list[Unit], ages: dict[str, int], tags: set[str], table: Table[Unit]) -> int:
+    mut total = 0
+    for at, unit in enumerate(units):
+        total += unit.hp * at
+    for name, age in ages.items():
+        total += len(name) + age
+    for name in ages:
+        total += len(name)
+    for age in ages.values():
+        total += age
+    for tag in tags:
+        total += len(tag)
+    for unit in table:
+        total += unit.hp
+    return total + sum(age for age in ages.values())
+
+@hot
+def picks(names: list[str], units: list[Unit]) -> int:
+    first = max(names)
+    last = min(names, key=(name) => len(name))
+    weakest = min(units, key=(unit) => unit.hp)
+    return len(first) + len(last) + weakest.hp
+
+@hot
+def orders(short: str, long: str, n: int) -> int:
+    pair = (n, long)
+    shape = Shape.Named(long) if n > 3 else Shape.Round(1.5)
+    match shape:
+        case .Named(name):
+            return pair[0] + len(name)
+        case .Round(radius):
+            return 1 if short < long else 2
+
+@hot
+def pops(ref names: list[str], ref ages: dict[str, int]) -> int:
+    name = names.pop() else return 0
+    age = ages.pop(name) else return 0
+    return age
+
+@hot
+def empties(ref seen: set[str], ref ages: dict[str, int]) -> int:
+    seen.clear()
+    ages.clear()
+    return len(seen) + len(ages)
+
+def main(stdout: Stdout):
+    long = "a text too long to be held inline é"
+    names = [f"a name too long to be held inline, {at}" for at in range(2000)]
+    units = [Unit(name, hp=at) for at, name in enumerate(names[:20])]
+    ages = {name: at for at, name in enumerate(names[:20])}
+    tags = set(names[:20])
+    mut table = Table[Unit]()
+    for unit in units:
+        _ = table.add(unit)
+    mut left = names
+    mut left_ages = {name: 1 for name in names}
+    mut seen = tags
+    mut old = ages
+    mut total = 0
+    for n in range(ROUNDS):
+        total += letters(long) + walks(units, ages, tags, table) + picks(names[0:20], units)
+        total += orders("abc", long, n) + pops(ref left, ref left_ages) + empties(ref seen, ref old)
+    stdout.print(total)
+"#;
+
+/// What `@hot` lets through allocates and copies nothing: the rounds past the first few add only
+/// `main`'s own slice of the names.
+#[test]
+fn what_hot_code_may_do_makes_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let made = |rounds: &str| -> std::io::Result<[u64; 2]> {
+        let source = HOT_AND_FREE.replace("ROUNDS", rounds);
+        let counts = counts_of(&format!("hot_and_free_{rounds}"), &source)?;
+        Ok(["allocations", "copies"].map(|what| count(&counts, what).unwrap_or_default()))
+    };
+    let ([few, few_copied], [many, many_copied]) = (made("10")?, made("1010")?);
+    assert_eq!(many, few + 1000, "allocations in 10 rounds and in 1010");
+    assert_eq!(many_copied, few_copied, "copies in 10 rounds and in 1010");
+    Ok(())
+}
+
 /// Native blocks come from the allocator the runtime they're linked with uses: mimalloc in a plain
 /// build, and the system's under either sanitizer, whose runtime leaves mimalloc out. Under the
 /// thread sanitizer they once still asked for mimalloc, and such a program didn't link. A build's

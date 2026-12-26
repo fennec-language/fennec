@@ -29,15 +29,28 @@ pub const LIST_ITEMS: i32 = 32;
 pub const TEXT_BYTES: i32 = 16;
 /// A string's length in characters.
 pub const TEXT_CHARS: i32 = 24;
-/// How many bytes a string has room for.
+/// How many words of text a string has room for, in 32 bits: a block with room for more, 32 GB,
+/// says it has that much.
 pub const TEXT_ROOM: i32 = 32;
 /// A run of ASCII in a string that isn't all ASCII, where native code last read a character, so
-/// reading it in order finds most of them with nothing to walk. From the top: the character the run
-/// starts at, how many more bytes than characters come before it, and how many characters it has.
-/// It's 0 at first, a run of none at the start, which is always right. Read and written atomically,
-/// as threads may share the string; any value written is right for it, since its text only ever
-/// grows at the end.
+/// reading it in order finds most of them with nothing to walk. It's 0 at first, a run of none at
+/// the start, which is always right, and stays right as a string's text only ever grows at the end.
+///
+/// A program with one thread keeps it in three fields, which cost nothing to take apart:
+/// [`TEXT_RUN`], [`TEXT_WIDER`] and [`TEXT_RUN_LENGTH`]. In one with more, two may read a string
+/// they share at once and must never see half of a run, so all of it is in this one word, read and
+/// written atomically. From the top: the character the run starts at, how many more bytes than
+/// characters come before it, and how many characters it has.
 pub const TEXT_CURSOR: i32 = 40;
+/// The character a run starts at, in 32 bits, beside the room.
+pub const TEXT_RUN: i32 = 36;
+/// How many more bytes than characters come before a run, in 32 bits.
+pub const TEXT_WIDER: i32 = 40;
+/// How many characters a run has, in 32 bits.
+pub const TEXT_RUN_LENGTH: i32 = 44;
+/// The most characters a run in fields has: far enough to seldom look again, and near enough that
+/// looking costs little when what's read next is somewhere else.
+pub const LONGEST_RUN: i64 = 255;
 /// How many of the cursor's bits say how many characters its run has.
 pub const CURSOR_LENGTH_BITS: i32 = 6;
 /// How many of the cursor's bits say how many more bytes than characters come before its run.
@@ -66,7 +79,10 @@ mod tests {
     use std::rc::Rc;
 
     use super::super::{Tables, finish, heap, lists, regex, start, strings, with};
-    use super::{FIELDS, LIST_ITEMS, LIST_LENGTH, LIST_ROOM, TEXT, TEXT_BYTES, TEXT_CHARS, TEXT_ROOM};
+    use super::{
+        FIELDS, LIST_ITEMS, LIST_LENGTH, LIST_ROOM, TEXT, TEXT_BYTES, TEXT_CHARS, TEXT_CURSOR, TEXT_ROOM,
+        TEXT_RUN, TEXT_RUN_LENGTH, TEXT_WIDER,
+    };
     use crate::packed::Element;
 
     /// Reads a word of a block.
@@ -102,7 +118,7 @@ mod tests {
         start(tables, crate::Inputs::default());
         let text = strings::with_room(13);
         assert_eq!(word(text, 0), Some(1));
-        assert_eq!(word(text, TEXT_ROOM), Some(16));
+        assert_eq!(word(text, TEXT_ROOM), Some(2));
         assert_eq!(text_of(text), "");
         set_word(text, TEXT, u64::from_le_bytes(*b"hello\0\0\0"));
         set_word(text, TEXT_BYTES, 5);
@@ -110,8 +126,40 @@ mod tests {
         let more = with(|state| heap::text_address(state, " you"));
         assert_eq!(strings::append(text, more), text);
         assert_eq!(text_of(text), "hello you");
-        assert_eq!(word(strings::with_room(-1), TEXT_ROOM), Some(8));
+        assert_eq!(word(strings::with_room(-1), TEXT_ROOM), Some(1));
         finish();
+    }
+
+    /// A place kept in a string goes no further than its block: one it grows into has its own room
+    /// and starts with none. Its fields are the halves of two words, the first beside the room.
+    #[test]
+    fn a_string_that_moves_as_it_grows_keeps_no_place() {
+        assert_eq!([TEXT_RUN, TEXT_WIDER, TEXT_RUN_LENGTH], [TEXT_ROOM + 4, TEXT_CURSOR, TEXT_CURSOR + 4]);
+        let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
+        start(tables, crate::Inputs::default());
+        let string = |text: &str| with(|state| heap::text_address(state, text));
+        let text = string("héllo wörld");
+        assert_eq!((word(text, TEXT_ROOM), word(text, TEXT_CURSOR)), (Some(2), Some(0)));
+        set_word(text, TEXT_ROOM, 2 | 7 << 32);
+        set_word(text, TEXT_CURSOR, 1 | 3 << 32);
+        // Its last three bytes of room are used where it is.
+        assert_eq!(strings::append(text, string(" on")), text);
+        assert_eq!((word(text, TEXT_ROOM), word(text, TEXT_CURSOR)), (Some(2 | 7 << 32), Some(1 | 3 << 32)));
+        let grown = strings::append(text, string("!"));
+        assert_ne!(grown, text);
+        assert_eq!(text_of(grown), "héllo wörld on!");
+        assert_eq!((word(grown, TEXT_ROOM), word(grown, TEXT_CURSOR)), (Some(6), Some(0)));
+        finish();
+    }
+
+    /// Room is said in 32 bits, and a block with more says it has what fits, never less by wrapping.
+    #[test]
+    fn a_string_says_its_room_in_half_a_word() {
+        for (words, said) in
+            [(0, 0), (1, 1), (5, 5), (0xffff_ffff, 0xffff_ffff), (0x1_0000_0001, 0xffff_ffff)]
+        {
+            assert_eq!(heap::text_room(words), said);
+        }
     }
 
     #[test]

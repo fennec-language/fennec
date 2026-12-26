@@ -4,6 +4,7 @@ What changes for programs between releases, newest first. A line goes in with th
 
 ## Next release
 
+- **Reading a text by position is quicker where it isn't all ASCII.** Parsing JSON with an accented letter in each record takes 12% less time, in a program without tasks, and `text[-1]` on a long text is about four times as quick.
 - **Tasks that send each other many messages take 12 to 14% less time.** A task that receives takes all the messages waiting in its inbox at once, where it and the sender took turns with the inbox for each one. An inbox still holds no more than its `inbox_size`, messages in hand included.
 - **Tasks that run many short `parallel` loops go faster on macOS and Windows.** A worker looked for new messages after each piece of such a loop, which takes some 25 microseconds on a Mac. Now it looks every 50 microseconds. A game server that moves its units in two such loops a tick takes about half the time on a Mac, and 6% less on Windows.
 - **A timeout covers a whole read.** In a program without tasks, `conn.read_line(timeout=500ms)` began the time again with each byte that came, so the other side could hold it as long as it liked, and so could a request or a connection over TLS, or a big upload taken slowly.

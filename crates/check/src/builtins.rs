@@ -270,11 +270,13 @@ pub(crate) fn is_builtin(name: &str) -> bool {
         || stdlib::function(name).is_some()
 }
 
-/// The modules with a function of this name, like `json` and `toml` for `loads`.
-pub(crate) fn modules_with(name: &str) -> Vec<&'static str> {
+/// The modules a program can import a function of this name from, like `json` and `toml` for
+/// `loads`: not one that keeps it for its own code, as `random` does its `random_int`.
+pub(crate) fn modules_with(name: &str, span: Span) -> Vec<&'static str> {
     stdlib::functions()
         .filter_map(|builtin| builtin.split_once('.').filter(|(_, function)| *function == name))
         .map(|(module, _)| module)
+        .filter(|module| *module != "intrinsics" && fennec_syntax::std_member(module, name, span).is_ok())
         .chain(fennec_syntax::importable_type(name))
         .collect()
 }

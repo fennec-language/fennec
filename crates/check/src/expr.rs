@@ -892,6 +892,8 @@ impl FnCx<'_> {
             fennec_syntax::short_module(name, span)
         } else if self.checker.program.is_type_name(name) {
             self.checker.program.type_as_value(name, span)
+        } else if let Some(problem) = self.checker.program.name_for_types(name, span) {
+            problem
         } else if builtins::is_builtin(name) || self.checker.program.imported(name, span).is_some() {
             Diagnostic::new(format!("`{name}` can only be called"), span)
                 .with_help(format!("call it, like `{name}(...)`, or pass an arrow function that calls it"))
@@ -2571,9 +2573,7 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         (Type::List(_), _) if op == BinOp::Mul => {
             "work on a list's items, as `[item * 2 for item in items]`, or repeat it, as `items * 3`"
         }
-        (Type::Bytes, Type::Int) if op == BinOp::Mul => {
-            "repeat them as a list, as `bytes(list(data) * 3)`"
-        }
+        (Type::Bytes, Type::Int) if op == BinOp::Mul => "repeat them as a list, as `bytes(list(data) * 3)`",
         (Type::Bytes, Type::Bytes) => "join bytes with `+`, or go through their numbers with `for`",
         (Type::Int, Type::List(_) | Type::Str) if op == BinOp::Mul => {
             "put the number after what it repeats, as `[0] * 3`"

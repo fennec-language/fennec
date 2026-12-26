@@ -210,7 +210,7 @@ const FUNCTIONS: &[(&[&str], &str)] = &[
         "declare your own with `error`, like `error Failed:` with a `why: str` field, and write `fail Failed(why=\"...\")`",
     ),
     (
-        &["panic", "unreachable", "todo", "unimplemented"],
+        &["panic", "stop", "abort", "crash", "unreachable", "todo", "unimplemented"],
         "fail with an error the caller handles, as `fail Failed(why=\"...\")`",
     ),
     (&["bool", "Boolean"], "write the test itself, as `count != 0` or `len(items) > 0`"),

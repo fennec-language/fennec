@@ -198,6 +198,39 @@ pub(crate) fn nested_key(outer: &str, name: &str, before: usize) -> String {
 }
 
 impl Program {
+    /// What to say of an interface's name, or one a `type` line gives, where a value goes. `None`
+    /// for any other name, and for one of std's the file at `span` hasn't imported.
+    pub(crate) fn name_for_types(&self, name: &str, span: Span) -> Option<Diagnostic> {
+        if !self.can_name(name, span) {
+            return None;
+        }
+        if self.is_interface(name) {
+            return Some(Diagnostic::new(format!("`{name}` is an interface, not a value"), span).with_help(
+                "make a value of a type that has its methods, as `Unit(...)` for a `struct Unit:`",
+            ));
+        }
+        let mut meant = self.aliases.get(name)?;
+        // A name for another name is one for what that stands for. A ring of them is refused where
+        // it's declared.
+        for _ in 0..self.aliases.len() {
+            let Some(next) = self.aliases.get(&meant.name).filter(|_| !meant.optional) else { break };
+            meant = next;
+        }
+        let written = fennec_syntax::written_type(meant);
+        let help = match meant.name.as_str() {
+            held if self.types.contains_key(held) && !meant.optional => {
+                self.type_as_value(held, span).help.unwrap_or_default()
+            }
+            "list" | "set" | "dict" if !meant.optional => format!("make an empty one with `{written}()`"),
+            "|" => "a value is written as one of its types, with nothing around it".to_owned(),
+            _ => format!("it goes where a type does, as `value: {name}`"),
+        };
+        Some(
+            Diagnostic::new(format!("`{name}` is a name for the type `{written}`, not a value"), span)
+                .with_help(help),
+        )
+    }
+
     /// A type's name where a value goes: see `messages::type_as_value`.
     pub(crate) fn type_as_value(&self, name: &str, span: Span) -> Diagnostic {
         let cases = self.type_info(name).map(|info| info.def.cases.as_slice()).unwrap_or_default();

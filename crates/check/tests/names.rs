@@ -1430,3 +1430,84 @@ fn a_comparison_after_an_else_is_told_to_go_round_it() {
         assert_eq!(problems(&program(fine)), Vec::<String>::new(), "{fine}");
     }
 }
+
+/// Every name declared in the standard library, used without an import: an import that's told to
+/// be written is one a program can write, and with it the name is no longer one that doesn't exist.
+#[test]
+fn an_import_a_hint_says_to_write_works() {
+    let std = concat!(env!("CARGO_MANIFEST_DIR"), "/../syntax/src/stdlib");
+    let mut names = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(std).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "fen") {
+            continue;
+        }
+        let source = std::fs::read_to_string(path).unwrap();
+        for line in source.lines() {
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let declared = ["def ", "struct ", "enum ", "error ", "interface ", "type "]
+                .iter()
+                .find_map(|keyword| line.strip_prefix(keyword));
+            let name = declared.unwrap_or("").split(|c: char| !c.is_alphanumeric() && c != '_').next();
+            names.extend(name.filter(|name| !name.is_empty()).map(str::to_owned));
+        }
+    }
+    let mut imports = 0;
+    for name in names {
+        let using = format!("def main(stdout: Stdout):\n    _ = {name}\n");
+        for help in helps(&using) {
+            let Some((_, import)) = help.split_once("like `from ") else { continue };
+            let import = import.trim_end_matches('`');
+            let found = problems(&format!("from {import}\n\n{using}"));
+            let refused = [" doesn't exist", " for the standard library", " has nothing called"];
+            assert!(
+                !found.iter().any(|each| refused.iter().any(|refused| each.contains(refused))),
+                "{found:?}"
+            );
+            imports += 1;
+        }
+    }
+    assert!(imports > 100, "{imports}");
+}
+
+/// A name a `type` line gives, or an interface's, where a value goes: it exists, and isn't one.
+#[test]
+fn a_name_for_a_type_is_no_value() {
+    let declared = "type Names = list[str]\ntype Pair = int | str\ntype Hero = Unit\ntype Held = Names\n\
+                    type Rule = (int) -> bool\n\ninterface Named:\n    def called(self) -> str\n\n\
+                    struct Unit:\n    hp = 1\n";
+    let told = |value: &str| {
+        let source = format!("{declared}\ndef main(stdout: Stdout):\n    stdout.print({value})\n");
+        (problems(&source), helps(&source))
+    };
+    for (value, problem, help) in [
+        (
+            "Names()",
+            "`Names` is a name for the type `list[str]`, not a value @ Names",
+            "make an empty one with `list[str]()`",
+        ),
+        (
+            "Pair(1)",
+            "`Pair` is a name for the type `int | str`, not a value @ Pair",
+            "a value is written as one of its types, with nothing around it",
+        ),
+        ("Hero()", "`Hero` is a name for the type `Unit`, not a value @ Hero", "make one with `Unit(...)`"),
+        (
+            "Held",
+            "`Held` is a name for the type `list[str]`, not a value @ Held",
+            "make an empty one with `list[str]()`",
+        ),
+        (
+            "Rule",
+            "`Rule` is a name for the type `(int) -> bool`, not a value @ Rule",
+            "it goes where a type does, as `value: Rule`",
+        ),
+        (
+            "Named()",
+            "`Named` is an interface, not a value @ Named",
+            "make a value of a type that has its methods, as `Unit(...)` for a `struct Unit:`",
+        ),
+    ] {
+        assert_eq!(told(value), (vec![problem.to_owned()], vec![help.to_owned()]));
+    }
+}

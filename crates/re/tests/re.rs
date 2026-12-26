@@ -44,6 +44,21 @@ fn literals_dots_and_classes() {
     assert_eq!(search(r"\.", "a.b"), Some(".".into()));
 }
 
+/// `\s` takes what a text's `isspace` does, the four separators before a space too.
+#[test]
+fn white_space_is_what_isspace_takes() {
+    let spaces = "\t\n\u{b}\u{c}\r\u{1c}\u{1d}\u{1e}\u{1f} \u{85}\u{a0}\u{2028}\u{3000}";
+    assert_eq!(find_all(r"\s", spaces).len(), 14);
+    assert_eq!(find_all(r"\S", spaces), Vec::<String>::new());
+    assert_eq!(find_all(r"\S+", "a\u{1f}b\u{200b}c"), ["a", "b\u{200b}c"]);
+}
+
+/// `\w` takes a vowel sign written as a mark, where Python's stops at it.
+#[test]
+fn a_word_goes_on_over_a_vowel_sign() {
+    assert_eq!(find_all(r"\w+", "कि a_1 ½"), ["कि", "a_1", "½"]);
+}
+
 #[test]
 fn anchors_and_word_boundaries() {
     assert_eq!(search("^ab", "cab"), None);

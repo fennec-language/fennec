@@ -1888,10 +1888,15 @@ pub(super) fn text_from_bytes(state: &mut State, bytes: &[u8], chars: usize) -> 
     if let Some(start) = block.get_mut(..TEXT_HEADER_WORDS) {
         start.copy_from_slice(&header);
     }
-    for (word, chunk) in block.iter_mut().skip(TEXT_HEADER_WORDS).zip(bytes.chunks(8)) {
-        let mut packed = [0; 8];
-        packed.get_mut(..chunk.len()).unwrap_or_default().copy_from_slice(chunk);
-        *word = u64::from_le_bytes(packed);
+    let (whole, rest) = bytes.as_chunks::<8>();
+    let text = block.get_mut(TEXT_HEADER_WORDS..).unwrap_or_default();
+    for (word, packed) in text.iter_mut().zip(whole) {
+        *word = u64::from_le_bytes(*packed);
+    }
+    if !rest.is_empty()
+        && let Some(last) = text.get_mut(whole.len())
+    {
+        *last = rest.iter().rev().fold(0, |word, byte| word << 8 | u64::from(*byte));
     }
     state.heap.insert(block)
 }

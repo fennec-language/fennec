@@ -1350,6 +1350,10 @@ fn same_item(state: &State, element: &Element, item: u64, word: u64) -> bool {
         Element::Str | Element::Boxed(_) | Element::Maybe(_) | Element::List(_) | Element::ListOf(_) => {
             super::heap::same(state, item, word)
         }
+        // One word may be a float in a struct of its own, which its bits don't tell apart.
+        Element::Struct { .. } | Element::Enum { .. } => {
+            super::heap::same_words(state, element, &[item], &[word])
+        }
         _ => item == word,
     }
 }

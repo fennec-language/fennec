@@ -1522,7 +1522,7 @@ impl Emit<'_, '_, '_> {
             .collect()
     }
 
-    fn same_structs(&mut self, id: u32, places: (&str, &str)) -> Result<String, String> {
+    pub(crate) fn same_structs(&mut self, id: u32, places: (&str, &str)) -> Result<String, String> {
         if let Some(shape) = self.array_shape(&Kind::Struct(id)) {
             return self.same_arrays(&shape, places);
         }

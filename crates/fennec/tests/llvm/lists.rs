@@ -3257,3 +3257,176 @@ def main(stdout: Stdout):
     assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{counts}");
     Ok(())
 }
+
+/// `in` on a list of whole numbers, bools or plain cases looks through eight items at a time, the
+/// last eight again where the length isn't a multiple of eight: each item of a list of any length is
+/// found, at either end and past the list's end nothing is, though its room holds what was there.
+#[test]
+fn an_item_is_found_wherever_it_is_in_a_list_of_any_length() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"enum Phase:
+    Wait
+    Fight
+    Shop
+    Done
+
+def wrong(length: int) -> int:
+    mut items = list[int]()
+    mut big = list[u64]()
+    mut small = list[u8]()
+    for at in range(length + 3):
+        items.append(at * 3 - 4)
+        big.append(u64(at) + (u64(1) << 63))
+        small.append(u8(at * 3))
+    for _ in range(3):
+        items.discard(items[-1])
+        big.discard(big[-1])
+        small.discard(small[-1])
+    mut missed = 0
+    for at in range(length + 3):
+        there = at < length
+        if (at * 3 - 4 in items) != there: missed += 1
+        if ((u64(at) + (u64(1) << 63)) in big) != there: missed += 1
+        if (u8(at * 3) in small) != there: missed += 1
+    if length * 3 - 4 in items or -5 in items: missed += 1
+    return missed
+
+def phases(length: int) -> int:
+    mut kept = [Phase.Wait for _ in range(length)]
+    mut on = [False for _ in range(length)]
+    mut missed = 0
+    if Phase.Shop in kept or True in on: missed += 1
+    for at in range(length):
+        kept[at] = .Shop
+        on[at] = True
+        if Phase.Shop not in kept or True not in on: missed += 1
+        if Phase.Fight in kept: missed += 1
+        kept[at] = .Wait
+        on[at] = False
+    return missed
+
+def main(stdout: Stdout):
+    stdout.print(sum(wrong(length) for length in range(41)))
+    stdout.print(sum(phases(length) for length in range(41)))
+";
+    assert_eq!(printed_by("found_wherever", source)?, "0\n0\n");
+    Ok(())
+}
+
+/// `in` compares a struct with one float in it as `==` does: `-0.0` is `0.0`, and no number at all
+/// is itself. It compared the float's bits, so it missed both.
+#[test]
+fn a_struct_of_one_float_is_found_as_it_compares() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"struct Wrap:
+    x: float
+
+struct Deep:
+    wrap: Wrap
+
+struct Small:
+    x: f32
+
+def main(stdout: Stdout):
+    zero = 0.0
+    minus = -zero
+    mut wraps = [Wrap(x=5.0)]
+    wraps.append(Wrap(x=minus))
+    stdout.print(Wrap(x=zero) in wraps, Wrap(x=minus) in wraps, Wrap(x=1.0) in wraps)
+    mut deep = [Deep(wrap=Wrap(x=5.0))]
+    deep.append(Deep(wrap=Wrap(x=zero)))
+    stdout.print(Deep(wrap=Wrap(x=minus)) in deep, Deep(wrap=Wrap(x=2.0)) in deep)
+    mut small = [Small(x=5.0)]
+    small.append(Small(x=f32(minus)))
+    stdout.print(Small(x=f32(zero)) in small, Small(x=2.0) in small)
+";
+    assert_eq!(printed_by("one_float_found", source)?, "True True False\nTrue False\nTrue False\n");
+    Ok(())
+}
+
+/// `in` on a list of floats, strings or structs of these compares each item as `==` does, without
+/// the runtime: at any length and place it finds what a loop comparing each in turn does.
+#[test]
+fn in_finds_what_a_loop_of_comparisons_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Spot:
+    x: int
+    y: float
+
+struct Held:
+    name: str
+    spot: Spot
+    on: bool
+
+def by_hand[T: Eq](item: T, items: list[T]) -> bool:
+    for each in items:
+        if each == item: return True
+    return False
+
+def differs[T: Eq](wanted: list[T], length: int) -> int:
+    items = [wanted[at % len(wanted)] for at in range(1, length + 1)]
+    return sum(1 for item in wanted if (item in items) != by_hand(item, items))
+
+def main(stdout: Stdout):
+    big = 1e308
+    nan = big * 10.0 - big * 10.0
+    floats = [float(at) for at in range(12)] + [-0.0, nan, big * 10.0]
+    long = "a name of more than twenty-three bytes"
+    texts = ["", "é"] + ["n" * at for at in range(20, 27)] + [long, long + "!"]
+    spots = [Spot(x=at // 3, y=float(at)) for at in range(9)] + [Spot(x=0, y=-0.0), Spot(x=0, y=nan)]
+    mut held = list[Held]()
+    for text in texts:
+        for spot in spots:
+            held.append(Held(name=text, spot=spot, on=text == long))
+    mut wrong = 0
+    for length in range(30):
+        wrong += differs(floats, length) + differs(texts, length) + differs(spots, length)
+        wrong += differs(held, length * 5) + differs([f32(x) for x in floats], length)
+    stdout.print(wrong)
+    fresh = [text + "" for text in texts]
+    stdout.print(long[:] in fresh, nan in floats, nan in [1.0], 0.0 in [-0.0], Spot(x=0, y=0.0) in spots[9:])
+"#;
+    assert_eq!(printed_by("in_by_comparing", source)?, "0\nTrue True False True True\n");
+    Ok(())
+}
+
+/// The most or the least of a list of floats is found eight at a time, and one by one where that
+/// can't tell: with a NaN, which comes last, and a zero, the first of which is the one given.
+#[test]
+fn the_most_and_least_of_floats_are_what_comparing_one_by_one_finds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"def one_by_one(items: list[float], most: bool) -> float:
+    mut best = items[0]
+    for x in items:
+        if (x > best if most else x < best): best = x
+    return best
+
+def main(stdout: Stdout):
+    big = 1e308
+    inf = big * 10.0
+    nan = inf - inf
+    mut wrong = 0
+    for length in range(1, 28):
+        for odd in [0.0, -0.0, nan, inf, -inf, 99.0, -99.0]:
+            for at in range(length):
+                for base in [0.0, -7.0, 7.0]:
+                    mut items = [base + float(n * 5 % 7) for n in range(length)]
+                    items[at] = odd
+                    if str(max(items)) != str(one_by_one(items, most=True)): wrong += 1
+                    if str(min(items)) != str(one_by_one(items, most=False)): wrong += 1
+    stdout.print(wrong)
+    stdout.print(max([nan for _ in range(9)]), min([inf for _ in range(9)]), max([-inf for _ in range(9)]))
+    stdout.print(max([-0.0 for _ in range(9)] + [0.0]), min([0.0 for _ in range(9)] + [-0.0]))
+    stdout.print(max([f32(n) for n in range(20)]))
+";
+    assert_eq!(printed_by("most_of_floats", source)?, "0\nnan inf -inf\n-0.0 0.0\n19.0\n");
+    Ok(())
+}

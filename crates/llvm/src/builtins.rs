@@ -3,7 +3,6 @@
 use fennec_check::Type;
 use fennec_ir::{LocalId, Operand};
 use fennec_layout::{ListItem, Ty};
-use fennec_rt::embed::layout::TEXT;
 use fennec_rt::embed::lists::{SORT_FLOATS, SORT_INTS, SORT_STRINGS, SORT_U64S};
 use fennec_syntax::Span;
 
@@ -776,35 +775,6 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
-    /// The block of the character starting `byte` bytes into a string whose bytes are at
-    /// `start`, and its first byte. Each lasts the whole run: an ASCII one's from the table, any
-    /// other's from the runtime.
-    pub(crate) fn char_at_byte(&mut self, text: &str, start: &str, byte: &str) -> (String, String) {
-        self.declare("declare ptr @fennec_str_char_at(ptr, i64) nounwind");
-        let (lead_at, lead) = (self.temp(), self.temp());
-        self.line(&format!("{lead_at} = getelementptr inbounds i8, ptr {start}, i64 {byte}"));
-        self.line(&format!("{lead} = load i8, ptr {lead_at}"));
-        self.declare("@fennec_ascii = external dso_local global ptr");
-        let (plain, table, wide, slot, from_table, other) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        let (ascii, rest, joined) = (self.label("ascii"), self.label("rest"), self.label("joined"));
-        self.line(&format!("{plain} = icmp sge i8 {lead}, 0"));
-        self.line(&format!("br i1 {plain}, label %{ascii}, label %{rest}"));
-        self.start_block(&ascii);
-        self.line(&format!("{table} = load ptr, ptr @fennec_ascii, !invariant.load !1"));
-        self.line(&format!("{wide} = zext i8 {lead} to i64"));
-        self.line(&format!("{slot} = getelementptr inbounds i64, ptr {table}, i64 {wide}"));
-        self.line(&format!("{from_table} = load ptr, ptr {slot}"));
-        self.line(&format!("br label %{joined}"));
-        self.start_block(&rest);
-        self.line(&format!("{other} = call ptr @fennec_str_char_at(ptr {text}, i64 {byte})"));
-        self.line(&format!("br label %{joined}"));
-        self.start_block(&joined);
-        let one = self.temp();
-        self.line(&format!("{one} = phi ptr [ {from_table}, %{ascii} ], [ {other}, %{rest} ]"));
-        (one, lead)
-    }
-
     /// `str.byte_len` and `str.char_at_byte`, which a loop over a string's characters uses.
     pub(crate) fn text_by_bytes(
         &mut self,
@@ -817,41 +787,27 @@ impl Emit<'_, '_, '_> {
         self.header_by_bytes(dest, name, args, &text)
     }
 
-    /// `text.chars()`: each character's block lasts the whole run, and comes from its byte place.
+    /// `text.chars()`.
     pub(crate) fn chars(&mut self, dest: LocalId, text: &Operand) -> Result<(), String> {
         let (text, _) = self.operand(text)?;
-        self.on_blocks([&text], |emit, [block]| emit.chars_of(dest, &block))
-    }
-
-    /// [`Self::chars`] of a string's block.
-    fn chars_of(&mut self, dest: LocalId, text: &str) -> Result<(), String> {
-        let list = self.chars_list(text);
+        let list = self.chars_list(&text);
         self.assign(dest, &list)
     }
 
-    /// A new list of the characters of a string's block.
+    /// A new list of a string's characters, each made inline from its bytes, with no block for it.
     pub(crate) fn chars_list(&mut self, text: &str) -> String {
-        let text = text.to_owned();
-        let (chars_at, count) = (self.offset(&text, 24), self.temp());
-        self.line(&format!("{count} = load i64, ptr {chars_at}"));
+        let (count, ascii) = (self.header_chars(text), self.header_ascii(text));
+        let start = self.header_bytes(text);
         let list = self.new_list(ListItem::Str, &count);
-        let start = self.offset(&text, TEXT.unsigned_abs());
         let byte_place = self.counter();
         let (at, end) = self.loop_begin(&count);
-        let byte = self.temp();
+        let (byte, lead_at, next) = (self.temp(), self.temp(), self.temp());
         self.line(&format!("{byte} = load i64, ptr {byte_place}"));
-        let (one, lead) = self.char_at_byte(&text, &start, &byte);
-        let header = self.text_from_borrowed_block(&one);
+        self.line(&format!("{lead_at} = getelementptr inbounds i8, ptr {start}, i64 {byte}"));
+        let one = self.char_header_at(&lead_at, Some(&ascii));
         let place = self.item_address(&list, crate::headers::HEADER, &at);
-        self.line(&format!("store {} {header}, ptr {place}{ITEM_ACCESS}", crate::headers::HEADER));
-        let (under_two, under_three, under_four) = (self.temp(), self.temp(), self.temp());
-        self.line(&format!("{under_two} = icmp ult i8 {lead}, -64"));
-        self.line(&format!("{under_three} = icmp ult i8 {lead}, -32"));
-        self.line(&format!("{under_four} = icmp ult i8 {lead}, -16"));
-        let (four, three, size, next) = (self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{four} = select i1 {under_four}, i64 3, i64 4"));
-        self.line(&format!("{three} = select i1 {under_three}, i64 2, i64 {four}"));
-        self.line(&format!("{size} = select i1 {under_two}, i64 1, i64 {three}"));
+        self.line(&format!("store {} {one}, ptr {place}{ITEM_ACCESS}", crate::headers::HEADER));
+        let size = self.inline_length(&one);
         self.line(&format!("{next} = add i64 {byte}, {size}"));
         self.line(&format!("store i64 {next}, ptr {byte_place}"));
         self.loop_end(&end);

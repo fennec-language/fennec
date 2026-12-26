@@ -41,11 +41,9 @@ fn with_text<R>(
     work: impl FnOnce(&mut State, &str) -> R,
 ) -> R {
     let mut bytes = kept.take().into_bytes();
-    bytes.clear();
-    if let Some(block) = u64::try_from(address).ok().and_then(|at| state.heap.block(at)) {
-        let length = block.get(2).and_then(|n| usize::try_from(*n).ok()).unwrap_or(0);
-        copy_words(&mut bytes, block.get(TEXT_HEADER_WORDS..).unwrap_or_default(), length);
-    }
+    let block = u64::try_from(address).ok().and_then(|at| state.heap.block(at)).unwrap_or_default();
+    let length = block.get(2).and_then(|n| usize::try_from(*n).ok()).unwrap_or(0);
+    copy_words(&mut bytes, block.get(TEXT_HEADER_WORDS..).unwrap_or_default(), length);
     read_copy(state, kept, bytes, work)
 }
 
@@ -58,24 +56,20 @@ fn with_header_text<R>(
     work: impl FnOnce(&mut State, &str) -> R,
 ) -> R {
     let mut bytes = kept.take().into_bytes();
-    bytes.clear();
     let (held, length) = bytes_of(state, &words);
     copy_words(&mut bytes, held, length);
     read_copy(state, kept, bytes, work)
 }
 
-/// Copies the first `length` bytes of `words` onto `bytes`.
+/// Makes `bytes` the first `length` bytes of `words`.
 fn copy_words(bytes: &mut Vec<u8>, words: &[u64], length: usize) {
-    let words = words.iter().take(length.div_ceil(8));
+    let room = words.len().min(length.div_ceil(8)) * 8;
     // A text too long to keep gets room for all of it at once, as it always did: grown as it's
     // copied, it could end with room for twice the text.
-    if words.len() * 8 > KEPT_BYTES {
-        bytes.reserve_exact(words.len() * 8);
+    if room > KEPT_BYTES {
+        bytes.reserve_exact(room.saturating_sub(bytes.len()));
     }
-    for word in words {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    bytes.truncate(length);
+    super::strings::copy_words((words, length), bytes);
 }
 
 /// Runs `work` with `bytes` as a `str`, then gives their room back to `kept` if it's small enough.

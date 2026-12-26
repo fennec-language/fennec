@@ -480,7 +480,7 @@ mod tests {
             lines("def main():\n    from = 3\n    put(from)\n    x = from + 1\n    let y = 3\n"),
             [2, 5]
         );
-        assert_eq!(lines("def main(unsafe: int):\n    put(unsafe)\n"), [1]);
+        assert_eq!(lines("def main(extern: int):\n    put(extern)\n"), [1]);
     }
 
     /// Letters longer than a byte keep every mistake after them in its place.
